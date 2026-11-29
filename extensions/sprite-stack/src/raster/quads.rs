@@ -35,11 +35,16 @@ pub(crate) fn draw_quad(
     for current in corners {
         let d = denom(current);
         if (d < near && last > near) || (d > near && last < near) {
-            let t = (Fixed64::from(near) - Fixed64::from(last))
-                / (Fixed64::from(d) - Fixed64::from(last));
+            // Shared edges arrive from opposite directions on neighbouring faces.
+            // Interpolate once in raw fixed-point units so both directions round
+            // to exactly the same clipped vertex.
+            let units = |v| (Fixed64::from(v) * 256).to_int();
+            let near_units = units(near);
+            let prev_weight = (units(d) - near_units).abs();
+            let current_weight = (units(last) - near_units).abs();
             let edge = core::array::from_fn(|i| {
-                (Fixed64::from(prev[i]) + (Fixed64::from(current[i]) - Fixed64::from(prev[i])) * t)
-                    .to_fixed()
+                let sum = units(prev[i]) * prev_weight + units(current[i]) * current_weight;
+                Fixed::from_ratio(sum.div_euclid(prev_weight + current_weight) as i32, 256)
             });
             add(edge, near);
         }
@@ -134,3 +139,7 @@ fn triangle<const PERSPECTIVE: bool>(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/raster/quads.rs"]
+mod tests;
