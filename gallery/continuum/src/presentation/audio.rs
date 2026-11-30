@@ -11,6 +11,10 @@ pub enum SoundCue {
     SurveyorPin = 6,
     LightningCrack = 7,
     CorkscrewChime = 8,
+    CavernEcho = 9,
+    InfernoRumble = 10,
+    AbyssSonar = 11,
+    SpaceShimmer = 12,
 }
 
 pub const fn cue_id(cue: SoundCue) -> CueId {
@@ -123,6 +127,60 @@ static CUES: &[AudioCue] = &[
                 NoteEvent::new(0, 140, 45, 52, Waveform::Triangle),
                 NoteEvent::new(80, 160, 52, 54, Waveform::Triangle),
                 NoteEvent::new(150, 170, 58, 48, Waveform::Square),
+            ],
+        ),
+    ),
+    // Resonant crystal drip echo entering Cavern.
+    AudioCue::new(
+        cue_id(SoundCue::CavernEcho),
+        Score::new(
+            1000,
+            300,
+            false,
+            &[
+                NoteEvent::new(0, 75, 76, 48, Waveform::Triangle),
+                NoteEvent::new(90, 95, 71, 36, Waveform::Triangle),
+                NoteEvent::new(180, 110, 64, 26, Waveform::Triangle),
+            ],
+        ),
+    ),
+    // Deep volcanic sub-rumble entering Inferno.
+    AudioCue::new(
+        cue_id(SoundCue::InfernoRumble),
+        Score::new(
+            1000,
+            310,
+            false,
+            &[
+                NoteEvent::new(0, 180, 33, 64, Waveform::Noise),
+                NoteEvent::new(40, 240, 38, 56, Waveform::Square),
+            ],
+        ),
+    ),
+    // Muffled bioluminescent sonar ping entering Abyss.
+    AudioCue::new(
+        cue_id(SoundCue::AbyssSonar),
+        Score::new(
+            1000,
+            340,
+            false,
+            &[
+                NoteEvent::new(0, 140, 57, 46, Waveform::Triangle),
+                NoteEvent::new(140, 180, 52, 34, Waveform::Triangle),
+            ],
+        ),
+    ),
+    // High crystalline orbital shimmer entering Space.
+    AudioCue::new(
+        cue_id(SoundCue::SpaceShimmer),
+        Score::new(
+            1000,
+            340,
+            false,
+            &[
+                NoteEvent::new(0, 100, 79, 44, Waveform::Triangle),
+                NoteEvent::new(85, 110, 86, 48, Waveform::Triangle),
+                NoteEvent::new(175, 150, 91, 42, Waveform::Triangle),
             ],
         ),
     ),

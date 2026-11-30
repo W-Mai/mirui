@@ -61,7 +61,12 @@ impl FrameContent<ContinuumApp> for ContinuumContent {
     ) -> Result<(impl SceneLayers + 'a, impl FrameEffects + 'a), RenderError> {
         let [w, h] = input.size.pixels();
         let banner = !self.compact && u32::from(w) * 100 >= u32::from(h.max(1)) * 255;
-        let cam = RoadCamera::from_sim(&app.sim, input.size, banner);
+        let mut cam = RoadCamera::from_sim(&app.sim, input.size, banner);
+        // Adopt the RollMapping-shifted camera from `input.camera` so corner banking
+        // and the 180° Upside-Down corkscrew stay perfectly centered in the roll sheet.
+        let dy = input.camera.projection.center[1] - cam.frame.projection.center[1];
+        cam.frame = input.camera;
+        cam.horizon_y += dy;
         Ok((
             ContinuumLayers::prepare(&app.sim, &self.bank, cam, app.livery, self.compact),
             (),

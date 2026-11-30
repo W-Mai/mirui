@@ -206,7 +206,13 @@ impl ContinuumApp {
         let cur_corkscrew = self.sim.car.current_structure == RoadStructure::Corkscrew;
 
         if cur_world != self.prev_world {
-            self.pending_cue = Some(SoundCue::WorldCrossing);
+            self.pending_cue = Some(match cur_world {
+                WorldId::Cavern => SoundCue::CavernEcho,
+                WorldId::Inferno => SoundCue::InfernoRumble,
+                WorldId::Abyss => SoundCue::AbyssSonar,
+                WorldId::Space => SoundCue::SpaceShimmer,
+                _ => SoundCue::WorldCrossing,
+            });
             self.prev_world = cur_world;
         } else if cur_corkscrew && !self.prev_corkscrew {
             self.pending_cue = Some(SoundCue::CorkscrewChime);
