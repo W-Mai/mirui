@@ -11,11 +11,14 @@ use mirui::{
 use mirui_sprite_stack::{Resolution, StackViewport, ViewportContent, ViewportOverlay};
 
 const PANEL_BG: Color = Color::rgba(12, 18, 28, 204);
+const PANEL_BG_DIM: Color = Color::rgba(12, 18, 28, 72);
 const DRAWER_BG: Color = Color::rgba(14, 22, 34, 228);
 const BTN_BG: Color = Color::rgba(30, 44, 64, 224);
 const BTN_ACTIVE: Color = Color::rgb(242, 114, 52);
 const BORDER_COL: Color = Color::rgba(128, 168, 206, 92);
+const BORDER_COL_DIM: Color = Color::rgba(128, 168, 206, 30);
 const INK_LIGHT: Color = Color::rgb(240, 246, 252);
+const INK_DIM: Color = Color::rgba(240, 246, 252, 96);
 const INK_MUTED: Color = Color::rgb(162, 190, 214);
 const ACCENT_CYAN: Color = Color::rgb(78, 232, 248);
 const ACCENT_GOLD: Color = Color::rgb(252, 206, 98);
@@ -74,10 +77,10 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
                 bottom: Dimension::px(4),
             },
             gap: 6,
-            bg_color: PANEL_BG,
+            bg_color: ${ if model.hud().hud_dimmed { PANEL_BG_DIM } else { PANEL_BG } },
             border_radius: 8,
             border_width: 1,
-            border_color: BORDER_COL,
+            border_color: ${ if model.hud().hud_dimmed { BORDER_COL_DIM } else { BORDER_COL } },
             align: AlignItems::Center
         ) {
             Text (
@@ -93,7 +96,7 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
                 height: 16,
                 min_width: 0,
                 grow: 1.0,
-                text_color: INK_LIGHT,
+                text_color: ${ if model.hud().hud_dimmed { INK_DIM } else { INK_LIGHT } },
                 paragraph: start.clone()
             )
             Text (

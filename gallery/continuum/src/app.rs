@@ -54,11 +54,12 @@ pub struct HudSnapshot {
     pub inset_radar: bool,
     pub banner_world: Option<WorldId>,
     pub surveyor_active: bool,
+    pub hud_dimmed: bool,
     pub journal_count: u8,
 }
 
 impl HudSnapshot {
-    fn from_sim(sim: &ContinuumSim, livery: CarLivery) -> Self {
+    fn from_sim(sim: &ContinuumSim, livery: CarLivery, hud_dimmed: bool) -> Self {
         let blend = sim.current_blend();
         let smp = sim.current_road_sample();
         let rem = sim
@@ -99,6 +100,7 @@ impl HudSnapshot {
             inset_radar: sim.inset_radar,
             banner_world: (sim.banner_timer > fx(5, 100)).then_some(sim.banner_world),
             surveyor_active: sim.road.surveyor_pin.active,
+            hud_dimmed,
             journal_count: sim.journal.len() as u8,
         }
     }
@@ -117,6 +119,7 @@ pub struct ContinuumApp {
     pub(crate) livery: CarLivery,
     pub(crate) pending_cue: Option<SoundCue>,
     pub(super) held: u8,
+    pub(super) idle_s: Fixed,
     focused: bool,
     suspended: bool,
     prev_hovering: bool,
@@ -134,7 +137,7 @@ impl ContinuumApp {
     pub fn new() -> Self {
         let sim = ContinuumSim::new(0x434f_4e54);
         let livery = CarLivery::PearlIvory;
-        let hud = HudSnapshot::from_sim(&sim, livery);
+        let hud = HudSnapshot::from_sim(&sim, livery, false);
         let prev_hovering = hud.hovering;
         let prev_world = hud.world;
         Self {
@@ -146,6 +149,7 @@ impl ContinuumApp {
             livery,
             pending_cue: None,
             held: 0,
+            idle_s: Fixed::ZERO,
             focused: true,
             suspended: false,
             prev_hovering,
@@ -155,8 +159,13 @@ impl ContinuumApp {
     }
 
     fn refresh(&mut self) {
-        self.hud = HudSnapshot::from_sim(&self.sim, self.livery);
+        let dimmed = self.sim.autopilot && self.menu == MenuTab::None && self.idle_s >= fxi(30);
+        self.hud = HudSnapshot::from_sim(&self.sim, self.livery, dimmed);
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub(super) fn wake_hud(&mut self) {
+        self.idle_s = Fixed::ZERO;
     }
 
     pub fn journal_entry(&self, idx: usize) -> Option<JournalEntry> {
@@ -171,6 +180,11 @@ impl ContinuumApp {
             return;
         }
         let dt = fx(delta_ms.clamp(1, 50) as i32, 1000);
+        if self.sim.autopilot && self.menu == MenuTab::None && self.held == 0 {
+            self.idle_s = (self.idle_s + dt).min(fxi(60));
+        } else {
+            self.idle_s = Fixed::ZERO;
+        }
         let bit = |k: input::DriveKey| (self.held & (1 << k as u8)) != 0;
         let throttle = if bit(input::DriveKey::Up) {
             Fixed::ONE
@@ -335,6 +349,7 @@ impl ContinuumApp {
     }
 
     pub fn toggle_menu(&mut self, tab: MenuTab) {
+        self.wake_hud();
         self.menu = if self.menu == tab { MenuTab::None } else { tab };
         if self.menu == MenuTab::Surveyor {
             self.sim.camera_mode = CameraMode::Surveyor;

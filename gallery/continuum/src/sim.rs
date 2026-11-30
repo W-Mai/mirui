@@ -11,6 +11,7 @@ pub const GRAVITY_MPS2: Fixed = fx(981, 100);
 pub const JOURNAL_CAP: usize = 16;
 pub const TRAFFIC_CAP: usize = 6;
 pub const CRITTER_CAP: usize = 12;
+pub const SCORCH_CAP: usize = 6;
 
 /// Visual stylization mode for `SceneLayers::post_tile`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -432,12 +433,24 @@ pub struct StyleTransition {
     pub progress: Fixed,
 }
 
+/// Charred ground scorch crater left by every 5th Upside-Down lightning strike.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScorchMark {
+    pub active: bool,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub z: Fixed,
+    pub heading: Fixed,
+    pub age_s: Fixed,
+}
+
 pub struct ContinuumSim {
     pub schedule: WorldSchedule,
     pub road: RoadNetwork,
     pub car: CarState,
     pub traffic: [TrafficCar; TRAFFIC_CAP],
     pub critters: [Critter; CRITTER_CAP],
+    pub scorches: [ScorchMark; SCORCH_CAP],
     pub journal: FieldJournal,
     pub autopilot: bool,
     pub style: StyleId,
@@ -451,7 +464,10 @@ pub struct ContinuumSim {
     pub banner_world: WorldId,
     pub colophon_timer: Fixed,
     pub lightning_flash: Fixed,
+    pub upside_dwell_s: Fixed,
     lightning_cooldown: Fixed,
+    lightning_count: u32,
+    scorch_cursor: usize,
     last_world: WorldId,
     last_structure: RoadStructure,
 }
@@ -489,6 +505,7 @@ impl ContinuumSim {
             car,
             traffic: [TrafficCar::default(); TRAFFIC_CAP],
             critters: [Critter::default(); CRITTER_CAP],
+            scorches: [ScorchMark::default(); SCORCH_CAP],
             journal,
             autopilot: true,
             style: StyleId::Voxel,
@@ -506,7 +523,10 @@ impl ContinuumSim {
             banner_world: WorldId::Alpine,
             colophon_timer: fxi(8),
             lightning_flash: Fixed::ZERO,
+            upside_dwell_s: Fixed::ZERO,
             lightning_cooldown: fx(32, 10),
+            lightning_count: 0,
+            scorch_cursor: 0,
             last_world: WorldId::Alpine,
             last_structure: smp.structure,
         };
@@ -669,13 +689,38 @@ impl ContinuumSim {
         let spec = dominant.spec();
 
         self.lightning_flash = (self.lightning_flash - mul_wide(dt, fx(35, 10))).max(Fixed::ZERO);
+        for sc in &mut self.scorches {
+            if sc.active {
+                sc.age_s += dt;
+                if sc.age_s > fxi(14) {
+                    sc.active = false;
+                }
+            }
+        }
         if dominant == WorldId::UpsideDown {
+            self.upside_dwell_s = (self.upside_dwell_s + dt).min(fxi(90));
             self.lightning_cooldown -= dt;
             if self.lightning_cooldown <= Fixed::ZERO {
                 self.lightning_flash = Fixed::ONE;
+                self.lightning_count = self.lightning_count.wrapping_add(1);
+                // Every 5th bolt strikes the highway ahead, stamping a glowing scorch crater.
+                if self.lightning_count.is_multiple_of(5) {
+                    let strike = self.road.sample_at(self.car.s + fxi(34));
+                    self.scorches[self.scorch_cursor] = ScorchMark {
+                        active: true,
+                        x: strike.x,
+                        y: strike.y,
+                        z: strike.z,
+                        heading: strike.heading,
+                        age_s: Fixed::ZERO,
+                    };
+                    self.scorch_cursor = (self.scorch_cursor + 1) % SCORCH_CAP;
+                }
                 let jitter = (self.car.s.to_int().rem_euclid(5)) * 45;
                 self.lightning_cooldown = fx(260 + jitter, 100);
             }
+        } else {
+            self.upside_dwell_s = (self.upside_dwell_s - dt * 3).max(Fixed::ZERO);
         }
 
         let smp = self.road.sample_at(self.car.s);

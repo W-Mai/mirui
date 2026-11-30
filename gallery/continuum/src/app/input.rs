@@ -19,6 +19,9 @@ pub(super) enum DriveKey {
 
 impl ContinuumApp {
     pub(super) fn on_key(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) -> bool {
+        if pressed {
+            self.wake_hud();
+        }
         let drive = match key {
             PhysicalKey::KeyW | PhysicalKey::ArrowUp => Some(DriveKey::Up),
             PhysicalKey::KeyS | PhysicalKey::ArrowDown => Some(DriveKey::Down),

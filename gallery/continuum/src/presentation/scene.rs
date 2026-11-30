@@ -1550,6 +1550,47 @@ impl<'a> ContinuumLayers<'a> {
             }
         }
 
+        // 4. Twin volumetric warm-xenon headlight cones in night worlds & mountain tunnels.
+        if is_dark {
+            let beam_y = decal_y + fx(3, 100);
+            let beam_col = if self.blend.dominant() == WorldId::Abyss {
+                Color::rgb(176, 242, 255)
+            } else {
+                Color::rgb(255, 242, 198)
+            };
+            // Wide soft outer xenon throw (3.2m .. 42m ahead) + intense inner core (3.2m .. 22m).
+            let bands = [
+                (fx(32, 10), fx(42, 1), fx(135, 100), fx(42, 10), 42),
+                (fx(32, 10), fx(22, 1), fx(115, 100), fx(275, 100), 62),
+            ];
+            for (d0, d1, w0, w1, alpha) in bands {
+                let f0 = mul_wide(d0, cp);
+                let f1 = mul_wide(d1, cp);
+                let y0 = beam_y + mul_wide(d0, sp);
+                let y1 = beam_y + mul_wide(d1, sp);
+                let x0 = car.x + mul_wide(fx_v, f0);
+                let z0 = car.z + mul_wide(fz_v, f0);
+                let x1 = car.x + mul_wide(fx_v, f1);
+                let z1 = car.z + mul_wide(fz_v, f1);
+                let rw0 = mul_wide(rx, w0);
+                let rzw0 = mul_wide(rz, w0);
+                let rw1 = mul_wide(rx, w1);
+                let rzw1 = mul_wide(rz, w1);
+                self.draw_ground_decal_quad(
+                    tile,
+                    [
+                        [x0 - rw0, y0, z0 - rzw0],
+                        [x0 + rw0, y0, z0 + rzw0],
+                        [x1 + rw1, y1, z1 + rzw1],
+                        [x1 - rw1, y1, z1 - rzw1],
+                    ],
+                    beam_col,
+                    alpha,
+                    fx(-44, 100),
+                );
+            }
+        }
+
         let body_tf = self.cam.object_transform(
             [car.x, body_y, car.z],
             car.heading,
@@ -1639,12 +1680,17 @@ impl<'a> ContinuumLayers<'a> {
                 Fixed::ZERO,
                 fx(88, 100),
             );
+            let dwell_boost = if prop.kind == PropKind::Tentacle {
+                Fixed::ONE + div_wide(self.sim.upside_dwell_s, fxi(140)).min(fx(55, 100))
+            } else {
+                Fixed::ONE
+            };
             let tf = self.cam.object_transform(
                 [prop.x, prop.y, prop.z],
                 prop.yaw,
                 prop.pitch,
                 prop.roll,
-                mul_wide(base_scale, prop.scale),
+                mul_wide(mul_wide(base_scale, prop.scale), dwell_boost),
             );
 
             stack.draw_faces(
@@ -1751,6 +1797,34 @@ impl<'a> ContinuumLayers<'a> {
                 fx(-45, 100),
             );
 
+            // Warm oncoming/forward traffic headlight throw on dark roads.
+            if is_dark {
+                let d0 = fx(24, 10);
+                let d1 = fxi(19);
+                let x0 = tc.x + mul_wide(fx_v, mul_wide(d0, cp));
+                let z0 = tc.z + mul_wide(fz_v, mul_wide(d0, cp));
+                let x1 = tc.x + mul_wide(fx_v, mul_wide(d1, cp));
+                let z1 = tc.z + mul_wide(fz_v, mul_wide(d1, cp));
+                let y0 = sh_y + mul_wide(d0, sp);
+                let y1 = sh_y + mul_wide(d1, sp);
+                let rw0 = mul_wide(rx, fx(95, 100));
+                let rzw0 = mul_wide(rz, fx(95, 100));
+                let rw1 = mul_wide(rx, fx(22, 10));
+                let rzw1 = mul_wide(rz, fx(22, 10));
+                self.draw_ground_decal_quad(
+                    tile,
+                    [
+                        [x0 - rw0, y0, z0 - rzw0],
+                        [x0 + rw0, y0, z0 + rzw0],
+                        [x1 + rw1, y1, z1 + rzw1],
+                        [x1 - rw1, y1, z1 - rzw1],
+                    ],
+                    Color::rgb(255, 224, 164),
+                    52,
+                    fx(-44, 100),
+                );
+            }
+
             let (main_c, shade_c) = traffic_paints[(tc.variant as usize) & 3];
             let dn = div_wide(depth, far);
             let fog_t = clamp(mul_wide(dn, dn), Fixed::ZERO, fx(85, 100));
@@ -1854,6 +1928,45 @@ impl<'a> ContinuumLayers<'a> {
                     u32::from_le_bytes([final_c.r, final_c.g, final_c.b, 255])
                 },
             );
+        }
+        // 3. Upside-Down lightning ground scorch craters stamped onto the highway.
+        for sc in &self.sim.scorches {
+            if !sc.active {
+                continue;
+            }
+            let sy = sc.y + ROAD_DECK_OFFSET + fx(4, 100);
+            let rx = cos(sc.heading);
+            let rz = -sin(sc.heading);
+            let fx_v = sin(sc.heading);
+            let fz_v = cos(sc.heading);
+            let fade = clamp(
+                Fixed::ONE - div_wide(sc.age_s, fxi(14)),
+                Fixed::ZERO,
+                Fixed::ONE,
+            );
+            let ember_a = (fade * 145).to_int().clamp(0, 150);
+            let char_a = (fade * 210).to_int().clamp(0, 215);
+            for (r_w, col, a) in [
+                (fx(26, 10), Color::rgb(248, 92, 42), ember_a),
+                (fx(19, 10), Color::rgb(12, 10, 14), char_a),
+            ] {
+                let rw = mul_wide(rx, r_w);
+                let rzw = mul_wide(rz, r_w);
+                let fw = mul_wide(fx_v, r_w);
+                let fzw = mul_wide(fz_v, r_w);
+                self.draw_ground_decal_quad(
+                    tile,
+                    [
+                        [sc.x - rw - fw, sy, sc.z - rzw - fzw],
+                        [sc.x + rw - fw, sy, sc.z + rzw - fzw],
+                        [sc.x + rw + fw, sy, sc.z + rzw + fzw],
+                        [sc.x - rw + fw, sy, sc.z - rzw + fzw],
+                    ],
+                    col,
+                    a,
+                    fx(-48, 100),
+                );
+            }
         }
     }
 
