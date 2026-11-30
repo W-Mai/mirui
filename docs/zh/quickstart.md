@@ -4,6 +4,15 @@
 
 阅读本文只需熟悉基本的 `cargo` 与 Rust 语法；如果你打算直接点亮一块嵌入式 SPI 屏幕，还需要一点翻阅屏幕驱动 IC 数据手册的习惯。
 
+| 目标平台 / 任务 | 直达章节 |
+| --- | --- |
+| 安装 Rust、SDL2 与交叉编译目标 | [工具链准备](#toolchain-prerequisites) |
+| 在桌面窗口跑起 SDL2 示例 | [桌面端 SDL](#desktop-sdl) |
+| 在裸机 ESP32-C3 上点亮 SPI 屏 | [ESP32-C3 嵌入式](#esp32-c3-embedded) |
+| 用多端工作区共享同一份 `no_std` UI | [Cargo 多端工作区](#cargo-workspace) |
+| 开启 WGPU 或打包 Android / iOS | [WGPU 渲染配置](#wgpu-configuration) · [Android 与 iOS](#android-and-ios) |
+| 用脚手架一键生成工程 | [使用 `cargo-generate`](#skip-the-boilerplate) |
+
 <div class="arch-diagram" role="img" aria-label="共享同一个 no_std UI 核心库并同时驱动桌面端、Web 浏览器、移动端与嵌入式 MCU 的多端 Cargo 工作区架构">
   <svg viewBox="0 0 940 188" xmlns="http://www.w3.org/2000/svg">
     <defs>

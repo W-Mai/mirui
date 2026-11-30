@@ -18,6 +18,15 @@
 
 <ArchFlow kind="porting-dma-vsync" />
 
+| 移植目标 | 直达章节 |
+| --- | --- |
+| 为当前硬件选择最轻量的接入层级 | [选择移植层级](#choosing-a-porting-tier) |
+| 快速点亮 SPI LCD（`ST7735` / `ILI9341` / `GC9A01`） | [Tier 1：`FramebufSurface`](#tier-1-callback-framebuffer) |
+| 对接双缓冲 SDRAM / DMA 扫描输出 | [Tier 2：`Surface` 与 `FramebufferAccess`](#tier-2-custom-surface-and-framebuffer) |
+| 接入触摸屏、旋钮编码器与物理按键 | [输入驱动接入](#wiring-touch-rotary-and-keys) |
+| 挂载 DMA2D / PXP / VG-Lite 硬件加速 | [Tier 3：`compose_backend!`](#tier-3-hardware-acceleration) |
+| 对接裸机单调时钟、Flash 存储与 I2S 音频 | [时钟、存储与音频](#clocks-storage-and-audio) |
+
 ---
 
 ## 选择移植层级 {#choosing-a-porting-tier}

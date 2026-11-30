@@ -18,6 +18,15 @@ Click `Touch Tap` or `Rotary +1` to move the damaged `PhysicalRect` window, or t
 
 <ArchFlow kind="porting-dma-vsync" />
 
+| Goal | Jump to |
+| --- | --- |
+| Pick the right porting tier for your board | [Choosing a porting tier](#choosing-a-porting-tier) |
+| Bring up an SPI LCD (`ST7735` / `ILI9341` / `GC9A01`) fast | [Tier 1: `FramebufSurface`](#tier-1-callback-framebuffer) |
+| Wire double-buffered SDRAM / DMA scanout | [Tier 2: `Surface` & `FramebufferAccess`](#tier-2-custom-surface-and-framebuffer) |
+| Connect touch, rotary encoders, or hardware keys | [Input wiring](#wiring-touch-rotary-and-keys) |
+| Offload blits or vector paths to DMA2D / PXP / VG-Lite | [Tier 3: `compose_backend!`](#tier-3-hardware-acceleration) |
+| Hook `no_std` clocks, flash persistence, and I2S audio | [Clocks, storage, and audio](#clocks-storage-and-audio) |
+
 ---
 
 ## Choosing a porting tier {#choosing-a-porting-tier}

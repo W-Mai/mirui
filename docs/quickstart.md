@@ -4,6 +4,15 @@ How to go from zero to a running mirui application on desktop, mobile, WebAssemb
 
 This guide is the long-form companion to the README and the docs.rs crate-level introduction. It expects familiarity with `cargo` and basic Rust, plus an SPI datasheet reading habit if you target an MCU.
 
+| Target / Task | Jump to |
+| --- | --- |
+| Install Rust, SDL2, and cross targets | [Toolchain prerequisites](#toolchain-prerequisites) |
+| Run a desktop window with SDL2 | [Desktop SDL](#desktop-sdl) |
+| Flash a bare-metal ESP32-C3 SPI screen | [ESP32-C3 embedded](#esp32-c3-embedded) |
+| Share one `no_std` UI crate across targets | [Cargo workspace](#cargo-workspace) |
+| Enable GPU rendering or build Android / iOS | [WGPU](#wgpu-configuration) · [Android and iOS](#android-and-ios) |
+| Generate a ready-to-run project template | [Skip the boilerplate](#skip-the-boilerplate) |
+
 <div class="arch-diagram" role="img" aria-label="Multi-target Cargo workspace architecture sharing a single no_std UI crate across desktop, web, mobile, and embedded MCU targets">
   <svg viewBox="0 0 940 188" xmlns="http://www.w3.org/2000/svg">
     <defs>

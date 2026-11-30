@@ -4,6 +4,14 @@ MIRUI classifies every checked draw before it changes the target. A backend uses
 
 <ArchFlow kind="compose-backend-route" />
 
+| Topic | Jump to |
+| --- | --- |
+| `Native` vs `ExactFallback` routing & 3-transfer bound | [Route contract](#route-contract) |
+| Coordinate quantization & `PhysicalRect` / `PlaneRequirements` | [Geometry and memory types](#geometry-and-memory-types) |
+| Supplying aligned caller-owned fallback workspaces | [Aligned caller storage](#aligned-caller-storage) |
+| Per-backend native coverage & partial-damage behavior | [Backend behavior](#backend-behavior) |
+| Offscreen widget output caching and invalidation | [Retained widget outputs](#retained-widget-outputs) |
+
 ## Route contract {#route-contract}
 
 ### ExactFallback vs Native routing {#exactfallback-vs-native-routing}

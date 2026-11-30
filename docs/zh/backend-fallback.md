@@ -4,6 +4,14 @@
 
 <ArchFlow kind="compose-backend-route" />
 
+| 主题 | 直达章节 |
+| --- | --- |
+| `Native` 与 `ExactFallback` 判定及最多三步传输契约 | [路由判定契约](#route-contract) |
+| 坐标量化边界与 `PhysicalRect` / `PlaneRequirements` | [几何与内存边界类型](#geometry-and-memory-types) |
+| 提供按行对齐的调用方回退工作区 | [对齐的调用方工作区存储](#aligned-caller-storage) |
+| 各后端原生能力边界与脏区局部刷新行为 | [渲染后端行为与脏区局部刷新](#backend-behavior) |
+| 控件离屏输出缓存与失效策略 | [保留的控件离屏输出](#retained-widget-outputs) |
+
 ## 路由判定契约 (`RenderRoute`) {#route-contract}
 
 ### ExactFallback 与 Native 路由边界 {#exactfallback-vs-native-routing}

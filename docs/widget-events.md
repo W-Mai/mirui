@@ -2,6 +2,39 @@
 
 For callback syntax, custom event payloads, routing, and capacity configuration, see [Events and callbacks](events.md).
 
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 246" role="img" aria-label="Custom widget #[view] lifecycle and event flow">
+  <defs>
+    <linearGradient id="we-in" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ef8a68"/><stop offset="1" stop-color="#ce422b"/></linearGradient>
+    <linearGradient id="we-out" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2479c4"/><stop offset="1" stop-color="#00a38c"/></linearGradient>
+  </defs>
+  <rect x="1" y="1" width="1118" height="244" rx="22" fill="var(--vp-c-bg-soft)" stroke="var(--vp-c-divider)"/>
+  <text x="32" y="38" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600" letter-spacing="1.2">WIDGET #[view] LIFECYCLE</text>
+  <text x="32" y="64" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="20" font-weight="700">Attach, input delivery, observation, and custom paint hooks</text>
+  <rect x="32" y="90" width="212" height="122" rx="14" fill="url(#we-in)"/>
+  <text x="48" y="118" fill="#fff1ec" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">1 · ATTACH</text>
+  <text x="48" y="144" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">attach = cb()</text>
+  <text x="48" y="168" fill="#fff1ec" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Install focus &amp; hit hooks</text>
+  <text x="48" y="188" fill="#fff1ec" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Bind TextDocument / Model</text>
+  <path d="M244 151H280" stroke="var(--vp-c-text-3)" stroke-width="2"/>
+  <rect x="282" y="90" width="244" height="122" rx="14" fill="var(--vp-c-bg)" stroke="var(--vp-c-divider)"/>
+  <text x="298" y="118" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">2 · INPUT &amp; GESTURES</text>
+  <text x="298" y="144" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">input = (tap, key)</text>
+  <text x="298" y="168" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Fresh hit geometry before dispatch</text>
+  <text x="298" y="188" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Ordered Tap → Key → commands</text>
+  <path d="M526 151H562" stroke="var(--vp-c-text-3)" stroke-width="2"/>
+  <rect x="564" y="90" width="242" height="122" rx="14" fill="var(--vp-c-bg)" stroke="var(--vp-c-divider)"/>
+  <text x="580" y="118" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">3 · NOTIFY &amp; WATCH</text>
+  <text x="580" y="144" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">watch(...) · emit()</text>
+  <text x="580" y="168" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Typed business notifications</text>
+  <text x="580" y="188" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">view().with_systems([...])</text>
+  <path d="M806 151H842" stroke="var(--vp-c-text-3)" stroke-width="2"/>
+  <rect x="844" y="90" width="244" height="122" rx="14" fill="url(#we-out)"/>
+  <text x="860" y="118" fill="#d9fff6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">4 · PAINT</text>
+  <text x="860" y="144" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">PaintCtx Draw</text>
+  <text x="860" y="168" fill="#e5fbff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Paths, text &amp; quads in Q24.8</text>
+  <text x="860" y="188" fill="#e5fbff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Behavior-only empty #[view]</text>
+</svg>
+
 <MiruiSnippet recipe="vector" label="#[view]" file="recipes.rs" height="240px">
 
 <<< @/examples/first-app/src/recipes.rs#recipe-vector{rust}
