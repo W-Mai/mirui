@@ -797,10 +797,12 @@ fn find_mirui_pin_position(line: &str) -> Option<usize> {
             start = abs + 1;
             continue;
         }
-        // Verify the line actually pins a version: there must be `=`
-        // followed by a quoted string somewhere after.
+        // Verify the line actually pins a version: `mirui` must be
+        // immediately followed (after optional whitespace) by `=`, with
+        // a quoted string somewhere after.
         let rest = &line[after_idx..];
-        if !rest.contains('=') || !rest.contains('"') {
+        let trimmed = rest.trim_start();
+        if !trimmed.starts_with('=') || !trimmed.contains('"') {
             start = abs + 1;
             continue;
         }
