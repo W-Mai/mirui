@@ -49,12 +49,12 @@ fn successful_layout_publishes_changed_bounds_without_hot_allocations() {
                     .content_height = height.into();
                 assert_eq!(
                     app.world.get::<ScrollBounds>(list).unwrap().viewport_height,
-                    60.into()
+                    60
                 );
                 prepare_input_geometry(&mut app.world, root, &viewport).unwrap();
                 assert_eq!(
                     app.world.get::<ScrollBounds>(list).unwrap().max_y,
-                    (height - 60).into()
+                    height - 60
                 );
             }
         }),
@@ -71,21 +71,12 @@ fn config_changes_refresh_idle_dirty_render_and_input_geometry() {
         .get_mut::<ScrollConfig>(list)
         .unwrap()
         .content_height = 280.into();
-    assert_eq!(
-        app.world.get::<ScrollBounds>(list).unwrap().max_y,
-        90.into()
-    );
+    assert_eq!(app.world.get::<ScrollBounds>(list).unwrap().max_y, 90);
     app.render_dirty().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollBounds>(list).unwrap().max_y,
-        220.into()
-    );
+    assert_eq!(app.world.get::<ScrollBounds>(list).unwrap().max_y, 220);
     app.world.remove::<ScrollConfig>(list);
     prepare_input_geometry(&mut app.world, root, &Viewport::new(160, 160, Fixed::ONE)).unwrap();
-    assert_eq!(
-        app.world.get::<ScrollBounds>(list).unwrap().max_y,
-        90.into()
-    );
+    assert_eq!(app.world.get::<ScrollBounds>(list).unwrap().max_y, 90);
 }
 
 #[test]
@@ -112,23 +103,14 @@ fn clipping_and_resizing_share_the_controller_extent_algorithm() {
         ui! { View(width: 200, height: 300, shrink: 0.0) }
     });
     app.render().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollBounds>(list).unwrap().max_y,
-        240.into()
-    );
+    assert_eq!(app.world.get::<ScrollBounds>(list).unwrap().max_y, 240);
     app.world.get_mut::<Style>(child).unwrap().clip_children = true;
     try_update_layout(&mut app.world, root, &Viewport::new(160, 160, Fixed::ONE)).unwrap();
-    assert_eq!(
-        app.world.get::<ScrollBounds>(list).unwrap().max_y,
-        90.into()
-    );
+    assert_eq!(app.world.get::<ScrollBounds>(list).unwrap().max_y, 90);
     app.world.get_mut::<Style>(list).unwrap().layout.height = Dimension::px(100);
     try_update_layout(&mut app.world, root, &Viewport::new(160, 160, Fixed::ONE)).unwrap();
-    assert_eq!(
-        app.world.get::<ScrollBounds>(list).unwrap().max_y,
-        50.into()
-    );
-    assert_eq!(app.world.get::<ComputedRect>(list).unwrap().0.h, 100.into());
+    assert_eq!(app.world.get::<ScrollBounds>(list).unwrap().max_y, 50);
+    assert_eq!(app.world.get::<ComputedRect>(list).unwrap().0.h, 100);
 }
 
 #[test]
@@ -154,8 +136,5 @@ fn failed_layout_keeps_last_published_scroll_geometry() {
     assert_eq!(app.world.get::<ScrollBounds>(list), Some(&before));
     app.world.remove::<Placeholder>(input);
     app.render().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollBounds>(list).unwrap().max_y,
-        180.into()
-    );
+    assert_eq!(app.world.get::<ScrollBounds>(list).unwrap().max_y, 180);
 }

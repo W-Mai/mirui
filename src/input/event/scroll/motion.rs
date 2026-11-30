@@ -348,10 +348,7 @@ mod tests {
             project_target(4.into(), (-1000).into(), 200.into()),
             Fixed::ZERO
         );
-        assert_eq!(
-            project_target(196.into(), 1000.into(), 200.into()),
-            200.into()
-        );
+        assert_eq!(project_target(196.into(), 1000.into(), 200.into()), 200);
         assert_eq!(
             project_target(100.into(), 1000.into(), Fixed::ZERO),
             Fixed::ZERO

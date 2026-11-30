@@ -2237,11 +2237,11 @@ mod tests {
         state.set_level(SystemLevel::Volume, 90);
         state.animate(75);
         let middle = state.level_positions[0];
-        assert!(middle > 60.into() && middle < 90.into());
+        assert!(middle > 60 && middle < 90);
         state.set_level(SystemLevel::Volume, 30);
         assert_eq!(state.level_positions[0], middle);
         state.animate(150);
-        assert_eq!(state.level_positions[0], 30.into());
+        assert_eq!(state.level_positions[0], 30);
         state.set_level(SystemLevel::Volume, 30);
         assert!(state.level_motion[0].is_finished());
     }

@@ -1014,7 +1014,7 @@ fn level_track_pointer_callbacks_share_the_typed_level_owner() {
                 && app
                     .world
                     .get::<ComputedRect>(entity)
-                    .is_some_and(|rect| rect.0.w > 400.into()))
+                    .is_some_and(|rect| rect.0.w > 400))
             .then_some(entity)
         })
         .unwrap();

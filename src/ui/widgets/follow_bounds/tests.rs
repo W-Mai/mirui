@@ -292,7 +292,7 @@ fn follows_across_parents_without_changing_authored_style_or_flex_siblings() {
         rect(&app, follower)
     );
     let marker = app.world.find_by_id("marker").unwrap();
-    assert_eq!(rect(&app, marker).x, 70.into());
+    assert_eq!(rect(&app, marker).x, 70);
     let style = app.world.get::<Style>(follower).unwrap();
     assert_eq!(style.layout.width, Dimension::px(7));
     assert_eq!(style.layout.position, Position::Flex);
@@ -308,7 +308,7 @@ fn follows_across_parents_without_changing_authored_style_or_flex_siblings() {
     app.world.invalidate(follower);
     app.render_dirty().unwrap();
     assert_eq!(rect(&app, follower), Rect::new(70, 14, 7, 5));
-    assert_eq!(rect(&app, marker).x, 77.into());
+    assert_eq!(rect(&app, marker).x, 77);
 }
 
 #[test]

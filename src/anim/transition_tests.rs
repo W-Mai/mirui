@@ -41,7 +41,7 @@ fn kind_switches_start_at_the_displayed_value_and_finish() {
             motion.tick(16);
         }
         assert!(motion.is_done());
-        assert_eq!(motion.value(), (-20).into());
+        assert_eq!(motion.value(), -20);
     }
 }
 
@@ -58,14 +58,14 @@ fn immediate_configs_finish_at_construction_and_redirection() {
         assert!(config.is_immediate());
         let direct = config.motion(Fixed::ZERO, 100.into());
         assert!(direct.is_done());
-        assert_eq!(direct.value(), 100.into());
+        assert_eq!(direct.value(), 100);
         for initial in [Transition::from(TWEEN), BOUNCY.into()] {
             let mut motion = initial.motion(Fixed::ZERO, 100.into());
             motion.tick(16);
             config.retarget(&mut motion, (-40).into());
             for dt in [0, 16, 100] {
                 assert!(motion.is_done());
-                assert_eq!(motion.value(), (-40).into());
+                assert_eq!(motion.value(), -40);
                 motion.tick(dt);
             }
         }

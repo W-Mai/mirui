@@ -1339,7 +1339,7 @@ fn scroll_claim_precedes_app_and_does_not_require_fallback_capacity() {
     );
     assert_eq!(
         fixture.world.get::<ScrollOffset>(fixture.root).unwrap().y,
-        60.into()
+        60
     );
     assert_eq!(crate::core::reactive::current_world_id(), owner);
     fixture

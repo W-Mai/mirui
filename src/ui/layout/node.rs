@@ -133,8 +133,9 @@ impl Padding {
         left: Dimension::ZERO,
     };
 
-    pub fn all(v: impl Into<Dimension>) -> Self {
-        let v = v.into();
+    /// Uniform padding from a `const`-evaluable [`Dimension`].
+    #[inline]
+    pub const fn from_dim(v: Dimension) -> Self {
         Self {
             top: v,
             right: v,
@@ -143,16 +144,36 @@ impl Padding {
         }
     }
 
+    /// Symmetric horizontal and vertical padding from `const`-evaluable [`Dimension`] values.
+    #[inline]
+    pub const fn hv_dim(horizontal: Dimension, vertical: Dimension) -> Self {
+        Self {
+            top: vertical,
+            right: horizontal,
+            bottom: vertical,
+            left: horizontal,
+        }
+    }
+
+    /// Uniform pixel padding (`const`-evaluable).
+    #[inline]
+    pub const fn px(v: i32) -> Self {
+        Self::from_dim(Dimension::px(v))
+    }
+
+    /// Symmetric horizontal and vertical pixel padding (`const`-evaluable).
+    #[inline]
+    pub const fn hv_px(horizontal: i32, vertical: i32) -> Self {
+        Self::hv_dim(Dimension::px(horizontal), Dimension::px(vertical))
+    }
+
+    pub fn all(v: impl Into<Dimension>) -> Self {
+        Self::from_dim(v.into())
+    }
+
     /// Symmetric horizontal (`left`/`right`) and vertical (`top`/`bottom`) padding.
     pub fn hv(horizontal: impl Into<Dimension>, vertical: impl Into<Dimension>) -> Self {
-        let h = horizontal.into();
-        let v = vertical.into();
-        Self {
-            top: v,
-            right: h,
-            bottom: v,
-            left: h,
-        }
+        Self::hv_dim(horizontal.into(), vertical.into())
     }
 
     /// Horizontal (`left`/`right`) padding with zero vertical padding.

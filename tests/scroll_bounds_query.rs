@@ -55,14 +55,14 @@ fn published_geometry_is_readable_from_view_and_event_queries() {
     let root = app.spawn_root().id();
     let node = app.compose(root, panel());
     app.render().unwrap();
-    assert_eq!(observed.get().unwrap().max_y, 40.into());
+    assert_eq!(observed.get().unwrap().max_y, 40);
     observed.set(None);
     app.world
         .get_mut::<ScrollConfig>(node)
         .unwrap()
         .content_height = 120.into();
     app.render_dirty().unwrap();
-    assert_eq!(observed.get().unwrap().max_y, 80.into());
+    assert_eq!(observed.get().unwrap().max_y, 80);
     observed.set(None);
     mirui::__macro_support::dispatch_entity_gesture(
         &mut app.world,
@@ -74,7 +74,7 @@ fn published_geometry_is_readable_from_view_and_event_queries() {
         0,
     )
     .unwrap();
-    assert_eq!(observed.get().unwrap().max_y, 80.into());
+    assert_eq!(observed.get().unwrap().max_y, 80);
 }
 
 #[compose]
@@ -99,7 +99,7 @@ fn lazy_list_bounds_cover_logical_items_instead_of_retained_cells() {
     app.render().unwrap();
     assert_eq!(
         app.world.get::<ScrollBounds>(list).unwrap().content_height,
-        2000.into()
+        2000
     );
     app.world.get_mut::<LazyList>(list).unwrap().items = 3_u32.into();
     app.render_dirty().unwrap();

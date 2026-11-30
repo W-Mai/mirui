@@ -46,18 +46,12 @@ fn reveal_and_align_use_new_layout_and_keep_dirty_pixels_equal_to_full() {
     batch.commands().scroll_into(row);
     batch.finish(&mut app.world).unwrap();
     app.render().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollOffset>(container).unwrap().y,
-        40.into()
-    );
+    assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 40);
     let mut batch = queue.begin();
     batch.commands().scroll_to(container, row);
     batch.finish(&mut app.world).unwrap();
     app.render_dirty().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollOffset>(container).unwrap().y,
-        60.into()
-    );
+    assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 60);
     let pixels = app
         .backend
         .framebuffer()
@@ -140,29 +134,20 @@ fn latest_request_wins_and_invalid_or_reparented_targets_are_not_reused() {
     );
     batch.finish(&mut app.world).unwrap();
     app.render_dirty().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollOffset>(container).unwrap().y,
-        12.into()
-    );
+    assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 12);
     let mut batch = queue.begin();
     batch.commands().scroll_into(row);
     batch.finish(&mut app.world).unwrap();
     app.world.insert(row, Parent(root));
     app.render_dirty().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollOffset>(container).unwrap().y,
-        12.into()
-    );
+    assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 12);
     app.world.insert(row, Parent(container));
     let mut batch = queue.begin();
     batch.commands().scroll_into(row);
     batch.finish(&mut app.world).unwrap();
     app.world.insert(row, Hidden);
     app.render_dirty().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollOffset>(container).unwrap().y,
-        12.into()
-    );
+    assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 12);
 }
 
 #[test]
@@ -220,8 +205,8 @@ fn nested_reveal_uses_resolved_inner_offsets_and_newly_changed_layout() {
         Dimension::px(90),
     );
     app.render_dirty().unwrap();
-    assert_eq!(app.world.get::<ScrollOffset>(inner).unwrap().y, 70.into());
-    assert_eq!(app.world.get::<ScrollOffset>(outer).unwrap().y, 60.into());
+    assert_eq!(app.world.get::<ScrollOffset>(inner).unwrap().y, 70);
+    assert_eq!(app.world.get::<ScrollOffset>(outer).unwrap().y, 60);
 }
 
 #[test]
@@ -237,10 +222,7 @@ fn transformed_targets_use_container_coordinates_and_oversize_aligns_once() {
     batch.commands().scroll_into(row);
     batch.finish(&mut app.world).unwrap();
     app.render_dirty().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollOffset>(container).unwrap().y,
-        40.into()
-    );
+    assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 40);
     crate::ui::property::apply_to_world::<crate::ui::property::prop::Height>(
         &mut app.world,
         row,
@@ -250,15 +232,9 @@ fn transformed_targets_use_container_coordinates_and_oversize_aligns_once() {
     batch.commands().scroll_into(row);
     batch.finish(&mut app.world).unwrap();
     app.render_dirty().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollOffset>(container).unwrap().y,
-        60.into()
-    );
+    assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 60);
     app.render_dirty().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollOffset>(container).unwrap().y,
-        60.into()
-    );
+    assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 60);
 }
 
 use crate::ui::widgets::lazy_list::{CreateCell, LazyList, ListItems};
@@ -291,7 +267,7 @@ fn virtual_indices_realize_only_the_destination_and_reuse_the_cell_pool() {
     batch.commands().scroll_into((list, 100_u32));
     batch.finish(&mut app.world).unwrap();
     app.render().unwrap();
-    assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 4000.into());
+    assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 4000);
     let cells = app
         .world
         .get::<crate::ui::Children>(list)
@@ -352,20 +328,20 @@ fn virtual_member_requests_follow_identity_and_reject_replaced_sources_or_provid
     batch.finish(&mut app.world).unwrap();
     data.move_to(id, 5).unwrap();
     app.render_dirty().unwrap();
-    assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 200.into());
+    assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 200);
     let mut batch = queue.begin();
     batch.commands().scroll_to(list, id);
     batch.finish(&mut app.world).unwrap();
     data.remove(id).unwrap();
     data.try_push(ItemData { value: 9 }).unwrap();
     app.render_dirty().unwrap();
-    assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 200.into());
+    assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 200);
     let mut batch = queue.begin();
     batch.commands().scroll_to(list, 0_u32);
     batch.finish(&mut app.world).unwrap();
     app.world.get_mut::<LazyList>(list).unwrap().items = 20_u32.into();
     app.render_dirty().unwrap();
-    assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 200.into());
+    assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 200);
     let mut batch = queue.begin();
     batch.commands().scroll_to(list, 0_u32);
     batch.finish(&mut app.world).unwrap();
@@ -373,5 +349,5 @@ fn virtual_member_requests_follow_identity_and_reject_replaced_sources_or_provid
         cx.on_event(list, LazyList::CreateCell, create_cell::callback());
     });
     app.render_dirty().unwrap();
-    assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 200.into());
+    assert_eq!(app.world.get::<ScrollOffset>(list).unwrap().y, 200);
 }

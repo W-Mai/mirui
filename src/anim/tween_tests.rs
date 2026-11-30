@@ -12,7 +12,7 @@ fn repeated_targets_do_not_restart_progress() {
         assert_eq!(tween.elapsed_ms, elapsed);
     }
     assert!(tween.is_finished());
-    assert_eq!(tween.value(), 100.into());
+    assert_eq!(tween.value(), 100);
     tween.retarget(100.into(), config);
     assert!(tween.is_finished());
 }
@@ -53,7 +53,7 @@ fn zero_duration_and_stationary_once_motion_finish_immediately() {
     assert!(tween.is_finished());
     tween.retarget(100.into(), TweenConfig::new(0, &ease::OUT_CUBIC));
     assert!(tween.is_finished());
-    assert_eq!(tween.value(), 100.into());
+    assert_eq!(tween.value(), 100);
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn once_motion_finishes_at_the_exact_endpoint_without_sampling_past_it() {
     tween.tick(40_000);
     assert!(tween.is_finished());
     assert_eq!(tween.elapsed_ms, u16::MAX);
-    assert_eq!(tween.value(), 101.into());
+    assert_eq!(tween.value(), 101);
 }
 
 #[test]

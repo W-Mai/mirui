@@ -415,6 +415,34 @@ impl From<f32> for Fixed {
     }
 }
 
+impl PartialEq<i32> for Fixed {
+    #[inline]
+    fn eq(&self, other: &i32) -> bool {
+        (self.0 as i64) == ((*other as i64) << FRAC_BITS)
+    }
+}
+
+impl PartialEq<Fixed> for i32 {
+    #[inline]
+    fn eq(&self, other: &Fixed) -> bool {
+        ((*self as i64) << FRAC_BITS) == (other.0 as i64)
+    }
+}
+
+impl PartialOrd<i32> for Fixed {
+    #[inline]
+    fn partial_cmp(&self, other: &i32) -> Option<core::cmp::Ordering> {
+        Some((self.0 as i64).cmp(&((*other as i64) << FRAC_BITS)))
+    }
+}
+
+impl PartialOrd<Fixed> for i32 {
+    #[inline]
+    fn partial_cmp(&self, other: &Fixed) -> Option<core::cmp::Ordering> {
+        Some(((*self as i64) << FRAC_BITS).cmp(&(other.0 as i64)))
+    }
+}
+
 impl fmt::Debug for Fixed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Fixed({})", self.to_f32())
@@ -1294,5 +1322,28 @@ mod tests {
         let v = Fixed::golden_ratio_conjugate();
         assert!(v > Fixed::from_int(3) / Fixed::from_int(5));
         assert!(v < Fixed::from_int(5) / Fixed::from_int(8));
+    }
+
+    #[test]
+    fn fixed_compares_directly_with_i32_without_overflow() {
+        let w = Fixed::from_int(400);
+        assert!(w == 400);
+        assert!(400 == w);
+        assert!(w > 399);
+        assert!(399 < w);
+        assert!(w < 401);
+        assert!(401 > w);
+
+        let frac = Fixed::from_f32(399.5);
+        assert!(frac < 400);
+        assert!(frac > 399);
+        assert!(frac != 399);
+        assert!(frac != 400);
+
+        // Extreme i32 bounds must not wrap in Q24.8 scaling.
+        assert!(Fixed::MAX < i32::MAX);
+        assert!(Fixed::MIN > i32::MIN);
+        assert!(i32::MAX > Fixed::MAX);
+        assert!(i32::MIN < Fixed::MIN);
     }
 }

@@ -415,10 +415,7 @@ fn pointer_release_cannot_end_another_targets_wheel_stream() {
     crate::core::time::mock::set_ms(32);
     scroll_inertia_system(&mut world).unwrap();
     assert_eq!(world.get::<ScrollOffset>(root).unwrap().y, stretched);
-    assert_eq!(
-        world.get::<ScrollOffset>(pointer_target).unwrap().y,
-        80.into()
-    );
+    assert_eq!(world.get::<ScrollOffset>(pointer_target).unwrap().y, 80);
 }
 
 #[test]
@@ -596,14 +593,8 @@ fn fractional_wheel_moves_immediately_without_a_second_inertia_curve() {
 fn rubber_band_preserves_in_bounds_distance_and_event_batching() {
     let max = Fixed::from_int(200);
     let viewport = Fixed::from_int(240);
-    assert_eq!(
-        elastic_resist(50.into(), 30.into(), max, viewport),
-        30.into()
-    );
-    assert_eq!(
-        elastic_resist((-20).into(), 5.into(), max, viewport),
-        5.into()
-    );
+    assert_eq!(elastic_resist(50.into(), 30.into(), max, viewport), 30);
+    assert_eq!(elastic_resist((-20).into(), 5.into(), max, viewport), 5);
     let single = elastic_resist(Fixed::ZERO, (-120).into(), max, viewport);
     for step in [1, 4, 30] {
         let mut top = Fixed::ZERO;

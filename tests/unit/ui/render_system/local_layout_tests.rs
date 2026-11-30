@@ -133,10 +133,7 @@ fn prepared_participants_settle_visual_changes_without_layout_or_text_work() {
         let solves = counts();
         if change == PropertyChange::Layout {
             assert!(solves.0 + solves.1 > 0);
-            assert_eq!(
-                app.world.get::<ComputedRect>(target).unwrap().0.w,
-                24.into()
-            );
+            assert_eq!(app.world.get::<ComputedRect>(target).unwrap().0.w, 24);
         } else {
             assert_eq!(solves, (0, 0));
             assert_eq!(TEXT_PREPARATIONS.with(Cell::get), (0, 0));
@@ -736,10 +733,7 @@ fn incremental_text_inputs_reuse_arenas_and_reflow_at_changed_width() {
         TEXT_PREPARATIONS.with(|counts| counts.set((0, 0)));
         apply_to_world::<prop::Height>(&mut app.world, label, Dimension::px(height));
         app.render_dirty().unwrap();
-        assert_eq!(
-            app.world.get::<ComputedRect>(label).unwrap().0.h,
-            height.into()
-        );
+        assert_eq!(app.world.get::<ComputedRect>(label).unwrap().0.h, height);
         assert_eq!(TEXT_PREPARATIONS.with(Cell::get), (0, 0));
         assert_eq!(
             app.world.get::<crate::text::TextLayoutHandle>(label),

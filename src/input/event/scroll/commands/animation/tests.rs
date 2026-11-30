@@ -50,10 +50,7 @@ fn both_transition_kinds_match_shared_motion_and_queries_do_not_advance_them() {
             );
         }
         assert!(!active(&app.world, container));
-        assert_eq!(
-            app.world.get::<ScrollOffset>(container).unwrap().y,
-            60.into()
-        );
+        assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 60);
     }
 }
 
@@ -129,10 +126,7 @@ fn cancellation_resize_and_boundary_contact_do_not_leave_old_motion_running() {
         assert!((Fixed::ZERO..=Fixed::from_int(100)).contains(&y));
     }
     assert!(!active(&app.world, container));
-    assert_eq!(
-        app.world.get::<ScrollOffset>(container).unwrap().y,
-        100.into()
-    );
+    assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 100);
     let mut batch = queue.begin();
     batch
         .commands()
@@ -198,17 +192,17 @@ fn nested_motion_plans_final_inner_positions_without_chasing_each_frame() {
     batch.commands().scroll_into(target);
     batch.finish(&mut app.world).unwrap();
     app.render_dirty().unwrap();
-    assert_eq!(destination(&app.world, inner).unwrap().y, 40.into());
-    assert_eq!(destination(&app.world, outer).unwrap().y, 60.into());
+    assert_eq!(destination(&app.world, inner).unwrap().y, 40);
+    assert_eq!(destination(&app.world, outer).unwrap().y, 60);
     assert_eq!(app.world.get::<ScrollOffset>(inner).unwrap().y, Fixed::ZERO);
     for _ in 0..100 {
         tick(&mut app);
         if let Some(goal) = destination(&app.world, outer) {
-            assert_eq!(goal.y, 60.into());
+            assert_eq!(goal.y, 60);
         }
     }
-    assert_eq!(app.world.get::<ScrollOffset>(inner).unwrap().y, 40.into());
-    assert_eq!(app.world.get::<ScrollOffset>(outer).unwrap().y, 60.into());
+    assert_eq!(app.world.get::<ScrollOffset>(inner).unwrap().y, 40);
+    assert_eq!(app.world.get::<ScrollOffset>(outer).unwrap().y, 60);
 }
 
 #[crate::event]
@@ -289,14 +283,14 @@ fn resize_clamps_before_paint_and_disabling_motion_preserves_the_latest_request(
     for _ in 0..4 {
         tick(&mut app);
     }
-    assert!(app.world.get::<ScrollOffset>(container).unwrap().y > 50.into());
+    assert!(app.world.get::<ScrollOffset>(container).unwrap().y > 50);
     crate::ui::property::apply_to_world::<crate::ui::property::prop::Height>(
         &mut app.world,
         container,
         crate::types::Dimension::px(90),
     );
     app.render_dirty().unwrap();
-    assert!(app.world.get::<ScrollOffset>(container).unwrap().y <= 50.into());
+    assert!(app.world.get::<ScrollOffset>(container).unwrap().y <= 50);
     let mut batch = queue.begin();
     batch.commands().scroll_to(
         container,
@@ -312,9 +306,6 @@ fn resize_clamps_before_paint_and_disabling_motion_preserves_the_latest_request(
         .transition = None;
     crate::ui::lifecycle::prepare(&mut app.world);
     app.render_dirty().unwrap();
-    assert_eq!(
-        app.world.get::<ScrollOffset>(container).unwrap().y,
-        20.into()
-    );
+    assert_eq!(app.world.get::<ScrollOffset>(container).unwrap().y, 20);
     assert!(!app.world.has::<ProgrammaticMotion>(container));
 }

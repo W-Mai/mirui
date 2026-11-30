@@ -423,10 +423,10 @@ mod tests {
         let mut offset = state.offset(Section::Saves, 0, 5, Fixed::ZERO);
         state.scroll = 8192;
         offset = state.offset(Section::Saves, 0, 5, offset);
-        assert_eq!(offset, 300.into());
+        assert_eq!(offset, 300);
         state.scroll = 8168;
         offset = state.offset(Section::Saves, 0, 5, offset);
-        assert_eq!(offset, 276.into());
+        assert_eq!(offset, 276);
         assert_eq!(state.offset(Section::Saves, 0, 5, offset), offset);
     }
 
@@ -446,19 +446,19 @@ mod tests {
         state.expanded = true;
         state.scroll = 8192;
         let mut offset = state.offset(Section::Saves, 0, 5, Fixed::ZERO);
-        assert_eq!(offset, 300.into());
+        assert_eq!(offset, 300);
         state.viewport(200.into());
         offset = state.offset(Section::Saves, 0, 5, offset);
-        assert_eq!(offset, 200.into());
+        assert_eq!(offset, 200);
         assert_eq!(state.offset(Section::Saves, 0, 5, offset), offset);
         state.scroll -= 24;
         offset = state.offset(Section::Saves, 0, 5, offset);
-        assert_eq!(offset, 176.into());
+        assert_eq!(offset, 176);
         state.scroll = 0;
         offset = state.offset(Section::Core, 0, 3, offset);
         assert_eq!(offset, Fixed::ZERO);
         offset = state.offset(Section::Core, 1, 3, offset);
-        assert_eq!(offset, 40.into());
+        assert_eq!(offset, 40);
         state.expanded = false;
         offset = state.offset(Section::Core, 0, 3, offset);
         assert_eq!(offset, Fixed::ZERO);
@@ -491,10 +491,10 @@ mod tests {
             state.text_size(index, 0, 26.into());
             state.text_size(index, 1, 14.into());
         }
-        assert_eq!(state.offset(Section::Saves, 4, 5, Fixed::ZERO), 300.into());
+        assert_eq!(state.offset(Section::Saves, 4, 5, Fixed::ZERO), 300);
         state.expanded = true;
         state.scroll = 8192;
-        assert_eq!(state.offset(Section::Saves, 4, 5, Fixed::ZERO), 300.into());
+        assert_eq!(state.offset(Section::Saves, 4, 5, Fixed::ZERO), 300);
         for _ in 0..20 {
             for (index, row) in SAVES.iter().enumerate() {
                 for field in 0..row.facts.len() {
