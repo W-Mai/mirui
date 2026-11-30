@@ -125,7 +125,7 @@ pub(super) fn action_button(
                 };
                 input.label(mode, compact)
             },
-            grow: 1.0,
+            grow: 1,
             min_width: 0,
             height: height,
             size: ButtonSize::Custom,
@@ -191,7 +191,7 @@ pub(super) fn touch_control(
     ui! {
         Button (
             text: label,
-            grow: 1.0,
+            grow: 1,
             height: height,
             min_width: if compact && magnet { 28 } else { 0 },
             size: ButtonSize::Custom,
@@ -238,8 +238,7 @@ pub(super) fn touch_control(
 pub(super) fn core_pip(model: model!(FluxRun), index: u8) -> Entity {
     ui! {
         View (
-            width: 10,
-            height: 10,
+            frame: 10,
             border_radius: 5,
             bg_color: ${
                 let hud = model.hud();
@@ -257,8 +256,7 @@ pub(super) fn core_pip(model: model!(FluxRun), index: u8) -> Entity {
 pub(super) fn life_pip(model: model!(FluxRun), index: u8) -> Entity {
     ui! {
         View (
-            width: 12,
-            height: 6,
+            frame: (12, 6),
             border_radius: 2,
             bg_color: ${
                 if model.hud().life > index {
@@ -275,9 +273,8 @@ pub(super) fn life_pip(model: model!(FluxRun), index: u8) -> Entity {
 pub(super) fn boost_gauge(model: model!(FluxRun)) -> Entity {
     ui! {
         View (
-            width: 52,
-            height: 10,
-            shrink: 0.0,
+            frame: (52, 10),
+            shrink: 0,
             bg_color: Color::rgba(148, 176, 204, 48),
             border_radius: 5,
             clip_children: true
@@ -297,7 +294,7 @@ fn camera_option(model: model!(FluxRun), viewpoint: Viewpoint, height: u16) -> E
     ui! {
         Button (
             text: viewpoint.label(),
-            grow: 1.0,
+            grow: 1,
             min_width: 0,
             height: height,
             size: ButtonSize::Custom,
@@ -339,14 +336,15 @@ pub(super) fn camera_menu(model: model!(FluxRun)) -> Entity {
             position: Position::Absolute,
             top: 50,
             left: 0,
-            width: Dimension::percent(100),
-            height: 132,
+            frame: (Dimension::FULL, 132),
             justify: JustifyContent::FlexEnd,
-            padding: Padding { right: Dimension::px(12), ..Padding::all(0) }
+            padding: Padding {
+                right: Dimension::px(12),
+                ..Padding::all(0)
+            }
         ) {
             Column (
-                width: 168,
-                height: 122,
+                frame: (168, 122),
                 padding: Padding::all(6),
                 gap: 4,
                 bg_color: ${ HudColors::for_tone(model.tone()).card },

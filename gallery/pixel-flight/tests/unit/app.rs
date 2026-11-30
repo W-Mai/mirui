@@ -85,14 +85,15 @@ fn additional_scene_viewports_share_one_simulation_step() {
         let stage = game.stage();
         ui! {
             StackViewport (
-                width: 16,
-                height: 16,
+                frame: 16,
                 stage: stage,
-                camera: ${Camera {
-                    center: game.player_position(),
-                    range: Fixed::from_int(8),
-                    ..Camera::overhead()
-                }}
+                camera: ${
+                    Camera {
+                        center: game.player_position(),
+                        range: Fixed::from_int(8),
+                        ..Camera::overhead()
+                    }
+                }
             )
         }
     }

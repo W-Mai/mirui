@@ -18,40 +18,38 @@ fn tab_panel(selected: u8) {
     let tabs = ui! {
         View (
             bg_color: Color::rgb(40, 40, 56),
-            width: 480,
-            height: 40
+            frame: (480, 40)
         ) [
             bar,
         ] {
             Text (
                 "Home",
                 text_color: Color::rgb(220, 220, 230),
-                grow: 1.0,
+                grow: 1,
                 paragraph: ParagraphStyle::label()
             )
             Text (
                 "Search",
                 text_color: Color::rgb(220, 220, 230),
-                grow: 1.0,
+                grow: 1,
                 paragraph: ParagraphStyle::label()
             )
             Text (
                 "Profile",
                 text_color: Color::rgb(220, 220, 230),
-                grow: 1.0,
+                grow: 1,
                 paragraph: ParagraphStyle::label()
             )
         }
     };
 
     ui! {
-        View (width: 480, height: 160) {
+        View (frame: (480, 160)) {
             Text (
                 "Home page",
                 bg_color: Color::rgb(63, 185, 80),
                 text_color: Color::rgb(255, 255, 255),
-                width: 480,
-                height: 160,
+                frame: (480, 160),
                 paragraph: ParagraphStyle::label()
             ) [
                 TabContent {
@@ -63,8 +61,7 @@ fn tab_panel(selected: u8) {
                 "Search page",
                 bg_color: Color::rgb(255, 165, 80),
                 text_color: Color::rgb(255, 255, 255),
-                width: 480,
-                height: 160,
+                frame: (480, 160),
                 paragraph: ParagraphStyle::label()
             ) [
                 TabContent {
@@ -76,8 +73,7 @@ fn tab_panel(selected: u8) {
                 "Profile page",
                 bg_color: Color::rgb(210, 168, 255),
                 text_color: Color::rgb(40, 40, 56),
-                width: 480,
-                height: 160,
+                frame: (480, 160),
                 paragraph: ParagraphStyle::label()
             ) [
                 TabContent {

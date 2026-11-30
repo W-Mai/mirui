@@ -79,10 +79,9 @@ fn build_ui(counters: LifecycleCounters) {
 
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(16),
-            justify: JustifyContent::Center,
-            align: AlignItems::Center
+            style: StylePreset::CENTER
         ) {
             Text (
                 height: 40,

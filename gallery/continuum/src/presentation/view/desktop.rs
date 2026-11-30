@@ -82,9 +82,7 @@ fn pill_btn(
             text_color: ThemedColor::from(INK_LIGHT),
             pressed_color: ThemedColor::from(ACCENT_GOLD),
             pressed_text_color: ThemedColor::from(Color::rgb(12, 18, 28))
-        ) on Tap {
-            on_press();
-        }
+        ) on Tap { on_press(); }
     }
 }
 
@@ -277,64 +275,134 @@ fn world_drawer(model: model!(ContinuumApp)) -> Entity {
             align: AlignItems::FlexEnd
         ) {
             Row (gap: 4, align: AlignItems::Center) {
-                pill_btn ("ALPINE", ${ model.hud().world == WorldId::Alpine }, 52, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::Alpine)
-                })
-                pill_btn ("HILLS", ${ model.hud().world == WorldId::Hills }, 46, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::Hills)
-                })
-                pill_btn ("VALLEY", ${ model.hud().world == WorldId::Valley }, 52, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::Valley)
-                })
-                pill_btn ("COAST", ${ model.hud().world == WorldId::Coast }, 48, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::Coast)
-                })
-                pill_btn ("DESERT", ${ model.hud().world == WorldId::Desert }, 52, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::Desert)
-                })
-                pill_btn ("CITY", ${ model.hud().world == WorldId::City }, 42, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::City)
-                })
-                pill_btn ("SKY", false, 38, {
-                    let m = model.clone();
-                    move || m.cycle_sky_mood()
-                })
+                pill_btn (
+                    "ALPINE",
+                    ${ model.hud().world == WorldId::Alpine },
+                    52,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::Alpine)
+                    }
+                )
+                pill_btn (
+                    "HILLS",
+                    ${ model.hud().world == WorldId::Hills },
+                    46,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::Hills)
+                    }
+                )
+                pill_btn (
+                    "VALLEY",
+                    ${ model.hud().world == WorldId::Valley },
+                    52,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::Valley)
+                    }
+                )
+                pill_btn (
+                    "COAST",
+                    ${ model.hud().world == WorldId::Coast },
+                    48,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::Coast)
+                    }
+                )
+                pill_btn (
+                    "DESERT",
+                    ${ model.hud().world == WorldId::Desert },
+                    52,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::Desert)
+                    }
+                )
+                pill_btn (
+                    "CITY",
+                    ${ model.hud().world == WorldId::City },
+                    42,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::City)
+                    }
+                )
+                pill_btn (
+                    "SKY",
+                    false,
+                    38,
+                    {
+                        let m = model.clone();
+                        move || m.cycle_sky_mood()
+                    }
+                )
             }
             Row (gap: 4, align: AlignItems::Center) {
-                pill_btn ("CAVERN", ${ model.hud().world == WorldId::Cavern }, 52, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::Cavern)
-                })
-                pill_btn ("INFERN", ${ model.hud().world == WorldId::Inferno }, 52, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::Inferno)
-                })
-                pill_btn ("ABYSS", ${ model.hud().world == WorldId::Abyss }, 48, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::Abyss)
-                })
-                pill_btn ("HEAVEN", ${ model.hud().world == WorldId::Heaven }, 54, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::Heaven)
-                })
-                pill_btn ("SPACE", ${ model.hud().world == WorldId::Space }, 48, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::Space)
-                })
-                pill_btn ("UPSIDE", ${ model.hud().world == WorldId::UpsideDown }, 52, {
-                    let m = model.clone();
-                    move || m.select_world(WorldId::UpsideDown)
-                })
-                pill_btn ("PAINT", false, 44, {
-                    let m = model.clone();
-                    move || m.cycle_livery()
-                })
+                pill_btn (
+                    "CAVERN",
+                    ${ model.hud().world == WorldId::Cavern },
+                    52,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::Cavern)
+                    }
+                )
+                pill_btn (
+                    "INFERN",
+                    ${ model.hud().world == WorldId::Inferno },
+                    52,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::Inferno)
+                    }
+                )
+                pill_btn (
+                    "ABYSS",
+                    ${ model.hud().world == WorldId::Abyss },
+                    48,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::Abyss)
+                    }
+                )
+                pill_btn (
+                    "HEAVEN",
+                    ${ model.hud().world == WorldId::Heaven },
+                    54,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::Heaven)
+                    }
+                )
+                pill_btn (
+                    "SPACE",
+                    ${ model.hud().world == WorldId::Space },
+                    48,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::Space)
+                    }
+                )
+                pill_btn (
+                    "UPSIDE",
+                    ${ model.hud().world == WorldId::UpsideDown },
+                    52,
+                    {
+                        let m = model.clone();
+                        move || m.select_world(WorldId::UpsideDown)
+                    }
+                )
+                pill_btn (
+                    "PAINT",
+                    false,
+                    44,
+                    {
+                        let m = model.clone();
+                        move || m.cycle_livery()
+                    }
+                )
             }
         }
     }
@@ -352,50 +420,105 @@ fn style_drawer(model: model!(ContinuumApp)) -> Entity {
             border_color: BORDER_COL,
             align: AlignItems::Center
         ) {
-            pill_btn ("VOXEL", ${ model.hud().style == StyleId::Voxel }, 48, {
-                let m = model.clone();
-                move || m.select_style(StyleId::Voxel)
-            })
-            pill_btn ("INK", ${ model.hud().style == StyleId::Ink }, 38, {
-                let m = model.clone();
-                move || m.select_style(StyleId::Ink)
-            })
-            pill_btn ("QIANJ", ${ model.hud().style == StyleId::Qianjiang }, 50, {
-                let m = model.clone();
-                move || m.select_style(StyleId::Qianjiang)
-            })
-            pill_btn ("CAD", ${ model.hud().style == StyleId::Blueprint }, 40, {
-                let m = model.clone();
-                move || m.select_style(StyleId::Blueprint)
-            })
-            pill_btn ("CEL", ${ model.hud().style == StyleId::Cel }, 36, {
-                let m = model.clone();
-                move || m.select_style(StyleId::Cel)
-            })
-            pill_btn ("PRINT", ${ model.hud().style == StyleId::Woodblock }, 44, {
-                let m = model.clone();
-                move || m.select_style(StyleId::Woodblock)
-            })
-            pill_btn ("PIXEL", ${ model.hud().style == StyleId::Pixel }, 44, {
-                let m = model.clone();
-                move || m.select_style(StyleId::Pixel)
-            })
-            pill_btn ("1-BIT", ${ model.hud().style == StyleId::Dither }, 42, {
-                let m = model.clone();
-                move || m.select_style(StyleId::Dither)
-            })
-            pill_btn ("SPLIT", ${ model.hud().split_style.is_some() }, 46, {
-                let m = model.clone();
-                move || m.toggle_split_curtain()
-            })
-            pill_btn ("<", false, 24, {
-                let m = model.clone();
-                move || m.nudge_split(fx(-1, 10))
-            })
-            pill_btn (">", false, 24, {
-                let m = model.clone();
-                move || m.nudge_split(fx(1, 10))
-            })
+            pill_btn (
+                "VOXEL",
+                ${ model.hud().style == StyleId::Voxel },
+                48,
+                {
+                    let m = model.clone();
+                    move || m.select_style(StyleId::Voxel)
+                }
+            )
+            pill_btn (
+                "INK",
+                ${ model.hud().style == StyleId::Ink },
+                38,
+                {
+                    let m = model.clone();
+                    move || m.select_style(StyleId::Ink)
+                }
+            )
+            pill_btn (
+                "QIANJ",
+                ${ model.hud().style == StyleId::Qianjiang },
+                50,
+                {
+                    let m = model.clone();
+                    move || m.select_style(StyleId::Qianjiang)
+                }
+            )
+            pill_btn (
+                "CAD",
+                ${ model.hud().style == StyleId::Blueprint },
+                40,
+                {
+                    let m = model.clone();
+                    move || m.select_style(StyleId::Blueprint)
+                }
+            )
+            pill_btn (
+                "CEL",
+                ${ model.hud().style == StyleId::Cel },
+                36,
+                {
+                    let m = model.clone();
+                    move || m.select_style(StyleId::Cel)
+                }
+            )
+            pill_btn (
+                "PRINT",
+                ${ model.hud().style == StyleId::Woodblock },
+                44,
+                {
+                    let m = model.clone();
+                    move || m.select_style(StyleId::Woodblock)
+                }
+            )
+            pill_btn (
+                "PIXEL",
+                ${ model.hud().style == StyleId::Pixel },
+                44,
+                {
+                    let m = model.clone();
+                    move || m.select_style(StyleId::Pixel)
+                }
+            )
+            pill_btn (
+                "1-BIT",
+                ${ model.hud().style == StyleId::Dither },
+                42,
+                {
+                    let m = model.clone();
+                    move || m.select_style(StyleId::Dither)
+                }
+            )
+            pill_btn (
+                "SPLIT",
+                ${ model.hud().split_style.is_some() },
+                46,
+                {
+                    let m = model.clone();
+                    move || m.toggle_split_curtain()
+                }
+            )
+            pill_btn (
+                "<",
+                false,
+                24,
+                {
+                    let m = model.clone();
+                    move || m.nudge_split(fx(-1, 10))
+                }
+            )
+            pill_btn (
+                ">",
+                false,
+                24,
+                {
+                    let m = model.clone();
+                    move || m.nudge_split(fx(1, 10))
+                }
+            )
         }
     }
 }
@@ -412,42 +535,87 @@ fn camera_drawer(model: model!(ContinuumApp)) -> Entity {
             border_color: BORDER_COL,
             align: AlignItems::Center
         ) {
-            pill_btn ("CHASE", ${ model.hud().camera == CameraMode::Chase }, 48, {
-                let m = model.clone();
-                move || m.set_camera(CameraMode::Chase)
-            })
-            pill_btn ("DIR", ${ model.hud().camera == CameraMode::Director }, 36, {
-                let m = model.clone();
-                move || m.set_camera(CameraMode::Director)
-            })
-            pill_btn ("DRONE", ${ model.hud().camera == CameraMode::Drone }, 48, {
-                let m = model.clone();
-                move || m.set_camera(CameraMode::Drone)
-            })
-            pill_btn ("SIDE", ${ model.hud().camera == CameraMode::SideScroll }, 40, {
-                let m = model.clone();
-                move || m.set_camera(CameraMode::SideScroll)
-            })
-            pill_btn ("LOW", ${ model.hud().camera == CameraMode::Low }, 38, {
-                let m = model.clone();
-                move || m.set_camera(CameraMode::Low)
-            })
-            pill_btn ("FRONT", ${ model.hud().camera == CameraMode::Front }, 48, {
-                let m = model.clone();
-                move || m.set_camera(CameraMode::Front)
-            })
-            pill_btn ("HOOD", ${ model.hud().camera == CameraMode::Hood }, 44, {
-                let m = model.clone();
-                move || m.set_camera(CameraMode::Hood)
-            })
-            pill_btn ("DIOR", ${ model.hud().camera == CameraMode::Diorama }, 42, {
-                let m = model.clone();
-                move || m.set_camera(CameraMode::Diorama)
-            })
-            pill_btn ("SURV", ${ model.hud().camera == CameraMode::Surveyor }, 42, {
-                let m = model.clone();
-                move || m.set_camera(CameraMode::Surveyor)
-            })
+            pill_btn (
+                "CHASE",
+                ${ model.hud().camera == CameraMode::Chase },
+                48,
+                {
+                    let m = model.clone();
+                    move || m.set_camera(CameraMode::Chase)
+                }
+            )
+            pill_btn (
+                "DIR",
+                ${ model.hud().camera == CameraMode::Director },
+                36,
+                {
+                    let m = model.clone();
+                    move || m.set_camera(CameraMode::Director)
+                }
+            )
+            pill_btn (
+                "DRONE",
+                ${ model.hud().camera == CameraMode::Drone },
+                48,
+                {
+                    let m = model.clone();
+                    move || m.set_camera(CameraMode::Drone)
+                }
+            )
+            pill_btn (
+                "SIDE",
+                ${ model.hud().camera == CameraMode::SideScroll },
+                40,
+                {
+                    let m = model.clone();
+                    move || m.set_camera(CameraMode::SideScroll)
+                }
+            )
+            pill_btn (
+                "LOW",
+                ${ model.hud().camera == CameraMode::Low },
+                38,
+                {
+                    let m = model.clone();
+                    move || m.set_camera(CameraMode::Low)
+                }
+            )
+            pill_btn (
+                "FRONT",
+                ${ model.hud().camera == CameraMode::Front },
+                48,
+                {
+                    let m = model.clone();
+                    move || m.set_camera(CameraMode::Front)
+                }
+            )
+            pill_btn (
+                "HOOD",
+                ${ model.hud().camera == CameraMode::Hood },
+                44,
+                {
+                    let m = model.clone();
+                    move || m.set_camera(CameraMode::Hood)
+                }
+            )
+            pill_btn (
+                "DIOR",
+                ${ model.hud().camera == CameraMode::Diorama },
+                42,
+                {
+                    let m = model.clone();
+                    move || m.set_camera(CameraMode::Diorama)
+                }
+            )
+            pill_btn (
+                "SURV",
+                ${ model.hud().camera == CameraMode::Surveyor },
+                42,
+                {
+                    let m = model.clone();
+                    move || m.set_camera(CameraMode::Surveyor)
+                }
+            )
         }
     }
 }
@@ -471,22 +639,42 @@ fn surveyor_drawer(model: model!(ContinuumApp)) -> Entity {
                 text_color: ACCENT_CYAN,
                 paragraph: label_style(TextAlign::Start)
             )
-            pill_btn ("PIN LEFT", false, 64, {
-                let m = model.clone();
-                move || m.place_surveyor_pin(fxi(-65), fxi(420), false)
-            })
-            pill_btn ("PIN RIGHT", false, 68, {
-                let m = model.clone();
-                move || m.place_surveyor_pin(fxi(65), fxi(420), false)
-            })
-            pill_btn ("BORE TUNNEL", false, 80, {
-                let m = model.clone();
-                move || m.place_surveyor_pin(Fixed::ZERO, fxi(380), true)
-            })
-            pill_btn ("CLEAR", model.hud().surveyor_active, 48, {
-                let m = model.clone();
-                move || m.clear_surveyor_pin()
-            })
+            pill_btn (
+                "PIN LEFT",
+                false,
+                64,
+                {
+                    let m = model.clone();
+                    move || m.place_surveyor_pin(fxi(-65), fxi(420), false)
+                }
+            )
+            pill_btn (
+                "PIN RIGHT",
+                false,
+                68,
+                {
+                    let m = model.clone();
+                    move || m.place_surveyor_pin(fxi(65), fxi(420), false)
+                }
+            )
+            pill_btn (
+                "BORE TUNNEL",
+                false,
+                80,
+                {
+                    let m = model.clone();
+                    move || m.place_surveyor_pin(Fixed::ZERO, fxi(380), true)
+                }
+            )
+            pill_btn (
+                "CLEAR",
+                model.hud().surveyor_active,
+                48,
+                {
+                    let m = model.clone();
+                    move || m.clear_surveyor_pin()
+                }
+            )
         }
     }
 }
@@ -510,23 +698,38 @@ fn journal_drawer(model: model!(ContinuumApp)) -> Entity {
                 text_color: ACCENT_GOLD,
                 paragraph: label_style(TextAlign::Start)
             )
-            pill_btn ("LATEST", false, 54, {
-                let m = model.clone();
-                move || m.jump_journal_slot(0)
-            })
-            pill_btn ("PREV", false, 46, {
-                let m = model.clone();
-                move || m.jump_journal_slot(1)
-            })
-            pill_btn ("ORIGIN", false, 52, {
-                let m = model.clone();
-                move || {
-                    let count = m.hud().journal_count as usize;
-                    if count > 0 {
-                        m.jump_journal_slot(count - 1);
+            pill_btn (
+                "LATEST",
+                false,
+                54,
+                {
+                    let m = model.clone();
+                    move || m.jump_journal_slot(0)
+                }
+            )
+            pill_btn (
+                "PREV",
+                false,
+                46,
+                {
+                    let m = model.clone();
+                    move || m.jump_journal_slot(1)
+                }
+            )
+            pill_btn (
+                "ORIGIN",
+                false,
+                52,
+                {
+                    let m = model.clone();
+                    move || {
+                        let count = m.hud().journal_count as usize;
+                        if count > 0 {
+                            m.jump_journal_slot(count - 1);
+                        }
                     }
                 }
-            })
+            )
         }
     }
 }
@@ -562,26 +765,51 @@ fn settings_drawer(model: model!(ContinuumApp)) -> Entity {
                     text_color: ACCENT_CYAN,
                     paragraph: label_style(TextAlign::Start)
                 )
-                pill_btn ("UNIT", ${ model.hud().unit == SpeedUnit::Mph }, 42, {
-                    let m = model.clone();
-                    move || m.toggle_unit()
-                })
-                pill_btn ("LANG", ${ model.hud().lang == UiLang::Zh }, 42, {
-                    let m = model.clone();
-                    move || m.toggle_lang()
-                })
-                pill_btn ("SKY PIN", ${ model.hud().current_sky_pin.is_some() }, 58, {
-                    let m = model.clone();
-                    move || m.cycle_current_world_sky_pin()
-                })
-                pill_btn ("RADAR", ${ model.hud().inset_radar }, 48, {
-                    let m = model.clone();
-                    move || m.toggle_radar()
-                })
-                pill_btn ("PAINT", false, 44, {
-                    let m = model.clone();
-                    move || m.cycle_livery()
-                })
+                pill_btn (
+                    "UNIT",
+                    ${ model.hud().unit == SpeedUnit::Mph },
+                    42,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_unit()
+                    }
+                )
+                pill_btn (
+                    "LANG",
+                    ${ model.hud().lang == UiLang::Zh },
+                    42,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_lang()
+                    }
+                )
+                pill_btn (
+                    "SKY PIN",
+                    ${ model.hud().current_sky_pin.is_some() },
+                    58,
+                    {
+                        let m = model.clone();
+                        move || m.cycle_current_world_sky_pin()
+                    }
+                )
+                pill_btn (
+                    "RADAR",
+                    ${ model.hud().inset_radar },
+                    48,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_radar()
+                    }
+                )
+                pill_btn (
+                    "PAINT",
+                    false,
+                    44,
+                    {
+                        let m = model.clone();
+                        move || m.cycle_livery()
+                    }
+                )
             }
             Row (gap: 3, align: AlignItems::Center) {
                 Text (
@@ -591,54 +819,114 @@ fn settings_drawer(model: model!(ContinuumApp)) -> Entity {
                     text_color: INK_MUTED,
                     paragraph: label_style(TextAlign::Start)
                 )
-                pill_btn ("ALP", ${ (model.hud().world_mask & (1 << WorldId::Alpine as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::Alpine)
-                })
-                pill_btn ("HIL", ${ (model.hud().world_mask & (1 << WorldId::Hills as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::Hills)
-                })
-                pill_btn ("VAL", ${ (model.hud().world_mask & (1 << WorldId::Valley as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::Valley)
-                })
-                pill_btn ("CST", ${ (model.hud().world_mask & (1 << WorldId::Coast as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::Coast)
-                })
-                pill_btn ("DSR", ${ (model.hud().world_mask & (1 << WorldId::Desert as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::Desert)
-                })
-                pill_btn ("CTY", ${ (model.hud().world_mask & (1 << WorldId::City as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::City)
-                })
-                pill_btn ("CAV", ${ (model.hud().world_mask & (1 << WorldId::Cavern as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::Cavern)
-                })
-                pill_btn ("INF", ${ (model.hud().world_mask & (1 << WorldId::Inferno as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::Inferno)
-                })
-                pill_btn ("ABY", ${ (model.hud().world_mask & (1 << WorldId::Abyss as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::Abyss)
-                })
-                pill_btn ("HVN", ${ (model.hud().world_mask & (1 << WorldId::Heaven as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::Heaven)
-                })
-                pill_btn ("SPC", ${ (model.hud().world_mask & (1 << WorldId::Space as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::Space)
-                })
-                pill_btn ("UPS", ${ (model.hud().world_mask & (1 << WorldId::UpsideDown as u8)) != 0 }, 34, {
-                    let m = model.clone();
-                    move || m.toggle_world_in_loop(WorldId::UpsideDown)
-                })
+                pill_btn (
+                    "ALP",
+                    ${ (model.hud().world_mask & (1 << WorldId::Alpine as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::Alpine)
+                    }
+                )
+                pill_btn (
+                    "HIL",
+                    ${ (model.hud().world_mask & (1 << WorldId::Hills as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::Hills)
+                    }
+                )
+                pill_btn (
+                    "VAL",
+                    ${ (model.hud().world_mask & (1 << WorldId::Valley as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::Valley)
+                    }
+                )
+                pill_btn (
+                    "CST",
+                    ${ (model.hud().world_mask & (1 << WorldId::Coast as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::Coast)
+                    }
+                )
+                pill_btn (
+                    "DSR",
+                    ${ (model.hud().world_mask & (1 << WorldId::Desert as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::Desert)
+                    }
+                )
+                pill_btn (
+                    "CTY",
+                    ${ (model.hud().world_mask & (1 << WorldId::City as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::City)
+                    }
+                )
+                pill_btn (
+                    "CAV",
+                    ${ (model.hud().world_mask & (1 << WorldId::Cavern as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::Cavern)
+                    }
+                )
+                pill_btn (
+                    "INF",
+                    ${ (model.hud().world_mask & (1 << WorldId::Inferno as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::Inferno)
+                    }
+                )
+                pill_btn (
+                    "ABY",
+                    ${ (model.hud().world_mask & (1 << WorldId::Abyss as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::Abyss)
+                    }
+                )
+                pill_btn (
+                    "HVN",
+                    ${ (model.hud().world_mask & (1 << WorldId::Heaven as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::Heaven)
+                    }
+                )
+                pill_btn (
+                    "SPC",
+                    ${ (model.hud().world_mask & (1 << WorldId::Space as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::Space)
+                    }
+                )
+                pill_btn (
+                    "UPS",
+                    ${ (model.hud().world_mask & (1 << WorldId::UpsideDown as u8)) != 0 },
+                    34,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_world_in_loop(WorldId::UpsideDown)
+                    }
+                )
             }
         }
     }
@@ -648,12 +936,7 @@ fn settings_drawer(model: model!(ContinuumApp)) -> Entity {
 fn world_banner(model: model!(ContinuumApp)) -> Entity {
     ui! {
         Column (
-            padding: Padding {
-                left: Dimension::px(16),
-                right: Dimension::px(16),
-                top: Dimension::px(6),
-                bottom: Dimension::px(6),
-            },
+            padding: Padding::hv(16, 6),
             gap: 2,
             bg_color: Color::rgba(10, 14, 22, 188),
             border_radius: 8,
@@ -664,13 +947,7 @@ fn world_banner(model: model!(ContinuumApp)) -> Entity {
             mirui::ui::IgnoreHitTest,
         ] {
             Text (
-                text: ${
-                    model
-                        .hud()
-                        .banner_world
-                        .map(|w| w.spec().name_en)
-                        .unwrap_or("")
-                },
+                text: ${ model.hud().banner_world.map(|w| w.spec().name_en).unwrap_or("") },
                 font_size: 14,
                 height: 18,
                 text_color: ACCENT_GOLD,

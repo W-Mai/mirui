@@ -55,8 +55,7 @@ fn list_panel(scroll_y_int: i32) {
     ui! {
         View (
             bg_color: Color::rgb(28, 28, 40),
-            width: W as i32,
-            height: H as i32
+            frame: (W as i32, H as i32)
         ) [
             LazyList::new(ITEM_COUNT, ROW_H),
             ScrollOffset {

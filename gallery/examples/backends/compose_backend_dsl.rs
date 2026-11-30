@@ -152,7 +152,7 @@ fn drifting_scene() {
     ];
 
     ui! {
-        View (grow: 1.0) {
+        View (grow: 1) {
             View (
                 bg_color: Color::rgb(88, 166, 255),
                 height: 40,
@@ -165,8 +165,7 @@ fn drifting_scene() {
                     position: Position::Absolute,
                     left: d.0,
                     top: d.1,
-                    width: iw,
-                    height: ih,
+                    frame: (iw, ih),
                     image: Image::new("thumbs_up")
                 ) [
                     Drift {

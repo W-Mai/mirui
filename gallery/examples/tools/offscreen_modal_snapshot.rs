@@ -93,8 +93,7 @@ fn modal_tiles() {
                 position: Position::Absolute,
                 left: TILE_PAD + (i % GRID_COLS) * (TILE_W + TILE_GAP),
                 top: TILE_PAD + (i / GRID_COLS) * (TILE_H + TILE_GAP),
-                width: TILE_W,
-                height: TILE_H
+                frame: (TILE_W, TILE_H)
             )
         }
     };

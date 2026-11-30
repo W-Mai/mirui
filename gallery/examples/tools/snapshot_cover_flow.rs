@@ -98,8 +98,7 @@ fn cover_flow_panel(scroll_x_raw: i32) {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: WINDOW_W,
-            height: WINDOW_H
+            frame: (WINDOW_W, WINDOW_H)
         ) [
             Carousel,
             ScrollOffset {
@@ -121,8 +120,7 @@ fn cover_flow_panel(scroll_x_raw: i32) {
                     position: Position::Absolute,
                     left: 0,
                     top: 0,
-                    width: CARD_W,
-                    height: CARD_H,
+                    frame: (CARD_W, CARD_H),
                     bg_color: *item.1,
                     border_radius: 8,
                     border_color: Color::rgb(0, 0, 0),
@@ -135,8 +133,7 @@ fn cover_flow_panel(scroll_x_raw: i32) {
                             position: Position::Absolute,
                             left: (CARD_W - 64) / 2,
                             top: (CARD_H - 64) / 2,
-                            width: 64,
-                            height: 64,
+                            frame: 64,
                             image: Image::new("thumbs_up")
                         )
                     }

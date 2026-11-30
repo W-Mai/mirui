@@ -26,9 +26,8 @@ fn compact_header(model: model!(FluxRun)) -> Entity {
     let label = label_style();
     ui! {
         Row (
-            width: Dimension::percent(100),
-            height: 22,
-            shrink: 0.0,
+            frame: (Dimension::FULL, 22),
+            shrink: 0,
             padding: Padding::all(2),
             gap: 2,
             bg_color: SurfaceVariant,
@@ -39,7 +38,7 @@ fn compact_header(model: model!(FluxRun)) -> Entity {
                 font_size: 8,
                 height: 12,
                 min_width: 0,
-                grow: 1.0,
+                grow: 1,
                 text_color: OnSurface,
                 paragraph: label.clone()
             )
@@ -50,14 +49,14 @@ fn compact_header(model: model!(FluxRun)) -> Entity {
                 },
                 font_size: 8,
                 height: 12,
-                shrink: 0.0,
+                shrink: 0,
                 text_color: OnSurface,
                 paragraph: label
             )
-            View (width: 18, height: 18, shrink: 0.0) {
+            View (frame: 18, shrink: 0) {
                 action_button (model.clone(), Camera, 18, true)
             }
-            View (width: 18, height: 18, shrink: 0.0) {
+            View (frame: 18, shrink: 0) {
                 if ${ model.hud().session == Session::Running } {
                     action_button (model.clone(), Pause, 18, true)
                 }
@@ -73,9 +72,8 @@ fn compact_footer(model: model!(FluxRun)) -> Entity {
     let label = label_style();
     ui! {
         Column (
-            width: Dimension::percent(100),
-            height: 38,
-            shrink: 0.0,
+            frame: (Dimension::FULL, 38),
+            shrink: 0,
             bg_color: Surface,
             padding: Padding::all(2),
             gap: 2
@@ -87,7 +85,7 @@ fn compact_footer(model: model!(FluxRun)) -> Entity {
                     height: 12,
                     text_color: OnSurface,
                     min_width: 0,
-                    grow: 1.0,
+                    grow: 1,
                     paragraph: label.clone()
                 )
                 Text (
@@ -140,7 +138,7 @@ pub(super) fn compact_shell(
 ) -> Entity {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             bg_color: Surface,
             clip_children: true,
             min_height: 0,
@@ -160,15 +158,9 @@ pub(super) fn compact_shell(
                     model.camera_frame().camera(scale, true, model.passage())
                 },
                 resolution: ${ if model.exhibition() { exhibition_resolution } else { resolution } },
-                grow: 0.0,
-                width: Dimension::percent(100),
-                height: ${
-                    if model.exhibition() {
-                        Dimension::percent(100)
-                    } else {
-                        Dimension::px(68)
-                    }
-                },
+                grow: 0,
+                width: Dimension::FULL,
+                height: ${ if model.exhibition() { Dimension::FULL } else { Dimension::px(68) } },
                 min_height: 0,
                 bg_color: Surface,
                 clip_children: true
@@ -180,8 +172,7 @@ pub(super) fn compact_shell(
                         position: Position::Absolute,
                         left: 4,
                         top: 4,
-                        width: 44,
-                        height: 12,
+                        frame: (44, 12),
                         font_size: 8,
                         padding: Padding::all(1),
                         text_color: HudColors::INK,
@@ -195,11 +186,7 @@ pub(super) fn compact_shell(
                 }
                 if ${ model.passage().is_some() } {
                     View (
-                        position: Position::Absolute,
-                        left: 0,
-                        top: 0,
-                        width: Dimension::percent(100),
-                        height: Dimension::percent(100),
+                        style: StylePreset::OVERLAY,
                         bg_color: ${ model.tone().passage_cover(model.passage().map_or(0, |passage| passage.cover)) }
                     )
                 }

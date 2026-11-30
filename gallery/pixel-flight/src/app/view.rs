@@ -35,7 +35,7 @@ pub(super) fn build_widgets(model: model!(FlightModel), profile: Profile) {
         StackViewport (
             stage: model.stage(),
             resolution: profile.resolution(),
-            grow: 1.0,
+            grow: 1,
             clip_children: true,
             direction: FlexDirection::Column,
             justify: JustifyContent::FlexEnd,
@@ -56,7 +56,7 @@ pub(super) fn build_widgets(model: model!(FlightModel), profile: Profile) {
         ] {
             Text (
                 ${ hint(model.view(), profile, model.autoplay()) },
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 font: if profile == Profile::Compact { FontToken::Default } else { FLIGHT_FONT },
                 font_size: if profile == Profile::Compact { 8 } else { 12 },
                 text_color: ${ model.hint_color() },

@@ -118,8 +118,8 @@ fn build_tiles<B: Surface + FramebufferAccess>(
         .ignore_safe_area()
         .bg_color(Color::rgba(18, 18, 28, 255))
         .layout(LayoutStyle {
-            width: Dimension::percent(100),
-            height: Dimension::percent(100),
+            width: Dimension::FULL,
+            height: Dimension::FULL,
             ..Default::default()
         })
         .id();

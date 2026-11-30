@@ -25,7 +25,7 @@ pub(super) fn compact_shell(
     let label = label_style();
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             bg_color: Surface,
             clip_children: true,
             min_height: 0
@@ -33,8 +33,8 @@ pub(super) fn compact_shell(
             StackViewport (
                 stage: model.stage(),
                 resolution: resolution,
-                grow: 1.0,
-                width: Dimension::percent(100),
+                grow: 1,
+                width: Dimension::FULL,
                 min_height: 0,
                 clip_children: true
             ) [
@@ -42,9 +42,8 @@ pub(super) fn compact_shell(
                 overlay,
             ]
             Row (
-                width: Dimension::percent(100),
-                height: 20,
-                shrink: 0.0,
+                frame: (Dimension::FULL, 20),
+                shrink: 0,
                 padding: Padding::all(2),
                 gap: 3,
                 bg_color: SurfaceVariant,
@@ -54,26 +53,20 @@ pub(super) fn compact_shell(
                     text: ${
                         let hud = model.hud();
                         let tag = &hud.world.spec().slug[..3];
-                        format!(
-                            "K{}+{:02} {}",
-                            hud.station_m / 1000,
-                            (hud.station_m % 1000) / 10,
-                            tag
-                        )
+                        format!("K{}+{:02} {}", hud.station_m / 1000, (hud.station_m % 1000) / 10, tag)
                     },
                     font_size: 8,
                     height: 12,
                     min_width: 0,
-                    grow: 1.0,
+                    grow: 1,
                     text_color: OnSurface,
                     paragraph: label
                 )
                 Button (
                     text: "V",
                     size: ButtonSize::Custom,
-                    width: 18,
-                    height: 16,
-                    shrink: 0.0,
+                    frame: (18, 16),
+                    shrink: 0,
                     font_size: 8,
                     padding: Padding::all(1),
                     border_radius: 2,
@@ -81,15 +74,12 @@ pub(super) fn compact_shell(
                     text_color: ThemedColor::from(OnSurface),
                     pressed_color: ThemedColor::from(OnSurface),
                     pressed_text_color: ThemedColor::from(Surface)
-                ) on Tap {
-                    model.cycle_style();
-                }
+                ) on Tap { model.cycle_style(); }
                 Button (
                     text: "N",
                     size: ButtonSize::Custom,
-                    width: 18,
-                    height: 16,
-                    shrink: 0.0,
+                    frame: (18, 16),
+                    shrink: 0,
                     font_size: 8,
                     padding: Padding::all(1),
                     border_radius: 2,
@@ -97,9 +87,7 @@ pub(super) fn compact_shell(
                     text_color: ThemedColor::from(OnSurface),
                     pressed_color: ThemedColor::from(OnSurface),
                     pressed_text_color: ThemedColor::from(Surface)
-                ) on Tap {
-                    model.next_world();
-                }
+                ) on Tap { model.next_world(); }
             }
         }
     }

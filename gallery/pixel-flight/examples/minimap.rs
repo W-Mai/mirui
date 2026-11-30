@@ -13,13 +13,14 @@ fn minimap(game: model!(FlightModel)) -> Entity {
             position: Position::Absolute,
             top: 8,
             left: 8,
-            width: 160,
-            height: 160,
+            frame: 160,
             stage: stage,
-            camera: ${Camera {
-                center: game.player_position(),
-                ..Camera::overhead()
-            }}
+            camera: ${
+                Camera {
+                    center: game.player_position(),
+                    ..Camera::overhead()
+                }
+            }
         ) [
             IgnoreHitTest,
         ]

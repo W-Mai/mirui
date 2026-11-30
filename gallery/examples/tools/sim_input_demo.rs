@@ -62,8 +62,7 @@ fn input_targets() -> (Entity, Entity) {
             position: Position::Absolute,
             left: 30,
             top: 30,
-            width: 80,
-            height: 80,
+            frame: 80,
             border_radius: 10
         ) [
             TapCount(0),
@@ -76,8 +75,7 @@ fn input_targets() -> (Entity, Entity) {
             position: Position::Absolute,
             left: 140,
             top: 90,
-            width: 60,
-            height: 60,
+            frame: 60,
             border_radius: 30
         ) on DragMove(drag_move::callback()) on DragEnd(drag_end::callback())
     };

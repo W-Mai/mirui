@@ -29,7 +29,7 @@ fn theme_panel() {
     ui! {
         Row (height: 44) {
             Button (
-                grow: 1.0,
+                grow: 1,
                 height: 36,
                 border_radius: 6,
                 text_color: ColorToken::OnPrimary,
@@ -39,7 +39,7 @@ fn theme_panel() {
                 Text ("Dark")
             } on Tap(|_| false)
             Button (
-                grow: 1.0,
+                grow: 1,
                 height: 36,
                 border_radius: 6,
                 text_color: ColorToken::OnPrimary,
@@ -49,7 +49,7 @@ fn theme_panel() {
                 Text ("Light")
             } on Tap(|_| false)
             Button (
-                grow: 1.0,
+                grow: 1,
                 height: 36,
                 border_radius: 6,
                 text_color: ColorToken::OnPrimary,
@@ -62,7 +62,7 @@ fn theme_panel() {
     };
 
     ui! {
-        Column (grow: 1.0) {
+        Column (grow: 1) {
             Row (height: 28, align: AlignItems::Center) {
                 View (width: 90) {
                     Text ("Slider")
@@ -70,7 +70,7 @@ fn theme_panel() {
                 Slider (
                     min: Fixed::ZERO,
                     max: Fixed::from_int(100),
-                    grow: 1.0,
+                    grow: 1,
                     height: 20
                 )
             }
@@ -78,34 +78,34 @@ fn theme_panel() {
                 View (width: 90) {
                     Text ("Switch")
                 }
-                Switch (width: 56, height: 28)
+                Switch (frame: (56, 28))
             }
             Row (height: 36, align: AlignItems::Center) {
                 View (width: 90) {
                     Text ("Checkbox")
                 }
-                Checkbox (width: 24, height: 24, border_radius: 4)
+                Checkbox (frame: 24, border_radius: 4)
             }
             Row (height: 28, align: AlignItems::Center) {
                 View (width: 90) {
                     Text ("Progress")
                 }
-                ProgressBar (value: 0.6, grow: 1.0, height: 12, border_radius: 6)
+                ProgressBar (value: 0.6, grow: 1, height: 12, border_radius: 6)
             }
             Row (height: 36, align: AlignItems::Center) {
                 View (width: 90) {
                     Text ("Input")
                 }
-                TextInput (grow: 1.0, height: 28)
+                TextInput (grow: 1, height: 28)
             }
             Row (height: 24, align: AlignItems::Center) {
                 View (width: 90) {
                     Text ("Tabs")
                 }
-                TabBar (count: 3, grow: 1.0, height: 24) {
-                    View (grow: 1.0)
-                    View (grow: 1.0)
-                    View (grow: 1.0)
+                TabBar (count: 3, grow: 1, height: 24) {
+                    Spacer ()
+                    Spacer ()
+                    Spacer ()
                 }
             }
         }

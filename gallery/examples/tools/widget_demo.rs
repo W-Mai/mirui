@@ -12,7 +12,7 @@ const H: u32 = 320;
 fn colored_tiles() {
     ui! {
         walk [Color::rgb(88, 166, 255), Color::rgb(63, 185, 80), Color::rgb(248, 81, 73)] with color {
-            View (bg_color: color, width: 120, height: 80)
+            View (bg_color: color, frame: (120, 80))
         }
     };
 }
@@ -31,12 +31,7 @@ fn main() {
             align: AlignItems::Center,
             width: Dimension::px(W as i32),
             height: Dimension::px(H as i32),
-            padding: Padding {
-                top: 20.into(),
-                right: 20.into(),
-                bottom: 20.into(),
-                left: 20.into(),
-            },
+            padding: Padding::all(20.into()),
             ..Default::default()
         })
         .id();

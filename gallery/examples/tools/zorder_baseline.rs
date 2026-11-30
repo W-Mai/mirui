@@ -18,8 +18,7 @@ fn overlapping_squares() -> (Entity, Entity) {
             position: Position::Absolute,
             left: 60,
             top: 60,
-            width: 80,
-            height: 80
+            frame: 80
         )
     };
 
@@ -31,8 +30,7 @@ fn overlapping_squares() -> (Entity, Entity) {
             position: Position::Absolute,
             left: 60,
             top: 60,
-            width: 80,
-            height: 80
+            frame: 80
         )
     };
     (purple, white)

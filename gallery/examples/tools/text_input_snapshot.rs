@@ -28,8 +28,7 @@ fn input_panel(input: TextEditing) -> Entity {
         View (
             bg_color: Color::rgb(40, 40, 56),
             border_color: Color::rgb(80, 80, 100),
-            width: 288,
-            height: 28
+            frame: (288, 28)
         ) [
             TextInput::new(),
             input,
@@ -84,12 +83,7 @@ fn main() {
             direction: FlexDirection::Column,
             width: Dimension::px(width as i32),
             height: Dimension::px(height as i32),
-            padding: Padding {
-                top: Dimension::px(16),
-                left: Dimension::px(16),
-                right: Dimension::px(16),
-                bottom: Dimension::px(16),
-            },
+            padding: Padding::all(16),
             ..Default::default()
         })
         .id();

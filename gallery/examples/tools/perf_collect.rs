@@ -47,7 +47,7 @@ fn scroll_list() -> Entity {
     ui! {
         View (
             bg_color: Color::rgb(40, 40, 56),
-            grow: 1.0
+            grow: 1
         ) [
             LazyList::new(ITEM_COUNT, ROW_H),
             ScrollOffset {

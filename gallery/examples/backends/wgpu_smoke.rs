@@ -35,7 +35,7 @@ fn main() {
 #[compose]
 fn smoke_scene() {
     ui! {
-        View (direction: FlexDirection::Column, grow: 1.0) {
+        View (direction: FlexDirection::Column, grow: 1) {
             Text (
                 "Hello wgpu!",
                 bg_color: Color::rgb(88, 166, 255),
@@ -43,30 +43,27 @@ fn smoke_scene() {
                 border_radius: 8,
                 border_color: Color::rgb(255, 255, 255)
             )
-            Row (direction: FlexDirection::Row, grow: 1.0) {
+            Row (direction: FlexDirection::Row, grow: 1) {
                 Button (
                     "OK",
                     normal_color: Color::rgb(63, 185, 80),
-                    grow: 1.0,
+                    grow: 1,
                     border_radius: 6
                 )
                 Button (
                     "Cancel",
                     normal_color: Color::rgb(248, 81, 73),
-                    grow: 1.0,
+                    grow: 1,
                     border_radius: 6
                 )
                 Button (
                     "Maybe",
                     normal_color: Color::rgb(210, 168, 255),
-                    grow: 1.0,
+                    grow: 1,
                     border_radius: 6
                 )
             }
-            View (
-                width: IMG_THUMBS_UP.width() as i32 * 4,
-                height: IMG_THUMBS_UP.height() as i32 * 4
-            ) [
+            View (frame: (IMG_THUMBS_UP.width() as i32 * 4, IMG_THUMBS_UP.height() as i32 * 4)) [
                 Image::new("thumbs_up"),
             ]
             Text (

@@ -86,8 +86,7 @@ fn effects_panel() {
             position: Position::Absolute,
             left: 30,
             top: 30,
-            width: 180,
-            height: 50
+            frame: (180, 50)
         ) {
             Text (
                 "MirrorOf",
@@ -95,8 +94,7 @@ fn effects_panel() {
                 position: Position::Absolute,
                 left: 12,
                 top: 16,
-                width: 160,
-                height: 20
+                frame: (160, 20)
             )
         }
     };
@@ -105,8 +103,7 @@ fn effects_panel() {
             position: Position::Absolute,
             left: 30,
             top: 90,
-            width: 180,
-            height: 50
+            frame: (180, 50)
         ) [
             MirrorOf::new(m_source).with_fade(160),
         ]
@@ -119,8 +116,7 @@ fn effects_panel() {
             position: Position::Absolute,
             left: 50,
             top: HALF_H + 60,
-            width: 50,
-            height: 50
+            frame: 50
         ) [
             ColorFlash { frame: 0 },
         ]
@@ -132,8 +128,7 @@ fn effects_panel() {
             position: Position::Absolute,
             left: 160,
             top: HALF_H + 60,
-            width: 50,
-            height: 50
+            frame: 50
         ) [
             ColorFlash { frame: 0 },
         ]
@@ -143,8 +138,7 @@ fn effects_panel() {
             position: Position::Absolute,
             left: 160,
             top: HALF_H + 60,
-            width: 50,
-            height: 50
+            frame: 50
         ) [
             TemporalMix::new(tm_source).with_mix(230),
         ]
@@ -156,8 +150,7 @@ fn effects_panel() {
             position: Position::Absolute,
             left: 30,
             top: HALF_H + 20,
-            width: 220,
-            height: 20
+            frame: (220, 20)
         )
     };
 
@@ -166,8 +159,7 @@ fn effects_panel() {
             position: Position::Absolute,
             left: HALF_W + 20,
             top: HALF_H + 20,
-            width: 220,
-            height: 140
+            frame: (220, 140)
         ) {
             walk 0..12 with i {
                 View (
@@ -175,8 +167,7 @@ fn effects_panel() {
                     position: Position::Absolute,
                     left: (i % 4) * 55,
                     top: (i / 4) * 47,
-                    width: 55,
-                    height: 47
+                    frame: (55, 47)
                 )
             }
         }
@@ -188,8 +179,7 @@ fn effects_panel() {
             position: Position::Absolute,
             left: HALF_W + 50,
             top: HALF_H + 50,
-            width: 160,
-            height: 80
+            frame: (160, 80)
         ) [
             BackgroundBlur::new(10),
         ]
@@ -201,8 +191,7 @@ fn effects_panel() {
             position: Position::Absolute,
             left: HALF_W + 30,
             top: HALF_H + 165,
-            width: 200,
-            height: 20
+            frame: (200, 20)
         )
     };
 }

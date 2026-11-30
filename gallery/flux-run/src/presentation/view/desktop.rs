@@ -28,8 +28,7 @@ fn top_telemetry(model: model!(FluxRun)) -> Entity {
     let start = label_style(TextAlign::Start);
     ui! {
         Row (
-            width: Dimension::percent(100),
-            height: 36,
+            frame: (Dimension::FULL, 36),
             padding: Padding {
                 left: Dimension::px(12),
                 right: Dimension::px(8),
@@ -51,18 +50,18 @@ fn top_telemetry(model: model!(FluxRun)) -> Entity {
                 font_size: 13,
                 height: 18,
                 min_width: 0,
-                grow: 1.0,
+                grow: 1,
                 text_color: HudColors::INK,
                 paragraph: start.clone()
             )
-            Row (width: 66, height: 14, gap: 4, shrink: 0.0, align: AlignItems::Center) {
+            Row (frame: (66, 14), gap: 4, shrink: 0, align: AlignItems::Center) {
                 core_pip (model.clone(), 0)
                 core_pip (model.clone(), 1)
                 core_pip (model.clone(), 2)
                 core_pip (model.clone(), 3)
                 core_pip (model.clone(), 4)
             }
-            Row (width: 44, height: 14, gap: 4, shrink: 0.0, align: AlignItems::Center) {
+            Row (frame: (44, 14), gap: 4, shrink: 0, align: AlignItems::Center) {
                 life_pip (model.clone(), 0)
                 life_pip (model.clone(), 1)
                 life_pip (model.clone(), 2)
@@ -78,14 +77,14 @@ fn top_telemetry(model: model!(FluxRun)) -> Entity {
                 },
                 font_size: 13,
                 height: 18,
-                shrink: 0.0,
+                shrink: 0,
                 text_color: HudColors::GOLD,
                 paragraph: start
             )
-            View (width: 56, height: 26, shrink: 0.0) {
+            View (frame: (56, 26), shrink: 0) {
                 action_button (model.clone(), Camera, 26, false)
             }
-            View (width: 34, height: 26, shrink: 0.0) {
+            View (frame: (34, 26), shrink: 0) {
                 if ${ model.hud().session == Session::Running } {
                     action_button (model.clone(), Pause, 26, false)
                 }
@@ -99,12 +98,7 @@ fn trick_banner(model: model!(FluxRun)) -> Entity {
     ui! {
         View (
             height: 24,
-            padding: Padding {
-                left: Dimension::px(12),
-                right: Dimension::px(12),
-                top: Dimension::px(3),
-                bottom: Dimension::px(3),
-            },
+            padding: Padding::hv(12, 3),
             bg_color: ${ HudColors::for_tone(model.tone()).card },
             border_radius: 12,
             border_width: 1,
@@ -127,9 +121,8 @@ fn session_card(model: model!(FluxRun)) -> Entity {
     let start = label_style(TextAlign::Start);
     ui! {
         Column (
-            width: 440,
-            max_width: Dimension::percent(100),
-            height: 126,
+            frame: (440, 126),
+            max_width: Dimension::FULL,
             padding: Padding::all(12),
             gap: 8,
             bg_color: ${ HudColors::for_tone(model.tone()).card },
@@ -149,7 +142,7 @@ fn session_card(model: model!(FluxRun)) -> Entity {
                     },
                     font_size: 18,
                     height: 22,
-                    grow: 1.0,
+                    grow: 1,
                     min_width: 0,
                     text_color: HudColors::INK,
                     paragraph: start.clone()
@@ -165,7 +158,7 @@ fn session_card(model: model!(FluxRun)) -> Entity {
                     },
                     font_size: 12,
                     height: 16,
-                    shrink: 0.0,
+                    shrink: 0,
                     text_color: HudColors::CYAN,
                     paragraph: start
                 )
@@ -193,13 +186,12 @@ fn session_card(model: model!(FluxRun)) -> Entity {
                         alloc::string::String::from("WASD  SPACE:TOW  SHIFT:JET  V:CAM")
                     } else {
                         format!(
-                            "{:06} PTS  {}S  {} REV  LV {:02}",
-                            hud.score, hud.seconds, hud.revivals, hud.level
+                            "{:06} PTS  {}S  {} REV  LV {:02}", hud.score, hud.seconds, hud.revivals, hud
+                            .level
                         )
                     }
                 },
-                width: Dimension::percent(100),
-                height: 16,
+                frame: (Dimension::FULL, 16),
                 font_size: 11,
                 text_color: HudColors::MUTED,
                 paragraph: label_style(TextAlign::Center)
@@ -213,15 +205,9 @@ fn running_dock(model: model!(FluxRun)) -> Entity {
     use Control::{Boost, Down, Left, Magnet, Right, Up};
     ui! {
         Row (
-            width: Dimension::percent(100),
+            frame: (Dimension::FULL, 40),
             max_width: 520,
-            height: 40,
-            padding: Padding {
-                left: Dimension::px(8),
-                right: Dimension::px(8),
-                top: Dimension::px(5),
-                bottom: Dimension::px(5),
-            },
+            padding: Padding::hv(8, 5),
             gap: 6,
             bg_color: ${ HudColors::for_tone(model.tone()).panel },
             border_radius: 10,
@@ -248,53 +234,50 @@ pub(super) fn desktop_shell(
 ) -> Entity {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             bg_color: Surface,
             clip_children: true,
             min_height: 0
         ) {
             StackViewport (
                 stage: model.stage(),
-                camera: ${
-                    model.camera_frame().camera(model.camera_scale(), false, model.passage())
-                },
+                camera: ${ model.camera_frame().camera(model.camera_scale(), false, model.passage()) },
                 resolution: resolution,
-                grow: 1.0,
-                width: Dimension::percent(100),
+                grow: 1,
+                width: Dimension::FULL,
                 min_height: 0,
                 clip_children: true
             ) [
                 content,
             ] {
                 Column (
-                    position: Position::Absolute,
-                    left: 0,
-                    top: 0,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
+                    style: StylePreset::OVERLAY,
                     padding: Padding::all(10),
                     justify: JustifyContent::SpaceBetween
                 ) [
                     mirui::ui::IgnoreHitTest,
                 ] {
                     Column (
-                        width: Dimension::percent(100),
+                        width: Dimension::FULL,
                         gap: 6,
-                        shrink: 0.0,
+                        shrink: 0,
                         align: AlignItems::Center
                     ) [
                         mirui::ui::IgnoreHitTest,
                     ] {
                         top_telemetry (model.clone())
-                        if ${ model.hud().session == Session::Running && (model.hud().banner.is_some() || model.hud().ready) } {
+                        if ${
+                            model.hud().session == Session::Running
+                                && (model.hud().banner.is_some() || model.hud().ready)
+                        } {
                             trick_banner (model.clone())
                         }
                     }
                     Row (
-                        width: Dimension::percent(100),
+                        width: Dimension::FULL,
                         justify: JustifyContent::Center,
                         align: AlignItems::FlexEnd,
-                        shrink: 0.0
+                        shrink: 0
                     ) [
                         mirui::ui::IgnoreHitTest,
                     ] {
@@ -311,11 +294,7 @@ pub(super) fn desktop_shell(
                 }
                 if ${ model.passage().is_some() } {
                     View (
-                        position: Position::Absolute,
-                        left: 0,
-                        top: 0,
-                        width: Dimension::percent(100),
-                        height: Dimension::percent(100),
+                        style: StylePreset::OVERLAY,
                         bg_color: ${ model.tone().passage_cover(model.passage().map_or(0, |passage| passage.cover)) }
                     )
                 }
