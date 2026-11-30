@@ -164,10 +164,10 @@ let _effect = Effect::new(move || {
 
 ## 可复用样式 {#reusable-styles}
 
-`style!` 宏在编译期构造强类型的样式预设（`StylePreset`）。通过 `style:` 属性将其应用到控件上，同时可以直接在控件上覆盖个别字段。
+`style!` 宏在编译期构造强类型的样式预设（`StylePreset`），支持 `frame: 24`、`frame: (w, h)` 等尺寸简写与整数弹性系数（`grow: 1`、`shrink: 0`）。通过 `style:` 属性将其应用到控件上，同时可以直接在控件上覆盖个别字段。
 
 ```rust,ignore
-const STEP: StylePreset = style!(grow: 1.0, height: 44, border_radius: 22);
+const STEP: StylePreset = style!(grow: 1, height: 44, border_radius: 22);
 
 ui! {
     Row (column_gap: 4) {
@@ -176,6 +176,29 @@ ui! {
     }
 };
 ```
+
+### 零分配预设组合与内置布局原子 {#composing-presets-and-built-in-layout-atoms}
+
+向 `style:` 传入元组 `(A, B)`（最多 4 元，支持通用 `StylePreset` 与文本/按钮专用预设混排）或定长数组 `[A, B]`，或在 Rust 代码中调用 `base.with(overlay)`，即可在栈上零分配叠加多份预设。排在后面的条目覆盖前面，控件直接内联书写的属性优先级最高：
+
+```rust,ignore
+let title = style!(font_size: 16, paragraph: ParagraphStyle::label());
+let badge = StylePreset::FIXED.with(style!(frame: (64, 24), border_radius: 12));
+
+ui! {
+    Column (style: [StylePreset::EXPAND, StylePreset::CENTER], padding: Padding::hv(12, 8)) {
+        Text ("Overview", style: (StylePreset::FILL_W, title))
+        Button ("Sync", style: badge)
+    }
+};
+```
+
+`StylePreset` 内置 7 个编译期常量布局预设：
+- `StylePreset::FILL`（`width: Dimension::FULL, height: Dimension::FULL`）、`StylePreset::FILL_W`、`StylePreset::FILL_H`
+- `StylePreset::EXPAND`（`grow: 1, min_width: 0, min_height: 0`）
+- `StylePreset::OVERLAY`（`position: Position::Absolute, left: 0, top: 0, width: Dimension::FULL, height: Dimension::FULL`）
+- `StylePreset::CENTER`（`align: AlignItems::Center, justify: JustifyContent::Center`）
+- `StylePreset::FIXED`（`shrink: 0`）
 
 ### 样式表类规则 {#stylesheet-classes}
 

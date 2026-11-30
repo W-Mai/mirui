@@ -53,6 +53,43 @@
 
 ---
 
+## 布局容器与尺寸简写 {#layout-containers-and-sizing-shorthands}
+
+`ui!` 内置 6 个布局原语，覆盖横向排列、纵向排列、Z 轴叠层、滚动视口与弹性占位：
+
+| 原语 | 默认布局行为 | 适用场景 |
+| --- | --- | --- |
+| `Row` | `FlexDirection::Row` | 工具栏、标签条、水平控件组 |
+| `Column` | `FlexDirection::Column` | 页面骨架、卡片、纵向表单 |
+| `Stack` | `FlexDirection::Stack` | 多层矢量图标、Tab 页面叠层、画布之上的 HUD 浮层——非绝对定位子项自动在内边距内容区内按绘制顺序叠加，无需重复写 `Position::Absolute` 与 `100%` 宽高 |
+| `Spacer` | `grow: 1`、`min_width: 0`、`min_height: 0`、`IgnoreHitTest` | `Row` 或 `Column` 中推开相邻控件的空白弹性占位（不拦截点击） |
+| `Scroll` | `FlexDirection::Column`、`clip_children: true`、附带 `ScrollOffset` + `ScrollConfig` | 可滚动视口 |
+| `View` | `FlexDirection::Row` | 通用容器或自定义绘制盒 |
+
+配套尺寸简写直接展开为现有 `LayoutStyle` 字段，零运行期分配、零结构膨胀：
+- **`frame`**：`frame: 24` 同时设置宽高为 `24`；`frame: (Dimension::FULL, 32)` 通过二元组分别设置宽和高。`Button::size` 继续专用于按钮密度档位（`ButtonSize::Compact` / `Regular` / `Custom`）。
+- **`Dimension` 与 `Padding` 快捷构造**：`Dimension::ZERO`、`Dimension::FULL`（`100%`）、`Dimension::HALF`（`50%`）；`Padding::ZERO`、`Padding::all(v)`、`Padding::hv(h, v)`、`Padding::horizontal(h)`、`Padding::vertical(v)`。
+- **整数弹性系数与交叉轴拉伸**：`grow: 1` 与 `shrink: 0` 同时支持整数与浮点字面量。在 `Column`、`Row` 或 `Stack` 上显式声明 `align: AlignItems::Stretch` 时，`Auto` 尺寸的子项（包括 `Text` 与 `Button`）会受 `min_*`/`max_*` 约束地拉伸至容器交叉轴宽度。
+- **文本尺寸策略**：`Text` 自带两趟自动测量（先测固有宽高，再按实际盒宽折行重测高度），常规标签与多行段落无需硬编码像素 `height`。需要在 `Column` 内占满宽度换行或对齐时，给父级设 `align: AlignItems::Stretch`（或单条文本写 `style: StylePreset::FILL_W`）；在 `Row` 内吃剩余空间时写 `style: StylePreset::EXPAND`；仅在需要防抖/对齐的固定槽位显式锁定 `width` 或 `frame`。
+
+```rust,ignore
+ui! {
+    Column (style: StylePreset::EXPAND, align: AlignItems::Stretch, padding: Padding::hv(12, 8), row_gap: 8) {
+        Row (frame: (Dimension::FULL, 28), align: AlignItems::Center) {
+            Text ("Layers", font_size: 14)
+            Spacer
+            Button ("Reset", size: ButtonSize::Compact, style: StylePreset::FIXED)
+        }
+        Stack (style: (StylePreset::EXPAND, StylePreset::CENTER)) {
+            Image (src: path!(M 0 0 H 32 V 32 H 0 Z), viewbox: 32, color: ColorToken::SurfaceVariant)
+            Text ("Centered badge", font_size: 12)
+        }
+    }
+};
+```
+
+---
+
 ## 选择状态与渲染角色 {#choosing-state-and-rendering-roles}
 
 <ArchFlow kind="uml-ecs-roles" />

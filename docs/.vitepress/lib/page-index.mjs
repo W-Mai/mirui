@@ -19,7 +19,7 @@ function buildLlmsTxt(base, context) {
 - **\`#[model]\` / \`#[observe]\` / \`#[persist]\`**:
   Declare reactive application state on structs and \`impl\` blocks. Observed fields generate getter methods (\`task.done()\`). Always call the getter inside \`\${...}\` so the reactive scope records the dependency. Model methods return owned values.
 - **\`#[compose]\` & \`ui! { ... }\`**:
-  Prepare stack-held UI compositions. Pass reactive inputs with \`prop!(T)\` and models with \`model!(T)\`. Key dynamic lists with \`walk \${ list.entries() } with row by row.0 { ... }\`.
+  Prepare stack-held UI compositions using \`Row\`, \`Column\`, \`Stack\`, \`Spacer\`, \`Scroll\`, and \`View\`. Use \`frame: 24\` / \`frame: (w, h)\`, \`Dimension::FULL\`, \`Padding::hv(h, v)\`, integer \`grow: 1\` / \`shrink: 0\`, and zero-allocation preset tuples \`style: (StylePreset::EXPAND, CARD)\`. Pass reactive inputs with \`prop!(T)\` and models with \`model!(T)\`. Key dynamic lists with \`walk \${ list.entries() } with row by row.0 { ... }\`.
 - **\`#[event]\`**:
   Define typed event callbacks (\`on Tap(my_event::callback(arg, model))\`). Parameters can request \`event!(Tap)\`, \`entity!()\`, \`model!(T)\`, \`res!(T)\`, \`query!(...)\`, and \`commands!()\`.
 - **\`#[animate(component = ...)]\` & \`FollowBounds\`**:

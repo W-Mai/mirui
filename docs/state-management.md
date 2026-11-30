@@ -164,10 +164,10 @@ For a full comparison of `#[model]`, `Signal<T>`, `#[component]`, `#[compose]`, 
 
 ## Reusable styles {#reusable-styles}
 
-`style!` produces a typed preset of declared fields. Apply it with `style:` and override individual fields directly on the widget.
+`style!` produces a typed `StylePreset` of declared fields—including layout shorthands such as `frame: 24`, `frame: (w, h)`, and integer flex factors (`grow: 1`, `shrink: 0`). Apply a preset with `style:` and override individual fields directly on the widget.
 
 ```rust,ignore
-const STEP: StylePreset = style!(grow: 1.0, height: 44, border_radius: 22);
+const STEP: StylePreset = style!(grow: 1, height: 44, border_radius: 22);
 
 ui! {
     Row (column_gap: 4) {
@@ -176,6 +176,29 @@ ui! {
     }
 };
 ```
+
+### Composing presets and built-in layout atoms {#composing-presets-and-built-in-layout-atoms}
+
+Combine multiple presets without heap allocation by passing a tuple `(A, B)` (up to 4 elements, allowing mixed generic and widget-specific presets) or a fixed-size array `[A, B]` to `style:`, or by calling `base.with(overlay)` in Rust code. Later entries override earlier entries, and inline widget attributes always win:
+
+```rust,ignore
+let title = style!(font_size: 16, paragraph: ParagraphStyle::label());
+let badge = StylePreset::FIXED.with(style!(frame: (64, 24), border_radius: 12));
+
+ui! {
+    Column (style: [StylePreset::EXPAND, StylePreset::CENTER], padding: Padding::hv(12, 8)) {
+        Text ("Overview", style: (StylePreset::FILL_W, title))
+        Button ("Sync", style: badge)
+    }
+};
+```
+
+Seven `const` layout presets live on `StylePreset`:
+- `StylePreset::FILL` (`width: Dimension::FULL, height: Dimension::FULL`), `StylePreset::FILL_W`, `StylePreset::FILL_H`
+- `StylePreset::EXPAND` (`grow: 1, min_width: 0, min_height: 0`)
+- `StylePreset::OVERLAY` (`position: Position::Absolute, left: 0, top: 0, width: Dimension::FULL, height: Dimension::FULL`)
+- `StylePreset::CENTER` (`align: AlignItems::Center, justify: JustifyContent::Center`)
+- `StylePreset::FIXED` (`shrink: 0`)
 
 ### Stylesheet classes {#stylesheet-classes}
 
