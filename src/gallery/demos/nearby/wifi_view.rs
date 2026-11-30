@@ -42,7 +42,7 @@ fn label(state: &super::launcher::LauncherHandle, index: usize) -> String {
 #[compose]
 pub(super) fn panel(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: 0, min_width: 0, row_gap: metrics.gap) {
+        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
             if ${ !state.wifi_text(1).is_empty() } {
                 text_block (${ state.wifi_text(1) }, WARNING, BODY_SIZE, Start, 0, 2)
             }
@@ -52,7 +52,7 @@ pub(super) fn panel(state: model!(Launcher), metrics: Metrics) -> Entity {
                 }
                 Page :: List => {
                     scan_label (state)
-                    Column (grow: 1.0, min_height: 0, min_width: 0, row_gap: metrics.gap) {
+                    Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
                         walk ${ state.wifi_window() } with index by index {
                             row (state, index, true, metrics)
                         }
@@ -71,7 +71,7 @@ pub(super) fn panel(state: model!(Launcher), metrics: Metrics) -> Entity {
 #[compose]
 fn scan_label(state: model!(Launcher)) -> Entity {
     ui! {
-        Row (height: 16, shrink: 0.0) {
+        Row (height: 16, shrink: 0) {
             text_block (
                 ${ if state.wifi_scanning() { "扫描中".into() } else { String::new() } },
                 SECONDARY,
@@ -86,7 +86,7 @@ fn scan_label(state: model!(Launcher)) -> Entity {
 #[compose]
 fn options(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: 0, min_width: 0, row_gap: metrics.gap) {
+        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
             match ${ state.wifi_page() } {
                 Page :: Info | Page :: Details | Page :: Success => {
                     facts (state, metrics)
@@ -135,10 +135,10 @@ fn options(state: model!(Launcher), metrics: Metrics) -> Entity {
                 _ => {
                 }
             }
-            View (grow: 1.0, min_height: 0)
+            View (grow: 1, min_height: 0)
             Row (
                 height: metrics.wifi_row_height() + metrics.shadow_height(),
-                shrink: 0.0,
+                shrink: 0,
                 column_gap: metrics.gap,
                 min_width: 0
             ) {
@@ -162,7 +162,7 @@ fn row(state: model!(Launcher), index: usize, list: bool, metrics: Metrics) -> E
         Column (
             grow: if list { 0.0 } else { 1.0 },
             height: metrics.wifi_row_height() + metrics.shadow_height(),
-            shrink: 0.0,
+            shrink: 0,
             min_width: 0
         ) {
             Row (
@@ -192,7 +192,7 @@ fn row(state: model!(Launcher), index: usize, list: bool, metrics: Metrics) -> E
                     layout: if list { ActionLayout::WifiList } else { ActionLayout::WifiOptions },
                 },
             ] {
-                View (width: 3, height: 24, shrink: 0.0, bg_color: ACCENT)
+                View (frame: (3, 24), shrink: 0, bg_color: ACCENT)
                 if list {
                     network_icon (state, index)
                 }
@@ -201,14 +201,14 @@ fn row(state: model!(Launcher), index: usize, list: bool, metrics: Metrics) -> E
                     font: font(TITLE_SIZE),
                     font_size: TITLE_SIZE,
                     text_color: FOREGROUND,
-                    grow: 1.0,
+                    grow: 1,
                     min_width: 0,
                     paragraph: super::widgets::paragraph(Start, 1)
                 ) [
                     FONT_PAINT,
                 ]
                 if list {
-                    Column (width: 36, shrink: 0.0, min_height: 12) {
+                    Column (width: 36, shrink: 0, min_height: 12) {
                         text_block (
                             ${
                                 state
@@ -253,11 +253,10 @@ fn row(state: model!(Launcher), index: usize, list: bool, metrics: Metrics) -> E
 #[compose]
 fn signal(state: model!(Launcher), index: usize) -> Entity {
     ui! {
-        Row (width: 24, height: 20, align: AlignItems::FlexEnd, column_gap: 2, shrink: 0.0) {
+        Row (frame: (24, 20), align: AlignItems::FlexEnd, column_gap: 2, shrink: 0) {
             walk 0_usize..4 with bar {
                 View (
-                    width: 4,
-                    height: (bar as i32 + 1) * 5,
+                    frame: (4, (bar as i32 + 1) * 5),
                     bg_color: ${
                         if state.wifi_row(index).is_some_and(|r| usize::from(r.signal) > bar * 24) {
                             ACCENT
@@ -289,10 +288,9 @@ fn signal(state: model!(Launcher), index: usize) -> Entity {
 #[compose]
 fn network_icon(state: model!(Launcher), index: usize) -> Entity {
     ui! {
-        Column (width: 22, height: 22, shrink: 0.0) {
+        Column (frame: 22, shrink: 0) {
             Image (
-                width: 22,
-                height: 22,
+                frame: 22,
                 viewbox: 16,
                 color: SECONDARY,
                 src: ${ network_source(&state, index) }
@@ -347,17 +345,17 @@ fn network_glyph(state: &super::launcher::LauncherHandle, index: usize) -> Netwo
 #[compose]
 fn keyboard(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: metrics.gap) [
+        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) [
             PointerFocus::Preserve,
         ] {
-            Column (height: 36, shrink: 0.0, min_width: 0, min_height: 0) {
+            Column (height: 36, shrink: 0, min_width: 0, min_height: 0) {
                 walk ${ core::iter::once(state.wifi_epoch()) } with epoch by epoch {
                     editing_field (state, epoch)
                 }
             }
-            Column (grow: 1.0, min_height: 0, min_width: 0, row_gap: 3) {
+            Column (style: StylePreset::EXPAND, row_gap: 3) {
                 walk 0_usize..4 with line {
-                    Row (grow: 1.0, min_height: 24, min_width: 0, column_gap: 3) {
+                    Row (grow: 1, min_height: 24, min_width: 0, column_gap: 3) {
                         walk 0_usize..(if line == 3 { 5 } else { 10 }) with column {
                             key (
                                 state,
@@ -377,7 +375,7 @@ fn editing_field(state: model!(Launcher), epoch: u64) -> Entity {
     ui! {
         Row (
             height: 36,
-            shrink: 0.0,
+            shrink: 0,
             padding: Padding::all(4),
             bg_color: PANEL,
             border_width: 2,
@@ -392,7 +390,7 @@ fn editing_field(state: model!(Launcher), epoch: u64) -> Entity {
                 font: font(TITLE_SIZE),
                 font_size: TITLE_SIZE,
                 text_color: FOREGROUND,
-                grow: 1.0,
+                grow: 1,
                 min_width: 0,
                 paragraph: super::widgets::paragraph(Start, 1)
             ) [
@@ -405,7 +403,7 @@ fn editing_field(state: model!(Launcher), epoch: u64) -> Entity {
                 font_size: BODY_SIZE,
                 text_color: SECONDARY,
                 width: 28,
-                shrink: 0.0
+                shrink: 0
             ) [
                 FONT_PAINT,
             ]
@@ -419,7 +417,7 @@ fn key(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity {
         layout: ActionLayout::WifiKeyboard,
     };
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0) {
+        Column (style: StylePreset::EXPAND) {
             keyboard_keycap (
                 ${ state.wifi_editor(index) },
                 ${ state.menu_selection() == index },
@@ -452,9 +450,9 @@ fn key(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity {
 #[compose]
 fn progress(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
+        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
             Column (
-                grow: 1.0,
+                grow: 1,
                 min_height: 50,
                 justify: JustifyContent::Center,
                 row_gap: metrics.gap * 3,
@@ -486,8 +484,7 @@ fn progress(state: model!(Launcher), metrics: Metrics) -> Entity {
                 ] {
                     View (
                         position: Position::Absolute,
-                        width: Dimension::percent(100),
-                        height: 12,
+                        frame: (Dimension::FULL, 12),
                         bg_color: ACCENT,
                         transform: ${
                             let span = state.wifi_loading_end() - state.wifi_loading_start();
@@ -501,9 +498,8 @@ fn progress(state: model!(Launcher), metrics: Metrics) -> Entity {
                     ) {
                         View (
                             position: Position::Absolute,
-                            left: Dimension::percent(100),
-                            width: 0,
-                            height: 0
+                            left: Dimension::FULL,
+                            frame: 0
                         ) [
                             ActionAnchor::Item {
                                 index: 0,
@@ -513,9 +509,9 @@ fn progress(state: model!(Launcher), metrics: Metrics) -> Entity {
                     }
                 } on SizeChanged { state.wifi_track_width(event.new.width); }
             }
-            Row (shrink: 0.0, min_height: i32::from(BODY_SIZE), column_gap: metrics.gap) {
+            Row (shrink: 0, min_height: i32::from(BODY_SIZE), column_gap: metrics.gap) {
                 walk 0_usize..3 with stage {
-                    Column (grow: 1.0, min_width: 0, min_height: i32::from(BODY_SIZE)) {
+                    Column (grow: 1, min_width: 0, min_height: i32::from(BODY_SIZE)) {
                         stage_label (state, stage)
                     }
                 }
@@ -527,7 +523,7 @@ fn progress(state: model!(Launcher), metrics: Metrics) -> Entity {
 fn facts(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
         Column (
-            shrink: 0.0,
+            shrink: 0,
             min_width: 0,
             row_gap: 4,
             padding: Padding::all(metrics.gap),
@@ -535,7 +531,7 @@ fn facts(state: model!(Launcher), metrics: Metrics) -> Entity {
         ) {
             walk 0_usize..5 with index {
                 fact (state, index, metrics)
-                View (height: 1, shrink: 0.0, bg_color: DIVIDER)
+                View (height: 1, shrink: 0, bg_color: DIVIDER)
             }
         }
     }
@@ -547,10 +543,10 @@ fn fact(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity {
         Row (
             min_width: 0,
             min_height: i32::from(BODY_SIZE) + 4,
-            shrink: 0.0,
+            shrink: 0,
             column_gap: metrics.gap
         ) {
-            Column (width: 64, min_height: i32::from(BODY_SIZE), shrink: 0.0) {
+            Column (width: 64, min_height: i32::from(BODY_SIZE), shrink: 0) {
                 text_block (
                     ["网络", "IP 地址", "网关", "信号", "安全"][index],
                     SECONDARY,
@@ -560,7 +556,7 @@ fn fact(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity {
                     1
                 )
             }
-            Column (grow: 1.0, min_width: 0, min_height: i32::from(BODY_SIZE)) {
+            Column (grow: 1, min_width: 0, min_height: i32::from(BODY_SIZE)) {
                 text_block (
                     ${ state.wifi_fact(index) },
                     FOREGROUND,
@@ -591,7 +587,7 @@ pub(super) fn heading(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
         Row (
             height: 30,
-            shrink: 0.0,
+            shrink: 0,
             min_width: 0,
             column_gap: metrics.gap,
             align: AlignItems::Center
@@ -602,8 +598,7 @@ pub(super) fn heading(state: model!(Launcher), metrics: Metrics) -> Entity {
                     H 7 Z
                 ),
                 viewbox: 16,
-                width: 24,
-                height: 24,
+                frame: 24,
                 color: ACCENT
             )
             Text (
@@ -611,7 +606,7 @@ pub(super) fn heading(state: model!(Launcher), metrics: Metrics) -> Entity {
                 font: font(TITLE_SIZE),
                 font_size: TITLE_SIZE,
                 text_color: FOREGROUND,
-                grow: 1.0,
+                grow: 1,
                 min_width: 0,
                 paragraph: super::widgets::paragraph(Start, 1)
             ) [

@@ -200,9 +200,8 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
     ui! {
         Column (
             id: "nearby_simulation",
-            width: host::PANEL_WIDTH,
-            shrink: 0.0,
-            height: Dimension::percent(100),
+            frame: (host::PANEL_WIDTH, Dimension::FULL),
+            shrink: 0,
             min_height: 0,
             padding: Padding::all(8),
             row_gap: 4,
@@ -211,44 +210,43 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
             border_color: ACCENT,
             clip_children: true
         ) {
-            Row (height: 28, shrink: 0.0, column_gap: 4, align: AlignItems::Center) {
+            Row (height: 28, shrink: 0, column_gap: 4, align: AlignItems::Center) {
                 Text (
                     "NETWORK SIMULATION",
-                    grow: 1.0,
+                    grow: 1,
                     font: FONT,
                     font_size: 12,
                     text_color: FOREGROUND
                 )
-                Button ("Close", width: 52, height: 24, font: FONT, font_size: 12) on Tap { state.toggle_controls(); }
+                Button ("Close", frame: (52, 24), font: FONT, font_size: 12) on Tap { state.toggle_controls(); }
             }
             Text (
                 text: ${ format_args!("{:?} / {:?}", state.focus_page(), state.presentation().phase) },
                 capacity: 40,
                 height: 20,
-                shrink: 0.0,
+                shrink: 0,
                 font: FONT,
                 font_size: 12,
                 text_color: ACCENT
             )
             Text (
                 text: ${ state.simulation_step() },
-                height: 32,
-                shrink: 0.0,
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 32),
+                shrink: 0,
                 font: FONT,
                 font_size: 12,
                 text_color: FOREGROUND
             )
-            Row (height: 28, shrink: 0.0, column_gap: 4) {
+            Row (height: 28, shrink: 0, column_gap: 4) {
                 reply_button (state, advance)
-                Button ("Local A", grow: 1.0, min_width: 0, font: FONT, font_size: 12) on Tap {
+                Button ("Local A", grow: 1, min_width: 0, font: FONT, font_size: 12) on Tap {
                     if state.launcher().active() {
                         super::launcher_view::confirm(&state);
                     } else {
                         state.confirm();
                     }
                 }
-                Button ("Local B", grow: 1.0, min_width: 0, font: FONT, font_size: 12) on Tap {
+                Button ("Local B", grow: 1, min_width: 0, font: FONT, font_size: 12) on Tap {
                     if state.launcher().active() {
                         state.launcher().back();
                     } else {
@@ -256,13 +254,13 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                     }
                 }
             }
-            Row (height: 28, shrink: 0.0, column_gap: 4) {
-                Button ("Repeat case", grow: 1.0, min_width: 0, font: FONT, font_size: 12) on Tap { state.run_simulation(state.simulation_route(), state.scenario()); }
-                Button ("Stop case", grow: 1.0, min_width: 0, font: FONT, font_size: 12) on Tap { state.stop_simulation(); }
+            Row (height: 28, shrink: 0, column_gap: 4) {
+                Button ("Repeat case", grow: 1, min_width: 0, font: FONT, font_size: 12) on Tap { state.run_simulation(state.simulation_route(), state.scenario()); }
+                Button ("Stop case", grow: 1, min_width: 0, font: FONT, font_size: 12) on Tap { state.stop_simulation(); }
             }
             Column (
                 id: "nearby_simulation_options",
-                grow: 1.0,
+                grow: 1,
                 min_height: 0,
                 row_gap: 4,
                 clip_children: true
@@ -273,17 +271,17 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                 Text (
                     "FLOW - starts a normal session",
                     height: 20,
-                    shrink: 0.0,
+                    shrink: 0,
                     font: FONT,
                     font_size: 12,
                     text_color: SECONDARY
                 )
                 walk 0_usize..3 with row {
-                    Row (height: 28, shrink: 0.0, column_gap: 4) {
+                    Row (height: 28, shrink: 0, column_gap: 4) {
                         walk [Route::ALL[row * 2], Route::ALL[row * 2 + 1]].into_iter() with route {
                             Button (
                                 route.label(),
-                                grow: 1.0,
+                                grow: 1,
                                 min_width: 0,
                                 font: FONT,
                                 font_size: 12,
@@ -296,17 +294,17 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                 Text (
                     "CASE - starts a fresh attempt",
                     height: 20,
-                    shrink: 0.0,
+                    shrink: 0,
                     font: FONT,
                     font_size: 12,
                     text_color: SECONDARY
                 )
                 walk 0_usize..3 with row {
-                    Row (height: 28, shrink: 0.0, column_gap: 4) {
+                    Row (height: 28, shrink: 0, column_gap: 4) {
                         walk [SCENARIOS[row * 3], SCENARIOS[row * 3 + 1], SCENARIOS[row * 3 + 2]].into_iter() with scenario {
                             Button (
                                 scenario.label(),
-                                grow: 1.0,
+                                grow: 1,
                                 min_width: 0,
                                 font: FONT,
                                 font_size: 12,
@@ -319,20 +317,20 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                 Text (
                     "REMOTE REPLIES / FAULTS",
                     height: 20,
-                    shrink: 0.0,
+                    shrink: 0,
                     font: FONT,
                     font_size: 12,
                     text_color: SECONDARY
                 )
                 walk Action::ALL.into_iter().skip(1) with action {
-                    Row (height: 28, shrink: 0.0) {
+                    Row (height: 28, shrink: 0) {
                         reply_button (state, action)
                     }
                 }
                 Text (
                     "ORDINARY WI-FI / LOCAL MOCK",
                     height: 20,
-                    shrink: 0.0,
+                    shrink: 0,
                     font: FONT,
                     font_size: 12,
                     text_color: SECONDARY
@@ -341,7 +339,7 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                     Button (
                         scenario.label(),
                         height: 28,
-                        shrink: 0.0,
+                        shrink: 0,
                         min_width: 0,
                         font: FONT,
                         font_size: 12,
@@ -367,7 +365,7 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                 Text (
                     "CONFIGURATION / LOCAL MOCK",
                     height: 20,
-                    shrink: 0.0,
+                    shrink: 0,
                     font: FONT,
                     font_size: 12,
                     text_color: SECONDARY
@@ -376,7 +374,7 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                     Button (
                         scenario.label(),
                         height: 28,
-                        shrink: 0.0,
+                        shrink: 0,
                         min_width: 0,
                         font: FONT,
                         font_size: 12,
@@ -402,7 +400,7 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                 Text (
                     "Save manager cases",
                     height: 20,
-                    shrink: 0.0,
+                    shrink: 0,
                     font: FONT,
                     font_size: 12,
                     text_color: SECONDARY
@@ -411,7 +409,7 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                     Button (
                         scenario.label(),
                         height: 28,
-                        shrink: 0.0,
+                        shrink: 0,
                         min_width: 0,
                         font: FONT,
                         font_size: 12,
@@ -430,9 +428,8 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                 }
                 Text (
                     "Grey replies do not apply to this state. Local A/B keep the app confirmation and cancel paths.",
-                    height: 60,
-                    shrink: 0.0,
-                    width: Dimension::percent(100),
+                    frame: (Dimension::FULL, 60),
+                    shrink: 0,
                     font: FONT,
                     font_size: 12,
                     text_color: SECONDARY
@@ -445,11 +442,11 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
 #[compose]
 fn reply_button(state: model!(DisplayState), action: Action) -> Entity {
     ui! {
-        Row (grow: 1.0, min_width: 0, height: Dimension::percent(100)) {
+        Row (grow: 1, min_width: 0, height: Dimension::FULL) {
             if ${ state.simulation_allowed(action) } {
                 Button (
                     action.label(),
-                    grow: 1.0,
+                    grow: 1,
                     min_width: 0,
                     normal_color: PANEL,
                     text_color: FOREGROUND,
@@ -459,7 +456,7 @@ fn reply_button(state: model!(DisplayState), action: Action) -> Entity {
             } else {
                 Button (
                     action.label(),
-                    grow: 1.0,
+                    grow: 1,
                     min_width: 0,
                     normal_color: PANEL,
                     text_color: DISABLED,

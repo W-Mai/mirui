@@ -110,10 +110,9 @@ pub(super) fn art(state: model!(DisplayState), kind: Stage, height: i32) -> Enti
     };
     ui! {
         View (
-            height: height,
+            frame: (Dimension::FULL, height),
             min_height: 0,
-            shrink: 1.0,
-            width: Dimension::percent(100),
+            shrink: 1,
             clip_children: true
         ) [
             scenery,
@@ -121,21 +120,21 @@ pub(super) fn art(state: model!(DisplayState), kind: Stage, height: i32) -> Enti
         ] {
             match kind {
                 Stage :: Walker => {
-                    View (grow: 1.0, width: Dimension::percent(100)) [
+                    View (grow: 1, width: Dimension::FULL) [
                         WalkerSprite {
                             state: state.clone(),
                         },
                     ]
                 }
                 Stage :: Search => {
-                    View (grow: 1.0, width: Dimension::percent(100)) [
+                    View (grow: 1, width: Dimension::FULL) [
                         SearchSprite {
                             state: state.clone(),
                         },
                     ]
                 }
                 Stage :: Session => {
-                    View (grow: 1.0, width: Dimension::percent(100)) [
+                    View (grow: 1, width: Dimension::FULL) [
                         SessionSprite {
                             state: state.clone(),
                         },
@@ -992,13 +991,7 @@ fn draw_scenery(
 #[compose]
 pub(super) fn backdrop(kind: Scenery) -> Entity {
     ui! {
-        View (
-            position: Position::Absolute,
-            left: 0,
-            top: 0,
-            width: Dimension::percent(100),
-            height: Dimension::percent(100)
-        ) [
+        View (style: StylePreset::OVERLAY) [
             kind,
             crate::ui::IgnoreHitTest,
         ]

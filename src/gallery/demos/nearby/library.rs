@@ -183,7 +183,7 @@ pub(super) fn follow(
 #[compose]
 pub(super) fn focus(body: Entity, library: model!(Launcher), screen: Screen) -> Entity {
     ui! {
-        View (position: Position::Absolute, width: 0, height: 0) [
+        View (position: Position::Absolute, frame: 0) [
             LibraryFocus {
                 body,
                 screen,
@@ -265,9 +265,7 @@ fn favorites_grid(
     let body = ui! {
         Column (
             id: "nearby_shelf",
-            grow: 1.0,
-            min_height: 0,
-            min_width: 0,
+            style: StylePreset::EXPAND,
             bg_color: PANEL,
             padding: Padding::all(shelf::INSET),
             row_gap: 4
@@ -278,18 +276,14 @@ fn favorites_grid(
                 console (EmptyFavorites)
             } else {
                 Column (
-                    grow: 1.0,
-                    min_height: 0,
-                    min_width: 0,
-                    row_gap: shelf::GAP,
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
+                    style: (StylePreset::EXPAND, StylePreset::CENTER),
+                    row_gap: shelf::GAP
                 ) {
                     walk ${ 0..grid.plan().grid.rows } with line {
                         Row (
                             width: ${ grid.plan().width() },
                             height: ${ grid.plan().card_height },
-                            shrink: 0.0,
+                            shrink: 0,
                             min_height: 0,
                             column_gap: shelf::GAP
                         ) {
@@ -322,7 +316,7 @@ fn favorites_grid(
 #[compose]
 pub(super) fn page_markers(grid: model!(shelf::Shelf)) -> Entity {
     ui! {
-        Row (height: 4, shrink: 0.0, column_gap: 4, justify: JustifyContent::Center) {
+        Row (height: 4, shrink: 0, column_gap: 4, justify: JustifyContent::Center) {
             walk ${
                 let (first, end, _) = grid.pages();
                 first..end
@@ -361,15 +355,13 @@ fn cartridge_grid(
     ui! {
         Column (
             width: ${ grid.plan().card_width },
-            shrink: 0.0,
+            shrink: 0,
             min_width: 0,
             min_height: 0,
             transform: ${ library.shelf_card_motion().card_transform(key) }
         ) {
             Column (
-                grow: 1.0,
-                min_width: 0,
-                min_height: 0,
+                style: StylePreset::EXPAND,
                 padding: Padding::all(shelf::CARD_INSET),
                 container: true,
                 bg_color: ${ library.shelf_card_motion().card_color(key) }
@@ -386,7 +378,7 @@ fn cartridge_grid(
                 }
                 Row (
                     height: shelf::LABEL_HEIGHT,
-                    shrink: 0.0,
+                    shrink: 0,
                     min_width: 0,
                     container: true,
                     padding: Padding {
@@ -397,7 +389,7 @@ fn cartridge_grid(
                 ) {
                     Text (
                         text: ${ game.name() },
-                        grow: 1.0,
+                        grow: 1,
                         min_width: 0,
                         font: font(24),
                         font_size: 24,
@@ -413,7 +405,7 @@ fn cartridge_grid(
                     library.select(key);
                 }
             } on Tap { library.choose_game(key as u32, key); }
-            View (height: shelf::SHADOW, shrink: 0.0, bg_color: DIVIDER)
+            View (height: shelf::SHADOW, shrink: 0, bg_color: DIVIDER)
         }
     }
 }
@@ -425,11 +417,9 @@ fn cartridge_source(game: model!(Game), _metrics: Metrics) -> Entity {
         .and_then(|index| PLATFORMS.get(index))
         .map_or(Platform::Unknown, |(_, id)| Platform::from_id(id));
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: 0) {
+        Column (style: StylePreset::EXPAND, row_gap: 0) {
             Column (
-                grow: 1.0,
-                min_height: 0,
-                min_width: 0,
+                style: StylePreset::EXPAND,
                 bg_color: DIVIDER,
                 padding: Padding {
                     left: CARTRIDGE_RAIL.into(),
@@ -441,23 +431,21 @@ fn cartridge_source(game: model!(Game), _metrics: Metrics) -> Entity {
             ) {
                 Row (
                     height: CARTRIDGE_CAP,
-                    shrink: 0.0,
+                    shrink: 0,
                     align: AlignItems::Center,
                     column_gap: CARTRIDGE_RAIL
                 ) {
                     cartridge_rivet ()
-                    Column (grow: 1.0, row_gap: 2) {
+                    Column (grow: 1, row_gap: 2) {
                         View (height: 1, bg_color: PANEL)
                         View (height: 1, bg_color: SECONDARY)
                     }
                     cartridge_rivet ()
                 }
-                Row (grow: 1.0, min_height: 0, min_width: 0, column_gap: CARTRIDGE_RAIL * 2) {
+                Row (style: StylePreset::EXPAND, column_gap: CARTRIDGE_RAIL * 2) {
                     cartridge_grip ()
                     Column (
-                        grow: 1.0,
-                        min_height: 0,
-                        min_width: 0,
+                        style: StylePreset::EXPAND,
                         bg_color: DEEP,
                         padding: Padding::all(CARTRIDGE_EDGE)
                     ) {
@@ -467,13 +455,12 @@ fn cartridge_source(game: model!(Game), _metrics: Metrics) -> Entity {
                 }
                 Row (
                     height: CARTRIDGE_CAP,
-                    shrink: 0.0,
+                    shrink: 0,
                     justify: JustifyContent::Center,
                     align: AlignItems::FlexEnd
                 ) {
                     Row (
-                        width: Dimension::percent(64),
-                        height: 4,
+                        frame: (Dimension::percent(64), 4),
                         padding: Padding {
                             left: CARTRIDGE_RAIL.into(),
                             right: CARTRIDGE_RAIL.into(),
@@ -483,7 +470,7 @@ fn cartridge_source(game: model!(Game), _metrics: Metrics) -> Entity {
                         bg_color: DEEP
                     ) {
                         walk 0..CARTRIDGE_CONTACTS with _index {
-                            Column (grow: 1.0, min_width: 0, bg_color: WARNING) {
+                            Column (grow: 1, min_width: 0, bg_color: WARNING) {
                                 View (height: CARTRIDGE_EDGE, bg_color: CLAY)
                             }
                         }
@@ -499,12 +486,12 @@ fn cartridge_grip() -> Entity {
     ui! {
         Column (
             width: CARTRIDGE_RAIL,
-            shrink: 0.0,
+            shrink: 0,
             justify: JustifyContent::Center,
             row_gap: CARTRIDGE_RAIL
         ) {
             walk 0..3 with _index {
-                Column (height: 3, shrink: 0.0, bg_color: SECONDARY) {
+                Column (height: 3, shrink: 0, bg_color: SECONDARY) {
                     View (height: 1, bg_color: PANEL)
                 }
             }
@@ -516,14 +503,12 @@ fn cartridge_grip() -> Entity {
 fn cartridge_rivet() -> Entity {
     ui! {
         Column (
-            width: 3,
-            height: 3,
-            shrink: 0.0,
+            frame: 3,
+            shrink: 0,
             bg_color: SECONDARY,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center
+            style: StylePreset::CENTER
         ) {
-            View (width: 3, height: 1, bg_color: PANEL)
+            View (frame: (3, 1), bg_color: PANEL)
         }
     }
 }

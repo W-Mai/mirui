@@ -262,16 +262,12 @@ fn launcher_deck(
         ..metrics
     };
     ui! {
-        Column (grow: 1.0, min_height: 0, min_width: 0, bg_color: BACKGROUND, container: true) {
+        Column (style: StylePreset::EXPAND, bg_color: BACKGROUND, container: true) {
             background (state, library, deck, metrics)
             Column (
                 id: "nearby_room_scrim",
                 visible: ${ deck.panel() > Fixed::ZERO },
-                position: Position::Absolute,
-                left: 0,
-                top: 0,
-                width: Dimension::percent(100),
-                height: Dimension::percent(100),
+                style: StylePreset::OVERLAY,
                 bg_color: ${ Color::rgba(7, 16, 12, (deck.panel() * Fixed::from_int(185)).to_int() as u8) },
                 padding: metrics.modal_padding(),
                 justify: JustifyContent::Center,
@@ -279,7 +275,7 @@ fn launcher_deck(
             ) {
                 Column (
                     id: "nearby_room_panel",
-                    grow: 1.0,
+                    grow: 1,
                     min_height: 0,
                     border_width: 2,
                     border_color: DIVIDER,
@@ -310,7 +306,7 @@ fn launcher_deck(
 #[compose]
 fn page(screen: Screen, state: model!(DisplayState), library: model!(Launcher)) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: 0, min_width: 0) {
+        Column (style: StylePreset::EXPAND) {
             match screen {
                 Screen :: Favorites => {
                     favorites (state, library)
@@ -333,51 +329,53 @@ fn background(
     let mut view = state.snapshot();
     view.page = super::data::Page::Games;
     let source = ui! {
-        Column (grow: 1.0, min_height: 0, min_width: 0, bg_color: BACKGROUND) [crate::ui::OffscreenRender::default()] {
-            header (&view, state, metrics, true)
-            View (height: metrics.rule_height(), shrink: 0.0, bg_color: WARNING)
-            Column (grow: 1.0, min_height: 0, padding: metrics.page_padding(), row_gap: metrics.gap) {
-                backdrop (Margins)
-                Column (id: "nearby_launcher_deck", grow: 1.0, min_height: 0, min_width: 0, container: true) {
-                    Column (
-                        position: Position::Absolute, width: Dimension::percent(100), top: 0,
-                        height: ${ Dimension::Percent(shelf_share(deck.expansion()) * 100) },
-                        clip_children: true, min_height: 0, container: true
-                    ) {
+            Column (style: StylePreset::EXPAND, bg_color: BACKGROUND) [crate::ui::OffscreenRender::default()] {
+                header (&view, state, metrics, true)
+                View (height: metrics.rule_height(), shrink: 0, bg_color: WARNING)
+                Column (grow: 1, min_height: 0, padding: metrics.page_padding(), row_gap: metrics.gap) {
+                    backdrop (Margins)
+                    Column (id: "nearby_launcher_deck", style: StylePreset::EXPAND, container: true) {
                         Column (
-                            position: Position::Absolute, top: 0, width: Dimension::percent(100),
-                            height: @(id("nearby_launcher_deck").height as height) { height },
-                            transform: ${ shelf_transform(deck.expansion(), deck.height()) },
-                            padding: Padding::all(metrics.gap), min_height: 0
+                            position: Position::Absolute, width: Dimension::FULL, top: 0,
+                            height: ${ Dimension::Percent(shelf_share(deck.expansion()) * 100) },
+                            clip_children: true, min_height: 0, container: true
                         ) {
-                            favorites (state, library)
+                            Column (
+                                position: Position::Absolute, top: 0, width: Dimension::FULL,
+                                height: @(id("nearby_launcher_deck").height as height) { height },
+                                transform: ${ shelf_transform(deck.expansion(), deck.height()) },
+                                padding: Padding::all(metrics.gap), min_height: 0
+                            ) {
+                                favorites (state, library)
+                            }
                         }
-                    }
-                    Column (
-                        visible: ${ deck.expansion() > Fixed::ZERO },
-                        position: Position::Absolute, width: Dimension::percent(100), top: 0,
-                        height: ${ Dimension::Percent(catalog_share(deck.expansion()) * 100) },
-                        transform: ${ crate::types::Transform::translate(Fixed::ZERO, deck.height() * shelf_share(deck.expansion())) },
-                        clip_children: true, min_height: 0, container: true
-                    ) {
                         Column (
-                            position: Position::Absolute, top: 0, width: Dimension::percent(100),
-                            height: @(id("nearby_launcher_deck").height as height) { height * FULL },
-                            transform: ${ transform(deck.expansion(), deck.height() * FULL) },
-                            padding: Padding::all(metrics.gap), min_height: 0
+                            visible: ${ deck.expansion() > Fixed::ZERO },
+                            position: Position::Absolute, width: Dimension::FULL, top: 0,
+                            height: ${ Dimension::Percent(catalog_share(deck.expansion()) * 100) },
+                            transform: ${ crate::types::Transform::translate(Fixed::ZERO, deck.height() * shelf_share(deck.expansion())) },
+                            clip_children: true, min_height: 0, container: true
                         ) {
-                            PageView (
-                                id: "nearby_launcher_pages", grow: 1.0, min_height: 0, min_width: 0,
-                                page: ${ library.catalog_screen() }, transition: ${ library.transition() }
-                            ) on CreatePage(create_page::callback(state))
+                            Column (
+                                position: Position::Absolute, top: 0, width: Dimension::FULL,
+                                height: @(id("nearby_launcher_deck").height as height) { height * FULL },
+                                transform: ${ transform(deck.expansion(), deck.height() * FULL) },
+                                padding: Padding::all(metrics.gap), min_height: 0
+                            ) {
+                                PageView (
+    id: "nearby_launcher_pages",
+    style: StylePreset::EXPAND,
+    page: ${ library.catalog_screen() },
+    transition: ${ library.transition() }
+    ) on CreatePage(create_page::callback(state))
+                            }
                         }
-                    }
-                } on SizeChanged { deck.set_height(event.new.height); }
-                footer (&view, state, metrics, true)
-            }
+                    } on SizeChanged { deck.set_height(event.new.height); }
+                    footer (&view, state, metrics, true)
+                }
 
-        }
-    };
+            }
+        };
     ui! {
         frozen_backdrop (source, state)
     }

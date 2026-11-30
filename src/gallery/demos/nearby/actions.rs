@@ -117,30 +117,20 @@ fn graphical_overlay(
     metrics: Metrics,
 ) -> Entity {
     ui! {
-        View (
-            position: Position::Absolute,
-            left: 0,
-            top: 0,
-            width: Dimension::percent(100),
-            height: Dimension::percent(100)
-        ) [
+        View (style: StylePreset::OVERLAY) [
             crate::ui::IgnoreHitTest,
         ] {
             if ${ state.active() && state.menu() } {
                 Column (
                     id: "nearby_actions_scrim",
-                    position: Position::Absolute,
-                    left: 0,
-                    top: 0,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
+                    style: StylePreset::OVERLAY,
                     padding: metrics.modal_padding(),
                     justify: JustifyContent::Center,
                     bg_color: Color::rgba(7, 16, 12, 185)
                 ) {
                     Column (
                         id: "nearby_actions_panel",
-                        grow: 1.0,
+                        grow: 1,
                         min_height: 0,
                         padding: Padding::all(metrics.gap * 2),
                         row_gap: metrics.gap,
@@ -154,32 +144,30 @@ fn graphical_overlay(
                         } else {
                             overlay_label (state, None)
                         }
-                        View (height: metrics.rule_height(), bg_color: WARNING, shrink: 0.0)
-                        Row (grow: 1.0, min_height: 0, column_gap: metrics.gap * 2) {
+                        View (height: metrics.rule_height(), bg_color: WARNING, shrink: 0)
+                        Row (grow: 1, min_height: 0, column_gap: metrics.gap * 2) {
                             if ${ state.configuration_active() || state.saves_active() } {
                                 configuration_or_saves_panel (state, metrics)
                             } else {
-                                Column (grow: 1.0, min_width: 0, min_height: 0) {
+                                Column (style: StylePreset::EXPAND) {
                                     if ${ state.wifi_active() } {
                                         wifi_panel (state, metrics)
                                     } else {
-                                        Column (grow: 1.0, min_height: 0, min_width: 0) {
+                                        Column (style: StylePreset::EXPAND) {
                                             if ${ state.overlay() == Some(Overlay::Controls) } {
                                                 level_panel (state, display, metrics)
                                             } else {
-                                                Column (grow: 1.0, min_width: 0, min_height: 0) {
+                                                Column (style: StylePreset::EXPAND) {
                                                     if ${ state.detail_active() } {
                                                         details_panel (state, metrics)
                                                     } else {
                                                         Column (
-                                                            grow: 1.0,
-                                                            min_width: 0,
-                                                            min_height: 0,
+                                                            style: StylePreset::EXPAND,
                                                             row_gap: metrics.gap
                                                         ) {
                                                             walk ${ 0_usize..state.item_count().div_ceil(2) } with line by line {
                                                                 Row (
-                                                                    grow: 1.0,
+                                                                    grow: 1,
                                                                     min_height: 0,
                                                                     column_gap: metrics.gap
                                                                 ) {
@@ -207,7 +195,7 @@ fn graphical_overlay(
                         }
                         Row (
                             height: metrics.footer_height(),
-                            shrink: 0.0,
+                            shrink: 0,
                             column_gap: metrics.gap * 2,
                             align: AlignItems::Center
                         ) {
@@ -215,16 +203,14 @@ fn graphical_overlay(
                                 configuration_or_saves_hints (state, metrics)
                             } else {
                                 Row (
-                                    grow: 1.0,
-                                    min_width: 0,
-                                    min_height: 0,
+                                    style: StylePreset::EXPAND,
                                     align: AlignItems::Center
                                 ) {
                                     if ${ state.wifi_active() } {
                                         wifi_hints (state, metrics)
                                     } else {
                                         Row (
-                                            grow: 1.0,
+                                            grow: 1,
                                             min_width: 0,
                                             column_gap: metrics.gap * 2,
                                             align: AlignItems::Center
@@ -256,7 +242,7 @@ fn graphical_overlay(
                                             }
                                             control_key ("B", metrics, false)
                                             control_label ("返回", metrics)
-                                            Column (grow: 1.0, min_width: 0) {
+                                            Column (grow: 1, min_width: 0) {
                                                 action_reason (state, metrics)
                                             }
                                         }
@@ -275,12 +261,12 @@ fn graphical_overlay(
 #[compose]
 fn level_panel(state: model!(Launcher), display: model!(DisplayState), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: metrics.gap) {
+        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
             level_row (state, 0, metrics)
             level_row (state, 1, metrics)
             Row (
                 height: metrics.action_height() + 4,
-                shrink: 0.0,
+                shrink: 0,
                 column_gap: metrics.gap,
                 min_height: 0
             ) {
@@ -338,11 +324,9 @@ fn level_drag(
 #[compose]
 fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: if metrics.compact { 60 } else { 76 }, min_width: 0) {
+        Column (grow: 1, min_height: if metrics.compact { 60 } else { 76 }, min_width: 0) {
             Row (
-                grow: 1.0,
-                min_height: 0,
-                min_width: 0,
+                style: StylePreset::EXPAND,
                 column_gap: metrics.gap,
                 padding: Padding::all(metrics.gap),
                 align: AlignItems::Center,
@@ -368,25 +352,24 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                 },
             ] {
                 View (
-                    width: 3,
-                    height: Dimension::percent(100),
-                    shrink: 0.0,
+                    frame: (3, Dimension::FULL),
+                    shrink: 0,
                     bg_color: ${ if state.menu_selection() == index { ACCENT } else { DIVIDER } }
                 )
-                Column (width: 32, height: 32, shrink: 0.0) {
+                Column (frame: 32, shrink: 0) {
                     action_icon (state, index)
                 }
-                Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: 4) {
+                Column (style: StylePreset::EXPAND, row_gap: 4) {
                     Row (
                         height: 24,
                         min_width: 0,
-                        shrink: 0.0,
+                        shrink: 0,
                         align: AlignItems::Center,
                         column_gap: metrics.gap
                     ) {
                         Text (
                             text: ${ state.item(index).map(|item| item.name).unwrap_or_default() },
-                            grow: 1.0,
+                            grow: 1,
                             min_width: 0,
                             font: font(24),
                             font_size: 24,
@@ -396,8 +379,7 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                             FONT_PAINT,
                         ]
                         View (
-                            width: 4,
-                            height: 4,
+                            frame: 4,
                             bg_color: ${ if state.level(index).is_some_and(|level| level.pending) { WARNING } else { PANEL } }
                         )
                         Text (
@@ -408,7 +390,7 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                                     .map_or_else(|| "--".into(), |value| alloc::format!("{value}%"))
                             },
                             width: 60,
-                            shrink: 0.0,
+                            shrink: 0,
                             font: font(24),
                             font_size: 24,
                             text_color: ${ action_foreground(&state, index) },
@@ -418,10 +400,9 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                         ]
                     }
                     View (
-                        height: 14,
-                        width: Dimension::percent(100),
+                        frame: (Dimension::FULL, 14),
                         min_width: 0,
-                        shrink: 0.0,
+                        shrink: 0,
                         container: true,
                         bg_color: BACKGROUND,
                         border_width: 1,
@@ -431,7 +412,7 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                             position: Position::Absolute,
                             left: 0,
                             top: 0,
-                            height: Dimension::percent(100),
+                            height: Dimension::FULL,
                             width: ${ Dimension::Percent(state.level_positions()[index]) },
                             bg_color: ACCENT
                         )
@@ -440,8 +421,7 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                                 position: Position::Absolute,
                                 left: Dimension::percent(segment * 5),
                                 top: 0,
-                                height: Dimension::percent(100),
-                                width: 2,
+                                frame: (2, Dimension::FULL),
                                 bg_color: BACKGROUND
                             )
                         }
@@ -450,8 +430,7 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                                 position: Position::Absolute,
                                 left: ${ Dimension::Percent(state.level_positions()[index]) },
                                 top: -4,
-                                width: 10,
-                                height: 22,
+                                frame: (10, 22),
                                 bg_color: WARNING,
                                 border_width: 2,
                                 border_color: FOREGROUND
@@ -479,9 +458,7 @@ fn action_tile(
 ) -> Entity {
     ui! {
         Column (
-            grow: 1.0,
-            min_width: 0,
-            min_height: 0,
+            style: StylePreset::EXPAND,
             transform: ${
                 crate::types::Transform::translate(
                     Fixed::ZERO,
@@ -496,13 +473,9 @@ fn action_tile(
             }
         ) {
             Column (
-                grow: 1.0,
-                min_width: 0,
-                min_height: 0,
+                style: (StylePreset::EXPAND, StylePreset::CENTER),
                 padding: Padding::all(metrics.gap),
                 row_gap: metrics.gap / 2,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center,
                 bg_color: ${
                     if state.menu_selection() == index
                         && state.item(index).is_some_and(|item| item.enabled)
@@ -521,17 +494,17 @@ fn action_tile(
                 },
             ] {
                 Row (
-                    grow: 1.0,
+                    grow: 1,
                     min_height: 0,
-                    width: Dimension::percent(100),
+                    width: Dimension::FULL,
                     column_gap: metrics.gap,
                     align: AlignItems::Center
                 ) {
-                    Column (width: 32, height: 32, shrink: 0.0) {
+                    Column (frame: 32, shrink: 0) {
                         action_icon (state, index)
                     }
                     Column (
-                        grow: 1.0,
+                        grow: 1,
                         min_width: 0,
                         row_gap: metrics.gap / 2,
                         justify: JustifyContent::Center
@@ -554,7 +527,7 @@ fn action_value(state: model!(Launcher), index: usize, metrics: Metrics) -> Enti
     ui! {
         Column (
             visible: ${ state.item(index).is_some_and(|item| !item.value.is_empty()) },
-            shrink: 0.0
+            shrink: 0
         ) {
             text_block (
                 ${ state.item(index).map(|item| item.value).unwrap_or_default() },
@@ -664,15 +637,15 @@ fn item_glyph(item: Option<super::launcher::MenuItem>) -> ActionGlyph {
 pub(super) fn action_icon(state: model!(Launcher), index: usize) -> Entity {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             min_height: 16,
             max_height: 32,
-            width: Dimension::percent(100),
+            width: Dimension::FULL,
             align: AlignItems::Center
         ) {
             if ${ state.item(index).is_some_and(|item| item.action == MenuAction::CycleTheme) } {
                 Row (
-                    grow: 1.0,
+                    grow: 1,
                     width: Dimension::percent(70),
                     column_gap: 3,
                     padding: Padding::all(2),
@@ -681,11 +654,11 @@ pub(super) fn action_icon(state: model!(Launcher), index: usize) -> Entity {
                     border_color: ${ action_foreground(&state, index) }
                 ) {
                     walk [ACCENT, WARNING, CLAY, SKY].into_iter() with color {
-                        View (grow: 1.0, height: Dimension::percent(100), bg_color: color)
+                        View (grow: 1, height: Dimension::FULL, bg_color: color)
                     }
                 }
             } else {
-                Column (width: 32, grow: 1.0, min_height: 0) {
+                Column (width: 32, grow: 1, min_height: 0) {
                     walk ${ core::iter::once((item_glyph(state.item(index)), action_foreground(&state, index))) } with icon by icon {
                         Image (
                             src: match icon.0 {
@@ -799,8 +772,7 @@ pub(super) fn action_icon(state: model!(Launcher), index: usize) -> Entity {
                                 }
                             },
                             viewbox: 16,
-                            width: 32,
-                            height: Dimension::percent(100),
+                            frame: (32, Dimension::FULL),
                             color: icon.1
                         )
                     }
@@ -835,7 +807,7 @@ fn overlay_label(state: model!(Launcher), index: Option<usize>) -> Entity {
 #[compose]
 fn configuration_or_saves_panel(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0) {
+        Column (style: StylePreset::EXPAND) {
             if ${ state.saves_active() } {
                 saves_panel (state.saves(), metrics)
             } else {
@@ -847,7 +819,7 @@ fn configuration_or_saves_panel(state: model!(Launcher), metrics: Metrics) -> En
 #[compose]
 fn configuration_or_saves_hints(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Row (grow: 1.0, min_width: 0, min_height: 0) {
+        Row (style: StylePreset::EXPAND) {
             if ${ state.saves_active() } {
                 saves_hints (state.saves(), metrics)
             } else {

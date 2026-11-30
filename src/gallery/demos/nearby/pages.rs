@@ -18,7 +18,7 @@ pub(super) fn page(
     room: bool,
 ) -> Entity {
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0, bg_color: BACKGROUND, clip_children: true) {
+        Column (style: StylePreset::EXPAND, bg_color: BACKGROUND, clip_children: true) {
             mounted_contents (view, state, metrics, room)
         }
     }
@@ -39,8 +39,7 @@ fn mounted_contents(
             border_color: ACCENT,
             border_width: 0,
             position: Position::Absolute,
-            width: 0,
-            height: 0
+            frame: 0
         ) [
             crate::ui::IgnoreHitTest,
             super::input::SelectionFrame {
@@ -70,9 +69,7 @@ fn contents(view: &Snapshot, state: model!(DisplayState), metrics: Metrics) -> E
     let page = view.page;
     ui! {
         Column (
-            grow: 1.0,
-            min_width: 0,
-            min_height: 0,
+            style: StylePreset::EXPAND,
             bg_color: BACKGROUND
         ) {
             header (
@@ -83,31 +80,31 @@ fn contents(view: &Snapshot, state: model!(DisplayState), metrics: Metrics) -> E
             )
             View (
                 height: metrics.rule_height(),
-                shrink: 0.0,
+                shrink: 0,
                 bg_color: WARNING
             )
             Column (
-                grow: 1.0,
+                grow: 1,
                 min_height: 0,
                 padding: metrics.page_padding(),
                 row_gap: metrics.gap
             ) {
                 backdrop (Margins)
                 Column (
-                    grow: 1.0,
+                    grow: 1,
                     min_height: 0,
                     row_gap: if page == Page::Lobby { 0 } else { metrics.gap }
                 ) {
                     if page != Page::Games {
                         Row (
                             height: if page == Page::Lobby { 0 } else { i32::from(metrics.title) + 8 },
-                            shrink: 0.0,
+                            shrink: 0,
                             align: AlignItems::Center,
                             column_gap: metrics.gap
                         ) {
                             Text (
                                 text: ${ if page == Page::Lobby { String::new() } else { state.heading() } },
-                                grow: 1.0,
+                                grow: 1,
                                 min_width: 0,
                                 height: Dimension::Content,
                                 min_height: if page == Page::Lobby { 0 } else { i32::from(metrics.title) + 8 },
@@ -121,14 +118,13 @@ fn contents(view: &Snapshot, state: model!(DisplayState), metrics: Metrics) -> E
                             Row (
                                 width: if page == Page::Lobby { 0 } else { 36 },
                                 clip_children: true,
-                                shrink: 0.0,
+                                shrink: 0,
                                 align: AlignItems::Center,
                                 justify: JustifyContent::SpaceBetween
                             ) {
                                 walk 0_usize..3 with index {
                                     View (
-                                        width: 6,
-                                        height: 6,
+                                        frame: 6,
                                         bg_color: ${ state.activity()[index] }
                                     )
                                 }
@@ -138,10 +134,12 @@ fn contents(view: &Snapshot, state: model!(DisplayState), metrics: Metrics) -> E
                     if ${ !(page == Page::Games && state.status().is_empty()) } {
                         Text (
                             text: ${ if page == Page::Lobby { "" } else { state.status() } },
-                            height: if page == Page::Lobby { Dimension::px(0) } else { Dimension::Content },
+                            frame: (
+                                Dimension::FULL,
+                                if page == Page::Lobby { Dimension::px(0) } else { Dimension::Content },
+                            ),
                             min_height: if page == Page::Lobby { 0 } else { i32::from(metrics.small) + LABEL_LEADING },
-                            shrink: 0.0,
-                            width: Dimension::percent(100),
+                            shrink: 0,
                             min_width: 0,
                             font: font(metrics.small),
                             font_size: metrics.small,

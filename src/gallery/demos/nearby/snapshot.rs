@@ -40,11 +40,7 @@ pub(super) fn backdrop_snapshot(
 pub(super) fn frozen_backdrop(source: Entity, state: model!(super::model::DisplayState)) -> Entity {
     ui! {
         View (
-            position: Position::Absolute,
-            left: 0,
-            top: 0,
-            width: Dimension::percent(100),
-            height: Dimension::percent(100),
+            style: StylePreset::OVERLAY,
             visible: ${
                 state.return_to_launcher() || state.launcher().deck().panel() > Fixed::ZERO
                     || state.launcher().menu()

@@ -10,16 +10,16 @@ use alloc::string::String;
 pub(super) fn details_panel(state: model!(Launcher), metrics: Metrics) -> Entity {
     use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
     ui! {
-        Column (grow: 1.0, min_height: 0, min_width: 0, row_gap: metrics.gap) {
+        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
             Row (
                 height: 12 + LABEL_LEADING,
-                shrink: 0.0,
+                shrink: 0,
                 min_width: 0,
                 column_gap: metrics.gap
             ) {
                 Text (
                     text: ${ state.detail_heading() },
-                    grow: 1.0,
+                    grow: 1,
                     min_width: 0,
                     font: font(12),
                     font_size: 12,
@@ -31,7 +31,7 @@ pub(super) fn details_panel(state: model!(Launcher), metrics: Metrics) -> Entity
                 Text (
                     text: ${ state.detail_platform() },
                     width: Dimension::Content,
-                    shrink: 0.0,
+                    shrink: 0,
                     font: font(12),
                     font_size: 12,
                     text_color: SECONDARY
@@ -40,9 +40,7 @@ pub(super) fn details_panel(state: model!(Launcher), metrics: Metrics) -> Entity
                 ]
             }
             Column (
-                grow: 1.0,
-                min_height: 0,
-                min_width: 0,
+                style: StylePreset::EXPAND,
                 clip_children: true,
                 scroll_offset: ${
                     ScrollOffset {
@@ -74,7 +72,7 @@ fn detail_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity
                 state.detail_size(index, metrics.gap)
                     + Fixed::from_int(metrics.shadow_height() + metrics.gap)
             },
-            shrink: 0.0,
+            shrink: 0,
             min_width: 0,
             padding: Padding {
                 bottom: Dimension::px(metrics.gap),
@@ -95,7 +93,7 @@ fn detail_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity
         ) {
             Row (
                 height: ${ state.detail_size(index, metrics.gap) },
-                shrink: 0.0,
+                shrink: 0,
                 min_width: 0,
                 padding: Padding::all(metrics.gap),
                 column_gap: metrics.gap,
@@ -108,15 +106,15 @@ fn detail_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity
                     layout: ActionLayout::Details,
                 },
             ] {
-                View (width: 3, height: 40, shrink: 0.0, bg_color: ACCENT)
-                Column (grow: 1.0, min_width: 0, height: Dimension::percent(100), row_gap: 4) {
+                View (frame: (3, 40), shrink: 0, bg_color: ACCENT)
+                Column (grow: 1, min_width: 0, height: Dimension::FULL, row_gap: 4) {
                     detail_text (state, index, 0, 24)
                     detail_text (state, index, 1, 12)
                     if ${ state.menu_selection() == index && state.detail_expanded() } {
                         View (height: 1, bg_color: DIVIDER)
                         Column (
                             height: ${ state.detail_facts_size(index, metrics.gap) },
-                            shrink: 0.0,
+                            shrink: 0,
                             min_width: 0,
                             row_gap: metrics.gap
                         ) {
@@ -126,7 +124,7 @@ fn detail_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity
                         }
                     }
                 }
-                Column (width: 24, height: 24, shrink: 0.0) {
+                Column (frame: 24, shrink: 0) {
                     action_icon (state, index)
                 }
             } on Tap {
@@ -149,11 +147,10 @@ fn detail_text(state: model!(Launcher), index: usize, part: usize, size: u16) ->
                     _ => String::new(),
                 }
             },
-            height: Dimension::Content,
-            width: Dimension::percent(100),
+            frame: (Dimension::FULL, Dimension::Content),
             min_height: i32::from(size) + ROW_LEADING,
             min_width: 0,
-            shrink: 0.0,
+            shrink: 0,
             font: font(size),
             font_size: size,
             text_color: if part == 1 { SECONDARY } else { FOREGROUND },
@@ -173,23 +170,23 @@ fn detail_fact(state: model!(Launcher), index: usize, field: usize, metrics: Met
     ui! {
         Column (
             height: ${ state.detail_fact_height(index, field) + Fixed::ONE },
-            shrink: 0.0,
+            shrink: 0,
             min_width: 0
         ) {
             Row (
                 height: ${ state.detail_fact_height(index, field) },
-                shrink: 0.0,
+                shrink: 0,
                 min_width: 0,
                 column_gap: metrics.gap
             ) {
-                Column (width: Dimension::percent(20), min_width: 56, shrink: 0.0) {
+                Column (width: Dimension::percent(20), min_width: 56, shrink: 0) {
                     detail_fact_text (state, index, field, false)
                 }
-                Column (grow: 1.0, min_width: 0) {
+                Column (grow: 1, min_width: 0) {
                     detail_fact_text (state, index, field, true)
                 }
             }
-            View (height: 1, shrink: 0.0, bg_color: DIVIDER)
+            View (height: 1, shrink: 0, bg_color: DIVIDER)
         }
     }
 }
@@ -204,11 +201,10 @@ fn detail_fact_text(state: model!(Launcher), index: usize, field: usize, value: 
                     if value { fact.value } else { fact.label }
                 }
             },
-            width: Dimension::percent(100),
-            height: Dimension::Content,
+            frame: (Dimension::FULL, Dimension::Content),
             min_height: 12 + ROW_LEADING,
             min_width: 0,
-            shrink: 0.0,
+            shrink: 0,
             font: font(12),
             font_size: 12,
             text_color: if value { FOREGROUND } else { SECONDARY },

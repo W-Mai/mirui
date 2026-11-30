@@ -29,19 +29,15 @@ pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metr
         ]
     };
     ui! {
-        Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
-            Row (grow: 1.0, min_height: 0, column_gap: metrics.choice_gap()) {
+        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+            Row (grow: 1, min_height: 0, column_gap: metrics.choice_gap()) {
                 walk cards.into_iter() with card {
                     Column (
-                        grow: 1.0,
-                        min_width: 0,
-                        min_height: 0,
+                        style: StylePreset::EXPAND,
                         transform: ${ state.card_motion().card_transform(card.0) }
                     ) {
                         Column (
-                            grow: 1.0,
-                            min_width: 0,
-                            min_height: 0,
+                            style: StylePreset::EXPAND,
                             padding: metrics.card_padding(),
                             row_gap: metrics.gap,
                             bg_color: ${ state.card_motion().card_color(card.0) }
@@ -52,7 +48,7 @@ pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metr
                             },
                         ] {
                             View (
-                                grow: 1.0,
+                                grow: 1,
                                 min_height: metrics.choice_art_height(),
                                 clip_children: true
                             ) [
@@ -68,8 +64,7 @@ pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metr
                                     position: Position::Absolute,
                                     left: 6,
                                     top: 6,
-                                    width: 24,
-                                    height: 20,
+                                    frame: (24, 20),
                                     font: font(metrics.small),
                                     font_size: metrics.small,
                                     bg_color: BACKGROUND,
@@ -83,9 +78,8 @@ pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metr
                             if !metrics.tiny {
                                 Text (
                                     card.2,
-                                    width: Dimension::percent(100),
+                                    frame: (Dimension::FULL, Dimension::Content),
                                     min_width: 0,
-                                    height: Dimension::Content,
                                     font: font(metrics.small),
                                     font_size: metrics.small,
                                     text_color: SECONDARY,
@@ -102,7 +96,7 @@ pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metr
             if ${ page == Page::Mode && state.current_game() } {
                 Row (
                     height: 36,
-                    shrink: 0.0,
+                    shrink: 0,
                     bg_color: PANEL,
                     padding: Padding::all(6),
                     transform: ${ state.card_motion().card_transform(2) }

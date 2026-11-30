@@ -48,9 +48,9 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
     let modal_layout = ActionLayout::SavesModal;
     let list_layout = ActionLayout::SavesList;
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: metrics.gap) {
+        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
             text_block (${ state.identity() }, SECONDARY, BODY_SIZE, Start, 0, 1)
-            Row (height: 24, shrink: 0.0, column_gap: metrics.gap) {
+            Row (height: 24, shrink: 0, column_gap: metrics.gap) {
                 walk 0_usize..3 with index {
                     tab (state, index, metrics)
                 }
@@ -60,9 +60,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
             }
             if ${ state.busy() } {
                 Column (
-                    grow: 1.0,
-                    min_width: 0,
-                    min_height: 0,
+                    style: StylePreset::EXPAND,
                     justify: JustifyContent::Center,
                     row_gap: metrics.gap * 3
                 ) {
@@ -80,8 +78,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                             position: Position::Absolute,
                             left: ${ Dimension::Percent(state.span_end() * Fixed::from_int(100)) },
                             top: 0,
-                            width: 2,
-                            height: 8
+                            frame: (2, 8)
                         ) [
                             ActionAnchor::Item {
                                 index: 0,
@@ -91,18 +88,16 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                     }
                 }
             } else {
-                Column (grow: 1.0, min_width: 0, min_height: 0, container: true) {
+                Column (style: StylePreset::EXPAND, container: true) {
                     walk ${ core::iter::once(state.tab()) } with tab by tab {
-                        Row (grow: 1.0, min_height: 0, min_width: 0, column_gap: metrics.gap * 2) {
+                        Row (style: StylePreset::EXPAND, column_gap: metrics.gap * 2) {
                             if tab == Tab::Session {
                                 Column (
-                                    grow: 1.0,
-                                    min_width: 0,
-                                    min_height: 0,
+                                    style: StylePreset::EXPAND,
                                     row_gap: metrics.gap
                                 ) {
                                     reading (state, metrics)
-                                    View (height: 2, width: 2) [
+                                    View (frame: 2) [
                                         ActionAnchor::Item {
                                             index: 0,
                                             layout: ActionLayout::SavesList,
@@ -128,9 +123,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                                         );
                                 }
                                 Column (
-                                    grow: 1.0,
-                                    min_width: 0,
-                                    min_height: 0,
+                                    style: StylePreset::EXPAND,
                                     row_gap: metrics.gap
                                 ) {
                                     preview (state, metrics)
@@ -141,19 +134,13 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                     }
                     walk ${ state.modal().then(|| state.page()) } with page by page {
                         Column (
-                            position: Position::Absolute,
-                            left: 0,
-                            top: 0,
-                            width: Dimension::percent(100),
-                            height: Dimension::percent(100),
+                            style: StylePreset::OVERLAY,
                             bg_color: Color::rgba(7, 16, 12, 180),
                             padding: Padding::all(metrics.gap),
                             justify: JustifyContent::Center
                         ) {
                             Column (
-                                grow: 1.0,
-                                min_width: 0,
-                                min_height: 0,
+                                style: StylePreset::EXPAND,
                                 padding: Padding::all(metrics.gap),
                                 row_gap: metrics.gap,
                                 bg_color: BACKGROUND,
@@ -163,9 +150,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                             ) {
                                 if page == Page::Options {
                                     Column (
-                                        grow: 1.0,
-                                        min_width: 0,
-                                        min_height: 0,
+                                        style: StylePreset::EXPAND,
                                         row_gap: metrics.gap
                                     ) {
                                         walk ${ state.window() } with index by index {
@@ -180,9 +165,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                                     }
                                 } else {
                                     Column (
-                                        grow: 1.0,
-                                        min_width: 0,
-                                        min_height: 0,
+                                        style: StylePreset::EXPAND,
                                         row_gap: metrics.gap
                                     ) {
                                         if page == Page::Room {
@@ -205,18 +188,18 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                                                 4
                                             )
                                         }
-                                        Column (grow: 1.0, min_height: 0, min_width: 0) {
+                                        Column (style: StylePreset::EXPAND) {
                                             if page == Page::Location {
                                                 reading (state, metrics)
                                             } else {
                                                 facts (state, metrics)
                                             }
                                         }
-                                        View (grow: 1.0, min_height: 0)
+                                        View (grow: 1, min_height: 0)
                                         Row (
                                             height: metrics.save_row_height(),
                                             min_width: 0,
-                                            shrink: 0.0,
+                                            shrink: 0,
                                             column_gap: metrics.gap
                                         ) {
                                             walk ${ 0_usize..state.count() } with index by index {
@@ -237,7 +220,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
 #[compose]
 fn tab(state: model!(Manager), index: usize, _metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: 2) {
+        Column (style: StylePreset::EXPAND, row_gap: 2) {
             Text (
                 text: ["即时存档", "游戏进度", "联机"][index],
                 font: font(BODY_SIZE),
@@ -281,12 +264,10 @@ fn row(
             grow: if horizontal { 1.0 } else { 0.0 },
             min_width: 0,
             height: metrics.save_row_height(),
-            shrink: 0.0
+            shrink: 0
         ) {
             Row (
-                grow: 1.0,
-                min_height: 0,
-                min_width: 0,
+                style: StylePreset::EXPAND,
                 padding: Padding::all(metrics.gap),
                 column_gap: metrics.gap,
                 align: AlignItems::Center,
@@ -323,8 +304,8 @@ fn row(
                     layout,
                 },
             ] {
-                View (width: 3, height: 24, shrink: 0.0, bg_color: ACCENT)
-                Column (grow: 1.0, min_width: 0, min_height: 0, row_gap: 2) {
+                View (frame: (3, 24), shrink: 0, bg_color: ACCENT)
+                Column (style: StylePreset::EXPAND, row_gap: 2) {
                     text_block (
                         ${ if modal { state.row(index).0 } else { state.record_row(index).0 } },
                         FOREGROUND,
@@ -355,7 +336,7 @@ fn facts(state: model!(Manager), metrics: Metrics) -> Entity {
         Column (
             min_width: 0,
             height: ${ state.facts_extent(metrics.gap) },
-            shrink: 0.0,
+            shrink: 0,
             row_gap: metrics.gap
         ) {
             walk ${ 0_usize..state.fact_count() } with index by index {
@@ -367,8 +348,8 @@ fn facts(state: model!(Manager), metrics: Metrics) -> Entity {
 #[compose]
 fn fact(state: model!(Manager), index: usize) -> Entity {
     ui! {
-        Row (min_width: 0, height: ${ state.fact_extent(index) }, shrink: 0.0, column_gap: 4) {
-            Column (width: 60, min_height: i32::from(BODY_SIZE), shrink: 0.0) {
+        Row (min_width: 0, height: ${ state.fact_extent(index) }, shrink: 0, column_gap: 4) {
+            Column (width: 60, min_height: i32::from(BODY_SIZE), shrink: 0) {
                 text_block (
                     ${ state.fact(index).map(|f| f.label).unwrap_or_default() },
                     SECONDARY,
@@ -378,11 +359,10 @@ fn fact(state: model!(Manager), index: usize) -> Entity {
                     1
                 )
             }
-            Column (grow: 1.0, min_width: 0, min_height: i32::from(BODY_SIZE)) {
+            Column (grow: 1, min_width: 0, min_height: i32::from(BODY_SIZE)) {
                 Text (
                     text: ${ state.fact(index).map(|f| f.value).unwrap_or_default() },
-                    height: Dimension::Content,
-                    width: Dimension::percent(100),
+                    frame: (Dimension::FULL, Dimension::Content),
                     min_width: 0,
                     min_height: i32::from(BODY_SIZE),
                     font: font(BODY_SIZE),
@@ -400,7 +380,7 @@ fn fact(state: model!(Manager), index: usize) -> Entity {
 fn preview(state: model!(Manager), _metrics: Metrics) -> Entity {
     ui! {
         View (
-            grow: 1.0,
+            grow: 1,
             min_height: 48,
             min_width: 0,
             container: true,
@@ -411,28 +391,20 @@ fn preview(state: model!(Manager), _metrics: Metrics) -> Entity {
         ) {
             Row (
                 position: Position::Absolute,
-                left: Dimension::percent(50),
-                top: Dimension::percent(50),
-                width: 32,
-                height: 32,
+                left: Dimension::HALF,
+                top: Dimension::HALF,
+                frame: 32,
                 transform: ${ crate::types::Transform::translate(Fixed::from_int(-16), Fixed::from_int(-16)) }
             ) {
                 Image (
                     src: path!(M 2 1 H 12 L 15 4 V 15 H 1 V 1 Z M 4 2 V 6 H 11 V 2 Z M 4 9 V 14 H 12 V 9 Z),
                     viewbox: 16,
-                    width: 32,
-                    height: 32,
+                    frame: 32,
                     color: SECONDARY
                 )
             }
             if ${ !state.image().is_empty() } {
-                Column (
-                    position: Position::Absolute,
-                    left: 0,
-                    top: 0,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100)
-                ) {
+                Column (style: StylePreset::OVERLAY) {
                     Image (
                         src: ${ state.image() },
                         position: Position::Absolute,
@@ -449,14 +421,14 @@ fn preview(state: model!(Manager), _metrics: Metrics) -> Entity {
 #[compose]
 pub(super) fn hints(state: model!(Manager), metrics: Metrics) -> Entity {
     ui! {
-        Row (grow: 1.0, min_width: 0, align: AlignItems::Center, column_gap: metrics.gap) {
+        Row (grow: 1, min_width: 0, align: AlignItems::Center, column_gap: metrics.gap) {
             if ${ !state.busy() && state.tab() != Tab::Session } {
                 control_key ("A", metrics, true)
                 control_label ("确认", metrics)
             }
             control_key ("B", metrics, false)
             control_label ("返回", metrics)
-            View (grow: 1.0, min_width: 0)
+            View (grow: 1, min_width: 0)
             if ${ !state.busy() && state.page() == Page::Browse && state.tab() != Tab::Session } {
                 control_key ("X", metrics, false)
                 control_label ("操作", metrics)
@@ -473,9 +445,7 @@ pub(super) fn hints(state: model!(Manager), metrics: Metrics) -> Entity {
 fn reading(state: model!(Manager), metrics: Metrics) -> Entity {
     ui! {
         Column (
-            grow: 1.0,
-            min_width: 0,
-            min_height: 0,
+            style: StylePreset::EXPAND,
             clip_children: true,
             scroll_offset: ${
                 crate::input::event::scroll::ScrollOffset {

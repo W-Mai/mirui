@@ -44,8 +44,7 @@ pub(super) fn text_block(
     ui! {
         Text (
             text: ${ content },
-            width: Dimension::percent(100),
-            height: Dimension::Content,
+            frame: (Dimension::FULL, Dimension::Content),
             min_width: 0,
             min_height: i32::from(size) + leading,
             font: font(size),
@@ -104,7 +103,7 @@ pub(super) fn guidance(state: model!(DisplayState), metrics: Metrics) -> Entity 
                 }
             },
             min_height: 0,
-            shrink: 0.0
+            shrink: 0
         ) {
             if ${ !state.next().is_empty() && state.next() != state.status() } {
                 live_label (state, Next, metrics.small, SECONDARY, Center)
@@ -118,10 +117,9 @@ pub(super) fn control_key(key: &str, metrics: Metrics, primary: bool) -> Entity 
     ui! {
         Text (
             key.to_owned(),
-            width: Dimension::Content,
+            frame: (Dimension::Content, metrics.keycap_size()),
             min_width: metrics.keycap_size(),
-            height: metrics.keycap_size(),
-            shrink: 0.0,
+            shrink: 0,
             padding: Padding {
                 left: metrics.control_gap().into(),
                 right: metrics.control_gap().into(),
@@ -143,14 +141,13 @@ pub(super) fn control_label(content: prop!(String), metrics: Metrics) -> Entity 
     ui! {
         Text (
             text: ${ content },
-            width: Dimension::Content,
+            frame: (Dimension::Content, Dimension::Content),
             min_width: 0,
             padding: Padding {
                 right: metrics.shortcut_gap().into(),
                 ..Default::default()
             },
             max_width: if metrics.compact { 130 } else { 210 },
-            height: Dimension::Content,
             font: font(metrics.small),
             font_size: metrics.small,
             text_color: FOREGROUND,
@@ -164,6 +161,6 @@ pub(super) fn control_label(content: prop!(String), metrics: Metrics) -> Entity 
 #[compose]
 pub(super) fn shadow(metrics: Metrics) -> Entity {
     ui! {
-        View (height: metrics.shadow_height(), shrink: 0.0, bg_color: DIVIDER)
+        View (height: metrics.shadow_height(), shrink: 0, bg_color: DIVIDER)
     }
 }

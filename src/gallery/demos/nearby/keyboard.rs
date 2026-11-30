@@ -16,11 +16,9 @@ pub(super) fn keycap(
     metrics: Metrics,
 ) -> Entity {
     ui! {
-        Column (grow: 1.0, min_width: 0, min_height: 0, transform: ${ motion }) {
+        Column (style: StylePreset::EXPAND, transform: ${ motion }) {
             Column (
-                grow: 1.0,
-                min_width: 0,
-                min_height: 0,
+                style: StylePreset::EXPAND,
                 justify: JustifyContent::Center,
                 padding: Padding {
                     right: 12.into(),

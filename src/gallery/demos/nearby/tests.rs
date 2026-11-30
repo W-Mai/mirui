@@ -1112,8 +1112,8 @@ fn menu_actor_targets_only_its_active_layout_independently_of_the_background() {
                 assert!(!state.actor_stage());
                 let body = app.world.get::<Children>(frame).unwrap().0[0];
                 let style = app.world.get::<crate::ui::Style>(body).unwrap();
-                assert_eq!(style.layout.left, Dimension::percent(100));
-                assert_eq!(style.layout.top, Dimension::percent(100));
+                assert_eq!(style.layout.left, Dimension::FULL);
+                assert_eq!(style.layout.top, Dimension::FULL);
             }
         }
         library.dismiss_menu();

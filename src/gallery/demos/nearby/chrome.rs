@@ -36,7 +36,7 @@ pub(super) fn header(
             } else {
                 metrics.header_height()
             },
-            shrink: 0.0,
+            shrink: 0,
             column_gap: metrics.gap + 4,
             padding: metrics.header_padding(),
             bg_color: DEEP,
@@ -44,15 +44,14 @@ pub(super) fn header(
         ) {
             backdrop (Header)
             View (
-                width: metrics.logo_size(),
-                height: metrics.logo_size(),
-                shrink: 0.0
+                frame: (metrics.logo_size(), metrics.logo_size()),
+                shrink: 0
             ) [
                 Scenery::Logo,
                 OffscreenRender::default(),
             ]
             Column (
-                grow: 1.0,
+                grow: 1,
                 min_width: 0,
                 justify: JustifyContent::Center,
                 clip_children: true
@@ -90,9 +89,8 @@ pub(super) fn header(
                         step.clone()
                     }
                 },
-                width: if metrics.compact { 76 } else { 96 },
-                height: if metrics.compact { 26 } else { 34 },
-                shrink: 0.0,
+                frame: (if metrics.compact { 76 } else { 96 }, if metrics.compact { 26 } else { 34 }),
+                shrink: 0,
                 bg_color: DEEP,
                 font: font(metrics.small),
                 font_size: metrics.small,
@@ -115,12 +113,12 @@ pub(super) fn footer(
     ui! {
         Column (
             height: metrics.footer_height() + metrics.control_gap() + 1,
-            shrink: 0.0,
+            shrink: 0,
             row_gap: metrics.control_gap()
         ) {
-            View (height: 1, shrink: 0.0, bg_color: DIVIDER) {
+            View (height: 1, shrink: 0, bg_color: DIVIDER) {
                 View (
-                    height: Dimension::percent(100),
+                    height: Dimension::FULL,
                     width: ${
                         Dimension::Percent(
                             Fixed::from_int(
@@ -134,9 +132,8 @@ pub(super) fn footer(
             if ${ (state.launcher().hold_progress() * 1000).to_int() as u16 > 0 } {
                 Row (
                     height: metrics.footer_height(),
-                    shrink: 0.0,
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
+                    shrink: 0,
+                    style: StylePreset::CENTER
                 ) {
                     label (
                         "继续按住 X，打开附近联机",
@@ -162,7 +159,7 @@ fn footer_controls(
     ui! {
         Row (
             height: metrics.footer_height(),
-            shrink: 0.0,
+            shrink: 0,
             column_gap: metrics.control_gap(),
             align: AlignItems::Center
         ) {
@@ -208,7 +205,7 @@ fn footer_controls(
             }
             Text (
                 text: ${ if launcher { state.launcher().browser_hint() } else { state.hint() } },
-                grow: 1.0,
+                grow: 1,
                 min_width: 0,
                 height: Dimension::Content,
                 font: font(metrics.small),

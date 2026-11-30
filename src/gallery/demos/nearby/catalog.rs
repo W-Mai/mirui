@@ -29,7 +29,7 @@ pub(super) fn catalog(
 ) -> Entity {
     let metrics = state.metrics();
     let body = ui! {
-        Column (grow: 1.0, min_height: 0, min_width: 0) {
+        Column (style: StylePreset::EXPAND) {
             if screen == Screen::Search {
                 search (library, metrics)
             } else {
@@ -45,15 +45,15 @@ pub(super) fn catalog(
 #[compose]
 fn games(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Row (grow: 1.0, min_height: 0, column_gap: metrics.gap) [
+        Row (grow: 1, min_height: 0, column_gap: metrics.gap) [
             Scenery::Ridge,
         ] {
-            Column (grow: 46.0, min_width: 0, min_height: 0) {
+            Column (grow: 46, min_width: 0, min_height: 0) {
                 rows (screen, library, metrics)
             }
-            Column (grow: 54.0, min_width: 0, min_height: 0, row_gap: metrics.gap) {
+            Column (grow: 54, min_width: 0, min_height: 0, row_gap: metrics.gap) {
                 Column (
-                    grow: 1.0,
+                    grow: 1,
                     min_height: 0,
                     bg_color: PANEL,
                     container: true,
@@ -88,10 +88,9 @@ fn games(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity 
                                 .unwrap_or_default()
                         }
                     },
-                    width: Dimension::percent(100),
-                    height: metrics.preview_title_height(),
+                    frame: (Dimension::FULL, metrics.preview_title_height()),
                     min_width: 0,
-                    shrink: 0.0,
+                    shrink: 0,
                     font: font(metrics.title),
                     font_size: metrics.title,
                     text_color: FOREGROUND,
@@ -108,9 +107,9 @@ fn games(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity 
 #[compose]
 fn rows(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
+        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
             if screen == Screen::Platforms {
-                Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
+                Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
                     walk ${
                         let rows = library.list_layout().rows();
                         let start = first(library.selected(), PLATFORMS.len(), rows);
@@ -120,7 +119,7 @@ fn rows(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity {
                     }
                 }
             } else {
-                Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
+                Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
                     if ${
                         let query = library.query().to_lowercase();
                         library
@@ -136,7 +135,7 @@ fn rows(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity {
                     } {
                         empty (library, metrics)
                     } else {
-                        Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
+                        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
                             walk ${
                                 let query = library.query().to_lowercase();
                                 let matches = |game: &super::launcher::GameHandle| {
@@ -194,14 +193,14 @@ fn entry(
     let icon = info.map_or(Platform::Unknown, |(_, id)| Platform::from_id(id));
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             min_height: metrics.library_row_min_height(),
             max_height: metrics.library_row_height().max(metrics.library_row_min_height()),
             min_width: 0,
             transform: ${ library.card_motion().card_transform(key) }
         ) {
             Row (
-                grow: 1.0,
+                grow: 1,
                 min_height: 0,
                 padding: metrics.row_padding(),
                 column_gap: metrics.gap,
@@ -211,15 +210,14 @@ fn entry(
                 LibraryTarget { key, screen },
             ] {
                 View (
-                    width: metrics.rail_width(),
-                    height: Dimension::percent(100),
-                    shrink: 0.0,
+                    frame: (metrics.rail_width(), Dimension::FULL),
+                    shrink: 0,
                     bg_color: ${ if library.selected() == key { ACCENT } else { DIVIDER } }
                 )
-                View (width: 24, height: 24, shrink: 0.0) {
+                View (frame: 24, shrink: 0) {
                     console (icon)
                 }
-                Column (grow: 1.0, min_width: 0, justify: JustifyContent::Center) {
+                Column (grow: 1, min_width: 0, justify: JustifyContent::Center) {
                     Text (
                         text: ${
                             game.as_ref()
@@ -228,10 +226,9 @@ fn entry(
                                     |game| game.name(),
                                 )
                         },
-                        width: Dimension::percent(100),
+                        frame: (Dimension::FULL, Dimension::Content),
                         min_width: 0,
                         min_height: 24 + ROW_LEADING,
-                        height: Dimension::Content,
                         font: TITLE_FONT,
                         font_size: 24,
                         text_color: FOREGROUND,
@@ -252,10 +249,9 @@ fn entry(
                                     info.map_or("", |(name, _)| *name).into()
                                 }
                             },
-                            width: Dimension::percent(100),
+                            frame: (Dimension::FULL, Dimension::Content),
                             min_width: 0,
                             min_height: i32::from(metrics.row_detail) + ROW_LEADING,
-                            height: Dimension::Content,
                             font: font(metrics.row_detail),
                             font_size: metrics.row_detail,
                             text_color: SECONDARY,
@@ -273,13 +269,12 @@ fn entry(
                             0 V 4 H 8 Z
                         ),
                         viewbox: 20,
-                        width: 12,
-                        height: 12,
-                        shrink: 0.0,
+                        frame: 12,
+                        shrink: 0,
                         color: WARNING
                     )
                 }
-                View (width: Dimension::percent(18), min_width: 32, shrink: 0.0)
+                View (width: Dimension::percent(18), min_width: 32, shrink: 0)
             } on HoverChanged {
                 let hovered = event.hovered;
                 if hovered {
@@ -300,25 +295,22 @@ fn entry(
 #[compose]
 fn empty(library: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: 0) {
+        Column (grow: 1, min_height: 0) {
             Column (
-                grow: 1.0,
+                grow: 1,
                 bg_color: PANEL,
-                justify: JustifyContent::Center,
-                align: AlignItems::Center,
+                style: StylePreset::CENTER,
                 row_gap: metrics.gap * 2,
                 padding: Padding::all(metrics.inset)
             ) {
                 Row (
-                    height: 48,
-                    width: 96,
-                    shrink: 0.0,
+                    frame: (96, 48),
+                    shrink: 0,
                     column_gap: metrics.gap,
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
+                    style: StylePreset::CENTER
                 ) {
                     search_icon (32)
-                    View (width: 32, height: 48, shrink: 0.0) [
+                    View (frame: (32, 48), shrink: 0) [
                         ActorAnchor(Stage::Search),
                     ]
                 }
@@ -345,10 +337,10 @@ fn empty(library: model!(Launcher), metrics: Metrics) -> Entity {
 #[compose]
 fn search(library: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
+        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
             Row (
                 height: i32::from(metrics.body) + LABEL_LEADING + metrics.gap * 2 + 4,
-                shrink: 0.0,
+                shrink: 0,
                 min_width: 0,
                 align: AlignItems::Center,
                 column_gap: metrics.gap,
@@ -358,7 +350,7 @@ fn search(library: model!(Launcher), metrics: Metrics) -> Entity {
                 border_color: ${ if library.keyboard() { ACCENT } else { DIVIDER } }
             ) {
                 search_icon (16)
-                Column (grow: 1.0, min_width: 0) {
+                Column (grow: 1, min_width: 0) {
                     caption (
                         ${
                             let value = library.query();
@@ -372,9 +364,9 @@ fn search(library: model!(Launcher), metrics: Metrics) -> Entity {
                 }
             } on Tap { library.edit_query(); }
             if ${ library.keyboard() } {
-                Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
+                Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
                     walk 0_usize..4 with line {
-                        Row (grow: 1.0, min_height: 0, column_gap: metrics.gap) {
+                        Row (grow: 1, min_height: 0, column_gap: metrics.gap) {
                             walk 0_usize..10 with column {
                                 keycap (library, line * 10 + column, metrics)
                             }
@@ -396,9 +388,7 @@ fn keycap(library: model!(Launcher), index: usize, metrics: Metrics) -> Entity {
     };
     ui! {
         Column (
-            grow: 1.0,
-            min_width: 0,
-            min_height: 0,
+            style: StylePreset::EXPAND,
             transform: ${ library.card_motion().card_transform(100 + index) }
         ) [
             LibraryTarget {
@@ -432,9 +422,8 @@ pub(super) fn search_icon(size: i32) -> Entity {
                 V 14 H 16 V 16 H 14 V 15 H 12 V 13 H 10 V 11 Z
             ),
             viewbox: 16,
-            width: size,
-            height: size,
-            shrink: 0.0,
+            frame: size,
+            shrink: 0,
             color: ACCENT
         )
     }

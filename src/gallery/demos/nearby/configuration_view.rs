@@ -16,11 +16,11 @@ const BODY_SIZE: u16 = 12;
 #[compose]
 pub(super) fn panel(state: model!(Editor), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: 0, min_width: 0, row_gap: metrics.gap) {
-            Row (height: 14, min_width: 0, column_gap: metrics.gap, shrink: 0.0) {
+        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
+            Row (height: 14, min_width: 0, column_gap: metrics.gap, shrink: 0) {
                 Text (
                     text: ${ state.identity() },
-                    grow: 1.0,
+                    grow: 1,
                     min_width: 0,
                     font: font(BODY_SIZE),
                     font_size: BODY_SIZE,
@@ -31,7 +31,7 @@ pub(super) fn panel(state: model!(Editor), metrics: Metrics) -> Entity {
                 ]
                 Text (
                     text: ${ state.scope().label().to_owned() },
-                    shrink: 0.0,
+                    shrink: 0,
                     font: font(BODY_SIZE),
                     font_size: BODY_SIZE,
                     text_color: ACCENT
@@ -43,9 +43,7 @@ pub(super) fn panel(state: model!(Editor), metrics: Metrics) -> Entity {
                 text_block (${ state.status() }, WARNING, BODY_SIZE, Start, 0, 2)
             }
             Column (
-                grow: 1.0,
-                min_height: 0,
-                min_width: 0,
+                style: StylePreset::EXPAND,
                 clip_children: true,
                 scroll_offset: ${
                     ScrollOffset {
@@ -87,7 +85,7 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
                     + Fixed::from_int(metrics.shadow_height() + metrics.gap)
             },
             min_width: 0,
-            shrink: 0.0,
+            shrink: 0,
             padding: Padding {
                 bottom: Dimension::px(metrics.gap),
                 ..Default::default()
@@ -121,7 +119,7 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
                     layout: ActionLayout::Configuration,
                 },
             ] {
-                View (width: 3, height: 24, shrink: 0.0, bg_color: ACCENT)
+                View (frame: (3, 24), shrink: 0, bg_color: ACCENT)
                 if ${ state.section() == Section::Home } {
                     Image (
                         src: match index {
@@ -153,22 +151,20 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
                             }
                         },
                         viewbox: 16,
-                        width: 24,
-                        height: 24,
-                        shrink: 0.0,
+                        frame: 24,
+                        shrink: 0,
                         color: ACCENT
                     )
                 }
                 Column (
                     height: ${ state.extent(index, metrics.gap) - Fixed::from_int(metrics.gap * 2 + 4) },
-                    grow: 1.0,
+                    grow: 1,
                     min_width: 0,
                     row_gap: 4
                 ) {
                     Text (
                         text: ${ state.row(index).label },
-                        width: Dimension::percent(100),
-                        height: Dimension::Content,
+                        frame: (Dimension::FULL, Dimension::Content),
                         min_height: 26,
                         min_width: 0,
                         font: font(TITLE_SIZE),
@@ -181,8 +177,7 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
                     if ${ !state.row(index).value.is_empty() } {
                         Text (
                             text: ${ state.row(index).value },
-                            width: Dimension::percent(100),
-                            height: Dimension::Content,
+                            frame: (Dimension::FULL, Dimension::Content),
                             min_width: 0,
                             min_height: 14,
                             font: font(BODY_SIZE),
@@ -199,7 +194,7 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
                     }
                 }
                 if ${ state.row(index).changed } {
-                    View (width: 6, height: 6, bg_color: WARNING, shrink: 0.0)
+                    View (frame: 6, bg_color: WARNING, shrink: 0)
                 }
                 if ${ state.row(index).editable && state.section() != Section::Sources } {
                     Text (
@@ -214,7 +209,7 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
                         font: font(BODY_SIZE),
                         font_size: BODY_SIZE,
                         text_color: ACCENT,
-                        shrink: 0.0
+                        shrink: 0
                     ) [
                         FONT_PAINT,
                     ]
@@ -228,14 +223,14 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
 #[compose]
 pub(super) fn hints(state: model!(Editor), metrics: Metrics) -> Entity {
     ui! {
-        Row (grow: 1.0, min_width: 0, column_gap: metrics.gap, align: AlignItems::Center) {
+        Row (grow: 1, min_width: 0, column_gap: metrics.gap, align: AlignItems::Center) {
             if ${ state.confirmable() } {
                 control_key ("A", metrics, true)
                 control_label (${ state.confirm_label() }, metrics)
             }
             control_key ("B", metrics, false)
             control_label ("返回", metrics)
-            View (grow: 1.0, min_width: 0)
+            View (grow: 1, min_width: 0)
             if ${
                 (state.dirty() || !state.ready() && !state.loading())
                     && !matches!(state.section(), Section::Confirm | Section::Conflict)

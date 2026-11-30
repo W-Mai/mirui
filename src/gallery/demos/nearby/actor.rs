@@ -218,7 +218,7 @@ pub(super) fn follow(
 #[compose]
 pub(super) fn actor(state: model!(DisplayState), launcher: bool) -> Entity {
     ui! {
-        View (position: Position::Absolute, width: 0, height: 0) [
+        View (position: Position::Absolute, frame: 0) [
             ActorFrame {
                 launcher,
                 state: state.clone(),
@@ -268,8 +268,7 @@ pub(super) fn actor(state: model!(DisplayState), launcher: bool) -> Entity {
                         },
                     )
                 },
-                width: 32,
-                height: 48,
+                frame: (32, 48),
                 transform: ${
                     let compact = state.launcher().active()
                         && (state.launcher().menu()

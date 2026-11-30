@@ -35,43 +35,43 @@ pub(super) fn lobby(view: &Snapshot, state: model!(DisplayState), metrics: Metri
     mode.page = Page::Mode;
     mode.network_only = false;
     ui! {
-        Column (grow: 1.0, min_height: 0, container: true) on SizeChanged {
-            state.set_deck_height(event.new.height);
-        } {
-            walk [false, true].into_iter() with actions {
-                Column (
-                    position: Position::Absolute,
-                    width: Dimension::percent(100),
-                    top: 0,
-                    height: ${ Dimension::Percent(sheet_share(if actions { state.motion().deck } else { Fixed::ONE - state.motion().deck }) * Fixed::from_int(100)) },
-                    transform: ${ Transform::translate(Fixed::ZERO, if actions { state.deck_height() * sheet_share(Fixed::ONE - state.motion().deck) } else { Fixed::ZERO }) },
-                    shrink: 0.0,
-                    min_height: 0,
-                    clip_children: true
-                ) {
+            Column (grow: 1, min_height: 0, container: true) on SizeChanged {
+                state.set_deck_height(event.new.height);
+            } {
+                walk [false, true].into_iter() with actions {
                     Column (
-                        position: Position::Absolute,
-                        width: Dimension::percent(100),
-                        height: @(height as deck_height) { deck_height * DECK_FULL },
-                        top: 0,
-                        transform: ${ sheet_transform(if actions { state.motion().deck } else { Fixed::ONE - state.motion().deck }, state.deck_height()) },
-                        shrink: 0.0,
-                        row_gap: metrics.gap,
-                        padding: Padding::all(metrics.gap)
-                    ) [PaneScope(if actions { Page::Mode } else { Page::Lobby })] {
-                        if actions {
-                            label ("仅组网 / 选择游戏", metrics.body, SECONDARY, Start)
-                            choice (&mode, state, metrics)
-                        } else {
-                            label ("附近正在玩的伙伴", metrics.title, FOREGROUND, Start)
-                            discovery_status (state, metrics)
-                            rooms (view, state, metrics)
-                        }
-                    } on Tap { state.expand_discovery(actions); }
+    position: Position::Absolute,
+    width: Dimension::FULL,
+    top: 0,
+    height: ${ Dimension::Percent(sheet_share(if actions { state.motion().deck } else { Fixed::ONE - state.motion().deck }) * Fixed::from_int(100)) },
+    transform: ${ Transform::translate(Fixed::ZERO, if actions { state.deck_height() * sheet_share(Fixed::ONE - state.motion().deck) } else { Fixed::ZERO }) },
+    shrink: 0,
+    min_height: 0,
+    clip_children: true
+    ) {
+                        Column (
+    position: Position::Absolute,
+    width: Dimension::FULL,
+    height: @(height as deck_height) { deck_height * DECK_FULL },
+    top: 0,
+    transform: ${ sheet_transform(if actions { state.motion().deck } else { Fixed::ONE - state.motion().deck }, state.deck_height()) },
+    shrink: 0,
+    row_gap: metrics.gap,
+    padding: Padding::all(metrics.gap)
+    ) [PaneScope(if actions { Page::Mode } else { Page::Lobby })] {
+                            if actions {
+                                label ("仅组网 / 选择游戏", metrics.body, SECONDARY, Start)
+                                choice (&mode, state, metrics)
+                            } else {
+                                label ("附近正在玩的伙伴", metrics.title, FOREGROUND, Start)
+                                discovery_status (state, metrics)
+                                rooms (view, state, metrics)
+                            }
+                        } on Tap { state.expand_discovery(actions); }
+                    }
                 }
             }
         }
-    }
 }
 
 #[compose]
@@ -84,7 +84,7 @@ fn discovery_status(state: model!(DisplayState), metrics: Metrics) -> Entity {
 #[compose]
 pub(super) fn rooms(view: &Snapshot, state: model!(DisplayState), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1.0, min_height: 0) [
+        Column (grow: 1, min_height: 0) [
             Scenery::Ridge,
         ] {
             rows (view, state, metrics, true)
@@ -95,15 +95,15 @@ pub(super) fn rooms(view: &Snapshot, state: model!(DisplayState), metrics: Metri
 #[compose]
 pub(super) fn games(view: &Snapshot, state: model!(DisplayState), metrics: Metrics) -> Entity {
     ui! {
-        Row (grow: 1.0, min_height: 0, column_gap: metrics.gap) [
+        Row (grow: 1, min_height: 0, column_gap: metrics.gap) [
             Scenery::Ridge,
         ] {
-            Column (grow: 46.0, min_width: 0, min_height: 0) {
+            Column (grow: 46, min_width: 0, min_height: 0) {
                 rows (view, state, metrics, false)
             }
-            Column (grow: 54.0, min_width: 0, min_height: 0, row_gap: metrics.gap) {
+            Column (grow: 54, min_width: 0, min_height: 0, row_gap: metrics.gap) {
                 Column (
-                    grow: 1.0,
+                    grow: 1,
                     min_height: 0,
                     bg_color: PANEL,
                     container: true,
@@ -124,10 +124,9 @@ fn preview_title(state: model!(DisplayState), metrics: Metrics) -> Entity {
     ui! {
         Text (
             text: ${ state.selected_title() },
-            width: Dimension::percent(100),
-            height: metrics.preview_title_height(),
+            frame: (Dimension::FULL, metrics.preview_title_height()),
             min_width: 0,
-            shrink: 0.0,
+            shrink: 0,
             font: font(metrics.title),
             font_size: metrics.title,
             text_color: FOREGROUND,
@@ -153,7 +152,7 @@ pub(super) fn rows(
         view.entries.len()
     };
     ui! {
-        Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
+        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
             if ${
                 if has_signal {
                     !state.rooms_visible() || total == 0
@@ -161,9 +160,9 @@ pub(super) fn rows(
                     state.presentation().entries_empty
                 }
             } {
-                Column (grow: 1.0, min_height: 0) {
+                Column (grow: 1, min_height: 0) {
                     Column (
-                        grow: 1.0,
+                        grow: 1,
                         min_height: 0,
                         bg_color: PANEL,
                         padding: Padding::all(metrics.inset),
@@ -180,8 +179,7 @@ pub(super) fn rows(
                             )
                             Text (
                                 "请好友先创建房间，并把两台掌机放近一些",
-                                width: Dimension::percent(100),
-                                height: Dimension::Content,
+                                frame: (Dimension::FULL, Dimension::Content),
                                 font: font(metrics.small),
                                 font_size: metrics.small,
                                 text_color: SECONDARY,
@@ -191,15 +189,13 @@ pub(super) fn rows(
                             ]
                         } else {
                             Row (
-                                height: 48,
-                                width: 96,
-                                shrink: 0.0,
+                                frame: (96, 48),
+                                shrink: 0,
                                 column_gap: metrics.gap,
-                                align: AlignItems::Center,
-                                justify: JustifyContent::Center
+                                style: StylePreset::CENTER
                             ) {
                                 search_icon (32)
-                                View (width: 32, height: 48, shrink: 0.0) [
+                                View (frame: (32, 48), shrink: 0) [
                                     super::pixel::ActorAnchor(Search),
                                 ]
                             }
@@ -209,7 +205,7 @@ pub(super) fn rows(
                     shadow (metrics)
                 }
             } else {
-                Column (grow: 1.0, min_height: 0, row_gap: metrics.gap) {
+                Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
                     walk ${
                         let rows = if has_signal { 4 } else { state.list_layout().rows() };
                         let start = first(state.selected(), total, rows);
@@ -259,7 +255,7 @@ fn list_row(
     };
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             min_height: if has_signal { metrics.row_min_height() } else { metrics.library_row_min_height() },
             max_height: if has_signal {
                 metrics.row_height()
@@ -270,7 +266,7 @@ fn list_row(
             transform: ${ state.card_motion().card_transform(index) }
         ) {
             Row (
-                grow: 1.0,
+                grow: 1,
                 min_height: 0,
                 padding: metrics.row_padding(),
                 column_gap: metrics.gap,
@@ -283,17 +279,16 @@ fn list_row(
                 },
             ] {
                 View (
-                    width: metrics.rail_width(),
-                    height: Dimension::percent(100),
-                    shrink: 0.0,
+                    frame: (metrics.rail_width(), Dimension::FULL),
+                    shrink: 0,
                     bg_color: ${ if available && state.selected() == index { ACCENT } else { DIVIDER } }
                 )
                 if !has_signal {
-                    View (width: 24, height: 24, shrink: 0.0) {
+                    View (frame: 24, shrink: 0) {
                         console (platform)
                     }
                 }
-                Column (grow: 1.0, min_width: 0, justify: JustifyContent::Center) {
+                Column (grow: 1, min_width: 0, justify: JustifyContent::Center) {
                     row_label (
                         title,
                         if has_signal { metrics.row_title } else { 24 },
@@ -314,15 +309,14 @@ fn list_row(
                             0 V 4 H 8 Z
                         ),
                         viewbox: 20,
-                        width: 12,
-                        height: 12,
-                        shrink: 0.0,
+                        frame: 12,
+                        shrink: 0,
                         color: WARNING
                     )
                 }
-                View (width: Dimension::percent(18), min_width: 32, shrink: 0.0)
+                View (width: Dimension::percent(18), min_width: 32, shrink: 0)
                 if has_signal {
-                    View (width: 30, height: if metrics.compact { 26 } else { 30 }, shrink: 0.0) [
+                    View (frame: (30, if metrics.compact { 26 } else { 30 }), shrink: 0) [
                         super::pixel::SignalSprite {
                             state: state.clone(),
                             index,
