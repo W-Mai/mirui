@@ -3,42 +3,31 @@
   <img src="docs/assets/readme-hero-light.svg" alt="mirui — the Iris lens demo running at 128×160, 240×240, 390×844 and 1280×800" width="1280" />
 </picture>
 
-[![Crates.io](https://img.shields.io/crates/v/mirui.svg)](https://crates.io/crates/mirui)
-[![docs.rs](https://docs.rs/mirui/badge.svg)](https://docs.rs/mirui)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+<div align="center">
+  <p><strong>A <code>no_std</code>, ECS-driven UI framework for embedded, mobile, desktop, Linux, and WebAssembly</strong></p>
 
-**A `no_std`, ECS-driven UI framework for embedded, mobile, desktop, Linux, and WebAssembly targets.**  
-Layout, hit testing, and draw geometry run in Q24.8 fixed point before submission to software rasterization, SDL2 CPU/GPU, WGPU, Web Canvas, Linux fbdev/DRM, and NuttX backends.
+  <p>Q24.8 fixed-point layout · dirty-region redraw · software, GPU &amp; Web backends</p>
 
-[Live Gallery (`mirui.rs`)](https://mirui.rs/) · [Manual](https://mirui.rs/docs/) · [API Docs](https://docs.rs/mirui) · [Quick Start](docs/quickstart.md) · [ESP32-C3 Examples](https://github.com/W-Mai/mirui-examples)
+  <p>
+    <a href="https://crates.io/crates/mirui"><img src="https://img.shields.io/crates/v/mirui?style=flat-square&amp;logo=rust&amp;color=ce422b" alt="Crates.io" /></a>
+    <a href="https://docs.rs/mirui"><img src="https://img.shields.io/docsrs/mirui?style=flat-square&amp;color=3949b8" alt="docs.rs" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/crates/l/mirui?style=flat-square&amp;color=00a38c" alt="License: MIT" /></a>
+    <a href="#feature-flags"><img src="https://img.shields.io/badge/no__std-alloc-3949b8?style=flat-square" alt="no_std + alloc" /></a>
+    <a href="Cargo.toml"><img src="https://img.shields.io/badge/MSRV-1.85-2479c4?style=flat-square" alt="MSRV 1.85" /></a>
+  </p>
 
-> The hero artwork above is the **Iris** demo — one component tree rendered at `128×160`, `240×240`, `390×844`, and `1280×800`.
+  <p>
+    <a href="https://mirui.rs/">Live Gallery</a>
+    · <a href="https://mirui.rs/docs/">Manual</a>
+    · <a href="#quick-start">Quick Start</a>
+    · <a href="#architecture--targets">Architecture</a>
+    · <a href="#live-gallery--examples">Examples</a>
+    · <a href="#feature-flags">Features</a>
+    · <a href="#documentation">Docs</a>
+  </p>
+</div>
 
-<p align="center">
-  <img src="docs/assets/readme-architecture.svg" alt="mirui architecture: a retained ui! component tree flows through ECS SystemSlot scheduling, Q24.8 fixed-point Flexbox layout, dirty-region diffing, and unified DrawCommand emission to MCU, NuttX, Linux, Desktop, Mobile, and WebAssembly targets" width="1200" />
-</p>
-
----
-
-## Highlights
-
-- **Core & Layout**
-  - **`no_std` + `alloc` core** — runs on bare-metal MCUs (ESP32-C3, STM32) with no FPU required.
-  - **ECS architecture** — typed components, systems, resources, queries, and named priority slots (`SystemSlot`).
-  - **Q24.8 fixed-point pipeline** — Flexbox, absolute positioning, `Dimension::{Px, Percent, Auto, Content}`, hit testing, and dirty-region partial refresh.
-  - **HiDPI & responsive geometry** — automatic scale factor propagation and compile-time checked `@` layout queries.
-- **Rendering & Media**
-  - **Subpixel vector & quad rasterizer** — scanline coverage anti-aliasing on arbitrary `Path`s, plus SDF / 2×2 supersample fast paths for transformed quads.
-  - **Typography** — bounded shaped layout, fallback fonts, bidirectional scripts, curved text paths, oriented carets, selection geometry, and path-aware hit testing.
-  - **MIRX binary assets & Sprite Stack** — checked `IMAGE`, `FONT`, and `FRAMES` storage with explicit alignment/cache planning, plus layered 2.5D rendering in [`extensions/sprite-stack`](extensions/sprite-stack).
-  - **Optional audio** — fixed-capacity commands, static scores, parameterized tones, integer PCM mixing, Web Audio / SDL sinks, and caller-owned embedded output.
-- **Authoring & State**
-  - **Declarative `ui!` DSL** — widget trees, ECS enchants `[...]`, `walk` loops, conditionals, `$` reactive bindings, and `@` layout-responsive expressions (powered by [xrune](https://github.com/W-Mai/xrune)).
-  - **Typed models & views** — `#[model]`, `#[observe]`, `model!(T)`, owned child models (`model!(owned Child)`), and `#[view]` hooks without exposing raw `World`.
-  - **Motion, themes & interaction** — retargetable `Spring` / `Tween` (`#[animate]`, `#[timer]`), `ColorToken` themes with automatic `WidgetState` overlays, multi-touch pinch/rotate gestures, `Scroll` with inertia/chaining, and opt-in `InputFeedbackPlugin`.
-- **Targets & Diagnostics**
-  - **Pluggable & hybrid backends** — software framebuffer, SDL2 CPU/GPU, WGPU, Web Canvas, Linux fbdev/DRM, NuttX, and `compose_backend!` hybrid command routing.
-  - **Zero-cost opt-in profiling** — `FrameStats`, `BudgetReportPlugin`, `trace_span!`, and Chrome/Perfetto trace export (including ESP32 serial capture).
+> The hero artwork above is the **Iris** demo — one component tree rendered by mirui at `128×160`, `240×240`, `390×844`, and `1280×800`.
 
 ---
 
@@ -89,13 +78,22 @@ fn build_root() {
 
 - `mirui::prelude` exports `App`, layout types, `Color` / `Dimension` / `Fixed`, ECS roles, theme tokens, and authoring macros. Surface backends, plugins, and widget kinds remain on their canonical module paths.
 - `#[compose]` builds a stack-held composition executed via `app.compose(root, build_root())`. Inside a `ui!` tree, invoke another compose function directly (`status_row(model, "ready")`), or via `ui!(status_row(model, "ready"))` inside a composition body.
-- Enable the `sync` feature when sharing textures, pixel guards, byte sources, or immutable cache handles across threads. See [shared textures](docs/shared-textures.md).
+- Enable `sync` when sharing textures, pixel guards, byte sources, or immutable cache handles across threads. See [`docs/shared-textures.md`](docs/shared-textures.md).
 
 ---
 
-## Targets & Backends
+## Architecture & Targets
 
-One component tree runs across microcontrollers, RTOS, embedded Linux, mobile, desktop, and browsers:
+<p align="center">
+  <img src="docs/assets/readme-architecture.svg" alt="mirui architecture: a retained ui! component tree flows through ECS SystemSlot scheduling, Q24.8 fixed-point Flexbox layout, dirty-region diffing, and unified DrawCommand emission to MCU, NuttX, Linux, Desktop, Mobile, and WebAssembly targets" width="1200" />
+</p>
+
+- **`no_std` + `alloc` core** — runs on bare-metal MCUs (ESP32-C3, STM32) with no FPU required.
+- **Q24.8 fixed-point pipeline** — Flexbox, absolute positioning, hit testing, HiDPI scaling, and dirty-region partial refresh share integer geometry.
+- **Subpixel rendering & shaped typography** — scanline coverage anti-aliasing on arbitrary `Path`s, SDF / 2×2 supersample fast paths for transformed quads, plus bounded Unicode/bidi/curved-path layout via [TextFlow](https://github.com/W-Mai/textflow).
+- **Zero-`World` application API** — declarative `ui!` DSL (powered by [xrune](https://github.com/W-Mai/xrune)), typed `#[model]` / `#[view]` hooks, and ordered ECS `SystemSlot` scheduling.
+
+### Backends
 
 | Target | Host / OS | Backend / Feature |
 | --- | --- | --- |
@@ -108,9 +106,9 @@ One component tree runs across microcontrollers, RTOS, embedded Linux, mobile, d
 
 See [`docs/quickstart.md`](docs/quickstart.md) for mobile, ESP32-C3, and multi-target workspace setup, and [`docs/backend-targets.md`](docs/backend-targets.md) for backend details.
 
-### Hybrid Backends (`compose_backend!`)
+### Hybrid Routing (`compose_backend!`)
 
-Route specific command classes through hardware accelerators while sharing one output target:
+Route selected command classes through hardware accelerators while sharing one output target:
 
 ```rust
 use mirui_macros::compose_backend;
@@ -135,7 +133,7 @@ The `default` field owns the target; routed fields implement `RenderEngine<Targe
 
 ## Live Gallery & Examples
 
-Run interactive browser demos with live Rust source at [mirui.rs](https://mirui.rs/), or launch native builds from the workspace:
+Try interactive browser demos with live Rust source at [mirui.rs](https://mirui.rs/), or launch native builds from the workspace:
 
 | Demo | Focus | Native Command |
 | --- | --- | --- |
@@ -145,6 +143,12 @@ Run interactive browser demos with live Rust source at [mirui.rs](https://mirui.
 | **Pixel Flight** | Layered MIRX sprite-stack flight game | `cargo run -p gallery --example pixel_flight_demo --release --no-default-features --features wgpu,pixel-flight` |
 | **Flux Run** | Fixed-point magnetic-tether harbor salvage game | `cargo run -p gallery --example flux_run_demo --release --no-default-features --features wgpu,flux-run` |
 | **Continuum** | Zero-float procedural 12-world highway & 8 depth styles | `cargo run -p gallery --example continuum_demo --release --no-default-features --features wgpu,continuum` |
+
+### ESP32-C3 Hardware Demos
+
+[mirui-examples](https://github.com/W-Mai/mirui-examples) hosts ready-to-flash ESP32-C3 demos (`cargo run --release --features demo-XXX --no-default-features`):
+
+`demo-threebody` (default) · `demo-particles` · `demo-subpixel` · `demo-shapes` · `demo-butterfly` · `demo-coverflow` · `demo-flipcard` · `demo-gesture` · `demo-widgets` · `demo-hidpi-downscale` · `demo-hidpi-upscale`
 
 ---
 
@@ -189,6 +193,23 @@ fn dashboard(items: &[Item], show_footer: bool) {
 - `$` binds signal-driven state; `@` binds layout-responsive geometry (`width` / `height` from the nearest `container: true` ancestor, or `id(name).width` / `@id(stage).width as stage_width { ... }`). Up to 4 dependencies are stored inline and verified at compile time.
 - Integer literals in attributes (`height: 40`) coerce to `Fixed` / `Dimension` via `Into`.
 
+<details>
+<summary>Common widget attributes</summary>
+
+| Attribute | Type | Notes |
+| --- | --- | --- |
+| `bg_color` / `text_color` / `border_color` | `Color` or `ColorToken` | Solid color or theme token |
+| `text` | `&str` | Text-bearing widgets |
+| `border_radius` / `border_width` | `Fixed` | Subpixel-accurate |
+| `width` / `height` | `Dimension` | `Px`, `Percent`, `Auto`, `Content` |
+| `grow` / `shrink` | `f32` | Flex factors |
+| `direction` / `justify` / `align` | `FlexDirection` / `JustifyContent` / `AlignItems` | Flex axis layout |
+| `padding` / `gap` | `Padding` / `Fixed` | Inner spacing |
+| `position` / `left` / `top` | `Position` / `Dimension` | `Flex` or `Absolute` |
+| `src` | `ImageSource` | Texture token, `Path`, or `IconAsset` |
+
+</details>
+
 ### Models, Views & Owned Children
 
 `#[model]` registers reactive application state; `#[observe]` marks small fields watched by `$` expressions; `model!(T)` passes a registered instance without exposing handle internals:
@@ -229,20 +250,6 @@ fn install_counter<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, root:
 - Mutable model methods returning `Result<T, E>` discard pending notifications and effects on `Err`.
 - Deep dives: [State management](docs/state-management.md) · [Model collections](docs/model-collections.md) · [Events & callbacks](docs/events.md) · [Composition](docs/composition.md).
 
-### Common Attributes
-
-| Attribute | Type | Notes |
-| --- | --- | --- |
-| `bg_color` / `text_color` / `border_color` | `Color` or `ColorToken` | Solid color or theme token |
-| `text` | `&str` | Text-bearing widgets |
-| `border_radius` / `border_width` | `Fixed` | Subpixel-accurate |
-| `width` / `height` | `Dimension` | `Px`, `Percent`, `Auto`, `Content` |
-| `grow` / `shrink` | `f32` | Flex factors |
-| `direction` / `justify` / `align` | `FlexDirection` / `JustifyContent` / `AlignItems` | Flex axis layout |
-| `padding` / `gap` | `Padding` / `Fixed` | Inner spacing |
-| `position` / `left` / `top` | `Position` / `Dimension` | `Flex` or `Absolute` |
-| `src` | `ImageSource` | Texture token, `Path`, or `IconAsset` |
-
 ### ECS Systems & Queries
 
 ```rust
@@ -270,13 +277,12 @@ System parameters declare roles via `model!`, `res!`, `query!`, and `commands!`.
 
 ---
 
-## Theme, Images, Scrolling & Motion
+## UI Essentials & Plugins
 
-### Theme
-
-`Theme::light()` and `Theme::dark()` are editable palettes applied with `app.set_theme(...)` or updated in place with `app.edit_theme(...)`:
+### Theme, Images & ScrollView
 
 ```rust
+// Editable palette with automatic WidgetState (Hovered / Pressed / Error / Disabled) overlays
 let theme = Theme::dark()
     .with_info(ThemeInfo::new("ocean", "Ocean", "Low-glare cyan palette"))
     .with(ColorToken::Primary, Color::rgb(72, 214, 200));
@@ -284,30 +290,19 @@ app.register_theme(theme);
 app.set_theme("ocean").unwrap();
 ```
 
-`WidgetState` (`Hovered`, `Pressed`, `Error`, `Disabled`) routes overlays automatically without per-widget state styling.
-
-### Images & Icons
-
-`Image` accepts texture resource names, vector `Path`s, and `IconAsset`s through `src`; static vector geometry remains borrowed and scales on the fly during rendering with zero per-frame command allocation:
-
 ```rust
-Image("avatar")
-Image(src: ICON_HOME, color: ColorToken::Primary, viewbox: 24)
-```
-
-### ScrollView
-
-```rust
+// Images & vector icons scale on the fly without per-frame command allocation;
+// Scroll derives bounds from retained layout with inertia, bounce & nested chaining.
 ui! {
     Scroll (grow: 1.0) {
+        Image ("avatar")
+        Image (src: ICON_HOME, color: ColorToken::Primary, viewbox: 24)
         walk items.iter() with item {
             Text (item.label, height: 60, bg_color: item.color)
         }
     }
 };
 ```
-
-`Scroll` derives content bounds directly from retained layout and handles drag scrolling, inertia, elastic bounce, and nested scroll chaining. See [`docs/scrolling.md`](docs/scrolling.md).
 
 ### Animation & Timers
 
@@ -328,7 +323,7 @@ fn advance(counter: model!(Counter)) {
 }
 ```
 
-Register with `app.add_system(AnimateOpacity::system())` and `app.add_timer(advance::timer(counter))`.
+Register with `app.add_system(AnimateOpacity::system())` and `app.add_timer(advance::timer(counter))`. Multi-touch pinch/rotate gestures and scripted `SimAction` tests are built in; see [`docs/scrolling.md`](docs/scrolling.md) and [`docs/typography.md`](docs/typography.md).
 
 ### Built-in Plugins
 
@@ -350,20 +345,29 @@ Custom plugins implement `mirui::app::plugin::Plugin`.
   <img src="docs/assets/readme-mirx.svg" alt="MIRX checked media pipeline: gen-mirx encodes images, fonts, and tile frames into checked MIRX containers planned under DecodeRequest for zero-copy flash borrowing and caller-owned workspace playback" width="1200" />
 </p>
 
-`mirx` is the checked binary asset format for `IMAGE`, `FONT`, and `FRAMES` timelines, supporting RAW (zero-copy borrowed), native pixel, RLE, LZ4, reversible frequency, and quantized frequency coding with explicit `DecodeRequest` memory/alignment/cache planning:
+`mirx` is the checked binary asset format for `IMAGE`, `FONT`, and `FRAMES` timelines, supporting RAW (zero-copy borrowed), native pixel, RLE, LZ4, reversible frequency, and quantized frequency coding with explicit `DecodeRequest` memory, alignment, and cache contracts:
 
 ```sh
-# Encode a single image with explicit flash/DMA alignment constraints
+cargo xtask gen-mirx image  --in logo.png --out logo.mirx --format rgba8888 --coding frequency-quantized --quality 75
+cargo xtask gen-mirx frames --in frame-000.png --in frame-001.png --out animation.mirx --format rgba8888 --tile 32x32
+```
+
+<details>
+<summary>Explicit flash, DMA alignment &amp; cache-boundary CLI options</summary>
+
+```sh
 cargo xtask gen-mirx image --in logo.png --out logo.mirx --format rgba8888 \
   --coding frequency-quantized --quality 75 --input-memory flash \
   --output-align 64 --stride-multiple 64 --output-memory shared-noncoherent \
   --workspace-align 64 --workspace-memory shared-coherent
 
-# Encode an animated tile-compressed sequence
 cargo xtask gen-mirx frames --in frame-000.png --in frame-001.png --out animation.mirx \
   --format rgba8888 --tile 32x32 --input-align 64 --input-memory flash \
-  --output-align 64 --stride-multiple 64
+  --output-align 64 --stride-multiple 64 --output-memory shared-noncoherent \
+  --workspace-align 64 --workspace-memory shared-coherent
 ```
+
+</details>
 
 ```rust
 use mirui::render::texture::{MirxTextureOptions, Texture};
@@ -378,7 +382,7 @@ let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
 
 - **Zero-allocation playback & fonts**: `Texture::plan_mirx`, `MirxFramesPlan::open` / `MirxFramesSession::present`, and `MirxFontProvider::from_mirx_with_storage` bind caller-owned static buffers once and return borrowed rasters without hidden per-frame or per-glyph allocations.
 - **2.5D Sprite Stack**: [`extensions/sprite-stack`](extensions/sprite-stack) renders layered MIRX and procedural `SolidStack` models in [`Pixel Flight`](gallery/pixel-flight), [`Flux Run`](gallery/flux-run), and [`Continuum`](gallery/continuum).
-- **Frames contact-sheet example**: `cargo run -p gallery --example mirx_frames_snapshot -- /tmp/mirx-frames.ppm`.
+- **Contact-sheet tool**: `cargo run -p gallery --example mirx_frames_snapshot -- /tmp/mirx-frames.ppm`.
 
 ---
 
@@ -388,8 +392,6 @@ let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
   <img src="docs/assets/readme-performance.svg" alt="ESP32-C3 160 MHz no-FPU benchmark chart showing ~13 ms (~77 FPS) for Three-body widgets with dirty rects and ~52 ms (~19 FPS) for Cover-flow 3D quads alongside opt-in Perfetto span tracing" width="1200" />
 </p>
 
-### ESP32-C3 Benchmark
-
 ESP32-C3 (RV32IMC 160 MHz, no FPU) + ST7735S 128×128 SPI:
 
 | Demo | Frame Avg | FPS | Notes |
@@ -397,21 +399,28 @@ ESP32-C3 (RV32IMC 160 MHz, no FPU) + ST7735S 128×128 SPI:
 | Three-body (widgets + dirty rect) | ~13 ms | ~77 | `quad-aa` off; partial refresh |
 | Cover-flow (3D quad transforms) | ~52 ms | ~19 | `default-features = false` |
 
-### Timing & Span Tracing
-
-- Timing collection is demand-driven (`FpsSummaryPlugin`, `BudgetReportPlugin`, active trace capture, or `app.request_timings(true)`), adding zero clock overhead when disabled.
-- Instrument code with `mirui::trace_span!("name")` or `#[mirui::trace_fn("name")]`, collect bounded traces via `PerfReportPlugin` or `mirui::core::perf::Capture`, and export Chrome trace JSON for [Perfetto](https://ui.perfetto.dev) (`PerfReportPlugin::with_perfetto_writer` on `std`, or `tools/esp-trace.py` on ESP32).
-- Full guide: [`docs/timing-diagnostics.md`](docs/timing-diagnostics.md).
+- **Demand-driven timing**: collection runs only when requested by `FpsSummaryPlugin`, `BudgetReportPlugin`, an active trace capture, or `app.request_timings(true)` — zero clock cost otherwise.
+- **Perfetto span export**: annotate with `mirui::trace_span!("name")` or `#[mirui::trace_fn("name")]`, collect via `PerfReportPlugin` or `mirui::core::perf::Capture`, and export Chrome trace JSON (`PerfReportPlugin::with_perfetto_writer` on `std`, or `tools/esp-trace.py` on ESP32). See [`docs/timing-diagnostics.md`](docs/timing-diagnostics.md).
 
 ---
 
-## Hardware Examples
+## Feature Flags
 
-[mirui-examples](https://github.com/W-Mai/mirui-examples) hosts ready-to-flash ESP32-C3 demos (`cargo run --release --features demo-XXX --no-default-features`):
+Default features are `["quad-aa", "log-stderr"]`. Bare-metal MCU targets should set `default-features = false`.
 
-- `demo-threebody` (default) · `demo-particles` · `demo-subpixel` · `demo-shapes`
-- `demo-butterfly` · `demo-coverflow` · `demo-flipcard` · `demo-gesture` · `demo-widgets`
-- `demo-hidpi-downscale` · `demo-hidpi-upscale`
+| Feature | Adds |
+| --- | --- |
+| `quad-aa` *(default)* | Anti-aliased 3D-transformed quads (Fixed64 SDF on `std`; 2×2 supersample on `no_std`) |
+| `std` | Standard library clock and host integrations |
+| `sdl` / `sdl-gpu` | Desktop SDL2 CPU framebuffer / SDL2 GPU + Lyon path tessellation |
+| `wgpu` / `wgpu-android` | Cross-platform GPU renderer (`wgpu` + `winit`) |
+| `web-canvas` | WebAssembly HTML Canvas backend |
+| `linux-fb` / `linux-drm` | Headless Linux framebuffer / KMS-DRM with `evdev` input |
+| `nuttx` | NuttX RTOS framebuffer and syslog backend |
+| `audio` / `sdl-audio` / `web-audio` | Integer PCM mixer, static scores, and SDL/Web Audio sinks |
+| `persistence` | `serde` + `postcard` state persistence |
+| `sync` | Thread-safe textures, pixel guards, byte sources, and cache handles |
+| `perf` | Fine-grained performance trace counters |
 
 ---
 
