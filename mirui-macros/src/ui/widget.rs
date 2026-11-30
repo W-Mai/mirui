@@ -91,6 +91,7 @@ impl MiruiRune {
     ) -> proc_macro2::TokenStream {
         let var = &cmd.var;
         let attrs = &cmd.attrs;
+        let layout_preludes = &cmd.layout_preludes;
         let layout_fields = &cmd.layout_fields;
         let errors = &cmd.errors;
 
@@ -110,8 +111,15 @@ impl MiruiRune {
         let on_handlers: Vec<&OnCmd> = cmd.on_handlers.iter().collect();
         let layout_call = if layout_fields.is_empty() {
             quote! {}
-        } else {
+        } else if layout_preludes.is_empty() {
             quote! { .layout(mirui::ui::layout::LayoutStyle { #(#layout_fields,)* ..Default::default() }) }
+        } else {
+            quote! {
+                .layout({
+                    #(#layout_preludes)*
+                    mirui::ui::layout::LayoutStyle { #(#layout_fields,)* ..Default::default() }
+                })
+            }
         };
 
         let builder = match reserved {
@@ -317,8 +325,11 @@ impl MiruiRune {
             });
         }
 
-        let column = matches!(cmd.name.to_string().as_str(), "Column" | "Scroll");
-        let direction = if column { quote!(Column) } else { quote!(Row) };
+        let direction = match cmd.name.to_string().as_str() {
+            "Column" | "Scroll" => quote!(Column),
+            "Stack" => quote!(Stack),
+            _ => quote!(Row),
+        };
         let clips = cmd.name == "Scroll";
         let defaults = quote! {
             ::mirui::ui::style::StyleDefaults {

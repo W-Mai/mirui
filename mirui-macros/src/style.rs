@@ -119,6 +119,7 @@ pub(crate) fn common_names() -> impl Iterator<Item = &'static str> {
         .iter()
         .filter(|field| matches!(field.target, Target::Common | Target::Layout))
         .flat_map(|field| core::iter::once(field.key).chain(field.alias))
+        .chain(core::iter::once("frame"))
 }
 
 pub(crate) fn property(widget: &str, name: &str, responsive: bool) -> Option<&'static str> {
@@ -185,7 +186,7 @@ impl Field {
         match self.convert {
             Convert::Dimension if constant => dimension(value),
             Convert::Dimension => quote! { ::mirui::types::Dimension::from(#value) },
-            Convert::FlexFactor => quote! { ::mirui::types::Fixed::from_f32(#value) },
+            Convert::FlexFactor => fixed(value),
             _ => quote! { #value },
         }
     }
@@ -224,7 +225,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let mut button = Vec::new();
     let mut paragraph = None;
     let mut line_height = None;
-    let mut gap = None;
+    let mut locals: Vec<(syn::Ident, TokenStream)> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for attr in attrs.attrs {
         let value = attr.value;
@@ -238,6 +239,33 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             ));
         }
         let key = name.to_string();
+        if key == "frame" {
+            if !seen.insert("width") || !seen.insert("height") {
+                return Err(syn::Error::new(name.span(), "duplicate style field"));
+            }
+            match &value {
+                Expr::Tuple(tuple) => {
+                    if tuple.elems.len() != 2 {
+                        return Err(syn::Error::new(
+                            tuple.span(),
+                            "`frame` tuple must have exactly two elements: (width, height)",
+                        ));
+                    }
+                    let width = dimension(&tuple.elems[0]);
+                    let height = dimension(&tuple.elems[1]);
+                    common.push(quote! { width: Some(#width) });
+                    common.push(quote! { height: Some(#height) });
+                }
+                other => {
+                    let local =
+                        syn::Ident::new("__mirui_style_frame", proc_macro2::Span::mixed_site());
+                    locals.push((local.clone(), dimension(other)));
+                    common.push(quote! { width: Some(#local) });
+                    common.push(quote! { height: Some(#local) });
+                }
+            }
+            continue;
+        }
         let mut resolved = fields(&key).peekable();
         if resolved.peek().is_none() {
             return Err(syn::Error::new(name.span(), "unknown style field"));
@@ -258,16 +286,17 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 Target::Text => paragraph = Some(converted),
                 Target::Button => button.push(quote! { #field_name: Some(#converted) }),
                 Target::Layout if key == "gap" => {
-                    let local = gap
-                        .get_or_insert_with(|| {
-                            let local = syn::Ident::new(
-                                "__mirui_style_gap",
-                                proc_macro2::Span::mixed_site(),
-                            );
-                            (local, converted.clone())
-                        })
-                        .0
-                        .clone();
+                    let local = if let Some((existing, _)) = locals
+                        .iter()
+                        .find(|(ident, _)| ident == "__mirui_style_gap")
+                    {
+                        existing.clone()
+                    } else {
+                        let local =
+                            syn::Ident::new("__mirui_style_gap", proc_macro2::Span::mixed_site());
+                        locals.push((local.clone(), converted.clone()));
+                        local
+                    };
                     common.push(quote! { #field_name: Some(#local) });
                 }
                 _ => common.push(quote! { #field_name: Some(#converted) }),
@@ -300,10 +329,13 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             ));
         }
     };
-    Ok(if let Some((name, value)) = gap {
-        quote! {{ let #name = #value; #preset }}
-    } else {
+    Ok(if locals.is_empty() {
         preset
+    } else {
+        let bindings = locals
+            .into_iter()
+            .map(|(ident, expr)| quote! { let #ident = #expr; });
+        quote! {{ #(#bindings)* #preset }}
     })
 }
 

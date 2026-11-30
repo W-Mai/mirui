@@ -11,7 +11,7 @@ use xrune::ds_node::{DsTree, DsTreeRef};
 use xrune::ds_rune::DsRune;
 use xrune::ds_rune::decipher::decipher;
 
-const RESERVED_LAYOUT_NAMES: &[&str] = &["View", "Row", "Column", "Scroll"];
+const RESERVED_LAYOUT_NAMES: &[&str] = &["View", "Row", "Column", "Scroll", "Stack", "Spacer"];
 
 fn primary_attr_for(widget_name: &str) -> Option<&'static str> {
     match widget_name {
@@ -199,6 +199,7 @@ struct WidgetCmd {
     kind: WidgetKind,
     var: syn::Ident,
     attrs: Vec<proc_macro2::TokenStream>,
+    layout_preludes: Vec<proc_macro2::TokenStream>,
     layout_fields: Vec<proc_macro2::TokenStream>,
     preset: Option<StyleAttr>,
     classes: Option<StyleAttr>,
@@ -222,6 +223,7 @@ struct WidgetCmd {
 
 pub(super) struct ParsedAttrs {
     pub(super) builder_calls: Vec<proc_macro2::TokenStream>,
+    layout_preludes: Vec<proc_macro2::TokenStream>,
     layout_fields: Vec<proc_macro2::TokenStream>,
     preset: Option<StyleAttr>,
     classes: Option<StyleAttr>,
@@ -470,8 +472,8 @@ impl DsRune for MiruiRune {
         }
         let var = self.next_var();
         let mut parsed = self.parse_attrs(attrs, &name.to_string(), kind);
+        let widget_name_str = name.to_string();
         if !parsed.user_set_direction {
-            let widget_name_str = name.to_string();
             match widget_name_str.as_str() {
                 "Row" => {
                     parsed.layout_fields.insert(
@@ -485,7 +487,35 @@ impl DsRune for MiruiRune {
                         quote! { direction: mirui::ui::layout::FlexDirection::Column },
                     );
                 }
+                "Stack" => {
+                    parsed.layout_fields.insert(
+                        0,
+                        quote! { direction: mirui::ui::layout::FlexDirection::Stack },
+                    );
+                }
                 _ => {}
+            }
+        }
+        if widget_name_str == "Spacer" {
+            if !parsed.style_fields.contains("grow") {
+                parsed
+                    .layout_fields
+                    .push(quote! { grow: mirui::types::Fixed::ONE });
+            }
+            if !parsed.style_fields.contains("min_width") {
+                parsed
+                    .layout_fields
+                    .push(quote! { min_width: mirui::types::Dimension::ZERO });
+            }
+            if !parsed.style_fields.contains("min_height") {
+                parsed
+                    .layout_fields
+                    .push(quote! { min_height: mirui::types::Dimension::ZERO });
+            }
+            if on_handlers.is_empty() {
+                parsed
+                    .component_inserts
+                    .push(quote! { ::mirui::ui::IgnoreHitTest });
             }
         }
         let mut id_lookups = parsed.id_lookups;
@@ -548,6 +578,7 @@ impl DsRune for MiruiRune {
             kind,
             var,
             attrs: parsed.builder_calls,
+            layout_preludes: parsed.layout_preludes,
             layout_fields: parsed.layout_fields,
             preset: parsed.preset,
             classes: parsed.classes,

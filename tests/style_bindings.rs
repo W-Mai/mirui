@@ -258,3 +258,169 @@ fn reactive_builder_respects_direct_bindings_and_explicit_defaults() {
         );
     }
 }
+
+#[test]
+fn stack_spacer_frame_and_integer_flex_factors_work_in_ui_macro() {
+    use mirui::ui::{ComputedRect, IgnoreHitTest};
+    use std::cell::Cell;
+
+    const TILE_PRESET: StylePreset = style!(frame: (80, 28), grow: 1, shrink: 0);
+
+    #[compose]
+    fn layout_page(frame_evals: &Cell<i32>) {
+        let square = || {
+            frame_evals.set(frame_evals.get() + 1);
+            24
+        };
+        ui! {
+            Column (style: StylePreset::EXPAND, padding: Padding::hv(10, 5), row_gap: 6) {
+                Row (frame: (Dimension::FULL, 24), id: "toolbar") {
+                    View (frame: square(), id: "leading")
+                    Spacer (id: "gap")
+                    View (style: TILE_PRESET, width: 40, id: "trailing")
+                }
+                Stack (style: (StylePreset::EXPAND, StylePreset::CENTER), id: "stage") {
+                    View (id: "layer_fill")
+                    View (frame: (50, 20), id: "layer_center")
+                }
+            }
+        };
+    }
+
+    let frame_evals = Cell::new(0i32);
+    let mut app = App::headless(200, 120);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    app.compose(root, layout_page(&frame_evals));
+    app.render().unwrap();
+
+    assert_eq!(
+        frame_evals.get(),
+        1,
+        "single-value frame must evaluate once"
+    );
+
+    let leading = app.world.find_by_id("leading").unwrap();
+    let gap = app.world.find_by_id("gap").unwrap();
+    let trailing = app.world.find_by_id("trailing").unwrap();
+    let layer_fill = app.world.find_by_id("layer_fill").unwrap();
+    let layer_center = app.world.find_by_id("layer_center").unwrap();
+
+    assert!(app.world.has::<IgnoreHitTest>(gap));
+    assert_eq!(
+        app.world.get::<ComputedRect>(leading).unwrap().0,
+        Rect::new(10, 5, 24, 24)
+    );
+    // Toolbar inner width is 180; trailing has explicit width: 40 (overriding TILE_PRESET width: 80)
+    // and height: 28 (from TILE_PRESET), while Spacer grows into the middle 116px.
+    assert_eq!(
+        app.world.get::<ComputedRect>(gap).unwrap().0,
+        Rect::new(34, 5, 116, 24)
+    );
+    assert_eq!(
+        app.world.get::<ComputedRect>(trailing).unwrap().0,
+        Rect::new(150, 5, 40, 28)
+    );
+    // Stage is below toolbar (y = 5 + 24 + 6 = 35, h = 120 - 10 - 30 = 80, w = 180)
+    assert_eq!(
+        app.world.get::<ComputedRect>(layer_fill).unwrap().0,
+        Rect::new(10, 35, 180, 80)
+    );
+    assert_eq!(
+        app.world.get::<ComputedRect>(layer_center).unwrap().0,
+        Rect::new(75, 65, 50, 20)
+    );
+}
+
+#[test]
+fn style_preset_tuples_arrays_and_with_compose_without_allocating() {
+    use mirui::ui::widgets::{ParagraphStyle, TextAlign};
+
+    #[compose]
+    fn preset_page(
+        flag: Signal<bool>,
+        label_preset: StylePreset<Text>,
+        merged_button: StylePreset<Button>,
+    ) {
+        ui! {
+            Column (style: [StylePreset::EXPAND, StylePreset::CENTER]) {
+                Text (
+                    "Title",
+                    id: "title",
+                    style: (StylePreset::FILL_W, label_preset.clone())
+                )
+                Button (
+                    "Action",
+                    id: "action",
+                    style: ${
+                        if flag.get() {
+                            (StylePreset::FILL_W, merged_button.clone())
+                        } else {
+                            (StylePreset::FILL_W, StylePreset::<Button>::default())
+                        }
+                    }
+                )
+                View (id: "overlay_box", style: StylePreset::OVERLAY, height: 12)
+            }
+        };
+    }
+
+    let active = Signal::new(true);
+    let label_preset = style!(
+        font_size: 14,
+        paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+    );
+    let merged_button = StylePreset::FIXED.with(style!(
+        frame: (90, 30),
+        normal_color: ColorToken::Primary
+    ));
+
+    let mut app = App::headless(160, 100);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    app.compose(
+        root,
+        preset_page(active.clone(), label_preset, merged_button),
+    );
+    app.render().unwrap();
+
+    let title = app.world.find_by_id("title").unwrap();
+    let title_style = app.world.get::<Style>(title).unwrap();
+    assert_eq!(title_style.layout.width, Dimension::FULL);
+    assert_eq!(title_style.font_size, FontSize::Pixels(14));
+    assert_eq!(
+        app.world.get::<Text>(title).unwrap().paragraph().align,
+        TextAlign::End
+    );
+
+    let action = app.world.find_by_id("action").unwrap();
+    assert_eq!(
+        app.world.get::<Style>(action).unwrap().layout.width,
+        Dimension::px(90)
+    );
+    assert_eq!(
+        app.world.get::<Button>(action).unwrap().normal_color,
+        ColorToken::Primary.into()
+    );
+
+    // Dynamic tuple update restores overridden button color and width back to FILL_W.
+    active.set(false);
+    app.render().unwrap();
+    assert_eq!(
+        app.world.get::<Style>(action).unwrap().layout.width,
+        Dimension::FULL
+    );
+    assert_eq!(
+        app.world.get::<Button>(action).unwrap().normal_color,
+        Button::default().normal_color
+    );
+
+    // Inline height overrides OVERLAY height while preserving position/left/top/width.
+    let overlay = app.world.find_by_id("overlay_box").unwrap();
+    let overlay_layout = app.world.get::<Style>(overlay).unwrap().layout;
+    assert_eq!(overlay_layout.position, Position::Absolute);
+    assert_eq!(overlay_layout.left, Dimension::ZERO);
+    assert_eq!(overlay_layout.top, Dimension::ZERO);
+    assert_eq!(overlay_layout.width, Dimension::FULL);
+    assert_eq!(overlay_layout.height, Dimension::px(12));
+}

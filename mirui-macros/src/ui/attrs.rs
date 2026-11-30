@@ -8,10 +8,12 @@ impl MiruiRune {
         widget_kind: WidgetKind,
     ) -> ParsedAttrs {
         let mut builder_calls = Vec::new();
+        let mut layout_preludes = Vec::new();
         let mut layout_fields = Vec::new();
         let mut preset = None;
         let mut classes = None;
         let mut style_fields = std::collections::BTreeSet::new();
+        let mut frame_set = false;
         let mut errors = Vec::new();
         let mut component_inserts = Vec::new();
         let mut component_fields = Vec::new();
@@ -114,6 +116,78 @@ impl MiruiRune {
                             .to_compile_error(),
                     );
                 }
+                continue;
+            }
+            if name == "frame" {
+                if attr.reactive {
+                    errors.push(
+                        syn::Error::new(
+                            attr_span,
+                            "`frame` does not support reactive `$` binding; bind `width` and `height` separately",
+                        )
+                        .to_compile_error(),
+                    );
+                    continue;
+                }
+                if crate::layout_reactive::is_layout_placeholder(&attr.value) {
+                    errors.push(
+                        syn::Error::new(
+                            attr_span,
+                            "`frame` does not support layout-responsive `@` binding; bind `width` and `height` separately",
+                        )
+                        .to_compile_error(),
+                    );
+                    continue;
+                }
+                if frame_set || style_fields.contains("width") || style_fields.contains("height") {
+                    errors.push(
+                        syn::Error::new(
+                            attr_span,
+                            "duplicate `width` or `height` attribute (conflicts with `frame`)",
+                        )
+                        .to_compile_error(),
+                    );
+                    continue;
+                }
+                frame_set = true;
+                style_fields.insert("width");
+                style_fields.insert("height");
+                match value {
+                    syn::Expr::Tuple(tuple) => {
+                        if tuple.elems.len() != 2 {
+                            errors.push(
+                                syn::Error::new_spanned(
+                                    tuple,
+                                    "`frame` tuple must have exactly two elements: (width, height)",
+                                )
+                                .to_compile_error(),
+                            );
+                            continue;
+                        }
+                        let w = &tuple.elems[0];
+                        let h = &tuple.elems[1];
+                        layout_fields.push(quote! { width: ::mirui::types::Dimension::from(#w) });
+                        layout_fields.push(quote! { height: ::mirui::types::Dimension::from(#h) });
+                    }
+                    other => {
+                        let local =
+                            syn::Ident::new("__mirui_frame", proc_macro2::Span::mixed_site());
+                        layout_preludes
+                            .push(quote! { let #local = ::mirui::types::Dimension::from(#other); });
+                        layout_fields.push(quote! { width: #local });
+                        layout_fields.push(quote! { height: #local });
+                    }
+                }
+                continue;
+            }
+            if frame_set && matches!(name.as_str(), "width" | "height") {
+                errors.push(
+                    syn::Error::new(
+                        attr_span,
+                        format!("duplicate `{name}` attribute (already set by `frame`)"),
+                    )
+                    .to_compile_error(),
+                );
                 continue;
             }
             style_fields.extend(style::fields(&name).map(|field| field.key));
@@ -393,6 +467,7 @@ impl MiruiRune {
         }
         ParsedAttrs {
             builder_calls,
+            layout_preludes,
             layout_fields,
             preset,
             classes,
