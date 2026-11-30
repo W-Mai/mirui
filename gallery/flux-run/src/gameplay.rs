@@ -1,19 +1,23 @@
 use crate::world::{
-    CORES, District, GUARDS, Harbor, Location, SPAWN, add, direction, dot, length_squared, offset,
-    scaled,
+    CORES, CoreKind, GUARDS, GuardKind, Harbor, Location, SPAWN, add, direction, dot,
+    length_squared, offset, scaled,
 };
 use mirui::{anim::Tween, types::Fixed};
 
-#[path = "gameplay/autopilot.rs"]
 mod autopilot;
+mod entities;
+mod fx;
+
 use autopilot::Pilot;
+pub(crate) use fx::{FxPool, FxTone};
 
 pub const STEP_MS: u16 = 16;
-const TETHER_RANGE: Fixed = Fixed::from_int(11);
-const ROPE_LENGTH: Fixed = Fixed::from_int(6);
-const GATE_RADIUS: Fixed = Fixed::from_int(4);
-const IMPACT_RADIUS: Fixed = Fixed::from_int(3);
-const SAFE_RADIUS: Fixed = Fixed::from_int(8);
+pub(super) const TETHER_RANGE: Fixed = Fixed::from_int(12);
+pub(super) const ROPE_LENGTH: Fixed = Fixed::from_int(6);
+pub(super) const GATE_RADIUS: Fixed = Fixed::from_ratio(44, 10);
+pub(super) const IMPACT_RADIUS: Fixed = Fixed::from_ratio(34, 10);
+pub(super) const SAFE_RADIUS: Fixed = Fixed::from_int(8);
+pub(super) const DISRUPTOR_RADIUS: Fixed = Fixed::from_int(9);
 const PASSAGE_DISTANCE: Fixed = Fixed::from_int(7);
 
 struct Passage {
@@ -28,7 +32,7 @@ impl Passage {
         Self {
             from,
             distance,
-            motion: Tween::ease_to(Fixed::ZERO, Fixed::ONE, if arriving { 570 } else { 430 }),
+            motion: Tween::ease_to(Fixed::ZERO, Fixed::ONE, if arriving { 540 } else { 420 }),
             arriving,
         }
     }
@@ -45,6 +49,7 @@ pub(crate) struct PassageFrame {
 pub struct Controls {
     pub axis: [Fixed; 2],
     pub magnet: bool,
+    pub boost: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -74,6 +79,31 @@ pub enum Cue {
     Collect,
     Revive,
     Depart,
+    Boost,
+    Stun,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Banner {
+    LongShot,
+    GuardStrike,
+    Overdrive,
+    ChainCombo,
+    ExitOpen,
+    CleanClear,
+}
+
+impl Banner {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::LongShot => "LONG SHOT +60",
+            Self::GuardStrike => "GUARD STRIKE +90",
+            Self::Overdrive => "SLINGSHOT!",
+            Self::ChainCombo => "CHAIN COMBO!",
+            Self::ExitOpen => "WARP ARCH OPEN!",
+            Self::CleanClear => "CLEAN HARBOR!",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -82,49 +112,34 @@ pub struct Body {
     pub velocity: [Fixed; 2],
 }
 
-impl Body {
-    fn at(location: Location) -> Self {
-        Self {
-            location,
-            velocity: [Fixed::ZERO; 2],
-        }
-    }
-
-    fn slide(&mut self, harbor: &Harbor) -> Location {
-        let previous = self.location;
-        let desired = add(previous.point, self.velocity);
-        self.location = harbor.advance(previous, desired);
-        for (actual, (desired, velocity)) in self
-            .location
-            .point
-            .into_iter()
-            .zip(desired.into_iter().zip(&mut self.velocity))
-        {
-            if actual != desired {
-                *velocity = Fixed::ZERO;
-            }
-        }
-        previous
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Core {
     pub body: Body,
+    pub kind: CoreKind,
     pub stability: u8,
     pub collected: bool,
     pub replenish: u16,
-    armed: bool,
+    pub armed: bool,
+    pub overdrive: bool,
+    pub(super) thrown_from: Location,
 }
 
 impl Core {
-    fn new(at: Location) -> Self {
+    pub(super) fn new(at: Location, kind: CoreKind) -> Self {
+        let stability = match kind {
+            CoreKind::Standard => 3,
+            CoreKind::Volatile => 2,
+            CoreKind::Heavy => 4,
+        };
         Self {
             body: Body::at(at),
-            stability: 3,
+            kind,
+            stability,
             collected: false,
             replenish: 0,
             armed: false,
+            overdrive: false,
+            thrown_from: at,
         }
     }
 
@@ -138,20 +153,26 @@ pub enum GuardPhase {
     Patrol,
     Warning(u16),
     Charge(u16),
+    Pulse(u16),
+    Recoil(u16),
     Stunned(u16),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Guard {
     pub body: Body,
+    pub kind: GuardKind,
     pub phase: GuardPhase,
+    pub aim: [Fixed; 2],
 }
 
 impl Guard {
-    fn new(location: Location) -> Self {
+    pub(super) fn new(location: Location, kind: GuardKind) -> Self {
         Self {
             body: Body::at(location),
+            kind,
             phase: GuardPhase::Patrol,
+            aim: [Fixed::ZERO, Fixed::ONE],
         }
     }
 }
@@ -178,13 +199,21 @@ pub struct Game {
     pub invulnerable: u16,
     pub respawn: u16,
     pub heading: [Fixed; 2],
+    pub bank: Fixed,
     pub tether: Option<usize>,
+    pub tether_charge: u8,
+    pub boost_energy: u8,
+    pub boost_ticks: u8,
+    pub combo: u8,
+    pub combo_timer: u16,
+    pub(crate) banner: Option<(Banner, u16)>,
+    pub(crate) fx: FxPool,
     pub cue: Cue,
     pub best_manual: u32,
     pub best_assisted: u32,
     seed: u32,
-    combo: u8,
     magnet: bool,
+    boost_held: bool,
     assisted: bool,
     elapsed: u16,
     passage: Option<Passage>,
@@ -194,10 +223,12 @@ pub struct Game {
 impl Game {
     pub fn new(seed: u32) -> Self {
         let harbor = Harbor::generate(seed, 1);
+        let cores = core::array::from_fn(|i| Core::new(harbor.cores[i], harbor.core_kinds[i]));
+        let guards = core::array::from_fn(|i| Guard::new(harbor.guards[i], harbor.guard_kinds[i]));
         Self {
             ship: Body::at(SPAWN),
-            cores: harbor.cores.map(Core::new),
-            guards: harbor.guards.map(Guard::new),
+            cores,
+            guards,
             harbor,
             level: 1,
             mode: Mode::Manual,
@@ -208,13 +239,21 @@ impl Game {
             invulnerable: 0,
             respawn: 0,
             heading: [Fixed::ZERO, Fixed::ONE],
+            bank: Fixed::ZERO,
             tether: None,
+            tether_charge: 0,
+            boost_energy: 100,
+            boost_ticks: 0,
+            combo: 0,
+            combo_timer: 0,
+            banner: None,
+            fx: FxPool::default(),
             cue: Cue::None,
             best_manual: 0,
             best_assisted: 0,
             seed,
-            combo: 0,
             magnet: false,
+            boost_held: false,
             assisted: false,
             elapsed: 0,
             passage: None,
@@ -232,14 +271,23 @@ impl Game {
     pub fn restart(&mut self) {
         self.harbor = Harbor::generate(self.seed, self.level);
         self.ship = Body::at(SPAWN);
-        self.cores = self.harbor.cores.map(Core::new);
-        self.guards = self.harbor.guards.map(Guard::new);
+        self.cores =
+            core::array::from_fn(|i| Core::new(self.harbor.cores[i], self.harbor.core_kinds[i]));
+        self.guards =
+            core::array::from_fn(|i| Guard::new(self.harbor.guards[i], self.harbor.guard_kinds[i]));
         self.result = ResultLine::default();
         self.combo = 0;
+        self.combo_timer = 0;
+        self.banner = None;
         self.life = 3;
         self.respawn = 0;
         self.invulnerable = 90;
         self.heading = [Fixed::ZERO, Fixed::ONE];
+        self.bank = Fixed::ZERO;
+        self.boost_energy = 100;
+        self.boost_ticks = 0;
+        self.tether_charge = 0;
+        self.fx.clear();
         self.cancel();
         self.pilot = Pilot::default();
         self.elapsed = 0;
@@ -295,8 +343,11 @@ impl Game {
 
     pub fn cancel(&mut self) {
         self.magnet = false;
+        self.boost_held = false;
+        self.tether_charge = 0;
         if let Some(slot) = self.tether.take() {
             self.cores[slot].armed = false;
+            self.cores[slot].overdrive = false;
         }
     }
 
@@ -306,31 +357,25 @@ impl Game {
             self.advance_passage(delta.min(100));
             return;
         }
-        if self.session != Session::Running {
-            self.elapsed = 0;
-            return;
-        }
-        if delta > 100 {
+        if self.session != Session::Running || delta > 100 {
             self.elapsed = 0;
             return;
         }
         self.elapsed += delta;
         while self.elapsed >= STEP_MS {
             self.elapsed -= STEP_MS;
-            match self.session {
-                Session::Running => {
-                    let controls = if self.mode == Mode::Auto {
-                        let mut pilot = core::mem::take(&mut self.pilot);
-                        let input = pilot.control(self);
-                        self.pilot = pilot;
-                        input
-                    } else {
-                        input
-                    };
-                    self.step(controls);
-                }
-                _ => break,
+            if self.session != Session::Running {
+                break;
             }
+            let controls = if self.mode == Mode::Auto {
+                let mut pilot = core::mem::take(&mut self.pilot);
+                let input = pilot.control(self);
+                self.pilot = pilot;
+                input
+            } else {
+                input
+            };
+            self.step(controls);
         }
     }
 
@@ -345,7 +390,7 @@ impl Game {
                     && dot(
                         offset(position.point, self.ship.location.point),
                         self.heading,
-                    ) >= Fixed::ZERO
+                    ) >= Fixed::from_ratio(-1, 5)
                     && self
                         .harbor
                         .layout
@@ -361,84 +406,47 @@ impl Game {
         self.result.collected == CORES as u8
     }
 
+    pub(super) fn show_banner(&mut self, banner: Banner) {
+        self.banner = Some((banner, 105));
+    }
+
     fn step(&mut self, controls: Controls) {
         self.result.ticks = self.result.ticks.saturating_add(1);
-        if self.respawn != 0 {
-            self.respawn -= 1;
-            if self.respawn == 0 {
-                self.ship = Body::at(SPAWN);
-                self.life = 3;
-                self.invulnerable = 120;
-                self.cue = Cue::Revive;
+        self.fx.tick();
+        if let Some((_, timer)) = &mut self.banner {
+            *timer = timer.saturating_sub(1);
+            if *timer == 0 {
+                self.banner = None;
             }
+        }
+        if self.combo_timer > 0 {
+            self.combo_timer -= 1;
+            if self.combo_timer == 0 {
+                self.combo = 0;
+            }
+        }
+        if self.respawn != 0 {
+            self.step_respawn();
             return;
         }
         self.invulnerable = self.invulnerable.saturating_sub(1);
+
         let axis = controls
             .axis
             .map(|v| v.clamp(Fixed::from_int(-2), Fixed::from_int(2)));
-        if axis != [Fixed::ZERO; 2] {
-            self.heading = direction(axis);
-        }
-        if controls.magnet && !self.magnet {
-            self.tether = self.target();
-            if let Some(slot) = self.tether {
-                self.cores[slot].armed = false;
-                self.cue = Cue::Attach;
-            }
-        } else if !controls.magnet
-            && let Some(slot) = self.tether.take()
-        {
-            self.cores[slot].armed = true;
-            self.cue = Cue::Release;
-        }
-        self.magnet = controls.magnet;
-        self.ship.velocity = limited(
-            add(
-                scaled(self.ship.velocity, Fixed::from_ratio(86, 100)),
-                scaled(
-                    self.heading,
-                    if axis == [Fixed::ZERO; 2] {
-                        Fixed::ZERO
-                    } else {
-                        Fixed::from_ratio(22, 100)
-                    },
-                ),
-            ),
-            Fixed::from_ratio(13, 10),
-        );
-        let previous = self.ship.slide(&self.harbor);
+        self.step_steering_and_boost(axis, controls.boost);
+        self.step_magnet(controls.magnet);
+
+        let previous = self.step_ship_motion(axis);
         self.move_guards();
         self.move_cores();
-        if self.invulnerable == 0
-            && !self.ship.location.within(SPAWN, SAFE_RADIUS)
-            && self.guards[..usize::from(self.harbor.guard_count)]
-                .iter()
-                .any(|guard| {
-                    matches!(guard.phase, GuardPhase::Charge(_))
-                        && swept(
-                            previous,
-                            self.ship.location,
-                            guard.body.location,
-                            IMPACT_RADIUS,
-                        )
-                })
-        {
-            self.life -= 1;
-            self.invulnerable = 55;
-            self.cue = Cue::Hit;
-            if self.life == 0 {
-                self.cancel();
-                self.result.revivals = self.result.revivals.saturating_add(1);
-                self.combo = 0;
-                self.respawn = 42;
-            }
-        }
+        self.check_ship_damage(previous);
+
         if self.life != 0
-            && let Some(direction) = crossed_exit(self.harbor.exit, previous, self.ship.location)
+            && let Some(dir) = crossed_exit(self.harbor.exit, previous, self.ship.location)
         {
             if self.ready() {
-                self.depart(direction);
+                self.depart(dir);
             } else {
                 self.ship.location.point[1] = previous.point[1];
                 self.ship.velocity[1] = Fixed::ZERO;
@@ -446,15 +454,200 @@ impl Game {
         }
     }
 
-    fn depart(&mut self, direction: Fixed) {
-        let spare = 3000u32.saturating_sub(self.result.ticks) / 12;
-        self.result.score = self.result.score.saturating_add(spare);
+    fn step_respawn(&mut self) {
+        self.respawn -= 1;
+        if self.respawn == 0 {
+            self.ship = Body::at(SPAWN);
+            self.life = 3;
+            self.invulnerable = 120;
+            self.boost_energy = 100;
+            self.boost_ticks = 0;
+            self.cue = Cue::Revive;
+            let h = self.harbor.height(SPAWN);
+            self.fx.spawn_ring(
+                [SPAWN.point[0], h + Fixed::ONE, SPAWN.point[1]],
+                Fixed::from_int(7),
+                16,
+                FxTone::Cyan,
+            );
+        }
+    }
+
+    fn step_steering_and_boost(&mut self, axis: [Fixed; 2], boost: bool) {
+        let prev_heading = self.heading;
+        if axis != [Fixed::ZERO; 2] {
+            self.heading = direction(axis);
+        }
+        let turn = prev_heading[0] * self.heading[1] - prev_heading[1] * self.heading[0];
+        let target_bank =
+            (turn * Fixed::from_int(18)).clamp(Fixed::from_int(-14), Fixed::from_int(14));
+        self.bank += (target_bank - self.bank) * Fixed::from_ratio(22, 100);
+
+        if boost && !self.boost_held && self.boost_energy >= 45 && self.boost_ticks == 0 {
+            self.boost_energy = self.boost_energy.saturating_sub(45);
+            self.boost_ticks = 14;
+            self.cue = Cue::Boost;
+            let [sx, sz] = self.ship.location.point;
+            let sy = self.harbor.height(self.ship.location) + Fixed::ONE;
+            self.fx
+                .spawn_ring([sx, sy, sz], Fixed::from_int(5), 11, FxTone::Cyan);
+            self.fx.burst(
+                [sx, sy, sz],
+                6,
+                Fixed::from_ratio(5, 10),
+                FxTone::Gold,
+                self.result.ticks,
+            );
+        }
+        self.boost_held = boost;
+        if self.boost_ticks > 0 {
+            self.boost_ticks -= 1;
+        } else if self.result.ticks.is_multiple_of(2) {
+            self.boost_energy = self.boost_energy.saturating_add(1).min(100);
+        }
+    }
+
+    fn step_magnet(&mut self, magnet: bool) {
+        if magnet && !self.magnet {
+            self.tether = self.target();
+            self.tether_charge = 0;
+            if let Some(slot) = self.tether {
+                self.cores[slot].armed = false;
+                self.cores[slot].overdrive = false;
+                self.cue = Cue::Attach;
+                let loc = self.cores[slot].body.location;
+                let cy = self.harbor.height(loc) + Fixed::ONE;
+                self.fx.spawn_ring(
+                    [loc.point[0], cy, loc.point[1]],
+                    Fixed::from_int(4),
+                    10,
+                    FxTone::Cyan,
+                );
+            }
+        } else if !magnet && let Some(slot) = self.tether.take() {
+            let core = &mut self.cores[slot];
+            core.armed = true;
+            core.thrown_from = core.body.location;
+            let charge = self.tether_charge;
+            self.tether_charge = 0;
+            let speed_boost = match core.kind {
+                CoreKind::Volatile => Fixed::from_ratio(72, 100),
+                CoreKind::Heavy => Fixed::from_ratio(46, 100),
+                CoreKind::Standard => Fixed::from_ratio(58, 100),
+            };
+            let throw_dir = if length_squared(core.body.velocity) > Fixed::from_ratio(1, 10) {
+                direction(add(
+                    core.body.velocity,
+                    scaled(self.ship.velocity, Fixed::from_ratio(6, 10)),
+                ))
+            } else {
+                self.heading
+            };
+            let overdrive = self.boost_ticks > 0 || charge >= 24;
+            let impulse = if overdrive {
+                speed_boost * Fixed::from_ratio(135, 100)
+            } else {
+                speed_boost
+            };
+            core.body.velocity = add(core.body.velocity, scaled(throw_dir, impulse));
+            core.overdrive = overdrive;
+            let core_loc = core.body.location;
+            if overdrive && self.boost_ticks > 0 {
+                self.show_banner(Banner::Overdrive);
+            }
+            let cy = self.harbor.height(core_loc) + Fixed::ONE;
+            self.fx.burst(
+                [core_loc.point[0], cy, core_loc.point[1]],
+                if overdrive { 6 } else { 3 },
+                Fixed::from_ratio(4, 10),
+                if overdrive {
+                    FxTone::Gold
+                } else {
+                    FxTone::Cyan
+                },
+                self.result.ticks,
+            );
+            self.cue = Cue::Release;
+        }
+        self.magnet = magnet;
+        if self.tether.is_some() {
+            self.tether_charge = self.tether_charge.saturating_add(1).min(30);
+        }
+    }
+
+    fn step_ship_motion(&mut self, axis: [Fixed; 2]) -> Location {
+        let (accel, max_speed) = if self.boost_ticks > 0 {
+            (Fixed::from_ratio(42, 100), Fixed::from_ratio(21, 10))
+        } else {
+            (Fixed::from_ratio(24, 100), Fixed::from_ratio(135, 100))
+        };
+        let pad_push = self.harbor.flux_pad_boost(self.ship.location);
+        if pad_push != [Fixed::ZERO; 2] && self.result.ticks.is_multiple_of(3) {
+            let [sx, sz] = self.ship.location.point;
+            let sy = self.harbor.height(self.ship.location) + Fixed::HALF;
+            self.fx.spawn_spark(
+                [sx, sy, sz],
+                [-pad_push[0], Fixed::from_ratio(2, 10), -pad_push[1]],
+                10,
+                FxTone::Cyan,
+            );
+        }
+        let thrust = if axis == [Fixed::ZERO; 2] && self.boost_ticks == 0 {
+            Fixed::ZERO
+        } else {
+            accel
+        };
+        self.ship.velocity = limited(
+            add(
+                add(
+                    scaled(self.ship.velocity, Fixed::from_ratio(86, 100)),
+                    scaled(self.heading, thrust),
+                ),
+                pad_push,
+            ),
+            max_speed,
+        );
+        let (previous, _) = self.ship.slide(&self.harbor);
+        if length_squared(self.ship.velocity) > Fixed::from_ratio(3, 10)
+            && (self.boost_ticks > 0 || self.result.ticks.is_multiple_of(4))
+        {
+            let tail = offset(
+                self.ship.location.point,
+                scaled(self.heading, Fixed::from_int(3)),
+            );
+            let h = self.harbor.height(self.ship.location);
+            let tone = if self.boost_ticks > 0 {
+                FxTone::Gold
+            } else {
+                FxTone::Foam
+            };
+            self.fx.spawn_spark(
+                [tail[0], h + Fixed::HALF, tail[1]],
+                [
+                    -self.heading[0] * Fixed::from_ratio(2, 10),
+                    Fixed::from_ratio(1, 10),
+                    -self.heading[1] * Fixed::from_ratio(2, 10),
+                ],
+                if self.boost_ticks > 0 { 11 } else { 8 },
+                tone,
+            );
+        }
+        previous
+    }
+
+    fn depart(&mut self, dir: Fixed) {
+        let spare = 3200u32.saturating_sub(self.result.ticks) / 10;
+        let clean = if self.result.revivals == 0 { 250 } else { 0 };
+        if clean > 0 {
+            self.show_banner(Banner::CleanClear);
+        }
+        self.result.score = self.result.score.saturating_add(spare + clean);
         self.commit_score();
         self.cancel();
-        self.heading = [Fixed::ZERO, direction];
+        self.heading = [Fixed::ZERO, dir];
         self.passage = Some(Passage::new(
             self.ship.location,
-            direction * PASSAGE_DISTANCE,
+            dir * PASSAGE_DISTANCE,
             false,
         ));
         self.session = Session::Departed;
@@ -500,142 +693,6 @@ impl Game {
             self.best_manual
         }
     }
-
-    fn move_cores(&mut self) {
-        for (slot, core) in self.cores.iter_mut().enumerate() {
-            if core.collected {
-                continue;
-            }
-            if core.replenish > 0 {
-                core.replenish -= 1;
-                if core.replenish == 0 {
-                    *core = Core::new(self.harbor.cores[slot]);
-                }
-                continue;
-            }
-            let at = core.body.location;
-            if self.tether == Some(slot) {
-                let rope = offset(self.ship.location.point, at.point);
-                let length = length_squared(rope).sqrt();
-                core.body.velocity = scaled(core.body.velocity, Fixed::from_ratio(91, 100));
-                if length > ROPE_LENGTH {
-                    let tension = ((length - ROPE_LENGTH) * Fixed::from_ratio(18, 100))
-                        .min(Fixed::from_ratio(48, 100));
-                    core.body.velocity = add(core.body.velocity, scaled(direction(rope), tension));
-                }
-                if length > TETHER_RANGE * 2
-                    || !self
-                        .harbor
-                        .layout
-                        .rope_clear(at.point, self.ship.location.point)
-                {
-                    self.tether = None;
-                }
-            } else {
-                core.body.velocity = add(
-                    scaled(core.body.velocity, Fixed::from_ratio(96, 100)),
-                    self.harbor.magnetic_field(at, self.result.ticks),
-                );
-            }
-            core.body.velocity = limited(core.body.velocity, Fixed::from_int(2));
-            core.body.slide(&self.harbor);
-            let current = core.body.location;
-            let recovered = self
-                .harbor
-                .recovery_gates()
-                .filter(|&gate| self.harbor.recovery_open(gate, self.result.ticks))
-                .any(|gate| swept(at, current, gate, GATE_RADIUS));
-            if recovered {
-                core.collected = true;
-                if self.tether == Some(slot) {
-                    self.tether = None;
-                }
-                self.result.collected += 1;
-                self.combo = self.combo.saturating_add(1);
-                self.result.score = self.result.score.saturating_add(
-                    70 + u32::from(core.stability) * 10 + u32::from(self.combo) * 12,
-                );
-                self.cue = Cue::Collect;
-                continue;
-            }
-            if !core.armed || length_squared(core.body.velocity) < Fixed::from_ratio(1, 4) {
-                continue;
-            }
-            if let Some(guard) = self.guards[..usize::from(self.harbor.guard_count)]
-                .iter_mut()
-                .find(|guard| {
-                    !matches!(guard.phase, GuardPhase::Stunned(_))
-                        && swept(at, current, guard.body.location, IMPACT_RADIUS)
-                })
-            {
-                guard.phase = GuardPhase::Stunned(180);
-                core.stability -= 1;
-                core.body.velocity = scaled(core.body.velocity, -Fixed::HALF);
-                core.armed = false;
-                if core.stability == 0 {
-                    core.replenish = 115;
-                }
-                self.cue = Cue::Hit;
-            }
-        }
-    }
-
-    fn move_guards(&mut self) {
-        if self.harbor.district == District::Outer && self.result.collected == 0 {
-            return;
-        }
-        for (slot, guard) in self.guards[..usize::from(self.harbor.guard_count)]
-            .iter_mut()
-            .enumerate()
-        {
-            let at = guard.body.location;
-            match guard.phase {
-                GuardPhase::Stunned(t) => {
-                    guard.phase = if t <= 1 {
-                        GuardPhase::Patrol
-                    } else {
-                        GuardPhase::Stunned(t - 1)
-                    };
-                    continue;
-                }
-                GuardPhase::Warning(t) => {
-                    guard.phase = if t <= 1 {
-                        GuardPhase::Charge(24)
-                    } else {
-                        GuardPhase::Warning(t - 1)
-                    };
-                    continue;
-                }
-                GuardPhase::Charge(t) if t > 0 => guard.phase = GuardPhase::Charge(t - 1),
-                _ => {
-                    let ship = self.ship.location;
-                    let to_ship = offset(ship.point, at.point);
-                    if length_squared(to_ship) < Fixed::from_int(325)
-                        && !ship.within(SPAWN, SAFE_RADIUS)
-                        && self
-                            .result
-                            .ticks
-                            .wrapping_add(slot as u32 * 27)
-                            .is_multiple_of(86)
-                    {
-                        guard.body.velocity = scaled(direction(to_ship), Fixed::from_ratio(19, 10));
-                        guard.phase = GuardPhase::Warning(26);
-                        self.cue = Cue::Warning;
-                        continue;
-                    }
-                    let mut home = self.harbor.guards[slot];
-                    let phase = (self.result.ticks / 120 + slot as u32) % 2;
-                    home.point[1] += Fixed::from_int(if phase == 0 { 4 } else { -4 });
-                    guard.body.velocity = scaled(
-                        direction(offset(home.point, at.point)),
-                        Fixed::from_ratio(28, 100),
-                    );
-                    guard.phase = GuardPhase::Patrol;
-                }
-            }
-            guard.body.slide(&self.harbor);
-        }
-    }
 }
 
 fn crossed_exit(exit: Location, from: Location, to: Location) -> Option<Fixed> {
@@ -653,7 +710,7 @@ fn crossed_exit(exit: Location, from: Location, to: Location) -> Option<Fixed> {
     })
 }
 
-fn limited(value: [Fixed; 2], limit: Fixed) -> [Fixed; 2] {
+pub(super) fn limited(value: [Fixed; 2], limit: Fixed) -> [Fixed; 2] {
     if length_squared(value) <= limit * limit {
         value
     } else {
@@ -661,7 +718,7 @@ fn limited(value: [Fixed; 2], limit: Fixed) -> [Fixed; 2] {
     }
 }
 
-fn swept(from: Location, to: Location, target: Location, radius: Fixed) -> bool {
+pub(super) fn swept(from: Location, to: Location, target: Location, radius: Fixed) -> bool {
     let delta = offset(to.point, from.point);
     let length = length_squared(delta);
     let scale = if length.is_zero() {

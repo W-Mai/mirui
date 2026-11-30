@@ -255,7 +255,7 @@ fn revival_preserves_progress_and_resupplies_lost_core() {
 fn an_armed_core_can_stun_a_guard_and_lose_stability() {
     let mut game = Game::new(1);
     game.start();
-    game.guards[0] = Guard::new(Location::new(23, 20));
+    game.guards[0] = Guard::new(Location::new(23, 20), GuardKind::Rammer);
     game.cores[0].body = Body {
         location: Location::new(19, 20),
         velocity: [Fixed::from_int(2), Fixed::ZERO],
@@ -267,6 +267,43 @@ fn an_armed_core_can_stun_a_guard_and_lose_stability() {
     assert!(matches!(game.guards[0].phase, GuardPhase::Stunned(_)));
     assert_eq!(game.cores[0].stability, 2);
     assert_eq!(game.result.collected, 0);
+}
+
+#[test]
+fn boost_accelerates_skiff_and_recharges() {
+    let mut game = Game::new(7);
+    game.start();
+    let initial_energy = game.boost_energy;
+    game.elapsed_ms(
+        STEP_MS,
+        Controls {
+            axis: [Fixed::ONE, Fixed::ZERO],
+            magnet: false,
+            boost: true,
+        },
+    );
+    assert!(game.boost_ticks > 0);
+    assert!(game.boost_energy < initial_energy);
+    for _ in 0..80 {
+        game.elapsed_ms(STEP_MS, Controls::default());
+    }
+    assert_eq!(game.boost_ticks, 0);
+    assert!(game.boost_energy > initial_energy - 45);
+}
+
+#[test]
+fn all_four_districts_and_guard_archetypes_appear_across_levels() {
+    let mut districts = [false; 4];
+    let mut guards = [false; 3];
+    for level in 1..=8 {
+        let harbor = Harbor::generate(0x4652_554e, level);
+        districts[harbor.district as usize] = true;
+        for g in &harbor.guard_kinds[..usize::from(harbor.guard_count)] {
+            guards[*g as usize] = true;
+        }
+    }
+    assert_eq!(districts, [true; 4]);
+    assert_eq!(guards, [true; 3]);
 }
 
 #[test]

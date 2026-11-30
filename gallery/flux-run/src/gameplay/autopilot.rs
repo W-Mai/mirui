@@ -1,5 +1,5 @@
 use super::{Controls, Game, GuardPhase};
-use crate::world::{Location, add, dot, length_squared, offset, scaled};
+use crate::world::{GuardKind, Location, add, dot, length_squared, offset, scaled};
 use mirui::types::Fixed;
 
 #[derive(Default)]
@@ -54,13 +54,15 @@ impl Pilot {
             let distance = length_squared(to_gate);
             let projection = dot(to_gate, core.velocity);
             let lateral = to_gate[0] * core.velocity[1] - to_gate[1] * core.velocity[0];
-            let safe_throw = distance < Fixed::from_int(135)
-                && speed > Fixed::from_ratio(4, 10)
+            let gate_open = game.harbor.recovery_open(gate, tick);
+            let safe_throw = gate_open
+                && distance < Fixed::from_int(145)
+                && speed > Fixed::from_ratio(35, 100)
                 && projection > Fixed::ONE
-                && lateral * lateral < speed * Fixed::from_int(5)
+                && lateral * lateral < speed * Fixed::from_int(6)
                 && game.harbor.layout.direct(core.location.point, gate.point);
-            if self.released == 0 && safe_throw && (game.result.ticks / 500).is_multiple_of(2) {
-                self.released = 36;
+            if self.released == 0 && safe_throw && (game.result.ticks / 420).is_multiple_of(2) {
+                self.released = 34;
                 return self.steer(game, gate, false);
             }
             let mut past_gate = gate;
@@ -116,18 +118,17 @@ impl Pilot {
         let target = game.cores[slot].body.location;
         let mut control = self.steer(game, target, false);
         if let Some(candidate) = game.target().filter(|&candidate| {
-            // A clear rope can graze a ramp corner that the core cannot slide through.
             available(candidate)
                 && game
                     .harbor
                     .layout
                     .direct(ship.point, game.cores[candidate].body.location.point)
         }) {
-            // Preserve the facing used to choose the visible target.
             self.following = Some(candidate);
             control = Controls {
                 axis: [Fixed::ZERO; 2],
                 magnet: true,
+                boost: false,
             };
         } else if ship.within(target, Fixed::from_int(3))
             && game.harbor.layout.direct(ship.point, target.point)
@@ -136,6 +137,7 @@ impl Pilot {
         }
         control
     }
+
     fn steer(&mut self, game: &Game, mut target: Location, magnet: bool) -> Controls {
         let ship = game.ship.location;
         let mut routing = false;
@@ -162,21 +164,31 @@ impl Pilot {
         }
         let predicted = add(ship.point, scaled(game.ship.velocity, Fixed::from_int(4)));
         let mut toward = offset(target.point, predicted);
+        let mut boost = false;
         if !routing
             && let Some(guard) = game.guards[..usize::from(game.harbor.guard_count)]
                 .iter()
                 .find(|guard| {
-                    matches!(guard.phase, GuardPhase::Warning(_) | GuardPhase::Charge(_))
-                        && ship.within(guard.body.location, Fixed::from_int(12))
+                    matches!(
+                        guard.phase,
+                        GuardPhase::Warning(_) | GuardPhase::Charge(_) | GuardPhase::Pulse(_)
+                    ) && ship.within(guard.body.location, Fixed::from_int(12))
                 })
         {
-            let side = [-guard.body.velocity[1], guard.body.velocity[0]];
-            let bias = if dot(side, toward).is_negative() {
-                -12
+            if guard.kind == GuardKind::Disruptor {
+                let away = offset(ship.point, guard.body.location.point);
+                toward = add(toward, scaled(away, Fixed::from_int(4)));
+                boost = game.boost_energy >= 55;
             } else {
-                12
-            };
-            toward = add(toward, scaled(side, Fixed::from_int(bias)));
+                let side = [-guard.body.velocity[1], guard.body.velocity[0]];
+                let bias = if dot(side, toward).is_negative() {
+                    -12
+                } else {
+                    12
+                };
+                toward = add(toward, scaled(side, Fixed::from_int(bias)));
+                boost = game.boost_energy >= 65 && !magnet;
+            }
         }
         Controls {
             axis: axis_for(
@@ -188,6 +200,7 @@ impl Pilot {
                 },
             ),
             magnet,
+            boost,
         }
     }
 }

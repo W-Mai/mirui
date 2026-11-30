@@ -1,7 +1,7 @@
 use crate::{
-    gameplay::{Controls, Cue, Game, Mode, PassageFrame, Session},
+    gameplay::{Banner, Controls, Cue, Game, Mode, PassageFrame, Session},
     presentation::{
-        self, Marks, SceneTone, build,
+        SceneTone, build,
         camera::{CameraFrame, CameraRig, Viewpoint, steer_on_screen},
     },
     world::District,
@@ -10,31 +10,30 @@ use mirui::{
     core::model::ModelHandle,
     ecs::DeltaTimeMs,
     input::event::{
-        input::{Key, PhysicalKey},
+        input::Key,
         lifecycle::{HostFocusChanged, HostVisibilityChanged},
     },
     prelude::*,
 };
 use mirui_sprite_stack::{SpriteStackPlugin, StackStage};
 
-#[derive(Clone, Copy)]
-pub(crate) enum Control {
-    Up,
-    Right,
-    Down,
-    Left,
-    Magnet,
-}
+mod input;
+pub(crate) use input::Control;
+use input::set_button;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Hud {
     pub session: Session,
     pub mode: Mode,
     pub level: u32,
+    pub district: District,
     pub name: &'static str,
     pub cores: u8,
     pub ready: bool,
     pub life: u8,
+    pub boost: u8,
+    pub combo: u8,
+    pub banner: Option<Banner>,
     pub seconds: u32,
     pub revivals: u32,
     pub score: u32,
@@ -49,14 +48,14 @@ impl Hud {
             session: game.session,
             mode: game.mode,
             level: game.level,
-            name: match game.harbor.district {
-                District::Outer => "OUTER HARBOR",
-                District::Locks => "TWIN LOCKS",
-                District::Storm => "STORM DOCK",
-            },
+            district: game.harbor.district,
+            name: game.harbor.district.label(),
             cores: game.result.collected,
             ready: game.ready(),
             life: game.life,
+            boost: game.boost_energy,
+            combo: game.combo,
+            banner: game.banner.map(|(b, _)| b),
             seconds: game.result.ticks / 63,
             revivals: game.result.revivals,
             score: if matches!(game.session, Session::Departed | Session::Results) {
@@ -74,13 +73,13 @@ impl Hud {
 #[mirui::model]
 pub struct FluxRun {
     pub(crate) stage: model!(owned StackStage),
-    pub(crate) owner: Entity,
     pub(crate) game: Game,
     pub(crate) compact: bool,
+    pub(crate) anim_ticks: u32,
+    #[observe]
+    pub(crate) revision: u64,
     #[observe]
     pub(crate) tone: SceneTone,
-    #[observe]
-    pub(crate) marks: Marks,
     #[observe]
     pub(crate) hud: Hud,
     #[observe]
@@ -95,7 +94,7 @@ pub struct FluxRun {
     pub(crate) exhibition: bool,
     exhibition_ms: u16,
     camera: CameraRig,
-    held: u8,
+    pub(super) held: u8,
     touch: u8,
     suspended: bool,
     focused: bool,
@@ -110,13 +109,11 @@ impl FluxRun {
         self.game.result.collected
     }
 
-    fn new(owner: Entity, compact: bool, tone: SceneTone) -> Self {
+    fn new(compact: bool, tone: SceneTone) -> Self {
         let game = Game::new(0x4652_554e);
         let camera = CameraRig::new(game.ship.location, &game.harbor);
         Self {
-            stage: StackStage::bounded(presentation::STAGE_CAPACITY).into(),
-            owner,
-            marks: Marks::from_game(&game),
+            stage: StackStage::bounded(0).into(),
             hud: Hud::from_game(&game),
             camera_scale: Fixed::from_int(4),
             passage: None,
@@ -124,6 +121,8 @@ impl FluxRun {
             camera_menu: false,
             exhibition: false,
             exhibition_ms: 0,
+            anim_ticks: 0,
+            revision: 1,
             camera,
             game,
             compact,
@@ -140,8 +139,8 @@ impl FluxRun {
         self.camera_frame = self
             .camera
             .frame(self.game.ship.location, &self.game.harbor);
-        self.marks = Marks::from_game(&self.game);
         self.hud = Hud::from_game(&self.game);
+        self.revision = self.revision.wrapping_add(1);
     }
 
     fn clear_controls(&mut self) {
@@ -171,6 +170,7 @@ impl FluxRun {
         self.camera
             .select(viewpoint, self.game.ship.location, &self.game.harbor);
         self.camera_menu = false;
+        self.refresh();
     }
 
     pub(crate) fn cycle_compact_camera(&mut self) {
@@ -183,15 +183,15 @@ impl FluxRun {
 
     pub(crate) fn set_tone(&mut self, tone: SceneTone) {
         self.tone = tone;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     pub(crate) fn fit_camera(&mut self, size: [u16; 2]) {
         let [width, height] = size;
-        // The diagonal harbor and its perspective margin fit inside this footprint.
-        self.camera_scale = Fixed::from_ratio(i32::from(width.saturating_sub(32).max(1)), 114)
+        self.camera_scale = Fixed::from_ratio(i32::from(width.saturating_sub(16).max(1)), 104)
             .min(Fixed::from_ratio(
-                i32::from(height.saturating_sub(32).max(1)),
-                91,
+                i32::from(height.saturating_sub(16).max(1)),
+                86,
             ))
             .min(Fixed::from_int(6));
     }
@@ -232,6 +232,10 @@ impl FluxRun {
             self.game.cue = Cue::None;
             return;
         }
+        let step = delta.min(100);
+        if step > 0 && self.game.session != Session::Paused {
+            self.anim_ticks = self.anim_ticks.wrapping_add(u32::from((step / 16).max(1)));
+        }
         let buttons = self.held | self.touch;
         let pressed = |control: Control| i8::from(buttons & (1u8 << control as u8) != 0);
         self.game.elapsed_ms(
@@ -243,11 +247,12 @@ impl FluxRun {
                     self.camera_frame.yaw,
                 ),
                 magnet: pressed(Control::Magnet) != 0,
+                boost: pressed(Control::Boost) != 0,
             },
         );
-        self.camera.tick(delta.min(100));
+        self.camera.tick(step);
         if self.exhibition && self.game.session == Session::Running {
-            self.exhibition_ms += delta.min(100);
+            self.exhibition_ms += step;
             if self.exhibition_ms >= 8_000 {
                 self.exhibition_ms -= 8_000;
                 self.cycle_compact_camera();
@@ -294,107 +299,19 @@ impl FluxRun {
         }
     }
 
-    fn set_focus(&mut self, focused: bool) {
+    pub(super) fn set_focus(&mut self, focused: bool) {
         self.focused = focused;
         if !focused {
             self.clear_controls();
         }
     }
 
-    fn set_visible(&mut self, visible: bool) {
+    pub(super) fn set_visible(&mut self, visible: bool) {
         self.suspended = !visible;
         if !visible {
             self.clear_controls();
         }
     }
-}
-
-impl FluxRun {
-    fn on_key(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) -> bool {
-        if self.exhibition {
-            return false;
-        }
-        let viewpoint = match key {
-            PhysicalKey::Digit7 | PhysicalKey::Numpad7 => Some(Viewpoint::Northwest),
-            PhysicalKey::Digit8 | PhysicalKey::Numpad8 => Some(Viewpoint::North),
-            PhysicalKey::Digit9 | PhysicalKey::Numpad9 => Some(Viewpoint::Northeast),
-            PhysicalKey::Digit4 | PhysicalKey::Numpad4 => Some(Viewpoint::West),
-            PhysicalKey::Digit5 | PhysicalKey::Numpad5 => Some(Viewpoint::Overhead),
-            PhysicalKey::Digit6 | PhysicalKey::Numpad6 => Some(Viewpoint::East),
-            PhysicalKey::Digit1 | PhysicalKey::Numpad1 => Some(Viewpoint::Southwest),
-            PhysicalKey::Digit2 | PhysicalKey::Numpad2 => Some(Viewpoint::South),
-            PhysicalKey::Digit3 | PhysicalKey::Numpad3 => Some(Viewpoint::Southeast),
-            PhysicalKey::Digit0 | PhysicalKey::Numpad0 => Some(Viewpoint::Follow),
-            _ => None,
-        };
-        if let Some(viewpoint) = viewpoint {
-            if pressed && !repeat {
-                self.select_camera(viewpoint);
-            }
-            return true;
-        }
-        let control = match key {
-            PhysicalKey::ArrowUp | PhysicalKey::KeyW => Control::Up,
-            PhysicalKey::ArrowRight | PhysicalKey::KeyD => Control::Right,
-            PhysicalKey::ArrowDown | PhysicalKey::KeyS => Control::Down,
-            PhysicalKey::ArrowLeft | PhysicalKey::KeyA => Control::Left,
-            PhysicalKey::Space | PhysicalKey::KeyJ => Control::Magnet,
-            PhysicalKey::Escape
-            | PhysicalKey::KeyP
-            | PhysicalKey::KeyT
-            | PhysicalKey::KeyV
-            | PhysicalKey::Enter => {
-                if pressed && !repeat {
-                    match key {
-                        PhysicalKey::KeyT => self.set_pilot(self.game.mode != Mode::Auto),
-                        PhysicalKey::KeyV => self.cycle_camera(),
-                        PhysicalKey::Enter => match self.game.session {
-                            Session::Title | Session::Results => self.start(Mode::Manual),
-                            Session::Paused => self.menu(),
-                            Session::Running | Session::Departed => (),
-                        },
-                        PhysicalKey::Escape if self.camera_menu => self.toggle_camera_menu(),
-                        _ => self.menu(),
-                    }
-                }
-                return true;
-            }
-            _ => return false,
-        };
-        set_button(&mut self.held, control, pressed);
-        true
-    }
-}
-
-fn set_button(state: &mut u8, control: Control, pressed: bool) {
-    let bit = 1 << control as u8;
-    if pressed {
-        *state |= bit;
-    } else {
-        *state &= !bit;
-    }
-}
-
-#[mirui::event]
-fn key(event: event!(Key), model: model!(FluxRun)) -> bool {
-    let Some(key) = event.physical else {
-        return false;
-    };
-    let mut handled = false;
-    model.update(|game| {
-        handled = game.on_key(key, event.pressed, event.repeat == Some(true));
-    });
-    handled
-}
-
-#[mirui::event]
-fn focus(event: event!(HostFocusChanged), model: model!(FluxRun)) {
-    model.set_focus(event.focused);
-}
-
-#[mirui::event]
-fn visibility(event: event!(HostVisibilityChanged), model: model!(FluxRun)) {
-    model.set_visible(event.visible);
 }
 
 #[mirui::system(order = Animation)]
@@ -417,7 +334,7 @@ fn simulate(
     }
 }
 
-/// Install the game with the desktop layout and canvas resolution policy.
+/// Install the game with the desktop layout and 2x pixel-art resolution policy.
 pub fn setup_app<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
     root: Entity,
@@ -439,15 +356,17 @@ fn install<B: Surface, F: RendererFactory<B>>(
     compact: bool,
 ) -> FluxRunHandle {
     let tone = SceneTone::from_theme(app.theme());
-    let model = app.add_model(FluxRun::new(root, compact, tone)).finish();
+    let model = app.add_model(FluxRun::new(compact, tone)).finish();
     app.add_plugin(SpriteStackPlugin);
     app.add_system(simulate::system(model.clone()));
-    app.add_system(presentation::mount::system(model.clone()));
-    app.on_event(Key::EVENT, key::callback(model.clone()));
-    app.on_event(HostFocusChanged::EVENT, focus::callback(model.clone()));
+    app.on_event(Key::EVENT, input::key::callback(model.clone()));
+    app.on_event(
+        HostFocusChanged::EVENT,
+        input::focus::callback(model.clone()),
+    );
     app.on_event(
         HostVisibilityChanged::EVENT,
-        visibility::callback(model.clone()),
+        input::visibility::callback(model.clone()),
     );
     app.compose(root, build(model.clone(), compact));
     model

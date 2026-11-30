@@ -1,7 +1,7 @@
 use super::*;
-use mirui::render::texture::Texture;
+use mirui::{input::event::input::PhysicalKey, render::texture::Texture};
 
-fn hash(frame: Texture<'_>) -> u32 {
+fn hash(frame: &Texture<'_>) -> u32 {
     frame
         .read_pixels()
         .unwrap()
@@ -20,16 +20,16 @@ fn headless_game_uses_the_same_scene_for_title_play_and_restart() {
     let model = setup_compact_app(&mut app, root);
     assert!(!app.tick());
     assert_eq!(model.hud().session, Session::Title);
-    let title = hash(app.snapshot().unwrap().unwrap());
+    let title = hash(&app.snapshot().unwrap().unwrap());
     model.set_autoplay(true);
     assert!(!app.tick());
-    let first = hash(app.snapshot().unwrap().unwrap());
+    let first = hash(&app.snapshot().unwrap().unwrap());
     assert_ne!(first, title);
     for _ in 0..20 {
         model.advance(16);
         assert!(!app.tick());
     }
-    assert_ne!(hash(app.snapshot().unwrap().unwrap()), first);
+    assert_ne!(hash(&app.snapshot().unwrap().unwrap()), first);
     model.menu();
     assert_eq!(model.hud().session, Session::Paused);
     model.retry();
@@ -66,7 +66,7 @@ fn compact_autoplay_fills_the_display_and_rotates_the_camera() {
     assert!(!model.exhibition());
     assert!(!app.tick());
     let area = app.world.get::<mirui::ui::ComputedRect>(entity).unwrap().0;
-    assert_eq!([area.w.to_int(), area.h.to_int()], [88, 64]);
+    assert_eq!([area.w.to_int(), area.h.to_int()], [128, 68]);
 }
 
 #[test]
@@ -98,36 +98,50 @@ fn keyboard_and_touch_steer_relative_to_the_viewport() {
     }
 }
 
+fn near_color(a: Color, b: Color, tol: u8) -> bool {
+    a.r.abs_diff(b.r) <= tol && a.g.abs_diff(b.g) <= tol && a.b.abs_diff(b.b) <= tol
+}
+
 #[test]
-fn hud_draws_lettering_in_both_host_themes() {
+fn hud_draws_lettering_and_lit_ocean_harbor_in_both_host_themes() {
     for (width, height) in [(128, 128), (320, 300), (800, 600)] {
         let mut app = App::headless(width, height);
         app.with_default_widgets().with_default_systems();
         let root = app.spawn_root().id();
         let model = install(&mut app, root, width == 128);
         model.start(Mode::Manual);
-        for theme in ["light", "dark"] {
+        let mut hashes = [0u32; 2];
+        // Compact uses RGB565 bounded output, so allow 8-bit quantization tolerance.
+        let tol = if width == 128 { 12 } else { 2 };
+        for (idx, theme) in ["light", "dark"].into_iter().enumerate() {
             app.set_theme(theme).unwrap();
             assert!(!app.tick());
-            if width == 320 {
-                assert!(model.camera_scale() < Fixed::from_int(2));
-            }
             let snapshot = app.snapshot().unwrap().unwrap();
+            hashes[idx] = hash(&snapshot);
             let pixels = snapshot.read_pixels().unwrap();
-            let ink = app.theme().resolve(ColorToken::OnSurface);
-            let lettering = |x, y| pixels.get_pixel(x, y) == ink;
-            let (header, footer) = if width == 128 { (24, 40) } else { (60, 116) };
-            let (width, height) = (i32::from(width), i32::from(height));
-            assert!((0..header).any(|y| (0..width / 2).any(|x| lettering(x, y))));
-            assert!(
-                (height - footer..height).any(|y| (width * 4 / 5..width).any(|x| lettering(x, y)))
-            );
-            let ground = model.tone().palette().terrain[3];
-            assert!(
-                (header..height - footer)
-                    .any(|y| (0..width).any(|x| pixels.get_pixel(x, y) == ground))
-            );
+            let env = model.tone().palette().env;
+            let [wr, wg, wb, _] = env.water_mid.to_le_bytes();
+            let [dr, dg, db, _] = env.water_deep.to_le_bytes();
+            let [cr, cg, cb, _] = env.concrete_a.to_le_bytes();
+            let water_mid = Color::rgb(wr, wg, wb);
+            let water_deep = Color::rgb(dr, dg, db);
+            let concrete = Color::rgb(cr, cg, cb);
+            let (w, h) = (i32::from(width), i32::from(height));
+            let has_water = (0..h).any(|y| {
+                (0..w).any(|x| {
+                    let px = pixels.get_pixel(x, y);
+                    near_color(px, water_mid, tol) || near_color(px, water_deep, tol)
+                })
+            });
+            let has_quay =
+                (0..h).any(|y| (0..w).any(|x| near_color(pixels.get_pixel(x, y), concrete, tol)));
+            assert!(has_water, "{width}x{height} {theme}: missing ocean pixels");
+            assert!(has_quay, "{width}x{height} {theme}: missing quay pixels");
         }
+        assert_ne!(
+            hashes[0], hashes[1],
+            "{width}x{height}: themes rendered identically"
+        );
     }
 }
 

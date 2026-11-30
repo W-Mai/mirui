@@ -1,9 +1,15 @@
-use mirui::{anim::Tween, types::Fixed};
-use mirui_sprite_stack::Camera;
-
 use crate::{
+    app::FluxRun,
     gameplay::PassageFrame,
     world::{Harbor, INITIAL_EXTENT, Location},
+};
+use mirui::{
+    anim::Tween,
+    types::{Fixed, Fixed64},
+};
+use mirui_sprite_stack::{
+    Camera, FrameSize,
+    raster::{Projection, sprites::StackTransform},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,10 +95,10 @@ impl Viewpoint {
                     harbor.height(ship) + Fixed::from_int(2),
                     ship.point[1],
                 ],
-                Fixed::from_ratio(3, 2),
+                Fixed::from_ratio(165, 100),
             ),
-            Self::Overhead => (center, fit * Fixed::from_ratio(9, 10)),
-            _ => (center, fit),
+            Self::Overhead => (center, fit * Fixed::from_ratio(92, 100)),
+            _ => (center, fit * Fixed::from_ratio(112, 100)),
         };
         CameraFrame {
             center,
@@ -106,11 +112,11 @@ impl Viewpoint {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct CameraFrame {
-    center: [Fixed; 3],
+    pub(crate) center: [Fixed; 3],
     pub(crate) yaw: Fixed,
     pub(crate) pitch: Fixed,
-    scale: Fixed,
-    extent: i32,
+    pub(crate) scale: Fixed,
+    pub(crate) extent: i32,
 }
 
 impl CameraFrame {
@@ -150,7 +156,7 @@ impl CameraFrame {
             focal_distance: if compact {
                 None
             } else {
-                Some(Fixed::from_int(230 * self.extent / INITIAL_EXTENT))
+                Some(Fixed::from_int(200 * self.extent / INITIAL_EXTENT))
             },
         };
         if let Some(passage) = passage {
@@ -214,6 +220,144 @@ impl CameraRig {
 
     pub(crate) fn tick(&mut self, delta: u16) {
         self.transition.tick(delta);
+    }
+}
+
+/// Resolved per-frame camera basis shared by `TerrainView`, `SolidStack`, and 3D VFX.
+#[derive(Clone, Copy)]
+pub(crate) struct HarborCamera {
+    pub projection: Projection,
+    pub origin: [Fixed; 3],
+    pub yaw_sc: (Fixed, Fixed),
+    pub extent: i32,
+}
+
+impl HarborCamera {
+    pub(crate) fn from_model(model: &FluxRun, size: FrameSize, compact: bool) -> Self {
+        let [w, h] = size.pixels().map(|v| Fixed::from_int(i32::from(v)));
+        let frame = model.camera_frame;
+        let extent = frame.extent.max(INITIAL_EXTENT);
+
+        let min_side = w.min(h);
+        let base_scale = if model.exhibition {
+            min_side / Fixed::from_int(92)
+        } else if compact {
+            min_side / Fixed::from_int(104)
+        } else {
+            (w / Fixed::from_int(106)).min(h / Fixed::from_int(88))
+        }
+        .max(Fixed::from_ratio(1, 2));
+
+        let mut center = frame.center;
+        let mut scale = base_scale * frame.scale;
+
+        if let Some(passage) = model.passage {
+            let focus = passage.focus * Fixed::from_ratio(3, 4);
+            center[0] += (passage.center[0] - center[0]) * focus;
+            center[2] += (passage.center[1] - center[2]) * focus;
+            scale = scale * (Fixed::ONE + focus * Fixed::from_ratio(85, 100));
+        }
+
+        let pitch = frame.pitch.clamp(Fixed::from_int(20), Fixed::from_int(90));
+        let (slope, perspective, cy_frac) = if pitch >= Fixed::from_int(84) {
+            (Fixed::ONE, Fixed64::ZERO, Fixed::HALF)
+        } else if pitch <= Fixed::from_int(30) {
+            let t =
+                ((pitch - Fixed::from_int(25)) / Fixed::from_int(5)).clamp(Fixed::ZERO, Fixed::ONE);
+            let slope = Fixed::from_ratio(32, 100) + t * Fixed::from_ratio(14, 100);
+            let focal = if compact {
+                Fixed64::ZERO
+            } else {
+                Fixed64::ONE / Fixed64::from(Fixed::from_int(96))
+            };
+            (
+                slope,
+                focal,
+                Fixed::from_ratio(58, 100) - t * Fixed::from_ratio(4, 100),
+            )
+        } else {
+            let t = ((pitch - Fixed::from_int(30)) / Fixed::from_int(54))
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            let slope = Fixed::from_ratio(46, 100) + t * Fixed::from_ratio(54, 100);
+            let persp = if compact {
+                Fixed64::ZERO
+            } else {
+                let weight =
+                    (Fixed::ONE - t * Fixed::from_ratio(115, 100)).clamp(Fixed::ZERO, Fixed::ONE);
+                let dist = Fixed::from_int(175 * extent / INITIAL_EXTENT);
+                Fixed64::from(weight) / Fixed64::from(dist)
+            };
+            (
+                slope,
+                persp,
+                Fixed::from_ratio(54, 100) - t * Fixed::from_ratio(4, 100),
+            )
+        };
+
+        let shake = i32::from(model.game.fx.shake);
+        let (sx, sy) = if shake > 0 {
+            let tick = model.game.result.ticks as i32;
+            let mag = (shake + 1) / 3;
+            let ox = if tick % 2 == 0 { mag } else { -mag };
+            let oy = if (tick / 2) % 2 == 0 { mag } else { -mag };
+            (Fixed::from_int(ox), Fixed::from_int(oy))
+        } else {
+            (Fixed::ZERO, Fixed::ZERO)
+        };
+
+        Self {
+            projection: Projection {
+                perspective,
+                slope,
+                scale,
+                center: [w * Fixed::HALF + sx, h * cy_frac + sy],
+            },
+            origin: center,
+            yaw_sc: (Fixed::sin_deg(frame.yaw), Fixed::cos_deg(frame.yaw)),
+            extent,
+        }
+    }
+
+    pub(crate) fn world_to_camera(&self, [wx, wy, wz]: [Fixed; 3]) -> [Fixed; 3] {
+        let rx = wx - self.origin[0];
+        let ry = wy - self.origin[1];
+        let rz = wz - self.origin[2];
+        let (s, c) = self.yaw_sc;
+        [rx * c - rz * s, rx * s + rz * c, ry]
+    }
+
+    pub(crate) fn project_world(&self, world: [Fixed; 3]) -> Option<[Fixed; 4]> {
+        let [right, depth, up] = self.world_to_camera(world);
+        self.projection.project_camera(right, up, depth)
+    }
+
+    pub(crate) fn object_transform(
+        &self,
+        pos: [Fixed; 3],
+        yaw_deg: Fixed,
+        bank_deg: Fixed,
+        scale: Fixed,
+    ) -> StackTransform {
+        let (cs, cc) = self.yaw_sc;
+        let (os, oc) = (Fixed::sin_deg(yaw_deg), Fixed::cos_deg(yaw_deg));
+        let (bs, bc) = if bank_deg.is_zero() {
+            (Fixed::ZERO, Fixed::ONE)
+        } else {
+            (Fixed::sin_deg(bank_deg), Fixed::cos_deg(bank_deg))
+        };
+        let to_cam = |vx: Fixed, vy: Fixed, vz: Fixed| -> [Fixed; 3] {
+            [vx * cc - vz * cs, vx * cs + vz * cc, vy]
+        };
+        let right = to_cam(oc * bc, bs, -os * bc);
+        let forward = to_cam(os, Fixed::ZERO, oc);
+        let up = to_cam(-oc * bs, bc, os * bs);
+        StackTransform {
+            origin: self.world_to_camera(pos),
+            axes: [right, forward, up],
+            scale,
+            layer_spacing: Fixed::ONE,
+            depth_radius: Fixed::ZERO,
+        }
     }
 }
 
