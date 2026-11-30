@@ -18,6 +18,7 @@ watch = [
     "../src",
     "../pixel-flight",
     "../flux-run",
+    "../continuum",
     "../../extensions/sprite-stack",
     "../Cargo.toml",
     "../../src",

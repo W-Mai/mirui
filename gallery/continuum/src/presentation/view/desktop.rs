@@ -26,7 +26,7 @@ const ACCENT_GOLD: Color = Color::rgb(252, 206, 98);
 fn label_style(align: TextAlign) -> ParagraphStyle {
     ParagraphStyle {
         align,
-        overflow: TextOverflow::Ellipsis,
+        overflow: TextOverflow::Clip,
         ..ParagraphStyle::label()
     }
 }
@@ -93,148 +93,180 @@ fn pill_btn(
 fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
     let start = label_style(TextAlign::Start);
     ui! {
-        Row (
+        View (
+            id: "continuum_hud",
             width: Dimension::percent(100),
-            height: 34,
+            height: @(id(continuum_hud).width) {
+                if continuum_hud.width < fxi(740) {
+                    Dimension::px(60)
+                } else {
+                    Dimension::px(34)
+                }
+            },
+            direction: @(id(continuum_hud).width) {
+                if continuum_hud.width < fxi(740) {
+                    FlexDirection::Column
+                } else {
+                    FlexDirection::Row
+                }
+            },
             padding: Padding {
                 left: Dimension::px(10),
                 right: Dimension::px(8),
-                top: Dimension::px(4),
-                bottom: Dimension::px(4),
+                top: Dimension::px(5),
+                bottom: Dimension::px(5),
             },
-            gap: 6,
+            row_gap: 6,
+            column_gap: 6,
             bg_color: ${ if model.hud().hud_dimmed { PANEL_BG_DIM } else { PANEL_BG } },
             border_radius: 8,
             border_width: 1,
             border_color: ${ if model.hud().hud_dimmed { BORDER_COL_DIM } else { BORDER_COL } },
-            align: AlignItems::Center
+            align: AlignItems::Stretch
         ) {
-            Text (
-                text: ${
-                    let hud = model.hud();
-                    let w_cur = world_label(hud.world, hud.lang);
-                    let world_txt = match hud.next_world {
-                        Some(next) => format!("{} -> {}", w_cur, world_label(next, hud.lang)),
-                        None => alloc::string::String::from(w_cur),
-                    };
-                    format!("{}  {}", format_station(hud.station_m, hud.unit), world_txt)
-                },
-                font_size: 12,
-                height: 16,
-                min_width: 0,
+            Row (
                 grow: 1.0,
-                text_color: ${ if model.hud().hud_dimmed { INK_DIM } else { INK_LIGHT } },
-                paragraph: start.clone()
-            )
-            Text (
-                text: ${
-                    let hud = model.hud();
-                    let tag = match hud.structure {
-                        RoadStructure::Bridge => format!("BRG {}m", hud.structure_rem_m),
-                        RoadStructure::Tunnel => format!("TUN {}m", hud.structure_rem_m),
-                        RoadStructure::Corkscrew => alloc::string::String::from("TWIST 180"),
-                        _ if hud.hovering => alloc::string::String::from("HOVER"),
-                        _ => {
-                            let sign = if hud.grade_tenths < 0 { "-" } else { "+" };
-                            let a = hud.grade_tenths.unsigned_abs();
-                            format!("{sign}{}.{}%", a / 10, a % 10)
+                min_width: 0,
+                min_height: 20,
+                height: 20,
+                gap: 8,
+                align: AlignItems::Center
+            ) {
+                Text (
+                    text: ${
+                        let hud = model.hud();
+                        let w_cur = world_label(hud.world, hud.lang);
+                        let world_txt = match hud.next_world {
+                            Some(next) => format!("{} -> {}", w_cur, world_label(next, hud.lang)),
+                            None => alloc::string::String::from(w_cur),
+                        };
+                        format!("{}  {}", format_station(hud.station_m, hud.unit), world_txt)
+                    },
+                    font_size: 12,
+                    height: 16,
+                    min_width: 0,
+                    grow: 1.0,
+                    text_color: ${ if model.hud().hud_dimmed { INK_DIM } else { INK_LIGHT } },
+                    paragraph: start.clone()
+                )
+                Text (
+                    text: ${
+                        let hud = model.hud();
+                        let tag = match hud.structure {
+                            RoadStructure::Bridge => format!("BRG {}m", hud.structure_rem_m),
+                            RoadStructure::Tunnel => format!("TUN {}m", hud.structure_rem_m),
+                            RoadStructure::Corkscrew => alloc::string::String::from("TWIST 180"),
+                            _ if hud.hovering => alloc::string::String::from("HOVER"),
+                            _ => {
+                                let sign = if hud.grade_tenths < 0 { "-" } else { "+" };
+                                let a = hud.grade_tenths.unsigned_abs();
+                                format!("{sign}{}.{}%", a / 10, a % 10)
+                            }
+                        };
+                        match hud.unit {
+                            SpeedUnit::Kmh => {
+                                format!("{} km/h  {}m  {}", hud.speed_kmh, hud.elevation_m, tag)
+                            }
+                            SpeedUnit::Mph => {
+                                let mph = (u32::from(hud.speed_kmh) * 621) / 1000;
+                                let ft = (hud.elevation_m * 328) / 100;
+                                format!("{mph} mph  {ft}ft  {tag}")
+                            }
                         }
-                    };
-                    match hud.unit {
-                        SpeedUnit::Kmh => {
-                            format!("{} km/h  {}m  {}", hud.speed_kmh, hud.elevation_m, tag)
+                    },
+                    font_size: 11,
+                    height: 16,
+                    shrink: 0.0,
+                    text_color: ${
+                        if model.hud().hovering {
+                            ACCENT_CYAN
+                        } else {
+                            ACCENT_GOLD
                         }
-                        SpeedUnit::Mph => {
-                            let mph = (u32::from(hud.speed_kmh) * 621) / 1000;
-                            let ft = (hud.elevation_m * 328) / 100;
-                            format!("{mph} mph  {ft}ft  {tag}")
-                        }
-                    }
-                },
-                font_size: 11,
-                height: 16,
+                    },
+                    paragraph: start
+                )
+            }
+            Row (
+                height: 24,
+                gap: 5,
                 shrink: 0.0,
-                text_color: ${
-                    if model.hud().hovering {
-                        ACCENT_CYAN
-                    } else {
-                        ACCENT_GOLD
+                align: AlignItems::Center,
+                justify: JustifyContent::FlexEnd
+            ) {
+                pill_btn (
+                    "AUTO",
+                    ${ model.hud().autopilot },
+                    44,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_autopilot()
                     }
-                },
-                paragraph: start
-            )
-            pill_btn (
-                "AUTO",
-                ${ model.hud().autopilot },
-                44,
-                {
-                    let m = model.clone();
-                    move || m.toggle_autopilot()
-                }
-            )
-            pill_btn (
-                "WORLD",
-                ${ model.menu() == MenuTab::World },
-                50,
-                {
-                    let m = model.clone();
-                    move || m.toggle_menu(MenuTab::World)
-                }
-            )
-            pill_btn (
-                "STYLE",
-                ${ model.menu() == MenuTab::Style },
-                48,
-                {
-                    let m = model.clone();
-                    move || m.toggle_menu(MenuTab::Style)
-                }
-            )
-            pill_btn (
-                "CAM",
-                ${ model.menu() == MenuTab::Camera },
-                40,
-                {
-                    let m = model.clone();
-                    move || m.toggle_menu(MenuTab::Camera)
-                }
-            )
-            pill_btn (
-                "SURV",
-                ${ model.menu() == MenuTab::Surveyor },
-                44,
-                {
-                    let m = model.clone();
-                    move || m.toggle_menu(MenuTab::Surveyor)
-                }
-            )
-            pill_btn (
-                "LOG",
-                ${ model.menu() == MenuTab::Journal },
-                36,
-                {
-                    let m = model.clone();
-                    move || m.toggle_menu(MenuTab::Journal)
-                }
-            )
-            pill_btn (
-                "SET",
-                ${ model.menu() == MenuTab::Settings },
-                36,
-                {
-                    let m = model.clone();
-                    move || m.toggle_menu(MenuTab::Settings)
-                }
-            )
-            pill_btn (
-                "H",
-                false,
-                22,
-                {
-                    let m = model.clone();
-                    move || m.toggle_wallpaper()
-                }
-            )
+                )
+                pill_btn (
+                    "WORLD",
+                    ${ model.menu() == MenuTab::World },
+                    50,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_menu(MenuTab::World)
+                    }
+                )
+                pill_btn (
+                    "STYLE",
+                    ${ model.menu() == MenuTab::Style },
+                    48,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_menu(MenuTab::Style)
+                    }
+                )
+                pill_btn (
+                    "CAM",
+                    ${ model.menu() == MenuTab::Camera },
+                    40,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_menu(MenuTab::Camera)
+                    }
+                )
+                pill_btn (
+                    "SURV",
+                    ${ model.menu() == MenuTab::Surveyor },
+                    44,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_menu(MenuTab::Surveyor)
+                    }
+                )
+                pill_btn (
+                    "LOG",
+                    ${ model.menu() == MenuTab::Journal },
+                    36,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_menu(MenuTab::Journal)
+                    }
+                )
+                pill_btn (
+                    "SET",
+                    ${ model.menu() == MenuTab::Settings },
+                    36,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_menu(MenuTab::Settings)
+                    }
+                )
+                pill_btn (
+                    "H",
+                    false,
+                    22,
+                    {
+                        let m = model.clone();
+                        move || m.toggle_wallpaper()
+                    }
+                )
+            }
         }
     }
 }

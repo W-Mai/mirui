@@ -200,6 +200,8 @@ static CUES: &[AudioCue] = &[
     ),
 ];
 
-pub fn bank() -> AudioBank {
-    AudioBank::new(CUES)
+static BANK: AudioBank = AudioBank::new(CUES);
+
+pub fn bank() -> &'static AudioBank {
+    &BANK
 }
