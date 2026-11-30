@@ -27,16 +27,22 @@ pub fn raw_terrain_height(seed: u32, world: WorldId, x: Fixed, z: Fixed) -> Fixe
             fxi(-10) + valley_wall + mul_wide(ridges, ridge_weight) + foothills + pass_wave
         }
         WorldId::Hills => {
-            let rolling = (fbm2(s, x / 180, z / 180, 3) - fx(45, 100)) * 28;
-            let knolls = mul_wide(sin(x / 72), sin(z / 84)) * fx(13, 2);
-            fxi(4) + rolling + knolls
+            let rolling = (fbm2(s, x / 170, z / 170, 4) - fx(44, 100)) * 32;
+            let knolls = mul_wide(sin(x / 78), sin(z / 92)) * fx(15, 2);
+            let ridge_accent = smoothstep(
+                fx(55, 100),
+                fx(88, 100),
+                ridged_fbm2(s ^ 0x411, x / 145, z / 145, 2),
+            ) * 14;
+            fxi(5) + rolling + knolls + ridge_accent
         }
         WorldId::Valley => {
-            let river_center = sin(z / 333) * 55 - fxi(24);
+            let river_center = sin(z / 310) * 58 - fxi(26) + sin(z / 135) * 14;
             let d = abs(x - river_center);
-            let channel = smoothstep(fxi(14), fxi(48), d) * 14 - fxi(7);
-            let slopes = smoothstep(fxi(55), fxi(180), d) * 34;
-            let detail = (fbm2(s, x / 110, z / 110, 3) - Fixed::HALF) * 8;
+            // Flat valley floor with carved meandering river channel and flanking green hills.
+            let channel = smoothstep(fxi(12), fxi(34), d) * 12 - fxi(6);
+            let slopes = smoothstep(fxi(48), fxi(168), d) * 42;
+            let detail = (fbm2(s, x / 108, z / 108, 3) - Fixed::HALF) * 9;
             channel + slopes + detail
         }
         WorldId::Coast => {
@@ -77,24 +83,39 @@ pub fn raw_terrain_height(seed: u32, world: WorldId, x: Fixed, z: Fixed) -> Fixe
             fx(5, 2) + canal + gentle
         }
         WorldId::Cavern => {
-            let floor = (fbm2(s, x / 125, z / 125, 3) - Fixed::HALF) * 16;
+            let floor = (fbm2(s, x / 118, z / 118, 3) - Fixed::HALF) * 18;
+            let mound = ridged_fbm2(s ^ 0x992, x / 96, z / 96, 2) * 16;
+            // Dramatic cavern stone columns standing from floor toward vault roof.
+            let pillar =
+                smoothstep(fx(72, 100), fx(80, 100), fbm2(s ^ 0x993, x / 84, z / 84, 2)) * 58;
             let pool = -smoothstep(
                 fx(68, 100),
                 fx(80, 100),
                 fbm2(s ^ 0x33, x / 142, z / 142, 2),
             ) * 12;
-            fxi(-2) + floor + pool
+            (fxi(-3) + floor + mound + pool).max(pillar - fxi(4))
         }
         WorldId::Inferno => {
-            let lava_river = sin(z / 250) * 38;
-            let bank = smoothstep(fxi(16), fxi(62), abs(x - lava_river)) * 26 - fxi(9);
-            let spires = ridged_fbm2(s, x / 110, z / 110, 3) * 24;
-            bank + spires
+            let lava_river = sin(z / 225) * 42 + sin(z / 96) * 12;
+            let d = abs(x - lava_river);
+            let bank = smoothstep(fxi(13), fxi(48), d) * 24 - fxi(6);
+            let spires = ridged_fbm2(s, x / 98, z / 98, 4) * 32;
+            let plateau_w = smoothstep(fxi(18), fxi(56), d);
+            bank + mul_wide(spires, plateau_w)
         }
         WorldId::Abyss => {
-            let trench = (fbm2(s, x / 166, z / 166, 3) - Fixed::HALF) * 22;
-            let seamount = ridged_fbm2(s ^ 0x99, x / 200, z / 200, 3) * 28;
-            fxi(-6) + trench + seamount
+            let trench = (fbm2(s, x / 158, z / 158, 3) - Fixed::HALF) * 18;
+            let ridges = smoothstep(
+                fx(52, 100),
+                fx(86, 100),
+                ridged_fbm2(s ^ 0x99, x / 124, z / 124, 3),
+            ) * 30;
+            let seamount = smoothstep(
+                fx(62, 100),
+                fx(88, 100),
+                fbm2(s ^ 0x77c, x / 220, z / 220, 2),
+            ) * 34;
+            fxi(-7) + trench + ridges + seamount
         }
         WorldId::Heaven => {
             let island_n = fbm2(s, x / 192, z / 192, 3);
@@ -106,8 +127,8 @@ pub fn raw_terrain_height(seed: u32, world: WorldId, x: Fixed, z: Fixed) -> Fixe
             fxi(-26) + island + terrace
         }
         WorldId::Space => {
-            let cluster = smoothstep(fx(62, 100), fx(82, 100), fbm2(s, x / 142, z / 142, 3)) * 32;
-            fxi(-38) + cluster
+            // Land has fallen away far below the planetary cloud deck; only the floating road remains.
+            fxi(-92)
         }
         WorldId::UpsideDown => {
             let crags = ridged_fbm2(s, x / 133, z / 133, 4) * 34;
