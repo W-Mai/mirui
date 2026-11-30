@@ -8,7 +8,7 @@ use crate::math::{
 use crate::presentation::camera::RoadCamera;
 use crate::presentation::models::{CarLivery, DEFAULT_PALETTE, ModelBank, mat};
 use crate::presentation::styles::StylePassConfig;
-use crate::sim::{CameraMode, ContinuumSim};
+use crate::sim::{CameraMode, ContinuumSim, CritterKind};
 use crate::world::{
     LiquidKind, PropKind, ROAD_HALF_WIDTH, RoadStructure, TerrainMaterial, WorldBlend, WorldId,
     WorldPalette, WorldProp, blended_terrain_height, classify_material, collect_visible_props,
@@ -1698,6 +1698,165 @@ impl<'a> ContinuumLayers<'a> {
         }
     }
 
+    fn draw_traffic_and_critters(&self, tile: &mut SceneCanvas<'_, '_>) {
+        let fog = self.palette.fog;
+        let far = self.cam.far_depth;
+        let max_d = mul_wide(far, fx(92, 100));
+        let is_dark = !self.blend.dominant().spec().daytime;
+
+        // 1. Oncoming & slow-lane highway traffic cars with ground contact shadows.
+        let traffic_paints: [([u8; 4], [u8; 4]); 4] = [
+            ([196, 202, 210, 255], [142, 148, 158, 255]), // Nordic Silver
+            ([76, 122, 134, 255], [48, 82, 92, 255]),     // Slate Teal
+            ([196, 146, 86, 255], [144, 102, 58, 255]),   // Sahara Ochre
+            ([146, 72, 64, 255], [98, 46, 42, 255]),      // Burgundy Coupe
+        ];
+        for tc in &self.sim.traffic {
+            if !tc.active {
+                continue;
+            }
+            let cam_p = self.cam.world_to_camera(tc.x, tc.y, tc.z);
+            let depth = cam_p[1];
+            if depth < fx(25, 10) || depth > max_d {
+                continue;
+            }
+            let deck_y = tc.y + ROAD_DECK_OFFSET;
+            let rx = cos(tc.heading);
+            let rz = -sin(tc.heading);
+            let fx_v = sin(tc.heading);
+            let fz_v = cos(tc.heading);
+            let cp = cos(tc.pitch);
+            let sp = sin(tc.pitch);
+
+            // Ground shadow directly under each traffic vehicle.
+            let sh_y = deck_y + fx(3, 100);
+            let hw = fx(128, 100);
+            let hl = fx(24, 10);
+            let rx_w = mul_wide(rx, hw);
+            let rz_w = mul_wide(rz, hw);
+            let fwd_l = mul_wide(hl, cp);
+            let fx_l = mul_wide(fx_v, fwd_l);
+            let fz_l = mul_wide(fz_v, fwd_l);
+            let dy_l = mul_wide(hl, sp);
+            self.draw_ground_decal_quad(
+                tile,
+                [
+                    [tc.x - rx_w - fx_l, sh_y - dy_l, tc.z - rz_w - fz_l],
+                    [tc.x + rx_w - fx_l, sh_y - dy_l, tc.z + rz_w - fz_l],
+                    [tc.x + rx_w + fx_l, sh_y + dy_l, tc.z + rz_w + fz_l],
+                    [tc.x - rx_w + fx_l, sh_y + dy_l, tc.z - rz_w + fz_l],
+                ],
+                Color::rgb(8, 12, 18),
+                172,
+                fx(-45, 100),
+            );
+
+            let (main_c, shade_c) = traffic_paints[(tc.variant as usize) & 3];
+            let dn = div_wide(depth, far);
+            let fog_t = clamp(mul_wide(dn, dn), Fixed::ZERO, fx(85, 100));
+            let tf = self.cam.object_transform(
+                [tc.x, deck_y + fx(8, 100), tc.z],
+                tc.heading,
+                tc.pitch,
+                Fixed::ZERO,
+                fx(172, 1000),
+            );
+            self.bank.traffic_car.draw_faces(
+                tile,
+                &self.cam.frame.projection,
+                &tf,
+                |_, idx, axis, side| {
+                    let [r, g, b, _] = match idx as u8 {
+                        mat::BODY_MAIN => main_c,
+                        mat::BODY_SHADE => shade_c,
+                        _ => DEFAULT_PALETTE[idx],
+                    };
+                    let emissive = matches!(idx as u8, mat::HEADLIGHT | mat::TAILLIGHT);
+                    let col = if emissive {
+                        Color::rgb(r, g, b)
+                    } else {
+                        let base = Color::rgb(r, g, b);
+                        let styled = match (axis, side) {
+                            (2, true) => lerp_color(base, self.palette.sun, fx(14, 100)),
+                            (2, false) => lerp_color(base, self.palette.shadow_tint, fx(56, 100)),
+                            (0, true) => lerp_color(base, self.palette.sun, fx(7, 100)),
+                            (0, false) => lerp_color(base, self.palette.shadow_tint, fx(36, 100)),
+                            (1, true) => lerp_color(base, self.palette.sun, fx(9, 100)),
+                            _ => lerp_color(base, self.palette.shadow_tint, fx(44, 100)),
+                        };
+                        if is_dark {
+                            lerp_color(styled, self.palette.shadow_tint, fx(22, 100))
+                        } else {
+                            styled
+                        }
+                    };
+                    let final_c = lerp_color(
+                        col,
+                        fog,
+                        if emissive {
+                            mul_wide(fog_t, fx(35, 100))
+                        } else {
+                            fog_t
+                        },
+                    );
+                    u32::from_le_bytes([final_c.r, final_c.g, final_c.b, 255])
+                },
+            );
+        }
+
+        // 2. Ambient roadside deer, birds, and cavern/upside-down bat flocks.
+        for c in &self.sim.critters {
+            if !c.active || c.kind == CritterKind::SporeBurst {
+                continue;
+            }
+            let cam_p = self.cam.world_to_camera(c.x, c.y, c.z);
+            let depth = cam_p[1];
+            if depth < fxi(2) || depth > max_d {
+                continue;
+            }
+            let (stack, scale, is_bat) = match c.kind {
+                CritterKind::Deer => (&self.bank.deer, fx(26, 100), false),
+                CritterKind::Bird => (&self.bank.bird, fx(24, 100), false),
+                CritterKind::Bat => (&self.bank.bird, fx(28, 100), true),
+                CritterKind::SporeBurst => continue,
+            };
+            let dn = div_wide(depth, far);
+            let fog_t = clamp(mul_wide(dn, dn), Fixed::ZERO, fx(85, 100));
+            let tf = self.cam.object_transform(
+                [c.x, c.y, c.z],
+                c.yaw,
+                if c.knocked { c.tumble } else { Fixed::ZERO },
+                c.tumble,
+                scale,
+            );
+            stack.draw_faces(
+                tile,
+                &self.cam.frame.projection,
+                &tf,
+                |_, idx, axis, side| {
+                    let [r, g, b, _] = if is_bat {
+                        if idx as u8 == mat::SNOW_WHITE {
+                            [30, 24, 34, 255]
+                        } else {
+                            [56, 32, 42, 255]
+                        }
+                    } else {
+                        DEFAULT_PALETTE[idx]
+                    };
+                    let base = Color::rgb(r, g, b);
+                    let styled = match (axis, side) {
+                        (2, true) => lerp_color(base, self.palette.sun, fx(16, 100)),
+                        (2, false) => lerp_color(base, self.palette.shadow_tint, fx(55, 100)),
+                        (_, true) => lerp_color(base, self.palette.sun, fx(8, 100)),
+                        _ => lerp_color(base, self.palette.shadow_tint, fx(38, 100)),
+                    };
+                    let final_c = lerp_color(styled, fog, fog_t);
+                    u32::from_le_bytes([final_c.r, final_c.g, final_c.b, 255])
+                },
+            );
+        }
+    }
+
     fn draw_atmosphere_fx(&self, tile: &mut SceneCanvas<'_, '_>) {
         let dominant = self.blend.dominant();
         if matches!(dominant, WorldId::City | WorldId::Coast | WorldId::Valley) {
@@ -1794,6 +1953,7 @@ impl SceneLayers for ContinuumLayers<'_> {
 
     fn objects(&self, tile: &mut SceneCanvas<'_, '_>) -> Result<(), RenderError> {
         self.draw_world_props(tile);
+        self.draw_traffic_and_critters(tile);
         self.draw_hero_car(tile);
         Ok(())
     }

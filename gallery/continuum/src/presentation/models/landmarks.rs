@@ -939,6 +939,134 @@ const fn build_space_bollard() -> [[[u8; 3]; 3]; 8] {
     g
 }
 
+// 24. Sleek retro touring sedan for oncoming & highway traffic (14x26x9, y=0 is front nose)
+const fn build_traffic_car() -> [[[u8; 14]; 26]; 9] {
+    let mut g = [[[0xffu8; 14]; 26]; 9];
+    let mut z = 0;
+    while z < 9 {
+        let mut y = 0;
+        while y < 26 {
+            let mut x = 0;
+            while x < 14 {
+                let dx = if x < 7 { 6 - x } else { x - 7 }; // 0..6
+                let in_wheel_y = (y >= 4 && y <= 8) || (y >= 17 && y <= 21);
+                if z <= 2 && in_wheel_y && dx >= 5 {
+                    // Four dark tires tucked in the wheel wells
+                    g[z][y][x] = if z == 1 && dx == 6 && (y == 6 || y == 19) {
+                        mat::TITANIUM
+                    } else {
+                        mat::TIRE
+                    };
+                } else if z >= 1 && z <= 4 && dx <= 5 && y >= 1 && y <= 24 {
+                    // Sculpted lower body shell
+                    let taper = (y == 1 || y == 24) && dx == 5;
+                    if !taper {
+                        let c = if z == 1 {
+                            mat::CARBON
+                        } else if y == 1 && z == 3 && dx >= 3 && dx <= 4 {
+                            mat::HEADLIGHT
+                        } else if y == 24 && z == 3 && dx >= 2 && dx <= 4 {
+                            mat::TAILLIGHT
+                        } else if z == 2 && dx == 5 {
+                            mat::BODY_SHADE
+                        } else {
+                            mat::BODY_MAIN
+                        };
+                        g[z][y][x] = c;
+                    }
+                } else if z >= 5 && z <= 8 && y >= 7 && y <= 19 {
+                    // Wraparound cabin greenhouse tapering upward
+                    let roof_inset = if z >= 7 { 2 } else { 1 };
+                    let y_min = 7 + (z - 5);
+                    let y_max = 19 - (z - 5) / 2;
+                    if y >= y_min && y <= y_max && dx <= 5 - roof_inset {
+                        let is_roof = z == 8 || (z == 7 && dx <= 2 && y >= 10 && y <= 16);
+                        g[z][y][x] = if is_roof {
+                            mat::BODY_MAIN
+                        } else if y == y_min && z == 6 && dx <= 2 {
+                            mat::GLASS_GLINT
+                        } else {
+                            mat::GLASS_DARK
+                        };
+                    }
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        z += 1;
+    }
+    g
+}
+
+// 25. Graceful antlered woodland deer (7x13x11, y=0 is front nose)
+const fn build_deer() -> [[[u8; 7]; 13]; 11] {
+    let mut g = [[[0xffu8; 7]; 13]; 11];
+    // Four slender legs (z=0..4)
+    let mut z = 0;
+    while z < 5 {
+        g[z][4][2] = mat::WOOD;
+        g[z][4][4] = mat::WOOD;
+        g[z][10][2] = mat::WOOD;
+        g[z][10][4] = mat::WOOD;
+        z += 1;
+    }
+    // Torso (z=4..7, y=3..11, x=2..5)
+    let mut tz = 4;
+    while tz <= 6 {
+        let mut y = 3;
+        while y <= 10 {
+            let mut x = 2;
+            while x <= 4 {
+                g[tz][y][x] = if tz == 4 { mat::WOOD } else { mat::CABIN_SEAT };
+                x += 1;
+            }
+            y += 1;
+        }
+        tz += 1;
+    }
+    // White tail flag
+    g[6][11][3] = mat::SNOW_WHITE;
+    // Neck & head (z=6..9, y=1..4)
+    g[6][3][3] = mat::CABIN_SEAT;
+    g[7][2][3] = mat::CABIN_SEAT;
+    g[7][3][3] = mat::CABIN_SEAT;
+    g[8][1][3] = mat::WOOD;
+    g[8][2][3] = mat::CABIN_SEAT;
+    // Branching antlers (z=9..10)
+    g[9][2][2] = mat::STONE_LIGHT;
+    g[9][2][4] = mat::STONE_LIGHT;
+    g[10][2][1] = mat::STONE_LIGHT;
+    g[10][2][5] = mat::STONE_LIGHT;
+    g[10][3][2] = mat::STONE_LIGHT;
+    g[10][3][4] = mat::STONE_LIGHT;
+    g
+}
+
+// 26. Swept-wing gliding bird / bat silhouette (9x7x3)
+const fn build_bird() -> [[[u8; 9]; 7]; 3] {
+    let mut g = [[[0xffu8; 9]; 7]; 3];
+    // Body along x=4, y=1..5
+    let mut y = 1;
+    while y <= 5 {
+        g[1][y][4] = mat::SNOW_WHITE;
+        y += 1;
+    }
+    // Swept wings
+    g[1][2][3] = mat::SNOW_WHITE;
+    g[1][2][5] = mat::SNOW_WHITE;
+    g[1][3][2] = mat::SNOW_WHITE;
+    g[1][3][6] = mat::SNOW_WHITE;
+    g[2][3][1] = mat::CARBON;
+    g[2][3][7] = mat::CARBON;
+    g[2][4][0] = mat::CARBON;
+    g[2][4][8] = mat::CARBON;
+    g
+}
+
+static_stack!(TRAFFIC_CAR, 14, 26, 9, 0, build_traffic_car());
+static_stack!(DEER, 7, 13, 11, 0, build_deer());
+static_stack!(BIRD, 9, 7, 3, 3 * 128, build_bird());
 static_stack!(PINE_TREE, 13, 13, 22, 0, build_pine());
 static_stack!(BROADLEAF_TREE, 13, 13, 18, 0, build_broadleaf());
 static_stack!(STONE_WALL, 4, 14, 5, 0, build_stone_wall());

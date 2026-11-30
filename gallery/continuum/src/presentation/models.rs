@@ -174,6 +174,9 @@ pub(crate) const fn make_prepared(
 pub struct ModelBank {
     pub car_body: SolidStack<'static>,
     pub wheel_pod: SolidStack<'static>,
+    pub traffic_car: SolidStack<'static>,
+    pub deer: SolidStack<'static>,
+    pub bird: SolidStack<'static>,
     pub pine_tree: SolidStack<'static>,
     pub broadleaf_tree: SolidStack<'static>,
     pub stone_wall: SolidStack<'static>,
@@ -208,6 +211,9 @@ impl ModelBank {
         Ok(Self {
             car_body: build(&car::CAR_BODY)?,
             wheel_pod: build(&car::WHEEL_POD)?,
+            traffic_car: build(&landmarks::TRAFFIC_CAR)?,
+            deer: build(&landmarks::DEER)?,
+            bird: build(&landmarks::BIRD)?,
             pine_tree: build(&landmarks::PINE_TREE)?,
             broadleaf_tree: build(&landmarks::BROADLEAF_TREE)?,
             stone_wall: build(&landmarks::STONE_WALL)?,

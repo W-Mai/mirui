@@ -1,7 +1,7 @@
-use crate::math::{PI, abs, clamp, cos, fx, fxi, lerp, mul_wide, sin, wrap_angle};
+use crate::math::{PI, abs, clamp, cos, fx, fxi, hash_u32, lerp, mul_wide, sin, wrap_angle};
 use crate::world::{
-    ROAD_HALF_WIDTH, RoadNetwork, RoadSample, RoadStructure, SkyMood, SurveyorPin, WorldBlend,
-    WorldId, WorldSchedule, shaped_ground_height,
+    PropKind, ROAD_HALF_WIDTH, RoadNetwork, RoadSample, RoadStructure, SkyMood, SurveyorPin,
+    WorldBlend, WorldId, WorldProp, WorldSchedule, collect_visible_props, shaped_ground_height,
 };
 use mirui::types::Fixed;
 
@@ -9,6 +9,8 @@ pub const HOVER_ENGAGE_MPS: Fixed = fx(1111, 100); // 40 km/h
 pub const HOVER_DISENGAGE_MPS: Fixed = fx(556, 100); // 20 km/h
 pub const GRAVITY_MPS2: Fixed = fx(981, 100);
 pub const JOURNAL_CAP: usize = 16;
+pub const TRAFFIC_CAP: usize = 6;
+pub const CRITTER_CAP: usize = 12;
 
 /// Visual stylization mode for `SceneLayers::post_tile`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -270,6 +272,7 @@ pub struct CarState {
     pub airborne: bool,
     pub air_time: Fixed,
     pub landing_shock: Fixed,
+    pub collision_shock: Fixed,
     pub suspension_compress: Fixed,
     pub hover: HoverRig,
     pub current_structure: RoadStructure,
@@ -295,11 +298,56 @@ impl Default for CarState {
             airborne: false,
             air_time: Fixed::ZERO,
             landing_shock: Fixed::ZERO,
+            collision_shock: Fixed::ZERO,
             suspension_compress: Fixed::ZERO,
             hover: HoverRig::default(),
             current_structure: RoadStructure::Ground,
         }
     }
+}
+
+/// Oncoming or slow-lane highway traffic car (zero-alloc fixed pool).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TrafficCar {
+    pub active: bool,
+    pub oncoming: bool,
+    pub s: Fixed,
+    pub lane: Fixed,
+    pub speed_mps: Fixed,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub z: Fixed,
+    pub heading: Fixed,
+    pub pitch: Fixed,
+    pub variant: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CritterKind {
+    #[default]
+    Deer,
+    Bird,
+    Bat,
+    SporeBurst,
+}
+
+/// Ambient roadside wildlife & airborne flocks with knock-up tumble physics.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Critter {
+    pub active: bool,
+    pub kind: CritterKind,
+    pub s: Fixed,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub z: Fixed,
+    pub vx: Fixed,
+    pub vy: Fixed,
+    pub vz: Fixed,
+    pub yaw: Fixed,
+    pub tumble: Fixed,
+    pub knocked: bool,
+    pub life_s: Fixed,
+    pub variant: u8,
 }
 
 impl CarState {
@@ -388,6 +436,8 @@ pub struct ContinuumSim {
     pub schedule: WorldSchedule,
     pub road: RoadNetwork,
     pub car: CarState,
+    pub traffic: [TrafficCar; TRAFFIC_CAP],
+    pub critters: [Critter; CRITTER_CAP],
     pub journal: FieldJournal,
     pub autopilot: bool,
     pub style: StyleId,
@@ -433,10 +483,12 @@ impl ContinuumSim {
             "启程 · 山间公路",
         );
 
-        Self {
+        let mut sim = Self {
             schedule,
             road,
             car,
+            traffic: [TrafficCar::default(); TRAFFIC_CAP],
+            critters: [Critter::default(); CRITTER_CAP],
             journal,
             autopilot: true,
             style: StyleId::Voxel,
@@ -457,7 +509,9 @@ impl ContinuumSim {
             lightning_cooldown: fx(32, 10),
             last_world: WorldId::Alpine,
             last_structure: smp.structure,
-        }
+        };
+        sim.seed_living_world();
+        sim
     }
 
     pub fn current_blend(&self) -> WorldBlend {
@@ -566,6 +620,7 @@ impl ContinuumSim {
         self.banner_timer = fxi(4);
         self.last_world = entry.world;
         self.last_structure = smp.structure;
+        self.seed_living_world();
     }
 
     pub fn return_to_road(&mut self) {
@@ -589,6 +644,8 @@ impl ContinuumSim {
         self.colophon_timer = (self.colophon_timer - dt).max(Fixed::ZERO);
         self.car.landing_shock =
             (self.car.landing_shock - mul_wide(dt, fx(28, 10))).max(Fixed::ZERO);
+        self.car.collision_shock =
+            (self.car.collision_shock - mul_wide(dt, fx(32, 10))).max(Fixed::ZERO);
         self.car.suspension_compress = lerp(
             self.car.suspension_compress,
             Fixed::ZERO,
@@ -642,7 +699,19 @@ impl ContinuumSim {
                 target_speed,
                 mul_wide(dt, fx(18, 10)).min(Fixed::ONE),
             );
-            let desired_lat = fx(11, 10);
+            let mut desired_lat = fx(135, 100);
+            // Smoothly shift into passing lane if a slower same-way traffic car sits directly ahead.
+            for tc in &self.traffic {
+                if tc.active
+                    && !tc.oncoming
+                    && tc.s > self.car.s
+                    && tc.s < self.car.s + fxi(48)
+                    && abs(tc.lane - desired_lat) < fx(18, 10)
+                {
+                    desired_lat = fx(-135, 100);
+                    break;
+                }
+            }
             self.car.lateral_offset = lerp(
                 self.car.lateral_offset,
                 desired_lat,
@@ -795,6 +864,11 @@ impl ContinuumSim {
         self.car.wheel_spin += mul_wide(mul_wide(self.car.speed_mps, dt), fx(22, 10));
         self.car.hover.update(self.car.speed_mps, dt);
 
+        self.update_traffic_and_critters(dt, dominant);
+        if !self.autopilot && self.car.off_road {
+            self.resolve_offroad_obstacle_collisions();
+        }
+
         if dominant != self.last_world {
             self.last_world = dominant;
             self.banner_world = dominant;
@@ -842,6 +916,314 @@ impl ContinuumSim {
                 _ => {}
             }
             self.last_structure = cur_smp.structure;
+        }
+    }
+
+    pub fn seed_living_world(&mut self) {
+        let dominant = self.current_blend().dominant();
+        for i in 0..TRAFFIC_CAP {
+            self.respawn_traffic_slot(i, fxi(48 + (i as i32) * 38), dominant);
+        }
+        for i in 0..CRITTER_CAP {
+            self.respawn_critter_slot(i, fxi(28 + (i as i32) * 22), dominant);
+        }
+    }
+
+    fn world_has_traffic(world: WorldId) -> bool {
+        matches!(
+            world,
+            WorldId::Alpine
+                | WorldId::Hills
+                | WorldId::Valley
+                | WorldId::Coast
+                | WorldId::Desert
+                | WorldId::City
+                | WorldId::Heaven
+        )
+    }
+
+    fn respawn_traffic_slot(&mut self, slot: usize, ahead_m: Fixed, dominant: WorldId) {
+        if !Self::world_has_traffic(dominant) {
+            self.traffic[slot].active = false;
+            return;
+        }
+        let h = hash_u32(
+            self.road.seed ^ (slot as u32).wrapping_mul(0x9e37_79b1) ^ (self.car.s.to_int() as u32),
+        );
+        let oncoming = (slot & 1) == 0;
+        let s = (self.car.s + ahead_m).clamp(self.road.first_s(), self.road.last_s());
+        let smp = self.road.sample_at(s);
+        let lane = if oncoming {
+            fx(-195, 100)
+        } else {
+            fx(195, 100)
+        };
+        let speed = if oncoming {
+            -fxi(15 + ((h & 7) as i32))
+        } else {
+            fxi(14 + ((h & 7) as i32))
+        };
+        let rx = cos(smp.heading);
+        let rz = -sin(smp.heading);
+        self.traffic[slot] = TrafficCar {
+            active: true,
+            oncoming,
+            s,
+            lane,
+            speed_mps: speed,
+            x: smp.x + mul_wide(rx, lane),
+            y: smp.y,
+            z: smp.z + mul_wide(rz, lane),
+            heading: if oncoming {
+                wrap_angle(smp.heading + PI)
+            } else {
+                smp.heading
+            },
+            pitch: if oncoming {
+                -clamp(smp.grade, fx(-2, 10), fx(2, 10))
+            } else {
+                clamp(smp.grade, fx(-2, 10), fx(2, 10))
+            },
+            variant: ((h >> 4) & 3) as u8,
+        };
+    }
+
+    fn respawn_critter_slot(&mut self, slot: usize, ahead_m: Fixed, dominant: WorldId) {
+        let kind = match dominant {
+            WorldId::Alpine | WorldId::Hills | WorldId::Valley => {
+                if slot.is_multiple_of(3) {
+                    CritterKind::Bird
+                } else {
+                    CritterKind::Deer
+                }
+            }
+            WorldId::Coast | WorldId::Heaven => CritterKind::Bird,
+            WorldId::Cavern | WorldId::UpsideDown => CritterKind::Bat,
+            _ => {
+                self.critters[slot].active = false;
+                return;
+            }
+        };
+        let h = hash_u32(
+            self.road.seed
+                ^ 0x517c_c1b7
+                ^ (slot as u32).wrapping_mul(0x85eb_ca6b)
+                ^ (self.car.s.to_int() as u32),
+        );
+        let s = (self.car.s + ahead_m).clamp(self.road.first_s(), self.road.last_s());
+        let smp = self.road.sample_at(s);
+        let rx = cos(smp.heading);
+        let rz = -sin(smp.heading);
+        let side = if (h & 1) == 0 {
+            Fixed::ONE
+        } else {
+            -Fixed::ONE
+        };
+        let (lat, y, yaw) = match kind {
+            CritterKind::Deer => {
+                let d = ROAD_HALF_WIDTH + fx(22, 10) + fx((((h >> 3) & 15) as i32) * 9, 10);
+                let l = mul_wide(side, d);
+                let px = smp.x + mul_wide(rx, l);
+                let pz = smp.z + mul_wide(rz, l);
+                let py = shaped_ground_height(&self.road, &self.schedule, px, pz, s);
+                (l, py, smp.heading + fx((((h >> 8) & 15) as i32) * 4, 10))
+            }
+            CritterKind::Bird | CritterKind::Bat => {
+                let l = mul_wide(side, fx(4 + (((h >> 3) & 15) as i32), 1));
+                let alt = smp.y + fxi(7 + (((h >> 8) & 7) as i32));
+                (
+                    l,
+                    alt,
+                    smp.heading + fx((((h >> 12) & 7) as i32 - 3) * 3, 10),
+                )
+            }
+            CritterKind::SporeBurst => (Fixed::ZERO, smp.y, smp.heading),
+        };
+        self.critters[slot] = Critter {
+            active: true,
+            kind,
+            s,
+            x: smp.x + mul_wide(rx, lat),
+            y,
+            z: smp.z + mul_wide(rz, lat),
+            vx: mul_wide(
+                sin(yaw),
+                if kind == CritterKind::Deer {
+                    fx(12, 10)
+                } else {
+                    fxi(8)
+                },
+            ),
+            vy: Fixed::ZERO,
+            vz: mul_wide(
+                cos(yaw),
+                if kind == CritterKind::Deer {
+                    fx(12, 10)
+                } else {
+                    fxi(8)
+                },
+            ),
+            yaw,
+            tumble: Fixed::ZERO,
+            knocked: false,
+            life_s: fxi(12),
+            variant: ((h >> 16) & 3) as u8,
+        };
+    }
+
+    fn update_traffic_and_critters(&mut self, dt: Fixed, dominant: WorldId) {
+        let allow_traffic = Self::world_has_traffic(dominant);
+        for i in 0..TRAFFIC_CAP {
+            let mut tc = self.traffic[i];
+            if !allow_traffic {
+                self.traffic[i].active = false;
+                continue;
+            }
+            if !tc.active || tc.s < self.car.s - fxi(45) || tc.s > self.car.s + fxi(300) {
+                let ahead = fxi(135 + ((i as i32) * 29) % 120);
+                self.respawn_traffic_slot(i, ahead, dominant);
+                continue;
+            }
+            tc.s =
+                (tc.s + mul_wide(tc.speed_mps, dt)).clamp(self.road.first_s(), self.road.last_s());
+            let smp = self.road.sample_at(tc.s);
+            let rx = cos(smp.heading);
+            let rz = -sin(smp.heading);
+            tc.x = smp.x + mul_wide(rx, tc.lane);
+            tc.y = smp.y;
+            tc.z = smp.z + mul_wide(rz, tc.lane);
+            tc.heading = if tc.oncoming {
+                wrap_angle(smp.heading + PI)
+            } else {
+                smp.heading
+            };
+            let g = clamp(smp.grade, fx(-2, 10), fx(2, 10));
+            tc.pitch = if tc.oncoming { -g } else { g };
+
+            // Check vehicle-to-vehicle bump (manual driving or close graze).
+            let dx = self.car.x - tc.x;
+            let dz = self.car.z - tc.z;
+            if abs(dx) < fx(23, 10) && abs(dz) < fx(42, 10) && abs(self.car.y - tc.y) < fxi(3) {
+                if !self.autopilot {
+                    self.car.speed_mps = mul_wide(self.car.speed_mps, fx(65, 100));
+                    self.car.collision_shock = fx(85, 100);
+                    self.car.suspension_compress = fx(55, 100);
+                }
+                tc.active = false;
+            }
+            self.traffic[i] = tc;
+        }
+
+        for i in 0..CRITTER_CAP {
+            let mut c = self.critters[i];
+            if !c.active {
+                let ahead = fxi(65 + ((i as i32) * 23) % 150);
+                self.respawn_critter_slot(i, ahead, dominant);
+                continue;
+            }
+            if c.knocked {
+                c.life_s -= dt;
+                c.vy -= mul_wide(GRAVITY_MPS2, dt);
+                c.x += mul_wide(c.vx, dt);
+                c.y += mul_wide(c.vy, dt);
+                c.z += mul_wide(c.vz, dt);
+                c.tumble += mul_wide(dt, fxi(9));
+                let ground = shaped_ground_height(&self.road, &self.schedule, c.x, c.z, c.s);
+                if c.y <= ground {
+                    c.y = ground;
+                    c.vy = mul_wide(-c.vy, fx(42, 100));
+                    c.vx = mul_wide(c.vx, fx(72, 100));
+                    c.vz = mul_wide(c.vz, fx(72, 100));
+                }
+                if c.life_s <= Fixed::ZERO {
+                    c.active = false;
+                }
+            } else {
+                if c.s < self.car.s - fxi(35) || c.s > self.car.s + fxi(240) {
+                    let ahead = fxi(95 + ((i as i32) * 19) % 120);
+                    self.respawn_critter_slot(i, ahead, dominant);
+                    continue;
+                }
+                match c.kind {
+                    CritterKind::Deer => {
+                        c.x += mul_wide(c.vx, dt);
+                        c.z += mul_wide(c.vz, dt);
+                        c.y = shaped_ground_height(&self.road, &self.schedule, c.x, c.z, c.s);
+                        // Knock-up ragdoll launch when struck by the player's GT!
+                        let dx = c.x - self.car.x;
+                        let dz = c.z - self.car.z;
+                        if abs(dx) < fx(24, 10)
+                            && abs(dz) < fx(32, 10)
+                            && abs(c.y - self.car.y) < fx(25, 10)
+                        {
+                            c.knocked = true;
+                            c.life_s = fx(36, 10);
+                            let launch = self.car.speed_mps.max(fxi(10));
+                            c.vx = mul_wide(sin(self.car.heading), mul_wide(launch, fx(85, 100)))
+                                + if dx >= Fixed::ZERO { fxi(4) } else { fxi(-4) };
+                            c.vz = mul_wide(cos(self.car.heading), mul_wide(launch, fx(85, 100)));
+                            c.vy = mul_wide(launch, fx(42, 100)).clamp(fxi(5), fxi(15));
+                            self.car.speed_mps = mul_wide(self.car.speed_mps, fx(86, 100));
+                            self.car.collision_shock = fx(68, 100);
+                            self.car.suspension_compress = fx(4, 10);
+                        }
+                    }
+                    CritterKind::Bird | CritterKind::Bat => {
+                        let flap = sin(self.time_s * 6 + fxi(i as i32));
+                        c.x += mul_wide(c.vx, dt);
+                        c.z += mul_wide(c.vz, dt);
+                        c.y += mul_wide(flap, mul_wide(dt, fx(16, 10)));
+                        c.tumble = mul_wide(flap, fx(22, 100));
+                    }
+                    CritterKind::SporeBurst => {
+                        c.life_s -= dt;
+                        c.y += mul_wide(c.vy, dt);
+                        if c.life_s <= Fixed::ZERO {
+                            c.active = false;
+                        }
+                    }
+                }
+            }
+            self.critters[i] = c;
+        }
+    }
+
+    /// Resolves solid impacts against roadside trees, stone walls, and towers when driving off-road.
+    fn resolve_offroad_obstacle_collisions(&mut self) {
+        let mut nearby = [WorldProp::default(); 24];
+        let count = collect_visible_props(
+            &self.road,
+            &self.schedule,
+            self.car.s,
+            self.time_s,
+            &mut nearby,
+        );
+        for prop in &nearby[..count] {
+            let radius = match prop.kind {
+                PropKind::CityTower | PropKind::Lighthouse | PropKind::HeavenPagoda => fx(46, 10),
+                PropKind::PineTree
+                | PropKind::BroadleafTree
+                | PropKind::Cactus
+                | PropKind::BasaltSpire
+                | PropKind::CrystalCluster
+                | PropKind::StoneWall => fx(22, 10),
+                _ => continue,
+            };
+            let dx = self.car.x - prop.x;
+            let dz = self.car.z - prop.z;
+            if abs(dx) < radius && abs(dz) < radius {
+                let push_x = if dx >= Fixed::ZERO { radius } else { -radius };
+                let push_z = if dz >= Fixed::ZERO { radius } else { -radius };
+                if abs(dx) >= abs(dz) {
+                    self.car.x = prop.x + push_x;
+                } else {
+                    self.car.z = prop.z + push_z;
+                }
+                self.car.speed_mps = mul_wide(self.car.speed_mps, fx(32, 100));
+                self.car.collision_shock = Fixed::ONE;
+                self.car.suspension_compress = fx(75, 100);
+                break;
+            }
         }
     }
 }

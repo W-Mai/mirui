@@ -15,6 +15,7 @@ pub enum SoundCue {
     InfernoRumble = 10,
     AbyssSonar = 11,
     SpaceShimmer = 12,
+    CollisionBump = 13,
 }
 
 pub const fn cue_id(cue: SoundCue) -> CueId {
@@ -181,6 +182,19 @@ static CUES: &[AudioCue] = &[
                 NoteEvent::new(0, 100, 79, 44, Waveform::Triangle),
                 NoteEvent::new(85, 110, 86, 48, Waveform::Triangle),
                 NoteEvent::new(175, 150, 91, 42, Waveform::Triangle),
+            ],
+        ),
+    ),
+    // Solid impact bump on off-road obstacle, traffic brush, or critter strike.
+    AudioCue::new(
+        cue_id(SoundCue::CollisionBump),
+        Score::new(
+            1000,
+            150,
+            false,
+            &[
+                NoteEvent::new(0, 55, 42, 74, Waveform::Noise),
+                NoteEvent::new(20, 85, 34, 62, Waveform::Square),
             ],
         ),
     ),

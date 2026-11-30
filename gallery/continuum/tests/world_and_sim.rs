@@ -139,3 +139,32 @@ fn autopilot_crosses_requested_world_and_records_journal_entry() {
     sim.jump_to_journal(first);
     assert_eq!(sim.current_blend().dominant(), first.world);
 }
+
+#[test]
+fn traffic_drives_and_critter_knockup_launches_cleanly() {
+    let mut sim = ContinuumSim::new(31);
+    assert!(sim.traffic.iter().any(|t| t.active));
+    assert!(sim.critters.iter().any(|c| c.active));
+
+    // Place a woodland deer directly in front of the Stratos-GT and verify knock-up launch.
+    sim.critters[0] = mirui_continuum::sim::Critter {
+        active: true,
+        kind: mirui_continuum::sim::CritterKind::Deer,
+        s: sim.car.s,
+        x: sim.car.x,
+        y: sim.car.y,
+        z: sim.car.z,
+        vx: Fixed::ZERO,
+        vy: Fixed::ZERO,
+        vz: Fixed::ZERO,
+        yaw: Fixed::ZERO,
+        tumble: Fixed::ZERO,
+        knocked: false,
+        life_s: fxi(10),
+        variant: 0,
+    };
+    sim.step(fx(1, 30), DriveInput::default());
+    assert!(sim.critters[0].knocked, "deer should launch when struck");
+    assert!(sim.critters[0].vy > fxi(4));
+    assert!(sim.car.collision_shock > fx(3, 10));
+}

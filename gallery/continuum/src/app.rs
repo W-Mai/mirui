@@ -188,6 +188,7 @@ impl ContinuumApp {
         };
 
         let prev_shock = self.sim.car.landing_shock;
+        let prev_bump = self.sim.car.collision_shock;
         let prev_flash = self.sim.lightning_flash;
         self.sim.step(
             dt,
@@ -223,6 +224,8 @@ impl ContinuumApp {
                 SoundCue::HoverDisengage
             });
             self.prev_hovering = cur_hover;
+        } else if self.sim.car.collision_shock > prev_bump + fx(18, 100) {
+            self.pending_cue = Some(SoundCue::CollisionBump);
         } else if self.sim.car.landing_shock > prev_shock + fx(12, 100) {
             self.pending_cue = Some(SoundCue::LandingThud);
         } else if self.sim.lightning_flash > prev_flash + Fixed::HALF {
@@ -266,6 +269,7 @@ impl ContinuumApp {
             &self.sim.schedule,
         );
         self.sim.return_to_road();
+        self.sim.seed_living_world();
         self.sim.banner_world = world;
         self.sim.banner_timer = fxi(4);
         self.prev_world = world;
