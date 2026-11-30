@@ -986,7 +986,8 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         let entity = crate::ui::builder::WidgetBuilder::new(&mut self.world)
             .bg_color(crate::ui::theme::ColorToken::Surface)
             .layout(crate::ui::layout::LayoutStyle {
-                direction: crate::ui::layout::FlexDirection::Column,
+                direction: crate::ui::layout::FlexDirection::Stack,
+                align: crate::ui::layout::AlignItems::Stretch,
                 grow: crate::types::Fixed::ONE,
                 ..Default::default()
             })
@@ -1051,10 +1052,26 @@ impl<B: Surface, F: RendererFactory<B>> RootBuilder<'_, B, F> {
     }
 
     /// Replace the root layout wholesale, dropping the
-    /// fill-viewport `Column` default.
+    /// fill-viewport `Stack` default.
     pub fn layout(self, layout: crate::ui::layout::LayoutStyle) -> Self {
         if let Some(style) = self.app.world.get_mut::<crate::ui::Style>(self.entity) {
             style.layout = layout;
+        }
+        self
+    }
+
+    /// Override the root flex direction (defaults to [`FlexDirection::Stack`][crate::ui::layout::FlexDirection::Stack]).
+    pub fn direction(self, direction: crate::ui::layout::FlexDirection) -> Self {
+        if let Some(style) = self.app.world.get_mut::<crate::ui::Style>(self.entity) {
+            style.layout.direction = direction;
+        }
+        self
+    }
+
+    /// Override the root cross-axis alignment (defaults to [`AlignItems::Stretch`][crate::ui::layout::AlignItems::Stretch]).
+    pub fn align(self, align: crate::ui::layout::AlignItems) -> Self {
+        if let Some(style) = self.app.world.get_mut::<crate::ui::Style>(self.entity) {
+            style.layout.align = align;
         }
         self
     }

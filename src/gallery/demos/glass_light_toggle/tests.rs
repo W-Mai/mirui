@@ -36,7 +36,7 @@ fn view_callbacks_resolve_their_own_model_without_global_widget_ids() {
         static TIME: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
         TIME.fetch_add(16_000_000, core::sync::atomic::Ordering::Relaxed)
     }));
-    let root = app.spawn_root().id();
+    let root = app.spawn_root().direction(FlexDirection::Column).id();
     let a = app.add_model(GlassModel::default()).finish();
     let b = app.add_model(GlassModel::default()).finish();
     app.with_widget(super::glass_render::view());
@@ -169,7 +169,7 @@ fn host_theme_sets_the_side_at_rest_and_later_changes_flip_it() {
         TIME.fetch_add(16_000_000, core::sync::atomic::Ordering::Relaxed)
     }));
     app.set_theme("light").unwrap();
-    let root = app.spawn_root().id();
+    let root = app.spawn_root().direction(FlexDirection::Column).id();
     let model = app.add_model(GlassModel::default()).finish();
     app.with_widget(super::glass_render::view());
     app.compose(root, super::build_widgets(model.clone()));
@@ -211,7 +211,7 @@ fn glass_app(custom: bool) -> (HeadlessApp, Glass) {
     if custom {
         crate::gallery::showcase_theme::install(&mut app);
     }
-    let root = app.spawn_root().id();
+    let root = app.spawn_root().direction(FlexDirection::Column).id();
     let model = app.add_model(GlassModel::default()).finish();
     app.with_widget(super::glass_render::view());
     app.compose(root, super::build_widgets(model.clone()));
@@ -295,7 +295,7 @@ fn typed_pointer_delivery_animates_both_sides_and_dirty_paint_matches_full_paint
         static TIME: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
         TIME.fetch_add(16_000_000, core::sync::atomic::Ordering::Relaxed)
     }));
-    let root = app.spawn_root().id();
+    let root = app.spawn_root().direction(FlexDirection::Column).id();
     let model = app.add_model(GlassModel::default()).finish();
     app.with_widget(super::glass_render::view());
     app.compose(root, super::build_widgets(model.clone()));

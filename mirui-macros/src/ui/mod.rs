@@ -496,7 +496,11 @@ impl DsRune for MiruiRune {
                 _ => {}
             }
         }
-        if widget_name_str == "Spacer" {
+        let is_greedy_viewport = matches!(
+            widget_name_str.as_str(),
+            "Spacer" | "Scroll" | "LazyList" | "PageView" | "NavigationStack" | "StackViewport"
+        );
+        if is_greedy_viewport {
             if !parsed.style_fields.contains("grow") {
                 parsed
                     .layout_fields
@@ -512,11 +516,11 @@ impl DsRune for MiruiRune {
                     .layout_fields
                     .push(quote! { min_height: mirui::types::Dimension::ZERO });
             }
-            if on_handlers.is_empty() {
-                parsed
-                    .component_inserts
-                    .push(quote! { ::mirui::ui::IgnoreHitTest });
-            }
+        }
+        if widget_name_str == "Spacer" && on_handlers.is_empty() {
+            parsed
+                .component_inserts
+                .push(quote! { ::mirui::ui::IgnoreHitTest });
         }
         let mut id_lookups = parsed.id_lookups;
         let mut enchant_tokens: Vec<proc_macro2::TokenStream> = parsed.component_inserts;

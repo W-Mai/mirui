@@ -173,6 +173,10 @@ pub struct LayoutNode {
     pub(crate) entity: Option<Entity>,
     pub(crate) intrinsic_width: Option<Fixed>,
     pub(crate) intrinsic_height: Option<Fixed>,
+    pub(crate) content_width: Option<Fixed>,
+    pub(crate) content_height: Option<Fixed>,
+    pub(crate) flex_width: bool,
+    pub(crate) flex_height: bool,
 }
 
 impl LayoutNode {
@@ -184,7 +188,19 @@ impl LayoutNode {
             entity: None,
             intrinsic_width: None,
             intrinsic_height: None,
+            content_width: None,
+            content_height: None,
+            flex_width: false,
+            flex_height: false,
         }
+    }
+
+    pub(crate) fn measured_width(&self) -> Option<Fixed> {
+        self.content_width.or(self.intrinsic_width)
+    }
+
+    pub(crate) fn measured_height(&self) -> Option<Fixed> {
+        self.content_height.or(self.intrinsic_height)
     }
 
     pub fn add_child(&mut self, child: LayoutNode) {

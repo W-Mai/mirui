@@ -424,3 +424,53 @@ fn style_preset_tuples_arrays_and_with_compose_without_allocating() {
     assert_eq!(overlay_layout.width, Dimension::FULL);
     assert_eq!(overlay_layout.height, Dimension::px(12));
 }
+
+#[test]
+fn zero_grow_page_fills_viewport_and_propagates_scroll_flexibility() {
+    use mirui::ui::ComputedRect;
+
+    #[compose]
+    fn zero_grow_page() {
+        ui! {
+            Column (padding: Padding::all(10), row_gap: 6, id: "page") {
+                Row (align: AlignItems::Center, id: "header") {
+                    View (frame: (40, 20), id: "title")
+                    Spacer ()
+                    View (frame: (30, 20), id: "action")
+                }
+                Column (id: "wrapper") {
+                    Scroll (id: "body") {
+                        View (height: 200)
+                    }
+                }
+                Row (id: "footer") {
+                    View (frame: (50, 16))
+                }
+            }
+        };
+    }
+
+    let mut app = App::headless(200, 140);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    app.compose(root, zero_grow_page());
+    app.render().unwrap();
+
+    let rect = |id| {
+        app.world
+            .get::<ComputedRect>(app.world.find_by_id(id).unwrap())
+            .unwrap()
+            .0
+    };
+    // Root Stack+Stretch fills viewport for top-level Column without grow: 1
+    assert_eq!(rect("page"), Rect::new(0, 0, 200, 140));
+    // Header hugs 20px height and Spacer pushes action to right edge (10 + 180 - 30 = 160)
+    assert_eq!(rect("header"), Rect::new(10, 10, 180, 20));
+    assert_eq!(rect("action"), Rect::new(160, 10, 30, 20));
+    // Scroll's flexibility propagates through wrapper Column without grow: 1:
+    // remaining height = 140 - 20 (pad) - 20 (header) - 16 (footer) - 12 (2 gaps) = 72
+    assert_eq!(rect("wrapper"), Rect::new(10, 36, 180, 72));
+    assert_eq!(rect("body"), Rect::new(10, 36, 180, 72));
+    // Footer hugs 16px height at bottom (y = 10 + 20 + 6 + 72 + 6 = 114)
+    assert_eq!(rect("footer"), Rect::new(10, 114, 180, 16));
+}

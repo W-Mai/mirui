@@ -1267,7 +1267,10 @@ fn children_reorder_layout_settles_without_repeated_invalidation() {
 
     let mut app = crate::app::App::headless(32, 32);
     app.with_default_widgets();
-    let root = app.spawn_root().id();
+    let root = app
+        .spawn_root()
+        .direction(crate::ui::layout::FlexDirection::Column)
+        .id();
     let make_style = || {
         let mut style = Style::default();
         style.layout.width = Dimension::px(16);

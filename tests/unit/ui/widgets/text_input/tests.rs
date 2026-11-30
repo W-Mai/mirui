@@ -224,7 +224,10 @@ fn tapped_document_edits_keep_partial_and_full_frames_identical() {
     app.with_default_widgets().with_default_systems();
     app.add_resource(crate::ecs::MonoClock::new(|| 600_000_000));
     app.add_system(sim_input_system::system());
-    let root = app.spawn_root().id();
+    let root = app
+        .spawn_root()
+        .direction(crate::ui::layout::FlexDirection::Column)
+        .id();
     let document = app.add_model(TextDocument::new()).finish();
     let (first, _) = app.compose(root, panel(document.clone()));
     app.add_resource(crate::input::event::focus::FocusState {
@@ -594,7 +597,10 @@ fn an_input_without_a_height_is_its_line_and_the_padding_above_and_below() {
     use crate::prelude::*;
     let mut app = App::headless(200, 200);
     app.with_default_widgets().with_default_systems();
-    let root = app.spawn_root().id();
+    let root = app
+        .spawn_root()
+        .direction(crate::ui::layout::FlexDirection::Column)
+        .id();
     app.compose(root, stacked_inputs());
     app.render().unwrap();
     let height = |id: &'static str| {
@@ -1129,7 +1135,10 @@ fn placeholder_uses_the_glyph_layout_without_moving_the_empty_caret() {
 fn builder_installs_appearance_and_document_and_preserves_explicit_capability() {
     let mut app = crate::app::App::headless(64, 32);
     app.with_default_widgets();
-    let root = app.spawn_root().id();
+    let root = app
+        .spawn_root()
+        .direction(crate::ui::layout::FlexDirection::Column)
+        .id();
     let document = app.add_model(super::super::TextDocument::new()).finish();
     document.set_text("shared").unwrap();
     let entity = crate::ui::UiScope::new(&mut app.world, root).spawn((
@@ -1151,7 +1160,10 @@ fn builder_installs_appearance_and_document_and_preserves_explicit_capability() 
 fn bare_appearance_attachment_installs_the_editing_capability() {
     let mut app = crate::app::App::headless(64, 32);
     app.with_default_widgets();
-    let root = app.spawn_root().id();
+    let root = app
+        .spawn_root()
+        .direction(crate::ui::layout::FlexDirection::Column)
+        .id();
     let entity = crate::ui::UiScope::new(&mut app.world, root).spawn(TextInput::new());
     assert!(app.world.has::<TextEditing>(entity));
     assert!(
