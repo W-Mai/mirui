@@ -7,7 +7,6 @@ use crate::ui::widgets::{Image, ParagraphStyle, Text, TextAlign, WidgetTransform
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 10,

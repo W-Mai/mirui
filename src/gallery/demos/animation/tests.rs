@@ -8,7 +8,7 @@ use crate::ui::render_system::try_update_layout;
 #[test]
 fn build_widgets_smoke() {
     let mut app = App::headless(320, 568);
-    let parent = app.spawn_root().layout(LayoutStyle::default()).id();
+    let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     assert!(
         app.world
@@ -20,7 +20,7 @@ fn build_widgets_smoke() {
 #[test]
 fn phone_header_stays_inside_the_animation_stage() {
     let mut app = App::headless(320, 568);
-    let parent = app.spawn_root().layout(LayoutStyle::default()).id();
+    let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     let world = &mut app.world;
 

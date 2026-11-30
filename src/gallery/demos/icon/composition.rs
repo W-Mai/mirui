@@ -13,7 +13,6 @@ pub fn build_widgets() {
     ui! {
         Column (
             id: "icon_gallery_shell",
-            grow: 1,
             padding: Padding::all(12),
             row_gap: 8,
             bg_color: ColorToken::Surface

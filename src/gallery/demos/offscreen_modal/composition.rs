@@ -11,7 +11,6 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1,
             style: StylePreset::CENTER,
             row_gap: 6,
             bg_color: ColorToken::Surface,

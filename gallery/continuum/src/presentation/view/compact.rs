@@ -25,17 +25,13 @@ pub(super) fn compact_shell(
     let label = label_style();
     ui! {
         Column (
-            grow: 1,
             bg_color: Surface,
-            clip_children: true,
-            min_height: 0
+            clip_children: true
         ) {
             StackViewport (
                 stage: model.stage(),
                 resolution: resolution,
-                grow: 1,
                 width: Dimension::FULL,
-                min_height: 0,
                 clip_children: true
             ) [
                 content,

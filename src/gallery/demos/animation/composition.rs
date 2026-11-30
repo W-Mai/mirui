@@ -8,7 +8,6 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1,
             style: StylePreset::CENTER,
             padding: Padding::all(12)
         ) {

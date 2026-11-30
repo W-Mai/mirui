@@ -149,22 +149,19 @@ fn graphical_overlay(
                             if ${ state.configuration_active() || state.saves_active() } {
                                 configuration_or_saves_panel (state, metrics)
                             } else {
-                                Column (style: StylePreset::EXPAND) {
+                                Column () {
                                     if ${ state.wifi_active() } {
                                         wifi_panel (state, metrics)
                                     } else {
-                                        Column (style: StylePreset::EXPAND) {
+                                        Column () {
                                             if ${ state.overlay() == Some(Overlay::Controls) } {
                                                 level_panel (state, display, metrics)
                                             } else {
-                                                Column (style: StylePreset::EXPAND) {
+                                                Column () {
                                                     if ${ state.detail_active() } {
                                                         details_panel (state, metrics)
                                                     } else {
-                                                        Column (
-                                                            style: StylePreset::EXPAND,
-                                                            row_gap: metrics.gap
-                                                        ) {
+                                                        Column (row_gap: metrics.gap) {
                                                             walk ${ 0_usize..state.item_count().div_ceil(2) } with line by line {
                                                                 Row (
                                                                     grow: 1,

@@ -9,7 +9,6 @@ pub fn build_widgets() {
     ui! {
         Column (
             id: "book_flip_shell",
-            grow: 1,
             padding: Padding::all(16),
             row_gap: 12,
             bg_color: ColorToken::Surface

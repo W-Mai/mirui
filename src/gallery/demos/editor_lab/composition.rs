@@ -14,7 +14,7 @@ fn editor_style() -> StylePreset {
 #[compose]
 pub fn build_widgets(model: model!(EditorLab)) {
     ui! {
-        Column (grow: 1, padding: Padding::all(20), row_gap: 8) {
+        Column (padding: Padding::all(20), row_gap: 8) {
             Text ("EDITOR LAB", height: 32, font_size: 22)
             Text ("01 / SEARCH", height: 20, font_size: 12, text_color: ColorToken::Primary)
             SearchEditor (

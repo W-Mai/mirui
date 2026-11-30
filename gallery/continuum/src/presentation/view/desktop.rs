@@ -973,14 +973,13 @@ pub(super) fn desktop_shell(
 ) -> Entity {
     ui! {
         Column (
-            style: StylePreset::EXPAND,
             bg_color: Surface,
             clip_children: true
         ) {
             StackViewport (
                 stage: model.stage(),
                 resolution: resolution,
-                style: (StylePreset::FILL_W, StylePreset::EXPAND),
+                style: StylePreset::FILL_W,
                 clip_children: true
             ) [
                 content,

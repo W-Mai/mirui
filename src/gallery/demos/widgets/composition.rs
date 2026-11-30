@@ -34,7 +34,6 @@ pub fn build_widgets() {
     ui! {
         Column (
             bg_color: ColorToken::Surface,
-            grow: 1,
             padding: Padding::all(16),
             row_gap: 10
         ) {

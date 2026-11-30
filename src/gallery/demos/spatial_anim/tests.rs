@@ -16,7 +16,7 @@ fn run_spring_motion(world: &mut World) {
 #[test]
 fn build_widgets_smoke() {
     let mut app = App::headless(320, 568);
-    let parent = app.spawn_root().layout(LayoutStyle::default()).id();
+    let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     assert!(
         app.world
@@ -28,7 +28,7 @@ fn build_widgets_smoke() {
 #[test]
 fn labels_stay_inside_phone_stage() {
     let mut app = App::headless(320, 568);
-    let parent = app.spawn_root().layout(LayoutStyle::default()).id();
+    let parent = app.spawn_root().id();
     app.compose(parent, build_widgets());
     let world = &mut app.world;
 

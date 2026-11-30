@@ -24,7 +24,6 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1,
             style: StylePreset::CENTER,
             row_gap: 6,
             padding: Padding::all(12),

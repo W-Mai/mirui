@@ -42,7 +42,6 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1,
             bg_color: ColorToken::Surface,
             padding: Padding::all(16),
             row_gap: 12

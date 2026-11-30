@@ -237,78 +237,77 @@ pub(super) fn build_widgets(model: model!(ScopeModel)) {
         readout: trigger_readout,
     };
     ui! {
-            View (
+                View (
     id: "scope_shell",
-    grow: 1,
     bg_color: BG,
     clip_children: true
     ) {
-                Image (
-    style: StylePreset::OVERLAY,
-    src: "signal_scope_housing"
-    ) [IgnoreHitTest]
-                View (
-    style: StylePreset::OVERLAY,
-    min_height: 150
-    ) [ScopeGrid, IgnoreHitTest]
-                View (
-    id: "scope_canvas",
-    style: StylePreset::OVERLAY,
-    min_height: 150
-    ) [ScopeCanvas { model: model.clone() }, IgnoreHitTest]
-                Text (
-    "SIGNAL SCOPE",
-    position: Position::Absolute,
-    left: Dimension::percent(4),
-    top: Dimension::percent(1),
-    frame: (Dimension::percent(20), Dimension::percent(6)),
-    font: FontToken::Heading,
-    font_size: @id(scope_shell).width {
-                        (scope_shell.width / Fixed::from_int(44)).to_int().clamp(11, 19) as u16
-                    },
-    text_color: ICE,
-    paragraph: centered()
-    ) [IgnoreHitTest]
-                Text (
-    "CH A",
-    position: Position::Absolute,
-    left: Dimension::percent(1),
-    top: Dimension::percent(27),
-    frame: (Dimension::percent(6), Dimension::percent(6)),
-    font_size: @id(scope_shell).width { (scope_shell.width / Fixed::from_int(48)).to_int().clamp(10, 17) as u16 },
-    text_color: CHANNEL_A,
-    paragraph: centered()
-    ) [IgnoreHitTest]
-                Text (
-    "CH B",
-    position: Position::Absolute,
-    left: Dimension::percent(1),
-    top: Dimension::percent(55),
-    frame: (Dimension::percent(6), Dimension::percent(6)),
-    font_size: @id(scope_shell).width { (scope_shell.width / Fixed::from_int(48)).to_int().clamp(10, 17) as u16 },
-    text_color: CHANNEL_B,
-    paragraph: centered()
-    ) [IgnoreHitTest]
-                Text (
-    id: "scope_uart_readout",
-    text: ${ uart_label(model.uart_symbol()) },
-    position: Position::Absolute,
-    left: Dimension::percent(71),
-    top: Dimension::percent(68),
-    frame: (Dimension::percent(24), Dimension::percent(4)),
-    font: FontToken::Mono,
-    font_size: @id(scope_shell).width {
-                        (scope_shell.width / Fixed::from_int(80)).to_int().clamp(7, 11) as u16
-                    },
-    text_color: CHANNEL_B,
-    paragraph: centered()
-    ) [IgnoreHitTest]
-                compose_button_control (acquire_control, acquire, model)
-                compose_button_control (ButtonControlSpec { left_px: 108, width_px: 62, readout: ScopeReadout::Blank, accent: ICE }, stop, model)
-                compose_channel_control (channel_a_control, channel_a, model)
-                compose_channel_control (channel_b_control, channel_b, model)
-                compose_step_control (time_control, time_scale, model)
-                compose_step_control (trigger_control, trigger_edge, model)
-            }
-        };
+                    Image (
+        style: StylePreset::OVERLAY,
+        src: "signal_scope_housing"
+        ) [IgnoreHitTest]
+                    View (
+        style: StylePreset::OVERLAY,
+        min_height: 150
+        ) [ScopeGrid, IgnoreHitTest]
+                    View (
+        id: "scope_canvas",
+        style: StylePreset::OVERLAY,
+        min_height: 150
+        ) [ScopeCanvas { model: model.clone() }, IgnoreHitTest]
+                    Text (
+        "SIGNAL SCOPE",
+        position: Position::Absolute,
+        left: Dimension::percent(4),
+        top: Dimension::percent(1),
+        frame: (Dimension::percent(20), Dimension::percent(6)),
+        font: FontToken::Heading,
+        font_size: @id(scope_shell).width {
+                            (scope_shell.width / Fixed::from_int(44)).to_int().clamp(11, 19) as u16
+                        },
+        text_color: ICE,
+        paragraph: centered()
+        ) [IgnoreHitTest]
+                    Text (
+        "CH A",
+        position: Position::Absolute,
+        left: Dimension::percent(1),
+        top: Dimension::percent(27),
+        frame: (Dimension::percent(6), Dimension::percent(6)),
+        font_size: @id(scope_shell).width { (scope_shell.width / Fixed::from_int(48)).to_int().clamp(10, 17) as u16 },
+        text_color: CHANNEL_A,
+        paragraph: centered()
+        ) [IgnoreHitTest]
+                    Text (
+        "CH B",
+        position: Position::Absolute,
+        left: Dimension::percent(1),
+        top: Dimension::percent(55),
+        frame: (Dimension::percent(6), Dimension::percent(6)),
+        font_size: @id(scope_shell).width { (scope_shell.width / Fixed::from_int(48)).to_int().clamp(10, 17) as u16 },
+        text_color: CHANNEL_B,
+        paragraph: centered()
+        ) [IgnoreHitTest]
+                    Text (
+        id: "scope_uart_readout",
+        text: ${ uart_label(model.uart_symbol()) },
+        position: Position::Absolute,
+        left: Dimension::percent(71),
+        top: Dimension::percent(68),
+        frame: (Dimension::percent(24), Dimension::percent(4)),
+        font: FontToken::Mono,
+        font_size: @id(scope_shell).width {
+                            (scope_shell.width / Fixed::from_int(80)).to_int().clamp(7, 11) as u16
+                        },
+        text_color: CHANNEL_B,
+        paragraph: centered()
+        ) [IgnoreHitTest]
+                    compose_button_control (acquire_control, acquire, model)
+                    compose_button_control (ButtonControlSpec { left_px: 108, width_px: 62, readout: ScopeReadout::Blank, accent: ICE }, stop, model)
+                    compose_channel_control (channel_a_control, channel_a, model)
+                    compose_channel_control (channel_b_control, channel_b, model)
+                    compose_step_control (time_control, time_scale, model)
+                    compose_step_control (trigger_control, trigger_edge, model)
+                }
+            };
 }

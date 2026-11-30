@@ -59,30 +59,34 @@
 
 | 原语 | 默认布局行为 | 适用场景 |
 | --- | --- | --- |
-| `Row` | `FlexDirection::Row` | 工具栏、标签条、水平控件组 |
-| `Column` | `FlexDirection::Column` | 页面骨架、卡片、纵向表单 |
+| `Row` | `FlexDirection::Row` | 工具栏、标签条、水平控件组（主轴自动包住子内容，并按轴向上透传子项弹性） |
+| `Column` | `FlexDirection::Column` | 页面骨架、卡片、纵向表单（主轴自动包住子内容，并按轴向上透传子项弹性） |
 | `Stack` | `FlexDirection::Stack` | 多层矢量图标、Tab 页面叠层、画布之上的 HUD 浮层——非绝对定位子项自动在内边距内容区内按绘制顺序叠加，无需重复写 `Position::Absolute` 与 `100%` 宽高 |
 | `Spacer` | `grow: 1`、`min_width: 0`、`min_height: 0`、`IgnoreHitTest` | `Row` 或 `Column` 中推开相邻控件的空白弹性占位（不拦截点击） |
-| `Scroll` | `FlexDirection::Column`、`clip_children: true`、附带 `ScrollOffset` + `ScrollConfig` | 可滚动视口 |
+| `Scroll` | `FlexDirection::Column`、`grow: 1`、`min_width: 0`、`min_height: 0`、`clip_children: true`、附带 `ScrollOffset` + `ScrollConfig` | `Auto` 尺寸下自动吃满剩余空间的滚动视口 |
 | `View` | `FlexDirection::Row` | 通用容器或自定义绘制盒 |
 
-配套尺寸简写直接展开为现有 `LayoutStyle` 字段，零运行期分配、零结构膨胀：
+配套尺寸简写与自动弹性透传直接作用于现有 `LayoutStyle`，零运行期分配、零结构膨胀：
+- **根节点全屏、容器包内容与弹性向上透传**：`App::spawn_root()` 默认采用 `FlexDirection::Stack` + `AlignItems::Stretch`，顶层 `Auto` 尺寸页面天然铺满视口，无需写 `grow: 1`。非空容器在主轴上自动包住子项而不再塌成 `0 px`；只要内部存在任意弹性后代（`Spacer`、`Scroll`、`LazyList`、`PageView`、`NavigationStack`、`StackViewport` 或显式 `grow > 0`），外层 `Auto` 容器会自动沿对应轴向上透传弹性。仅在需要不等权分栏（`grow: 2` vs `grow: 1`）或等宽按钮条时显式写 `grow`。
 - **`frame`**：`frame: 24` 同时设置宽高为 `24`；`frame: (Dimension::FULL, 32)` 通过二元组分别设置宽和高。`Button::size` 继续专用于按钮密度档位（`ButtonSize::Compact` / `Regular` / `Custom`）。
 - **`Dimension` 与 `Padding` 快捷构造**：`Dimension::ZERO`、`Dimension::FULL`（`100%`）、`Dimension::HALF`（`50%`）；`Padding::ZERO`、`Padding::all(v)`、`Padding::hv(h, v)`、`Padding::horizontal(h)`、`Padding::vertical(v)`。
 - **整数弹性系数与交叉轴拉伸**：`grow: 1` 与 `shrink: 0` 同时支持整数与浮点字面量。在 `Column`、`Row` 或 `Stack` 上显式声明 `align: AlignItems::Stretch` 时，`Auto` 尺寸的子项（包括 `Text` 与 `Button`）会受 `min_*`/`max_*` 约束地拉伸至容器交叉轴宽度。
-- **文本尺寸策略**：`Text` 自带两趟自动测量（先测固有宽高，再按实际盒宽折行重测高度），常规标签与多行段落无需硬编码像素 `height`。需要在 `Column` 内占满宽度换行或对齐时，给父级设 `align: AlignItems::Stretch`（或单条文本写 `style: StylePreset::FILL_W`）；在 `Row` 内吃剩余空间时写 `style: StylePreset::EXPAND`；仅在需要防抖/对齐的固定槽位显式锁定 `width` 或 `frame`。
+- **文本尺寸策略**：`Text` 自带两趟自动测量（先测固有宽高，再按实际盒宽折行重测高度），常规标签与多行段落无需硬编码像素 `height`。需要在 `Column` 内占满宽度换行或对齐时，给父级设 `align: AlignItems::Stretch`（或单条文本写 `style: StylePreset::FILL_W`）；在 `Row` 内推开或吃剩余空间时使用 `Spacer ()` 或 `style: StylePreset::EXPAND`；仅在需要防抖/对齐的固定槽位显式锁定 `width` 或 `frame`。
 
 ```rust,ignore
 ui! {
-    Column (style: StylePreset::EXPAND, align: AlignItems::Stretch, padding: Padding::hv(12, 8), row_gap: 8) {
-        Row (frame: (Dimension::FULL, 28), align: AlignItems::Center) {
+    Column (align: AlignItems::Stretch, padding: Padding::hv(12, 8), row_gap: 8) {
+        Row (align: AlignItems::Center) {
             Text ("Layers", font_size: 14)
-            Spacer
+            Spacer ()
             Button ("Reset", size: ButtonSize::Compact, style: StylePreset::FIXED)
         }
-        Stack (style: (StylePreset::EXPAND, StylePreset::CENTER)) {
-            Image (src: path!(M 0 0 H 32 V 32 H 0 Z), viewbox: 32, color: ColorToken::SurfaceVariant)
-            Text ("Centered badge", font_size: 12)
+        Scroll {
+            // 自动吃满剩余纵向空间——整页 0 个 `grow: 1`
+            Stack (style: StylePreset::CENTER) {
+                Image (src: path!(M 0 0 H 32 V 32 H 0 Z), viewbox: 32, color: ColorToken::SurfaceVariant)
+                Text ("Centered badge", font_size: 12)
+            }
         }
     }
 };

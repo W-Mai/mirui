@@ -44,7 +44,6 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            style: StylePreset::EXPAND,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 10,

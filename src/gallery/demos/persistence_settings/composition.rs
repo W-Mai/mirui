@@ -6,7 +6,6 @@ use crate::ui::widgets::{Button, Checkbox, ParagraphStyle, Slider, Text};
 pub fn build_widgets(settings: model!(SettingsModel)) {
     ui! {
         Column (
-            grow: 1,
             padding: Padding::all(20),
             row_gap: 10
         ) {

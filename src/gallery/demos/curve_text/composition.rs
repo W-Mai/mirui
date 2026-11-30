@@ -301,7 +301,6 @@ pub(super) fn build_widgets(model: model!(CurveModel), paths: CurvePaths) {
     ui! {
         Scroll (
             id: "curve_text_shell",
-            grow: 1,
             clip_children: true,
             bg_color: BACKGROUND
         ) {

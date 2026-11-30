@@ -94,549 +94,548 @@ fn typography_controls_height(document_width: Fixed) -> Fixed {
 fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
     //~focus-start
     ui! {
-            Scroll (
+                Scroll (
     id: "typography_lab_shell",
-    grow: 1,
     clip_children: true,
     bg_color: BACKGROUND
     ) {
-                Column (
-    id: "typography_lab_document",
-    frame: (Dimension::FULL, Dimension::Content),
-    min_height: Dimension::FULL,
-    padding: Padding::all(18),
-    row_gap: 14
-    ) {
-                    Row (
-                        id: "typography_lab_header",
-                        min_height: 70,
-                        wrap: FlexWrap::Wrap,
-                        align: AlignItems::Center,
-                        row_gap: 4,
-                        column_gap: 14
-                    ) {
-                        View (frame: 32) [
-                            MiruiMark,
-                        ]
-                        Column (grow: 1, min_width: 150, row_gap: 3) {
-                            Text (
-                                "Typography Lab",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 22,
-                                text_color: TEXT,
-                                paragraph: bounded_paragraph(1)
-                            )
-                            Text (
-                                "中文排版 · borrowed MIRX · bounded shaping",
-                                width: Dimension::FULL,
-                                min_height: 18,
-                                font_stack: mixed_stack(),
-                                font_size: 13,
-                                text_color: MUTED,
-                                paragraph: bounded_paragraph(2)
-                            )
-                        }
-                        Text (
-    id: "typography_panel_count",
-    "8 test panels",
-    frame: (Dimension::percent(32), 28),
-    min_width: 96,
-    max_width: 132,
-    bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 14,
-    font: UI,
-    font_size: 12,
-    text_color: MUTED,
-    paragraph: ParagraphStyle::label()
-    )
-                    }
-                    Row (
-                        id: "typography_lab_grid",
-                        width: Dimension::FULL,
-                        height: @id(typography_lab_document).width {
-                            typography_grid_height(typography_lab_document.width)
-                        },
-                        wrap: FlexWrap::Wrap,
-                        align: AlignItems::FlexStart,
-                        row_gap: 12,
-                        column_gap: 12
-                    ) {
-                        Column (
-    id: "typography_latin",
-    grow: 1,
-    min_width: 220,
-    height: 186,
-    padding: Padding::all(14),
-    row_gap: 8,
-    clip_children: true,
-    bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 10
-    ) {
-                            Text ("Latin · GSUB/GPOS", font: UI, font_size: 12, text_color: MUTED)
-                            Text (
-                                id: "typography_latin_shaped",
-                                "office ffi · AVATAR To",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 27,
-                                text_color: TEXT,
-                                paragraph: plain_paragraph()
-                            )
-                            Text (
-                                id: "typography_latin_plain",
-                                "office ffi · AVATAR To",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 17,
-                                text_color: MUTED,
-                                paragraph: features_off()
-                            )
-                            Text (
-                                "top liga kern · bottom disabled",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 12,
-                                text_color: MUTED
-                            )
-                        }
-                        Column (
-    id: "typography_cjk",
-    grow: 1,
-    min_width: 220,
-    height: 186,
-    padding: Padding::all(14),
-    row_gap: 9,
-    clip_children: true,
-    bg_color: PANEL_ALT,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 10
-    ) {
-                            Text ("CJK · glyph metrics", font: UI, font_size: 12, text_color: MUTED)
-                            Text (
-                                id: "typography_cjk_sample",
-                                "中文字体排版",
-                                width: Dimension::FULL,
-                                font: CJK,
-                                font_size: 30,
-                                text_color: TEXT,
-                                paragraph: plain_paragraph()
-                            )
-                            Text (
-                                "真实 bearing · advance · atlas bounds",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 13,
-                                text_color: MUTED
-                            )
-                        }
-                        Column (
-    id: "typography_arabic",
-    grow: 1,
-    min_width: 220,
-    height: 186,
-    padding: Padding::all(14),
-    row_gap: 9,
-    clip_children: true,
-    bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 10
-    ) {
-                            Text (
-                                "Arabic · RTL joining",
-                                font: UI,
-                                font_size: 12,
-                                text_color: MUTED
-                            )
-                            Text (
-                                id: "typography_arabic_sample",
-                                "مَرْحَبًا بِالْعَالَمِ",
-                                width: Dimension::FULL,
-                                font: ARABIC,
-                                font_size: 30,
-                                text_color: TEXT,
-                                paragraph: paragraph(Some("ar"), TextDirection::RightToLeft)
-                            )
-                            Text (
-                                "joining · cursive · mark anchors",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 13,
-                                text_color: MUTED
-                            )
-                        }
-                        Column (
-    id: "typography_thai",
-    grow: 1,
-    min_width: 220,
-    height: 186,
-    padding: Padding::all(14),
-    row_gap: 9,
-    clip_children: true,
-    bg_color: PANEL_ALT,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 10
-    ) {
-                            Text ("Thai · mark placement", font: UI, font_size: 12, text_color: MUTED)
-                            Text (
-                                id: "typography_thai_sample",
-                                "สวัสดีครับ · ตั้ง",
-                                width: Dimension::FULL,
-                                font: THAI,
-                                font_size: 27,
-                                text_color: TEXT,
-                                paragraph: paragraph(Some("th"), TextDirection::LeftToRight)
-                            )
-                            Text (
-                                "decomposition · GDEF mark filtering",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 13,
-                                text_color: MUTED
-                            )
-                        }
-                        Column (
-    id: "typography_devanagari",
-    grow: 1,
-    min_width: 220,
-    height: 186,
-    padding: Padding::all(14),
-    row_gap: 9,
-    clip_children: true,
-    bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 10
-    ) {
-                            Text (
-                                "Devanagari · conjuncts",
-                                font: UI,
-                                font_size: 12,
-                                text_color: MUTED
-                            )
-                            Text (
-                                id: "typography_devanagari_sample",
-                                "किरण · क्षत्रिय",
-                                width: Dimension::FULL,
-                                font: DEVANAGARI,
-                                font_size: 27,
-                                text_color: TEXT,
-                                paragraph: paragraph(Some("hi"), TextDirection::LeftToRight)
-                            )
-                            Text (
-                                "pre-base matra · conjunct forms",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 13,
-                                text_color: MUTED
-                            )
-                        }
-                        Column (
-    id: "typography_bidi",
-    grow: 1,
-    min_width: 220,
-    height: 186,
-    padding: Padding::all(14),
-    row_gap: 9,
-    clip_children: true,
-    bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 10
-    ) {
-                            Text ("Mixed bidi · fallback", font: UI, font_size: 12, text_color: MUTED)
-                            Text (
-                                id: "typography_bidi_sample",
-                                "mirui 42 · 中文字体排版 · مرحبا",
-                                width: Dimension::FULL,
-                                font_stack: mixed_stack(),
-                                font_size: 21,
-                                text_color: TEXT,
-                                paragraph: ParagraphStyle {
-                                    max_lines: Some(1),
-                                    overflow: TextOverflow::Ellipsis,
-                                    ..paragraph(None, TextDirection::Auto)
-                                }
-                            )
-                            Text (
-                                "grapheme-safe face selection",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 13,
-                                text_color: MUTED
-                            )
-                        }
-                        Column (
-    id: "typography_rasters",
-    grow: 1,
-    min_width: 220,
-    height: 186,
-    padding: Padding::all(14),
-    row_gap: 7,
-    clip_children: true,
-    bg_color: PANEL_ALT,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 10
-    ) {
-                            Text ("Coverage · SDF", font: UI, font_size: 12, text_color: MUTED)
-                            RasterContour (
-                                id: "typography_contour",
-                                font: UI,
-                                character: 'S',
-                                ppem: 56u16,
-                                height: 88
-                            )
-                            Text (
-                                "midpoint contour · actual packed A8 samples",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 11,
-                                text_color: MUTED
-                            )
-                            Text (
-                                ACTIVE_RENDER_PATH,
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 10,
-                                text_color: MUTED,
-                                paragraph: plain_paragraph()
-                            )
-                        }
-                        Column (
-    id: "typography_path",
-    grow: 1,
-    min_width: 220,
-    height: 212,
-    padding: Padding::all(14),
-    row_gap: 6,
-    clip_children: true,
-    bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 10
-    ) {
-                            Text ("Path and projective", font: UI, font_size: 12, text_color: MUTED)
-                            View (height: 78) {
+                    Column (
+        id: "typography_lab_document",
+        frame: (Dimension::FULL, Dimension::Content),
+        min_height: Dimension::FULL,
+        padding: Padding::all(18),
+        row_gap: 14
+        ) {
+                        Row (
+                            id: "typography_lab_header",
+                            min_height: 70,
+                            wrap: FlexWrap::Wrap,
+                            align: AlignItems::Center,
+                            row_gap: 4,
+                            column_gap: 14
+                        ) {
+                            View (frame: 32) [
+                                MiruiMark,
+                            ]
+                            Column (grow: 1, min_width: 150, row_gap: 3) {
                                 Text (
-    id: "typography_path_sample",
-    "mirui 42 · مرحبا",
-    path: wave_path,
-    position: Position::Absolute,
-    left: 0,
-    top: 0,
-    frame: (190, 78),
-    font_stack: mixed_stack(),
-    font_size: 17,
-    text_color: TEXT,
-    paragraph: paragraph(None, TextDirection::Auto)
-    ) [
-                                    CaretOverlay {
-                                        model: model.clone(),
-                                        follows_probe: true,
-                                    },
-                                ] on Tap { model.set_path_probe(Point { x: event.x, y: event.y }); } on DragMove { model.set_path_probe(Point { x: event.x, y: event.y }); }
-                            }
-                            View (id: "typography_projective_frame", height: 48, clip_children: true) [
-                                WidgetTransform3D(
-                                    Transform3D::rotate_y_perspective(Fixed::from_int(-12), Fixed::from_int(500)),
-                                ),
-                            ] {
-                                Text (
-    id: "typography_projective_sample",
-    "2.5D",
-    frame: (190, 48),
-    font: UI,
-    font_size: 20,
-    text_color: TEXT,
-    paragraph: ParagraphStyle::label()
-    )
-                            }
-                            Text (
-    text: format_args!(
-                                    "Pose {} B RAM / {} B wire · matrix {} B\nNative or caller-budgeted fallback",
-                                    core::mem::size_of::<textflow::placement::GlyphFrame>(),
-                                    mirx::scene::GlyphPose::WIRE_SIZE,
-                                    mirx::types::Transform3D::WIRE_SIZE,
-                                ),
-    capacity: 96,
-    frame: (Dimension::FULL, 24),
-    font: UI,
-    font_size: 9,
-    text_color: MUTED
-    )
-                        }
-                    }
-                    Row (
-                        id: "typography_controls",
-                        width: Dimension::FULL,
-                        height: @id(typography_lab_document).width {
-                            typography_controls_height(typography_lab_document.width)
-                        },
-                        min_height: 154,
-                        padding: Padding::all(12),
-                        wrap: FlexWrap::Wrap,
-                        row_gap: 12,
-                        column_gap: 14,
-                        clip_children: true,
-                        bg_color: PANEL,
-                        border_color: BORDER,
-                        border_width: 1,
-                        border_radius: 10
-                    ) {
-                        Column (
-    grow: 1,
-    frame: (Dimension::percent(56), 130),
-    min_width: 250,
-    row_gap: 6
-    ) {
-                            Text ("Live paragraph", font: UI, font_size: 12, text_color: MUTED)
-                            View (grow: 1, height: 78) {
-                                Text (
-                                    id: "typography_live_sample",
-                                    LIVE_SAMPLE,
-                                    position: Position::Absolute,
-                                    left: 0,
-                                    top: 0,
-                                    width: ${ model.width() },
-                                    height: 78,
-                                    font_stack: mixed_stack(),
-                                    font_size: ${ model.ppem() },
+                                    "Typography Lab",
+                                    width: Dimension::FULL,
+                                    font: UI,
+                                    font_size: 22,
                                     text_color: TEXT,
-                                    paragraph: ${ live_paragraph(model.wrap(), model.align(), model.overflow()) }
-                                ) [
-                                    CaretOverlay {
-                                        model: model.clone(),
-                                        follows_probe: false,
-                                    },
-                                ]
+                                    paragraph: bounded_paragraph(1)
+                                )
+                                Text (
+                                    "中文排版 · borrowed MIRX · bounded shaping",
+                                    width: Dimension::FULL,
+                                    min_height: 18,
+                                    font_stack: mixed_stack(),
+                                    font_size: 13,
+                                    text_color: MUTED,
+                                    paragraph: bounded_paragraph(2)
+                                )
                             }
                             Text (
-                                "Blue LTR · violet RTL · lines are authoritative caret stops",
-                                width: Dimension::FULL,
-                                font: UI,
-                                font_size: 11,
-                                text_color: MUTED,
-                                paragraph: bounded_paragraph(1)
-                            )
+        id: "typography_panel_count",
+        "8 test panels",
+        frame: (Dimension::percent(32), 28),
+        min_width: 96,
+        max_width: 132,
+        bg_color: PANEL,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 14,
+        font: UI,
+        font_size: 12,
+        text_color: MUTED,
+        paragraph: ParagraphStyle::label()
+        )
                         }
-                        Column (
-    grow: 1,
-    frame: (Dimension::percent(40), 100),
-    min_width: 250,
-    row_gap: 7
-    ) {
-                            Row (height: 22, align: AlignItems::Center, column_gap: 9) {
-                                Text ("PPEM", width: 54, font: UI, font_size: 11, text_color: MUTED)
-                                Slider (
-    id: "typography_ppem",
-    grow: 1,
-    height: 12,
-    min: Fixed::from_int(10),
-    max: Fixed::from_int(64),
-    value: ${ Fixed::from_int(i32::from(model.ppem())) },
-    track_color: BORDER,
-    fill_color: ACCENT,
-    thumb_color: TEXT
-    ) on ValueChanged {
-                                    let _ = event.old;
-                                    model.set_ppem(event.new);
-                                }
+                        Row (
+                            id: "typography_lab_grid",
+                            width: Dimension::FULL,
+                            height: @id(typography_lab_document).width {
+                                typography_grid_height(typography_lab_document.width)
+                            },
+                            wrap: FlexWrap::Wrap,
+                            align: AlignItems::FlexStart,
+                            row_gap: 12,
+                            column_gap: 12
+                        ) {
+                            Column (
+        id: "typography_latin",
+        grow: 1,
+        min_width: 220,
+        height: 186,
+        padding: Padding::all(14),
+        row_gap: 8,
+        clip_children: true,
+        bg_color: PANEL,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 10
+        ) {
+                                Text ("Latin · GSUB/GPOS", font: UI, font_size: 12, text_color: MUTED)
                                 Text (
-                                    id: "typography_ppem_value",
-                                    text: ${ format_args!("{}", model.ppem()) },
-                                    capacity: 2,
-                                    width: 34,
+                                    id: "typography_latin_shaped",
+                                    "office ffi · AVATAR To",
+                                    width: Dimension::FULL,
                                     font: UI,
-                                    font_size: 11,
-                                    text_color: TEXT
+                                    font_size: 27,
+                                    text_color: TEXT,
+                                    paragraph: plain_paragraph()
+                                )
+                                Text (
+                                    id: "typography_latin_plain",
+                                    "office ffi · AVATAR To",
+                                    width: Dimension::FULL,
+                                    font: UI,
+                                    font_size: 17,
+                                    text_color: MUTED,
+                                    paragraph: features_off()
+                                )
+                                Text (
+                                    "top liga kern · bottom disabled",
+                                    width: Dimension::FULL,
+                                    font: UI,
+                                    font_size: 12,
+                                    text_color: MUTED
                                 )
                             }
-                            Row (height: 22, align: AlignItems::Center, column_gap: 9) {
-                                Text ("Width", width: 54, font: UI, font_size: 11, text_color: MUTED)
-                                Slider (
-    id: "typography_width",
-    grow: 1,
-    height: 12,
-    min: Fixed::from_int(220),
-    max: Fixed::from_int(560),
-    value: ${ Fixed::from_int(i32::from(model.width())) },
-    track_color: BORDER,
-    fill_color: ACCENT,
-    thumb_color: TEXT
-    ) on ValueChanged {
-                                    let _ = event.old;
-                                    model.set_width(event.new);
-                                }
+                            Column (
+        id: "typography_cjk",
+        grow: 1,
+        min_width: 220,
+        height: 186,
+        padding: Padding::all(14),
+        row_gap: 9,
+        clip_children: true,
+        bg_color: PANEL_ALT,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 10
+        ) {
+                                Text ("CJK · glyph metrics", font: UI, font_size: 12, text_color: MUTED)
                                 Text (
-                                    id: "typography_width_value",
-                                    text: ${ format_args!("{}", model.width()) },
-                                    capacity: 3,
-                                    width: 34,
+                                    id: "typography_cjk_sample",
+                                    "中文字体排版",
+                                    width: Dimension::FULL,
+                                    font: CJK,
+                                    font_size: 30,
+                                    text_color: TEXT,
+                                    paragraph: plain_paragraph()
+                                )
+                                Text (
+                                    "真实 bearing · advance · atlas bounds",
+                                    width: Dimension::FULL,
                                     font: UI,
-                                    font_size: 11,
-                                    text_color: TEXT
+                                    font_size: 13,
+                                    text_color: MUTED
                                 )
                             }
-                            Row (height: 28, column_gap: 7) {
-                                Button (
-    id: "typography_wrap",
-    text: ${ wrap_label(model.wrap()) },
-    capacity: 8,
-    grow: 1,
-    height: 28,
-    normal_color: PANEL_ALT,
-    pressed_color: RAISED,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 8,
-    font: UI,
-    font_size: 11,
-    text_color: TEXT
-    ) on Tap { model.cycle_wrap(); }
-                                Button (
-    id: "typography_align",
-    text: ${ align_label(model.align()) },
-    capacity: 7,
-    grow: 1,
-    height: 28,
-    normal_color: PANEL_ALT,
-    pressed_color: RAISED,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 8,
-    font: UI,
-    font_size: 11,
-    text_color: TEXT
-    ) on Tap { model.cycle_align(); }
-                                Button (
-    id: "typography_overflow",
-    text: ${ overflow_label(model.overflow()) },
-    capacity: 8,
-    grow: 1,
-    height: 28,
-    normal_color: PANEL_ALT,
-    pressed_color: RAISED,
-    border_color: BORDER,
-    border_width: 1,
-    border_radius: 8,
-    font: UI,
-    font_size: 11,
-    text_color: TEXT
-    ) on Tap { model.toggle_overflow(); }
+                            Column (
+        id: "typography_arabic",
+        grow: 1,
+        min_width: 220,
+        height: 186,
+        padding: Padding::all(14),
+        row_gap: 9,
+        clip_children: true,
+        bg_color: PANEL,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 10
+        ) {
+                                Text (
+                                    "Arabic · RTL joining",
+                                    font: UI,
+                                    font_size: 12,
+                                    text_color: MUTED
+                                )
+                                Text (
+                                    id: "typography_arabic_sample",
+                                    "مَرْحَبًا بِالْعَالَمِ",
+                                    width: Dimension::FULL,
+                                    font: ARABIC,
+                                    font_size: 30,
+                                    text_color: TEXT,
+                                    paragraph: paragraph(Some("ar"), TextDirection::RightToLeft)
+                                )
+                                Text (
+                                    "joining · cursive · mark anchors",
+                                    width: Dimension::FULL,
+                                    font: UI,
+                                    font_size: 13,
+                                    text_color: MUTED
+                                )
+                            }
+                            Column (
+        id: "typography_thai",
+        grow: 1,
+        min_width: 220,
+        height: 186,
+        padding: Padding::all(14),
+        row_gap: 9,
+        clip_children: true,
+        bg_color: PANEL_ALT,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 10
+        ) {
+                                Text ("Thai · mark placement", font: UI, font_size: 12, text_color: MUTED)
+                                Text (
+                                    id: "typography_thai_sample",
+                                    "สวัสดีครับ · ตั้ง",
+                                    width: Dimension::FULL,
+                                    font: THAI,
+                                    font_size: 27,
+                                    text_color: TEXT,
+                                    paragraph: paragraph(Some("th"), TextDirection::LeftToRight)
+                                )
+                                Text (
+                                    "decomposition · GDEF mark filtering",
+                                    width: Dimension::FULL,
+                                    font: UI,
+                                    font_size: 13,
+                                    text_color: MUTED
+                                )
+                            }
+                            Column (
+        id: "typography_devanagari",
+        grow: 1,
+        min_width: 220,
+        height: 186,
+        padding: Padding::all(14),
+        row_gap: 9,
+        clip_children: true,
+        bg_color: PANEL,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 10
+        ) {
+                                Text (
+                                    "Devanagari · conjuncts",
+                                    font: UI,
+                                    font_size: 12,
+                                    text_color: MUTED
+                                )
+                                Text (
+                                    id: "typography_devanagari_sample",
+                                    "किरण · क्षत्रिय",
+                                    width: Dimension::FULL,
+                                    font: DEVANAGARI,
+                                    font_size: 27,
+                                    text_color: TEXT,
+                                    paragraph: paragraph(Some("hi"), TextDirection::LeftToRight)
+                                )
+                                Text (
+                                    "pre-base matra · conjunct forms",
+                                    width: Dimension::FULL,
+                                    font: UI,
+                                    font_size: 13,
+                                    text_color: MUTED
+                                )
+                            }
+                            Column (
+        id: "typography_bidi",
+        grow: 1,
+        min_width: 220,
+        height: 186,
+        padding: Padding::all(14),
+        row_gap: 9,
+        clip_children: true,
+        bg_color: PANEL,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 10
+        ) {
+                                Text ("Mixed bidi · fallback", font: UI, font_size: 12, text_color: MUTED)
+                                Text (
+                                    id: "typography_bidi_sample",
+                                    "mirui 42 · 中文字体排版 · مرحبا",
+                                    width: Dimension::FULL,
+                                    font_stack: mixed_stack(),
+                                    font_size: 21,
+                                    text_color: TEXT,
+                                    paragraph: ParagraphStyle {
+                                        max_lines: Some(1),
+                                        overflow: TextOverflow::Ellipsis,
+                                        ..paragraph(None, TextDirection::Auto)
+                                    }
+                                )
+                                Text (
+                                    "grapheme-safe face selection",
+                                    width: Dimension::FULL,
+                                    font: UI,
+                                    font_size: 13,
+                                    text_color: MUTED
+                                )
+                            }
+                            Column (
+        id: "typography_rasters",
+        grow: 1,
+        min_width: 220,
+        height: 186,
+        padding: Padding::all(14),
+        row_gap: 7,
+        clip_children: true,
+        bg_color: PANEL_ALT,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 10
+        ) {
+                                Text ("Coverage · SDF", font: UI, font_size: 12, text_color: MUTED)
+                                RasterContour (
+                                    id: "typography_contour",
+                                    font: UI,
+                                    character: 'S',
+                                    ppem: 56u16,
+                                    height: 88
+                                )
+                                Text (
+                                    "midpoint contour · actual packed A8 samples",
+                                    width: Dimension::FULL,
+                                    font: UI,
+                                    font_size: 11,
+                                    text_color: MUTED
+                                )
+                                Text (
+                                    ACTIVE_RENDER_PATH,
+                                    width: Dimension::FULL,
+                                    font: UI,
+                                    font_size: 10,
+                                    text_color: MUTED,
+                                    paragraph: plain_paragraph()
+                                )
+                            }
+                            Column (
+        id: "typography_path",
+        grow: 1,
+        min_width: 220,
+        height: 212,
+        padding: Padding::all(14),
+        row_gap: 6,
+        clip_children: true,
+        bg_color: PANEL,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 10
+        ) {
+                                Text ("Path and projective", font: UI, font_size: 12, text_color: MUTED)
+                                View (height: 78) {
+                                    Text (
+        id: "typography_path_sample",
+        "mirui 42 · مرحبا",
+        path: wave_path,
+        position: Position::Absolute,
+        left: 0,
+        top: 0,
+        frame: (190, 78),
+        font_stack: mixed_stack(),
+        font_size: 17,
+        text_color: TEXT,
+        paragraph: paragraph(None, TextDirection::Auto)
+        ) [
+                                        CaretOverlay {
+                                            model: model.clone(),
+                                            follows_probe: true,
+                                        },
+                                    ] on Tap { model.set_path_probe(Point { x: event.x, y: event.y }); } on DragMove { model.set_path_probe(Point { x: event.x, y: event.y }); }
+                                }
+                                View (id: "typography_projective_frame", height: 48, clip_children: true) [
+                                    WidgetTransform3D(
+                                        Transform3D::rotate_y_perspective(Fixed::from_int(-12), Fixed::from_int(500)),
+                                    ),
+                                ] {
+                                    Text (
+        id: "typography_projective_sample",
+        "2.5D",
+        frame: (190, 48),
+        font: UI,
+        font_size: 20,
+        text_color: TEXT,
+        paragraph: ParagraphStyle::label()
+        )
+                                }
+                                Text (
+        text: format_args!(
+                                        "Pose {} B RAM / {} B wire · matrix {} B\nNative or caller-budgeted fallback",
+                                        core::mem::size_of::<textflow::placement::GlyphFrame>(),
+                                        mirx::scene::GlyphPose::WIRE_SIZE,
+                                        mirx::types::Transform3D::WIRE_SIZE,
+                                    ),
+        capacity: 96,
+        frame: (Dimension::FULL, 24),
+        font: UI,
+        font_size: 9,
+        text_color: MUTED
+        )
+                            }
+                        }
+                        Row (
+                            id: "typography_controls",
+                            width: Dimension::FULL,
+                            height: @id(typography_lab_document).width {
+                                typography_controls_height(typography_lab_document.width)
+                            },
+                            min_height: 154,
+                            padding: Padding::all(12),
+                            wrap: FlexWrap::Wrap,
+                            row_gap: 12,
+                            column_gap: 14,
+                            clip_children: true,
+                            bg_color: PANEL,
+                            border_color: BORDER,
+                            border_width: 1,
+                            border_radius: 10
+                        ) {
+                            Column (
+        grow: 1,
+        frame: (Dimension::percent(56), 130),
+        min_width: 250,
+        row_gap: 6
+        ) {
+                                Text ("Live paragraph", font: UI, font_size: 12, text_color: MUTED)
+                                View (grow: 1, height: 78) {
+                                    Text (
+                                        id: "typography_live_sample",
+                                        LIVE_SAMPLE,
+                                        position: Position::Absolute,
+                                        left: 0,
+                                        top: 0,
+                                        width: ${ model.width() },
+                                        height: 78,
+                                        font_stack: mixed_stack(),
+                                        font_size: ${ model.ppem() },
+                                        text_color: TEXT,
+                                        paragraph: ${ live_paragraph(model.wrap(), model.align(), model.overflow()) }
+                                    ) [
+                                        CaretOverlay {
+                                            model: model.clone(),
+                                            follows_probe: false,
+                                        },
+                                    ]
+                                }
+                                Text (
+                                    "Blue LTR · violet RTL · lines are authoritative caret stops",
+                                    width: Dimension::FULL,
+                                    font: UI,
+                                    font_size: 11,
+                                    text_color: MUTED,
+                                    paragraph: bounded_paragraph(1)
+                                )
+                            }
+                            Column (
+        grow: 1,
+        frame: (Dimension::percent(40), 100),
+        min_width: 250,
+        row_gap: 7
+        ) {
+                                Row (height: 22, align: AlignItems::Center, column_gap: 9) {
+                                    Text ("PPEM", width: 54, font: UI, font_size: 11, text_color: MUTED)
+                                    Slider (
+        id: "typography_ppem",
+        grow: 1,
+        height: 12,
+        min: Fixed::from_int(10),
+        max: Fixed::from_int(64),
+        value: ${ Fixed::from_int(i32::from(model.ppem())) },
+        track_color: BORDER,
+        fill_color: ACCENT,
+        thumb_color: TEXT
+        ) on ValueChanged {
+                                        let _ = event.old;
+                                        model.set_ppem(event.new);
+                                    }
+                                    Text (
+                                        id: "typography_ppem_value",
+                                        text: ${ format_args!("{}", model.ppem()) },
+                                        capacity: 2,
+                                        width: 34,
+                                        font: UI,
+                                        font_size: 11,
+                                        text_color: TEXT
+                                    )
+                                }
+                                Row (height: 22, align: AlignItems::Center, column_gap: 9) {
+                                    Text ("Width", width: 54, font: UI, font_size: 11, text_color: MUTED)
+                                    Slider (
+        id: "typography_width",
+        grow: 1,
+        height: 12,
+        min: Fixed::from_int(220),
+        max: Fixed::from_int(560),
+        value: ${ Fixed::from_int(i32::from(model.width())) },
+        track_color: BORDER,
+        fill_color: ACCENT,
+        thumb_color: TEXT
+        ) on ValueChanged {
+                                        let _ = event.old;
+                                        model.set_width(event.new);
+                                    }
+                                    Text (
+                                        id: "typography_width_value",
+                                        text: ${ format_args!("{}", model.width()) },
+                                        capacity: 3,
+                                        width: 34,
+                                        font: UI,
+                                        font_size: 11,
+                                        text_color: TEXT
+                                    )
+                                }
+                                Row (height: 28, column_gap: 7) {
+                                    Button (
+        id: "typography_wrap",
+        text: ${ wrap_label(model.wrap()) },
+        capacity: 8,
+        grow: 1,
+        height: 28,
+        normal_color: PANEL_ALT,
+        pressed_color: RAISED,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 8,
+        font: UI,
+        font_size: 11,
+        text_color: TEXT
+        ) on Tap { model.cycle_wrap(); }
+                                    Button (
+        id: "typography_align",
+        text: ${ align_label(model.align()) },
+        capacity: 7,
+        grow: 1,
+        height: 28,
+        normal_color: PANEL_ALT,
+        pressed_color: RAISED,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 8,
+        font: UI,
+        font_size: 11,
+        text_color: TEXT
+        ) on Tap { model.cycle_align(); }
+                                    Button (
+        id: "typography_overflow",
+        text: ${ overflow_label(model.overflow()) },
+        capacity: 8,
+        grow: 1,
+        height: 28,
+        normal_color: PANEL_ALT,
+        pressed_color: RAISED,
+        border_color: BORDER,
+        border_width: 1,
+        border_radius: 8,
+        font: UI,
+        font_size: 11,
+        text_color: TEXT
+        ) on Tap { model.toggle_overflow(); }
+                                }
                             }
                         }
                     }
                 }
-            }
-        };
+            };
     //~focus-end
 }
 

@@ -7,7 +7,7 @@ use crate::ui::widgets::{ParagraphStyle, Text, WidgetTransform3D};
 pub fn build_widgets() {
     let root = cx.parent();
     ui! {
-        View (grow: 1, bg_color: ColorToken::Surface) {
+        View (bg_color: ColorToken::Surface) {
             Text (
                 "Projective flip, front and back",
                 position: Position::Absolute,

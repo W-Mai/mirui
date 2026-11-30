@@ -45,7 +45,6 @@ fn todo_row(item: model!(TodoItemModel)) -> Entity {
 pub fn build_widgets(todo: model!(TodoModel)) {
     ui! {
         Column (
-            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 8

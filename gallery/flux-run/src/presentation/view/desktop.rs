@@ -234,18 +234,14 @@ pub(super) fn desktop_shell(
 ) -> Entity {
     ui! {
         Column (
-            grow: 1,
             bg_color: Surface,
-            clip_children: true,
-            min_height: 0
+            clip_children: true
         ) {
             StackViewport (
                 stage: model.stage(),
                 camera: ${ model.camera_frame().camera(model.camera_scale(), false, model.passage()) },
                 resolution: resolution,
-                grow: 1,
                 width: Dimension::FULL,
-                min_height: 0,
                 clip_children: true
             ) [
                 content,

@@ -13,7 +13,7 @@ const NAV_BUTTON: StylePreset = style!(height: 30, border_radius: 8, font_size: 
 #[compose]
 pub fn build_widgets(path: model!(NavigationPath<Route>), controls: model!(Studio)) {
     ui! {
-        Column (grow: 1, padding: Padding::all(24), row_gap: 16, bg_color: PAPER) {
+        Column (padding: Padding::all(24), row_gap: 16, bg_color: PAPER) {
             Row (height: 56, align: AlignItems::Center, column_gap: 18) {
                 Text ("P /", frame: (64, 48), font_size: 34, text_color: INK)
                 Column (grow: 1) {
@@ -96,7 +96,6 @@ pub fn build_widgets(path: model!(NavigationPath<Route>), controls: model!(Studi
                     NavigationStack (
                         id: "pages_stack",
                         path: path.clone(),
-                        grow: 1,
                         bg_color: CARD,
                         border_radius: 20,
                         clip_children: true,
@@ -127,7 +126,6 @@ pub fn build_widgets(path: model!(NavigationPath<Route>), controls: model!(Studi
                     PageView (
                         id: "pages_scene",
                         page: ${ controls.scene() },
-                        grow: 1,
                         bg_color: CARD,
                         border_radius: 20,
                         clip_children: true,

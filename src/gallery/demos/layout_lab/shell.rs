@@ -11,7 +11,6 @@ pub fn build_widgets() {
     ui! {
         Scroll (
             id: "layout_lab_shell",
-            grow: 1,
             clip_children: true,
             bg_color: BACKGROUND
         ) {

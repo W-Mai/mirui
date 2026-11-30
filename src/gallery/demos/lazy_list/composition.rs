@@ -14,7 +14,6 @@ fn compose_list() -> Entity {
             id: "lazy_list_view",
             width: Dimension::FULL,
             max_width: 420,
-            grow: 1,
             items: ITEM_COUNT,
             item_extent: Fixed::from_int(NUMBERED_ROW_HEIGHT)
         ) [
@@ -36,7 +35,6 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 10,

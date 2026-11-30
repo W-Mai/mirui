@@ -35,7 +35,6 @@ pub(super) fn build_widgets(model: model!(FlightModel), profile: Profile) {
         StackViewport (
             stage: model.stage(),
             resolution: profile.resolution(),
-            grow: 1,
             clip_children: true,
             direction: FlexDirection::Column,
             justify: JustifyContent::FlexEnd,

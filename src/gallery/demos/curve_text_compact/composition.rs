@@ -12,7 +12,6 @@ pub fn build_widgets(path: PathId) {
     ui! {
         Column (
             id: "compact_curve_text_shell",
-            grow: 1,
             padding: Padding::all(6),
             row_gap: 4,
             bg_color: BACKGROUND

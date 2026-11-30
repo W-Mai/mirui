@@ -138,10 +138,8 @@ pub(super) fn compact_shell(
 ) -> Entity {
     ui! {
         Column (
-            grow: 1,
             bg_color: Surface,
             clip_children: true,
-            min_height: 0,
             align: AlignItems::Center
         ) {
             if ${ !model.exhibition() } {
@@ -161,7 +159,6 @@ pub(super) fn compact_shell(
                 grow: 0,
                 width: Dimension::FULL,
                 height: ${ if model.exhibition() { Dimension::FULL } else { Dimension::px(68) } },
-                min_height: 0,
                 bg_color: Surface,
                 clip_children: true
             ) [

@@ -24,7 +24,6 @@ const FG: i32 = 52;
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1,
             bg_color: ColorToken::Surface,
             padding: Padding::all(12),
             align: AlignItems::Center

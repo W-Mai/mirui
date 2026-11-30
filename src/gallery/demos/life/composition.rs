@@ -14,7 +14,6 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
         Column (
             id: "life_shell",
             bg_color: ColorToken::Surface,
-            grow: 1,
             width: Dimension::FULL,
             padding: Padding::all(14),
             row_gap: 10,

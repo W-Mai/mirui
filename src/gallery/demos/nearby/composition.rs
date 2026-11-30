@@ -47,7 +47,7 @@ pub(super) fn build_widgets(
     let width_host = host.clone();
     let height_host = host.clone();
     ui! {
-        Row (grow: 1, min_height: 0, bg_color: BACKGROUND, clip_children: true) {
+        Row (bg_color: BACKGROUND, clip_children: true) {
             if ${ host.as_ref().is_some_and(InspectorHost::visible) } {
                 controls (state)
             }
@@ -86,8 +86,6 @@ fn page_host(state: model!(DisplayState)) -> Entity {
         PageView (
             id: "nearby_pages",
             page: ${ state.page_key() },
-            grow: 1,
-            min_height: 0,
             bg_color: BACKGROUND,
             clip_children: true,
             transition: ${ state.transition() }
@@ -100,8 +98,6 @@ pub(super) fn room_pages(state: model!(DisplayState), metrics: Metrics) -> Entit
     ui! {
         PageView (
             id: "nearby_room_pages",
-            grow: 1,
-            min_height: 0,
             page: ${ state.page_key() },
             transition: ${ state.transition() }
         ) on CreatePage(create_page::callback(state, metrics, true))

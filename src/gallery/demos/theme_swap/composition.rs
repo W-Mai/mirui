@@ -32,7 +32,6 @@ pub fn build_widgets() {
         style!(grow: 1, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label());
     ui! {
         Column (
-            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 12,

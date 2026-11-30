@@ -626,7 +626,6 @@ pub(super) fn build_widgets(model: model!(InteractionModel)) {
     ui! {
         Scroll (
             id: "interaction_lab_shell",
-            grow: 1,
             clip_children: true,
             bg_color: BACKGROUND
         ) {

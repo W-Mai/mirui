@@ -154,7 +154,6 @@ pub use stroke_styles_render::view as stroke_styles_view;
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1,
             padding: Padding::all(16),
             row_gap: 6,
             bg_color: ColorToken::Surface

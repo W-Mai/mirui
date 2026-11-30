@@ -2033,7 +2033,6 @@ fn nav_stack_scene(path: model!(NavigationPath<StackRoute>), reduced: bool) {
             )
             NavigationStack (
                 path: path.clone(),
-                grow: 1,
                 transition: if reduced {
                     PageTransition::None
                 } else {
@@ -2184,7 +2183,6 @@ fn nav_pageview_scene(session: model!(ViewSession), reduced: bool) {
             }
             PageView (
                 page: ${ session.page() },
-                grow: 1,
                 transition: if reduced {
                     PageTransition::None
                 } else {

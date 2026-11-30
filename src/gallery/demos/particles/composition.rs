@@ -8,7 +8,6 @@ pub fn build_widgets(swarm: model!(Swarm)) {
     //~focus-start
     ui! {
         Column (
-            grow: 1,
             padding: Padding::all(12),
             bg_color: ColorToken::Surface
         ) {

@@ -11,7 +11,6 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
     ui! {
         Column (
             id: "kinetic_console_shell",
-            grow: 1,
             padding: Padding::all(5),
             row_gap: 4,
             bg_color: BACKGROUND

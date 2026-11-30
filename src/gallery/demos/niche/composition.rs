@@ -6,7 +6,6 @@ use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1,
             padding: Padding::all(12),
             direction: FlexDirection::Column,
             style: StylePreset::CENTER,

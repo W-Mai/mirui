@@ -11,7 +11,6 @@ use crate::ui::widgets::{
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(10),
             row_gap: 8,

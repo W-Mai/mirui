@@ -22,7 +22,7 @@ fn tile_color(row: i32, col: i32) -> Color {
 #[compose]
 pub fn build_widgets() {
     ui! {
-        View (grow: 1) {
+        View () {
             walk 0..3i32 with row {
                 walk 0..4i32 with col {
                     View (
