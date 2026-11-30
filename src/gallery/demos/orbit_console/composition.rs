@@ -14,10 +14,10 @@ fn compose_header() -> Entity {
             align: AlignItems::Center,
             column_gap: 10
         ) {
-            View (width: 28, height: 28) [
+            View (frame: 28) [
                 MiruiMark,
             ]
-            Column (grow: 1.0, justify: JustifyContent::Center, row_gap: 1) {
+            Column (grow: 1, justify: JustifyContent::Center, row_gap: 1) {
                 Text (
                     "Orbit Console",
                     font: FontToken::Heading,
@@ -39,17 +39,15 @@ fn compose_header() -> Entity {
 fn compose_live_badge() -> Entity {
     ui! {
         Row (
-            width: 92,
-            height: 22,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
+            frame: (92, 22),
+            style: StylePreset::CENTER,
             column_gap: 6,
             bg_color: BG,
             border_color: BORDER,
             border_width: 1,
             border_radius: 11
         ) {
-            View (width: 6, height: 6, bg_color: OK, border_radius: 3)
+            View (frame: 6, bg_color: OK, border_radius: 3)
             Text (
                 "Live vector",
                 font: FontToken::Mono,
@@ -98,7 +96,7 @@ fn compose_orbit_stage(model: model!(ConsoleState)) -> Entity {
                 )
                 compose_live_badge ()
             }
-            View (grow: 1.0)
+            Spacer
             Text (
                 text: ${
                     match model.focused_node() {
@@ -192,10 +190,20 @@ fn compose_activity_card(model: model!(ConsoleState)) -> Entity {
 
 #[compose]
 fn compose_controls(model: model!(ConsoleState)) -> Entity {
+    let mode_chip = style!(
+        grow: 1,
+        height: 20,
+        pressed_color: RAISED,
+        border_width: 0,
+        border_radius: 5,
+        font: FontToken::Mono,
+        font_size: 10
+    );
+
     ui! {
         Column (
             id: "orbit_console_controls",
-            grow: 4.0,
+            grow: 4,
             min_height: 96,
             padding: Padding::all(10),
             row_gap: 6,
@@ -207,7 +215,7 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
             Row (height: 16, align: AlignItems::Center) {
                 Text (
                     "Intensity",
-                    grow: 1.0,
+                    grow: 1,
                     font: FontToken::Mono,
                     font_size: 11,
                     text_color: TEXT_MUTED
@@ -231,14 +239,8 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
                 Button (
                     id: "orbit_console_mode_orbit",
                     size: ButtonSize::Compact,
-                    grow: 1.0,
-                    height: 20,
+                    style: mode_chip.clone(),
                     normal_color: ${ ConsoleMode::Orbit.chip_background(model.mode()) },
-                    pressed_color: RAISED,
-                    border_width: 0,
-                    border_radius: 5,
-                    font: FontToken::Mono,
-                    font_size: 10,
                     text_color: ${ ConsoleMode::Orbit.chip_foreground(model.mode()) }
                 ) [
                     Text::label("Orbit"),
@@ -246,14 +248,8 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
                 Button (
                     id: "orbit_console_mode_flow",
                     size: ButtonSize::Compact,
-                    grow: 1.0,
-                    height: 20,
+                    style: mode_chip.clone(),
                     normal_color: ${ ConsoleMode::Flow.chip_background(model.mode()) },
-                    pressed_color: RAISED,
-                    border_width: 0,
-                    border_radius: 5,
-                    font: FontToken::Mono,
-                    font_size: 10,
                     text_color: ${ ConsoleMode::Flow.chip_foreground(model.mode()) }
                 ) [
                     Text::label("Flow"),
@@ -261,23 +257,17 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
                 Button (
                     id: "orbit_console_mode_pulse",
                     size: ButtonSize::Compact,
-                    grow: 1.0,
-                    height: 20,
+                    style: mode_chip,
                     normal_color: ${ ConsoleMode::Pulse.chip_background(model.mode()) },
-                    pressed_color: RAISED,
-                    border_width: 0,
-                    border_radius: 5,
-                    font: FontToken::Mono,
-                    font_size: 10,
                     text_color: ${ ConsoleMode::Pulse.chip_foreground(model.mode()) }
                 ) [
                     Text::label("Pulse"),
                 ] on Tap { model.select_mode(ConsoleMode::Pulse); }
             }
-            Row (grow: 1.0, min_height: 22, align: AlignItems::Center, column_gap: 8) {
+            Row (grow: 1, min_height: 22, align: AlignItems::Center, column_gap: 8) {
                 Slider (
                     id: "orbit_console_intensity",
-                    grow: 1.0,
+                    grow: 1,
                     height: 18,
                     min: Fixed::ZERO,
                     max: Fixed::from_int(100),
@@ -293,8 +283,7 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
                     id: "orbit_console_pause",
                     size: ButtonSize::Compact,
                     text: ${ if model.paused() { "Resume" } else { "Pause" } },
-                    width: 60,
-                    height: 22,
+                    frame: (60, 22),
                     normal_color: SURFACE,
                     pressed_color: RAISED,
                     border_color: BORDER,

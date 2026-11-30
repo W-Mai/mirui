@@ -22,29 +22,19 @@ const CARTRIDGE_CONTACTS: usize = 8;
 pub(super) fn library_icon(metrics: Metrics) -> Entity {
     ui! {
         Column (
-            grow: 1.0,
-            min_height: 0,
-            min_width: 0,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
+            style: (StylePreset::EXPAND, StylePreset::CENTER),
             padding: Padding::all(metrics.gap),
             bg_color: SKY
         ) {
-            View (grow: 1.0, min_height: 0, width: Dimension::percent(100)) {
+            Stack (style: (StylePreset::FILL_W, StylePreset::EXPAND)) {
                 Image (
                     src: path!(M 22 20 H 138 V 111 H 136 V 116 H 128 V 111 H 32 V 116 H 24 V 111 H 22 Z),
                     viewbox: 160,
-                    position: Position::Absolute,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
                     color: FOREGROUND
                 )
                 Image (
                     src: path!(M 27 25 H 133 V 106 H 27 Z),
                     viewbox: 160,
-                    position: Position::Absolute,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
                     color: PANEL
                 )
                 Image (
@@ -53,34 +43,24 @@ pub(super) fn library_icon(metrics: Metrics) -> Entity {
                         35 73 H 63 V 92 H 35 Z
                     ),
                     viewbox: 160,
-                    position: Position::Absolute,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
                     color: ACCENT
                 )
                 Image (
                     src: path!(M 35 32 H 56 V 57 H 35 Z M 69 71 H 89 V 92 H 69 Z),
                     viewbox: 160,
-                    position: Position::Absolute,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
                     color: CLAY
                 )
                 Image (
                     src: path!(M 61 31 H 82 V 57 H 61 Z M 95 71 H 118 V 92 H 95 Z),
                     viewbox: 160,
-                    position: Position::Absolute,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
                     color: WARNING
                 )
             }
             Image (
                 src: path!(M 0 0 L 9 8 L 18 0 V 5 L 9 14 L 0 5 Z),
                 viewbox: 18,
-                width: 18,
-                height: 14,
-                shrink: 0.0,
+                frame: (18, 14),
+                shrink: 0,
                 color: ACCENT
             )
         }

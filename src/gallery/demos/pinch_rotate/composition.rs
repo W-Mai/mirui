@@ -7,41 +7,32 @@ use crate::ui::widgets::{ParagraphStyle, Text};
 pub(super) fn build_widgets(model: model!(PinchModel)) {
     ui! {
         Column (
-            grow: 1.0,
+            style: StylePreset::EXPAND,
             padding: Padding::all(16),
             row_gap: 12,
             bg_color: ColorToken::Surface
         ) {
             View (
-                width: Dimension::percent(100),
-                height: 32,
+                frame: (Dimension::FULL, 32),
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 16
             ) {
                 Text (
                     text: ${ format_args!("{}", model.status()) },
                     capacity: 64,
-                    grow: 1.0,
-                    width: Dimension::percent(100),
-                    height: 32,
+                    style: StylePreset::FILL,
                     font_size: 13,
                     text_color: ColorToken::OnSurface,
                     paragraph: ParagraphStyle::label(),
                     id: "pinch_status"
                 )
             }
-            View (
-                grow: 1.0,
-                width: Dimension::percent(100),
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) {
+            Stack (style: (StylePreset::EXPAND, StylePreset::CENTER)) {
                 pinch_target (model.clone())
             }
             Text (
                 "Two-pointer gesture, live transform",
-                width: Dimension::percent(100),
-                height: 20,
+                frame: (Dimension::FULL, 20),
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
                 paragraph: ParagraphStyle::label()

@@ -21,10 +21,30 @@ pub fn build_widgets() {
     let selection_text = selection.clone();
     let selection_action = selection.clone();
 
+    let tab_page = style!(
+        justify: JustifyContent::Center,
+        padding: Padding::all(22),
+        row_gap: 8,
+        bg_color: ColorToken::SurfaceVariant
+    );
+    let tab_label = style!(
+        font_size: 14,
+        text_color: ColorToken::OnSurface,
+        grow: 1,
+        height: Dimension::FULL,
+        paragraph: ParagraphStyle::label()
+    );
+    let page_heading = style!(
+        height: 30,
+        font_size: 22,
+        text_color: ColorToken::OnSurface,
+        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+    );
+
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
+            style: StylePreset::EXPAND,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 10,
@@ -39,45 +59,22 @@ pub fn build_widgets() {
                     )
                 },
                 id: "tabbar_selection_status",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 22),
                 max_width: 480,
-                height: 22,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
             TabBar (
                 id: "tabbar_demo_tabs",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 44),
                 max_width: 480,
-                height: 44,
                 count: 3,
                 indicator_height: Fixed::from_int(3)
             ) {
-                Text (
-                    "Home",
-                    font_size: 14,
-                    text_color: ColorToken::OnSurface,
-                    grow: 1.0,
-                    height: Dimension::percent(100),
-                    paragraph: ParagraphStyle::label()
-                )
-                Text (
-                    "Search",
-                    font_size: 14,
-                    text_color: ColorToken::OnSurface,
-                    grow: 1.0,
-                    height: Dimension::percent(100),
-                    paragraph: ParagraphStyle::label()
-                )
-                Text (
-                    "Profile",
-                    font_size: 14,
-                    text_color: ColorToken::OnSurface,
-                    grow: 1.0,
-                    height: Dimension::percent(100),
-                    paragraph: ParagraphStyle::label()
-                )
+                Text ("Home", style: tab_label.clone())
+                Text ("Search", style: tab_label.clone())
+                Text ("Profile", style: tab_label)
             } on SelectionChanged {
                 selection_action
                     .update(|state| {
@@ -86,92 +83,43 @@ pub fn build_widgets() {
                         state.changes = state.changes.saturating_add(1);
                     });
             }
-            View (
-                width: Dimension::percent(100),
+            Stack (
+                style: (StylePreset::FILL_W, StylePreset::EXPAND),
                 max_width: 480,
-                grow: 1.0,
                 clip_children: true,
                 border_radius: 18
             ) {
-                Column (
-                    position: Position::Absolute,
-                    left: 0,
-                    top: 0,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
-                    justify: JustifyContent::Center,
-                    padding: Padding::all(22),
-                    row_gap: 8,
-                    bg_color: ColorToken::SurfaceVariant
-                ) [
+                Column (style: tab_page.clone()) [
                     TabContent {
                         tab_bar: id("tabbar_demo_tabs"),
                         index: 0,
                     },
                 ] {
-                    Text (
-                        "Home",
-                        height: 30,
-                        font_size: 22,
-                        text_color: ColorToken::OnSurface,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
-                    )
+                    Text ("Home", style: page_heading.clone())
                     Text (
                         "Active workspace overview.",
                         text_color: ColorToken::OnSurfaceVariant
                     )
                 }
-                Column (
-                    position: Position::Absolute,
-                    left: 0,
-                    top: 0,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
-                    justify: JustifyContent::Center,
-                    padding: Padding::all(22),
-                    row_gap: 8,
-                    bg_color: ColorToken::SurfaceVariant
-                ) [
+                Column (style: tab_page.clone()) [
                     TabContent {
                         tab_bar: id("tabbar_demo_tabs"),
                         index: 1,
                     },
                 ] {
-                    Text (
-                        "Search",
-                        height: 30,
-                        font_size: 22,
-                        text_color: ColorToken::OnSurface,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
-                    )
+                    Text ("Search", style: page_heading.clone())
                     Text (
                         "Explore the current workspace.",
                         text_color: ColorToken::OnSurfaceVariant
                     )
                 }
-                Column (
-                    position: Position::Absolute,
-                    left: 0,
-                    top: 0,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
-                    justify: JustifyContent::Center,
-                    padding: Padding::all(22),
-                    row_gap: 8,
-                    bg_color: ColorToken::SurfaceVariant
-                ) [
+                Column (style: tab_page) [
                     TabContent {
                         tab_bar: id("tabbar_demo_tabs"),
                         index: 2,
                     },
                 ] {
-                    Text (
-                        "Profile",
-                        height: 30,
-                        font_size: 22,
-                        text_color: ColorToken::OnSurface,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
-                    )
+                    Text ("Profile", style: page_heading)
                     Text (
                         "Identity and preferences.",
                         text_color: ColorToken::OnSurfaceVariant

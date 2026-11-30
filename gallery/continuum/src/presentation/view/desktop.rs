@@ -73,9 +73,8 @@ fn pill_btn(
         Button (
             text: label,
             size: ButtonSize::Custom,
-            width: width,
-            height: 24,
-            shrink: 0.0,
+            frame: (width, 24),
+            shrink: 0,
             font_size: 10,
             padding: Padding::all(3),
             border_radius: 6,
@@ -95,7 +94,7 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
     ui! {
         View (
             id: "continuum_hud",
-            width: Dimension::percent(100),
+            width: Dimension::FULL,
             height: @(id(continuum_hud).width) {
                 if continuum_hud.width < fxi(740) {
                     Dimension::px(60)
@@ -110,14 +109,8 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
                     FlexDirection::Row
                 }
             },
-            padding: Padding {
-                left: Dimension::px(10),
-                right: Dimension::px(8),
-                top: Dimension::px(5),
-                bottom: Dimension::px(5),
-            },
-            row_gap: 6,
-            column_gap: 6,
+            padding: Padding::hv(9, 5),
+            gap: 6,
             bg_color: ${ if model.hud().hud_dimmed { PANEL_BG_DIM } else { PANEL_BG } },
             border_radius: 8,
             border_width: 1,
@@ -125,7 +118,7 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
             align: AlignItems::Stretch
         ) {
             Row (
-                grow: 1.0,
+                grow: 1,
                 min_width: 0,
                 min_height: 20,
                 height: 20,
@@ -145,7 +138,7 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
                     font_size: 12,
                     height: 16,
                     min_width: 0,
-                    grow: 1.0,
+                    grow: 1,
                     text_color: ${ if model.hud().hud_dimmed { INK_DIM } else { INK_LIGHT } },
                     paragraph: start.clone()
                 )
@@ -176,7 +169,7 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
                     },
                     font_size: 11,
                     height: 16,
-                    shrink: 0.0,
+                    shrink: 0,
                     text_color: ${
                         if model.hud().hovering {
                             ACCENT_CYAN
@@ -190,7 +183,7 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
             Row (
                 height: 24,
                 gap: 5,
-                shrink: 0.0,
+                shrink: 0,
                 align: AlignItems::Center,
                 justify: JustifyContent::FlexEnd
             ) {
@@ -703,17 +696,14 @@ pub(super) fn desktop_shell(
 ) -> Entity {
     ui! {
         Column (
-            grow: 1.0,
+            style: StylePreset::EXPAND,
             bg_color: Surface,
-            clip_children: true,
-            min_height: 0
+            clip_children: true
         ) {
             StackViewport (
                 stage: model.stage(),
                 resolution: resolution,
-                grow: 1.0,
-                width: Dimension::percent(100),
-                min_height: 0,
+                style: (StylePreset::FILL_W, StylePreset::EXPAND),
                 clip_children: true
             ) [
                 content,
@@ -721,20 +711,15 @@ pub(super) fn desktop_shell(
             ] {
                 if ${ !model.hud().wallpaper } {
                     Column (
-                        position: Position::Absolute,
-                        left: 0,
-                        top: 0,
-                        width: Dimension::percent(100),
-                        height: Dimension::percent(100),
+                        style: StylePreset::OVERLAY,
                         padding: Padding::all(8),
                         justify: JustifyContent::SpaceBetween
                     ) [
                         mirui::ui::IgnoreHitTest,
                     ] {
                         Column (
-                            width: Dimension::percent(100),
+                            style: (StylePreset::FILL_W, StylePreset::FIXED),
                             gap: 6,
-                            shrink: 0.0,
                             align: AlignItems::FlexEnd
                         ) [
                             mirui::ui::IgnoreHitTest,
@@ -760,10 +745,9 @@ pub(super) fn desktop_shell(
                             }
                         }
                         Row (
-                            width: Dimension::percent(100),
+                            style: (StylePreset::FILL_W, StylePreset::FIXED),
                             justify: JustifyContent::Center,
-                            align: AlignItems::FlexEnd,
-                            shrink: 0.0
+                            align: AlignItems::FlexEnd
                         ) [
                             mirui::ui::IgnoreHitTest,
                         ] {
