@@ -6,32 +6,30 @@ use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(12),
             direction: FlexDirection::Column,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
+            style: StylePreset::CENTER,
             row_gap: 8
         ) {
             Text (
                 "Named slots",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 24),
                 max_width: 420,
-                height: 24,
                 font_size: 18,
                 text_color: ColorToken::OnSurface
             )
-            Card (width: Dimension::percent(100), max_width: 420, height: 156) {
+            Card (width: Dimension::FULL, max_width: 420, height: 156) {
                 @header {
                     Text (
                         "Alert",
-                        grow: 1.0,
+                        grow: 1,
                         text_color: ColorToken::OnPrimary,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
                 }
                 @body {
-                    Column (direction: FlexDirection::Column, grow: 1.0) {
+                    Column (direction: FlexDirection::Column, grow: 1) {
                         Text (
                             "@header @body @footer",
                             text_color: ColorToken::OnSurface
@@ -50,9 +48,9 @@ pub fn build_widgets() {
                     )
                 }
             }
-            Card (width: Dimension::percent(100), max_width: 420, height: 104) {
+            Card (width: Dimension::FULL, max_width: 420, height: 104) {
                 @body {
-                    Column (direction: FlexDirection::Column, grow: 1.0) {
+                    Column (direction: FlexDirection::Column, grow: 1) {
                         Text (
                             "body only. header uses",
                             text_color: ColorToken::OnSurface

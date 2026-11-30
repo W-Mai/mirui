@@ -10,27 +10,24 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            grow: 1.0,
+            style: StylePreset::CENTER,
+            grow: 1,
             padding: Padding::all(16),
             row_gap: 16,
             bg_color: ColorToken::Surface
         ) {
             Text (
                 "Custom vector view",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 28),
                 max_width: 480,
-                height: 28,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
             Text (
                 "Static path, tap a tile to recolour",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 18),
                 max_width: 480,
-                height: 18,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -39,9 +36,8 @@ pub fn build_widgets() {
                 id: "custom_view_tiles",
                 justify: JustifyContent::SpaceEvenly,
                 align: AlignItems::Center,
-                width: Dimension::percent(100),
-                max_width: 480,
-                height: 120
+                frame: (Dimension::FULL, 120),
+                max_width: 480
             ) {
                 Diamond (
                     color: PALETTE[0],

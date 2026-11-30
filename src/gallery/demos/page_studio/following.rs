@@ -48,31 +48,27 @@ fn tiles(controls: model!(Studio), frame: Entity) -> Entity {
     let tile = style!(pressed_color: LINE, text_color: INK, font_size: 14, border_radius: 8);
     ui! {
         Row (
-            grow: 1.0,
+            grow: 1,
             column_gap: 16,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center
+            style: StylePreset::CENTER
         ) {
             Button (
                 id: "pages_follow_a",
-                width: 64,
-                height: 32,
+                frame: (64, 32),
                 normal_color: MINT,
                 text: "01",
                 style: tile.clone()
             ) on Tap(select::callback(frame, controls))
             Button (
                 id: "pages_follow_b",
-                width: 92,
-                height: 52,
+                frame: (92, 52),
                 normal_color: colors(1).0,
                 text: "02",
                 style: tile.clone()
             ) on Tap(select::callback(frame, controls))
             Button (
                 id: "pages_follow_c",
-                width: 54,
-                height: 40,
+                frame: (54, 40),
                 normal_color: colors(2).0,
                 text: "03",
                 style: tile

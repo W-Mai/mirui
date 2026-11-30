@@ -9,32 +9,29 @@ pub fn build_widgets() {
     ui! {
         Column (
             id: "book_flip_shell",
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(16),
             row_gap: 12,
             bg_color: ColorToken::Surface
         ) {
             Text (
                 "Projective book",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 28),
                 max_width: 440,
-                height: 28,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
             Row (
                 id: "book_flip_spread",
-                grow: 1.0,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
+                grow: 1,
+                style: StylePreset::CENTER
             ) {
                 Column (
                     id: "book_flip_left_page",
-                    width: Dimension::percent(34),
+                    frame: (Dimension::percent(34), Dimension::percent(78)),
                     min_width: 112,
                     max_width: 180,
-                    height: Dimension::percent(78),
                     min_height: 160,
                     max_height: 240,
                     padding: Padding::all(16),
@@ -51,7 +48,7 @@ pub fn build_widgets() {
                     )
                     Text (
                         "retained geometry\nfixed-point motion",
-                        grow: 1.0,
+                        grow: 1,
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label()
@@ -66,10 +63,9 @@ pub fn build_widgets() {
                 }
                 Column (
                     id: "book_flip_right_page",
-                    width: Dimension::percent(34),
+                    frame: (Dimension::percent(34), Dimension::percent(78)),
                     min_width: 112,
                     max_width: 180,
-                    height: Dimension::percent(78),
                     min_height: 160,
                     max_height: 240,
                     padding: Padding::all(16),
@@ -96,7 +92,7 @@ pub fn build_widgets() {
                     )
                     Text (
                         "one node\none transform",
-                        grow: 1.0,
+                        grow: 1,
                         font_size: 12,
                         text_color: ColorToken::OnPrimary,
                         paragraph: ParagraphStyle::label()

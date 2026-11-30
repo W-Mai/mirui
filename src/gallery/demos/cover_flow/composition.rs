@@ -29,8 +29,7 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: vw,
-            height: vh,
+            frame: (vw, vh),
             bg_color: ColorToken::Surface
         ) [
             Carousel,
@@ -52,20 +51,17 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
                     position: Position::Absolute,
                     left: 0,
                     top: 0,
-                    width: card_w,
-                    height: card_h,
+                    frame: (card_w, card_h),
                     bg_color: *item.1,
                     border_radius: 24,
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
+                    style: StylePreset::CENTER
                 ) [
                     CarouselCard { index: item.0 },
                     CoverFlowLayoutItem,
                 ] {
                     if item.0 % 2 == 1 {
                         View (
-                            width: 64,
-                            height: 64,
+                            frame: 64,
                             image: Image::new("thumbs_up")
                         )
                     }

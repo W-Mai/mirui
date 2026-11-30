@@ -12,18 +12,18 @@ pub fn build_widgets(path: PathId) {
     ui! {
         Column (
             id: "compact_curve_text_shell",
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(6),
             row_gap: 4,
             bg_color: BACKGROUND
         ) {
             Row (height: 14, align: AlignItems::Center, column_gap: 4) {
-                View (width: 12, height: 12) [
+                View (frame: 12) [
                     MiruiMark,
                 ]
                 Text (
                     "Curve text",
-                    grow: 1.0,
+                    grow: 1,
                     height: 14,
                     font: FontToken::Default,
                     font_size: 6,
@@ -31,16 +31,12 @@ pub fn build_widgets(path: PathId) {
                     paragraph: bitmap_line(TextAlign::Start)
                 )
             }
-            View (id: "compact_curve_text_stage", grow: 1.0, clip_children: true) {
+            View (id: "compact_curve_text_stage", grow: 1, clip_children: true) {
                 Text (
                     id: "compact_curve_text_primary",
                     "mirui rides the wave    mirui rides the wave    ",
                     path: text_path(path, Fixed::ZERO),
-                    position: Position::Absolute,
-                    left: 0,
-                    top: 0,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
+                    style: StylePreset::OVERLAY,
                     font: FontToken::Default,
                     font_size: 8,
                     text_color: TEXT,
@@ -52,14 +48,8 @@ pub fn build_widgets(path: PathId) {
             }
             View (
                 id: "compact_curve_text_footer",
-                width: Dimension::percent(100),
-                height: 18,
-                padding: Padding {
-                    top: Dimension::px(3),
-                    right: Dimension::px(10),
-                    bottom: Dimension::px(3),
-                    left: Dimension::px(10),
-                },
+                frame: (Dimension::FULL, 18),
+                padding: Padding::hv(10, 3),
                 bg_color: PANEL,
                 border_color: BORDER,
                 border_width: 1,
@@ -70,7 +60,7 @@ pub fn build_widgets(path: PathId) {
                 Text (
                     id: "compact_curve_text_footer_label",
                     "Auto loop",
-                    grow: 1.0,
+                    grow: 1,
                     font: FontToken::Default,
                     font_size: 6,
                     text_color: MUTED,

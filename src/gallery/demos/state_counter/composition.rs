@@ -32,12 +32,12 @@ pub fn build_widgets(counter: model!(CounterModel)) {
                 Button (
                     "-",
                     style: secondary_action(),
-                    grow: 1.0
+                    grow: 1
                 ) on Tap { counter.decrement(); }
                 Button (
                     "+",
                     style: primary_action(),
-                    grow: 1.0
+                    grow: 1
                 ) on Tap { counter.increment(); }
             }
         }

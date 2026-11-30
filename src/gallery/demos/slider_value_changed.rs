@@ -51,9 +51,8 @@ pub fn build_widgets() {
                 text_color: ColorToken::OnSurface
             )
             Slider (
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 32),
                 max_width: 480,
-                height: 32,
                 min: Fixed::ZERO,
                 max: Fixed::from_int(100),
                 value: Fixed::ZERO,

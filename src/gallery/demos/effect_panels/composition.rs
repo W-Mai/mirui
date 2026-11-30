@@ -11,7 +11,7 @@ use crate::ui::widgets::{
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(10),
             row_gap: 8,
@@ -19,17 +19,16 @@ pub fn build_widgets() {
         ) {
             Text (
                 "Live effect pipeline",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 28),
                 max_width: 900,
-                height: 28,
                 font_size: 18,
                 text_color: ColorToken::OnSurface,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
             Row (
                 id: "effect_panel_grid",
-                grow: 1.0,
-                width: Dimension::percent(100),
+                grow: 1,
+                width: Dimension::FULL,
                 max_width: 900,
                 wrap: FlexWrap::Wrap,
                 align: AlignItems::Stretch,
@@ -38,8 +37,7 @@ pub fn build_widgets() {
             ) {
                 Column (
                     id: "effect_mirror_card",
-                    width: Dimension::percent(48),
-                    height: Dimension::percent(46),
+                    frame: (Dimension::percent(48), Dimension::percent(46)),
                     padding: Padding::all(8),
                     row_gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
@@ -52,22 +50,22 @@ pub fn build_widgets() {
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
-                    Row (grow: 1.0, align: AlignItems::Center, column_gap: 8) {
+                    Row (grow: 1, align: AlignItems::Center, column_gap: 8) {
                         Text (
                             "Source",
                             id: "mirror-src",
                             bg_color: ColorToken::Primary,
                             text_color: ColorToken::OnPrimary,
                             border_radius: 8,
-                            grow: 1.0,
-                            height: Dimension::percent(100),
+                            grow: 1,
+                            height: Dimension::FULL,
                             max_height: 96,
                             font_size: 13,
                             paragraph: ParagraphStyle::label()
                         )
                         View (
-                            grow: 1.0,
-                            height: Dimension::percent(100),
+                            grow: 1,
+                            height: Dimension::FULL,
                             max_height: 96,
                             border_radius: 8,
                             clip_children: true
@@ -78,8 +76,7 @@ pub fn build_widgets() {
                 }
                 Column (
                     id: "effect_temporal_card",
-                    width: Dimension::percent(48),
-                    height: Dimension::percent(46),
+                    frame: (Dimension::percent(48), Dimension::percent(46)),
                     padding: Padding::all(8),
                     row_gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
@@ -92,19 +89,19 @@ pub fn build_widgets() {
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
-                    Row (grow: 1.0, align: AlignItems::Center, column_gap: 8) {
+                    Row (grow: 1, align: AlignItems::Center, column_gap: 8) {
                         View (
                             id: "tm_src",
-                            grow: 1.0,
-                            height: Dimension::percent(100),
+                            grow: 1,
+                            height: Dimension::FULL,
                             max_height: 96,
                             border_radius: 8
                         ) [
                             ColorFlash { frame: 0 },
                         ]
                         View (
-                            grow: 1.0,
-                            height: Dimension::percent(100),
+                            grow: 1,
+                            height: Dimension::FULL,
                             max_height: 96,
                             border_radius: 8,
                             clip_children: true
@@ -115,8 +112,7 @@ pub fn build_widgets() {
                 }
                 Column (
                     id: "effect_blur_card",
-                    width: Dimension::percent(48),
-                    height: Dimension::percent(46),
+                    frame: (Dimension::percent(48), Dimension::percent(46)),
                     padding: Padding::all(8),
                     row_gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
@@ -131,14 +127,14 @@ pub fn build_widgets() {
                     )
                     Column (
                         id: "effect_blur_stage",
-                        grow: 1.0,
+                        grow: 1,
                         border_radius: 8,
                         clip_children: true
                     ) {
                         walk 0..3i32 with i {
-                            Row (grow: 1.0) {
+                            Row (grow: 1) {
                                 walk 0..4i32 with j {
-                                    View (grow: 1.0, bg_color: tile_color(j + i * 4))
+                                    View (grow: 1, bg_color: tile_color(j + i * 4))
                                 }
                             }
                         }
@@ -147,8 +143,7 @@ pub fn build_widgets() {
                             position: Position::Absolute,
                             left: 0,
                             top: 8,
-                            width: Dimension::percent(BLUR_OVERLAY_WIDTH_PERCENT),
-                            height: Dimension::percent(64),
+                            frame: (Dimension::percent(BLUR_OVERLAY_WIDTH_PERCENT), Dimension::percent(64)),
                             bg_color: Color::rgba(255, 255, 255, 50),
                             border_radius: 8
                         ) [
@@ -169,8 +164,7 @@ pub fn build_widgets() {
                 }
                 Column (
                     id: "effect_light_card",
-                    width: Dimension::percent(48),
-                    height: Dimension::percent(46),
+                    frame: (Dimension::percent(48), Dimension::percent(46)),
                     padding: Padding::all(8),
                     row_gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
@@ -183,15 +177,14 @@ pub fn build_widgets() {
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
-                    Row (grow: 1.0, column_gap: 10) {
-                        View (grow: 1.0) {
+                    Row (grow: 1, column_gap: 10) {
+                        View (grow: 1) {
                             View (
                                 id: "effect_shadow_fx",
                                 position: Position::Absolute,
                                 left: Dimension::percent(15),
                                 top: Dimension::percent(22),
-                                width: Dimension::percent(70),
-                                height: Dimension::percent(56)
+                                frame: (Dimension::percent(70), Dimension::percent(56))
                             ) [
                                 DropShadow::new(id("effect_shadow_src"))
                                     .with_blur_radius(6)
@@ -214,20 +207,18 @@ pub fn build_widgets() {
                                 position: Position::Absolute,
                                 left: Dimension::percent(15),
                                 top: Dimension::percent(22),
-                                width: Dimension::percent(70),
-                                height: Dimension::percent(56),
+                                frame: (Dimension::percent(70), Dimension::percent(56)),
                                 bg_color: ColorToken::Primary,
                                 border_radius: 10
                             )
                         }
-                        View (grow: 1.0) {
+                        View (grow: 1) {
                             View (
                                 id: "effect_glow_fx",
                                 position: Position::Absolute,
                                 left: Dimension::percent(15),
                                 top: Dimension::percent(22),
-                                width: Dimension::percent(70),
-                                height: Dimension::percent(56)
+                                frame: (Dimension::percent(70), Dimension::percent(56))
                             ) [
                                 DropGlow::new(id("effect_glow_src"))
                                     .with_blur_radius(12)
@@ -249,8 +240,7 @@ pub fn build_widgets() {
                                 position: Position::Absolute,
                                 left: Dimension::percent(15),
                                 top: Dimension::percent(22),
-                                width: Dimension::percent(70),
-                                height: Dimension::percent(56),
+                                frame: (Dimension::percent(70), Dimension::percent(56)),
                                 bg_color: ColorToken::Secondary,
                                 border_radius: 10
                             )

@@ -207,19 +207,17 @@ fn compose_header(model: model!(LumenModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 30,
+            frame: (480, 30),
             padding: padding(5, 12),
             align: AlignItems::Center,
             column_gap: 8,
             bg_color: HEADER
         ) {
-            View (width: 10, height: 10, bg_color: ACCENT, border_radius: 5)
+            View (frame: 10, bg_color: ACCENT, border_radius: 5)
             Text (
                 tr!(en : "LUMEN LAB", zh : "光路实验室"),
                 id: "lumen_title",
-                width: 56,
-                height: 20,
+                frame: (56, 20),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -228,8 +226,7 @@ fn compose_header(model: model!(LumenModel)) -> Entity {
                 text: ${ LevelTitle(model.level_index()) },
                 capacity: 32,
                 id: "lumen_level_name",
-                width: 112,
-                height: 20,
+                frame: (112, 20),
                 font_size: 10,
                 text_color: ACCENT,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -243,7 +240,7 @@ fn compose_header(model: model!(LumenModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "lumen_note",
-                grow: 1.0,
+                grow: 1,
                 height: 20,
                 font_size: 10,
                 text_color: ${ note_color(model.note()) },
@@ -261,11 +258,10 @@ fn compose_board(model: model!(LumenModel)) -> Entity {
             position: Position::Absolute,
             left: BOARD_LEFT,
             top: BOARD_TOP,
-            width: BOARD_WIDTH,
-            height: BOARD_HEIGHT,
+            frame: (BOARD_WIDTH, BOARD_HEIGHT),
             clip_children: true
         ) {
-            View (id: "lumen_board", width: BOARD_WIDTH, height: BOARD_HEIGHT) [
+            View (id: "lumen_board", frame: (BOARD_WIDTH, BOARD_HEIGHT)) [
                 LumenBoard { model: model.clone() },
                 TouchAction::None,
             ] on Tap(|event: event!(Tap), rows: query!(LumenBoard, ComputedRect)| {
@@ -283,8 +279,7 @@ fn compose_board(model: model!(LumenModel)) -> Entity {
 fn compose_readout(model: model!(LumenModel)) -> Entity {
     ui! {
         Column (
-            width: SIDE_WIDTH,
-            height: 144,
+            frame: (SIDE_WIDTH, 144),
             padding: padding(6, 8),
             bg_color: PANEL,
             border_color: PANEL_BORDER,
@@ -316,7 +311,7 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
-            View (id: "lumen_live_stars", width: 66, height: 18) [
+            View (id: "lumen_live_stars", frame: (66, 18)) [
                 LumenStars {
                     model: model.clone(),
                     row: StarRow::Live,
@@ -357,16 +352,18 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
 #[compose]
 fn compose_side(model: model!(LumenModel)) -> Entity {
     let control = style!(
-        width: SIDE_WIDTH, height: 28, font_size: 10, border_radius: 7,
-        pressed_color: CONTROL_PRESSED, pressed_text_color: BOARD
+    frame: (SIDE_WIDTH, 28),
+    font_size: 10,
+    border_radius: 7,
+    pressed_color: CONTROL_PRESSED,
+    pressed_text_color: BOARD
     );
     ui! {
         Column (
             position: Position::Absolute,
             left: SIDE_LEFT,
             top: BOARD_TOP,
-            width: SIDE_WIDTH,
-            height: BOARD_HEIGHT,
+            frame: (SIDE_WIDTH, BOARD_HEIGHT),
             row_gap: 4,
             visible: ${ !model.levels_open() }
         ) {
@@ -415,8 +412,7 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
             position: Position::Absolute,
             left: BOARD_LEFT,
             top: BOARD_TOP,
-            width: BOARD_WIDTH,
-            height: BOARD_HEIGHT,
+            frame: (BOARD_WIDTH, BOARD_HEIGHT),
             visible: ${ model.won() },
             bg_color: SCRIM,
             border_radius: 10
@@ -427,8 +423,7 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
                 position: Position::Absolute,
                 left: 69,
                 top: 61,
-                width: 240,
-                height: 150,
+                frame: (240, 150),
                 padding: padding(10, 12),
                 row_gap: 4,
                 align: AlignItems::Center,
@@ -441,13 +436,12 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
                     text: ${ LevelTitle(model.level_index()) },
                     capacity: 32,
                     id: "lumen_result_title",
-                    width: 216,
-                    height: 16,
+                    frame: (216, 16),
                     font_size: 10,
                     text_color: ACCENT,
                     paragraph: ParagraphStyle::label()
                 )
-                View (id: "lumen_result_stars", width: 150, height: 40) [
+                View (id: "lumen_result_stars", frame: (150, 40)) [
                     LumenStars {
                         model: model.clone(),
                         row: StarRow::Result,
@@ -462,8 +456,7 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
                     },
                     capacity: 40,
                     id: "lumen_result_turns",
-                    width: 216,
-                    height: 14,
+                    frame: (216, 14),
                     font_size: 10,
                     text_color: TEXT,
                     paragraph: ParagraphStyle::label()
@@ -477,18 +470,16 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
                     },
                     capacity: 48,
                     id: "lumen_result_tip",
-                    width: 216,
-                    height: 14,
+                    frame: (216, 14),
                     font_size: 10,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
-                Row (width: 216, height: 30, column_gap: 8) {
+                Row (frame: (216, 30), column_gap: 8) {
                     Button (
                         id: "lumen_replay",
                         size: ButtonSize::Compact,
-                        width: 84,
-                        height: 30,
+                        frame: (84, 30),
                         font_size: 10,
                         normal_color: CONTROL,
                         pressed_color: CONTROL_PRESSED,
@@ -503,8 +494,7 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
                         capacity: 16,
                         id: "lumen_next",
                         size: ButtonSize::Compact,
-                        width: 124,
-                        height: 30,
+                        frame: (124, 30),
                         font_size: 10,
                         normal_color: ACCENT,
                         pressed_color: CONTROL_PRESSED,
@@ -529,7 +519,7 @@ fn level_tile(model: model!(LumenModel), level: usize) -> Entity {
             },
             capacity: 16,
             size: ButtonSize::Compact,
-            grow: 1.0,
+            grow: 1,
             height: 54,
             font_size: 10,
             normal_color: ${ control_color(true, model.level_index() == level) },
@@ -544,7 +534,7 @@ fn level_tile(model: model!(LumenModel), level: usize) -> Entity {
 fn level_set(model: model!(LumenModel), set: usize) -> Entity {
     ui! {
         Row (height: 58, column_gap: 6, align: AlignItems::Center) {
-            Column (width: 88, height: 54, row_gap: 2, justify: JustifyContent::Center) {
+            Column (frame: (88, 54), row_gap: 2, justify: JustifyContent::Center) {
                 Text (
                     SETS[set].name,
                     height: 16,
@@ -577,8 +567,7 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             visible: ${ model.levels_open() },
             bg_color: Color::rgba(8, 14, 13, 224)
         ) [
@@ -588,8 +577,7 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
                 position: Position::Absolute,
                 left: 20,
                 top: 22,
-                width: 440,
-                height: 276,
+                frame: (440, 276),
                 padding: padding(10, 12),
                 row_gap: 5,
                 bg_color: PANEL,
@@ -600,7 +588,7 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
                 Row (height: 24, align: AlignItems::Center, column_gap: 8) {
                     Text (
                         tr!(en : "PUZZLES", zh : "选关"),
-                        grow: 1.0,
+                        grow: 1,
                         height: 20,
                         font_size: 10,
                         text_color: ACCENT,
@@ -614,8 +602,7 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
                         },
                         capacity: 12,
                         id: "lumen_levels_stars",
-                        width: 90,
-                        height: 18,
+                        frame: (90, 18),
                         font_size: 10,
                         text_color: ACCENT,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::End)
@@ -624,8 +611,7 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
                         "×",
                         id: "lumen_levels_close",
                         size: ButtonSize::Compact,
-                        width: 28,
-                        height: 24,
+                        frame: (28, 24),
                         font_size: 10,
                         normal_color: CONTROL,
                         pressed_color: CONTROL_PRESSED,
@@ -655,7 +641,7 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
 #[compose]
 pub(super) fn build_widgets(model: model!(LumenModel)) {
     ui! {
-        View (width: 480, height: 320, bg_color: BACKGROUND) {
+        View (frame: (480, 320), bg_color: BACKGROUND) {
             compose_header (model)
             compose_board (model)
             compose_side (model)

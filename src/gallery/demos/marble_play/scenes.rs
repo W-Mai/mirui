@@ -105,8 +105,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
     ui! {
         View (
             id: "marble_scene_board",
-            width: BOARD_WIDTH,
-            height: BOARD_HEIGHT,
+            frame: (BOARD_WIDTH, BOARD_HEIGHT),
             clip_children: true
         ) [
             MarbleSceneBoard {
@@ -118,8 +117,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: scene_card_x(0),
                 top: SCENE_CARD_TOP,
-                width: SCENE_CARD_WIDTH,
-                height: SCENE_CARD_HEIGHT
+                frame: (SCENE_CARD_WIDTH, SCENE_CARD_HEIGHT)
             ) [
                 TouchAction::None,
             ] {
@@ -129,8 +127,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     position: Position::Absolute,
                     left: 14,
                     top: NAME_TOP,
-                    width: 112,
-                    height: 14,
+                    frame: (112, 14),
                     font_size: 10,
                     text_color: TEXT,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -141,8 +138,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     position: Position::Absolute,
                     left: 14,
                     top: SUBTITLE_TOP,
-                    width: 112,
-                    height: 13,
+                    frame: (112, 13),
                     font_size: 10,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -153,8 +149,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: scene_card_x(1),
                 top: SCENE_CARD_TOP,
-                width: SCENE_CARD_WIDTH,
-                height: SCENE_CARD_HEIGHT
+                frame: (SCENE_CARD_WIDTH, SCENE_CARD_HEIGHT)
             ) [
                 TouchAction::None,
             ] {
@@ -164,8 +159,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     position: Position::Absolute,
                     left: 14,
                     top: NAME_TOP,
-                    width: 112,
-                    height: 14,
+                    frame: (112, 14),
                     font_size: 10,
                     text_color: TEXT,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -176,8 +170,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     position: Position::Absolute,
                     left: 14,
                     top: SUBTITLE_TOP,
-                    width: 112,
-                    height: 13,
+                    frame: (112, 13),
                     font_size: 10,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -188,8 +181,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: scene_card_x(2),
                 top: SCENE_CARD_TOP,
-                width: SCENE_CARD_WIDTH,
-                height: SCENE_CARD_HEIGHT
+                frame: (SCENE_CARD_WIDTH, SCENE_CARD_HEIGHT)
             ) [
                 TouchAction::None,
             ] {
@@ -199,8 +191,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     position: Position::Absolute,
                     left: 14,
                     top: NAME_TOP,
-                    width: 112,
-                    height: 14,
+                    frame: (112, 14),
                     font_size: 10,
                     text_color: TEXT,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -211,8 +202,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     position: Position::Absolute,
                     left: 14,
                     top: SUBTITLE_TOP,
-                    width: 112,
-                    height: 13,
+                    frame: (112, 13),
                     font_size: 10,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)

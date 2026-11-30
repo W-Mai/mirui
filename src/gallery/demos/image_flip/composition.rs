@@ -7,7 +7,7 @@ use crate::ui::widgets::{Image, ParagraphStyle, Text, TextAlign, WidgetTransform
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 10,
@@ -15,27 +15,24 @@ pub fn build_widgets() {
         ) {
             Text (
                 "Projective image",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 28),
                 max_width: 440,
-                height: 28,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
             Column (
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 440,
-                grow: 1.0,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center,
+                grow: 1,
+                style: StylePreset::CENTER,
                 padding: Padding::all(24),
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18,
                 clip_children: true
             ) {
                 Image (
-                    width: 120,
-                    height: 120,
+                    frame: 120,
                     src: "thumbs_up"
                 ) [
                     Spinner {

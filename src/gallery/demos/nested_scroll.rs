@@ -42,7 +42,7 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             bg_color: ColorToken::Surface,
             padding: Padding::all(16),
             row_gap: 12
@@ -55,8 +55,7 @@ pub fn build_widgets() {
         ] {
             Text (
                 "Nested scroll",
-                width: Dimension::percent(100),
-                height: 30,
+                frame: (Dimension::FULL, 30),
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -64,7 +63,7 @@ pub fn build_widgets() {
             walk sections with title {
                 Column (style: section_style(), height: 200) {
                     Text (title, style: heading_style())
-                    Row (grow: 1.0, column_gap: 8) [
+                    Row (grow: 1, column_gap: 8) [
                         ScrollOffset::default(),
                         ScrollConfig {
                             direction: ScrollAxis::Horizontal,
@@ -73,7 +72,7 @@ pub fn build_widgets() {
                         },
                     ] {
                         walk tiles.iter() with tone {
-                            View (width: 100, height: 150, bg_color: *tone, border_radius: 14)
+                            View (frame: (100, 150), bg_color: *tone, border_radius: 14)
                         }
                     }
                 }
@@ -81,7 +80,7 @@ pub fn build_widgets() {
             Column (style: section_style(), height: 300) {
                 Text ("Nested vertical list", style: heading_style())
                 Column (
-                    grow: 1.0,
+                    grow: 1,
                     padding: Padding::all(6),
                     row_gap: 6
                 ) [
@@ -101,7 +100,7 @@ pub fn build_widgets() {
                         ) {
                             Text (
                                 title,
-                                grow: 1.0,
+                                grow: 1,
                                 height: 24,
                                 font_size: 15,
                                 text_color: ColorToken::OnSurface,

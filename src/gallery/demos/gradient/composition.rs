@@ -6,7 +6,7 @@ use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(16),
             row_gap: 6,
             bg_color: ColorToken::Surface
@@ -27,7 +27,7 @@ pub fn build_widgets() {
             )
             Gradient (
                 grow: 1.0,
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18
             )

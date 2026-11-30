@@ -14,8 +14,7 @@ pub(super) fn pinch_target(model: model!(PinchModel)) -> Entity {
     let target = ui! {
         View (
             id: "pinch_target",
-            width: BASE_W,
-            height: BASE_H,
+            frame: (BASE_W, BASE_H),
             bg_color: ColorToken::Primary,
             border_radius: 36,
             transform: ${ model.transform() }
@@ -28,8 +27,8 @@ pub(super) fn pinch_target(model: model!(PinchModel)) -> Entity {
                 path: ICON_PLUS,
                 color: ThemedColor::Token(ColorToken::OnPrimary),
                 size: Dimension::Px(Fixed::from_int(46)),
-                grow: 1.0,
-                width: Dimension::percent(100)
+                grow: 1,
+                width: Dimension::FULL
             )
         } on Pinch { model.apply_pinch(event.scale_delta); } on Rotate { model.apply_rotation(event.angle); }
     };

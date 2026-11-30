@@ -154,7 +154,7 @@ pub use stroke_styles_render::view as stroke_styles_view;
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(16),
             row_gap: 6,
             bg_color: ColorToken::Surface
@@ -174,8 +174,8 @@ pub fn build_widgets() {
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
             Column (
-                grow: 1.0,
-                width: Dimension::percent(100),
+                grow: 1,
+                width: Dimension::FULL,
                 padding: Padding::all(14),
                 row_gap: 2,
                 justify: JustifyContent::SpaceBetween,
@@ -189,7 +189,7 @@ pub fn build_widgets() {
                     text_color: ColorToken::OnSurfaceVariant,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
-                StrokeStyles (kind: 0, width: Dimension::percent(100), height: 48)
+                StrokeStyles (kind: 0, width: Dimension::FULL, height: 48)
                 Text (
                     "Line joins: miter, round, bevel",
                     height: 18,
@@ -197,7 +197,7 @@ pub fn build_widgets() {
                     text_color: ColorToken::OnSurfaceVariant,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
-                StrokeStyles (kind: 1, width: Dimension::percent(100), height: 48)
+                StrokeStyles (kind: 1, width: Dimension::FULL, height: 48)
                 Text (
                     "Dashes: three patterns",
                     height: 18,
@@ -205,7 +205,7 @@ pub fn build_widgets() {
                     text_color: ColorToken::OnSurfaceVariant,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
-                StrokeStyles (kind: 2, width: Dimension::percent(100), height: 48)
+                StrokeStyles (kind: 2, width: Dimension::FULL, height: 48)
                 Text (
                     "Widths: 1, 3 and 8",
                     height: 18,
@@ -213,7 +213,7 @@ pub fn build_widgets() {
                     text_color: ColorToken::OnSurfaceVariant,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
-                StrokeStyles (kind: 3, width: Dimension::percent(100), height: 48)
+                StrokeStyles (kind: 3, width: Dimension::FULL, height: 48)
             }
         }
     };

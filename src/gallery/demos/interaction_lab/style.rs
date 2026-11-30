@@ -48,7 +48,7 @@ pub(super) fn status_text() -> ParagraphStyle {
 
 pub(super) fn card_width(width: Fixed) -> Dimension {
     if width < Fixed::from_int(800) {
-        Dimension::percent(100)
+        Dimension::FULL
     } else {
         Dimension::percent(48)
     }

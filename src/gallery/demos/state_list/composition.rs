@@ -35,7 +35,7 @@ pub fn build_widgets() {
                 Button (
                     "-",
                     style: secondary_action(),
-                    grow: 1.0,
+                    grow: 1,
                     height: 40,
                     border_radius: 20
                 ) on Tap {
@@ -46,7 +46,7 @@ pub fn build_widgets() {
                 Button (
                     "+",
                     style: primary_action(),
-                    grow: 1.0,
+                    grow: 1,
                     height: 40,
                     border_radius: 20
                 ) on Tap {
@@ -59,8 +59,8 @@ pub fn build_widgets() {
             Column (
                 id: "state_list_scroll",
                 bg_color: ColorToken::SurfaceVariant,
-                grow: 1.0,
-                width: Dimension::percent(100),
+                grow: 1,
+                width: Dimension::FULL,
                 max_width: 260,
                 max_height: 180,
                 clip_children: true,
@@ -74,17 +74,16 @@ pub fn build_widgets() {
                 walk ${ rows.get() } with fruit {
                     Row (
                         bg_color: ColorToken::Outline,
-                        width: Dimension::percent(100),
-                        height: ROW_H,
+                        frame: (Dimension::FULL, ROW_H),
                         padding: Padding::all(7),
                         column_gap: 10,
                         align: AlignItems::Center,
                         border_radius: 12
                     ) {
-                        View (width: 8, height: 8, border_radius: 4, bg_color: fruit.color)
+                        View (frame: 8, border_radius: 4, bg_color: fruit.color)
                         Text (
                             text: fruit.name,
-                            grow: 1.0,
+                            grow: 1,
                             font_size: 14,
                             text_color: ColorToken::OnSurface
                         )

@@ -6,18 +6,17 @@ use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(12),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
+            style: StylePreset::CENTER,
             bg_color: ColorToken::Surface
         ) {
             View (
                 id: "subpixel_stage",
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 480,
                 min_height: 140,
-                grow: 1.0,
+                grow: 1,
                 max_height: 360,
                 padding: Padding::all(12),
                 direction: FlexDirection::Column,
@@ -26,26 +25,20 @@ pub fn build_widgets() {
                 clip_children: true
             ) {
                 Row (
-                    width: Dimension::percent(100),
-                    height: 32,
+                    frame: (Dimension::FULL, 32),
                     align: AlignItems::Center,
-                    padding: Padding {
-                        top: Dimension::px(0),
-                        right: Dimension::px(4),
-                        bottom: Dimension::px(0),
-                        left: Dimension::px(4),
-                    }
+                    padding: Padding::horizontal(4)
                 ) {
                     Text (
                         "Pixel-snapped",
-                        grow: 1.0,
+                        grow: 1,
                         font_size: 13,
                         text_color: ColorToken::Error,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
                     Text (
                         "Q24.8 subpixel",
-                        grow: 1.0,
+                        grow: 1,
                         font_size: 13,
                         text_color: ColorToken::Secondary,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::End)
@@ -53,8 +46,8 @@ pub fn build_widgets() {
                 }
                 View (
                     id: "subpixel_arena",
-                    width: Dimension::percent(100),
-                    grow: 1.0,
+                    width: Dimension::FULL,
+                    grow: 1,
                     bg_color: ColorToken::Surface,
                     border_radius: 12,
                     clip_children: true
@@ -65,8 +58,7 @@ pub fn build_widgets() {
                         position: Position::Absolute,
                         left: BAR_MARGIN,
                         top: START_Y,
-                        width: BAR_W,
-                        height: BAR_H,
+                        frame: (BAR_W, BAR_H),
                         border_radius: 4
                     ) [
                         BarState {
@@ -83,8 +75,7 @@ pub fn build_widgets() {
                         position: Position::Absolute,
                         left: 0,
                         top: START_Y,
-                        width: BAR_W,
-                        height: BAR_H,
+                        frame: (BAR_W, BAR_H),
                         border_radius: 4
                     ) [
                         BarState {

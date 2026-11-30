@@ -164,24 +164,22 @@ mod tests {
     fn fixture(logo: bool) -> Entity {
         if logo {
             ui! {
-                View (
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
-                    bg_color: ColorToken::Surface
-                ) [
-                    MiruiLogo,
-                ]
-            }
+                            View (
+            style: StylePreset::FILL,
+            bg_color: ColorToken::Surface
+            ) [
+                                MiruiLogo,
+                            ]
+                        }
         } else {
             ui! {
-                View (
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
-                    bg_color: ColorToken::Surface
-                ) [
-                    MiruiMark,
-                ]
-            }
+                            View (
+            style: StylePreset::FILL,
+            bg_color: ColorToken::Surface
+            ) [
+                                MiruiMark,
+                            ]
+                        }
         }
     }
 

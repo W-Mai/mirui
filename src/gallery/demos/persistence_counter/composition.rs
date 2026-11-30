@@ -25,12 +25,12 @@ pub fn build_widgets(count: model!(Signal<i32>)) {
                 Button (
                     "-",
                     style: secondary_action(),
-                    grow: 1.0
+                    grow: 1
                 ) on Tap { count.update(|n| *n -= 1); }
                 Button (
                     "+",
                     style: primary_action(),
-                    grow: 1.0
+                    grow: 1
                 ) on Tap { count.update(|n| *n += 1); }
             }
             Text (

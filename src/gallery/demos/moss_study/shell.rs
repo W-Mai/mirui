@@ -119,8 +119,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 32,
             top: 6,
-            width: 62,
-            height: 20,
+            frame: (62, 20),
             font_size: 10,
             text_color: TEXT,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -134,8 +133,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 100,
             top: 6,
-            width: 52,
-            height: 20,
+            frame: (52, 20),
             font_size: 10,
             text_color: ACTIVE,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -149,8 +147,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 154,
             top: 6,
-            width: 44,
-            height: 20,
+            frame: (44, 20),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -163,8 +160,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 202,
             top: 2,
-            width: 28,
-            height: 28,
+            frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(model.tool() == MossTool::Plant, true) },
@@ -180,8 +176,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 233,
             top: 2,
-            width: 28,
-            height: 28,
+            frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(model.tool() == MossTool::Erase, true) },
@@ -198,8 +193,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 264,
             top: 2,
-            width: 28,
-            height: 28,
+            frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(model.tool() == MossTool::Glider, true) },
@@ -216,8 +210,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 298,
             top: 2,
-            width: 28,
-            height: 28,
+            frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(model.running(), true) },
@@ -233,8 +226,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 329,
             top: 2,
-            width: 28,
-            height: 28,
+            frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -252,8 +244,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 360,
             top: 2,
-            width: 44,
-            height: 28,
+            frame: (44, 28),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -270,8 +261,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 410,
             top: 2,
-            width: 28,
-            height: 28,
+            frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(false, model.can_undo()) },
@@ -287,8 +277,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 441,
             top: 2,
-            width: 28,
-            height: 28,
+            frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -303,12 +292,20 @@ fn compose_header(model: model!(MossModel)) -> Entity {
 #[compose]
 fn compose_seeds(model: model!(MossModel)) -> Entity {
     let seed_card = style!(
-        position: Position::Absolute, top: SEED_CARD_TOP, width: 135, height: 96, border_radius: 7,
-        normal_color: Color::rgba(0, 0, 0, 0), pressed_color: Color::rgba(208, 236, 157, 40)
+    position: Position::Absolute,
+    top: SEED_CARD_TOP,
+    frame: (135, 96),
+    border_radius: 7,
+    normal_color: Color::rgba(0, 0, 0, 0),
+    pressed_color: Color::rgba(208, 236, 157, 40)
     );
     let seed_button = style!(
-        position: Position::Absolute, top: SEED_CARD_TOP + 102, width: 135, height: 28,
-        font_size: 10, border_radius: 7, pressed_color: ACTIVE
+    position: Position::Absolute,
+    top: SEED_CARD_TOP + 102,
+    frame: (135, 28),
+    font_size: 10,
+    border_radius: 7,
+    pressed_color: ACTIVE
     );
     ui! {
         View (
@@ -316,8 +313,7 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             visible: ${ model.modal() == MossModal::Seeds }
         ) {
             Button (
@@ -378,8 +374,7 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
                 position: Position::Absolute,
                 left: 29,
                 top: 226,
-                width: 420,
-                height: 14,
+                frame: (420, 14),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -394,8 +389,7 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
                 position: Position::Absolute,
                 left: 29,
                 top: 244,
-                width: 420,
-                height: 14,
+                frame: (420, 14),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -405,8 +399,7 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
                 position: Position::Absolute,
                 left: 29,
                 top: 266,
-                width: 140,
-                height: 26,
+                frame: (140, 26),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: CONTROL,
@@ -429,8 +422,7 @@ fn compose_clear(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             visible: ${ model.modal() == MossModal::Clear }
         ) {
             Button (
@@ -438,8 +430,7 @@ fn compose_clear(model: model!(MossModel)) -> Entity {
                 position: Position::Absolute,
                 left: 171,
                 top: 140,
-                width: 257,
-                height: 32,
+                frame: (257, 32),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: ACTIVE,
@@ -454,8 +445,7 @@ fn compose_clear(model: model!(MossModel)) -> Entity {
                 position: Position::Absolute,
                 left: 171,
                 top: 180,
-                width: 257,
-                height: 28,
+                frame: (257, 28),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: CONTROL,
@@ -472,8 +462,7 @@ fn compose_clear(model: model!(MossModel)) -> Entity {
                 position: Position::Absolute,
                 left: 59,
                 top: 209,
-                width: 80,
-                height: 16,
+                frame: (80, 16),
                 font_size: 10,
                 text_color: ACTIVE,
                 paragraph: ParagraphStyle::label()
@@ -490,8 +479,7 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             clip_children: true,
             visible: ${ model.modal() != MossModal::None }
         ) [
@@ -513,8 +501,7 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
                 position: Position::Absolute,
                 left: 29,
                 top: ${ modal_top(model.modal()) + 10 },
-                width: 390,
-                height: 22,
+                frame: (390, 22),
                 font_size: 10,
                 text_color: ACTIVE,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -532,8 +519,7 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
                 position: Position::Absolute,
                 left: 29,
                 top: ${ modal_top(model.modal()) + 30 },
-                width: 410,
-                height: 15,
+                frame: (410, 15),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -544,8 +530,7 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
                 position: Position::Absolute,
                 left: 428,
                 top: ${ modal_top(model.modal()) + 8 },
-                width: 24,
-                height: 24,
+                frame: 24,
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: CONTROL,
@@ -563,7 +548,7 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
 #[compose]
 pub(super) fn build_widgets(model: model!(MossModel)) {
     ui! {
-        View (id: "moss_surface", width: 480, height: 320, clip_children: true) [
+        View (id: "moss_surface", frame: (480, 320), clip_children: true) [
             MossSurface {
                 model: model.clone(),
             },
@@ -574,8 +559,7 @@ pub(super) fn build_widgets(model: model!(MossModel)) {
                 position: Position::Absolute,
                 left: 0,
                 top: 0,
-                width: 480,
-                height: 320,
+                frame: (480, 320),
                 visible: ${ model.modal() == MossModal::None }
             ) {
                 compose_header (model)

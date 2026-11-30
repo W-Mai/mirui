@@ -12,25 +12,22 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
+            grow: 1,
+            style: StylePreset::CENTER,
             padding: Padding::all(20),
             row_gap: 10
         ) {
             Text (
                 "Text input",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 30),
                 max_width: 420,
-                height: 30,
                 font_size: 20,
                 text_color: ColorToken::OnSurface
             )
             Text (
                 "A field keeps to one line. A text area wraps, scrolls, and takes Return as a line break.",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 40),
                 max_width: 420,
-                height: 40,
                 font_size: 13,
                 text_color: ColorToken::OnSurfaceVariant
             )
@@ -41,9 +38,8 @@ pub fn build_widgets() {
                 border_width: 1,
                 border_radius: 22,
                 font_size: 15,
-                width: Dimension::percent(100),
-                max_width: 420,
-                height: 44
+                frame: (Dimension::FULL, 44),
+                max_width: 420
             ) [
                 Placeholder("Name"),
             ]
@@ -56,7 +52,7 @@ pub fn build_widgets() {
                 border_radius: 18,
                 font_size: 15,
                 padding: Padding::all(14),
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 420
             ) [
                 Placeholder("Notes"),

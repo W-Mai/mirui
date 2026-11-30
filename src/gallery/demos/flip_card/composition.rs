@@ -7,15 +7,14 @@ use crate::ui::widgets::{ParagraphStyle, Text, WidgetTransform3D};
 pub fn build_widgets() {
     let root = cx.parent();
     ui! {
-        View (grow: 1.0, bg_color: ColorToken::Surface) {
+        View (grow: 1, bg_color: ColorToken::Surface) {
             Text (
                 "Projective flip, front and back",
                 position: Position::Absolute,
                 left: 16,
                 top: 12,
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 26),
                 max_width: 360,
-                height: 26,
                 font_size: 16,
                 text_color: ColorToken::OnSurface
             )
@@ -23,8 +22,7 @@ pub fn build_widgets() {
                 position: Position::Absolute,
                 bg_color: ColorToken::Primary,
                 border_radius: 24,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center,
+                style: StylePreset::CENTER,
                 row_gap: 8,
                 clip_children: true
             ) [
@@ -39,16 +37,14 @@ pub fn build_widgets() {
             ] {
                 Text (
                     "mirui",
-                    width: Dimension::percent(100),
-                    height: 34,
+                    frame: (Dimension::FULL, 34),
                     font_size: 22,
                     text_color: ColorToken::OnPrimary,
                     paragraph: ParagraphStyle::label()
                 )
                 Text (
                     "2.5D card",
-                    width: Dimension::percent(100),
-                    height: 22,
+                    frame: (Dimension::FULL, 22),
                     font_size: 12,
                     text_color: ColorToken::OnPrimary,
                     paragraph: ParagraphStyle::label()

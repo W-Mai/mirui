@@ -6,7 +6,7 @@ use crate::ui::widgets::{Button, Checkbox, ParagraphStyle, Slider, Text};
 pub fn build_widgets(settings: model!(SettingsModel)) {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(20),
             row_gap: 10
         ) {
@@ -24,13 +24,12 @@ pub fn build_widgets(settings: model!(SettingsModel)) {
             Row (height: 30, align: AlignItems::Center, column_gap: 10) {
                 Checkbox (
                     id: "settings_details",
-                    width: 24,
-                    height: 24,
+                    frame: 24,
                     border_radius: 8,
                     unchecked_color: ColorToken::Outline,
                     checked: ${ settings.show_details() }
                 ) on Toggled { settings.set_show_details(event.now); }
-                Text ("Show details", grow: 1.0, font_size: 14)
+                Text ("Show details", grow: 1, font_size: 14)
             }
             Button (
                 "Toggle preview",

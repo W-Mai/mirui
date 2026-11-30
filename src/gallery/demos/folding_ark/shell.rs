@@ -138,16 +138,15 @@ fn map_level_button(
     slot: u8,
 ) -> Entity {
     ui! {
-        View (grow: 1.0, height: 57) {
+        View (grow: 1, height: 57) {
             if ${ expedition.chapter() * 6 + slot > game.unlocked() } {
                 View (
-                    grow: 1.0,
+                    grow: 1,
                     height: 57,
                     padding: Padding::all(4),
                     bg_color: DARK,
                     border_radius: 7,
-                    justify: JustifyContent::Center,
-                    align: AlignItems::Center
+                    style: StylePreset::CENTER
                 ) [
                     IgnoreHitTest,
                 ] {
@@ -161,7 +160,7 @@ fn map_level_button(
                             }
                         },
                         capacity: 16,
-                        grow: 1.0,
+                        grow: 1,
                         height: 49,
                         font_size: 10,
                         text_color: Color::rgb(70, 91, 103),
@@ -179,7 +178,7 @@ fn map_level_button(
                         }
                     },
                     capacity: 16,
-                    grow: 1.0,
+                    grow: 1,
                     height: 57,
                     size: ButtonSize::Compact,
                     font_size: 10,
@@ -200,7 +199,7 @@ fn chapter_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
             text: ${ format_args!("0{}", chapter + 1) },
             capacity: 4,
             size: ButtonSize::Compact,
-            grow: 1.0,
+            grow: 1,
             height: 25,
             font_size: 10,
             normal_color: ${ tab_color(expedition.chapter() == chapter) },
@@ -220,8 +219,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             position: Position::Absolute,
             left: 12,
             top: 7,
-            width: 80,
-            height: 14,
+            frame: (80, 14),
             font_size: 10,
             text_color: TEXT,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -235,8 +233,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             position: Position::Absolute,
             left: 94,
             top: 7,
-            width: 28,
-            height: 14,
+            frame: (28, 14),
             font_size: 10,
             text_color: LAVENDER,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -250,8 +247,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             position: Position::Absolute,
             left: 124,
             top: 7,
-            width: 100,
-            height: 14,
+            frame: (100, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -271,8 +267,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             position: Position::Absolute,
             left: 226,
             top: 7,
-            width: 180,
-            height: 14,
+            frame: (180, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label().with_align(TextAlign::End)
@@ -285,8 +280,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             position: Position::Absolute,
             left: 414,
             top: 3,
-            width: 28,
-            height: 22,
+            frame: (28, 22),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: FLOOR,
@@ -303,8 +297,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             position: Position::Absolute,
             left: 446,
             top: 3,
-            width: 28,
-            height: 22,
+            frame: (28, 22),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: FLOOR,
@@ -328,8 +321,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             position: Position::Absolute,
             left: 4,
             top: 40,
-            width: 60,
-            height: 14,
+            frame: (60, 14),
             font_size: 10,
             text_color: APRICOT,
             paragraph: ParagraphStyle::label()
@@ -345,8 +337,7 @@ fn pad_key(game: model!(FoldModel), direction: Direction4, left: i32) -> Entity 
             position: Position::Absolute,
             left: left,
             top: 279,
-            width: 32,
-            height: 30,
+            frame: (32, 30),
             size: ButtonSize::Compact,
             font_size: 20,
             normal_color: ${ pad_color(game.message(), direction) },
@@ -367,8 +358,7 @@ fn compose_controls(game: model!(FoldModel), hints: FoldHintService) -> Entity {
             position: Position::Absolute,
             left: 10,
             top: 279,
-            width: 34,
-            height: 30,
+            frame: (34, 30),
             size: ButtonSize::Compact,
             font_size: 20,
             normal_color: FLOOR,
@@ -385,8 +375,7 @@ fn compose_controls(game: model!(FoldModel), hints: FoldHintService) -> Entity {
             position: Position::Absolute,
             left: 48,
             top: 279,
-            width: 34,
-            height: 30,
+            frame: (34, 30),
             size: ButtonSize::Compact,
             font_size: 20,
             normal_color: FLOOR,
@@ -403,8 +392,7 @@ fn compose_controls(game: model!(FoldModel), hints: FoldHintService) -> Entity {
             position: Position::Absolute,
             left: 86,
             top: 279,
-            width: 34,
-            height: 30,
+            frame: (34, 30),
             size: ButtonSize::Compact,
             font_size: 20,
             normal_color: FLOOR,
@@ -427,8 +415,7 @@ fn compose_controls(game: model!(FoldModel), hints: FoldHintService) -> Entity {
             position: Position::Absolute,
             left: 128,
             top: 276,
-            width: 196,
-            height: 36,
+            frame: (196, 36),
             font_size: 10,
             text_color: TEXT,
             paragraph: ParagraphStyle::default()
@@ -454,8 +441,7 @@ fn compose_banner(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             position: Position::Absolute,
             left: 140,
             top: 118,
-            width: 200,
-            height: 60,
+            frame: (200, 60),
             padding: Padding::all(8),
             row_gap: 2,
             align: AlignItems::Center,
@@ -504,8 +490,7 @@ fn compose_result_overlay(
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             bg_color: Color::rgba(5, 12, 20, 210)
         ) [
             TouchAction::None,
@@ -514,8 +499,7 @@ fn compose_result_overlay(
                 position: Position::Absolute,
                 left: 86,
                 top: 62,
-                width: 308,
-                height: 196,
+                frame: (308, 196),
                 padding: Padding::all(14),
                 row_gap: 6,
                 align: AlignItems::Center,
@@ -528,13 +512,12 @@ fn compose_result_overlay(
                     text: ${ result_title(game.modal(), game.level_index(), CLEARED) },
                     capacity: 24,
                     id: "fold_result_title",
-                    width: 280,
-                    height: 26,
+                    frame: (280, 26),
                     font_size: 20,
                     text_color: LAVENDER,
                     paragraph: ParagraphStyle::label()
                 )
-                View (id: "fold_result_stars", width: 108, height: 34) [
+                View (id: "fold_result_stars", frame: (108, 34)) [
                     ResultStars::new(APRICOT, FLOOR),
                 ]
                 Text (
@@ -546,8 +529,7 @@ fn compose_result_overlay(
                     },
                     capacity: 32,
                     id: "fold_result_stats",
-                    width: 280,
-                    height: 14,
+                    frame: (280, 14),
                     font_size: 10,
                     text_color: TEXT,
                     paragraph: ParagraphStyle::label()
@@ -557,17 +539,16 @@ fn compose_result_overlay(
                         en : "Par with no hints earns ★★★", zh :
                         "不用提示、按最少步数入港得 ★★★"
                     ),
-                    width: 280,
-                    height: 14,
+                    frame: (280, 14),
                     font_size: 10,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
-                Row (width: 280, height: 32, column_gap: 8) {
+                Row (frame: (280, 32), column_gap: 8) {
                     Button (
                         text: tr!(en : "↻ Retry", zh : "↻ 重来"),
                         size: ButtonSize::Compact,
-                        grow: 1.0,
+                        grow: 1,
                         height: 32,
                         font_size: 10,
                         normal_color: FLOOR,
@@ -579,7 +560,7 @@ fn compose_result_overlay(
                     Button (
                         text: tr!(en : "☰ Map", zh : "☰ 航图"),
                         size: ButtonSize::Compact,
-                        grow: 1.0,
+                        grow: 1,
                         height: 32,
                         font_size: 10,
                         normal_color: FLOOR,
@@ -616,8 +597,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             bg_color: OVERLAY
         ) [
             TouchAction::None,
@@ -626,8 +606,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                 position: Position::Absolute,
                 left: 5,
                 top: 36,
-                width: 470,
-                height: 248,
+                frame: (470, 248),
                 padding: Padding::all(12),
                 row_gap: 6,
                 bg_color: PANEL,
@@ -638,7 +617,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                 Row (height: 26, align: AlignItems::Center) {
                     Text (
                         text: MAP_TITLE,
-                        grow: 1.0,
+                        grow: 1,
                         height: 22,
                         font_size: 10,
                         text_color: TEXT,
@@ -647,8 +626,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     Button (
                         "×",
                         size: ButtonSize::Compact,
-                        width: 28,
-                        height: 25,
+                        frame: (28, 25),
                         font_size: 10,
                         normal_color: FLOOR,
                         pressed_color: APRICOT,
@@ -672,22 +650,22 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
                 Row (height: 26, column_gap: 7) {
-                    View (id: "fold_map_chapter_0", grow: 1.0, height: 25) {
+                    View (id: "fold_map_chapter_0", grow: 1, height: 25) {
                         chapter_tab (expedition, 0)
                     }
-                    View (id: "fold_map_chapter_1", grow: 1.0, height: 25) {
+                    View (id: "fold_map_chapter_1", grow: 1, height: 25) {
                         chapter_tab (expedition, 1)
                     }
-                    View (id: "fold_map_chapter_2", grow: 1.0, height: 25) {
+                    View (id: "fold_map_chapter_2", grow: 1, height: 25) {
                         chapter_tab (expedition, 2)
                     }
-                    View (id: "fold_map_chapter_3", grow: 1.0, height: 25) {
+                    View (id: "fold_map_chapter_3", grow: 1, height: 25) {
                         chapter_tab (expedition, 3)
                     }
-                    View (id: "fold_map_chapter_4", grow: 1.0, height: 25) {
+                    View (id: "fold_map_chapter_4", grow: 1, height: 25) {
                         chapter_tab (expedition, 4)
                     }
-                    View (id: "fold_map_chapter_5", grow: 1.0, height: 25) {
+                    View (id: "fold_map_chapter_5", grow: 1, height: 25) {
                         chapter_tab (expedition, 5)
                     }
                 }
@@ -710,22 +688,22 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
                 Row (height: 58, column_gap: 7) {
-                    View (id: "fold_map_level_0", grow: 1.0, height: 57) {
+                    View (id: "fold_map_level_0", grow: 1, height: 57) {
                         map_level_button (game, expedition, 0)
                     }
-                    View (id: "fold_map_level_1", grow: 1.0, height: 57) {
+                    View (id: "fold_map_level_1", grow: 1, height: 57) {
                         map_level_button (game, expedition, 1)
                     }
-                    View (id: "fold_map_level_2", grow: 1.0, height: 57) {
+                    View (id: "fold_map_level_2", grow: 1, height: 57) {
                         map_level_button (game, expedition, 2)
                     }
-                    View (id: "fold_map_level_3", grow: 1.0, height: 57) {
+                    View (id: "fold_map_level_3", grow: 1, height: 57) {
                         map_level_button (game, expedition, 3)
                     }
-                    View (id: "fold_map_level_4", grow: 1.0, height: 57) {
+                    View (id: "fold_map_level_4", grow: 1, height: 57) {
                         map_level_button (game, expedition, 4)
                     }
-                    View (id: "fold_map_level_5", grow: 1.0, height: 57) {
+                    View (id: "fold_map_level_5", grow: 1, height: 57) {
                         map_level_button (game, expedition, 5)
                     }
                 }
@@ -763,8 +741,7 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             bg_color: OVERLAY
         ) [
             TouchAction::None,
@@ -773,8 +750,7 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
                 position: Position::Absolute,
                 left: 12,
                 top: 44,
-                width: 456,
-                height: 232,
+                frame: (456, 232),
                 padding: Padding::all(14),
                 row_gap: 7,
                 bg_color: PANEL,
@@ -785,7 +761,7 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
                 Row (height: 26, align: AlignItems::Center) {
                     Text (
                         text: tr!(en : "FOLDING ARK · RULES", zh : "折叠方舟 · 规则"),
-                        grow: 1.0,
+                        grow: 1,
                         height: 22,
                         font_size: 10,
                         text_color: LAVENDER,
@@ -794,8 +770,7 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
                     Button (
                         "×",
                         size: ButtonSize::Compact,
-                        width: 28,
-                        height: 25,
+                        frame: (28, 25),
                         font_size: 10,
                         normal_color: FLOOR,
                         pressed_color: APRICOT,
@@ -869,8 +844,7 @@ fn compose_briefing_overlay(
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             bg_color: OVERLAY
         ) [
             TouchAction::None,
@@ -879,8 +853,7 @@ fn compose_briefing_overlay(
                 position: Position::Absolute,
                 left: 32,
                 top: 58,
-                width: 416,
-                height: 204,
+                frame: (416, 204),
                 padding: Padding::all(16),
                 row_gap: 10,
                 align: AlignItems::Center,
@@ -898,8 +871,7 @@ fn compose_briefing_overlay(
                     },
                     capacity: 40,
                     id: "fold_briefing_title",
-                    width: 384,
-                    height: 24,
+                    frame: (384, 24),
                     font_size: 10,
                     text_color: LAVENDER,
                     paragraph: ParagraphStyle::label()
@@ -908,8 +880,7 @@ fn compose_briefing_overlay(
                     text: ${ CHAPTER_MECHANICS[chapter_of(game.level_index())] },
                     capacity: 64,
                     id: "fold_briefing_mechanic",
-                    width: 384,
-                    height: 20,
+                    frame: (384, 20),
                     font_size: 10,
                     text_color: TEXT,
                     paragraph: ParagraphStyle::label()
@@ -918,8 +889,7 @@ fn compose_briefing_overlay(
                     text: ${ CHAPTER_TIPS[chapter_of(game.level_index())][0] },
                     capacity: 72,
                     id: "fold_briefing_tip_0",
-                    width: 384,
-                    height: 17,
+                    frame: (384, 17),
                     font_size: 10,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
@@ -928,8 +898,7 @@ fn compose_briefing_overlay(
                     text: ${ CHAPTER_TIPS[chapter_of(game.level_index())][1] },
                     capacity: 72,
                     id: "fold_briefing_tip_1",
-                    width: 384,
-                    height: 17,
+                    frame: (384, 17),
                     font_size: 10,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
@@ -937,8 +906,7 @@ fn compose_briefing_overlay(
                 Button (
                     text: START_CHAPTER,
                     size: ButtonSize::Compact,
-                    width: 190,
-                    height: 31,
+                    frame: (190, 31),
                     font_size: 10,
                     normal_color: LAVENDER,
                     pressed_color: MINT,
@@ -957,7 +925,7 @@ fn summary_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
             text: ${ format_args!("0{}", chapter + 1) },
             capacity: 4,
             size: ButtonSize::Compact,
-            grow: 1.0,
+            grow: 1,
             height: 26,
             font_size: 10,
             normal_color: FLOOR,
@@ -981,8 +949,7 @@ fn compose_summary_overlay(
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             bg_color: Color::rgba(5, 12, 20, 248)
         ) [
             TouchAction::None,
@@ -991,8 +958,7 @@ fn compose_summary_overlay(
                 position: Position::Absolute,
                 left: 36,
                 top: 38,
-                width: 408,
-                height: 244,
+                frame: (408, 244),
                 padding: Padding::all(15),
                 row_gap: 5,
                 bg_color: PANEL,
@@ -1127,7 +1093,7 @@ fn build_widgets(
     hints: FoldHintService,
 ) {
     ui! {
-        View (id: "fold_surface", width: 480, height: 320, clip_children: true) [
+        View (id: "fold_surface", frame: (480, 320), clip_children: true) [
             FoldSurface {
                 game: game.clone(),
                 expedition: expedition.clone(),
@@ -1142,8 +1108,7 @@ fn build_widgets(
                 position: Position::Absolute,
                 left: panel_box().0,
                 top: panel_box().1,
-                width: panel_box().2,
-                height: panel_box().3
+                frame: (panel_box().2, panel_box().3)
             ) [
                 MapTarget {
                     game: game.clone(),

@@ -7,7 +7,7 @@ use crate::ui::widgets::{Image, ParagraphStyle, Text, TextAlign, WidgetTransform
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 10,
@@ -15,17 +15,16 @@ pub fn build_widgets() {
         ) {
             Text (
                 "Affine transforms",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 28),
                 max_width: 440,
-                height: 28,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
             Row (
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 440,
-                grow: 1.0,
+                grow: 1,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceAround,
                 padding: Padding::all(18),
@@ -34,8 +33,7 @@ pub fn build_widgets() {
             ) {
                 Column (width: 120, align: AlignItems::Center, row_gap: 14) {
                     View (
-                        width: 76,
-                        height: 76,
+                        frame: 76,
                         bg_color: ColorToken::Primary,
                         border_radius: 22
                     ) [
@@ -47,8 +45,7 @@ pub fn build_widgets() {
                     ]
                     Text (
                         "View",
-                        width: 76,
-                        height: 22,
+                        frame: (76, 22),
                         font_size: 13,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label()
@@ -56,8 +53,7 @@ pub fn build_widgets() {
                 }
                 Column (width: 120, align: AlignItems::Center, row_gap: 14) {
                     Image (
-                        width: 70,
-                        height: 70,
+                        frame: 70,
                         src: "thumbs_up"
                     ) [
                         Spinner {
@@ -68,8 +64,7 @@ pub fn build_widgets() {
                     ]
                     Text (
                         "Image",
-                        width: 76,
-                        height: 22,
+                        frame: (76, 22),
                         font_size: 13,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label()

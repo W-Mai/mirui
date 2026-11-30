@@ -11,23 +11,21 @@ pub fn build_widgets() {
     ui! {
         Scroll (
             id: "layout_lab_shell",
-            grow: 1.0,
+            grow: 1,
             clip_children: true,
             bg_color: BACKGROUND
         ) {
             Column (
                 id: "layout_lab_document",
-                width: Dimension::percent(100),
-                height: Dimension::Content,
-                min_height: Dimension::percent(100),
+                frame: (Dimension::FULL, Dimension::Content),
+                min_height: Dimension::FULL,
                 padding: Padding::all(18),
                 row_gap: 12
             ) {
                 compose_header ()
                 Row (
                     id: "layout_lab_grid",
-                    width: Dimension::percent(100),
-                    height: Dimension::Content,
+                    frame: (Dimension::FULL, Dimension::Content),
                     wrap: FlexWrap::Wrap,
                     align: AlignItems::FlexStart,
                     row_gap: 12,

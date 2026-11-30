@@ -8,13 +8,12 @@ pub fn build_widgets(orbit: model!(Orbit)) {
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(12),
             bg_color: ColorToken::Surface
         ) {
             Row (
-                width: Dimension::percent(100),
-                height: 34,
+                frame: (Dimension::FULL, 34),
                 padding: Padding {
                     left: Dimension::px(6),
                     right: Dimension::px(6),
@@ -24,15 +23,14 @@ pub fn build_widgets(orbit: model!(Orbit)) {
             ) {
                 Text (
                     "Three-body field",
-                    grow: 1.0,
+                    grow: 1,
                     font_size: 16,
                     text_color: ColorToken::OnSurface,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
                 Text (
                     "Fixed, live",
-                    width: 96,
-                    height: 24,
+                    frame: (96, 24),
                     font_size: 12,
                     bg_color: ColorToken::SurfaceVariant,
                     text_color: ColorToken::OnSurfaceVariant,
@@ -40,7 +38,7 @@ pub fn build_widgets(orbit: model!(Orbit)) {
                     paragraph: ParagraphStyle::label()
                 )
             }
-            View (grow: 1.0, width: Dimension::percent(100)) [
+            View (grow: 1, width: Dimension::FULL) [
                 Field { orbit: orbit.clone() },
             ]
         }

@@ -6,7 +6,7 @@ use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(16),
             row_gap: 6,
             bg_color: ColorToken::Surface
@@ -27,14 +27,14 @@ pub fn build_widgets() {
             )
             FillRules (
                 grow: 1.0,
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18
             )
-            Row (width: Dimension::percent(100), height: 20) {
+            Row (frame: (Dimension::FULL, 20)) {
                 Text (
                     "Even-odd",
-                    grow: 1.0,
+                    grow: 1,
                     height: 20,
                     font_size: 13,
                     text_color: ColorToken::OnSurface,
@@ -42,7 +42,7 @@ pub fn build_widgets() {
                 )
                 Text (
                     "Non-zero",
-                    grow: 1.0,
+                    grow: 1,
                     height: 20,
                     font_size: 13,
                     text_color: ColorToken::OnSurface,

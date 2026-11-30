@@ -64,7 +64,7 @@ fn compose_orbit_stage(model: model!(ConsoleState)) -> Entity {
     ui! {
         Column (
             id: "orbit_console_stage",
-            grow: 2.0,
+            grow: 2,
             min_width: 260,
             min_height: Dimension::percent(48),
             padding: Padding::all(12),
@@ -89,14 +89,14 @@ fn compose_orbit_stage(model: model!(ConsoleState)) -> Entity {
                 )
                 Text (
                     "3 nodes",
-                    grow: 1.0,
+                    grow: 1,
                     font: FontToken::Mono,
                     font_size: 11,
                     text_color: TEXT_MUTED
                 )
                 compose_live_badge ()
             }
-            Spacer
+            Spacer ()
             Text (
                 text: ${
                     match model.focused_node() {
@@ -120,7 +120,7 @@ fn compose_signal_card(model: model!(ConsoleState)) -> Entity {
     ui! {
         Row (
             id: "orbit_console_signal",
-            grow: 4.0,
+            grow: 4,
             min_height: 44,
             padding: Padding::all(10),
             align: AlignItems::Center,
@@ -133,7 +133,7 @@ fn compose_signal_card(model: model!(ConsoleState)) -> Entity {
                 model: model.clone(),
             },
         ] {
-            Column (grow: 1.0, row_gap: 2) {
+            Column (grow: 1, row_gap: 2) {
                 Text (
                     "Signal",
                     font: FontToken::Mono,
@@ -157,7 +157,7 @@ fn compose_activity_card(model: model!(ConsoleState)) -> Entity {
     ui! {
         Column (
             id: "orbit_console_activity",
-            grow: 5.0,
+            grow: 5,
             min_height: 48,
             padding: Padding::all(10),
             bg_color: SURFACE,
@@ -172,7 +172,7 @@ fn compose_activity_card(model: model!(ConsoleState)) -> Entity {
             Row (height: 18, align: AlignItems::Center) {
                 Text (
                     "Activity",
-                    grow: 1.0,
+                    grow: 1,
                     font: FontToken::Mono,
                     font_size: 11,
                     text_color: TEXT_MUTED
@@ -303,7 +303,7 @@ fn compose_inspector(model: model!(ConsoleState)) -> Entity {
     ui! {
         Column (
             id: "orbit_console_inspector",
-            grow: 1.0,
+            grow: 1,
             min_width: 170,
             min_height: Dimension::percent(48),
             row_gap: 8
@@ -320,7 +320,7 @@ fn compose_workspace(model: model!(ConsoleState)) -> Entity {
     ui! {
         Row (
             id: "orbit_console_workspace",
-            grow: 1.0,
+            grow: 1,
             wrap: FlexWrap::Wrap,
             align: AlignItems::Stretch,
             row_gap: 10,
@@ -347,27 +347,26 @@ fn compose_status_strip() -> Entity {
         ) {
             Text (
                 "16.67 ms",
-                grow: 1.0,
+                grow: 1,
                 font: FontToken::Mono,
                 font_size: 10,
                 text_color: TEXT_MUTED
             )
             Text (
                 "Q24.8",
-                grow: 1.0,
+                grow: 1,
                 font: FontToken::Mono,
                 font_size: 10,
                 text_color: TEXT_MUTED
             )
-            Text ("CPU", grow: 1.0, font: FontToken::Mono, font_size: 10, text_color: TEXT_MUTED)
+            Text ("CPU", grow: 1, font: FontToken::Mono, font_size: 10, text_color: TEXT_MUTED)
             Row (
-                width: 84,
-                height: 16,
+                frame: (84, 16),
                 align: AlignItems::Center,
                 justify: JustifyContent::FlexEnd,
                 column_gap: 6
             ) {
-                View (width: 6, height: 6, bg_color: OK, border_radius: 3)
+                View (frame: 6, bg_color: OK, border_radius: 3)
                 Text (
                     "Connected",
                     font: FontToken::Mono,
@@ -385,8 +384,7 @@ pub(super) fn build_widgets(model: model!(ConsoleState)) {
     ui! {
         Column (
             id: "orbit_console_shell",
-            width: Dimension::percent(100),
-            height: Dimension::percent(100),
+            style: StylePreset::FILL,
             padding: Padding::all(14),
             row_gap: 10,
             bg_color: BG,

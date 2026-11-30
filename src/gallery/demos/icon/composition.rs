@@ -13,7 +13,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             id: "icon_gallery_shell",
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(12),
             row_gap: 8,
             bg_color: ColorToken::Surface
@@ -34,10 +34,9 @@ pub fn build_widgets() {
             )
             Row (
                 id: "icon_gallery_grid",
-                grow: 1.0,
+                grow: 1,
                 wrap: FlexWrap::Wrap,
-                justify: JustifyContent::Center,
-                align: AlignItems::Center,
+                style: StylePreset::CENTER,
                 row_gap: 6,
                 column_gap: 6
             ) {
@@ -47,9 +46,8 @@ pub fn build_widgets() {
                         color: ThemedColor::Token(cell.1),
                         viewbox: Fixed::from_int(24),
                         scale: Fixed::from_ratio(7, 6),
-                        width: 44,
-                        height: 44,
-                        grow: 0.0,
+                        frame: 44,
+                        grow: 0,
                         bg_color: ColorToken::SurfaceVariant,
                         border_radius: 14
                     )
@@ -73,7 +71,7 @@ pub fn build_widgets() {
                     path: ICON_HEART,
                     color: ThemedColor::Token(ColorToken::Error),
                     size: Dimension::Px(Fixed::from_int(34)),
-                    grow: 1.0,
+                    grow: 1,
                     height: 52
                 ) [
                     beat(),
@@ -82,7 +80,7 @@ pub fn build_widgets() {
                     path: ICON_CIRCLE,
                     color: ThemedColor::Token(ColorToken::Primary),
                     size: Dimension::Px(Fixed::from_int(34)),
-                    grow: 1.0,
+                    grow: 1,
                     height: 52
                 ) [
                     breathe(),
@@ -91,7 +89,7 @@ pub fn build_widgets() {
                     path: ICON_STAR,
                     color: ThemedColor::Token(ColorToken::Success),
                     size: Dimension::Px(Fixed::from_int(34)),
-                    grow: 1.0,
+                    grow: 1,
                     height: 52
                 ) [
                     bounce(),
@@ -100,7 +98,7 @@ pub fn build_widgets() {
                     path: ICON_PLAY,
                     color: ThemedColor::Token(ColorToken::Primary),
                     size: Dimension::Px(Fixed::from_int(34)),
-                    grow: 1.0,
+                    grow: 1,
                     height: 52
                 ) [
                     beat(),
@@ -109,7 +107,7 @@ pub fn build_widgets() {
                     path: ICON_PLUS,
                     color: ThemedColor::Token(ColorToken::OnSurface),
                     size: Dimension::Px(Fixed::from_int(34)),
-                    grow: 1.0,
+                    grow: 1,
                     height: 52
                 ) [
                     bounce(),

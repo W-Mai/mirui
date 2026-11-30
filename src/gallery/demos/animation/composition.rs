@@ -8,44 +8,35 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
+            grow: 1,
+            style: StylePreset::CENTER,
             padding: Padding::all(12)
         ) {
             View (
                 id: "animation_stage",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 144),
                 max_width: 320,
-                height: 144,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 24,
                 clip_children: true
             ) {
                 Row (
                     id: "animation_header",
-                    width: Dimension::percent(100),
-                    height: 52,
+                    frame: (Dimension::FULL, 52),
                     align: AlignItems::Center,
                     column_gap: 8,
-                    padding: Padding {
-                        top: Dimension::px(12),
-                        right: Dimension::px(16),
-                        bottom: Dimension::px(12),
-                        left: Dimension::px(16),
-                    }
+                    padding: Padding::hv(16, 12)
                 ) {
                     Text (
                         "Tween motion",
-                        grow: 1.0,
+                        grow: 1,
                         font_size: 13,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
                     Text (
                         "Ping-pong",
-                        width: 84,
-                        height: 24,
+                        frame: (84, 24),
                         font_size: 11,
                         bg_color: ColorToken::Outline,
                         text_color: ColorToken::OnSurface,
@@ -57,8 +48,7 @@ pub fn build_widgets() {
                     position: Position::Absolute,
                     left: 18,
                     top: 85,
-                    width: 264,
-                    height: 4,
+                    frame: (264, 4),
                     bg_color: ColorToken::Outline,
                     border_radius: 2
                 )
@@ -68,8 +58,7 @@ pub fn build_widgets() {
                     position: Position::Absolute,
                     left: 18,
                     top: 70,
-                    width: 36,
-                    height: 36
+                    frame: 36
                 ) [
                     AnimateX(
                         Tween::new(

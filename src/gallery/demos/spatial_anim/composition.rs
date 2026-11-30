@@ -8,16 +8,14 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
+            grow: 1,
+            style: StylePreset::CENTER,
             padding: Padding::all(10)
         ) {
             View (
                 id: "spatial_animation_stage",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 280),
                 max_width: 400,
-                height: 280,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18,
                 clip_children: true
@@ -27,13 +25,12 @@ pub fn build_widgets() {
                     position: Position::Absolute,
                     left: 12,
                     top: 12,
-                    width: Dimension::percent(92),
-                    height: 24,
+                    frame: (Dimension::percent(92), 24),
                     column_gap: 10
                 ) {
                     Text (
                         "Tween",
-                        grow: 1.0,
+                        grow: 1,
                         height: 24,
                         font_size: 12,
                         bg_color: ColorToken::Surface,
@@ -43,7 +40,7 @@ pub fn build_widgets() {
                     )
                     Text (
                         "Spring",
-                        grow: 1.0,
+                        grow: 1,
                         height: 24,
                         font_size: 12,
                         bg_color: ColorToken::Surface,
@@ -53,7 +50,7 @@ pub fn build_widgets() {
                     )
                     Text (
                         "Elastic",
-                        grow: 1.0,
+                        grow: 1,
                         height: 24,
                         font_size: 12,
                         bg_color: ColorToken::Surface,
@@ -67,8 +64,7 @@ pub fn build_widgets() {
                         position: Position::Absolute,
                         left: x,
                         top: 52,
-                        width: 2,
-                        height: 190,
+                        frame: (2, 190),
                         bg_color: ColorToken::Outline,
                         border_radius: 1
                     )
@@ -78,8 +74,7 @@ pub fn build_widgets() {
                     position: Position::Absolute,
                     left: 48,
                     top: 48,
-                    width: 22,
-                    height: 22,
+                    frame: 22,
                     border_radius: 11
                 ) [
                     AnimateTweenY(
@@ -98,8 +93,7 @@ pub fn build_widgets() {
                     position: Position::Absolute,
                     left: 160,
                     top: 48,
-                    width: 22,
-                    height: 22,
+                    frame: 22,
                     border_radius: 11
                 ) [
                     SpringBall {
@@ -113,8 +107,7 @@ pub fn build_widgets() {
                     position: Position::Absolute,
                     left: 272,
                     top: 48,
-                    width: 22,
-                    height: 22,
+                    frame: 22,
                     border_radius: 11
                 ) [
                     SpringBall {

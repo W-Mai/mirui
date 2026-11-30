@@ -18,7 +18,7 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 12,
@@ -26,17 +26,16 @@ pub fn build_widgets() {
         ) {
             Text (
                 "Elastic list",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 30),
                 max_width: 420,
-                height: 30,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
             Column (
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 420,
-                grow: 1.0,
+                grow: 1,
                 row_gap: 6,
                 padding: Padding::all(6),
                 bg_color: ColorToken::SurfaceVariant,
@@ -63,10 +62,10 @@ pub fn build_widgets() {
                         column_gap: 12,
                         align: AlignItems::Center
                     ) {
-                        View (width: 8, height: 8, border_radius: 4, bg_color: item.1)
+                        View (frame: 8, border_radius: 4, bg_color: item.1)
                         Text (
                             item.0,
-                            grow: 1.0,
+                            grow: 1,
                             height: 24,
                             font_size: 15,
                             text_color: ColorToken::OnSurface,

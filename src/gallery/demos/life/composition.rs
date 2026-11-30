@@ -14,46 +14,36 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
         Column (
             id: "life_shell",
             bg_color: ColorToken::Surface,
-            grow: 1.0,
-            width: Dimension::percent(100),
+            grow: 1,
+            width: Dimension::FULL,
             padding: Padding::all(14),
             row_gap: 10,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center
+            style: StylePreset::CENTER
         ) {
             Row (
                 id: "life_header",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 44),
                 max_width: 760,
-                height: 44,
                 align: AlignItems::Center,
                 column_gap: 10
             ) {
-                Column (grow: 1.0, row_gap: 2) {
+                Column (grow: 1, row_gap: 2) {
                     Text (
                         "Cellular field",
-                        width: Dimension::percent(100),
-                        height: 24,
+                        frame: (Dimension::FULL, 24),
                         font_size: 20,
                         text_color: ColorToken::OnSurface
                     )
                     Text (
                         "Toroidal life, seeded emitters",
-                        width: Dimension::percent(100),
-                        height: 16,
+                        frame: (Dimension::FULL, 16),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant
                     )
                 }
                 View (
-                    width: 76,
-                    height: 24,
-                    padding: Padding {
-                        top: Dimension::px(5),
-                        right: Dimension::px(8),
-                        bottom: Dimension::px(5),
-                        left: Dimension::px(8),
-                    },
+                    frame: (76, 24),
+                    padding: Padding::hv(8, 5),
                     direction: FlexDirection::Row,
                     align: AlignItems::Center,
                     column_gap: 5,
@@ -61,14 +51,13 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
                     border_radius: 12
                 ) {
                     View (
-                        width: 6,
-                        height: 6,
+                        frame: 6,
                         bg_color: ColorToken::Success,
                         border_radius: 3
                     )
                     Text (
                         "Live",
-                        grow: 1.0,
+                        grow: 1,
                         height: 14,
                         font_size: 12,
                         text_color: ColorToken::OnSurface,
@@ -78,18 +67,18 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
             }
             View (
                 id: "life_stage",
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 760,
                 min_height: 120,
-                grow: 1.0,
+                grow: 1,
                 padding: Padding::all(8),
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18
             ) {
                 View (
                     id: "life_board",
-                    width: Dimension::percent(100),
-                    grow: 1.0,
+                    width: Dimension::FULL,
+                    grow: 1,
                     bg_color: ColorToken::Surface,
                     border_radius: 10,
                     clip_children: true
@@ -99,9 +88,8 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
             }
             Text (
                 "Gosper gun, acorn, glider feed",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 18),
                 max_width: 760,
-                height: 18,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
                 paragraph: ParagraphStyle::label()

@@ -71,8 +71,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
     ui! {
         View (
             id: "marble_settings_panel",
-            width: BOARD_WIDTH,
-            height: BOARD_HEIGHT,
+            frame: (BOARD_WIDTH, BOARD_HEIGHT),
             clip_children: true
         ) [
             MarbleSettingsPanel {
@@ -86,8 +85,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: 42,
                 top: 34,
-                width: 200,
-                height: 14,
+                frame: (200, 14),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -99,8 +97,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: 42,
                 top: 98,
-                width: 200,
-                height: 14,
+                frame: (200, 14),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -111,8 +108,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: 42,
                 top: 167,
-                width: 260,
-                height: 14,
+                frame: (260, 14),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -123,8 +119,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: 42,
                 top: 211,
-                width: 260,
-                height: 14,
+                frame: (260, 14),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -134,8 +129,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: 42,
                 top: 52,
-                width: 380,
-                height: 28,
+                frame: (380, 28),
                 min: Fixed::ZERO,
                 max: Fixed::from_ratio(16, 10),
                 value: ${ model.gravity().to_fixed() },
@@ -148,8 +142,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: 42,
                 top: 116,
-                width: 380,
-                height: 28,
+                frame: (380, 28),
                 min: Fixed::from_int(55),
                 max: Fixed::from_int(160),
                 value: ${ Fixed::from_int(i32::from(model.bpm())) },
@@ -162,8 +155,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: 370,
                 top: 162,
-                width: 54,
-                height: 24,
+                frame: (54, 24),
                 on: ${ model.trails() },
                 on_color: Color::rgb(217, 248, 138),
                 off_color: Color::rgb(69, 87, 70),
@@ -178,8 +170,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: 370,
                 top: 206,
-                width: 54,
-                height: 24,
+                frame: (54, 24),
                 on: ${ model.feedback() },
                 on_color: Color::rgb(217, 248, 138),
                 off_color: Color::rgb(69, 87, 70),

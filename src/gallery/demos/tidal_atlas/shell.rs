@@ -355,8 +355,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 9,
-            width: 96,
-            height: 14,
+            frame: (96, 14),
             font_size: 10,
             text_color: TEXT,
             paragraph: label()
@@ -369,8 +368,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: 414,
             top: 4,
-            width: 28,
-            height: 24,
+            frame: (28, 24),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(model.can_undo()) },
@@ -387,8 +385,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: 446,
             top: 4,
-            width: 28,
-            height: 24,
+            frame: (28, 24),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -411,8 +408,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 32,
-            width: PANEL_W,
-            height: 14,
+            frame: (PANEL_W, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: label()
@@ -426,8 +422,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 49,
-            width: 70,
-            height: 24,
+            frame: (70, 24),
             font_size: 20,
             text_color: ACCENT,
             paragraph: label()
@@ -441,8 +436,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: 384,
             top: 46,
-            width: 90,
-            height: 14,
+            frame: (90, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: end()
@@ -456,8 +450,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: 384,
             top: 60,
-            width: 90,
-            height: 14,
+            frame: (90, 14),
             font_size: 10,
             text_color: TEXT,
             paragraph: end()
@@ -473,8 +466,7 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X + 6,
             top: 81,
-            width: 84,
-            height: 14,
+            frame: (84, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: label()
@@ -493,8 +485,7 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X + 90,
             top: 81,
-            width: 66,
-            height: 14,
+            frame: (66, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: end()
@@ -513,8 +504,7 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X + 6,
             top: 95,
-            width: 116,
-            height: 14,
+            frame: (116, 14),
             font_size: 10,
             text_color: TEXT,
             paragraph: label()
@@ -533,8 +523,7 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X + 122,
             top: 95,
-            width: 34,
-            height: 14,
+            frame: (34, 14),
             font_size: 10,
             text_color: ACCENT,
             paragraph: end()
@@ -552,8 +541,7 @@ fn rack_slot(model: model!(TideModel), slot: u8) -> Entity {
             position: Position::Absolute,
             left: PANEL_X + i32::from(slot) * RACK_PITCH,
             top: RACK_Y - 4,
-            width: CELL,
-            height: CELL + 4,
+            frame: (CELL, CELL + 4),
             size: ButtonSize::Compact,
             normal_color: CLEAR,
             pressed_color: Color::rgba(223, 186, 118, 70),
@@ -571,8 +559,7 @@ fn compose_rack(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320
+            frame: (480, 320)
         ) {
             rack_slot (model, 0)
             rack_slot (model, 1)
@@ -596,8 +583,7 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 172,
-            width: PANEL_W,
-            height: 14,
+            frame: (PANEL_W, 14),
             font_size: 10,
             text_color: ACCENT,
             paragraph: label()
@@ -611,8 +597,7 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 186,
-            width: PANEL_W,
-            height: 14,
+            frame: (PANEL_W, 14),
             font_size: 10,
             text_color: TEXT,
             paragraph: label()
@@ -626,8 +611,7 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 200,
-            width: PANEL_W,
-            height: 14,
+            frame: (PANEL_W, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: label()
@@ -641,8 +625,7 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 214,
-            width: PANEL_W,
-            height: 14,
+            frame: (PANEL_W, 14),
             font_size: 10,
             text_color: ACCENT,
             paragraph: label()
@@ -661,8 +644,7 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 232,
-            width: 72,
-            height: 28,
+            frame: (72, 28),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(model.rerolls() > 0) },
@@ -681,8 +663,7 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X + 76,
             top: 232,
-            width: PANEL_W - 76,
-            height: 28,
+            frame: (PANEL_W - 76, 28),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ if model.pending().is_some() { ACCENT } else { control_color(false) } },
@@ -701,8 +682,7 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 232,
-            width: PANEL_W,
-            height: 28,
+            frame: (PANEL_W, 28),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ACCENT,
@@ -720,8 +700,7 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 266,
-            width: 124,
-            height: 14,
+            frame: (124, 14),
             font_size: 10,
             text_color: ACCENT,
             paragraph: label()
@@ -735,8 +714,7 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X + 124,
             top: 266,
-            width: 36,
-            height: 14,
+            frame: (36, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: end()
@@ -750,8 +728,7 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: PANEL_X,
             top: 291,
-            width: PANEL_W,
-            height: 14,
+            frame: (PANEL_W, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: label()
@@ -770,8 +747,7 @@ fn cell_gain(model: model!(TideModel), index: usize) -> Entity {
             position: Position::Absolute,
             left: cell_origin(index).0,
             top: ${ cell_origin(index).1 + GAIN_TOP - i32::from(model.gain_lift()) },
-            width: CELL,
-            height: 14,
+            frame: (CELL, 14),
             font_size: 10,
             text_color: ${ eighths(ACCENT, model.gain_alpha()) },
             paragraph: center()
@@ -786,8 +762,7 @@ fn gain_row(model: model!(TideModel), row: usize) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320
+            frame: (480, 320)
         ) {
             cell_gain (model, row * 6)
             cell_gain (model, row * 6 + 1)
@@ -807,8 +782,7 @@ fn compose_gains(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320
+            frame: (480, 320)
         ) {
             gain_row (model, 0)
             gain_row (model, 1)
@@ -830,8 +804,7 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: 35,
             top: 52,
-            width: 370,
-            height: 24,
+            frame: (370, 24),
             font_size: 20,
             text_color: TEXT,
             paragraph: label()
@@ -845,8 +818,7 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: 35,
             top: 77,
-            width: 385,
-            height: 14,
+            frame: (385, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: label()
@@ -859,8 +831,7 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
             position: Position::Absolute,
             left: 421,
             top: 50,
-            width: 26,
-            height: 24,
+            frame: (26, 24),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -882,8 +853,7 @@ fn perk_card(model: model!(TideModel), slot: usize, left: i32) -> Entity {
             position: Position::Absolute,
             left: left,
             top: 181,
-            width: 132,
-            height: 86,
+            frame: (132, 86),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: BACKGROUND,
@@ -910,8 +880,7 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             position: Position::Absolute,
             left: 35,
             top: 108,
-            width: 130,
-            height: 36,
+            frame: (130, 36),
             font_size: 30,
             text_color: ACCENT,
             paragraph: label()
@@ -940,8 +909,7 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             position: Position::Absolute,
             left: 180,
             top: 112,
-            width: 250,
-            height: 14,
+            frame: (250, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: label()
@@ -961,8 +929,7 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             position: Position::Absolute,
             left: 180,
             top: 128,
-            width: 250,
-            height: 14,
+            frame: (250, 14),
             font_size: 10,
             text_color: ACCENT,
             paragraph: label()
@@ -974,8 +941,7 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320
+            frame: (480, 320)
         ) {
             perk_card (model, 0, 35)
             perk_card (model, 1, 174)
@@ -993,8 +959,7 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             position: Position::Absolute,
             left: 35,
             top: 225,
-            width: 410,
-            height: 42,
+            frame: (410, 42),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ACCENT,
@@ -1014,8 +979,7 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             position: Position::Absolute,
             left: 35,
             top: 225,
-            width: 410,
-            height: 42,
+            frame: (410, 42),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ACCENT,
@@ -1044,8 +1008,7 @@ fn voyage_row(model: model!(TideModel), index: usize) -> Entity {
             position: Position::Absolute,
             left: 45,
             top: 106 + 24 * index as i32,
-            width: 390,
-            height: 20,
+            frame: (390, 20),
             font_size: 10,
             text_color: ${ if index == usize::from(model.chapter()) { ACCENT } else { TEXT } },
             paragraph: label()
@@ -1062,8 +1025,7 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320
+            frame: (480, 320)
         ) {
             voyage_row (model, 0)
             voyage_row (model, 1)
@@ -1081,8 +1043,7 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                 position: Position::Absolute,
                 left: 45,
                 top: 212,
-                width: 390,
-                height: 14,
+                frame: (390, 14),
                 font_size: 10,
                 text_color: ACCENT,
                 paragraph: label()
@@ -1095,8 +1056,7 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                 position: Position::Absolute,
                 left: 45,
                 top: 236,
-                width: 390,
-                height: 14,
+                frame: (390, 14),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: label()
@@ -1109,8 +1069,7 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                 position: Position::Absolute,
                 left: 45,
                 top: 252,
-                width: 390,
-                height: 14,
+                frame: (390, 14),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: label()
@@ -1127,8 +1086,7 @@ fn compose_modal(model: model!(TideModel), record: model!(TideRecord)) -> Entity
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             clip_children: true,
             visible: ${ model.modal() != TideModal::None }
         ) [
@@ -1147,7 +1105,7 @@ fn compose_modal(model: model!(TideModel), record: model!(TideRecord)) -> Entity
 #[compose]
 pub(super) fn build_widgets(model: model!(TideModel), record: model!(TideRecord)) {
     ui! {
-        View (id: "tide_surface", width: 480, height: 320, clip_children: true) [
+        View (id: "tide_surface", frame: (480, 320), clip_children: true) [
             TideSurface {
                 model: model.clone(),
             },
@@ -1159,8 +1117,7 @@ pub(super) fn build_widgets(model: model!(TideModel), record: model!(TideRecord)
                 position: Position::Absolute,
                 left: 0,
                 top: 0,
-                width: 480,
-                height: 320
+                frame: (480, 320)
             ) {
                 compose_header (model)
                 compose_forecast (model)

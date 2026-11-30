@@ -21,13 +21,12 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(12),
             bg_color: ColorToken::Surface
         ) {
             Row (
-                width: Dimension::percent(100),
-                height: 34,
+                frame: (Dimension::FULL, 34),
                 padding: Padding {
                     left: Dimension::px(6),
                     right: Dimension::px(6),
@@ -37,15 +36,14 @@ pub fn build_widgets() {
             ) {
                 Text (
                     "Flight study",
-                    grow: 1.0,
+                    grow: 1,
                     font_size: 16,
                     text_color: ColorToken::OnSurface,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
                 Text (
                     "Vector, live",
-                    width: 96,
-                    height: 24,
+                    frame: (96, 24),
                     font_size: 12,
                     bg_color: ColorToken::SurfaceVariant,
                     text_color: ColorToken::OnSurfaceVariant,
@@ -53,7 +51,7 @@ pub fn build_widgets() {
                     paragraph: ParagraphStyle::label()
                 )
             }
-            Butterfly (grow: 1.0, width: Dimension::percent(100)) [
+            Butterfly (grow: 1.0, width: Dimension::FULL) [
                 Flap(turn_every(760)),
                 DriftX(turn_every(6200)),
                 DriftY(turn_every(3800)),

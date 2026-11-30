@@ -6,11 +6,11 @@ use crate::prelude::*;
 use crate::ui::widgets::{Button, Checkbox, Placeholder, Text, TextEditing, TextInput};
 
 fn form_width() -> StylePreset {
-    style!(width: Dimension::percent(100), max_width: 280)
+    style!(width: Dimension::FULL, max_width: 280)
 }
 
 fn submit_style() -> StylePreset {
-    style!(width: Dimension::percent(100), max_width: 280, font_size: 16, height: 44, border_radius: 22)
+    style!(frame: (Dimension::FULL, 44), max_width: 280, font_size: 16, border_radius: 22)
 }
 
 #[compose]
@@ -58,14 +58,13 @@ pub fn build_widgets() {
                 column_gap: 10
             ) {
                 Checkbox (
-                    width: 24,
-                    height: 24,
+                    frame: 24,
                     border_radius: 8,
                     unchecked_color: ColorToken::Outline
                 ) on Toggled { agreement_changed.set(event.now); }
                 Text (
                     "I agree to continue",
-                    grow: 1.0,
+                    grow: 1,
                     font_size: 14,
                     text_color: ColorToken::OnSurface
                 )
@@ -75,7 +74,7 @@ pub fn build_widgets() {
                     "Ready to submit",
                     id: "state_form_submit_ready",
                     style: primary_action(),
-                    width: Dimension::percent(100),
+                    width: Dimension::FULL,
                     max_width: 280,
                     font_size: 16
                 )

@@ -75,7 +75,7 @@ fn column_style() -> Style {
 fn row_style(height: i32) -> Style {
     Style {
         layout: LayoutStyle {
-            width: Dimension::percent(100),
+            width: Dimension::FULL,
             max_width: Dimension::px(420),
             height: Dimension::px(height),
             ..Default::default()

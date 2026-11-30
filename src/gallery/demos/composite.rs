@@ -24,40 +24,37 @@ const FG: i32 = 52;
 pub fn build_widgets() {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             bg_color: ColorToken::Surface,
             padding: Padding::all(12),
             align: AlignItems::Center
         ) {
             Text (
                 "Composite modes",
-                width: Dimension::percent(100),
-                height: 30,
+                frame: (Dimension::FULL, 30),
                 font_size: 20,
                 text_color: ColorToken::OnSurface
             )
             Text (
                 "Each tile blends the same image over red, green, blue, and black bands.",
-                width: Dimension::percent(100),
-                height: 34,
+                frame: (Dimension::FULL, 34),
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant
             )
             Row (
                 id: "composite_grid",
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 760,
                 justify: JustifyContent::Center,
                 align: AlignItems::FlexStart,
                 wrap: FlexWrap::Wrap,
-                grow: 1.0,
+                grow: 1,
                 row_gap: 8,
                 column_gap: 8
             ) {
                 walk MODES.iter() with cell {
                     Column (
-                        width: CARD_W,
-                        height: CARD_H,
+                        frame: (CARD_W, CARD_H),
                         padding: Padding::all(6),
                         align: AlignItems::Center,
                         row_gap: 4,
@@ -65,46 +62,39 @@ pub fn build_widgets() {
                         border_radius: 14
                     ) {
                         View (
-                            width: CELL_W,
-                            height: CELL_H,
+                            frame: (CELL_W, CELL_H),
                             border_radius: 10,
                             direction: FlexDirection::Row,
                             clip_children: true
                         ) {
                             View (
                                 bg_color: Color::rgb(220, 40, 40),
-                                width: CELL_W / 4,
-                                height: CELL_H
+                                frame: (CELL_W / 4, CELL_H)
                             )
                             View (
                                 bg_color: Color::rgb(40, 200, 80),
-                                width: CELL_W / 4,
-                                height: CELL_H
+                                frame: (CELL_W / 4, CELL_H)
                             )
                             View (
                                 bg_color: Color::rgb(60, 110, 230),
-                                width: CELL_W / 4,
-                                height: CELL_H
+                                frame: (CELL_W / 4, CELL_H)
                             )
                             View (
                                 bg_color: Color::rgb(20, 20, 20),
-                                width: CELL_W / 4,
-                                height: CELL_H
+                                frame: (CELL_W / 4, CELL_H)
                             )
                             Image (
                                 position: Position::Absolute,
                                 left: (CELL_W - FG) / 2,
                                 top: (CELL_H - FG) / 2,
-                                width: FG,
-                                height: FG,
+                                frame: FG,
                                 src: "thumbs_up",
                                 composite: cell.1
                             )
                         }
                         Text (
                             cell.0,
-                            width: Dimension::percent(100),
-                            height: 18,
+                            frame: (Dimension::FULL, 18),
                             font_size: 11,
                             text_color: ColorToken::OnSurface,
                             paragraph: ParagraphStyle::label()

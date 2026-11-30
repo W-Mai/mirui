@@ -21,111 +21,107 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
     let board: LifeBoard = life::seeded_board(cols, rows);
 
     ui! {
-        View (
-            id: "compact_life_shell",
-            grow: 1.0,
-            direction: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                super::compact_layout::shell_direction(compact_life_shell.width, compact_life_shell.height)
-            },
-            padding: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                super::compact_layout::padding(compact_life_shell.width, compact_life_shell.height, 3, 4)
-            },
-            row_gap: 4,
-            column_gap: 4,
-            bg_color: ColorToken::Surface
-        ) {
             View (
-                id: "compact_life_header",
-                width: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                    super::compact_layout::header_width(compact_life_shell.width, compact_life_shell.height, 36)
+    id: "compact_life_shell",
+    grow: 1,
+    direction: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                    super::compact_layout::shell_direction(compact_life_shell.width, compact_life_shell.height)
                 },
-                height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                    super::compact_layout::header_height(compact_life_shell.width, compact_life_shell.height)
+    padding: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                    super::compact_layout::padding(compact_life_shell.width, compact_life_shell.height, 3, 4)
                 },
-                direction: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                    super::compact_layout::header_direction(compact_life_shell.width, compact_life_shell.height)
-                },
-                align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                row_gap: 3,
-                column_gap: 4
-            ) {
+    row_gap: 4,
+    column_gap: 4,
+    bg_color: ColorToken::Surface
+    ) {
                 View (
-                    id: "compact_life_marker",
-                    width: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                        super::compact_layout::marker_width(compact_life_shell.width, compact_life_shell.height)
+    id: "compact_life_header",
+    width: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                        super::compact_layout::header_width(compact_life_shell.width, compact_life_shell.height, 36)
                     },
-                    height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                        super::compact_layout::marker_height(compact_life_shell.width, compact_life_shell.height)
+    height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                        super::compact_layout::header_height(compact_life_shell.width, compact_life_shell.height)
                     },
-                    bg_color: ColorToken::Success,
-                    border_radius: 2
-                )
-                Text (
-                    id: "compact_life_title",
-                    "LIFE",
-                    grow: 1.0,
-                    width: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                        super::compact_layout::title_width(compact_life_shell.width, compact_life_shell.height)
+    direction: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                        super::compact_layout::header_direction(compact_life_shell.width, compact_life_shell.height)
                     },
-                    height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                        super::compact_layout::title_height(compact_life_shell.width, compact_life_shell.height)
-                    },
-                    font: FontToken::Default,
-                    font_size: 6,
-                    text_color: ColorToken::OnSurface,
-                    paragraph: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                        label(super::compact_layout::text_align(compact_life_shell.width, compact_life_shell.height))
-                    }
-                )
-                Text (
-                    id: "compact_life_mode",
-                    "LOOP",
-                    width: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                        super::compact_layout::mode_width(compact_life_shell.width, compact_life_shell.height, 28)
-                    },
-                    height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                        super::compact_layout::mode_height(compact_life_shell.width, compact_life_shell.height)
-                    },
-                    font: FontToken::Default,
-                    font_size: 6,
-                    text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                        label(super::compact_layout::mode_align(compact_life_shell.width, compact_life_shell.height))
-                    }
-                )
-            }
-            View (
-                id: "compact_life_stage",
-                grow: 1.0,
-                min_width: 0,
-                min_height: 0,
-                width: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                    super::compact_layout::content_width(compact_life_shell.width, compact_life_shell.height)
-                },
-                height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
-                    super::compact_layout::content_height(compact_life_shell.width, compact_life_shell.height)
-                },
-                padding: Padding::all(2),
-                bg_color: ColorToken::SurfaceVariant,
-                border_color: ColorToken::Outline,
-                border_width: 1,
-                border_radius: 8
-            ) {
+    style: StylePreset::CENTER,
+    row_gap: 3,
+    column_gap: 4
+    ) {
+                    View (
+                        id: "compact_life_marker",
+                        width: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                            super::compact_layout::marker_width(compact_life_shell.width, compact_life_shell.height)
+                        },
+                        height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                            super::compact_layout::marker_height(compact_life_shell.width, compact_life_shell.height)
+                        },
+                        bg_color: ColorToken::Success,
+                        border_radius: 2
+                    )
+                    Text (
+    id: "compact_life_title",
+    "LIFE",
+    grow: 1,
+    width: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                            super::compact_layout::title_width(compact_life_shell.width, compact_life_shell.height)
+                        },
+    height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                            super::compact_layout::title_height(compact_life_shell.width, compact_life_shell.height)
+                        },
+    font: FontToken::Default,
+    font_size: 6,
+    text_color: ColorToken::OnSurface,
+    paragraph: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                            label(super::compact_layout::text_align(compact_life_shell.width, compact_life_shell.height))
+                        }
+    )
+                    Text (
+                        id: "compact_life_mode",
+                        "LOOP",
+                        width: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                            super::compact_layout::mode_width(compact_life_shell.width, compact_life_shell.height, 28)
+                        },
+                        height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                            super::compact_layout::mode_height(compact_life_shell.width, compact_life_shell.height)
+                        },
+                        font: FontToken::Default,
+                        font_size: 6,
+                        text_color: ColorToken::OnSurfaceVariant,
+                        paragraph: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                            label(super::compact_layout::mode_align(compact_life_shell.width, compact_life_shell.height))
+                        }
+                    )
+                }
                 View (
-                    id: "compact_life_board",
-                    grow: 1.0,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100),
-                    bg_color: ColorToken::Surface,
-                    border_radius: 5,
-                    clip_children: true
-                ) [
-                    board,
-                ]
+    id: "compact_life_stage",
+    style: StylePreset::EXPAND,
+    width: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                        super::compact_layout::content_width(compact_life_shell.width, compact_life_shell.height)
+                    },
+    height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
+                        super::compact_layout::content_height(compact_life_shell.width, compact_life_shell.height)
+                    },
+    padding: Padding::all(2),
+    bg_color: ColorToken::SurfaceVariant,
+    border_color: ColorToken::Outline,
+    border_width: 1,
+    border_radius: 8
+    ) {
+                    View (
+    id: "compact_life_board",
+    grow: 1,
+    style: StylePreset::FILL,
+    bg_color: ColorToken::Surface,
+    border_radius: 5,
+    clip_children: true
+    ) [
+                        board,
+                    ]
+                }
             }
-        }
-    };
+        };
 }
 
 pub fn install<B, F>(app: &mut App<B, F>, parent: Entity)

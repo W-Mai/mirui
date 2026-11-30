@@ -14,13 +14,13 @@ fn editor_style() -> StylePreset {
 #[compose]
 pub fn build_widgets(model: model!(EditorLab)) {
     ui! {
-        Column (grow: 1.0, padding: Padding::all(20), row_gap: 8) {
+        Column (grow: 1, padding: Padding::all(20), row_gap: 8) {
             Text ("EDITOR LAB", height: 32, font_size: 22)
             Text ("01 / SEARCH", height: 20, font_size: 12, text_color: ColorToken::Primary)
             SearchEditor (
                 id: "editor_search",
                 document: Some(model.search()),
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 style: editor_style()
             ) [
                 Placeholder("Filter tools..."),
@@ -40,7 +40,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
             }
             Text ("02 / COMMAND", height: 20, font_size: 12, text_color: ColorToken::Success)
             Row (height: 40, align: AlignItems::Center, column_gap: 8) {
-                Text (">", width: 20, height: 28, text_color: ColorToken::Success)
+                Text (">", frame: (20, 28), text_color: ColorToken::Success)
                 CommandEditor (
                     id: "editor_command",
                     document: Some(model.command()),
@@ -70,7 +70,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
             SharedEditor (
                 id: "editor_shared_a",
                 document: Some(model.shared()),
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 style: editor_style()
             ) on ClipboardFinished(|event: event!(ClipboardFinished)| {
                 model.clipboard_finished(event.result);
@@ -78,7 +78,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
             SharedEditor (
                 id: "editor_shared_b",
                 document: Some(model.shared()),
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 style: editor_style()
             )
             shared_actions (model.clone(), id("editor_shared_a"))
@@ -106,8 +106,7 @@ fn shared_actions(model: model!(EditorLab), editor: Entity) -> Entity {
             ] on Tap { commands!().clipboard().paste(editor); }
             Button (
                 id: "editor_replace",
-                height: 34,
-                width: 112,
+                frame: (112, 34),
                 style: EDITOR_ACTION,
                 text: "Replace text"
             ) [

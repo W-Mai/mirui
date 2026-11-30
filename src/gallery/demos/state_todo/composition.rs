@@ -5,10 +5,10 @@ use crate::prelude::*;
 use crate::ui::icons::ICON_CHECK;
 use crate::ui::widgets::{Button, Icon, ParagraphStyle, Text};
 
-const ACTION: StylePreset = style!(grow: 1.0, border_radius: 17);
+const ACTION: StylePreset = style!(grow: 1, border_radius: 17);
 
 fn list_width() -> StylePreset {
-    style!(width: Dimension::percent(100), max_width: 280)
+    style!(width: Dimension::FULL, max_width: 280)
 }
 
 #[compose]
@@ -25,7 +25,7 @@ fn todo_row(item: model!(TodoItemModel)) -> Entity {
         ) {
             Text (
                 text: title,
-                grow: 1.0,
+                grow: 1,
                 paragraph: ParagraphStyle::label()
             )
             Icon (
@@ -34,8 +34,7 @@ fn todo_row(item: model!(TodoItemModel)) -> Entity {
                 position: Position::Absolute,
                 left: 12,
                 top: 10,
-                width: 20,
-                height: 20,
+                frame: 20,
                 visible: ${ item.completed() }
             )
         } on Tap { item.toggle(); }
@@ -46,7 +45,7 @@ fn todo_row(item: model!(TodoItemModel)) -> Entity {
 pub fn build_widgets(todo: model!(TodoModel)) {
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 8
@@ -93,7 +92,7 @@ pub fn build_widgets(todo: model!(TodoModel)) {
                 ) on Tap { todo.clear_completed(); }
             }
             Column (
-                grow: 1.0,
+                grow: 1,
                 style: list_width(),
                 row_gap: 8,
                 clip_children: true

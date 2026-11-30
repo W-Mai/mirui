@@ -22,7 +22,7 @@ fn tile_color(row: i32, col: i32) -> Color {
 #[compose]
 pub fn build_widgets() {
     ui! {
-        View (grow: 1.0) {
+        View (grow: 1) {
             walk 0..3i32 with row {
                 walk 0..4i32 with col {
                     View (
@@ -30,8 +30,7 @@ pub fn build_widgets() {
                         position: Position::Absolute,
                         left: col * 32,
                         top: row * 32,
-                        width: 32,
-                        height: 32
+                        frame: 32
                     )
                 }
             }
@@ -44,8 +43,7 @@ pub fn build_widgets() {
             position: Position::Absolute,
             left: 8,
             top: 8,
-            width: 40,
-            height: 14
+            frame: (40, 14)
         )
     };
 
@@ -54,8 +52,7 @@ pub fn build_widgets() {
             position: Position::Absolute,
             left: 8,
             top: 24,
-            width: 40,
-            height: 14
+            frame: (40, 14)
         ) [
             MirrorOf::new(m_source).with_fade(180),
         ]
@@ -67,8 +64,7 @@ pub fn build_widgets() {
             position: Position::Absolute,
             left: 8,
             top: 58,
-            width: 112,
-            height: 14,
+            frame: (112, 14),
             font_size: 8,
             text_color: Color::rgb(255, 255, 255),
             paragraph: ParagraphStyle::label()
@@ -83,8 +79,7 @@ pub fn build_widgets() {
             position: Position::Absolute,
             left: GLASS_MARGIN,
             top: 50,
-            width: GLASS_W,
-            height: 30
+            frame: (GLASS_W, 30)
         ) [
             BackgroundBlur::new(2),
             GlassX(

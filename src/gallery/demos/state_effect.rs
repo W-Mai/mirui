@@ -38,7 +38,7 @@ pub fn build_widgets() {
                 "Bump value",
                 style: primary_action(),
                 font_size: 16,
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 180
             ) on Tap { bump.update(|v| *v += 1); }
         }

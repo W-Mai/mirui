@@ -638,8 +638,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 4,
             top: 3,
-            width: 164,
-            height: 24,
+            frame: (164, 24),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: DEEP,
@@ -656,8 +655,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 174,
             top: 3,
-            width: 50,
-            height: 24,
+            frame: (50, 24),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ tab_color(OrbitPage::Map, model.page()) },
@@ -675,8 +673,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 226,
             top: 3,
-            width: 66,
-            height: 24,
+            frame: (66, 24),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ tab_color(OrbitPage::Plan, model.page()) },
@@ -693,8 +690,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 294,
             top: 3,
-            width: 50,
-            height: 24,
+            frame: (50, 24),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ tab_color(OrbitPage::Record, model.page()) },
@@ -712,8 +708,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 348,
             top: 8,
-            width: 60,
-            height: 14,
+            frame: (60, 14),
             font_size: 10,
             text_color: LINE,
             paragraph: end_style()
@@ -726,8 +721,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 414,
             top: 3,
-            width: 28,
-            height: 24,
+            frame: (28, 24),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: DEEP,
@@ -744,8 +738,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 446,
             top: 3,
-            width: 30,
-            height: 24,
+            frame: (30, 24),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: DEEP,
@@ -766,8 +759,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 284
+            frame: (480, 284)
         ) {
             Text (
                 text: ${
@@ -781,8 +773,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 8,
                 top: 35,
-                width: 300,
-                height: 14,
+                frame: (300, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
                 paragraph: label_style()
@@ -801,8 +792,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 8,
                 top: 50,
-                width: 300,
-                height: 14,
+                frame: (300, 14),
                 font_size: 10,
                 text_color: ORANGE,
                 paragraph: label_style()
@@ -814,8 +804,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 386,
                 top: 35,
-                width: 88,
-                height: 14,
+                frame: (88, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
                 paragraph: label_style()
@@ -827,8 +816,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 386,
                 top: 56,
-                width: 88,
-                height: 14,
+                frame: (88, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
                 paragraph: label_style()
@@ -840,8 +828,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 386,
                 top: 78,
-                width: 88,
-                height: 14,
+                frame: (88, 14),
                 font_size: 10,
                 text_color: LINE,
                 paragraph: label_style()
@@ -853,8 +840,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 386,
                 top: 93,
-                width: 88,
-                height: 14,
+                frame: (88, 14),
                 font_size: 10,
                 text_color: LINE,
                 paragraph: label_style()
@@ -872,8 +858,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 4,
                 top: 256,
-                width: 80,
-                height: 24,
+                frame: (80, 24),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: SPACE,
@@ -889,8 +874,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 120,
                 top: 261,
-                width: 240,
-                height: 14,
+                frame: (240, 14),
                 font_size: 10,
                 text_color: LINE,
                 paragraph: center_style()
@@ -902,8 +886,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 434,
                 top: 256,
-                width: 42,
-                height: 24,
+                frame: (42, 24),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: SPACE,
@@ -923,8 +906,7 @@ fn node_row(model: model!(OrbitModel), index: usize) -> Entity {
             position: Position::Absolute,
             left: 8,
             top: 54 + 44 * index as i32,
-            width: 300,
-            height: 38
+            frame: (300, 38)
         ) {
             Text (
                 text: ${
@@ -937,8 +919,7 @@ fn node_row(model: model!(OrbitModel), index: usize) -> Entity {
                 position: Position::Absolute,
                 left: 14,
                 top: 12,
-                width: 240,
-                height: 14,
+                frame: (240, 14),
                 font_size: 10,
                 text_color: ${ if model.queue()[index].is_some() { INK } else { MUTED } },
                 paragraph: label_style()
@@ -949,8 +930,7 @@ fn node_row(model: model!(OrbitModel), index: usize) -> Entity {
                 position: Position::Absolute,
                 left: 264,
                 top: 7,
-                width: 30,
-                height: 24,
+                frame: (30, 24),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: INK,
@@ -972,8 +952,7 @@ fn delay_step(model: model!(OrbitModel), label: &'static str, left: i32, delta: 
             position: Position::Absolute,
             left: left,
             top: 88,
-            width: 34,
-            height: 26,
+            frame: (34, 26),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: DEEP,
@@ -994,8 +973,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 284
+            frame: (480, 284)
         ) {
             Text (
                 text: ${ format_args!("{}  {} / 3", tr!(en : "NODES", zh : "节点"), model.queue_len()) },
@@ -1004,8 +982,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 12,
                 top: 37,
-                width: 200,
-                height: 14,
+                frame: (200, 14),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: label_style()
@@ -1022,8 +999,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 12,
                 top: 192,
-                width: 296,
-                height: 14,
+                frame: (296, 14),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: label_style()
@@ -1033,8 +1009,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 326,
                 top: 38,
-                width: 70,
-                height: 14,
+                frame: (70, 14),
                 font_size: 10,
                 text_color: LINE,
                 paragraph: label_style()
@@ -1051,8 +1026,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 396,
                 top: 38,
-                width: 76,
-                height: 14,
+                frame: (76, 14),
                 font_size: 10,
                 text_color: LINE,
                 paragraph: end_style()
@@ -1064,8 +1038,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 326,
                 top: 56,
-                width: 146,
-                height: 24,
+                frame: (146, 24),
                 font_size: 20,
                 text_color: BACKGROUND,
                 paragraph: center_style()
@@ -1086,8 +1059,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 326,
                 top: 128,
-                width: 146,
-                height: 14,
+                frame: (146, 14),
                 font_size: 10,
                 text_color: ORANGE,
                 paragraph: label_style()
@@ -1100,8 +1072,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 326,
                 top: 160,
-                width: 146,
-                height: 45,
+                frame: (146, 45),
                 font_size: 10,
                 text_color: LINE,
                 paragraph: body_style()
@@ -1124,8 +1095,7 @@ fn log_line(model: model!(OrbitModel), line: usize) -> Entity {
             position: Position::Absolute,
             left: 348,
             top: 58 + 18 * line as i32,
-            width: 124,
-            height: 14,
+            frame: (124, 14),
             font_size: 10,
             text_color: INK,
             paragraph: label_style()
@@ -1142,16 +1112,14 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 284
+            frame: (480, 284)
         ) {
             Text (
                 tr!(en : "RADIUS · 30 s", zh : "距离 · 30 s"),
                 position: Position::Absolute,
                 left: 10,
                 top: 37,
-                width: 160,
-                height: 12,
+                frame: (160, 12),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: label_style()
@@ -1163,8 +1131,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 230,
                 top: 37,
-                width: 100,
-                height: 12,
+                frame: (100, 12),
                 font_size: 10,
                 text_color: ORANGE,
                 paragraph: end_style()
@@ -1174,8 +1141,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 10,
                 top: 157,
-                width: 160,
-                height: 12,
+                frame: (160, 12),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: label_style()
@@ -1187,8 +1153,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 230,
                 top: 157,
-                width: 100,
-                height: 12,
+                frame: (100, 12),
                 font_size: 10,
                 text_color: CYAN,
                 paragraph: end_style()
@@ -1199,8 +1164,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 10,
                 top: 94,
-                width: 320,
-                height: 14,
+                frame: (320, 14),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: center_style()
@@ -1210,8 +1174,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 348,
                 top: 40,
-                width: 120,
-                height: 12,
+                frame: (120, 12),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: label_style()
@@ -1229,8 +1192,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 348,
                 top: 258,
-                width: 124,
-                height: 14,
+                frame: (124, 14),
                 font_size: 10,
                 text_color: ORANGE,
                 paragraph: label_style()
@@ -1254,8 +1216,7 @@ fn dv_step(
             position: Position::Absolute,
             left: left,
             top: FOOTER_BUTTON,
-            width: width,
-            height: 28,
+            frame: (width, 28),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: INK,
@@ -1276,8 +1237,7 @@ fn angle_step(model: model!(OrbitModel), label: &'static str, left: i32, delta: 
             position: Position::Absolute,
             left: left,
             top: FOOTER_BUTTON,
-            width: 30,
-            height: 28,
+            frame: (30, 28),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: INK,
@@ -1300,8 +1260,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 6,
             top: FOOTER_BUTTON,
-            width: 30,
-            height: 28,
+            frame: (30, 28),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(true, run_enabled(model.status(), model.has_next())) },
@@ -1317,8 +1276,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320
+            frame: (480, 320)
         ) {
             dv_step (model, "－1", 42, 24, -10)
             dv_step (model, "－.2", 68, 26, -2)
@@ -1329,8 +1287,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: DV_BOX.0,
                 top: FOOTER_BUTTON + 7,
-                width: DV_BOX.1,
-                height: 14,
+                frame: (DV_BOX.1, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
                 paragraph: center_style()
@@ -1345,8 +1302,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: ANGLE_BOX.0,
                 top: FOOTER_BUTTON + 7,
-                width: ANGLE_BOX.1,
-                height: 14,
+                frame: (ANGLE_BOX.1, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
                 paragraph: center_style()
@@ -1358,8 +1314,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 304,
                 top: FOOTER_BUTTON,
-                width: 26,
-                height: 28,
+                frame: (26, 28),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: INK,
@@ -1377,8 +1332,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320
+            frame: (480, 320)
         ) {
             Button (
                 text: ${ burn_label(model.burn_block()) },
@@ -1387,8 +1341,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 336,
                 top: FOOTER_BUTTON,
-                width: 68,
-                height: 28,
+                frame: (68, 28),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: ${ control_color(true, model.burn_block().is_none()) },
@@ -1410,8 +1363,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 408,
                 top: FOOTER_BUTTON,
-                width: 66,
-                height: 28,
+                frame: (66, 28),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: ${ if model.eligible() { CYAN } else { DEEP } },
@@ -1437,8 +1389,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 336,
             top: FOOTER_BUTTON,
-            width: 138,
-            height: 28,
+            frame: (138, 28),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(true, model.schedule_block().is_none()) },
@@ -1464,8 +1415,7 @@ fn mission_tile(model: model!(OrbitModel), mission: u8) -> Entity {
             position: Position::Absolute,
             left: 50 + 97 * i32::from(mission % 4),
             top: 114 + 70 * i32::from(mission / 4),
-            width: 89,
-            height: 62,
+            frame: (89, 62),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(model.mission() == mission, true) },
@@ -1491,8 +1441,7 @@ fn brief_goal(model: model!(OrbitModel), index: usize) -> Entity {
             position: Position::Absolute,
             left: 55,
             top: 148 + 14 * index as i32,
-            width: 370,
-            height: 14,
+            frame: (370, 14),
             font_size: 10,
             text_color: INK,
             paragraph: label_style()
@@ -1509,8 +1458,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320
+            frame: (480, 320)
         ) [
             OrbitModalSurface {
                 model: model.clone(),
@@ -1522,8 +1470,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 0,
                 top: 0,
-                width: 480,
-                height: 320,
+                frame: (480, 320),
                 size: ButtonSize::Compact,
                 normal_color: CLEAR,
                 pressed_color: CLEAR,
@@ -1544,8 +1491,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 55,
                 top: 80,
-                width: 260,
-                height: 18,
+                frame: (260, 18),
                 font_size: 10,
                 text_color: BACKGROUND,
                 paragraph: label_style()
@@ -1558,8 +1504,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 318,
                 top: 80,
-                width: 78,
-                height: 18,
+                frame: (78, 18),
                 font_size: 10,
                 text_color: ORANGE,
                 paragraph: end_style()
@@ -1579,8 +1524,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 55,
                 top: 114,
-                width: 370,
-                height: 30,
+                frame: (370, 30),
                 font_size: 10,
                 text_color: INK,
                 paragraph: body_style()
@@ -1599,8 +1543,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 55,
                 top: 150,
-                width: 370,
-                height: 14,
+                frame: (370, 14),
                 font_size: 10,
                 text_color: ORANGE,
                 paragraph: label_style()
@@ -1610,8 +1553,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 0,
                 top: 0,
-                width: 480,
-                height: 320
+                frame: (480, 320)
             ) {
                 brief_goal (model, 0)
                 brief_goal (model, 1)
@@ -1628,8 +1570,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                     position: Position::Absolute,
                     left: 55,
                     top: 192,
-                    width: 370,
-                    height: 30,
+                    frame: (370, 30),
                     font_size: 10,
                     text_color: ${ if model.hint_shown() { ORANGE } else { MUTED } },
                     paragraph: body_style()
@@ -1640,8 +1581,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 0,
                 top: 0,
-                width: 480,
-                height: 320
+                frame: (480, 320)
             ) {
                 mission_tile (model, 0)
                 mission_tile (model, 1)
@@ -1660,8 +1600,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 55,
                 top: 226,
-                width: 176,
-                height: 28,
+                frame: (176, 28),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: INK,
@@ -1678,8 +1617,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 249,
                 top: 226,
-                width: 176,
-                height: 28,
+                frame: (176, 28),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: ORANGE,
@@ -1694,8 +1632,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 position: Position::Absolute,
                 left: 404,
                 top: 77,
-                width: 27,
-                height: 24,
+                frame: (27, 24),
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: INK,
@@ -1711,7 +1648,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
 #[compose]
 fn build_widgets(model: model!(OrbitModel)) {
     ui! {
-        View (id: "orbit_surface", width: 480, height: 320, clip_children: true) [
+        View (id: "orbit_surface", frame: (480, 320), clip_children: true) [
             OrbitSurface {
                 model: model.clone(),
             },

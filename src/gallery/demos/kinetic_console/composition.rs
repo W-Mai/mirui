@@ -11,7 +11,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
     ui! {
         Column (
             id: "kinetic_console_shell",
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(5),
             row_gap: 4,
             bg_color: BACKGROUND
@@ -19,30 +19,27 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
             IgnoreHitTest,
         ] {
             Row (height: 18, align: AlignItems::Center, column_gap: 4) {
-                View (width: 44, height: 15) [
+                View (frame: (44, 15)) [
                     MiruiLogo,
                     IgnoreHitTest,
                 ]
-                View (grow: 1.0, height: 18) [
+                View (grow: 1, height: 18) [
                     IgnoreHitTest,
                 ]
                 Button (
                     id: "kinetic_console_status",
-                    width: 42,
-                    height: 16,
+                    frame: (42, 16),
                     padding: Padding::all(2),
                     normal_color: PANEL,
                     pressed_color: RAISED,
                     border_color: BORDER,
                     border_width: 1,
                     border_radius: 8,
-                    justify: JustifyContent::Center,
-                    align: AlignItems::Center,
+                    style: StylePreset::CENTER,
                     column_gap: 3
                 ) {
                     View (
-                        width: 4,
-                        height: 4,
+                        frame: 4,
                         bg_color: ${ if model.paused() { HELD } else { LIVE } },
                         border_radius: 2
                     ) [
@@ -50,8 +47,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
                     ]
                     Text (
                         text: ${ if model.paused() { "Hold" } else { "Live" } },
-                        width: 27,
-                        height: Dimension::percent(100),
+                        frame: (27, Dimension::FULL),
                         font_size: 7,
                         text_color: TEXT,
                         paragraph: header_label()
@@ -62,7 +58,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
             }
             Column (
                 id: "kinetic_console_instrument",
-                grow: 1.0,
+                grow: 1,
                 min_height: 58,
                 bg_color: PANEL,
                 border_radius: 4,
@@ -71,7 +67,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
                 IgnoreHitTest,
             ] {
                 Row (
-                    grow: 1.0,
+                    grow: 1,
                     justify: JustifyContent::Center,
                     align: AlignItems::Stretch
                 ) [
@@ -79,8 +75,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
                 ] {
                     View (
                         id: "kinetic_console_orbit_layer",
-                        width: 52,
-                        height: Dimension::percent(100)
+                        frame: (52, Dimension::FULL)
                     ) [
                         KineticOrbit {
                             model: model.clone(),
@@ -90,8 +85,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
                 }
                 View (
                     id: "kinetic_console_wave_layer",
-                    width: Dimension::percent(100),
-                    height: 14
+                    frame: (Dimension::FULL, 14)
                 ) [
                     KineticWave {
                         model: model.clone(),
@@ -109,20 +103,19 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
             ) {
                 Button (
                     id: "kinetic_console_orbit",
-                    grow: 1.0,
+                    grow: 1,
                     height: 14,
                     padding: Padding::all(1),
                     normal_color: ${ ConsoleMode::Orbit.segment_fill(model.mode()) },
                     pressed_color: RAISED,
                     border_width: 0,
                     border_radius: 4,
-                    justify: JustifyContent::Center,
-                    align: AlignItems::Center
+                    style: StylePreset::CENTER
                 ) {
                     Text (
                         "Orbit",
-                        grow: 1.0,
-                        height: Dimension::percent(100),
+                        grow: 1,
+                        height: Dimension::FULL,
                         font_size: 7,
                         text_color: ${ ConsoleMode::Orbit.segment_text(model.mode()) },
                         paragraph: ParagraphStyle::label()
@@ -132,20 +125,19 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
                 } on Tap { model.select_mode(ConsoleMode::Orbit); }
                 Button (
                     id: "kinetic_console_flow",
-                    grow: 1.0,
+                    grow: 1,
                     height: 14,
                     padding: Padding::all(1),
                     normal_color: ${ ConsoleMode::Flow.segment_fill(model.mode()) },
                     pressed_color: RAISED,
                     border_width: 0,
                     border_radius: 4,
-                    justify: JustifyContent::Center,
-                    align: AlignItems::Center
+                    style: StylePreset::CENTER
                 ) {
                     Text (
                         "Flow",
-                        grow: 1.0,
-                        height: Dimension::percent(100),
+                        grow: 1,
+                        height: Dimension::FULL,
                         font_size: 7,
                         text_color: ${ ConsoleMode::Flow.segment_text(model.mode()) },
                         paragraph: ParagraphStyle::label()
@@ -155,20 +147,19 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
                 } on Tap { model.select_mode(ConsoleMode::Flow); }
                 Button (
                     id: "kinetic_console_pulse",
-                    grow: 1.0,
+                    grow: 1,
                     height: 14,
                     padding: Padding::all(1),
                     normal_color: ${ ConsoleMode::Pulse.segment_fill(model.mode()) },
                     pressed_color: RAISED,
                     border_width: 0,
                     border_radius: 4,
-                    justify: JustifyContent::Center,
-                    align: AlignItems::Center
+                    style: StylePreset::CENTER
                 ) {
                     Text (
                         "Pulse",
-                        grow: 1.0,
-                        height: Dimension::percent(100),
+                        grow: 1,
+                        height: Dimension::FULL,
                         font_size: 7,
                         text_color: ${ ConsoleMode::Pulse.segment_text(model.mode()) },
                         paragraph: ParagraphStyle::label()

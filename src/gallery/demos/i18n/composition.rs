@@ -49,7 +49,7 @@ pub fn build_widgets() {
             )
             Button (
                 style: primary_action(),
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 240,
                 font: TOKEN_CJK,
                 font_size: 16

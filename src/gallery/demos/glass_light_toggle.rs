@@ -60,7 +60,7 @@ fn animate(glasses: query!(GlassToggle), delta: res!(DeltaTimeMs)) {
 fn build_widgets(model: model!(GlassModel)) {
     ui! {
         View (
-            grow: 1.0,
+            grow: 1,
             clip_children: true,
             direction: FlexDirection::Column,
             justify: JustifyContent::FlexEnd,
@@ -77,8 +77,7 @@ fn build_widgets(model: model!(GlassModel)) {
         ] {
             Text (
                 "C L I C K   O R   D R A G",
-                width: Dimension::percent(100),
-                height: 16,
+                frame: (Dimension::FULL, 16),
                 font_size: 9,
                 text_color: ${ model.hint_color() },
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Center)

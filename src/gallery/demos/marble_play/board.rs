@@ -388,8 +388,7 @@ pub(super) fn marble_play_page(model: model!(MarbleModel)) -> Entity {
     ui! {
         View (
             id: "marble_play_board",
-            width: BOARD_WIDTH,
-            height: BOARD_HEIGHT,
+            frame: (BOARD_WIDTH, BOARD_HEIGHT),
             clip_children: true
         ) [
             MarbleBoard {

@@ -5,9 +5,12 @@ use crate::ui::widgets::{
     TextAlign, TextInput,
 };
 
-const THEME_BUTTON: StylePreset = style!(grow: 1.0, height: 40, border_radius: 20);
+const THEME_BUTTON: StylePreset = style!(grow: 1, height: 40, border_radius: 20);
 const CONTROL_ROW: StylePreset = style!(
-    width: 200, grow: 1.0, height: 38, align: AlignItems::Center, column_gap: 10
+frame: (200, 38),
+grow: 1,
+align: AlignItems::Center,
+column_gap: 10
 );
 
 #[event]
@@ -21,14 +24,15 @@ fn choose_theme(event: event!(Tap), choices: query!(ThemeChoice), commands: comm
 pub fn build_widgets() {
     //~focus-start
     let control_label = style!(
-        width: 64, height: 38, text_color: ColorToken::OnSurfaceVariant,
-        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+    frame: (64, 38),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
     );
     let tab_label =
-        style!(grow: 1.0, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label());
+        style!(grow: 1, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label());
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(16),
             row_gap: 12,
@@ -36,17 +40,15 @@ pub fn build_widgets() {
         ) {
             Text (
                 "Live theme tokens",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 26),
                 max_width: 480,
-                height: 26,
                 font_size: 18,
                 text_color: ColorToken::OnSurface,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
             Row (
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 40),
                 max_width: 480,
-                height: 40,
                 column_gap: 8,
                 font_size: 14
             ) {
@@ -81,9 +83,9 @@ pub fn build_widgets() {
             }
             Row (
                 id: "theme_token_grid",
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 480,
-                grow: 1.0,
+                grow: 1,
                 max_height: 340,
                 padding: Padding::all(12),
                 wrap: FlexWrap::Wrap,
@@ -103,7 +105,7 @@ pub fn build_widgets() {
                         min: Fixed::ZERO,
                         max: Fixed::from_int(100),
                         value: Fixed::from_int(40),
-                        grow: 1.0,
+                        grow: 1,
                         height: 22,
                         track_color: ColorToken::Outline,
                         thumb_color: Color::rgb(245, 246, 248)
@@ -115,8 +117,7 @@ pub fn build_widgets() {
                         style: control_label.clone()
                     )
                     Switch (
-                        width: 44,
-                        height: 24,
+                        frame: (44, 24),
                         off_color: ColorToken::Outline,
                         thumb_color: Color::rgb(245, 246, 248)
                     )
@@ -127,8 +128,7 @@ pub fn build_widgets() {
                         style: control_label.clone()
                     )
                     Checkbox (
-                        width: 22,
-                        height: 22,
+                        frame: 22,
                         border_radius: 7,
                         unchecked_color: ColorToken::Outline
                     )
@@ -139,7 +139,7 @@ pub fn build_widgets() {
                         style: control_label.clone()
                     )
                     ProgressBar (
-                        grow: 1.0,
+                        grow: 1,
                         height: 10,
                         border_radius: 5,
                         value: 0.6,
@@ -152,7 +152,7 @@ pub fn build_widgets() {
                         style: control_label.clone()
                     )
                     TextInput (
-                        grow: 1.0,
+                        grow: 1,
                         height: 32,
                         border_radius: 16,
                         bg_color: ColorToken::Surface,
@@ -167,7 +167,7 @@ pub fn build_widgets() {
                         "Tabs",
                         style: control_label.clone()
                     )
-                    TabBar (count: 3, grow: 1.0, height: 28) {
+                    TabBar (count: 3, grow: 1, height: 28) {
                         Text (
                             "A",
                             style: tab_label.clone()
@@ -190,7 +190,7 @@ pub fn build_widgets() {
                         "Accent",
                         style: control_label
                     )
-                    View (grow: 1.0, height: 22, border_radius: 11, bg_color: ACCENT)
+                    View (grow: 1, height: 22, border_radius: 11, bg_color: ACCENT)
                 }
             }
         }

@@ -11,9 +11,8 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
+            grow: 1,
+            style: StylePreset::CENTER,
             row_gap: 6,
             bg_color: ColorToken::Surface,
             clip_children: true
@@ -22,8 +21,7 @@ pub fn build_widgets() {
                 id: "offscreen_modal_panel",
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: Fixed::from_int(18),
-                width: MODAL_W,
-                height: MODAL_H
+                frame: (MODAL_W, MODAL_H)
             ) [
                 ModalAnim { t: Fixed::ZERO },
             ] {
@@ -34,17 +32,15 @@ pub fn build_widgets() {
                         position: Position::Absolute,
                         left: TILE_PAD + (i % GRID_COLS) * (TILE_W + TILE_GAP),
                         top: TILE_PAD + (i / GRID_COLS) * (TILE_H + TILE_GAP),
-                        width: TILE_W,
-                        height: TILE_H
+                        frame: (TILE_W, TILE_H)
                     )
                 }
             }
             Text (
                 id: "offscreen_modal_readout",
                 "warming up...",
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 24),
                 max_width: 320,
-                height: 24,
                 font_size: 13,
                 text_color: ColorToken::OnSurfaceVariant,
                 paragraph: ParagraphStyle::label()

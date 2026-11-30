@@ -36,7 +36,7 @@ pub fn build_widgets() {
                 "Increment n",
                 style: primary_action(),
                 font_size: 16,
-                width: Dimension::percent(100),
+                width: Dimension::FULL,
                 max_width: 180
             ) on Tap { inc.update(|v| *v += 1); }
         }

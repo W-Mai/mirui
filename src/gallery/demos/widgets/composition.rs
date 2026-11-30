@@ -10,13 +10,15 @@ use crate::ui::widgets::{
 };
 
 const ITEM_COUNT: u32 = 50;
-const FORM_BUTTON: StylePreset = style!(grow: 1.0, height: 40, border_radius: 20);
+const FORM_BUTTON: StylePreset = style!(grow: 1, height: 40, border_radius: 20);
 
 fn tab_panel() -> StylePreset {
     style!(
-        position: Position::Absolute, left: 0, top: 0,
-        width: Dimension::percent(100), height: Dimension::percent(100),
-        bg_color: ColorToken::SurfaceVariant
+    position: Position::Absolute,
+    left: 0,
+    top: 0,
+    frame: Dimension::FULL,
+    bg_color: ColorToken::SurfaceVariant
     )
 }
 
@@ -24,33 +26,32 @@ fn tab_panel() -> StylePreset {
 pub fn build_widgets() {
     //~focus-start
     let tab_label = style!(
-        grow: 1.0, height: Dimension::percent(100), text_color: ColorToken::OnSurface,
-        paragraph: ParagraphStyle::label()
+    grow: 1,
+    height: Dimension::FULL,
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::label()
     );
     ui! {
         Column (
             bg_color: ColorToken::Surface,
-            grow: 1.0,
+            grow: 1,
             padding: Padding::all(16),
             row_gap: 10
         ) {
             Column (
-                width: Dimension::percent(100),
-                height: 48,
+                frame: (Dimension::FULL, 48),
                 row_gap: 2
             ) {
                 Text (
                     "Widget workbench",
-                    width: Dimension::percent(100),
-                    height: 28,
+                    frame: (Dimension::FULL, 28),
                     font_size: 20,
                     text_color: ColorToken::OnSurface,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
                 Text (
                     "List, controls and live theme",
-                    width: Dimension::percent(100),
-                    height: 18,
+                    frame: (Dimension::FULL, 18),
                     font_size: 12,
                     text_color: ColorToken::OnSurfaceVariant,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -58,8 +59,7 @@ pub fn build_widgets() {
             }
             TabBar (
                 id: "widgets_tabs",
-                width: Dimension::percent(100),
-                height: 40,
+                frame: (Dimension::FULL, 40),
                 count: 3,
                 indicator_height: Fixed::from_int(3),
                 font_size: 14
@@ -81,8 +81,8 @@ pub fn build_widgets() {
                 )
             }
             View (
-                width: Dimension::percent(100),
-                grow: 1.0,
+                width: Dimension::FULL,
+                grow: 1,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18,
                 clip_children: true
@@ -120,7 +120,7 @@ pub fn build_widgets() {
                     Row (height: 34, align: AlignItems::Center) {
                         Text (
                             "Live controls",
-                            grow: 1.0,
+                            grow: 1,
                             height: 24,
                             font_size: 16,
                             text_color: ColorToken::OnSurface,
@@ -128,8 +128,7 @@ pub fn build_widgets() {
                         )
                         Switch (
                             id: "widgets_switch",
-                            width: 44,
-                            height: 24,
+                            frame: (44, 24),
                             off_color: ColorToken::Outline,
                             thumb_color: Color::rgb(245, 246, 248)
                         ) [
@@ -138,16 +137,14 @@ pub fn build_widgets() {
                     }
                     Text (
                         "Intensity",
-                        width: Dimension::percent(100),
-                        height: 16,
+                        frame: (Dimension::FULL, 16),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
                     Slider (
                         id: "widgets_slider",
-                        width: Dimension::percent(100),
-                        height: 24,
+                        frame: (Dimension::FULL, 24),
                         min: Fixed::ZERO,
                         max: Fixed::from_int(100),
                         track_color: ColorToken::Outline,
@@ -156,8 +153,7 @@ pub fn build_widgets() {
                         FormSlider,
                     ]
                     ProgressBar (
-                        width: Dimension::percent(100),
-                        height: 8,
+                        frame: (Dimension::FULL, 8),
                         border_radius: 4,
                         track_color: ColorToken::Outline
                     ) [
@@ -169,11 +165,11 @@ pub fn build_widgets() {
                         column_gap: 10,
                         font_size: 15
                     ) {
-                        Image (width: 28, height: 28, src: "thumbs_up")
+                        Image (frame: 28, src: "thumbs_up")
                         Button (
                             "Apply",
                             style: primary_action(),
-                            grow: 1.0,
+                            grow: 1,
                             height: 40,
                             border_radius: 20
                         )
@@ -188,23 +184,21 @@ pub fn build_widgets() {
                     Row (height: 32, align: AlignItems::Center, column_gap: 10) {
                         Text (
                             "Options",
-                            grow: 1.0,
+                            grow: 1,
                             height: 24,
                             font_size: 14,
                             text_color: ColorToken::OnSurface,
                             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                         )
                         Checkbox (
-                            width: 24,
-                            height: 24,
+                            frame: 24,
                             border_radius: 8,
                             checked: true,
                             checked_color: ColorToken::Primary,
                             unchecked_color: ColorToken::Outline
                         )
                         Checkbox (
-                            width: 24,
-                            height: 24,
+                            frame: 24,
                             border_radius: 8,
                             checked_color: ColorToken::Primary,
                             unchecked_color: ColorToken::Outline
@@ -223,44 +217,38 @@ pub fn build_widgets() {
                 ] {
                     Text (
                         "Semantic palette",
-                        width: Dimension::percent(100),
-                        height: 28,
+                        frame: (Dimension::FULL, 28),
                         font_size: 18,
                         text_color: ColorToken::OnSurface,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
                     Text (
                         "Primary",
-                        width: Dimension::percent(100),
-                        height: 16,
+                        frame: (Dimension::FULL, 16),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
                     View (
-                        width: Dimension::percent(100),
-                        height: 44,
+                        frame: (Dimension::FULL, 44),
                         bg_color: ColorToken::Primary,
                         border_radius: 22
                     )
                     Text (
                         "Custom accent",
-                        width: Dimension::percent(100),
-                        height: 16,
+                        frame: (Dimension::FULL, 16),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
                     View (
-                        width: Dimension::percent(100),
-                        height: 44,
+                        frame: (Dimension::FULL, 44),
                         bg_color: ACCENT,
                         border_radius: 22
                     )
                     Text (
                         "Palette tokens update every three seconds.",
-                        width: Dimension::percent(100),
-                        height: 20,
+                        frame: (Dimension::FULL, 20),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)

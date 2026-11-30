@@ -208,16 +208,15 @@ fn map_level_button(
     slot: u8,
 ) -> Entity {
     ui! {
-        View (grow: 1.0, height: 57) {
+        View (grow: 1, height: 57) {
             if ${ expedition.chapter() * 6 + slot > model.unlocked() } {
                 View (
-                    grow: 1.0,
+                    grow: 1,
                     height: 57,
                     padding: Padding::all(4),
                     bg_color: LOCKED,
                     border_radius: 7,
-                    justify: JustifyContent::Center,
-                    align: AlignItems::Center
+                    style: StylePreset::CENTER
                 ) [
                     IgnoreHitTest,
                 ] {
@@ -231,7 +230,7 @@ fn map_level_button(
                             }
                         },
                         capacity: 16,
-                        grow: 1.0,
+                        grow: 1,
                         height: 49,
                         font_size: 10,
                         text_color: Color::rgb(74, 96, 109),
@@ -250,7 +249,7 @@ fn map_level_button(
                     },
                     capacity: 16,
                     size: ButtonSize::Compact,
-                    grow: 1.0,
+                    grow: 1,
                     height: 57,
                     font_size: 10,
                     normal_color: ${ tab_color(expedition.chapter() * 6 + slot == model.level_index()) },
@@ -270,7 +269,7 @@ fn chapter_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
             text: ${ format_args!("0{}", chapter + 1) },
             capacity: 4,
             size: ButtonSize::Compact,
-            grow: 1.0,
+            grow: 1,
             height: 25,
             font_size: 10,
             normal_color: ${ tab_color(expedition.chapter() == chapter) },
@@ -290,8 +289,7 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             position: Position::Absolute,
             left: 12,
             top: 7,
-            width: 108,
-            height: 14,
+            frame: (108, 14),
             font_size: 10,
             text_color: TEXT,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -305,8 +303,7 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             position: Position::Absolute,
             left: 124,
             top: 7,
-            width: 28,
-            height: 14,
+            frame: (28, 14),
             font_size: 10,
             text_color: APRICOT,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -320,8 +317,7 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             position: Position::Absolute,
             left: 154,
             top: 7,
-            width: 110,
-            height: 14,
+            frame: (110, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -340,8 +336,7 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             position: Position::Absolute,
             left: 268,
             top: 7,
-            width: 138,
-            height: 14,
+            frame: (138, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label().with_align(TextAlign::End)
@@ -354,8 +349,7 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             position: Position::Absolute,
             left: 414,
             top: 3,
-            width: 28,
-            height: 22,
+            frame: (28, 22),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CELL,
@@ -372,8 +366,7 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             position: Position::Absolute,
             left: 446,
             top: 3,
-            width: 28,
-            height: 22,
+            frame: (28, 22),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CELL,
@@ -882,8 +875,7 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             position: Position::Absolute,
             left: 404,
             top: 40,
-            width: 70,
-            height: 30,
+            frame: (70, 30),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ if model.tool() == PictureTool::Fill { MINT } else { CELL } },
@@ -900,8 +892,7 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             position: Position::Absolute,
             left: 404,
             top: 76,
-            width: 70,
-            height: 30,
+            frame: (70, 30),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ if model.tool() == PictureTool::Mark { LAVENDER } else { CELL } },
@@ -918,8 +909,7 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             position: Position::Absolute,
             left: 404,
             top: 120,
-            width: 33,
-            height: 30,
+            frame: (33, 30),
             size: ButtonSize::Compact,
             font_size: 20,
             normal_color: CELL,
@@ -937,8 +927,7 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             position: Position::Absolute,
             left: 441,
             top: 120,
-            width: 33,
-            height: 30,
+            frame: (33, 30),
             size: ButtonSize::Compact,
             font_size: 20,
             normal_color: CELL,
@@ -956,8 +945,7 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             position: Position::Absolute,
             left: 404,
             top: 156,
-            width: 70,
-            height: 30,
+            frame: (70, 30),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CELL,
@@ -975,8 +963,7 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             position: Position::Absolute,
             left: 404,
             top: 192,
-            width: 70,
-            height: 30,
+            frame: (70, 30),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CELL,
@@ -999,8 +986,7 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             position: Position::Absolute,
             left: 10,
             top: 296,
-            width: 462,
-            height: 18,
+            frame: (462, 18),
             font_size: 10,
             text_color: TEXT,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -1020,8 +1006,7 @@ fn compose_banner(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             position: Position::Absolute,
             left: ${ banner_origin(model.level_index()).0 },
             top: ${ banner_origin(model.level_index()).1 },
-            width: 160,
-            height: 60,
+            frame: (160, 60),
             padding: Padding::all(8),
             row_gap: 2,
             align: AlignItems::Center,
@@ -1069,8 +1054,7 @@ fn compose_result_modal(
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             bg_color: Color::rgba(7, 13, 22, 210),
             visible: ${ model.modal() != ExpeditionModal::None }
         ) [
@@ -1080,8 +1064,7 @@ fn compose_result_modal(
                 position: Position::Absolute,
                 left: 86,
                 top: 62,
-                width: 308,
-                height: 196,
+                frame: (308, 196),
                 padding: Padding::all(14),
                 row_gap: 6,
                 align: AlignItems::Center,
@@ -1094,13 +1077,12 @@ fn compose_result_modal(
                     text: ${ result_title(model.modal(), model.level_index(), CLEARED) },
                     capacity: 24,
                     id: "picture_result_title",
-                    width: 280,
-                    height: 26,
+                    frame: (280, 26),
                     font_size: 20,
                     text_color: APRICOT,
                     paragraph: ParagraphStyle::label()
                 )
-                View (id: "picture_result_stars", width: 108, height: 34) [
+                View (id: "picture_result_stars", frame: (108, 34)) [
                     ResultStars::new(APRICOT, CELL),
                 ]
                 Text (
@@ -1112,25 +1094,23 @@ fn compose_result_modal(
                     },
                     capacity: 32,
                     id: "picture_result_stats",
-                    width: 280,
-                    height: 14,
+                    frame: (280, 14),
                     font_size: 10,
                     text_color: TEXT,
                     paragraph: ParagraphStyle::label()
                 )
                 Text (
                     text: tr!(en : "No hints earns ★★★", zh : "不用提示完成得 ★★★"),
-                    width: 280,
-                    height: 14,
+                    frame: (280, 14),
                     font_size: 10,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
-                Row (width: 280, height: 32, column_gap: 8) {
+                Row (frame: (280, 32), column_gap: 8) {
                     Button (
                         text: tr!(en : "↻ Retry", zh : "↻ 重来"),
                         size: ButtonSize::Compact,
-                        grow: 1.0,
+                        grow: 1,
                         height: 32,
                         font_size: 10,
                         normal_color: CELL,
@@ -1142,7 +1122,7 @@ fn compose_result_modal(
                     Button (
                         text: tr!(en : "☰ Map", zh : "☰ 航图"),
                         size: ButtonSize::Compact,
-                        grow: 1.0,
+                        grow: 1,
                         height: 32,
                         font_size: 10,
                         normal_color: CELL,
@@ -1178,8 +1158,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             bg_color: OVERLAY,
             visible: ${ expedition.panel() == ExpeditionPanel::Map }
         ) [
@@ -1189,8 +1168,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                 position: Position::Absolute,
                 left: 5,
                 top: 36,
-                width: 470,
-                height: 248,
+                frame: (470, 248),
                 padding: Padding::all(12),
                 row_gap: 6,
                 bg_color: PANEL,
@@ -1201,7 +1179,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                 Row (height: 26, align: AlignItems::Center) {
                     Text (
                         text: MAP_TITLE,
-                        grow: 1.0,
+                        grow: 1,
                         height: 22,
                         font_size: 10,
                         text_color: TEXT,
@@ -1210,8 +1188,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                     Button (
                         "×",
                         size: ButtonSize::Compact,
-                        width: 28,
-                        height: 25,
+                        frame: (28, 25),
                         font_size: 10,
                         normal_color: CELL,
                         pressed_color: APRICOT,
@@ -1235,22 +1212,22 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
                 Row (height: 26, column_gap: 7) {
-                    View (id: "picture_map_chapter_0", grow: 1.0, height: 25) {
+                    View (id: "picture_map_chapter_0", grow: 1, height: 25) {
                         chapter_tab (expedition, 0)
                     }
-                    View (id: "picture_map_chapter_1", grow: 1.0, height: 25) {
+                    View (id: "picture_map_chapter_1", grow: 1, height: 25) {
                         chapter_tab (expedition, 1)
                     }
-                    View (id: "picture_map_chapter_2", grow: 1.0, height: 25) {
+                    View (id: "picture_map_chapter_2", grow: 1, height: 25) {
                         chapter_tab (expedition, 2)
                     }
-                    View (id: "picture_map_chapter_3", grow: 1.0, height: 25) {
+                    View (id: "picture_map_chapter_3", grow: 1, height: 25) {
                         chapter_tab (expedition, 3)
                     }
-                    View (id: "picture_map_chapter_4", grow: 1.0, height: 25) {
+                    View (id: "picture_map_chapter_4", grow: 1, height: 25) {
                         chapter_tab (expedition, 4)
                     }
-                    View (id: "picture_map_chapter_5", grow: 1.0, height: 25) {
+                    View (id: "picture_map_chapter_5", grow: 1, height: 25) {
                         chapter_tab (expedition, 5)
                     }
                 }
@@ -1273,22 +1250,22 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
                 Row (height: 58, column_gap: 7) {
-                    View (id: "picture_map_level_0", grow: 1.0, height: 57) {
+                    View (id: "picture_map_level_0", grow: 1, height: 57) {
                         map_level_button (model, expedition, 0)
                     }
-                    View (id: "picture_map_level_1", grow: 1.0, height: 57) {
+                    View (id: "picture_map_level_1", grow: 1, height: 57) {
                         map_level_button (model, expedition, 1)
                     }
-                    View (id: "picture_map_level_2", grow: 1.0, height: 57) {
+                    View (id: "picture_map_level_2", grow: 1, height: 57) {
                         map_level_button (model, expedition, 2)
                     }
-                    View (id: "picture_map_level_3", grow: 1.0, height: 57) {
+                    View (id: "picture_map_level_3", grow: 1, height: 57) {
                         map_level_button (model, expedition, 3)
                     }
-                    View (id: "picture_map_level_4", grow: 1.0, height: 57) {
+                    View (id: "picture_map_level_4", grow: 1, height: 57) {
                         map_level_button (model, expedition, 4)
                     }
-                    View (id: "picture_map_level_5", grow: 1.0, height: 57) {
+                    View (id: "picture_map_level_5", grow: 1, height: 57) {
                         map_level_button (model, expedition, 5)
                     }
                 }
@@ -1325,8 +1302,7 @@ fn compose_rules_panel(expedition: model!(ExpeditionUiModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             bg_color: OVERLAY,
             visible: ${ expedition.panel() == ExpeditionPanel::Rules }
         ) [
@@ -1336,8 +1312,7 @@ fn compose_rules_panel(expedition: model!(ExpeditionUiModel)) -> Entity {
                 position: Position::Absolute,
                 left: 12,
                 top: 44,
-                width: 456,
-                height: 232,
+                frame: (456, 232),
                 padding: Padding::all(14),
                 row_gap: 7,
                 bg_color: PANEL,
@@ -1348,7 +1323,7 @@ fn compose_rules_panel(expedition: model!(ExpeditionUiModel)) -> Entity {
                 Row (height: 26, align: AlignItems::Center) {
                     Text (
                         text: tr!(en : "ATLAS RESTORATION · RULES", zh : "星图修复局 · 规则"),
-                        grow: 1.0,
+                        grow: 1,
                         height: 22,
                         font_size: 10,
                         text_color: APRICOT,
@@ -1357,8 +1332,7 @@ fn compose_rules_panel(expedition: model!(ExpeditionUiModel)) -> Entity {
                     Button (
                         "×",
                         size: ButtonSize::Compact,
-                        width: 28,
-                        height: 25,
+                        frame: (28, 25),
                         font_size: 10,
                         normal_color: CELL,
                         pressed_color: APRICOT,
@@ -1429,8 +1403,7 @@ fn compose_briefing_panel(
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             bg_color: OVERLAY,
             visible: ${ expedition.panel() == ExpeditionPanel::Briefing }
         ) [
@@ -1440,8 +1413,7 @@ fn compose_briefing_panel(
                 position: Position::Absolute,
                 left: 32,
                 top: 58,
-                width: 416,
-                height: 204,
+                frame: (416, 204),
                 padding: Padding::all(16),
                 row_gap: 10,
                 align: AlignItems::Center,
@@ -1459,8 +1431,7 @@ fn compose_briefing_panel(
                     },
                     capacity: 48,
                     id: "picture_briefing_title",
-                    width: 384,
-                    height: 24,
+                    frame: (384, 24),
                     font_size: 10,
                     text_color: APRICOT,
                     paragraph: ParagraphStyle::label()
@@ -1469,8 +1440,7 @@ fn compose_briefing_panel(
                     text: ${ CHAPTER_MECHANICS[chapter_of(model.level_index())] },
                     capacity: 64,
                     id: "picture_briefing_mechanic",
-                    width: 384,
-                    height: 20,
+                    frame: (384, 20),
                     font_size: 10,
                     text_color: TEXT,
                     paragraph: ParagraphStyle::label()
@@ -1480,8 +1450,7 @@ fn compose_briefing_panel(
                         en : "Start with the rows and columns that have big numbers.", zh :
                         "数字大的行和列最好先填。"
                     ),
-                    width: 384,
-                    height: 17,
+                    frame: (384, 17),
                     font_size: 10,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
@@ -1491,8 +1460,7 @@ fn compose_briefing_panel(
                         en : "Runs need a gap between them; gold-framed cells are given.", zh :
                         "两段之间至少空一格；金框格子是给定的。"
                     ),
-                    width: 384,
-                    height: 17,
+                    frame: (384, 17),
                     font_size: 10,
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
@@ -1500,8 +1468,7 @@ fn compose_briefing_panel(
                 Button (
                     text: START_CHAPTER,
                     size: ButtonSize::Compact,
-                    width: 190,
-                    height: 31,
+                    frame: (190, 31),
                     font_size: 10,
                     normal_color: APRICOT,
                     pressed_color: LAVENDER,
@@ -1520,7 +1487,7 @@ fn summary_tab(expedition: model!(ExpeditionUiModel), chapter: u8) -> Entity {
             text: ${ format_args!("0{}", chapter + 1) },
             capacity: 4,
             size: ButtonSize::Compact,
-            grow: 1.0,
+            grow: 1,
             height: 26,
             font_size: 10,
             normal_color: CELL,
@@ -1543,8 +1510,7 @@ fn compose_summary_panel(
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             bg_color: Color::rgba(7, 13, 22, 248),
             visible: ${ expedition.panel() == ExpeditionPanel::Summary }
         ) [
@@ -1554,8 +1520,7 @@ fn compose_summary_panel(
                 position: Position::Absolute,
                 left: 36,
                 top: 38,
-                width: 408,
-                height: 244,
+                frame: (408, 244),
                 padding: Padding::all(15),
                 row_gap: 5,
                 bg_color: PANEL,
@@ -1689,7 +1654,7 @@ fn compose_summary_panel(
 #[compose]
 fn build_widgets(model: model!(PictureModel), expedition: model!(ExpeditionUiModel)) {
     ui! {
-        View (id: "picture_surface", width: 480, height: 320, clip_children: true) [
+        View (id: "picture_surface", frame: (480, 320), clip_children: true) [
             PictureSurface {
                 model: model.clone(),
                 expedition: expedition.clone(),

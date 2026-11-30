@@ -50,16 +50,15 @@ pub fn build_widgets() {
                 "Rotate keyed rows",
                 style: primary_action(),
                 font_size: 15,
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 42),
                 max_width: 260,
-                height: 42,
                 border_radius: 21
             ) on Tap { rotate.update(|cards| cards.rotate_left(1)); }
             Column (
                 id: "state_keyed_list",
                 bg_color: ColorToken::SurfaceVariant,
-                grow: 1.0,
-                width: Dimension::percent(100),
+                grow: 1,
+                width: Dimension::FULL,
                 max_width: 260,
                 max_height: 160,
                 border_radius: 18,
@@ -69,17 +68,16 @@ pub fn build_widgets() {
                 walk ${ rows.get() } with card by card.id {
                     Row (
                         bg_color: ColorToken::Outline,
-                        width: Dimension::percent(100),
-                        height: 32,
+                        frame: (Dimension::FULL, 32),
                         padding: Padding::all(7),
                         column_gap: 10,
                         align: AlignItems::Center,
                         border_radius: 12
                     ) {
-                        View (width: 8, height: 8, border_radius: 4, bg_color: card.color)
+                        View (frame: 8, border_radius: 4, bg_color: card.color)
                         Text (
                             text: card.name,
-                            grow: 1.0,
+                            grow: 1,
                             font_size: 14,
                             text_color: ColorToken::OnSurface
                         )

@@ -73,18 +73,15 @@ fn compose_notice(model: model!(IrisState), width: i32) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 14,
-            width: Dimension::percent(100),
-            height: 30,
+            frame: (Dimension::FULL, 30),
             justify: JustifyContent::Center,
             transform: ${ Transform::translate(Fixed::ZERO, model.notice()) }
         ) {
             Row (
-                width: width,
-                height: 30,
+                frame: (width, 30),
                 padding: Padding::all(6),
                 column_gap: 6,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center,
+                style: StylePreset::CENTER,
                 bg_color: BG,
                 border_color: BORDER,
                 border_width: 1,
@@ -111,12 +108,11 @@ fn compose_notice(model: model!(IrisState), width: i32) -> Entity {
 fn compose_brand(compact: bool) -> Entity {
     ui! {
         Row (
-            width: if compact { 150 } else { 170 },
-            height: 28,
+            frame: (if compact { 150 } else { 170 }, 28),
             align: AlignItems::Center,
             column_gap: 8
         ) {
-            View (width: if compact { 22 } else { 24 }, height: if compact { 22 } else { 24 }) [
+            View (frame: (if compact { 22 } else { 24 }, if compact { 22 } else { 24 })) [
                 MiruiMark,
             ]
             Text (
@@ -134,13 +130,12 @@ fn compose_brand(compact: bool) -> Entity {
 fn compose_status(compact: bool) -> Entity {
     ui! {
         Row (
-            width: if compact { 86 } else { 250 },
-            height: 28,
+            frame: (if compact { 86 } else { 250 }, 28),
             align: AlignItems::Center,
             justify: JustifyContent::FlexEnd,
             column_gap: 6
         ) {
-            View (width: 7, height: 7, bg_color: OK, border_radius: 4)
+            View (frame: 7, bg_color: OK, border_radius: 4)
             Text ("Connected", font_size: 12, text_color: MUTED, paragraph: label())
             if !compact {
                 View (width: 14)
@@ -157,8 +152,7 @@ fn compose_status(compact: bool) -> Entity {
 fn compose_exposure_modes(model: model!(IrisState)) -> Entity {
     ui! {
         Row (
-            width: 98,
-            height: 24,
+            frame: (98, 24),
             padding: Padding::all(2),
             column_gap: 2,
             bg_color: BG,
@@ -168,8 +162,7 @@ fn compose_exposure_modes(model: model!(IrisState)) -> Entity {
                 Button (
                     text: mode.label(),
                     size: ButtonSize::Compact,
-                    width: 22,
-                    height: 20,
+                    frame: (22, 20),
                     normal_color: ${ segment_fill(model.exposure_mode() == mode) },
                     pressed_color: RAISED,
                     border_width: 0,
@@ -186,8 +179,7 @@ fn compose_exposure_modes(model: model!(IrisState)) -> Entity {
 fn compose_focus_modes(model: model!(IrisState)) -> Entity {
     ui! {
         Row (
-            width: 78,
-            height: 24,
+            frame: (78, 24),
             padding: Padding::all(2),
             column_gap: 2,
             bg_color: BG,
@@ -197,8 +189,7 @@ fn compose_focus_modes(model: model!(IrisState)) -> Entity {
                 Button (
                     text: mode.label(),
                     size: ButtonSize::Compact,
-                    width: if mode == FocusMode::Single { 40 } else { 32 },
-                    height: 20,
+                    frame: (if mode == FocusMode::Single { 40 } else { 32 }, 20),
                     normal_color: ${ segment_fill(model.focus_mode() == mode) },
                     pressed_color: RAISED,
                     border_width: 0,
@@ -215,8 +206,7 @@ fn compose_focus_modes(model: model!(IrisState)) -> Entity {
 fn compose_capture_modes(model: model!(IrisState)) -> Entity {
     ui! {
         Row (
-            width: 118,
-            height: 24,
+            frame: (118, 24),
             padding: Padding::all(2),
             column_gap: 2,
             bg_color: BG,
@@ -226,8 +216,7 @@ fn compose_capture_modes(model: model!(IrisState)) -> Entity {
                 Button (
                     text: mode.label(),
                     size: ButtonSize::Compact,
-                    width: 56,
-                    height: 20,
+                    frame: (56, 20),
                     normal_color: ${ segment_fill(model.capture_mode() == mode) },
                     pressed_color: RAISED,
                     border_width: 0,
@@ -243,7 +232,7 @@ fn compose_capture_modes(model: model!(IrisState)) -> Entity {
 #[compose]
 fn compose_value(name: &'static str, value: &'static str, size: u16) -> Entity {
     ui! {
-        Column (grow: 1.0, row_gap: 4) {
+        Column (grow: 1, row_gap: 4) {
             Text (name, font_size: 11, text_color: MUTED, paragraph: label())
             Text (value, font_size: size, text_color: TEXT, paragraph: label())
         }
@@ -253,8 +242,8 @@ fn compose_value(name: &'static str, value: &'static str, size: u16) -> Entity {
 #[compose]
 fn compose_values(model: model!(IrisState), size: u16) -> Entity {
     ui! {
-        Row (width: Dimension::percent(100), height: i32::from(size) + 22, column_gap: 8) {
-            Column (grow: 1.0, row_gap: 4) {
+        Row (frame: (Dimension::FULL, i32::from(size) + 22), column_gap: 8) {
+            Column (grow: 1, row_gap: 4) {
                 Text ("Aperture", font_size: 11, text_color: MUTED, paragraph: label())
                 Text (
                     text: ${ format_args!("f/{}", third_label(model.aperture_third())) },
@@ -273,8 +262,8 @@ fn compose_values(model: model!(IrisState), size: u16) -> Entity {
 #[compose]
 fn compose_meter(model: model!(IrisState)) -> Entity {
     ui! {
-        Column (width: Dimension::percent(100), height: 44, row_gap: 2) {
-            View (width: Dimension::percent(100), height: 30) [
+        Column (frame: (Dimension::FULL, 44), row_gap: 2) {
+            View (frame: (Dimension::FULL, 30)) [
                 ExposureMeter {
                     model: model.clone(),
                 },
@@ -291,7 +280,7 @@ fn compose_meter(model: model!(IrisState)) -> Entity {
 #[compose]
 fn compose_divider() -> Entity {
     ui! {
-        View (width: Dimension::percent(100), height: 1, bg_color: BORDER)
+        View (frame: (Dimension::FULL, 1), bg_color: BORDER)
     }
 }
 
@@ -300,13 +289,13 @@ fn compose_divider() -> Entity {
 fn compose_exposure(model: model!(IrisState)) -> Entity {
     ui! {
         Column (
-            width: Dimension::percent(100),
+            width: Dimension::FULL,
             height: ${ if model.roomy() { 164 } else { 100 } },
             padding: Padding::all(14),
             row_gap: 12
         ) {
             Row (height: 24, align: AlignItems::Center) {
-                Text ("Exposure", grow: 1.0, font_size: 13, text_color: TEXT, paragraph: label())
+                Text ("Exposure", grow: 1, font_size: 13, text_color: TEXT, paragraph: label())
                 compose_exposure_modes (model)
             }
             compose_values (model, 22)
@@ -320,9 +309,9 @@ fn compose_exposure(model: model!(IrisState)) -> Entity {
 #[compose]
 fn compose_aperture(model: model!(IrisState)) -> Entity {
     ui! {
-        Column (width: Dimension::percent(100), height: 94, padding: Padding::all(14), row_gap: 8) {
+        Column (frame: (Dimension::FULL, 94), padding: Padding::all(14), row_gap: 8) {
             Row (height: 20, align: AlignItems::Center) {
-                Text ("Aperture", grow: 1.0, font_size: 13, text_color: TEXT, paragraph: label())
+                Text ("Aperture", grow: 1, font_size: 13, text_color: TEXT, paragraph: label())
                 Text (
                     text: ${ format_args!("f/{}", third_label(model.aperture_third())) },
                     capacity: 6,
@@ -332,8 +321,7 @@ fn compose_aperture(model: model!(IrisState)) -> Entity {
                 )
             }
             Slider (
-                width: Dimension::percent(100),
-                height: 18,
+                frame: (Dimension::FULL, 18),
                 min: Fixed::ZERO,
                 max: Fixed::from_int(MAX_STOP),
                 value: ${ model.stop() },
@@ -345,8 +333,7 @@ fn compose_aperture(model: model!(IrisState)) -> Entity {
                 model.set_stop(event.new);
             }
             Row (
-                width: Dimension::percent(100),
-                height: 12,
+                frame: (Dimension::FULL, 12),
                 justify: JustifyContent::SpaceBetween
             ) {
                 walk APERTURE_MARKS with mark {
@@ -362,17 +349,17 @@ fn compose_aperture(model: model!(IrisState)) -> Entity {
 fn compose_histogram(model: model!(IrisState)) -> Entity {
     ui! {
         Column (
-            width: Dimension::percent(100),
-            grow: 1.0,
+            width: Dimension::FULL,
+            grow: 1,
             min_height: 64,
             padding: Padding::all(14),
             row_gap: 10
         ) {
             Row (height: 20, align: AlignItems::Center) {
-                Text ("Histogram", grow: 1.0, font_size: 13, text_color: TEXT, paragraph: label())
+                Text ("Histogram", grow: 1, font_size: 13, text_color: TEXT, paragraph: label())
                 Text ("Luminance", font_size: 11, text_color: MUTED, paragraph: label())
             }
-            View (width: Dimension::percent(100), grow: 1.0) [
+            View (width: Dimension::FULL, grow: 1) [
                 Histogram { model: model.clone() },
             ]
         }
@@ -382,9 +369,9 @@ fn compose_histogram(model: model!(IrisState)) -> Entity {
 #[compose]
 fn compose_focus(model: model!(IrisState)) -> Entity {
     ui! {
-        Column (width: Dimension::percent(100), height: 98, padding: Padding::all(14), row_gap: 8) {
+        Column (frame: (Dimension::FULL, 98), padding: Padding::all(14), row_gap: 8) {
             Row (height: 24, align: AlignItems::Center, column_gap: 10) {
-                Text ("Focus", grow: 1.0, font_size: 13, text_color: TEXT, paragraph: label())
+                Text ("Focus", grow: 1, font_size: 13, text_color: TEXT, paragraph: label())
                 Text (
                     text: ${
                         format_args!(
@@ -398,10 +385,10 @@ fn compose_focus(model: model!(IrisState)) -> Entity {
                 )
                 compose_focus_modes (model)
             }
-            View (width: Dimension::percent(100), height: 16) [
+            View (frame: (Dimension::FULL, 16)) [
                 FocusScale { model: model.clone() },
             ]
-            View (width: Dimension::percent(100), height: 12) {
+            View (frame: (Dimension::FULL, 12)) {
                 walk FOCUS_MARKS with mark {
                     Text (
                         focus_label(mark),
@@ -422,14 +409,13 @@ fn compose_focus(model: model!(IrisState)) -> Entity {
 fn compose_capture(model: model!(IrisState), size: i32) -> Entity {
     ui! {
         Row (
-            width: Dimension::percent(100),
-            height: size + 16,
+            frame: (Dimension::FULL, size + 16),
             padding: Padding::all(8),
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween
         ) {
             compose_capture_modes (model)
-            View (width: size, height: size) [
+            View (frame: size) [
                 ShutterRing {
                     model: model.clone(),
                 },
@@ -465,265 +451,251 @@ fn compose_capture(model: model!(IrisState), size: i32) -> Entity {
 #[compose]
 fn compose_micro(model: model!(IrisState)) -> Entity {
     ui! {
-        Column (
-            id: "iris_micro",
-            width: Dimension::percent(100),
-            height: Dimension::percent(100),
-            padding: Padding::all(4),
-            row_gap: 2,
-            align: AlignItems::Center
-        ) {
-            View (
-                id: "iris_lens_micro",
-                width: @(id(iris_micro).width, id(iris_micro).height) {
-                    lens_fit(
-                        iris_micro.width - Fixed::from_int(8),
-                        iris_micro.height - Fixed::from_int(44),
-                        0,
+            Column (
+    id: "iris_micro",
+    style: StylePreset::FILL,
+    padding: Padding::all(4),
+    row_gap: 2,
+    align: AlignItems::Center
+    ) {
+                View (
+                    id: "iris_lens_micro",
+                    width: @(id(iris_micro).width, id(iris_micro).height) {
+                        lens_fit(
+                            iris_micro.width - Fixed::from_int(8),
+                            iris_micro.height - Fixed::from_int(44),
+                            0,
+                        )
+                    },
+                    height: @(id(iris_micro).width, id(iris_micro).height) {
+                        lens_fit(
+                            iris_micro.width - Fixed::from_int(8),
+                            iris_micro.height - Fixed::from_int(44),
+                            0,
+                        )
+                    }
+                ) [
+                    IrisLens::new(model.clone()),
+                ] on Tap { model.capture(); }
+                Row (
+    width: Dimension::FULL,
+    grow: 1,
+    align: AlignItems::Center,
+    justify: JustifyContent::SpaceBetween,
+    padding: Padding::all(3)
+    ) {
+                    Text (
+                        text: ${ format_args!("f/{}", third_label(model.aperture_third())) },
+                        capacity: 6,
+                        font_size: 20,
+                        text_color: TEXT,
+                        paragraph: label()
                     )
-                },
-                height: @(id(iris_micro).width, id(iris_micro).height) {
-                    lens_fit(
-                        iris_micro.width - Fixed::from_int(8),
-                        iris_micro.height - Fixed::from_int(44),
-                        0,
-                    )
-                }
-            ) [
-                IrisLens::new(model.clone()),
-            ] on Tap { model.capture(); }
-            Row (
-                width: Dimension::percent(100),
-                grow: 1.0,
-                align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween,
-                padding: Padding::all(3)
-            ) {
-                Text (
-                    text: ${ format_args!("f/{}", third_label(model.aperture_third())) },
-                    capacity: 6,
-                    font_size: 20,
-                    text_color: TEXT,
-                    paragraph: label()
-                )
-                Column (align: AlignItems::FlexEnd, row_gap: 1) {
-                    Text ("1/250", font_size: 10, text_color: TEXT, paragraph: label())
-                    Text ("ISO 100", font_size: 10, text_color: MUTED, paragraph: label())
+                    Column (align: AlignItems::FlexEnd, row_gap: 1) {
+                        Text ("1/250", font_size: 10, text_color: TEXT, paragraph: label())
+                        Text ("ISO 100", font_size: 10, text_color: MUTED, paragraph: label())
+                    }
                 }
             }
         }
-    }
 }
 
 #[compose]
 fn compose_dial(model: model!(IrisState)) -> Entity {
     ui! {
-        View (
-            id: "iris_dial",
-            width: Dimension::percent(100),
-            height: Dimension::percent(100),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center
-        ) [
-            DialMeter {
-                model: model.clone(),
-            },
-        ] {
             View (
-                id: "iris_lens_dial",
-                width: @(id(iris_dial).width, id(iris_dial).height) {
-                    dial_lens(iris_dial.width, iris_dial.height)
+    id: "iris_dial",
+    style: (StylePreset::FILL, StylePreset::CENTER)
+    ) [
+                DialMeter {
+                    model: model.clone(),
                 },
-                height: @(id(iris_dial).width, id(iris_dial).height) {
-                    dial_lens(iris_dial.width, iris_dial.height)
-                }
-            ) [
-                IrisLens::new(model.clone()),
-            ] on Tap { model.capture(); }
-            Text (
-                text: ${ format_args!("f/{}", third_label(model.aperture_third())) },
-                capacity: 6,
-                position: Position::Absolute,
-                left: 0,
-                top: @(id(iris_dial).width, id(iris_dial).height) {
-                    dial_margin(iris_dial.width, iris_dial.height) / 2 - Fixed::from_int(12)
-                },
-                width: Dimension::percent(100),
-                height: Dimension::Content,
-                font_size: 18,
-                text_color: TEXT,
-                paragraph: label().with_align(TextAlign::Center)
-            )
-            Text (
-                "1/250 · ISO 100",
-                position: Position::Absolute,
-                left: 0,
-                top: @(id(iris_dial).width, id(iris_dial).height) {
-                    iris_dial.height - dial_margin(iris_dial.width, iris_dial.height) / 2
-                        - Fixed::from_int(16)
-                },
-                width: Dimension::percent(100),
-                height: Dimension::Content,
-                font_size: 10,
-                text_color: MUTED,
-                paragraph: label().with_align(TextAlign::Center)
-            )
+            ] {
+                View (
+                    id: "iris_lens_dial",
+                    width: @(id(iris_dial).width, id(iris_dial).height) {
+                        dial_lens(iris_dial.width, iris_dial.height)
+                    },
+                    height: @(id(iris_dial).width, id(iris_dial).height) {
+                        dial_lens(iris_dial.width, iris_dial.height)
+                    }
+                ) [
+                    IrisLens::new(model.clone()),
+                ] on Tap { model.capture(); }
+                Text (
+    text: ${ format_args!("f/{}", third_label(model.aperture_third())) },
+    capacity: 6,
+    position: Position::Absolute,
+    left: 0,
+    top: @(id(iris_dial).width, id(iris_dial).height) {
+                        dial_margin(iris_dial.width, iris_dial.height) / 2 - Fixed::from_int(12)
+                    },
+    frame: (Dimension::FULL, Dimension::Content),
+    font_size: 18,
+    text_color: TEXT,
+    paragraph: label().with_align(TextAlign::Center)
+    )
+                Text (
+    "1/250 · ISO 100",
+    position: Position::Absolute,
+    left: 0,
+    top: @(id(iris_dial).width, id(iris_dial).height) {
+                        iris_dial.height - dial_margin(iris_dial.width, iris_dial.height) / 2
+                            - Fixed::from_int(16)
+                    },
+    frame: (Dimension::FULL, Dimension::Content),
+    font_size: 10,
+    text_color: MUTED,
+    paragraph: label().with_align(TextAlign::Center)
+    )
+            }
         }
-    }
 }
 
 #[compose]
 fn compose_portrait(model: model!(IrisState)) -> Entity {
     ui! {
-        Column (
-            id: "iris_portrait",
-            width: Dimension::percent(100),
-            height: Dimension::percent(100),
-            padding: Padding::all(16),
-            row_gap: 12
-        ) {
-            Row (
-                width: Dimension::percent(100),
-                height: 32,
-                align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween
-            ) {
-                compose_brand (true)
-                compose_status (true)
-            }
-            View (
-                id: "iris_portrait_stage",
-                width: Dimension::percent(100),
-                height: @(id(iris_portrait).width, id(iris_portrait).height) {
-                    portrait_stage(iris_portrait.width, iris_portrait.height)
-                },
-                align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                bg_color: PANEL,
-                border_color: BORDER,
-                border_width: 1,
-                border_radius: 18,
-                clip_children: true
-            ) {
+            Column (
+    id: "iris_portrait",
+    style: StylePreset::FILL,
+    padding: Padding::all(16),
+    row_gap: 12
+    ) {
+                Row (
+    frame: (Dimension::FULL, 32),
+    align: AlignItems::Center,
+    justify: JustifyContent::SpaceBetween
+    ) {
+                    compose_brand (true)
+                    compose_status (true)
+                }
                 View (
-                    id: "iris_lens_portrait",
-                    width: @(id(iris_portrait).width, id(iris_portrait).height) {
-                        portrait_stage(iris_portrait.width, iris_portrait.height) - Fixed::from_int(36)
+    id: "iris_portrait_stage",
+    width: Dimension::FULL,
+    height: @(id(iris_portrait).width, id(iris_portrait).height) {
+                        portrait_stage(iris_portrait.width, iris_portrait.height)
                     },
-                    height: @(id(iris_portrait).width, id(iris_portrait).height) {
-                        portrait_stage(iris_portrait.width, iris_portrait.height) - Fixed::from_int(36)
-                    }
-                ) [
-                    IrisLens::new(model.clone()),
-                ]
-                compose_notice (model, 200)
+    style: StylePreset::CENTER,
+    bg_color: PANEL,
+    border_color: BORDER,
+    border_width: 1,
+    border_radius: 18,
+    clip_children: true
+    ) {
+                    View (
+                        id: "iris_lens_portrait",
+                        width: @(id(iris_portrait).width, id(iris_portrait).height) {
+                            portrait_stage(iris_portrait.width, iris_portrait.height) - Fixed::from_int(36)
+                        },
+                        height: @(id(iris_portrait).width, id(iris_portrait).height) {
+                            portrait_stage(iris_portrait.width, iris_portrait.height) - Fixed::from_int(36)
+                        }
+                    ) [
+                        IrisLens::new(model.clone()),
+                    ]
+                    compose_notice (model, 200)
+                }
+                Column (
+    frame: (Dimension::FULL, 124),
+    padding: Padding::all(14),
+    row_gap: 12,
+    bg_color: PANEL,
+    border_color: BORDER,
+    border_width: 1,
+    border_radius: 14
+    ) {
+                    compose_values (model, 20)
+                    compose_meter (model)
+                }
+                Column (
+    frame: (Dimension::FULL, 112),
+    bg_color: PANEL,
+    border_color: BORDER,
+    border_width: 1,
+    border_radius: 14
+    ) {
+                    compose_histogram (model)
+                }
+                Spacer ()
+                compose_capture (model, 68)
             }
-            Column (
-                width: Dimension::percent(100),
-                height: 124,
-                padding: Padding::all(14),
-                row_gap: 12,
-                bg_color: PANEL,
-                border_color: BORDER,
-                border_width: 1,
-                border_radius: 14
-            ) {
-                compose_values (model, 20)
-                compose_meter (model)
-            }
-            Column (
-                width: Dimension::percent(100),
-                height: 112,
-                bg_color: PANEL,
-                border_color: BORDER,
-                border_width: 1,
-                border_radius: 14
-            ) {
-                compose_histogram (model)
-            }
-            View (grow: 1.0)
-            compose_capture (model, 68)
         }
-    }
 }
 
 #[compose]
 fn compose_landscape(model: model!(IrisState)) -> Entity {
     ui! {
-        Column (
-            id: "iris_landscape",
-            width: Dimension::percent(100),
-            height: Dimension::percent(100)
-        ) {
-            Row (
-                width: Dimension::percent(100),
-                height: 48,
-                padding: Padding::all(12),
-                align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween
-            ) {
-                compose_brand (false)
-                compose_status (false)
-            }
-            compose_divider ()
-            Row (
-                width: Dimension::percent(100),
-                grow: 1.0,
-                padding: Padding::all(14),
-                column_gap: 14
-            ) {
-                View (
-                    id: "iris_landscape_stage",
-                    grow: 1.0,
-                    height: Dimension::percent(100),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center,
-                    bg_color: PANEL,
-                    border_color: BORDER,
-                    border_width: 1,
-                    border_radius: 14,
-                    clip_children: true
-                ) {
-                    View (
-                        id: "iris_lens_landscape",
-                        width: @(id(iris_landscape_stage).width, id(iris_landscape_stage).height) {
-                            lens_fit(iris_landscape_stage.width, iris_landscape_stage.height, 72)
-                        },
-                        height: @(id(iris_landscape_stage).width, id(iris_landscape_stage).height) {
-                            lens_fit(iris_landscape_stage.width, iris_landscape_stage.height, 72)
-                        }
-                    ) [
-                        IrisLens::new(model.clone()),
-                    ]
-                    compose_notice (model, 210)
+            Column (
+    id: "iris_landscape",
+    style: StylePreset::FILL
+    ) {
+                Row (
+    frame: (Dimension::FULL, 48),
+    padding: Padding::all(12),
+    align: AlignItems::Center,
+    justify: JustifyContent::SpaceBetween
+    ) {
+                    compose_brand (false)
+                    compose_status (false)
                 }
-                Column (
-                    width: @id(iris_landscape).width {
-                        if iris_landscape.width < Fixed::from_int(1000) { 300 } else { 340 }
-                    },
-                    height: Dimension::percent(100),
-                    bg_color: PANEL,
-                    border_color: BORDER,
-                    border_width: 1,
-                    border_radius: 14,
-                    clip_children: true
-                ) {
-                    compose_exposure (model)
-                    compose_divider ()
-                    compose_aperture (model)
-                    compose_divider ()
-                    compose_histogram (model)
-                    // Short windows drop the focus section rather than squeeze it.
-                    if ${ model.roomy() } {
-                        compose_divider ()
-                        compose_focus (model)
+                compose_divider ()
+                Row (
+    width: Dimension::FULL,
+    grow: 1,
+    padding: Padding::all(14),
+    column_gap: 14
+    ) {
+                    View (
+    id: "iris_landscape_stage",
+    grow: 1,
+    height: Dimension::FULL,
+    style: StylePreset::CENTER,
+    bg_color: PANEL,
+    border_color: BORDER,
+    border_width: 1,
+    border_radius: 14,
+    clip_children: true
+    ) {
+                        View (
+                            id: "iris_lens_landscape",
+                            width: @(id(iris_landscape_stage).width, id(iris_landscape_stage).height) {
+                                lens_fit(iris_landscape_stage.width, iris_landscape_stage.height, 72)
+                            },
+                            height: @(id(iris_landscape_stage).width, id(iris_landscape_stage).height) {
+                                lens_fit(iris_landscape_stage.width, iris_landscape_stage.height, 72)
+                            }
+                        ) [
+                            IrisLens::new(model.clone()),
+                        ]
+                        compose_notice (model, 210)
                     }
-                    compose_divider ()
-                    compose_capture (model, 60)
+                    Column (
+                        width: @id(iris_landscape).width {
+                            if iris_landscape.width < Fixed::from_int(1000) { 300 } else { 340 }
+                        },
+                        height: Dimension::FULL,
+                        bg_color: PANEL,
+                        border_color: BORDER,
+                        border_width: 1,
+                        border_radius: 14,
+                        clip_children: true
+                    ) {
+                        compose_exposure (model)
+                        compose_divider ()
+                        compose_aperture (model)
+                        compose_divider ()
+                        compose_histogram (model)
+                        // Short windows drop the focus section rather than squeeze it.
+                        if ${ model.roomy() } {
+                            compose_divider ()
+                            compose_focus (model)
+                        }
+                        compose_divider ()
+                        compose_capture (model, 60)
+                    }
                 }
             }
         }
-    }
 }
 
 #[compose]
@@ -732,8 +704,7 @@ pub(super) fn build_widgets(model: model!(IrisState)) {
     ui! {
         View (
             id: "iris_shell",
-            width: Dimension::percent(100),
-            height: Dimension::percent(100),
+            style: StylePreset::FILL,
             bg_color: BG,
             clip_children: true
         ) {

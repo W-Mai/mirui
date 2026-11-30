@@ -63,7 +63,7 @@ fn build_match_widgets() -> Signal<u8> {
     let mode = Signal::new(0u8);
     let m = mode.clone();
     ui! {
-        Column (grow: 1.0) {
+        Column (grow: 1) {
             match $m {
                 0 => {
                     Text ("zero", height: 30)
@@ -111,7 +111,7 @@ fn build_sandwich() -> Signal<bool> {
     let flag = Signal::new(false);
     let f = flag.clone();
     ui! {
-        Column (grow: 1.0) {
+        Column (grow: 1) {
             Text ("top", height: 20)
             if $f {
                 Text ("on", height: 20)

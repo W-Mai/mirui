@@ -3,10 +3,10 @@ use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
 use crate::prelude::*;
 use crate::ui::widgets::{Button, ProgressBar, Text};
 
-const TILE: StylePreset = style!(grow: 1.0, height: 60, border_radius: 18);
+const TILE: StylePreset = style!(grow: 1, height: 60, border_radius: 18);
 
 fn message() -> StylePreset {
-    style!(font_size: 17, width: Dimension::percent(100), max_width: 260, height: 58, border_radius: 18)
+    style!(font_size: 17, frame: (Dimension::FULL, 58), max_width: 260, border_radius: 18)
 }
 
 #[compose]
@@ -22,7 +22,7 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
+            grow: 1,
             align: AlignItems::Center,
             padding: Padding::all(20),
             row_gap: 10,
@@ -34,9 +34,8 @@ pub fn build_widgets() {
             Button (
                 "Toggle branch",
                 style: primary_action(),
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 42),
                 max_width: 220,
-                height: 42,
                 border_radius: 21,
                 font_size: 15
             ) on Tap { toggle.update(|v| *v = !*v); }
@@ -60,9 +59,8 @@ pub fn build_widgets() {
             Button (
                 "Cycle keyed layout",
                 style: secondary_action(),
-                width: Dimension::percent(100),
+                frame: (Dimension::FULL, 42),
                 max_width: 220,
-                height: 42,
                 border_radius: 21,
                 font_size: 15
             ) on Tap { cycle.update(|m| *m = (*m + 1) % 3); }
@@ -70,9 +68,8 @@ pub fn build_widgets() {
                 0 => {
                     View (
                         font_size: 17,
-                        width: Dimension::percent(100),
+                        frame: (Dimension::FULL, 60),
                         max_width: 260,
-                        height: 60,
                         border_radius: 18,
                         bg_color: ColorToken::Outline,
                         text_color: ColorToken::OnSurface
@@ -82,9 +79,8 @@ pub fn build_widgets() {
                 }
                 1 => {
                     Row (
-                        width: Dimension::percent(100),
+                        frame: (Dimension::FULL, 60),
                         max_width: 260,
-                        height: 60,
                         justify: JustifyContent::SpaceBetween,
                         align: AlignItems::Center,
                         column_gap: 8
@@ -96,7 +92,7 @@ pub fn build_widgets() {
                 }
                 _ => {
                     Column (
-                        width: Dimension::percent(100),
+                        width: Dimension::FULL,
                         max_width: 260,
                         align: AlignItems::Stretch,
                         padding: Padding::all(8),

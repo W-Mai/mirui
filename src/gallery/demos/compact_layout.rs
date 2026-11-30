@@ -33,13 +33,13 @@ pub(super) fn header_width(width: Fixed, height: Fixed, landscape_width: i32) ->
     if landscape(width, height) {
         Dimension::px(landscape_width)
     } else {
-        Dimension::percent(100)
+        Dimension::FULL
     }
 }
 
 pub(super) fn header_height(width: Fixed, height: Fixed) -> Dimension {
     if landscape(width, height) {
-        Dimension::percent(100)
+        Dimension::FULL
     } else {
         Dimension::px(14)
     }
@@ -49,13 +49,13 @@ pub(super) fn content_width(width: Fixed, height: Fixed) -> Dimension {
     if landscape(width, height) {
         Dimension::Auto
     } else {
-        Dimension::percent(100)
+        Dimension::FULL
     }
 }
 
 pub(super) fn content_height(width: Fixed, height: Fixed) -> Dimension {
     if landscape(width, height) {
-        Dimension::percent(100)
+        Dimension::FULL
     } else {
         Dimension::Auto
     }
@@ -71,7 +71,7 @@ pub(super) fn marker_height(width: Fixed, height: Fixed) -> Dimension {
 
 pub(super) fn title_width(width: Fixed, height: Fixed) -> Dimension {
     if landscape(width, height) {
-        Dimension::percent(100)
+        Dimension::FULL
     } else {
         Dimension::Auto
     }
@@ -87,7 +87,7 @@ pub(super) fn title_height(width: Fixed, height: Fixed) -> Dimension {
 
 pub(super) fn mode_width(width: Fixed, height: Fixed, portrait_width: i32) -> Dimension {
     if landscape(width, height) {
-        Dimension::percent(100)
+        Dimension::FULL
     } else {
         Dimension::px(portrait_width)
     }

@@ -9,15 +9,14 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            grow: 1.0,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
+            grow: 1,
+            style: StylePreset::CENTER,
             padding: Padding::all(12),
             bg_color: ColorToken::Surface
         ) {
             View (
-                grow: 1.0,
-                width: Dimension::percent(100),
+                grow: 1,
+                width: Dimension::FULL,
                 max_width: 440,
                 max_height: 296
             ) {
@@ -25,8 +24,7 @@ pub fn build_widgets() {
                     position: Position::Absolute,
                     left: 0,
                     top: 0,
-                    width: Dimension::percent(100),
-                    height: 38,
+                    frame: (Dimension::FULL, 38),
                     padding: Padding {
                         left: Dimension::px(14),
                         right: Dimension::px(14),
@@ -36,15 +34,14 @@ pub fn build_widgets() {
                 ) {
                     Text (
                         "Chronograph",
-                        grow: 1.0,
+                        grow: 1,
                         font_size: 16,
                         text_color: ColorToken::OnSurface,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                     )
                     Text (
                         "Tap to change the dial",
-                        width: 142,
-                        height: 24,
+                        frame: (142, 24),
                         font_size: 12,
                         bg_color: ColorToken::SurfaceVariant,
                         text_color: ColorToken::OnSurfaceVariant,
@@ -55,8 +52,8 @@ pub fn build_widgets() {
                 Shapes (
                     start_ms: now_ms,
                     grow: 1.0,
-                    width: Dimension::percent(100),
-                    height: Dimension::percent(100)
+                    width: Dimension::FULL,
+                    height: Dimension::FULL
                 ) on Tap(|event: event!(Tap), rows: query!(Shapes), commands: commands!()| {
                     let next = rows.get(event.target).copied().map(Shapes::next_dial);
                     if let Some(next) = next {

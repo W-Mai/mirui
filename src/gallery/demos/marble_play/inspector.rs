@@ -31,8 +31,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 292,
+            frame: (480, 292),
             bg_color: Color::rgba(6, 12, 8, 150)
         ) [
             TouchAction::None,
@@ -41,8 +40,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                 position: Position::Absolute,
                 left: 213,
                 top: 34,
-                width: 253,
-                height: 252,
+                frame: (253, 252),
                 padding: Padding::all(10),
                 row_gap: 4,
                 bg_color: Color::rgb(34, 47, 37),
@@ -53,7 +51,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                 Row (height: 22, align: AlignItems::Center) {
                     Text (
                         tr!(en : "PAD SETTINGS", zh : "音盘设置"),
-                        grow: 1.0,
+                        grow: 1,
                         height: 20,
                         font_size: 10,
                         text_color: TEXT,
@@ -63,8 +61,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         "×",
                         id: "marble_inspector_close",
                         size: ButtonSize::Compact,
-                        width: 26,
-                        height: 24,
+                        frame: (26, 24),
                         font_size: 10,
                         normal_color: Color::rgb(45, 61, 48),
                         pressed_color: Color::rgb(217, 248, 138),
@@ -84,7 +81,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     Button (
                         "",
                         size: ButtonSize::Custom,
-                        grow: 1.0,
+                        grow: 1,
                         height: 20,
                         normal_color: Color::rgb(180, 234, 189),
                         pressed_color: Color::rgb(180, 234, 189),
@@ -95,7 +92,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     Button (
                         "",
                         size: ButtonSize::Custom,
-                        grow: 1.0,
+                        grow: 1,
                         height: 20,
                         normal_color: Color::rgb(198, 176, 239),
                         pressed_color: Color::rgb(198, 176, 239),
@@ -106,7 +103,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     Button (
                         "",
                         size: ButtonSize::Custom,
-                        grow: 1.0,
+                        grow: 1,
                         height: 20,
                         normal_color: Color::rgb(238, 217, 132),
                         pressed_color: Color::rgb(238, 217, 132),
@@ -117,7 +114,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     Button (
                         "",
                         size: ButtonSize::Custom,
-                        grow: 1.0,
+                        grow: 1,
                         height: 20,
                         normal_color: Color::rgb(238, 172, 139),
                         pressed_color: Color::rgb(238, 172, 139),
@@ -128,7 +125,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     Button (
                         "",
                         size: ButtonSize::Custom,
-                        grow: 1.0,
+                        grow: 1,
                         height: 20,
                         normal_color: Color::rgb(160, 210, 232),
                         pressed_color: Color::rgb(160, 210, 232),
@@ -140,8 +137,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                 Row (height: 24, align: AlignItems::Center, column_gap: 6) {
                     Text (
                         tr!(en : "PITCH", zh : "音高"),
-                        width: 50,
-                        height: 18,
+                        frame: (50, 18),
                         font_size: 10,
                         text_color: MUTED,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -150,8 +146,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         "-",
                         id: "marble_pitch_down",
                         size: ButtonSize::Compact,
-                        width: 34,
-                        height: 22,
+                        frame: (34, 22),
                         font_size: 10,
                         normal_color: Color::rgb(45, 61, 48),
                         pressed_color: Color::rgb(217, 248, 138),
@@ -163,7 +158,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         text: ${ pitch_label(model.selected_pitch()) },
                         capacity: 4,
                         id: "marble_pitch",
-                        grow: 1.0,
+                        grow: 1,
                         height: 18,
                         font_size: 10,
                         text_color: TEXT,
@@ -173,8 +168,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         "+",
                         id: "marble_pitch_up",
                         size: ButtonSize::Compact,
-                        width: 34,
-                        height: 22,
+                        frame: (34, 22),
                         font_size: 10,
                         normal_color: Color::rgb(45, 61, 48),
                         pressed_color: Color::rgb(217, 248, 138),
@@ -186,8 +180,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                 Row (height: 24, align: AlignItems::Center, column_gap: 6) {
                     Text (
                         tr!(en : "SOUND", zh : "音色"),
-                        width: 50,
-                        height: 18,
+                        frame: (50, 18),
                         font_size: 10,
                         text_color: MUTED,
                         paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -197,7 +190,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         capacity: 6,
                         id: "marble_timbre",
                         size: ButtonSize::Compact,
-                        grow: 1.0,
+                        grow: 1,
                         height: 22,
                         font_size: 10,
                         normal_color: Color::rgb(45, 61, 48),

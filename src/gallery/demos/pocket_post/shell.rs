@@ -303,8 +303,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 32,
             top: 6,
-            width: 70,
-            height: 20,
+            frame: (70, 20),
             font_size: 10,
             text_color: TEXT,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -318,8 +317,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 106,
             top: 6,
-            width: 92,
-            height: 20,
+            frame: (92, 20),
             font_size: 10,
             text_color: ACCENT,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -338,8 +336,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 200,
             top: 6,
-            width: 92,
-            height: 20,
+            frame: (92, 20),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -353,8 +350,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 300,
             top: 2,
-            width: 36,
-            height: 28,
+            frame: (36, 28),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(model.running() || !model.started(), true) },
@@ -370,8 +366,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 340,
             top: 2,
-            width: 28,
-            height: 28,
+            frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(false, model.can_send()) },
@@ -388,8 +383,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 372,
             top: 2,
-            width: 38,
-            height: 28,
+            frame: (38, 28),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -406,8 +400,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 414,
             top: 2,
-            width: 28,
-            height: 28,
+            frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -424,8 +417,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 446,
             top: 2,
-            width: 28,
-            height: 28,
+            frame: 28,
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -446,8 +438,7 @@ fn station_labels(station: usize) -> Entity {
             position: Position::Absolute,
             left: STATION_LEFT + 28,
             top: row - 18,
-            width: 14,
-            height: 14,
+            frame: 14,
             font_size: 10,
             text_color: STATION_COLORS[station],
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -459,8 +450,7 @@ fn station_labels(station: usize) -> Entity {
             position: Position::Absolute,
             left: STATION_LEFT + 28,
             top: row - 2,
-            width: 64,
-            height: 14,
+            frame: (64, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -476,16 +466,14 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320
+            frame: (480, 320)
         ) {
             Text (
                 tr!(en : "IN", zh : "入口"),
                 position: Position::Absolute,
                 left: 18,
                 top: MAIN_Y - 18,
-                width: 30,
-                height: 13,
+                frame: (30, 13),
                 font_size: 10,
                 text_color: ACCENT,
                 paragraph: ParagraphStyle::label()
@@ -495,8 +483,7 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: SWITCH_X[0] - 14,
                 top: MAIN_Y + 24,
-                width: 28,
-                height: 14,
+                frame: (28, 14),
                 font_size: 10,
                 text_color: ACCENT,
                 paragraph: ParagraphStyle::label()
@@ -506,8 +493,7 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: SWITCH_X[1] - 14,
                 top: MAIN_Y + 24,
-                width: 28,
-                height: 14,
+                frame: (28, 14),
                 font_size: 10,
                 text_color: ACCENT,
                 paragraph: ParagraphStyle::label()
@@ -522,8 +508,7 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: STATION_LEFT + 66,
                 top: STATION_Y[0] - 18,
-                width: 24,
-                height: 14,
+                frame: (24, 14),
                 font_size: 10,
                 text_color: STATION_COLORS[0],
                 paragraph: ParagraphStyle::label().with_align(TextAlign::End)
@@ -535,8 +520,7 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: STATION_LEFT + 66,
                 top: STATION_Y[1] - 18,
-                width: 24,
-                height: 14,
+                frame: (24, 14),
                 font_size: 10,
                 text_color: STATION_COLORS[1],
                 paragraph: ParagraphStyle::label().with_align(TextAlign::End)
@@ -548,8 +532,7 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: STATION_LEFT + 66,
                 top: STATION_Y[2] - 18,
-                width: 24,
-                height: 14,
+                frame: (24, 14),
                 font_size: 10,
                 text_color: STATION_COLORS[2],
                 paragraph: ParagraphStyle::label().with_align(TextAlign::End)
@@ -561,8 +544,10 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
 #[compose]
 fn compose_foot(model: model!(PostModel)) -> Entity {
     let queue_label = style!(
-        position: Position::Absolute, top: FOOT_TOP, width: 17, height: 14,
-        paragraph: ParagraphStyle::label()
+    position: Position::Absolute,
+    top: FOOT_TOP,
+    frame: (17, 14),
+    paragraph: ParagraphStyle::label()
     );
     ui! {
         View (
@@ -570,8 +555,7 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             font_size: 10
         ) {
             Text (
@@ -579,8 +563,7 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: 14,
                 top: FOOT_TOP,
-                width: 34,
-                height: 14,
+                frame: (34, 14),
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
@@ -641,8 +624,7 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: 172,
                 top: FOOT_TOP,
-                width: 76,
-                height: 14,
+                frame: (76, 14),
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
@@ -661,8 +643,7 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: 252,
                 top: FOOT_TOP,
-                width: 214,
-                height: 14,
+                frame: (214, 14),
                 text_color: ${ if model.missed() > 0 && model.started() { MISS } else { ACCENT } },
                 paragraph: ParagraphStyle::label().with_align(TextAlign::End)
             )
@@ -673,7 +654,7 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
 #[compose]
 pub(super) fn build_widgets(model: model!(PostModel)) {
     ui! {
-        View (id: "post_surface", width: 480, height: 320, clip_children: true) [
+        View (id: "post_surface", frame: (480, 320), clip_children: true) [
             PostSurface {
                 model: model.clone(),
             },
@@ -684,8 +665,7 @@ pub(super) fn build_widgets(model: model!(PostModel)) {
                 position: Position::Absolute,
                 left: 0,
                 top: 0,
-                width: 480,
-                height: 320,
+                frame: (480, 320),
                 visible: ${ model.modal() == PostModal::None }
             ) {
                 compose_header (model)
@@ -707,8 +687,7 @@ fn compose_switches(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320
+            frame: (480, 320)
         ) {
             Button (
                 "",
@@ -716,8 +695,7 @@ fn compose_switches(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: SWITCH_X[0] - 23,
                 top: MAIN_Y - 23,
-                width: 46,
-                height: 46,
+                frame: 46,
                 size: ButtonSize::Custom,
                 normal_color: Color::rgba(0, 0, 0, 0),
                 pressed_color: Color::rgba(170, 208, 231, 56),
@@ -729,8 +707,7 @@ fn compose_switches(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: SWITCH_X[1] - 23,
                 top: MAIN_Y - 23,
-                width: 46,
-                height: 46,
+                frame: 46,
                 size: ButtonSize::Custom,
                 normal_color: Color::rgba(0, 0, 0, 0),
                 pressed_color: Color::rgba(170, 208, 231, 56),
@@ -756,8 +733,7 @@ fn shift_tile(model: model!(PostModel), shift: u8, left: i32, top: i32) -> Entit
             position: Position::Absolute,
             left: left,
             top: top,
-            width: 134,
-            height: 90,
+            frame: (134, 90),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ${ control_color(model.shift() == shift, true) },
@@ -776,8 +752,7 @@ fn compose_shift_list(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             visible: ${ model.modal() == PostModal::Shifts }
         ) {
             Text (
@@ -787,8 +762,7 @@ fn compose_shift_list(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: 330,
                 top: 42,
-                width: 88,
-                height: 18,
+                frame: (88, 18),
                 font_size: 10,
                 text_color: STATION_COLORS[0],
                 paragraph: ParagraphStyle::label().with_align(TextAlign::End)
@@ -809,8 +783,7 @@ fn compose_shift_list(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: 29,
                 top: 274,
-                width: 420,
-                height: 14,
+                frame: (420, 14),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -830,8 +803,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 42,
             top: 119,
-            width: 175,
-            height: 48,
+            frame: (175, 48),
             font_size: 35,
             text_color: ACCENT,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -845,8 +817,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 44,
             top: 166,
-            width: 130,
-            height: 14,
+            frame: (130, 14),
             font_size: 10,
             text_color: MUTED,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -866,8 +837,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 44,
             top: 182,
-            width: 170,
-            height: 15,
+            frame: (170, 15),
             font_size: 10,
             text_color: ${ if model.new_best() { ACCENT } else { MUTED } },
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -887,8 +857,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 262,
             top: 121,
-            width: 134,
-            height: 22,
+            frame: (134, 22),
             font_size: 20,
             text_color: STATION_COLORS[0],
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -908,8 +877,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 262,
             top: 152,
-            width: 134,
-            height: 16,
+            frame: (134, 16),
             font_size: 10,
             text_color: ${ if model.missed() > 0 { MISS } else { MUTED } },
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -922,8 +890,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 29,
             top: 217,
-            width: 204,
-            height: 34,
+            frame: (204, 34),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -944,8 +911,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 245,
             top: 217,
-            width: 204,
-            height: 34,
+            frame: (204, 34),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ACCENT,
@@ -974,8 +940,7 @@ fn compose_reset(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 29,
             top: 156,
-            width: 420,
-            height: 18,
+            frame: (420, 18),
             font_size: 10,
             text_color: TEXT,
             paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -988,8 +953,7 @@ fn compose_reset(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 29,
             top: 217,
-            width: 204,
-            height: 34,
+            frame: (204, 34),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: CONTROL,
@@ -1008,8 +972,7 @@ fn compose_reset(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 245,
             top: 217,
-            width: 204,
-            height: 34,
+            frame: (204, 34),
             size: ButtonSize::Compact,
             font_size: 10,
             normal_color: ACCENT,
@@ -1030,8 +993,7 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
             position: Position::Absolute,
             left: 0,
             top: 0,
-            width: 480,
-            height: 320,
+            frame: (480, 320),
             clip_children: true,
             visible: ${ model.modal() != PostModal::None }
         ) [
@@ -1052,8 +1014,7 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: 29,
                 top: ${ modal_top(model.modal()) + 11 },
-                width: 290,
-                height: 22,
+                frame: (290, 22),
                 font_size: 10,
                 text_color: TEXT,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -1070,8 +1031,7 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: 29,
                 top: ${ modal_top(model.modal()) + 33 },
-                width: 390,
-                height: 15,
+                frame: (390, 15),
                 font_size: 10,
                 text_color: MUTED,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
@@ -1082,8 +1042,7 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
                 position: Position::Absolute,
                 left: 428,
                 top: ${ modal_top(model.modal()) + 8 },
-                width: 24,
-                height: 24,
+                frame: 24,
                 size: ButtonSize::Compact,
                 font_size: 10,
                 normal_color: CONTROL,
