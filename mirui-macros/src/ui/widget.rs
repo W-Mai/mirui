@@ -294,7 +294,7 @@ impl MiruiRune {
             .map(|key| quote::format_ident!("{key}"));
         let explicit = quote! { (0u64 #(| ::mirui::ui::style::StyleField::#layout_fields.bit())*) };
         let kind = &cmd.name;
-        let widget = if cmd.kind == WidgetKind::Component {
+        let widget = if cmd.name == "Text" || cmd.name == "Button" {
             quote!(#kind)
         } else {
             quote!(())
