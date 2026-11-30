@@ -89,6 +89,8 @@ pub trait SceneLayers {
     }
     fn effects_behind_sprites(&self, _tile: &mut SceneCanvas<'_, '_>) {}
     fn sprites(&self, _tile: &mut SceneCanvas<'_, '_>) {}
+    /// Runs in-place over finished tile color and depth during color passes.
+    fn post_tile(&self, _tile: &mut SceneCanvas<'_, '_>) {}
 }
 
 /// Runs the shared scene passes for a single tile.
@@ -121,7 +123,11 @@ pub(crate) fn draw_layers_with_objects(
         layers.effects_behind_sprites(tile);
     }
     layers.sprites(tile);
-    objects(tile, true)
+    objects(tile, true)?;
+    if depth_limit.is_none() {
+        layers.post_tile(tile);
+    }
+    Ok(())
 }
 
 impl DepthQuery for core::convert::Infallible {

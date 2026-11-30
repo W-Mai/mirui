@@ -149,3 +149,63 @@ fn opaque_overlay_skips_scene_tiles_and_effect_queries_share_a_depth_tile() {
     assert_eq!(fills, 1);
     assert!(queries.iter().all(|sample| sample.next_point().is_none()));
 }
+
+#[test]
+fn post_tile_sees_rendered_depth_in_color_pass_and_skips_depth_pass() {
+    use core::cell::Cell;
+
+    struct Stylize {
+        calls: Cell<u32>,
+    }
+
+    impl SceneLayers for Stylize {
+        fn background(&self, tile: &mut SceneCanvas<'_, '_>) {
+            for px in tile.color.bytes.chunks_exact_mut(4) {
+                px.copy_from_slice(&[10, 20, 30, 255]);
+            }
+        }
+
+        fn post_tile(&self, tile: &mut SceneCanvas<'_, '_>) {
+            self.calls.set(self.calls.get() + 1);
+            for (px, &d) in tile.color.bytes.chunks_exact_mut(4).zip(tile.depth.iter()) {
+                if d < Fixed::MAX {
+                    px.copy_from_slice(&[250, 240, 230, 255]);
+                }
+            }
+        }
+    }
+
+    let layers = Stylize {
+        calls: Cell::new(0),
+    };
+    let mut output = Frame::new(4, 4).unwrap();
+    let mut workspace = Workspace::new(4, 4).unwrap();
+
+    workspace
+        .render_rows(&mut output, |tile| {
+            draw_layers_with_objects(&layers, tile, FramePass::Color, |tile, styled| {
+                if styled {
+                    tile.depth[0] = Fixed::from_int(5);
+                }
+                Ok(())
+            })
+        })
+        .unwrap();
+    assert_eq!(layers.calls.get(), 1);
+    let pixels = output.texture.read_pixels().unwrap();
+    assert_eq!(&pixels.bytes()[0..4], &[250, 240, 230, 255]);
+    assert_eq!(&pixels.bytes()[4..8], &[10, 20, 30, 255]);
+
+    workspace
+        .render_rows(&mut output, |tile| {
+            draw_layers(
+                &layers,
+                tile,
+                FramePass::Depth {
+                    limit: Fixed::from_int(20),
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(layers.calls.get(), 1);
+}
