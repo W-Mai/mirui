@@ -115,10 +115,41 @@ fn scene_renders_all_six_worlds_and_six_styles_distinctly() {
     let split_px = render_panel(&base_sim, &bank, pw, ph, false);
     assert_eq!(split_px.len(), pw * ph * 4);
 
+    // Grounding comparison: row 1 = WheelsDown (upright tires), row 2 = Hovering (folded pods).
+    let mut ground_panels = Vec::new();
+    let compare_modes = [
+        CameraMode::Chase,
+        CameraMode::Low,
+        CameraMode::SideScroll,
+        CameraMode::Front,
+    ];
+    let mut wheel_sim = ContinuumSim::new(51);
+    wheel_sim.schedule.reset_at(fxi(450), WorldId::Alpine);
+    wheel_sim
+        .road
+        .reset_at(fxi(450), Fixed::ZERO, fxi(450), &wheel_sim.schedule);
+    wheel_sim.car.s = fxi(680);
+    wheel_sim.return_to_road();
+    wheel_sim.autopilot = false;
+    wheel_sim.car.speed_mps = fxi(3);
+    for _ in 0..60 {
+        wheel_sim.step(fx(1, 30), DriveInput::default());
+    }
+    assert_eq!(wheel_sim.car.hover.fold, Fixed::ZERO);
+    for mode in compare_modes {
+        wheel_sim.camera_mode = mode;
+        ground_panels.push(render_panel(&wheel_sim, &bank, pw, ph, false));
+    }
+    for mode in compare_modes {
+        cam_sim.camera_mode = mode;
+        ground_panels.push(render_panel(&cam_sim, &bank, pw, ph, false));
+    }
+
     if std::env::var_os("MIRUI_DUMP_SCENES").is_some() {
         save_sheet("worlds-6.png", 3, 2, pw, ph, &world_panels);
         save_sheet("styles-6.png", 3, 2, pw, ph, &style_panels);
         save_sheet("cameras-9.png", 3, 3, pw, ph, &cam_panels);
         save_sheet("diorama-split.png", 1, 1, pw, ph, &[split_px]);
+        save_sheet("grounding-compare.png", 4, 2, pw, ph, &ground_panels);
     }
 }

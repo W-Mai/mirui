@@ -418,6 +418,7 @@ impl ContinuumSim {
             z: smp.z,
             speed_mps: WorldId::Alpine.spec().target_speed_mps,
             heading: smp.heading,
+            pitch: clamp(smp.grade, fx(-2, 10), fx(2, 10)),
             current_structure: smp.structure,
             ..CarState::default()
         };
@@ -553,6 +554,7 @@ impl ContinuumSim {
         self.car.y = smp.y;
         self.car.z = smp.z;
         self.car.heading = smp.heading;
+        self.car.pitch = clamp(smp.grade, fx(-2, 10), fx(2, 10));
         self.car.roll = smp.roll;
         self.car.lateral_offset = Fixed::ZERO;
         self.car.off_road = false;
@@ -573,6 +575,7 @@ impl ContinuumSim {
         self.car.y = smp.y;
         self.car.z = smp.z;
         self.car.heading = smp.heading;
+        self.car.pitch = clamp(smp.grade, fx(-2, 10), fx(2, 10));
         self.car.lateral_offset = Fixed::ZERO;
         self.car.off_road = false;
         self.car.airborne = false;

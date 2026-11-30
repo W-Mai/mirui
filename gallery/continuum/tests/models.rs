@@ -22,8 +22,8 @@ fn build_turntable_transform(
         let ry = mul_wide(lx, sr) + mul_wide(ly, cr);
         let rz = lz;
         let px = rx;
-        let py = mul_wide(ry, cp) - mul_wide(rz, sp);
-        let pz = mul_wide(ry, sp) + mul_wide(rz, cp);
+        let py = mul_wide(ry, cp) + mul_wide(rz, sp);
+        let pz = -mul_wide(ry, sp) + mul_wide(rz, cp);
         [
             mul_wide(px, cy) + mul_wide(pz, sy),
             py,

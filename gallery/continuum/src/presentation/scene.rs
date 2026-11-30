@@ -22,6 +22,8 @@ use mirui_sprite_stack::{
 };
 
 const MAX_VISIBLE_PROPS: usize = 40;
+/// Rendered asphalt deck elevation above the mathematical road centerline `sample.y`.
+const ROAD_DECK_OFFSET: Fixed = fx(14, 100);
 
 struct ContinuumContent {
     compact: bool,
@@ -491,8 +493,12 @@ impl<'a> ContinuumLayers<'a> {
             let hw = ROAD_HALF_WIDTH;
             let sh_w = hw + Fixed::ONE;
 
-            let d_norm = div_wide(abs(s - self.sim.car.s), self.cam.far_depth);
+            let dist_from_car = abs(s - self.sim.car.s);
+            let d_norm = div_wide(dist_from_car, self.cam.far_depth);
             let fog_t = clamp(mul_wide(d_norm, d_norm), Fixed::ZERO, fx(85, 100));
+            // Keep road comparison bias tight near the car and scale gently with distance
+            // where the terrain raymarch step grows coarser; stored depth remains true 3D depth.
+            let road_bias = fx(32, 100) + mul_wide(d_norm, fx(155, 100));
             let deck_col = lerp_color(self.palette.road_deck, self.palette.fog, fog_t);
             let sh_col = lerp_color(self.palette.road_shoulder, self.palette.fog, fog_t);
             let stripe_col = lerp_color(
@@ -505,33 +511,46 @@ impl<'a> ContinuumLayers<'a> {
             let sh_az = mul_wide(ra_z, sh_w);
             let sh_bx = mul_wide(rb_x, sh_w);
             let sh_bz = mul_wide(rb_z, sh_w);
-            self.draw_world_quad(
-                tile,
-                [
-                    [a.x - sh_ax, a.y + fx(4, 100), a.z - sh_az],
-                    [a.x + sh_ax, a.y + fx(4, 100), a.z + sh_az],
-                    [b.x + sh_bx, b.y + fx(4, 100), b.z + sh_bz],
-                    [b.x - sh_bx, b.y + fx(4, 100), b.z - sh_bz],
-                ],
-                sh_col,
-                fx(-21, 10),
-                depth_limit.is_some(),
-            );
-
             let hw_ax = mul_wide(ra_x, hw);
             let hw_az = mul_wide(ra_z, hw);
             let hw_bx = mul_wide(rb_x, hw);
             let hw_bz = mul_wide(rb_z, hw);
+            // Draw left and right shoulder strips separately outside the asphalt deck so
+            // consecutive segments never bleed shoulder pixels across deck seams.
             self.draw_world_quad(
                 tile,
                 [
-                    [a.x - hw_ax, a.y + fx(14, 100), a.z - hw_az],
-                    [a.x + hw_ax, a.y + fx(14, 100), a.z + hw_az],
-                    [b.x + hw_bx, b.y + fx(14, 100), b.z + hw_bz],
-                    [b.x - hw_bx, b.y + fx(14, 100), b.z - hw_bz],
+                    [a.x - sh_ax, a.y + fx(6, 100), a.z - sh_az],
+                    [a.x - hw_ax, a.y + fx(10, 100), a.z - hw_az],
+                    [b.x - hw_bx, b.y + fx(10, 100), b.z - hw_bz],
+                    [b.x - sh_bx, b.y + fx(6, 100), b.z - sh_bz],
+                ],
+                sh_col,
+                -road_bias,
+                depth_limit.is_some(),
+            );
+            self.draw_world_quad(
+                tile,
+                [
+                    [a.x + hw_ax, a.y + fx(10, 100), a.z + hw_az],
+                    [a.x + sh_ax, a.y + fx(6, 100), a.z + sh_az],
+                    [b.x + sh_bx, b.y + fx(6, 100), b.z + sh_bz],
+                    [b.x + hw_bx, b.y + fx(10, 100), b.z + hw_bz],
+                ],
+                sh_col,
+                -road_bias,
+                depth_limit.is_some(),
+            );
+            self.draw_world_quad(
+                tile,
+                [
+                    [a.x - hw_ax, a.y + ROAD_DECK_OFFSET, a.z - hw_az],
+                    [a.x + hw_ax, a.y + ROAD_DECK_OFFSET, a.z + hw_az],
+                    [b.x + hw_bx, b.y + ROAD_DECK_OFFSET, b.z + hw_bz],
+                    [b.x - hw_bx, b.y + ROAD_DECK_OFFSET, b.z - hw_bz],
                 ],
                 deck_col,
-                fx(-26, 10),
+                -(road_bias + fx(10, 100)),
                 depth_limit.is_some(),
             );
 
@@ -544,13 +563,29 @@ impl<'a> ContinuumLayers<'a> {
                 self.draw_world_quad(
                     tile,
                     [
-                        [a.x - sw_ax, a.y + fx(18, 100), a.z - sw_az],
-                        [a.x + sw_ax, a.y + fx(18, 100), a.z + sw_az],
-                        [b.x + sw_bx, b.y + fx(18, 100), b.z + sw_bz],
-                        [b.x - sw_bx, b.y + fx(18, 100), b.z - sw_bz],
+                        [
+                            a.x - sw_ax,
+                            a.y + ROAD_DECK_OFFSET + fx(4, 100),
+                            a.z - sw_az,
+                        ],
+                        [
+                            a.x + sw_ax,
+                            a.y + ROAD_DECK_OFFSET + fx(4, 100),
+                            a.z + sw_az,
+                        ],
+                        [
+                            b.x + sw_bx,
+                            b.y + ROAD_DECK_OFFSET + fx(4, 100),
+                            b.z + sw_bz,
+                        ],
+                        [
+                            b.x - sw_bx,
+                            b.y + ROAD_DECK_OFFSET + fx(4, 100),
+                            b.z - sw_bz,
+                        ],
                     ],
                     stripe_col,
-                    fx(-29, 10),
+                    -(road_bias + fx(18, 100)),
                     depth_limit.is_some(),
                 );
             }
@@ -736,7 +771,33 @@ impl<'a> ContinuumLayers<'a> {
         self.raster_tri(tile, pts[0], pts[2], pts[3], color, depth_bias, depth_only);
     }
 
+    /// Alpha-blends a ground decal (contact shadow / hover glow) onto the road surface
+    /// without overwriting `tile.depth` so tires and chassis never get clipped by their shadow.
+    fn draw_ground_decal_quad(
+        &self,
+        tile: &mut SceneCanvas<'_, '_>,
+        corners: [[Fixed; 3]; 4],
+        color: Color,
+        alpha_256: i32,
+        test_bias: Fixed,
+    ) {
+        if alpha_256 <= 0 {
+            return;
+        }
+        let mut pts = [[Fixed::ZERO; 3]; 4];
+        for (i, c) in corners.iter().enumerate() {
+            let Some(p) = self.cam.project_world(c[0], c[1], c[2]) else {
+                return;
+            };
+            pts[i] = p;
+        }
+        self.raster_decal_tri(tile, pts[0], pts[1], pts[2], color, alpha_256, test_bias);
+        self.raster_decal_tri(tile, pts[0], pts[2], pts[3], color, alpha_256, test_bias);
+    }
+
     /// Pure integer subpixel (`16×` fixed grid) barycentric triangle rasterizer.
+    /// `depth_bias` is applied only to the depth comparison; the Z-buffer stores true 3D depth
+    /// (+3 cm tie-break margin) so road surfaces beat terrain without clipping vehicles on top.
     #[allow(clippy::too_many_arguments)]
     fn raster_tri(
         &self,
@@ -772,9 +833,10 @@ impl<'a> ContinuumLayers<'a> {
         let sign = if area > 0 { 1i64 } else { -1i64 };
         let abs_area = area * sign;
 
-        let da = i64::from(((a[2] + depth_bias) * 256).to_int());
-        let db = i64::from(((b[2] + depth_bias) * 256).to_int());
-        let dc = i64::from(((c[2] + depth_bias) * 256).to_int());
+        let da = i64::from((a[2] * 256).to_int());
+        let db = i64::from((b[2] * 256).to_int());
+        let dc = i64::from((c[2] * 256).to_int());
+        let bias_q8 = (depth_bias * 256).to_int();
 
         let ox = tile.color.origin[0];
         let oy = tile.color.origin[1];
@@ -789,12 +851,14 @@ impl<'a> ContinuumLayers<'a> {
                 let w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) * sign;
                 let w2 = abs_area - w0 - w1;
                 if w0 >= 0 && w1 >= 0 && w2 >= 0 {
-                    let depth_q8 = ((w0 * da + w1 * db + w2 * dc) / abs_area) as i32;
-                    let d_fixed = Fixed::from_ratio(depth_q8, 256);
+                    let true_q8 = ((w0 * da + w1 * db + w2 * dc) / abs_area) as i32;
+                    let d_test = Fixed::from_ratio(true_q8 + bias_q8, 256);
+                    // Store true depth (+3 cm tie-break margin) so grounded tires never z-clip.
+                    let d_store = Fixed::from_ratio(true_q8 + 8, 256);
                     let lx = (x - ox) as usize;
                     let idx = ly * pitch + lx;
-                    if idx < tile.depth.len() && d_fixed < tile.depth[idx] {
-                        tile.depth[idx] = d_fixed;
+                    if idx < tile.depth.len() && d_test < tile.depth[idx] {
+                        tile.depth[idx] = d_store;
                         if !depth_only {
                             let off = idx * 4;
                             if off + 4 <= tile.color.bytes.len() {
@@ -803,6 +867,84 @@ impl<'a> ContinuumLayers<'a> {
                                 tile.color.bytes[off + 2] = color.b;
                                 tile.color.bytes[off + 3] = 255;
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn raster_decal_tri(
+        &self,
+        tile: &mut SceneCanvas<'_, '_>,
+        a: [Fixed; 3],
+        b: [Fixed; 3],
+        c: [Fixed; 3],
+        color: Color,
+        alpha_256: i32,
+        test_bias: Fixed,
+    ) {
+        let [left, top, right, bottom] = tile.color.clip;
+        let min_x = a[0].min(b[0]).min(c[0]).floor().to_int().max(left);
+        let max_x = a[0].max(b[0]).max(c[0]).ceil().to_int().min(right - 1);
+        let min_y = a[1].min(b[1]).min(c[1]).floor().to_int().max(top);
+        let max_y = a[1].max(b[1]).max(c[1]).ceil().to_int().min(bottom - 1);
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+
+        let ax = i64::from((a[0] * 16).to_int());
+        let ay = i64::from((a[1] * 16).to_int());
+        let bx = i64::from((b[0] * 16).to_int());
+        let by = i64::from((b[1] * 16).to_int());
+        let cx = i64::from((c[0] * 16).to_int());
+        let cy = i64::from((c[1] * 16).to_int());
+
+        let area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+        if area.abs() < 16 {
+            return;
+        }
+        let sign = if area > 0 { 1i64 } else { -1i64 };
+        let abs_area = area * sign;
+
+        let da = i64::from((a[2] * 256).to_int());
+        let db = i64::from((b[2] * 256).to_int());
+        let dc = i64::from((c[2] * 256).to_int());
+        let bias_q8 = (test_bias * 256).to_int();
+        let alpha = alpha_256.clamp(0, 256);
+        let inv = 256 - alpha;
+
+        let ox = tile.color.origin[0];
+        let oy = tile.color.origin[1];
+        let pitch = tile.color.pitch;
+
+        for y in min_y..=max_y {
+            let py = i64::from(y) * 16 + 8;
+            let ly = (y - oy) as usize;
+            for x in min_x..=max_x {
+                let px = i64::from(x) * 16 + 8;
+                let w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) * sign;
+                let w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) * sign;
+                let w2 = abs_area - w0 - w1;
+                if w0 >= 0 && w1 >= 0 && w2 >= 0 {
+                    let true_q8 = ((w0 * da + w1 * db + w2 * dc) / abs_area) as i32;
+                    let d_test = Fixed::from_ratio(true_q8 + bias_q8, 256);
+                    let lx = (x - ox) as usize;
+                    let idx = ly * pitch + lx;
+                    if idx < tile.depth.len() && d_test < tile.depth[idx] {
+                        let off = idx * 4;
+                        if off + 4 <= tile.color.bytes.len() {
+                            let dr = i32::from(tile.color.bytes[off]);
+                            let dg = i32::from(tile.color.bytes[off + 1]);
+                            let db_c = i32::from(tile.color.bytes[off + 2]);
+                            tile.color.bytes[off] =
+                                ((dr * inv + i32::from(color.r) * alpha) >> 8) as u8;
+                            tile.color.bytes[off + 1] =
+                                ((dg * inv + i32::from(color.g) * alpha) >> 8) as u8;
+                            tile.color.bytes[off + 2] =
+                                ((db_c * inv + i32::from(color.b) * alpha) >> 8) as u8;
+                            tile.color.bytes[off + 3] = 255;
                         }
                     }
                 }
@@ -860,40 +1002,121 @@ impl<'a> ContinuumLayers<'a> {
             u32::from_le_bytes([sr, sg, sb, 255])
         };
 
+        // Anchor the car cleanly to the rendered asphalt surface (`road.y + ROAD_DECK_OFFSET`).
         let scale = fx(145, 1000);
-        let lift = mul_wide(car.hover.ride_offset(), fx(115, 100))
-            - mul_wide(car.suspension_compress, fx(1, 4));
-        let body_y = car.y + lift.max(fx(5, 100));
+        let on_road_offset = if car.off_road {
+            Fixed::ZERO
+        } else {
+            ROAD_DECK_OFFSET
+        };
+        let ground_y = if car.off_road {
+            shaped_ground_height(&self.sim.road, &self.sim.schedule, car.x, car.z, car.s)
+        } else {
+            self.sim.road.sample_at(car.s).y + ROAD_DECK_OFFSET
+        };
+        let deck_y = car.y + on_road_offset;
+        let hover_lift = mul_wide(car.hover.ride_offset(), fx(62, 100));
+        let susp = mul_wide(car.suspension_compress, fx(16, 100));
+        let body_y = deck_y + fx(24, 100) + hover_lift - susp;
 
-        // Ground shadow / hover cyan reflection under the chassis.
         let rx = cos(car.heading);
         let rz = -sin(car.heading);
         let fx_v = sin(car.heading);
         let fz_v = cos(car.heading);
-        let shadow_y = self.sim.road.sample_at(car.s).y + fx(8, 100);
-        let sw = fx(165, 100);
-        let sl = fx(31, 10);
-        let shadow_col = if car.hover.glow > fx(3, 10) {
-            Color::rgb(36, 118, 146)
-        } else {
-            Color::rgb(22, 26, 32)
-        };
-        let rx_w = mul_wide(rx, sw);
-        let rz_w = mul_wide(rz, sw);
-        let fx_l = mul_wide(fx_v, sl);
-        let fz_l = mul_wide(fz_v, sl);
-        self.draw_world_quad(
+        let cp = cos(car.pitch);
+        let sp = sin(car.pitch);
+
+        // Pitched ground-aligned decal helper: projects onto the sloped asphalt right below the car.
+        let air_h = (deck_y - ground_y).max(Fixed::ZERO);
+        let air_fade_num = (fxi(4) - air_h).clamp(Fixed::ZERO, fxi(4));
+        let air_fade = div_wide(air_fade_num, fxi(4));
+        let decal_y = ground_y + fx(3, 100);
+        let decal_corners =
+            |cx: Fixed, cy: Fixed, cz: Fixed, hw: Fixed, hl: Fixed| -> [[Fixed; 3]; 4] {
+                let rx_w = mul_wide(rx, hw);
+                let rz_w = mul_wide(rz, hw);
+                let fwd_l = mul_wide(hl, cp);
+                let fx_l = mul_wide(fx_v, fwd_l);
+                let fz_l = mul_wide(fz_v, fwd_l);
+                let dy_l = mul_wide(hl, sp);
+                [
+                    [cx - rx_w - fx_l, cy - dy_l, cz - rz_w - fz_l],
+                    [cx + rx_w - fx_l, cy - dy_l, cz + rz_w - fz_l],
+                    [cx + rx_w + fx_l, cy + dy_l, cz + rz_w + fz_l],
+                    [cx - rx_w + fx_l, cy + dy_l, cz - rz_w + fz_l],
+                ]
+            };
+
+        let fold = car.hover.fold;
+        let wheel_specs = [
+            (fx(-122, 100), fx(154, 100), -Fixed::ONE, true),
+            (fx(122, 100), fx(154, 100), Fixed::ONE, true),
+            (fx(-132, 100), fx(-166, 100), -Fixed::ONE, false),
+            (fx(132, 100), fx(-166, 100), Fixed::ONE, false),
+        ];
+
+        // 1. Soft outer ambient shadow (and subtle cool cyan ground-effect spill in hover mode).
+        let soft_a = (air_fade * 84).to_int().clamp(0, 92);
+        self.draw_ground_decal_quad(
             tile,
-            [
-                [car.x - rx_w - fx_l, shadow_y, car.z - rz_w - fz_l],
-                [car.x + rx_w - fx_l, shadow_y, car.z + rz_w - fz_l],
-                [car.x + rx_w + fx_l, shadow_y, car.z + rz_w + fz_l],
-                [car.x - rx_w + fx_l, shadow_y, car.z - rz_w + fz_l],
-            ],
-            shadow_col,
-            fx(-85, 100),
-            false,
+            decal_corners(car.x, decal_y, car.z, fx(192, 100), fx(334, 100)),
+            Color::rgb(12, 16, 22),
+            soft_a,
+            fx(-42, 100),
         );
+        if car.hover.glow > fx(15, 100) {
+            let glow_a = (mul_wide(mul_wide(car.hover.glow, air_fade), fxi(52)))
+                .to_int()
+                .clamp(0, 62);
+            self.draw_ground_decal_quad(
+                tile,
+                decal_corners(car.x, decal_y, car.z, fx(184, 100), fx(318, 100)),
+                Color::rgb(52, 206, 240),
+                glow_a,
+                fx(-44, 100),
+            );
+        }
+
+        // 2. Crisp dark under-chassis contact shadow anchoring the car directly onto the asphalt.
+        let core_base = if car.hover.glow > fx(3, 10) { 172 } else { 196 };
+        let core_a = (air_fade * core_base).to_int().clamp(0, 204);
+        self.draw_ground_decal_quad(
+            tile,
+            decal_corners(car.x, decal_y, car.z, fx(158, 100), fx(298, 100)),
+            Color::rgb(8, 11, 16),
+            core_a,
+            fx(-46, 100),
+        );
+
+        // 3. Per-wheel tire contact patches (or focused cyan repulsor pools directly under each pod).
+        for (lx, lz, side_sign, _) in wheel_specs {
+            let out_x = lx - mul_wide(side_sign, mul_wide(fold, fx(8, 100)));
+            let f_proj = mul_wide(lz, cp);
+            let gx = car.x + mul_wide(out_x, rx) + mul_wide(f_proj, fx_v);
+            let gy = decal_y + mul_wide(lz, sp);
+            let gz = car.z + mul_wide(out_x, rz) + mul_wide(f_proj, fz_v);
+            if car.hover.glow > fx(25, 100) {
+                let pa = (mul_wide(mul_wide(car.hover.glow, air_fade), fxi(120)))
+                    .to_int()
+                    .clamp(0, 128);
+                self.draw_ground_decal_quad(
+                    tile,
+                    decal_corners(gx, gy, gz, fx(58, 100), fx(68, 100)),
+                    Color::rgb(74, 232, 255),
+                    pa,
+                    fx(-48, 100),
+                );
+            } else {
+                let pa = (air_fade * 212).to_int().clamp(0, 218);
+                self.draw_ground_decal_quad(
+                    tile,
+                    decal_corners(gx, gy, gz, fx(46, 100), fx(66, 100)),
+                    Color::rgb(6, 8, 12),
+                    pa,
+                    fx(-48, 100),
+                );
+            }
+        }
 
         let body_tf = self.cam.object_transform(
             [car.x, body_y, car.z],
@@ -906,19 +1129,14 @@ impl<'a> ContinuumLayers<'a> {
             .car_body
             .draw_faces(tile, &self.cam.frame.projection, &body_tf, shade_fn);
 
-        let fold = car.hover.fold;
-        let wheel_specs = [
-            (fx(-122, 100), fx(154, 100), -Fixed::ONE, true),
-            (fx(122, 100), fx(154, 100), Fixed::ONE, true),
-            (fx(-132, 100), fx(-166, 100), -Fixed::ONE, false),
-            (fx(132, 100), fx(-166, 100), Fixed::ONE, false),
-        ];
+        let wy_local =
+            fx(66, 100) + mul_wide(hover_lift, fx(55, 100)) - mul_wide(fold, fx(22, 100)) - susp;
         for (lx, lz, side_sign, is_front) in wheel_specs {
             let out_x = lx - mul_wide(side_sign, mul_wide(fold, fx(8, 100)));
-            let wy =
-                car.y + fx(42, 100) + mul_wide(lift, fx(52, 100)) - mul_wide(fold, fx(18, 100));
-            let wx = car.x + mul_wide(out_x, rx) + mul_wide(lz, fx_v);
-            let wz = car.z + mul_wide(out_x, rz) + mul_wide(lz, fz_v);
+            let fwd_p = mul_wide(lz, cp);
+            let wx = car.x + mul_wide(out_x, rx) + mul_wide(fwd_p, fx_v);
+            let wz = car.z + mul_wide(out_x, rz) + mul_wide(fwd_p, fz_v);
+            let wy = deck_y + mul_wide(wy_local, cp) + mul_wide(lz, sp);
             let steer = if is_front {
                 mul_wide(car.steer_angle, Fixed::ONE - mul_wide(fold, fx(65, 100)))
             } else {
