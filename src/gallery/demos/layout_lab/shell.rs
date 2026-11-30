@@ -18,7 +18,7 @@ pub fn build_widgets() {
                 id: "layout_lab_document",
                 frame: (Dimension::FULL, Dimension::Content),
                 min_height: Dimension::FULL,
-                padding: Padding::all(18),
+                padding: 18,
                 row_gap: 12
             ) {
                 compose_header ()

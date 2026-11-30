@@ -31,8 +31,8 @@ fn assert_layout(width: u16, height: u16) {
     super::super::assert_text_layouts_fit(&app.world);
     let canvas = app.world.find_by_id("scope_canvas").unwrap();
     let rect = app.world.get::<ComputedRect>(canvas).unwrap().0;
-    assert!(rect.w > Fixed::from_int(100), "{width}x{height}: {rect:?}");
-    assert!(rect.h >= Fixed::from_int(150), "{width}x{height}: {rect:?}");
+    assert!(rect.w > 100, "{width}x{height}: {rect:?}");
+    assert!(rect.h >= 150, "{width}x{height}: {rect:?}");
 }
 
 #[test]

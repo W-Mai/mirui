@@ -192,7 +192,6 @@ pub(super) fn focus(body: Entity, library: model!(Launcher), screen: Screen) -> 
             crate::ui::IgnoreHitTest,
         ] {
             View (
-                position: Position::Absolute,
                 left: ${
                     Dimension::Percent(
                         -if screen == Screen::Favorites {
@@ -239,8 +238,7 @@ pub(super) fn focus(body: Entity, library: model!(Launcher), screen: Screen) -> 
                                 .1 * 2,
                     )
                 },
-                border_width: 2,
-                border_color: ACCENT
+                border: (ACCENT, 2)
             ) [
                 crate::ui::IgnoreHitTest,
             ]
@@ -421,13 +419,8 @@ fn cartridge_source(game: model!(Game), _metrics: Metrics) -> Entity {
             Column (
                 style: StylePreset::EXPAND,
                 bg_color: DIVIDER,
-                padding: Padding {
-                    left: CARTRIDGE_RAIL.into(),
-                    right: CARTRIDGE_RAIL.into(),
-                    ..Default::default()
-                },
-                border_width: CARTRIDGE_EDGE,
-                border_color: DEEP
+                padding: Padding::horizontal(CARTRIDGE_RAIL),
+                border: (DEEP, CARTRIDGE_EDGE)
             ) {
                 Row (
                     height: CARTRIDGE_CAP,
@@ -461,11 +454,7 @@ fn cartridge_source(game: model!(Game), _metrics: Metrics) -> Entity {
                 ) {
                     Row (
                         frame: (Dimension::percent(64), 4),
-                        padding: Padding {
-                            left: CARTRIDGE_RAIL.into(),
-                            right: CARTRIDGE_RAIL.into(),
-                            ..Default::default()
-                        },
+                        padding: Padding::horizontal(CARTRIDGE_RAIL),
                         column_gap: CARTRIDGE_EDGE,
                         bg_color: DEEP
                     ) {

@@ -204,7 +204,7 @@ fn docked_disabled_replies_do_not_block_scrolling_or_network_simulation() {
         );
         app.render_dirty().unwrap();
     }
-    assert!(app.world.get::<ScrollOffset>(options).unwrap().y < Fixed::from_int(200));
+    assert!(app.world.get::<ScrollOffset>(options).unwrap().y < 200);
     state.run_simulation(Route::NetworkJoin, Scenario::Normal);
     state.simulate(Action::Advance);
     state.simulate(Action::Reject);

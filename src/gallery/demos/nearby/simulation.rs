@@ -203,11 +203,10 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
             frame: (host::PANEL_WIDTH, Dimension::FULL),
             shrink: 0,
             min_height: 0,
-            padding: Padding::all(8),
+            padding: 8,
             row_gap: 4,
             bg_color: BACKGROUND,
-            border_width: 2,
-            border_color: ACCENT,
+            border: (ACCENT, 2),
             clip_children: true
         ) {
             Row (height: 28, shrink: 0, column_gap: 4, align: AlignItems::Center) {

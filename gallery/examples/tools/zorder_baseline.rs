@@ -15,7 +15,6 @@ fn overlapping_squares() -> (Entity, Entity) {
     let purple = ui! {
         View (
             bg_color: Color::rgb(120, 40, 180),
-            position: Position::Absolute,
             left: 60,
             top: 60,
             frame: 80
@@ -27,7 +26,6 @@ fn overlapping_squares() -> (Entity, Entity) {
     let white = ui! {
         View (
             bg_color: Color::rgb(245, 245, 250),
-            position: Position::Absolute,
             left: 60,
             top: 60,
             frame: 80

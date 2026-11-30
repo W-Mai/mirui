@@ -841,7 +841,7 @@ fn nav_pointer_tap_reaches_edit_after_layout() {
     let x = rect.x + rect.w / Fixed::from_int(2);
     let y = rect.y + rect.h / Fixed::from_int(2);
     // The tabs sit in the top bar, above the board.
-    assert!(rect.y + rect.h <= Fixed::from_int(28));
+    assert!(rect.y + rect.h <= 28);
     assert_eq!(hit_test(&app.world, root, x, y, 480, 320), Some(edit));
 
     for (event, now) in [
@@ -1226,7 +1226,7 @@ fn the_board_takes_the_screen_between_two_slim_bars() {
     for id in ["marble_status", "marble_readout"] {
         let text = app.world.find_by_id(id).unwrap();
         let area = app.world.get::<ComputedRect>(text).unwrap().0;
-        assert!(area.y >= Fixed::from_int(292), "{id} sits under the board");
+        assert!(area.y >= 292, "{id} sits under the board");
     }
 }
 

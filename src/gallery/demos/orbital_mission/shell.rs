@@ -635,7 +635,6 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             },
             capacity: 48,
             id: "orbit_mission",
-            position: Position::Absolute,
             left: 4,
             top: 3,
             frame: (164, 24),
@@ -652,7 +651,6 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
         Button (
             tr!(en : "MAP", zh : "航图"),
             id: "orbit_tab_map",
-            position: Position::Absolute,
             left: 174,
             top: 3,
             frame: (50, 24),
@@ -670,7 +668,6 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             text: ${ PlanTab(model.queue_len()) },
             capacity: 16,
             id: "orbit_tab_plan",
-            position: Position::Absolute,
             left: 226,
             top: 3,
             frame: (66, 24),
@@ -687,7 +684,6 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
         Button (
             tr!(en : "LOG", zh : "记录"),
             id: "orbit_tab_record",
-            position: Position::Absolute,
             left: 294,
             top: 3,
             frame: (50, 24),
@@ -705,7 +701,6 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             text: ${ format_args!("T+{}", Decimal1(model.time())) },
             capacity: 16,
             id: "orbit_time",
-            position: Position::Absolute,
             left: 348,
             top: 8,
             frame: (60, 14),
@@ -718,7 +713,6 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
         Button (
             "↺",
             id: "orbit_restart",
-            position: Position::Absolute,
             left: 414,
             top: 3,
             frame: (28, 24),
@@ -735,7 +729,6 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
         Button (
             "?",
             id: "orbit_brief",
-            position: Position::Absolute,
             left: 446,
             top: 3,
             frame: (30, 24),
@@ -756,7 +749,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
         View (
             id: "orbit_map_page",
             visible: ${ page_shown(OrbitPage::Map, model.page(), model.modal()) },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 284)
@@ -770,7 +762,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "orbit_goal",
-                position: Position::Absolute,
                 left: 8,
                 top: 35,
                 frame: (300, 14),
@@ -789,7 +780,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "orbit_notice",
-                position: Position::Absolute,
                 left: 8,
                 top: 50,
                 frame: (300, 14),
@@ -801,7 +791,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} {}", tr!(en : "FUEL", zh : "燃料"), Decimal1(model.fuel())) },
                 capacity: 24,
                 id: "orbit_fuel",
-                position: Position::Absolute,
                 left: 386,
                 top: 35,
                 frame: (88, 14),
@@ -813,7 +802,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} {}%", tr!(en : "HEAT", zh : "热量"), model.heat().to_int()) },
                 capacity: 24,
                 id: "orbit_heat",
-                position: Position::Absolute,
                 left: 386,
                 top: 56,
                 frame: (88, 14),
@@ -825,7 +813,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} {}", tr!(en : "RADIUS", zh : "距离"), Decimal1(model.radius())) },
                 capacity: 24,
                 id: "orbit_radius",
-                position: Position::Absolute,
                 left: 386,
                 top: 78,
                 frame: (88, 14),
@@ -837,7 +824,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} {}", tr!(en : "SPEED", zh : "速度"), Decimal1(model.speed())) },
                 capacity: 24,
                 id: "orbit_speed",
-                position: Position::Absolute,
                 left: 386,
                 top: 93,
                 frame: (88, 14),
@@ -855,7 +841,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 16,
                 id: "orbit_preview",
-                position: Position::Absolute,
                 left: 4,
                 top: 256,
                 frame: (80, 24),
@@ -871,7 +856,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ ContactText(model.contact_left()) },
                 capacity: 48,
                 id: "orbit_contact",
-                position: Position::Absolute,
                 left: 120,
                 top: 261,
                 frame: (240, 14),
@@ -883,7 +867,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{}×", model.warp()) },
                 capacity: 8,
                 id: "orbit_warp",
-                position: Position::Absolute,
                 left: 434,
                 top: 256,
                 frame: (42, 24),
@@ -903,7 +886,6 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
 fn node_row(model: model!(OrbitModel), index: usize) -> Entity {
     ui! {
         View (
-            position: Position::Absolute,
             left: 8,
             top: 54 + 44 * index as i32,
             frame: (300, 38)
@@ -916,7 +898,6 @@ fn node_row(model: model!(OrbitModel), index: usize) -> Entity {
                     }
                 },
                 capacity: 48,
-                position: Position::Absolute,
                 left: 14,
                 top: 12,
                 frame: (240, 14),
@@ -927,7 +908,6 @@ fn node_row(model: model!(OrbitModel), index: usize) -> Entity {
             Button (
                 "×",
                 visible: ${ model.queue()[index].is_some() },
-                position: Position::Absolute,
                 left: 264,
                 top: 7,
                 frame: (30, 24),
@@ -949,7 +929,6 @@ fn delay_step(model: model!(OrbitModel), label: &'static str, left: i32, delta: 
     ui! {
         Button (
             label,
-            position: Position::Absolute,
             left: left,
             top: 88,
             frame: (34, 26),
@@ -970,7 +949,6 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
         View (
             id: "orbit_plan_page",
             visible: ${ page_shown(OrbitPage::Plan, model.page(), model.modal()) },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 284)
@@ -979,7 +957,6 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{}  {} / 3", tr!(en : "NODES", zh : "节点"), model.queue_len()) },
                 capacity: 24,
                 id: "orbit_queue_count",
-                position: Position::Absolute,
                 left: 12,
                 top: 37,
                 frame: (200, 14),
@@ -996,7 +973,6 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                     "节点到时自动点火，失联后也会执行。"
                 ),
                 visible: ${ model.queue_len() == 0 },
-                position: Position::Absolute,
                 left: 12,
                 top: 192,
                 frame: (296, 14),
@@ -1006,7 +982,6 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
             )
             Text (
                 tr!(en : "DELAY", zh : "延时"),
-                position: Position::Absolute,
                 left: 326,
                 top: 38,
                 frame: (70, 14),
@@ -1023,7 +998,6 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 16,
                 id: "orbit_next_node",
-                position: Position::Absolute,
                 left: 396,
                 top: 38,
                 frame: (76, 14),
@@ -1035,7 +1009,6 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{} s", model.delay_seconds()) },
                 capacity: 8,
                 id: "orbit_delay",
-                position: Position::Absolute,
                 left: 326,
                 top: 56,
                 frame: (146, 24),
@@ -1056,7 +1029,6 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 40,
                 id: "orbit_plan_cost",
-                position: Position::Absolute,
                 left: 326,
                 top: 128,
                 frame: (146, 14),
@@ -1069,7 +1041,6 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                     en : "Nodes burn with the Δv and angle set below.", zh :
                     "节点按下方的 Δv 和角度点火。"
                 ),
-                position: Position::Absolute,
                 left: 326,
                 top: 160,
                 frame: (146, 45),
@@ -1092,7 +1063,6 @@ fn log_line(model: model!(OrbitModel), line: usize) -> Entity {
                 }
             },
             capacity: 48,
-            position: Position::Absolute,
             left: 348,
             top: 58 + 18 * line as i32,
             frame: (124, 14),
@@ -1109,14 +1079,12 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
         View (
             id: "orbit_record_page",
             visible: ${ page_shown(OrbitPage::Record, model.page(), model.modal()) },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 284)
         ) {
             Text (
                 tr!(en : "RADIUS · 30 s", zh : "距离 · 30 s"),
-                position: Position::Absolute,
                 left: 10,
                 top: 37,
                 frame: (160, 12),
@@ -1128,7 +1096,6 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ Decimal1(model.radius()) },
                 capacity: 16,
                 id: "orbit_record_radius",
-                position: Position::Absolute,
                 left: 230,
                 top: 37,
                 frame: (100, 12),
@@ -1138,7 +1105,6 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
             )
             Text (
                 tr!(en : "SPEED · 30 s", zh : "速度 · 30 s"),
-                position: Position::Absolute,
                 left: 10,
                 top: 157,
                 frame: (160, 12),
@@ -1150,7 +1116,6 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ Decimal1(model.speed()) },
                 capacity: 16,
                 id: "orbit_record_speed",
-                position: Position::Absolute,
                 left: 230,
                 top: 157,
                 frame: (100, 12),
@@ -1161,7 +1126,6 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
             Text (
                 tr!(en : "Press ▶ to start recording", zh : "按 ▶ 滑行后开始记录"),
                 visible: ${ model.telemetry_len() < 2 },
-                position: Position::Absolute,
                 left: 10,
                 top: 94,
                 frame: (320, 14),
@@ -1171,7 +1135,6 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
             )
             Text (
                 tr!(en : "EVENTS", zh : "事件"),
-                position: Position::Absolute,
                 left: 348,
                 top: 40,
                 frame: (120, 12),
@@ -1189,7 +1152,6 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 text: ${ status_label(model.status()) },
                 capacity: 16,
                 id: "orbit_status",
-                position: Position::Absolute,
                 left: 348,
                 top: 258,
                 frame: (124, 14),
@@ -1213,7 +1175,6 @@ fn dv_step(
     ui! {
         Button (
             label,
-            position: Position::Absolute,
             left: left,
             top: FOOTER_BUTTON,
             frame: (width, 28),
@@ -1234,7 +1195,6 @@ fn angle_step(model: model!(OrbitModel), label: &'static str, left: i32, delta: 
     ui! {
         Button (
             label,
-            position: Position::Absolute,
             left: left,
             top: FOOTER_BUTTON,
             frame: (30, 28),
@@ -1257,7 +1217,6 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
             text: ${ run_label(model.status()) },
             capacity: 8,
             id: "orbit_footer_run",
-            position: Position::Absolute,
             left: 6,
             top: FOOTER_BUTTON,
             frame: (30, 28),
@@ -1273,7 +1232,6 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
     ui! {
         View (
             id: "orbit_dial",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -1284,7 +1242,6 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("Δv {}", Tenths(model.dv_tenths().into())) },
                 capacity: 12,
                 id: "orbit_dv",
-                position: Position::Absolute,
                 left: DV_BOX.0,
                 top: FOOTER_BUTTON + 7,
                 frame: (DV_BOX.1, 14),
@@ -1299,7 +1256,6 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 text: ${ format_args!("{}°", model.angle_degrees()) },
                 capacity: 8,
                 id: "orbit_angle",
-                position: Position::Absolute,
                 left: ANGLE_BOX.0,
                 top: FOOTER_BUTTON + 7,
                 frame: (ANGLE_BOX.1, 14),
@@ -1311,7 +1267,6 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
             Button (
                 "⇄",
                 id: "orbit_flip",
-                position: Position::Absolute,
                 left: 304,
                 top: FOOTER_BUTTON,
                 frame: (26, 28),
@@ -1329,7 +1284,6 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
         View (
             id: "orbit_flight_actions",
             visible: ${ model.page() != OrbitPage::Plan },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -1338,7 +1292,6 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 text: ${ burn_label(model.burn_block()) },
                 capacity: 16,
                 id: "orbit_footer_burn",
-                position: Position::Absolute,
                 left: 336,
                 top: FOOTER_BUTTON,
                 frame: (68, 28),
@@ -1360,7 +1313,6 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 16,
                 id: "orbit_footer_scan",
-                position: Position::Absolute,
                 left: 408,
                 top: FOOTER_BUTTON,
                 frame: (66, 28),
@@ -1386,7 +1338,6 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
             capacity: 40,
             id: "orbit_footer_schedule",
             visible: ${ model.page() == OrbitPage::Plan },
-            position: Position::Absolute,
             left: 336,
             top: FOOTER_BUTTON,
             frame: (138, 28),
@@ -1412,7 +1363,6 @@ fn mission_tile(model: model!(OrbitModel), mission: u8) -> Entity {
                 }
             },
             capacity: 40,
-            position: Position::Absolute,
             left: 50 + 97 * i32::from(mission % 4),
             top: 114 + 70 * i32::from(mission / 4),
             frame: (89, 62),
@@ -1438,7 +1388,6 @@ fn brief_goal(model: model!(OrbitModel), index: usize) -> Entity {
                 }
             },
             capacity: 48,
-            position: Position::Absolute,
             left: 55,
             top: 148 + 14 * index as i32,
             frame: (370, 14),
@@ -1455,7 +1404,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
         View (
             id: "orbit_modal",
             visible: ${ model.modal() != OrbitModal::None },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -1467,7 +1415,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
             Button (
                 "",
                 id: "orbit_modal_shade",
-                position: Position::Absolute,
                 left: 0,
                 top: 0,
                 frame: (480, 320),
@@ -1488,7 +1435,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "orbit_modal_title",
-                position: Position::Absolute,
                 left: 55,
                 top: 80,
                 frame: (260, 18),
@@ -1501,7 +1447,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 capacity: 16,
                 visible: ${ model.modal() == OrbitModal::Missions },
                 id: "orbit_modal_count",
-                position: Position::Absolute,
                 left: 318,
                 top: 80,
                 frame: (78, 18),
@@ -1521,7 +1466,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 160,
                 id: "orbit_modal_body",
-                position: Position::Absolute,
                 left: 55,
                 top: 114,
                 frame: (370, 30),
@@ -1540,7 +1484,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "orbit_modal_note",
-                position: Position::Absolute,
                 left: 55,
                 top: 150,
                 frame: (370, 14),
@@ -1550,7 +1493,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
             )
             View (
                 visible: ${ model.modal() == OrbitModal::Brief },
-                position: Position::Absolute,
                 left: 0,
                 top: 0,
                 frame: (480, 320)
@@ -1567,7 +1509,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                     },
                     capacity: 256,
                     id: "orbit_brief_foot",
-                    position: Position::Absolute,
                     left: 55,
                     top: 192,
                     frame: (370, 30),
@@ -1578,7 +1519,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
             }
             View (
                 visible: ${ model.modal() == OrbitModal::Missions },
-                position: Position::Absolute,
                 left: 0,
                 top: 0,
                 frame: (480, 320)
@@ -1597,7 +1537,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 capacity: 24,
                 visible: ${ has_actions(model.modal()) },
                 id: "orbit_modal_left",
-                position: Position::Absolute,
                 left: 55,
                 top: 226,
                 frame: (176, 28),
@@ -1614,7 +1553,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 capacity: 24,
                 visible: ${ has_actions(model.modal()) },
                 id: "orbit_modal_right",
-                position: Position::Absolute,
                 left: 249,
                 top: 226,
                 frame: (176, 28),
@@ -1629,7 +1567,6 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
             Button (
                 "×",
                 id: "orbit_modal_close",
-                position: Position::Absolute,
                 left: 404,
                 top: 77,
                 frame: (27, 24),

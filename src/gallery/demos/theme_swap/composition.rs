@@ -33,7 +33,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             align: AlignItems::Center,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 12,
             bg_color: ColorToken::Surface
         ) {
@@ -86,7 +86,7 @@ pub fn build_widgets() {
                 max_width: 480,
                 grow: 1,
                 max_height: 340,
-                padding: Padding::all(12),
+                padding: 12,
                 wrap: FlexWrap::Wrap,
                 align: AlignItems::FlexStart,
                 row_gap: 4,
@@ -155,8 +155,7 @@ pub fn build_widgets() {
                         height: 32,
                         border_radius: 16,
                         bg_color: ColorToken::Surface,
-                        border_color: ColorToken::Outline,
-                        border_width: 1
+                        border: (ColorToken::Outline, 1)
                     ) [
                         Placeholder("Theme-aware"),
                     ]

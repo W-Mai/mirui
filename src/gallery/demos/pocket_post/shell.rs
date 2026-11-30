@@ -300,7 +300,6 @@ fn compose_header(model: model!(PostModel)) -> Entity {
         Text (
             tr!(en : "POCKET POST", zh : "口袋邮局"),
             id: "post_title",
-            position: Position::Absolute,
             left: 32,
             top: 6,
             frame: (70, 20),
@@ -314,7 +313,6 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             text: ${ ShiftLabel(model.shift()) },
             capacity: 24,
             id: "post_shift",
-            position: Position::Absolute,
             left: 106,
             top: 6,
             frame: (92, 20),
@@ -333,7 +331,6 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             },
             capacity: 16,
             id: "post_sorted",
-            position: Position::Absolute,
             left: 200,
             top: 6,
             frame: (92, 20),
@@ -347,7 +344,6 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             text: ${ run_label(model.running()) },
             capacity: 4,
             id: "post_run",
-            position: Position::Absolute,
             left: 300,
             top: 2,
             frame: (36, 28),
@@ -363,7 +359,6 @@ fn compose_header(model: model!(PostModel)) -> Entity {
         Button (
             "＋",
             id: "post_send",
-            position: Position::Absolute,
             left: 340,
             top: 2,
             frame: 28,
@@ -380,7 +375,6 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             text: ${ speed_label(model.speed_x2()) },
             capacity: 8,
             id: "post_speed",
-            position: Position::Absolute,
             left: 372,
             top: 2,
             frame: (38, 28),
@@ -397,7 +391,6 @@ fn compose_header(model: model!(PostModel)) -> Entity {
         Button (
             "↻",
             id: "post_restart",
-            position: Position::Absolute,
             left: 414,
             top: 2,
             frame: 28,
@@ -414,7 +407,6 @@ fn compose_header(model: model!(PostModel)) -> Entity {
         Button (
             "☰",
             id: "post_shifts",
-            position: Position::Absolute,
             left: 446,
             top: 2,
             frame: 28,
@@ -435,7 +427,6 @@ fn station_labels(station: usize) -> Entity {
     ui! {
         Text (
             STATION_LETTERS[station],
-            position: Position::Absolute,
             left: STATION_LEFT + 28,
             top: row - 18,
             frame: 14,
@@ -447,7 +438,6 @@ fn station_labels(station: usize) -> Entity {
     ui! {
         Text (
             STATIONS[station],
-            position: Position::Absolute,
             left: STATION_LEFT + 28,
             top: row - 2,
             frame: (64, 14),
@@ -463,14 +453,12 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
     ui! {
         View (
             id: "post_route_labels",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
         ) {
             Text (
                 tr!(en : "IN", zh : "入口"),
-                position: Position::Absolute,
                 left: 18,
                 top: MAIN_Y - 18,
                 frame: (30, 13),
@@ -480,7 +468,6 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
             )
             Text (
                 "S1",
-                position: Position::Absolute,
                 left: SWITCH_X[0] - 14,
                 top: MAIN_Y + 24,
                 frame: (28, 14),
@@ -490,7 +477,6 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
             )
             Text (
                 "S2",
-                position: Position::Absolute,
                 left: SWITCH_X[1] - 14,
                 top: MAIN_Y + 24,
                 frame: (28, 14),
@@ -505,7 +491,6 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 text: ${ format_args!("{}", model.arrivals() [0]) },
                 capacity: 3,
                 id: "post_station_0",
-                position: Position::Absolute,
                 left: STATION_LEFT + 66,
                 top: STATION_Y[0] - 18,
                 frame: (24, 14),
@@ -517,7 +502,6 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 text: ${ format_args!("{}", model.arrivals() [1]) },
                 capacity: 3,
                 id: "post_station_1",
-                position: Position::Absolute,
                 left: STATION_LEFT + 66,
                 top: STATION_Y[1] - 18,
                 frame: (24, 14),
@@ -529,7 +513,6 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 text: ${ format_args!("{}", model.arrivals() [2]) },
                 capacity: 3,
                 id: "post_station_2",
-                position: Position::Absolute,
                 left: STATION_LEFT + 66,
                 top: STATION_Y[2] - 18,
                 frame: (24, 14),
@@ -544,7 +527,6 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
 #[compose]
 fn compose_foot(model: model!(PostModel)) -> Entity {
     let queue_label = style!(
-    position: Position::Absolute,
     top: FOOT_TOP,
     frame: (17, 14),
     paragraph: ParagraphStyle::label()
@@ -552,7 +534,6 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
     ui! {
         View (
             id: "post_foot",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -560,7 +541,6 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
         ) {
             Text (
                 tr!(en : "Next", zh : "待发"),
-                position: Position::Absolute,
                 left: 14,
                 top: FOOT_TOP,
                 frame: (34, 14),
@@ -621,7 +601,6 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
                 },
                 capacity: 16,
                 id: "post_in_transit",
-                position: Position::Absolute,
                 left: 172,
                 top: FOOT_TOP,
                 frame: (76, 14),
@@ -640,7 +619,6 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "post_status",
-                position: Position::Absolute,
                 left: 252,
                 top: FOOT_TOP,
                 frame: (214, 14),
@@ -662,7 +640,6 @@ pub(super) fn build_widgets(model: model!(PostModel)) {
         ] {
             View (
                 id: "post_page",
-                position: Position::Absolute,
                 left: 0,
                 top: 0,
                 frame: (480, 320),
@@ -684,7 +661,6 @@ fn compose_switches(model: model!(PostModel)) -> Entity {
     ui! {
         View (
             id: "post_switches",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -692,7 +668,6 @@ fn compose_switches(model: model!(PostModel)) -> Entity {
             Button (
                 "",
                 id: "post_switch_0",
-                position: Position::Absolute,
                 left: SWITCH_X[0] - 23,
                 top: MAIN_Y - 23,
                 frame: 46,
@@ -704,7 +679,6 @@ fn compose_switches(model: model!(PostModel)) -> Entity {
             Button (
                 "",
                 id: "post_switch_1",
-                position: Position::Absolute,
                 left: SWITCH_X[1] - 23,
                 top: MAIN_Y - 23,
                 frame: 46,
@@ -730,7 +704,6 @@ fn shift_tile(model: model!(PostModel), shift: u8, left: i32, top: i32) -> Entit
             },
             capacity: 64,
             visible: ${ model.modal() == PostModal::Shifts },
-            position: Position::Absolute,
             left: left,
             top: top,
             frame: (134, 90),
@@ -749,7 +722,6 @@ fn compose_shift_list(model: model!(PostModel)) -> Entity {
     ui! {
         View (
             id: "post_shift_list",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -759,7 +731,6 @@ fn compose_shift_list(model: model!(PostModel)) -> Entity {
                 text: ${ format_args!("★ {} / {SHIFT_COUNT}", model.starred().count_ones()) },
                 capacity: 12,
                 id: "post_shift_stars",
-                position: Position::Absolute,
                 left: 330,
                 top: 42,
                 frame: (88, 18),
@@ -780,7 +751,6 @@ fn compose_shift_list(model: model!(PostModel)) -> Entity {
                     "按键：A S 拨道岔 · 空格 开始 · 回车 下一班 · R 重来 · Esc 班次"
                 ),
                 id: "post_keys",
-                position: Position::Absolute,
                 left: 29,
                 top: 274,
                 frame: (420, 14),
@@ -800,7 +770,6 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             capacity: 5,
             id: "post_summary_score",
             visible: ${ model.modal() == PostModal::Summary },
-            position: Position::Absolute,
             left: 42,
             top: 119,
             frame: (175, 48),
@@ -814,7 +783,6 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             tr!(en : "POINTS", zh : "得分"),
             id: "post_summary_points",
             visible: ${ model.modal() == PostModal::Summary },
-            position: Position::Absolute,
             left: 44,
             top: 166,
             frame: (130, 14),
@@ -834,7 +802,6 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             capacity: 24,
             id: "post_summary_best",
             visible: ${ model.modal() == PostModal::Summary },
-            position: Position::Absolute,
             left: 44,
             top: 182,
             frame: (170, 15),
@@ -854,7 +821,6 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             capacity: 20,
             id: "post_summary_correct",
             visible: ${ model.modal() == PostModal::Summary },
-            position: Position::Absolute,
             left: 262,
             top: 121,
             frame: (134, 22),
@@ -874,7 +840,6 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             capacity: 20,
             id: "post_summary_missed",
             visible: ${ model.modal() == PostModal::Summary },
-            position: Position::Absolute,
             left: 262,
             top: 152,
             frame: (134, 16),
@@ -887,7 +852,6 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
         Button (
             id: "post_summary_again",
             visible: ${ model.modal() == PostModal::Summary },
-            position: Position::Absolute,
             left: 29,
             top: 217,
             frame: (204, 34),
@@ -908,7 +872,6 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             capacity: 32,
             id: "post_summary_next",
             visible: ${ model.modal() == PostModal::Summary },
-            position: Position::Absolute,
             left: 245,
             top: 217,
             frame: (204, 34),
@@ -937,7 +900,6 @@ fn compose_reset(model: model!(PostModel)) -> Entity {
             capacity: 64,
             id: "post_reset_progress",
             visible: ${ model.modal() == PostModal::Reset },
-            position: Position::Absolute,
             left: 29,
             top: 156,
             frame: (420, 18),
@@ -950,7 +912,6 @@ fn compose_reset(model: model!(PostModel)) -> Entity {
         Button (
             id: "post_reset_cancel",
             visible: ${ model.modal() == PostModal::Reset },
-            position: Position::Absolute,
             left: 29,
             top: 217,
             frame: (204, 34),
@@ -969,7 +930,6 @@ fn compose_reset(model: model!(PostModel)) -> Entity {
         Button (
             id: "post_reset_confirm",
             visible: ${ model.modal() == PostModal::Reset },
-            position: Position::Absolute,
             left: 245,
             top: 217,
             frame: (204, 34),
@@ -990,7 +950,6 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
     ui! {
         View (
             id: "post_modal",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -1011,7 +970,6 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
                 },
                 capacity: 32,
                 id: "post_modal_title",
-                position: Position::Absolute,
                 left: 29,
                 top: ${ modal_top(model.modal()) + 11 },
                 frame: (290, 22),
@@ -1028,7 +986,6 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "post_modal_subtitle",
-                position: Position::Absolute,
                 left: 29,
                 top: ${ modal_top(model.modal()) + 33 },
                 frame: (390, 15),
@@ -1039,7 +996,6 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
             Button (
                 "×",
                 id: "post_modal_close",
-                position: Position::Absolute,
                 left: 428,
                 top: ${ modal_top(model.modal()) + 8 },
                 frame: 24,

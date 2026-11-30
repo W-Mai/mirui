@@ -31,7 +31,7 @@ fn main() {
             align: AlignItems::Center,
             width: Dimension::px(W as i32),
             height: Dimension::px(H as i32),
-            padding: Padding::all(20.into()),
+            padding: Padding::px(20),
             ..Default::default()
         })
         .id();

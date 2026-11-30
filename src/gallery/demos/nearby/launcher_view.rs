@@ -277,8 +277,7 @@ fn launcher_deck(
                     id: "nearby_room_panel",
                     grow: 1,
                     min_height: 0,
-                    border_width: 2,
-                    border_color: DIVIDER,
+                    border: (DIVIDER, 2),
                     bg_color: BACKGROUND,
                     transform: ${
                         crate::types::Transform::translate(
@@ -335,13 +334,11 @@ fn background(
                     Column (grow: 1, min_height: 0, padding: metrics.page_padding(), row_gap: metrics.gap) {
                         backdrop (Margins)
                         Column (id: "nearby_launcher_deck", style: StylePreset::EXPAND, container: true) {
-                            Column (
-                                position: Position::Absolute, width: Dimension::FULL, top: 0,
+                            Column ( width: Dimension::FULL, top: 0,
                                 height: ${ Dimension::Percent(shelf_share(deck.expansion()) * 100) },
                                 clip_children: true, min_height: 0, container: true
                             ) {
-                                Column (
-                                    position: Position::Absolute, top: 0, width: Dimension::FULL,
+                                Column ( top: 0, width: Dimension::FULL,
                                     height: @(id("nearby_launcher_deck").height as height) { height },
                                     transform: ${ shelf_transform(deck.expansion(), deck.height()) },
                                     padding: Padding::all(metrics.gap), min_height: 0
@@ -350,14 +347,12 @@ fn background(
                                 }
                             }
                             Column (
-                                visible: ${ deck.expansion() > Fixed::ZERO },
-                                position: Position::Absolute, width: Dimension::FULL, top: 0,
+                                visible: ${ deck.expansion() > Fixed::ZERO }, width: Dimension::FULL, top: 0,
                                 height: ${ Dimension::Percent(catalog_share(deck.expansion()) * 100) },
                                 transform: ${ crate::types::Transform::translate(Fixed::ZERO, deck.height() * shelf_share(deck.expansion())) },
                                 clip_children: true, min_height: 0, container: true
                             ) {
-                                Column (
-                                    position: Position::Absolute, top: 0, width: Dimension::FULL,
+                                Column ( top: 0, width: Dimension::FULL,
                                     height: @(id("nearby_launcher_deck").height as height) { height * FULL },
                                     transform: ${ transform(deck.expansion(), deck.height() * FULL) },
                                     padding: Padding::all(metrics.gap), min_height: 0

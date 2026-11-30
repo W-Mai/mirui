@@ -31,7 +31,6 @@ fn todo_row(item: model!(TodoItemModel)) -> Entity {
             Icon (
                 path: ICON_CHECK,
                 color: ThemedColor::Token(ColorToken::Success),
-                position: Position::Absolute,
                 left: 12,
                 top: 10,
                 frame: 20,
@@ -46,7 +45,7 @@ pub fn build_widgets(todo: model!(TodoModel)) {
     ui! {
         Column (
             align: AlignItems::Center,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 8
         ) {
             Text (
@@ -61,7 +60,7 @@ pub fn build_widgets(todo: model!(TodoModel)) {
             Row (
                 style: list_width(),
                 height: 42,
-                padding: Padding::all(4),
+                padding: 4,
                 column_gap: 4,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 21,

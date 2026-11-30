@@ -18,17 +18,17 @@ fn compose_header() -> Entity {
                 id: "curve_text_header",
                 width: Dimension::FULL,
                 height: @id(curve_text_document).width {
-                    if curve_text_document.width < Fixed::from_int(520) { 124 } else { 108 }
+                    if curve_text_document.width < 520 { 124 } else { 108 }
                 },
                 min_height: @id(curve_text_document).width {
-                    if curve_text_document.width < Fixed::from_int(520) { 124 } else { 108 }
+                    if curve_text_document.width < 520 { 124 } else { 108 }
                 },
                 row_gap: 6
             ) {
                 Row (
                     width: Dimension::FULL,
                     height: @id(curve_text_document).width {
-                        if curve_text_document.width < Fixed::from_int(520) { 82 } else { 66 }
+                        if curve_text_document.width < 520 { 82 } else { 66 }
                     },
                     align: AlignItems::Center,
                     column_gap: 12
@@ -49,7 +49,7 @@ fn compose_header() -> Entity {
                             "One shaped run, one retained path, continuous pose",
                             width: Dimension::FULL,
                             height: @id(curve_text_document).width {
-                                if curve_text_document.width < Fixed::from_int(520) { 46 } else { 30 }
+                                if curve_text_document.width < 520 { 46 } else { 30 }
                             },
                             font: UI,
                             font_size: 12,
@@ -64,8 +64,7 @@ fn compose_header() -> Entity {
     min_width: 170,
     max_width: 220,
     bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 14,
     font: UI,
     font_size: 11,
@@ -104,9 +103,9 @@ fn compose_stage(model: model!(CurveModel), paths: CurvePaths) -> Entity {
                 id: "curve_text_stage_shell",
                 width: Dimension::FULL,
                 height: @id(curve_text_shell).height {
-                    if curve_text_shell.height < Fixed::from_int(600) {
+                    if curve_text_shell.height < 600 {
                         250
-                    } else if curve_text_shell.height < Fixed::from_int(720) {
+                    } else if curve_text_shell.height < 720 {
                         300
                     } else {
                         360
@@ -114,8 +113,7 @@ fn compose_stage(model: model!(CurveModel), paths: CurvePaths) -> Entity {
                 },
                 clip_children: true,
                 bg_color: PANEL,
-                border_color: BORDER,
-                border_width: 1,
+                border: (BORDER, 1),
                 border_radius: 12
             ) {
                 compose_stage_backdrop (model, paths)
@@ -127,7 +125,7 @@ fn compose_stage(model: model!(CurveModel), paths: CurvePaths) -> Entity {
     style: StylePreset::OVERLAY,
     font: UI,
     font_size: @id(curve_text_stage).width {
-                        if curve_text_stage.width < Fixed::from_int(520) { 18_u16 } else { 30_u16 }
+                        if curve_text_stage.width < 520 { 18_u16 } else { 30_u16 }
                     },
     text_color: TEXT,
     paragraph: single_line(TextDirection::LeftToRight)
@@ -142,7 +140,7 @@ fn compose_stage(model: model!(CurveModel), paths: CurvePaths) -> Entity {
     style: StylePreset::OVERLAY,
     font_stack: mixed_stack(),
     font_size: @id(curve_text_stage).width {
-                        if curve_text_stage.width < Fixed::from_int(520) { 17_u16 } else { 25_u16 }
+                        if curve_text_stage.width < 520 { 17_u16 } else { 25_u16 }
                     },
     text_color: ACCENT,
     paragraph: single_line(TextDirection::Auto)
@@ -157,7 +155,7 @@ fn compose_stage(model: model!(CurveModel), paths: CurvePaths) -> Entity {
     style: StylePreset::OVERLAY,
     font: UI,
     font_size: @id(curve_text_stage).width {
-                        if curve_text_stage.width < Fixed::from_int(520) { 10_u16 } else { 14_u16 }
+                        if curve_text_stage.width < 520 { 10_u16 } else { 14_u16 }
                     },
     text_color: MUTED,
     paragraph: single_line(TextDirection::LeftToRight)
@@ -175,32 +173,31 @@ fn compose_controls(model: model!(CurveModel)) -> Entity {
                 id: "curve_text_controls",
                 width: Dimension::FULL,
                 height: @id(curve_text_stage).width {
-                    if curve_text_stage.width < Fixed::from_int(500) {
+                    if curve_text_stage.width < 500 {
                         146
-                    } else if curve_text_stage.width < Fixed::from_int(720) {
+                    } else if curve_text_stage.width < 720 {
                         104
                     } else {
                         62
                     }
                 },
                 min_height: @id(curve_text_stage).width {
-                    if curve_text_stage.width < Fixed::from_int(500) {
+                    if curve_text_stage.width < 500 {
                         146
-                    } else if curve_text_stage.width < Fixed::from_int(720) {
+                    } else if curve_text_stage.width < 720 {
                         104
                     } else {
                         62
                     }
                 },
-                padding: Padding::hv(12, 10),
+                padding: (12, 10),
                 wrap: FlexWrap::Wrap,
                 align: AlignItems::Center,
                 row_gap: 8,
                 column_gap: 10,
                 clip_children: true,
                 bg_color: PANEL,
-                border_color: BORDER,
-                border_width: 1,
+                border: (BORDER, 1),
                 border_radius: 10
             ) {
                 Row (grow: 1, min_width: 250, height: 34, align: AlignItems::Center, column_gap: 8) {
@@ -268,8 +265,7 @@ fn compose_controls(model: model!(CurveModel)) -> Entity {
     height: 34,
     normal_color: PANEL_ALT,
     pressed_color: RAISED,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 8,
     font: UI,
     font_size: 12,
@@ -283,8 +279,7 @@ fn compose_controls(model: model!(CurveModel)) -> Entity {
     height: 34,
     normal_color: PANEL_ALT,
     pressed_color: RAISED,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 8,
     font: UI,
     font_size: 12,
@@ -308,7 +303,7 @@ pub(super) fn build_widgets(model: model!(CurveModel), paths: CurvePaths) {
                 id: "curve_text_document",
                 frame: (Dimension::FULL, Dimension::Content),
                 min_height: Dimension::FULL,
-                padding: Padding::all(22),
+                padding: 22,
                 row_gap: 12
             ) {
                 compose_header ()

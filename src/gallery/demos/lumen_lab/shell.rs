@@ -204,7 +204,6 @@ fn tile_text_color(current: bool, stars: u8) -> Color {
 fn compose_header(model: model!(LumenModel)) -> Entity {
     ui! {
         Row (
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 30),
@@ -255,7 +254,6 @@ fn compose_board(model: model!(LumenModel)) -> Entity {
     ui! {
         View (
             id: "lumen_board_clip",
-            position: Position::Absolute,
             left: BOARD_LEFT,
             top: BOARD_TOP,
             frame: (BOARD_WIDTH, BOARD_HEIGHT),
@@ -282,8 +280,7 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
             frame: (SIDE_WIDTH, 144),
             padding: padding(6, 8),
             bg_color: PANEL,
-            border_color: PANEL_BORDER,
-            border_width: 1,
+            border: (PANEL_BORDER, 1),
             border_radius: 8
         ) {
             Text (
@@ -360,7 +357,6 @@ fn compose_side(model: model!(LumenModel)) -> Entity {
     );
     ui! {
         Column (
-            position: Position::Absolute,
             left: SIDE_LEFT,
             top: BOARD_TOP,
             frame: (SIDE_WIDTH, BOARD_HEIGHT),
@@ -409,7 +405,6 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
     ui! {
         View (
             id: "lumen_result",
-            position: Position::Absolute,
             left: BOARD_LEFT,
             top: BOARD_TOP,
             frame: (BOARD_WIDTH, BOARD_HEIGHT),
@@ -420,7 +415,6 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 69,
                 top: 61,
                 frame: (240, 150),
@@ -428,8 +422,7 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
                 row_gap: 4,
                 align: AlignItems::Center,
                 bg_color: PANEL,
-                border_color: ACCENT,
-                border_width: 1,
+                border: (ACCENT, 1),
                 border_radius: 10
             ) {
                 Text (
@@ -564,7 +557,6 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
     ui! {
         View (
             id: "lumen_levels_modal",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -574,15 +566,13 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 20,
                 top: 22,
                 frame: (440, 276),
                 padding: padding(10, 12),
                 row_gap: 5,
                 bg_color: PANEL,
-                border_color: ACCENT,
-                border_width: 1,
+                border: (ACCENT, 1),
                 border_radius: 10
             ) {
                 Row (height: 24, align: AlignItems::Center, column_gap: 8) {

@@ -21,20 +21,20 @@ pub fn build_widgets() {
     let selection_text = selection.clone();
     let selection_action = selection.clone();
 
-    let tab_page = style!(
+    const TAB_PAGE: StylePreset = style!(
         justify: JustifyContent::Center,
-        padding: Padding::all(22),
+        padding: 22,
         row_gap: 8,
         bg_color: ColorToken::SurfaceVariant
     );
-    let tab_label = style!(
+    const TAB_LABEL: StylePreset<Text> = style!(
         font_size: 14,
         text_color: ColorToken::OnSurface,
         grow: 1,
         height: Dimension::FULL,
         paragraph: ParagraphStyle::label()
     );
-    let page_heading = style!(
+    const PAGE_HEADING: StylePreset<Text> = style!(
         height: 30,
         font_size: 22,
         text_color: ColorToken::OnSurface,
@@ -45,7 +45,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             align: AlignItems::Center,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 10,
             bg_color: ColorToken::Surface
         ) {
@@ -71,9 +71,9 @@ pub fn build_widgets() {
                 count: 3,
                 indicator_height: Fixed::from_int(3)
             ) {
-                Text ("Home", style: tab_label.clone())
-                Text ("Search", style: tab_label.clone())
-                Text ("Profile", style: tab_label)
+                Text ("Home", style: TAB_LABEL)
+                Text ("Search", style: TAB_LABEL)
+                Text ("Profile", style: TAB_LABEL)
             } on SelectionChanged {
                 selection_action
                     .update(|state| {
@@ -88,37 +88,37 @@ pub fn build_widgets() {
                 clip_children: true,
                 border_radius: 18
             ) {
-                Column (style: tab_page.clone()) [
+                Column (style: TAB_PAGE) [
                     TabContent {
                         tab_bar: id("tabbar_demo_tabs"),
                         index: 0,
                     },
                 ] {
-                    Text ("Home", style: page_heading.clone())
+                    Text ("Home", style: PAGE_HEADING)
                     Text (
                         "Active workspace overview.",
                         text_color: ColorToken::OnSurfaceVariant
                     )
                 }
-                Column (style: tab_page.clone()) [
+                Column (style: TAB_PAGE) [
                     TabContent {
                         tab_bar: id("tabbar_demo_tabs"),
                         index: 1,
                     },
                 ] {
-                    Text ("Search", style: page_heading.clone())
+                    Text ("Search", style: PAGE_HEADING)
                     Text (
                         "Explore the current workspace.",
                         text_color: ColorToken::OnSurfaceVariant
                     )
                 }
-                Column (style: tab_page) [
+                Column (style: TAB_PAGE) [
                     TabContent {
                         tab_bar: id("tabbar_demo_tabs"),
                         index: 2,
                     },
                 ] {
-                    Text ("Profile", style: page_heading)
+                    Text ("Profile", style: PAGE_HEADING)
                     Text (
                         "Identity and preferences.",
                         text_color: ColorToken::OnSurfaceVariant

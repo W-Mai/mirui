@@ -26,7 +26,6 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
     //~focus-start
     ui! {
         View (
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (vw, vh),
@@ -48,7 +47,6 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
         ] {
             walk card_colors_ref.iter().enumerate() with item {
                 View (
-                    position: Position::Absolute,
                     left: 0,
                     top: 0,
                     frame: (card_w, card_h),

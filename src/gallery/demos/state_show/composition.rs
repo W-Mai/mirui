@@ -23,7 +23,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             align: AlignItems::Center,
-            padding: Padding::all(20),
+            padding: 20,
             row_gap: 10,
             clip_children: true
         ) [
@@ -94,7 +94,7 @@ pub fn build_widgets() {
                         width: Dimension::FULL,
                         max_width: 260,
                         align: AlignItems::Stretch,
-                        padding: Padding::all(8),
+                        padding: 8,
                         row_gap: 6,
                         bg_color: ColorToken::SurfaceVariant,
                         border_radius: 18

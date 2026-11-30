@@ -366,7 +366,7 @@ impl IrisLens {
     fn render(&self, paint: &mut PaintCtx<'_>, state: &IrisState, theme: &Theme) {
         let rect = paint.rect();
         let size = rect.w.min(rect.h);
-        if size < Fixed::from_int(24) {
+        if size < 24 {
             return;
         }
         let radius = size / 2;
@@ -386,7 +386,7 @@ impl IrisLens {
         };
 
         lens.fill(&CIRCLE, Transform::IDENTITY, &finish.barrel, 255);
-        if radius >= Fixed::from_int(40) {
+        if radius >= 40 {
             let knurl = Paint::Color(finish.knurl.into());
             lens.fill(&self.knurl, Transform::IDENTITY, &knurl, finish.knurl_opa);
         }

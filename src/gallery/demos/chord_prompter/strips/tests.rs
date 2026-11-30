@@ -90,7 +90,7 @@ fn chords_do_not_jump_where_the_pages_behind_them_are_replaced() {
         let needle = needle_at(session, Fixed::ZERO);
         let mut shown: alloc::vec::Vec<_> = (0..count)
             .map(|index| place(marks, index, needle) - session.page_scroll)
-            .filter(|x| *x > Fixed::from_int(-20) && *x < Fixed::from_int(130))
+            .filter(|x| *x > -20 && *x < Fixed::from_int(130))
             .collect();
         shown.sort();
         shown

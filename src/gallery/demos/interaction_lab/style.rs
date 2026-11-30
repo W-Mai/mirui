@@ -47,7 +47,7 @@ pub(super) fn status_text() -> ParagraphStyle {
 }
 
 pub(super) fn card_width(width: Fixed) -> Dimension {
-    if width < Fixed::from_int(800) {
+    if width < 800 {
         Dimension::FULL
     } else {
         Dimension::percent(48)
@@ -55,7 +55,7 @@ pub(super) fn card_width(width: Fixed) -> Dimension {
 }
 
 pub(super) fn gesture_cell_width(width: Fixed) -> Dimension {
-    if width < Fixed::from_int(400) {
+    if width < 400 {
         Dimension::percent(48)
     } else {
         Dimension::percent(23)

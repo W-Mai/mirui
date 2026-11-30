@@ -116,7 +116,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
         Text (
             tr!(en : "MOSS STUDY", zh : "苔藓习作"),
             id: "moss_title",
-            position: Position::Absolute,
             left: 32,
             top: 6,
             frame: (62, 20),
@@ -130,7 +129,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             text: ${ Generation(model.generation()) },
             capacity: 20,
             id: "moss_generation",
-            position: Position::Absolute,
             left: 100,
             top: 6,
             frame: (52, 20),
@@ -144,7 +142,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             text: ${ LiveCount(model.live_count()) },
             capacity: 16,
             id: "moss_live",
-            position: Position::Absolute,
             left: 154,
             top: 6,
             frame: (44, 20),
@@ -157,7 +154,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
         Button (
             "●",
             id: "moss_tool_plant",
-            position: Position::Absolute,
             left: 202,
             top: 2,
             frame: 28,
@@ -173,7 +169,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
         Button (
             "○",
             id: "moss_tool_erase",
-            position: Position::Absolute,
             left: 233,
             top: 2,
             frame: 28,
@@ -190,7 +185,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             text: ${ glider_arrow(model.rotation()) },
             capacity: 4,
             id: "moss_tool_glider",
-            position: Position::Absolute,
             left: 264,
             top: 2,
             frame: 28,
@@ -207,7 +201,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             text: ${ if model.running() { "Ⅱ" } else { "▶" } },
             capacity: 4,
             id: "moss_run",
-            position: Position::Absolute,
             left: 298,
             top: 2,
             frame: 28,
@@ -223,7 +216,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
         Button (
             "+1",
             id: "moss_step",
-            position: Position::Absolute,
             left: 329,
             top: 2,
             frame: 28,
@@ -241,7 +233,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             text: ${ Rate(model.rate()) },
             capacity: 16,
             id: "moss_rate",
-            position: Position::Absolute,
             left: 360,
             top: 2,
             frame: (44, 28),
@@ -258,7 +249,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
         Button (
             "↺",
             id: "moss_undo",
-            position: Position::Absolute,
             left: 410,
             top: 2,
             frame: 28,
@@ -274,7 +264,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
         Button (
             "☰",
             id: "moss_menu",
-            position: Position::Absolute,
             left: 441,
             top: 2,
             frame: 28,
@@ -292,7 +281,6 @@ fn compose_header(model: model!(MossModel)) -> Entity {
 #[compose]
 fn compose_seeds(model: model!(MossModel)) -> Entity {
     let seed_card = style!(
-    position: Position::Absolute,
     top: SEED_CARD_TOP,
     frame: (135, 96),
     border_radius: 7,
@@ -300,7 +288,6 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
     pressed_color: Color::rgba(208, 236, 157, 40)
     );
     let seed_button = style!(
-    position: Position::Absolute,
     top: SEED_CARD_TOP + 102,
     frame: (135, 28),
     font_size: 10,
@@ -310,7 +297,6 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
     ui! {
         View (
             id: "moss_seeds",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -371,7 +357,6 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
                     :
                     "B3/S23：空格有三个邻居就长出，有两三个邻居的细胞存活。"
                 ),
-                position: Position::Absolute,
                 left: 29,
                 top: 226,
                 frame: (420, 14),
@@ -386,7 +371,6 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
                     zh :
                     "按键：空格 运行 · N 单步 · Z 撤销 · 1 2 3 工具 · R 转滑翔机 · Esc 种子"
                 ),
-                position: Position::Absolute,
                 left: 29,
                 top: 244,
                 frame: (420, 14),
@@ -396,7 +380,6 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
             )
             Button (
                 id: "moss_clear",
-                position: Position::Absolute,
                 left: 29,
                 top: 266,
                 frame: (140, 26),
@@ -419,7 +402,6 @@ fn compose_clear(model: model!(MossModel)) -> Entity {
     ui! {
         View (
             id: "moss_clear_panel",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -427,7 +409,6 @@ fn compose_clear(model: model!(MossModel)) -> Entity {
         ) {
             Button (
                 id: "moss_clear_confirm",
-                position: Position::Absolute,
                 left: 171,
                 top: 140,
                 frame: (257, 32),
@@ -442,7 +423,6 @@ fn compose_clear(model: model!(MossModel)) -> Entity {
             ] on Tap { model.confirm_clear(); }
             Button (
                 id: "moss_clear_cancel",
-                position: Position::Absolute,
                 left: 171,
                 top: 180,
                 frame: (257, 28),
@@ -459,7 +439,6 @@ fn compose_clear(model: model!(MossModel)) -> Entity {
             Text (
                 tr!(en : "Undo works", zh : "可撤销"),
                 id: "moss_clear_badge",
-                position: Position::Absolute,
                 left: 59,
                 top: 209,
                 frame: (80, 16),
@@ -476,7 +455,6 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
     ui! {
         View (
             id: "moss_modal",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -498,7 +476,6 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
                 },
                 capacity: 27,
                 id: "moss_modal_title",
-                position: Position::Absolute,
                 left: 29,
                 top: ${ modal_top(model.modal()) + 10 },
                 frame: (390, 22),
@@ -516,7 +493,6 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "moss_modal_subtitle",
-                position: Position::Absolute,
                 left: 29,
                 top: ${ modal_top(model.modal()) + 30 },
                 frame: (410, 15),
@@ -527,7 +503,6 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
             Button (
                 "×",
                 id: "moss_modal_close",
-                position: Position::Absolute,
                 left: 428,
                 top: ${ modal_top(model.modal()) + 8 },
                 frame: 24,
@@ -556,7 +531,6 @@ pub(super) fn build_widgets(model: model!(MossModel)) {
         ] {
             View (
                 id: "moss_page",
-                position: Position::Absolute,
                 left: 0,
                 top: 0,
                 frame: (480, 320),

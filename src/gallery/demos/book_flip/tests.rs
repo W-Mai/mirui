@@ -46,7 +46,7 @@ fn page_motion_uses_frame_delta_and_reflects_at_bounds() {
     state.angle_deg = Fixed::from_int(120);
     run_flip(&mut world);
     let state = world.get::<Page>(page).unwrap();
-    assert!(state.angle_deg < Fixed::from_int(120));
+    assert!(state.angle_deg < 120);
     assert!(state.speed_deg_per_second < Fixed::ZERO);
 }
 

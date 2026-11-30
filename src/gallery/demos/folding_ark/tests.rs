@@ -597,10 +597,7 @@ fn rolls_travel_refusals_bump_and_a_clear_pops_its_stars() {
         app.tick();
         furthest = furthest.max(app.world.get::<BoardMotion>(surface).unwrap().bump);
     }
-    assert!(
-        furthest > Fixed::from_int(2),
-        "a refused roll nudges the hull"
-    );
+    assert!(furthest > 2, "a refused roll nudges the hull");
     assert_eq!(
         app.world.get::<BoardMotion>(surface).unwrap().bump,
         Fixed::ZERO

@@ -21,7 +21,7 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            padding: Padding::all(12),
+            padding: 12,
             bg_color: ColorToken::Surface
         ) {
             Row (

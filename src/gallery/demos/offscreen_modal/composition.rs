@@ -28,7 +28,6 @@ pub fn build_widgets() {
                     View (
                         bg_color: tile_color(i),
                         border_radius: Fixed::from_int(11),
-                        position: Position::Absolute,
                         left: TILE_PAD + (i % GRID_COLS) * (TILE_W + TILE_GAP),
                         top: TILE_PAD + (i / GRID_COLS) * (TILE_H + TILE_GAP),
                         frame: (TILE_W, TILE_H)

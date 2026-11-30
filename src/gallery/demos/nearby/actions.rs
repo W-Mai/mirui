@@ -135,8 +135,7 @@ fn graphical_overlay(
                         padding: Padding::all(metrics.gap * 2),
                         row_gap: metrics.gap,
                         bg_color: BACKGROUND,
-                        border_width: 2,
-                        border_color: DIVIDER
+                        border: (DIVIDER, 2)
                     ) {
                         backdrop (Margins)
                         if ${ state.wifi_active() } {
@@ -402,11 +401,9 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                         shrink: 0,
                         container: true,
                         bg_color: BACKGROUND,
-                        border_width: 1,
-                        border_color: SECONDARY
+                        border: (SECONDARY, 1)
                     ) {
                         View (
-                            position: Position::Absolute,
                             left: 0,
                             top: 0,
                             height: Dimension::FULL,
@@ -415,7 +412,6 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                         )
                         walk 1..20 with segment {
                             View (
-                                position: Position::Absolute,
                                 left: Dimension::percent(segment * 5),
                                 top: 0,
                                 frame: (2, Dimension::FULL),
@@ -424,13 +420,11 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                         }
                         if ${ state.level(index).is_some_and(|level| level.value.is_some()) } {
                             View (
-                                position: Position::Absolute,
                                 left: ${ Dimension::Percent(state.level_positions()[index]) },
                                 top: -4,
                                 frame: (10, 22),
                                 bg_color: WARNING,
-                                border_width: 2,
-                                border_color: FOREGROUND
+                                border: (FOREGROUND, 2)
                             ) [
                                 crate::ui::widgets::WidgetTransform(
                                     crate::types::Transform::translate((-5).into(), Fixed::ZERO),
@@ -645,7 +639,7 @@ pub(super) fn action_icon(state: model!(Launcher), index: usize) -> Entity {
                     grow: 1,
                     width: Dimension::percent(70),
                     column_gap: 3,
-                    padding: Padding::all(2),
+                    padding: 2,
                     bg_color: PANEL,
                     border_width: 1,
                     border_color: ${ action_foreground(&state, index) }

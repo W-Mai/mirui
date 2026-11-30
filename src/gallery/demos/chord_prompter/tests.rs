@@ -125,7 +125,7 @@ fn long_bars_remain_accepted_and_vertical_follow_reaches_the_final_line() {
     session.load(&source).unwrap();
     assert_eq!(session.sheet.current_text().len(), 122);
     assert!(session.sheet.current_text().ends_with('Z'));
-    assert!(session.content_height > Fixed::from_int(76));
+    assert!(session.content_height > 76);
     let lines = &session.sheet.lines;
     let last =
         &lines[usize::from(session.sheet.slots[session.sheet.current_count - 1].end_line) - 1];
@@ -134,7 +134,7 @@ fn long_bars_remain_accepted_and_vertical_follow_reaches_the_final_line() {
     session.advance(2_490_000);
     assert!(session.sheet_scroll > Fixed::ZERO);
     let max = session.content_height - Fixed::from_int(76);
-    assert!(max - session.sheet_scroll <= Fixed::from_int(2));
+    assert!(max - session.sheet_scroll <= 2);
     session.pause(2_490_000);
     let offset = session.sheet_scroll;
     let revision = session.sheet_revision;
@@ -152,7 +152,7 @@ fn horizontal_pre_reading_and_vertical_follow_remain_independent() {
     );
     let mut session = Session::new(Score::parse(source.as_str(), ScoreLimits::DEVICE).unwrap());
     session.sheet_viewport(Fixed::from_int(120), Fixed::from_int(72));
-    assert!(session.next_content_height < Fixed::from_int(72));
+    assert!(session.next_content_height < 72);
     assert_eq!(session.sheet.slots[session.sheet.current_count].y, 0);
     session.toggle(0);
     session.advance(625_000);

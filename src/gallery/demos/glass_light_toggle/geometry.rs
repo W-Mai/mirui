@@ -34,16 +34,14 @@ impl Geometry {
         let p = self.local(x, y);
         let dx = (p.x.abs() - Fixed::from_int(144)).max(Fixed::ZERO);
         let dy = (p.y.abs() - Fixed::from_int(40)).max(Fixed::ZERO);
-        p.x.abs() <= Fixed::from_int(216)
-            && p.y.abs() <= Fixed::from_int(112)
-            && dx * dx + dy * dy <= Fixed::from_int(72 * 72)
+        p.x.abs() <= 216 && p.y.abs() <= 112 && dx * dx + dy * dy <= Fixed::from_int(72 * 72)
     }
 }
 
 pub(super) fn light_point(progress: Fixed) -> Point {
     let u = progress.clamp(Fixed::ZERO, Fixed::ONE) * Fixed::from_ratio(346212, 1000);
     let corner = Fixed::from_ratio(91106, 1000);
-    if u < Fixed::from_int(41) {
+    if u < 41 {
         return Point::new(u, 99);
     }
     if u < Fixed::from_int(41) + corner {

@@ -9,7 +9,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             style: StylePreset::CENTER,
-            padding: Padding::all(12)
+            padding: 12
         ) {
             View (
                 id: "animation_stage",
@@ -24,7 +24,7 @@ pub fn build_widgets() {
                     frame: (Dimension::FULL, 52),
                     align: AlignItems::Center,
                     column_gap: 8,
-                    padding: Padding::hv(16, 12)
+                    padding: (16, 12)
                 ) {
                     Text (
                         "Tween motion",
@@ -44,7 +44,6 @@ pub fn build_widgets() {
                     )
                 }
                 View (
-                    position: Position::Absolute,
                     left: 18,
                     top: 85,
                     frame: (264, 4),
@@ -54,7 +53,6 @@ pub fn build_widgets() {
                 View (
                     bg_color: ColorToken::Primary,
                     border_radius: 18,
-                    position: Position::Absolute,
                     left: 18,
                     top: 70,
                     frame: 36

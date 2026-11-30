@@ -132,7 +132,7 @@ impl Histogram {
             );
         }
         let marker = Fixed::from_int(6);
-        let shadows = exposure < Fixed::from_int(-2);
+        let shadows = exposure < -2;
         let highlights = exposure > Fixed::from_ratio(3, 2);
         for (x, clipped) in [(left, shadows), (left + width - marker, highlights)] {
             fill(
@@ -172,7 +172,7 @@ impl ExposureMeter {
         let inset = Fixed::from_int(6);
         let left = rect.x + inset;
         let width = rect.w - inset * 2;
-        if width <= Fixed::from_int(20) {
+        if width <= 20 {
             return;
         }
         let mid = rect.y + rect.h / 2;

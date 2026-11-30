@@ -4,7 +4,7 @@ use crate::ui::IgnoreHitTest;
 use crate::ui::widgets::{Button, ParagraphStyle, Text};
 
 fn compact(width: Fixed, height: Fixed) -> bool {
-    width < Fixed::from_int(256) || height < Fixed::from_int(200)
+    width < 256 || height < Fixed::from_int(200)
 }
 
 #[compose]
@@ -12,7 +12,7 @@ pub(super) fn build_widgets(session: model!(Session)) {
     ui! {
                 Column (
     container: true,
-    padding: Padding::all(4),
+    padding: 4,
     row_gap: 2,
     align: AlignItems::Stretch,
     bg_color: ColorToken::Surface
@@ -43,7 +43,7 @@ pub(super) fn build_widgets(session: model!(Session)) {
                                 }
                             }
                         }
-                        View(position: Position::Absolute, left: ${session.stage_width()/2-Fixed::from_int(3)}, top: 0, frame: (6, Dimension::FULL)) [super::strips::TimeNeedle{},IgnoreHitTest]
+                        View( left: ${session.stage_width()/2-Fixed::from_int(3)}, top: 0, frame: (6, Dimension::FULL)) [super::strips::TimeNeedle{},IgnoreHitTest]
                         View(style: StylePreset::OVERLAY, visible: ${session.count_in()!=0}) [super::header::CountIn{model:session.clone()},IgnoreHitTest]
                     }
                     View (height: 10) [
@@ -75,7 +75,7 @@ pub(super) fn build_widgets(session: model!(Session)) {
                             Button (
         id: "prompter_play",
         grow: 1,
-        padding: Padding::all(1),
+        padding: 1,
         normal_color: ColorToken::Primary,
         border_radius: 0
         ) {
@@ -91,7 +91,7 @@ pub(super) fn build_widgets(session: model!(Session)) {
                             } on Tap(super::runtime::toggle::callback(session.clone()))
                             Button (
                                 width: 28,
-                                padding: Padding::all(1),
+                                padding: 1,
                                 normal_color: ColorToken::SurfaceVariant,
                                 border_radius: 0
                             ) {
@@ -106,7 +106,7 @@ pub(super) fn build_widgets(session: model!(Session)) {
                             } on Tap { session.stop(); }
                             Button (
                                 width: 14,
-                                padding: Padding::all(1),
+                                padding: 1,
                                 normal_color: ColorToken::SurfaceVariant,
                                 border_radius: 0
                             ) {
@@ -121,7 +121,7 @@ pub(super) fn build_widgets(session: model!(Session)) {
                             } on Tap { super::runtime::report(session.adjust_tempo(-4)); }
                             Button (
                                 width: 14,
-                                padding: Padding::all(1),
+                                padding: 1,
                                 normal_color: ColorToken::SurfaceVariant,
                                 border_radius: 0
                             ) {

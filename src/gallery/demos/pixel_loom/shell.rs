@@ -84,7 +84,6 @@ fn compose_header(model: model!(PixelModel)) -> Entity {
     ui! {
         Text (
             tr!(en : "PIXEL LOOM", zh : "像素织机"),
-            position: Position::Absolute,
             left: 12,
             top: 6,
             frame: (64, 14),
@@ -105,7 +104,6 @@ fn compose_header(model: model!(PixelModel)) -> Entity {
             },
             capacity: 32,
             id: "pixel_frame_status",
-            position: Position::Absolute,
             left: 76,
             top: 6,
             frame: (80, 14),
@@ -121,7 +119,6 @@ fn compose_preview(model: model!(PixelModel)) -> Entity {
     ui! {
         View (
             id: "pixel_preview",
-            position: Position::Absolute,
             left: PREVIEW.0,
             top: PREVIEW.1,
             frame: (PREVIEW.2, PREVIEW.3)
@@ -136,7 +133,6 @@ fn compose_preview(model: model!(PixelModel)) -> Entity {
             text: ${ TEMPLATE_NAMES[model.template_id() as usize] },
             capacity: 20,
             id: "pixel_template_name",
-            position: Position::Absolute,
             left: 74,
             top: 30,
             frame: (78, 13),
@@ -156,7 +152,6 @@ fn compose_preview(model: model!(PixelModel)) -> Entity {
             },
             capacity: 20,
             id: "pixel_play",
-            position: Position::Absolute,
             left: 74,
             top: 46,
             frame: (78, 24),
@@ -173,7 +168,6 @@ fn compose_preview(model: model!(PixelModel)) -> Entity {
             text: ${ format_args!("{} {} ↻", model.fps(), tr!(en : "FPS", zh : "帧/秒")) },
             capacity: 20,
             id: "pixel_fps",
-            position: Position::Absolute,
             left: 74,
             top: 72,
             frame: (78, 24),
@@ -194,7 +188,6 @@ fn compose_frame_selector(model: model!(PixelModel)) -> Entity {
         Button (
             "",
             id: "pixel_frame_0",
-            position: Position::Absolute,
             left: frame_left(0),
             top: FRAMES_TOP,
             frame: (THUMB_WIDTH, THUMB_HEIGHT),
@@ -208,7 +201,6 @@ fn compose_frame_selector(model: model!(PixelModel)) -> Entity {
         Button (
             "",
             id: "pixel_frame_1",
-            position: Position::Absolute,
             left: frame_left(1),
             top: FRAMES_TOP,
             frame: (THUMB_WIDTH, THUMB_HEIGHT),
@@ -222,7 +214,6 @@ fn compose_frame_selector(model: model!(PixelModel)) -> Entity {
         Button (
             "",
             id: "pixel_frame_2",
-            position: Position::Absolute,
             left: frame_left(2),
             top: FRAMES_TOP,
             frame: (THUMB_WIDTH, THUMB_HEIGHT),
@@ -236,7 +227,6 @@ fn compose_frame_selector(model: model!(PixelModel)) -> Entity {
         Button (
             "",
             id: "pixel_frame_3",
-            position: Position::Absolute,
             left: frame_left(3),
             top: FRAMES_TOP,
             frame: (THUMB_WIDTH, THUMB_HEIGHT),
@@ -254,7 +244,6 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
         Button (
             tr!(en : "BRUSH", zh : "画笔"),
             id: "pixel_tool_brush",
-            position: Position::Absolute,
             left: 0,
             top: 144,
             frame: (76, 24),
@@ -270,7 +259,6 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
         Button (
             tr!(en : "ERASE", zh : "擦除"),
             id: "pixel_tool_erase",
-            position: Position::Absolute,
             left: 80,
             top: 144,
             frame: (76, 24),
@@ -286,7 +274,6 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
         Button (
             tr!(en : "MIRROR", zh : "镜像"),
             id: "pixel_tool_mirror",
-            position: Position::Absolute,
             left: 0,
             top: 172,
             frame: (76, 24),
@@ -302,7 +289,6 @@ fn compose_tool_controls(model: model!(PixelModel)) -> Entity {
         Button (
             tr!(en : "ONION", zh : "叠帧"),
             id: "pixel_tool_onion",
-            position: Position::Absolute,
             left: 80,
             top: 172,
             frame: (76, 24),
@@ -322,7 +308,6 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
         Button (
             "",
             id: "pixel_color_1",
-            position: Position::Absolute,
             left: 0,
             top: 200,
             frame: (21, 20),
@@ -338,7 +323,6 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
         Button (
             "",
             id: "pixel_color_2",
-            position: Position::Absolute,
             left: 27,
             top: 200,
             frame: (21, 20),
@@ -354,7 +338,6 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
         Button (
             "",
             id: "pixel_color_3",
-            position: Position::Absolute,
             left: 54,
             top: 200,
             frame: (21, 20),
@@ -370,7 +353,6 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
         Button (
             "",
             id: "pixel_color_4",
-            position: Position::Absolute,
             left: 81,
             top: 200,
             frame: (21, 20),
@@ -386,7 +368,6 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
         Button (
             "",
             id: "pixel_color_5",
-            position: Position::Absolute,
             left: 108,
             top: 200,
             frame: (21, 20),
@@ -402,7 +383,6 @@ fn compose_palette(model: model!(PixelModel)) -> Entity {
         Button (
             "",
             id: "pixel_color_6",
-            position: Position::Absolute,
             left: 135,
             top: 200,
             frame: (21, 20),
@@ -422,7 +402,6 @@ fn compose_edit_actions(model: model!(PixelModel), editor: Entity) -> Entity {
         Button (
             "↺",
             id: "pixel_undo",
-            position: Position::Absolute,
             left: 0,
             top: 224,
             frame: (36, 24),
@@ -438,7 +417,6 @@ fn compose_edit_actions(model: model!(PixelModel), editor: Entity) -> Entity {
         Button (
             tr!(en : "COPY PREVIOUS", zh : "复制上一帧"),
             id: "pixel_copy_previous",
-            position: Position::Absolute,
             left: 40,
             top: 224,
             frame: (116, 24),
@@ -455,7 +433,6 @@ fn compose_edit_actions(model: model!(PixelModel), editor: Entity) -> Entity {
         Button (
             tr!(en : "CLEAR", zh : "清空"),
             id: "pixel_clear",
-            position: Position::Absolute,
             left: 0,
             top: 252,
             frame: (56, 24),
@@ -472,7 +449,6 @@ fn compose_edit_actions(model: model!(PixelModel), editor: Entity) -> Entity {
         Button (
             tr!(en : "TEMPLATES", zh : "模板"),
             id: "pixel_templates",
-            position: Position::Absolute,
             left: 60,
             top: 252,
             frame: (96, 24),
@@ -489,7 +465,6 @@ fn compose_edit_actions(model: model!(PixelModel), editor: Entity) -> Entity {
         Button (
             tr!(en : "COPY", zh : "复制"),
             id: "pixel_copy",
-            position: Position::Absolute,
             left: 0,
             top: 280,
             frame: (49, 24),
@@ -508,7 +483,6 @@ fn compose_edit_actions(model: model!(PixelModel), editor: Entity) -> Entity {
         Button (
             tr!(en : "CUT", zh : "剪切"),
             id: "pixel_cut",
-            position: Position::Absolute,
             left: 53,
             top: 280,
             frame: (50, 24),
@@ -527,7 +501,6 @@ fn compose_edit_actions(model: model!(PixelModel), editor: Entity) -> Entity {
         Button (
             tr!(en : "PASTE", zh : "粘贴"),
             id: "pixel_paste",
-            position: Position::Absolute,
             left: 107,
             top: 280,
             frame: (49, 24),
@@ -549,7 +522,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
     ui! {
         View (
             id: "pixel_modal",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -571,7 +543,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 },
                 capacity: 32,
                 id: "pixel_modal_title",
-                position: Position::Absolute,
                 left: 29,
                 top: 71,
                 frame: (390, 24),
@@ -595,7 +566,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "pixel_modal_subtitle",
-                position: Position::Absolute,
                 left: 29,
                 top: 97,
                 frame: (410, 13),
@@ -606,7 +576,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
             Button (
                 "×",
                 id: "pixel_modal_close",
-                position: Position::Absolute,
                 left: 428,
                 top: 72,
                 frame: (26, 24),
@@ -622,7 +591,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 "",
                 id: "pixel_template_card_0",
                 visible: ${ model.modal() == PixelModal::Templates },
-                position: Position::Absolute,
                 left: 29,
                 top: 112,
                 frame: (135, 104),
@@ -635,7 +603,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 "",
                 id: "pixel_template_card_1",
                 visible: ${ model.modal() == PixelModal::Templates },
-                position: Position::Absolute,
                 left: 171,
                 top: 112,
                 frame: (135, 104),
@@ -648,7 +615,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 "",
                 id: "pixel_template_card_2",
                 visible: ${ model.modal() == PixelModal::Templates },
-                position: Position::Absolute,
                 left: 313,
                 top: 112,
                 frame: (135, 104),
@@ -661,7 +627,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 TEMPLATE_NAMES[0],
                 id: "pixel_template_0",
                 visible: ${ model.modal() == PixelModal::Templates },
-                position: Position::Absolute,
                 left: 29,
                 top: 224,
                 frame: (135, 29),
@@ -677,7 +642,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 TEMPLATE_NAMES[1],
                 id: "pixel_template_1",
                 visible: ${ model.modal() == PixelModal::Templates },
-                position: Position::Absolute,
                 left: 171,
                 top: 224,
                 frame: (135, 29),
@@ -693,7 +657,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 TEMPLATE_NAMES[2],
                 id: "pixel_template_2",
                 visible: ${ model.modal() == PixelModal::Templates },
-                position: Position::Absolute,
                 left: 313,
                 top: 224,
                 frame: (135, 29),
@@ -709,7 +672,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 tr!(en : "THIS FRAME", zh : "当前帧"),
                 id: "pixel_clear_preview",
                 visible: ${ model.modal() == PixelModal::Clear },
-                position: Position::Absolute,
                 left: 57,
                 top: 212,
                 frame: (96, 13),
@@ -721,7 +683,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 tr!(en : "CLEAR", zh : "清空"),
                 id: "pixel_clear_confirm",
                 visible: ${ model.modal() == PixelModal::Clear },
-                position: Position::Absolute,
                 left: 219,
                 top: 174,
                 frame: (211, 32),
@@ -736,7 +697,6 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 tr!(en : "CANCEL", zh : "取消"),
                 id: "pixel_clear_cancel",
                 visible: ${ model.modal() == PixelModal::Clear },
-                position: Position::Absolute,
                 left: 219,
                 top: 214,
                 frame: (211, 28),
@@ -768,7 +728,6 @@ pub(super) fn build_widgets(model: model!(PixelModel)) {
         ] {
             View (
                 id: "pixel_controls",
-                position: Position::Absolute,
                 left: COLUMN_LEFT,
                 top: 0,
                 frame: (COLUMN_WIDTH, 320),

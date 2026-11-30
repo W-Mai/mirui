@@ -13,7 +13,7 @@ const NAV_BUTTON: StylePreset = style!(height: 30, border_radius: 8, font_size: 
 #[compose]
 pub fn build_widgets(path: model!(NavigationPath<Route>), controls: model!(Studio)) {
     ui! {
-        Column (padding: Padding::all(24), row_gap: 16, bg_color: PAPER) {
+        Column (padding: 24, row_gap: 16, bg_color: PAPER) {
             Row (height: 56, align: AlignItems::Center, column_gap: 18) {
                 Text ("P /", frame: (64, 48), font_size: 34, text_color: INK)
                 Column (grow: 1) {

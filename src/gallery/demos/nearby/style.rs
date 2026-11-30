@@ -156,12 +156,7 @@ impl Metrics {
         self.sized(30, 30, 48)
     }
     pub(super) fn header_padding(self) -> Padding {
-        Padding {
-            top: 4.into(),
-            bottom: 4.into(),
-            left: self.sized(16, 16, 24).into(),
-            right: self.sized(16, 16, 24).into(),
-        }
+        Padding::hv(self.sized(16, 16, 24), 4)
     }
     pub(super) fn modal_padding(self) -> Padding {
         let horizontal = Dimension::Percent(if self.compact {
@@ -174,12 +169,7 @@ impl Metrics {
         } else {
             Fixed::from_ratio(20, 3)
         });
-        Padding {
-            top: vertical,
-            bottom: vertical,
-            left: horizontal,
-            right: horizontal,
-        }
+        Padding::hv(horizontal, vertical)
     }
     pub(super) fn for_height(height: u16) -> Self {
         let compact = height < 400;

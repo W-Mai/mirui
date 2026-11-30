@@ -6,7 +6,7 @@ use crate::ui::widgets::{Button, Checkbox, ParagraphStyle, Slider, Text};
 pub fn build_widgets(settings: model!(SettingsModel)) {
     ui! {
         Column (
-            padding: Padding::all(20),
+            padding: 20,
             row_gap: 10
         ) {
             Text ("Reader settings", height: 30, font_size: 18)
@@ -38,7 +38,7 @@ pub fn build_widgets(settings: model!(SettingsModel)) {
                 font_size: 13
             ) on Tap { settings.toggle_preview(); }
             Column (
-                padding: Padding::all(10),
+                padding: 10,
                 row_gap: 6,
                 bg_color: ColorToken::SurfaceVariant,
                 font_size: 12,

@@ -8,7 +8,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             align: AlignItems::Center,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 10,
             bg_color: ColorToken::Surface
         ) {
@@ -26,7 +26,7 @@ pub fn build_widgets() {
                 grow: 1,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceAround,
-                padding: Padding::all(18),
+                padding: 18,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18
             ) {

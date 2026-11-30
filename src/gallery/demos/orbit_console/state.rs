@@ -110,7 +110,7 @@ impl ConsoleState {
         }
         let elapsed = u32::from(delta_ms.min(100));
         self.phase += self.mode.phase_delta(elapsed);
-        while self.phase >= Fixed::from_int(360) {
+        while self.phase >= 360 {
             self.phase -= Fixed::from_int(360);
         }
     }

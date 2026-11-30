@@ -10,7 +10,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             style: StylePreset::CENTER,
-            padding: Padding::all(12),
+            padding: 12,
             bg_color: ColorToken::Surface
         ) {
             View (
@@ -20,7 +20,6 @@ pub fn build_widgets() {
                 max_height: 296
             ) {
                 Row (
-                    position: Position::Absolute,
                     left: 0,
                     top: 0,
                     frame: (Dimension::FULL, 38),

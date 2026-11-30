@@ -82,7 +82,6 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 text: ${ SettingLabel::Gravity(model.gravity().to_fixed()) },
                 capacity: 18,
                 id: "marble_setting_gravity",
-                position: Position::Absolute,
                 left: 42,
                 top: 34,
                 frame: (200, 14),
@@ -94,7 +93,6 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 text: ${ SettingLabel::Tempo(model.bpm()) },
                 capacity: 16,
                 id: "marble_setting_bpm",
-                position: Position::Absolute,
                 left: 42,
                 top: 98,
                 frame: (200, 14),
@@ -105,7 +103,6 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             Text (
                 tr!(en : "TRAILS", zh : "轨迹"),
                 id: "marble_setting_trails",
-                position: Position::Absolute,
                 left: 42,
                 top: 167,
                 frame: (260, 14),
@@ -116,7 +113,6 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             Text (
                 tr!(en : "HIT EFFECTS", zh : "撞击效果"),
                 id: "marble_setting_feedback",
-                position: Position::Absolute,
                 left: 42,
                 top: 211,
                 frame: (260, 14),
@@ -126,7 +122,6 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             )
             Slider (
                 id: "marble_setting_gravity_control",
-                position: Position::Absolute,
                 left: 42,
                 top: 52,
                 frame: (380, 28),
@@ -139,7 +134,6 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             ) on ValueChanged { model.set_gravity(Fixed64::from_fixed(event.new)); }
             Slider (
                 id: "marble_setting_bpm_control",
-                position: Position::Absolute,
                 left: 42,
                 top: 116,
                 frame: (380, 28),
@@ -152,7 +146,6 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             ) on ValueChanged { model.set_bpm(Fixed64::from_fixed(event.new)); }
             Switch (
                 id: "marble_setting_trails_control",
-                position: Position::Absolute,
                 left: 370,
                 top: 162,
                 frame: (54, 24),
@@ -167,7 +160,6 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
             }
             Switch (
                 id: "marble_setting_feedback_control",
-                position: Position::Absolute,
                 left: 370,
                 top: 206,
                 frame: (54, 24),

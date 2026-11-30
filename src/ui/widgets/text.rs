@@ -188,16 +188,24 @@ impl Default for ParagraphStyle {
 
 impl ParagraphStyle {
     /// A single-line paragraph centered within a control.
-    pub fn label() -> Self {
+    pub const fn label() -> Self {
         Self {
             wrap: TextWrap::NoWrap,
             align: TextAlign::Center,
             vertical_align: TextVerticalAlign::Center,
-            ..Self::default()
+            overflow: TextOverflow::Clip,
+            max_lines: None,
+            line_height: None,
+            letter_spacing: Fixed::ZERO,
+            word_spacing: Fixed::ZERO,
+            direction: TextDirection::Auto,
+            language: None,
+            shaping: ShapingPolicy::Auto,
+            features: FontFeatures::new(),
         }
     }
 
-    pub fn with_align(mut self, align: TextAlign) -> Self {
+    pub const fn with_align(mut self, align: TextAlign) -> Self {
         self.align = align;
         self
     }
@@ -209,7 +217,7 @@ impl ParagraphStyle {
         self
     }
 
-    pub fn with_vertical_align(mut self, align: TextVerticalAlign) -> Self {
+    pub const fn with_vertical_align(mut self, align: TextVerticalAlign) -> Self {
         self.vertical_align = align;
         self
     }

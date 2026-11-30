@@ -147,7 +147,7 @@ fn portrait_layout_reflows_the_target_between_status_and_footer() {
     assert_eq!(status_rect.w.to_int(), 328);
     assert_eq!(target_rect.x.to_int(), 100);
     assert!(target_rect.y > status_rect.y + status_rect.h);
-    assert!(target_rect.y + target_rect.h < Fixed::from_int(444));
+    assert!(target_rect.y + target_rect.h < 444);
 }
 
 #[test]

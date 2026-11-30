@@ -724,7 +724,6 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
     ui! {
         Text (
             TITLE,
-            position: Position::Absolute,
             left: 8,
             top: 4,
             frame: (76, 18),
@@ -737,7 +736,6 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
         Button (
             tr!(en : "Wire", zh : "布线"),
             id: "circuit_tab_wire",
-            position: Position::Absolute,
             left: 88,
             top: 1,
             frame: (42, 24),
@@ -754,7 +752,6 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
         Button (
             tr!(en : "Truth", zh : "真值"),
             id: "circuit_tab_truth",
-            position: Position::Absolute,
             left: 132,
             top: 1,
             frame: (42, 24),
@@ -771,7 +768,6 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
         Button (
             tr!(en : "Trace", zh : "时序"),
             id: "circuit_tab_trace",
-            position: Position::Absolute,
             left: 176,
             top: 1,
             frame: (42, 24),
@@ -794,7 +790,6 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
             },
             capacity: 48,
             id: "circuit_task",
-            position: Position::Absolute,
             left: 226,
             top: 1,
             frame: (222, 24),
@@ -811,7 +806,6 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
         Button (
             "?",
             id: "circuit_help",
-            position: Position::Absolute,
             left: 452,
             top: 1,
             frame: 24,
@@ -838,7 +832,6 @@ fn compose_input_pad(model: model!(CircuitModel), index: u8) -> Entity {
                 }
             },
             capacity: 4,
-            position: Position::Absolute,
             left: PAD_LEFT,
             top: ${ pad_top(index, model.input_count()) },
             frame: (PAD_WIDTH, PAD_HEIGHT),
@@ -860,7 +853,6 @@ fn compose_gate_label(model: model!(CircuitModel), index: usize) -> Entity {
         Text (
             text: ${ GateLabel(model.gates()[index]) },
             capacity: 16,
-            position: Position::Absolute,
             left: ${ gate_left(model.gate_positions(), index) },
             top: ${ gate_top(model.gate_positions(), index) },
             frame: (62, 26),
@@ -881,7 +873,6 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             text: ${ TASKS[usize::from(model.task())].code },
             capacity: 32,
             id: "circuit_live_code",
-            position: Position::Absolute,
             left: SIDE_LEFT,
             top: 34,
             frame: (SIDE_WIDTH, 14),
@@ -895,7 +886,6 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             text: ${ OnlyGates(model.allowed()) },
             capacity: 40,
             id: "circuit_live_gates",
-            position: Position::Absolute,
             left: SIDE_LEFT,
             top: 49,
             frame: (SIDE_WIDTH, 12),
@@ -909,7 +899,6 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
         Text (
             text: ${ InputNames(model.input_count()) },
             capacity: 8,
-            position: Position::Absolute,
             left: SIDE_LEFT + 2,
             top: 64,
             frame: (44, 12),
@@ -921,7 +910,6 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
     ui! {
         Text (
             "Y",
-            position: Position::Absolute,
             left: SIDE_LEFT + 48,
             top: 64,
             frame: (22, 12),
@@ -933,7 +921,6 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
     ui! {
         Text (
             tr!(en : "Goal", zh : "目标"),
-            position: Position::Absolute,
             left: SIDE_LEFT + 72,
             top: 64,
             frame: (32, 12),
@@ -952,7 +939,6 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             },
             capacity: 64,
             id: "circuit_live_inputs",
-            position: Position::Absolute,
             left: SIDE_LEFT + 2,
             top: LIVE_TOP,
             frame: (44, 8 * LIVE_STEP),
@@ -972,7 +958,6 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             },
             capacity: 16,
             id: "circuit_live_actual",
-            position: Position::Absolute,
             left: SIDE_LEFT + 48,
             top: LIVE_TOP,
             frame: (22, 8 * LIVE_STEP),
@@ -992,7 +977,6 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             },
             capacity: 16,
             id: "circuit_live_expected",
-            position: Position::Absolute,
             left: SIDE_LEFT + 72,
             top: LIVE_TOP,
             frame: (32, 8 * LIVE_STEP),
@@ -1012,7 +996,6 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             },
             capacity: 32,
             id: "circuit_gates_line",
-            position: Position::Absolute,
             left: SIDE_LEFT,
             top: 210,
             frame: (SIDE_WIDTH, 14),
@@ -1031,7 +1014,6 @@ fn compose_board_tools(model: model!(CircuitModel)) -> Entity {
             text: ${ AddLabel(model.controls().single_kind) },
             capacity: 24,
             id: "circuit_add",
-            position: Position::Absolute,
             left: SIDE_LEFT,
             top: TOOLS_TOP,
             frame: (52, 28),
@@ -1047,7 +1029,6 @@ fn compose_board_tools(model: model!(CircuitModel)) -> Entity {
         Button (
             "－",
             id: "circuit_remove",
-            position: Position::Absolute,
             left: SIDE_LEFT + 54,
             top: TOOLS_TOP,
             frame: (26, 28),
@@ -1063,7 +1044,6 @@ fn compose_board_tools(model: model!(CircuitModel)) -> Entity {
         Button (
             "↺",
             id: "circuit_undo",
-            position: Position::Absolute,
             left: SIDE_LEFT + 82,
             top: TOOLS_TOP,
             frame: (24, 28),
@@ -1082,7 +1062,6 @@ fn compose_wire_page(model: model!(CircuitModel)) -> Entity {
     ui! {
         View (
             id: "circuit_wire_page",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 296),
@@ -1101,7 +1080,6 @@ fn compose_wire_page(model: model!(CircuitModel)) -> Entity {
                 text: ${ OutputLabel(model.shown_output()) },
                 capacity: 4,
                 id: "circuit_output",
-                position: Position::Absolute,
                 left: OUTPUT_PAD.0,
                 top: OUTPUT_PAD.1 + 5,
                 frame: (OUTPUT_PAD.2, OUTPUT_PAD.3 - 10),
@@ -1138,7 +1116,6 @@ fn compose_truth_column(model: model!(CircuitModel), index: usize) -> Entity {
                 }
             },
             capacity: 64,
-            position: Position::Absolute,
             left: TRUTH_COLUMNS[index].1,
             top: TRUTH_TOP,
             frame: (TRUTH_COLUMNS[index].2, 8 * TRUTH_STEP),
@@ -1168,7 +1145,6 @@ fn compose_truth_heading(
     ui! {
         Text (
             words,
-            position: Position::Absolute,
             left: left,
             top: 56,
             frame: (width, 13),
@@ -1185,7 +1161,6 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
     ui! {
         View (
             id: "circuit_truth_page",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 296),
@@ -1195,7 +1170,6 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 text: ${ TruthRows(model.input_count()) },
                 capacity: 32,
                 id: "circuit_truth_rows",
-                position: Position::Absolute,
                 left: 14,
                 top: 36,
                 frame: (330, 13),
@@ -1223,7 +1197,6 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "circuit_truth_result",
-                position: Position::Absolute,
                 left: 274,
                 top: TRUTH_TOP,
                 frame: (64, 8 * TRUTH_STEP),
@@ -1234,7 +1207,6 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
             )
             Text (
                 tr!(en : "TARGET", zh : "目标"),
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 36,
                 frame: (SIDE_WIDTH, 12),
@@ -1246,7 +1218,6 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 text: ${ TASKS[usize::from(model.task())].name },
                 capacity: 32,
                 id: "circuit_truth_title",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 52,
                 frame: (SIDE_WIDTH, 16),
@@ -1258,7 +1229,6 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 text: ${ TASKS[usize::from(model.task())].code },
                 capacity: 32,
                 id: "circuit_truth_code",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 72,
                 frame: (SIDE_WIDTH, 14),
@@ -1270,7 +1240,6 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 text: ${ TASKS[usize::from(model.task())].goal },
                 capacity: 96,
                 id: "circuit_truth_desc",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 92,
                 frame: (SIDE_WIDTH, 56),
@@ -1283,7 +1252,6 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 text: ${ OnlyGates(model.allowed()) },
                 capacity: 40,
                 id: "circuit_truth_gates",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 154,
                 frame: (SIDE_WIDTH, 12),
@@ -1302,7 +1270,6 @@ fn compose_trace_label(model: model!(CircuitModel), index: usize, name: &'static
     ui! {
         Text (
             name,
-            position: Position::Absolute,
             left: 14,
             top: ${ trace_label_top(index, model.input_count()) },
             frame: (18, 14),
@@ -1319,7 +1286,6 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
     ui! {
         View (
             id: "circuit_trace_page",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 296),
@@ -1331,7 +1297,6 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
             compose_trace_label (model, 3, "Y")
             Text (
                 tr!(en : "LAST 32 STEPS", zh : "最近 32 步"),
-                position: Position::Absolute,
                 left: 14,
                 top: 274,
                 frame: (200, 12),
@@ -1341,7 +1306,6 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
             )
             Text (
                 tr!(en : "SCANNER", zh : "扫描"),
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 36,
                 frame: (50, 12),
@@ -1353,7 +1317,6 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 text: ${ TraceMode(model.scanning()) },
                 capacity: 16,
                 id: "circuit_trace_mode",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 50,
                 top: 36,
                 frame: (SIDE_WIDTH - 50, 12),
@@ -1365,7 +1328,6 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 text: ${ format_args!("{} / 32", model.trace_len()) },
                 capacity: 8,
                 id: "circuit_trace_count",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 52,
                 frame: (SIDE_WIDTH, 28),
@@ -1376,7 +1338,6 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
             Text (
                 text: ${ SampleHeader(model.input_count()) },
                 capacity: 16,
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 90,
                 frame: (SIDE_WIDTH, 12),
@@ -1394,7 +1355,6 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 },
                 capacity: 16,
                 id: "circuit_trace_last",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 104,
                 frame: (SIDE_WIDTH, 14),
@@ -1407,7 +1367,6 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 text: ${ ScanLabel(model.scanning()) },
                 capacity: 16,
                 id: "circuit_scan",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: SCAN_TOP,
                 frame: (SIDE_WIDTH, 28),
@@ -1421,7 +1380,6 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
             Button (
                 tr!(en : "Step", zh : "单步"),
                 id: "circuit_step",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: TOOLS_TOP,
                 frame: (52, 28),
@@ -1435,7 +1393,6 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
             Button (
                 tr!(en : "Clear", zh : "清空"),
                 id: "circuit_clear",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 54,
                 top: TOOLS_TOP,
                 frame: (52, 28),
@@ -1458,7 +1415,6 @@ fn compose_footer(model: model!(CircuitModel)) -> Entity {
             text: ${ PrimaryLabel(model.controls()) },
             capacity: 24,
             id: "circuit_primary",
-            position: Position::Absolute,
             left: SIDE_LEFT,
             top: PRIMARY_TOP,
             frame: (SIDE_WIDTH, 28),
@@ -1484,7 +1440,6 @@ fn compose_footer(model: model!(CircuitModel)) -> Entity {
             },
             capacity: 128,
             id: "circuit_status",
-            position: Position::Absolute,
             left: 8,
             top: 298,
             frame: (464, 18),
@@ -1502,7 +1457,6 @@ fn compose_task_tile(model: model!(CircuitModel), task: u8) -> Entity {
     ui! {
         Button (
             "",
-            position: Position::Absolute,
             left: tile_left(task),
             top: tile_top(task),
             frame: (80, 54),
@@ -1513,7 +1467,6 @@ fn compose_task_tile(model: model!(CircuitModel), task: u8) -> Entity {
         ) {
             Text (
                 TASK_NUMBERS[usize::from(task)],
-                position: Position::Absolute,
                 left: 7,
                 top: 6,
                 frame: (20, 12),
@@ -1524,7 +1477,6 @@ fn compose_task_tile(model: model!(CircuitModel), task: u8) -> Entity {
             Text (
                 text: ${ StarRow(model.stars()[usize::from(task)]) },
                 capacity: 12,
-                position: Position::Absolute,
                 left: 30,
                 top: 6,
                 frame: (44, 12),
@@ -1535,7 +1487,6 @@ fn compose_task_tile(model: model!(CircuitModel), task: u8) -> Entity {
             )
             Text (
                 TASKS[usize::from(task)].name,
-                position: Position::Absolute,
                 left: 7,
                 top: 31,
                 frame: (70, 14),
@@ -1552,7 +1503,6 @@ fn compose_set_name(set: usize) -> Entity {
     ui! {
         Text (
             SET_NAMES[set],
-            position: Position::Absolute,
             left: 37,
             top: tile_top((set * SET_SIZE) as u8) + 20,
             frame: (60, 12),
@@ -1568,7 +1518,6 @@ fn compose_task_grid(model: model!(CircuitModel)) -> Entity {
     ui! {
         View (
             id: "circuit_task_grid",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -1578,7 +1527,6 @@ fn compose_task_grid(model: model!(CircuitModel)) -> Entity {
                 text: ${ TotalStars(model.stars()) },
                 capacity: 16,
                 id: "circuit_task_stars",
-                position: Position::Absolute,
                 left: 300,
                 top: 57,
                 frame: (112, 16),
@@ -1617,7 +1565,6 @@ fn compose_modal_button(model: model!(CircuitModel), index: usize) -> Entity {
                 }
             },
             capacity: 24,
-            position: Position::Absolute,
             left: 43 + (index % 3) as i32 * 130,
             top: ${ if index < 3 { 110 } else { lower_row_top(model.modal()) } },
             frame: (120, 40),
@@ -1654,7 +1601,6 @@ fn compose_result_card(model: model!(CircuitModel)) -> Entity {
     ui! {
         View (
             id: "circuit_result",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -1664,7 +1610,6 @@ fn compose_result_card(model: model!(CircuitModel)) -> Entity {
                 text: ${ ResultTitle(model.task()) },
                 capacity: 32,
                 id: "circuit_result_title",
-                position: Position::Absolute,
                 left: 82,
                 top: 89,
                 frame: (276, 18),
@@ -1682,7 +1627,6 @@ fn compose_result_card(model: model!(CircuitModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "circuit_result_line",
-                position: Position::Absolute,
                 left: 82,
                 top: 168,
                 frame: (276, 14),
@@ -1693,7 +1637,6 @@ fn compose_result_card(model: model!(CircuitModel)) -> Entity {
             Button (
                 tr!(en : "Stay", zh : "留在本题"),
                 id: "circuit_result_stay",
-                position: Position::Absolute,
                 left: 84,
                 top: 194,
                 frame: (104, 30),
@@ -1709,7 +1652,6 @@ fn compose_result_card(model: model!(CircuitModel)) -> Entity {
                 text: ${ NextLabel(model.controls().last_task) },
                 capacity: 24,
                 id: "circuit_result_next",
-                position: Position::Absolute,
                 left: 196,
                 top: 194,
                 frame: (160, 30),
@@ -1729,7 +1671,6 @@ fn compose_modal(model: model!(CircuitModel)) -> Entity {
     ui! {
         View (
             id: "circuit_modal",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -1750,7 +1691,6 @@ fn compose_modal(model: model!(CircuitModel)) -> Entity {
                 },
                 capacity: 32,
                 id: "circuit_modal_title",
-                position: Position::Absolute,
                 left: 43,
                 top: 55,
                 frame: (250, 20),
@@ -1768,7 +1708,6 @@ fn compose_modal(model: model!(CircuitModel)) -> Entity {
                 },
                 capacity: 64,
                 id: "circuit_modal_subtitle",
-                position: Position::Absolute,
                 left: 43,
                 top: 88,
                 frame: (380, 16),
@@ -1780,7 +1719,6 @@ fn compose_modal(model: model!(CircuitModel)) -> Entity {
             Text (
                 HELP,
                 id: "circuit_modal_help",
-                position: Position::Absolute,
                 left: 43,
                 top: 90,
                 frame: (396, 126),
@@ -1793,7 +1731,6 @@ fn compose_modal(model: model!(CircuitModel)) -> Entity {
             Button (
                 "×",
                 id: "circuit_modal_close",
-                position: Position::Absolute,
                 left: 421,
                 top: 52,
                 frame: (28, 26),

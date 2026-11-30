@@ -28,7 +28,6 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
         View (
             id: "marble_inspector",
             visible: ${ model.inspector() },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 292),
@@ -37,15 +36,13 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 213,
                 top: 34,
                 frame: (253, 252),
-                padding: Padding::all(10),
+                padding: 10,
                 row_gap: 4,
                 bg_color: Color::rgb(34, 47, 37),
-                border_color: Color::rgb(217, 248, 138),
-                border_width: 1,
+                border: (Color::rgb(217, 248, 138), 1),
                 border_radius: 9
             ) {
                 Row (height: 22, align: AlignItems::Center) {

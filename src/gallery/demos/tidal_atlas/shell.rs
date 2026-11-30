@@ -352,7 +352,6 @@ fn compose_header(model: model!(TideModel)) -> Entity {
     ui! {
         Text (
             tr!(en : "TIDAL ATLAS", zh : "潮汐群岛"),
-            position: Position::Absolute,
             left: PANEL_X,
             top: 9,
             frame: (96, 14),
@@ -365,7 +364,6 @@ fn compose_header(model: model!(TideModel)) -> Entity {
         Button (
             "↺",
             id: "tide_undo",
-            position: Position::Absolute,
             left: 414,
             top: 4,
             frame: (28, 24),
@@ -382,7 +380,6 @@ fn compose_header(model: model!(TideModel)) -> Entity {
         Button (
             "☰",
             id: "tide_voyage",
-            position: Position::Absolute,
             left: 446,
             top: 4,
             frame: (28, 24),
@@ -405,7 +402,6 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             },
             capacity: 40,
             id: "tide_chapter",
-            position: Position::Absolute,
             left: PANEL_X,
             top: 32,
             frame: (PANEL_W, 14),
@@ -419,7 +415,6 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             text: ${ format_args!("{}", model.score()) },
             capacity: 8,
             id: "tide_score",
-            position: Position::Absolute,
             left: PANEL_X,
             top: 49,
             frame: (70, 24),
@@ -433,7 +428,6 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             text: ${ format_args!("{} {}", tr!(en : "TARGET", zh : "目标"), model.target()) },
             capacity: 24,
             id: "tide_target",
-            position: Position::Absolute,
             left: 384,
             top: 46,
             frame: (90, 14),
@@ -447,7 +441,6 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             text: ${ format_args!("{} {}", tr!(en : "TOTAL", zh : "累计"), model.cumulative_score()) },
             capacity: 24,
             id: "tide_total",
-            position: Position::Absolute,
             left: 384,
             top: 60,
             frame: (90, 14),
@@ -463,7 +456,6 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
     ui! {
         Text (
             tr!(en : "NEXT HARVEST", zh : "下季结算"),
-            position: Position::Absolute,
             left: PANEL_X + 6,
             top: 81,
             frame: (84, 14),
@@ -482,7 +474,6 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             },
             capacity: 24,
             id: "tide_until",
-            position: Position::Absolute,
             left: PANEL_X + 90,
             top: 81,
             frame: (66, 14),
@@ -501,7 +492,6 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             },
             capacity: 40,
             id: "tide_forecast",
-            position: Position::Absolute,
             left: PANEL_X + 6,
             top: 95,
             frame: (116, 14),
@@ -520,7 +510,6 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             },
             capacity: 8,
             id: "tide_estimate",
-            position: Position::Absolute,
             left: PANEL_X + 122,
             top: 95,
             frame: (34, 14),
@@ -538,7 +527,6 @@ fn rack_slot(model: model!(TideModel), slot: u8) -> Entity {
         Button (
             "",
             visible: ${ !model.settled() && !model.complete() },
-            position: Position::Absolute,
             left: PANEL_X + i32::from(slot) * RACK_PITCH,
             top: RACK_Y - 4,
             frame: (CELL, CELL + 4),
@@ -556,7 +544,6 @@ fn compose_rack(model: model!(TideModel)) -> Entity {
     ui! {
         View (
             id: "tide_offers",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -580,7 +567,6 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             },
             capacity: 48,
             id: "tide_info_title",
-            position: Position::Absolute,
             left: PANEL_X,
             top: 172,
             frame: (PANEL_W, 14),
@@ -594,7 +580,6 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             text: ${ model.display_tile().description() },
             capacity: 48,
             id: "tide_info_desc",
-            position: Position::Absolute,
             left: PANEL_X,
             top: 186,
             frame: (PANEL_W, 14),
@@ -608,7 +593,6 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             text: ${ model.display_tile().rule() },
             capacity: 48,
             id: "tide_info_rule",
-            position: Position::Absolute,
             left: PANEL_X,
             top: 200,
             frame: (PANEL_W, 14),
@@ -622,7 +606,6 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             text: ${ PreviewText(model.preview_data()) },
             capacity: 40,
             id: "tide_preview",
-            position: Position::Absolute,
             left: PANEL_X,
             top: 214,
             frame: (PANEL_W, 14),
@@ -641,7 +624,6 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             capacity: 24,
             id: "tide_reroll",
             visible: ${ !model.settled() && !model.complete() },
-            position: Position::Absolute,
             left: PANEL_X,
             top: 232,
             frame: (72, 28),
@@ -660,7 +642,6 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             capacity: 24,
             id: "tide_place",
             visible: ${ !model.settled() && !model.complete() },
-            position: Position::Absolute,
             left: PANEL_X + 76,
             top: 232,
             frame: (PANEL_W - 76, 28),
@@ -679,7 +660,6 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             capacity: 32,
             id: "tide_result",
             visible: ${ model.settled() || model.complete() },
-            position: Position::Absolute,
             left: PANEL_X,
             top: 232,
             frame: (PANEL_W, 28),
@@ -697,7 +677,6 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             text: ${ GoalText(model.goal()) },
             capacity: 48,
             id: "tide_goal",
-            position: Position::Absolute,
             left: PANEL_X,
             top: 266,
             frame: (124, 14),
@@ -711,7 +690,6 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             text: ${ format_args!("{}/{}", model.goal_progress(), model.goal().count) },
             capacity: 8,
             id: "tide_goal_progress",
-            position: Position::Absolute,
             left: PANEL_X + 124,
             top: 266,
             frame: (36, 14),
@@ -725,7 +703,6 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             text: ${ MessageText(model.message()) },
             capacity: 64,
             id: "tide_message",
-            position: Position::Absolute,
             left: PANEL_X,
             top: 291,
             frame: (PANEL_W, 14),
@@ -744,7 +721,6 @@ fn cell_gain(model: model!(TideModel), index: usize) -> Entity {
             text: ${ Gain(model.gains()[index]) },
             capacity: 4,
             visible: ${ model.gain_lift() > 0 && model.gains()[index] > 0 },
-            position: Position::Absolute,
             left: cell_origin(index).0,
             top: ${ cell_origin(index).1 + GAIN_TOP - i32::from(model.gain_lift()) },
             frame: (CELL, 14),
@@ -759,7 +735,6 @@ fn cell_gain(model: model!(TideModel), index: usize) -> Entity {
 fn gain_row(model: model!(TideModel), row: usize) -> Entity {
     ui! {
         View (
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -779,7 +754,6 @@ fn compose_gains(model: model!(TideModel)) -> Entity {
     ui! {
         View (
             id: "tide_gains",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -801,7 +775,6 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
             text: ${ modal_title(model.modal(), model.complete()) },
             capacity: 32,
             id: "tide_modal_title",
-            position: Position::Absolute,
             left: 35,
             top: 52,
             frame: (370, 24),
@@ -815,7 +788,6 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
             text: ${ modal_subtitle(model.modal(), model.complete(), model.chapter()) },
             capacity: 128,
             id: "tide_modal_subtitle",
-            position: Position::Absolute,
             left: 35,
             top: 77,
             frame: (385, 14),
@@ -828,7 +800,6 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
         Button (
             "×",
             id: "tide_modal_close",
-            position: Position::Absolute,
             left: 421,
             top: 50,
             frame: (26, 24),
@@ -850,7 +821,6 @@ fn perk_card(model: model!(TideModel), slot: usize, left: i32) -> Entity {
             text: ${ PerkText(model.perk_offers()[slot]) },
             capacity: 80,
             visible: ${ picking(model.modal(), model.settled(), model.chapter(), model.complete()) },
-            position: Position::Absolute,
             left: left,
             top: 181,
             frame: (132, 86),
@@ -877,7 +847,6 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             capacity: 6,
             id: "tide_modal_score",
             visible: ${ model.modal() == TideModal::Result },
-            position: Position::Absolute,
             left: 35,
             top: 108,
             frame: (130, 36),
@@ -906,7 +875,6 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             capacity: 48,
             id: "tide_modal_detail",
             visible: ${ model.modal() == TideModal::Result },
-            position: Position::Absolute,
             left: 180,
             top: 112,
             frame: (250, 14),
@@ -926,7 +894,6 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             capacity: 40,
             id: "tide_modal_best",
             visible: ${ model.modal() == TideModal::Result && model.complete() },
-            position: Position::Absolute,
             left: 180,
             top: 128,
             frame: (250, 14),
@@ -938,7 +905,6 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
     ui! {
         View (
             id: "tide_perks",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -956,7 +922,6 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
                 model.modal() == TideModal::Result && model.chapter() == 3 && model.settled()
                     && !model.complete()
             },
-            position: Position::Absolute,
             left: 35,
             top: 225,
             frame: (410, 42),
@@ -976,7 +941,6 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             tr!(en : "↻ New voyage", zh : "↻ 新的航行"),
             id: "tide_new_voyage",
             visible: ${ model.modal() == TideModal::Result && model.complete() },
-            position: Position::Absolute,
             left: 35,
             top: 225,
             frame: (410, 42),
@@ -1005,7 +969,6 @@ fn voyage_row(model: model!(TideModel), index: usize) -> Entity {
                 }
             },
             capacity: 40,
-            position: Position::Absolute,
             left: 45,
             top: 106 + 24 * index as i32,
             frame: (390, 20),
@@ -1022,7 +985,6 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
         View (
             id: "tide_chart",
             visible: ${ model.modal() == TideModal::Voyage },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -1040,7 +1002,6 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                 },
                 capacity: 40,
                 id: "tide_chart_best",
-                position: Position::Absolute,
                 left: 45,
                 top: 212,
                 frame: (390, 14),
@@ -1053,7 +1014,6 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                     en : "Tap sea next to land to see its score, tap again to place.", zh :
                     "点岛边的海看得分，再点一次落子。"
                 ),
-                position: Position::Absolute,
                 left: 45,
                 top: 236,
                 frame: (390, 14),
@@ -1066,7 +1026,6 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                     en : "Keys: 1-3 tile  arrows move  Enter place  Z undo  R redraw", zh :
                     "按键：1-3 选块  方向键移动  回车落子  Z 撤销  R 换牌"
                 ),
-                position: Position::Absolute,
                 left: 45,
                 top: 252,
                 frame: (390, 14),
@@ -1083,7 +1042,6 @@ fn compose_modal(model: model!(TideModel), record: model!(TideRecord)) -> Entity
     ui! {
         View (
             id: "tide_modal",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -1114,7 +1072,6 @@ pub(super) fn build_widgets(model: model!(TideModel), record: model!(TideRecord)
             View (
                 id: "tide_panel",
                 visible: ${ model.modal() == TideModal::None },
-                position: Position::Absolute,
                 left: 0,
                 top: 0,
                 frame: (480, 320)

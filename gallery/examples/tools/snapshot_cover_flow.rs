@@ -95,7 +95,6 @@ fn cover_flow_panel(scroll_x_raw: i32) {
 
     mirui_macros::ui! {
         View (
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (WINDOW_W, WINDOW_H)
@@ -117,20 +116,17 @@ fn cover_flow_panel(scroll_x_raw: i32) {
         ] {
             walk card_colors.iter().enumerate() with item {
                 View (
-                    position: Position::Absolute,
                     left: 0,
                     top: 0,
                     frame: (CARD_W, CARD_H),
                     bg_color: *item.1,
                     border_radius: 8,
-                    border_color: Color::rgb(0, 0, 0),
-                    border_width: 5
+                    border: (Color::rgb(0, 0, 0), 5)
                 ) [
                     CarouselCard { index: item.0 },
                 ] {
                     if item.0 % 2 == 1 {
                         View (
-                            position: Position::Absolute,
                             left: (CARD_W - 64) / 2,
                             top: (CARD_H - 64) / 2,
                             frame: 64,

@@ -65,7 +65,7 @@ pub fn build_widgets() {
                 max_height: 180,
                 clip_children: true,
                 border_radius: 18,
-                padding: Padding::all(6),
+                padding: 6,
                 row_gap: 4
             ) [
                 ScrollOffset::default(),
@@ -75,7 +75,7 @@ pub fn build_widgets() {
                     Row (
                         bg_color: ColorToken::Outline,
                         frame: (Dimension::FULL, ROW_H),
-                        padding: Padding::all(7),
+                        padding: 7,
                         column_gap: 10,
                         align: AlignItems::Center,
                         border_radius: 12

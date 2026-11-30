@@ -22,11 +22,11 @@ pub fn spin_system(
     for (entity, spinner) in spinners {
         let step = spinner.speed_deg_per_second * Fixed::from_ratio(i32::from(dt), 1_000);
         spinner.angle += step;
-        if spinner.angle >= Fixed::from_int(360) {
+        if spinner.angle >= 360 {
             spinner.angle -= Fixed::from_int(360);
         }
         spinner.bounce_phase += step;
-        if spinner.bounce_phase >= Fixed::from_int(360) {
+        if spinner.bounce_phase >= 360 {
             spinner.bounce_phase -= Fixed::from_int(360);
         }
 

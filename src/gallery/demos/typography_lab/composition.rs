@@ -103,7 +103,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         id: "typography_lab_document",
         frame: (Dimension::FULL, Dimension::Content),
         min_height: Dimension::FULL,
-        padding: Padding::all(18),
+        padding: 18,
         row_gap: 14
         ) {
                         Row (
@@ -143,8 +143,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         min_width: 96,
         max_width: 132,
         bg_color: PANEL,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 14,
         font: UI,
         font_size: 12,
@@ -168,12 +167,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         grow: 1,
         min_width: 220,
         height: 186,
-        padding: Padding::all(14),
+        padding: 14,
         row_gap: 8,
         clip_children: true,
         bg_color: PANEL,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 10
         ) {
                                 Text ("Latin · GSUB/GPOS", font: UI, font_size: 12, text_color: MUTED)
@@ -208,12 +206,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         grow: 1,
         min_width: 220,
         height: 186,
-        padding: Padding::all(14),
+        padding: 14,
         row_gap: 9,
         clip_children: true,
         bg_color: PANEL_ALT,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 10
         ) {
                                 Text ("CJK · glyph metrics", font: UI, font_size: 12, text_color: MUTED)
@@ -239,12 +236,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         grow: 1,
         min_width: 220,
         height: 186,
-        padding: Padding::all(14),
+        padding: 14,
         row_gap: 9,
         clip_children: true,
         bg_color: PANEL,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 10
         ) {
                                 Text (
@@ -275,12 +271,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         grow: 1,
         min_width: 220,
         height: 186,
-        padding: Padding::all(14),
+        padding: 14,
         row_gap: 9,
         clip_children: true,
         bg_color: PANEL_ALT,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 10
         ) {
                                 Text ("Thai · mark placement", font: UI, font_size: 12, text_color: MUTED)
@@ -306,12 +301,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         grow: 1,
         min_width: 220,
         height: 186,
-        padding: Padding::all(14),
+        padding: 14,
         row_gap: 9,
         clip_children: true,
         bg_color: PANEL,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 10
         ) {
                                 Text (
@@ -342,12 +336,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         grow: 1,
         min_width: 220,
         height: 186,
-        padding: Padding::all(14),
+        padding: 14,
         row_gap: 9,
         clip_children: true,
         bg_color: PANEL,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 10
         ) {
                                 Text ("Mixed bidi · fallback", font: UI, font_size: 12, text_color: MUTED)
@@ -377,12 +370,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         grow: 1,
         min_width: 220,
         height: 186,
-        padding: Padding::all(14),
+        padding: 14,
         row_gap: 7,
         clip_children: true,
         bg_color: PANEL_ALT,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 10
         ) {
                                 Text ("Coverage · SDF", font: UI, font_size: 12, text_color: MUTED)
@@ -414,12 +406,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         grow: 1,
         min_width: 220,
         height: 212,
-        padding: Padding::all(14),
+        padding: 14,
         row_gap: 6,
         clip_children: true,
         bg_color: PANEL,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 10
         ) {
                                 Text ("Path and projective", font: UI, font_size: 12, text_color: MUTED)
@@ -428,7 +419,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         id: "typography_path_sample",
         "mirui 42 · مرحبا",
         path: wave_path,
-        position: Position::Absolute,
         left: 0,
         top: 0,
         frame: (190, 78),
@@ -480,14 +470,13 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 typography_controls_height(typography_lab_document.width)
                             },
                             min_height: 154,
-                            padding: Padding::all(12),
+                            padding: 12,
                             wrap: FlexWrap::Wrap,
                             row_gap: 12,
                             column_gap: 14,
                             clip_children: true,
                             bg_color: PANEL,
-                            border_color: BORDER,
-                            border_width: 1,
+                            border: (BORDER, 1),
                             border_radius: 10
                         ) {
                             Column (
@@ -501,7 +490,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                     Text (
                                         id: "typography_live_sample",
                                         LIVE_SAMPLE,
-                                        position: Position::Absolute,
                                         left: 0,
                                         top: 0,
                                         width: ${ model.width() },
@@ -593,8 +581,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         height: 28,
         normal_color: PANEL_ALT,
         pressed_color: RAISED,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 8,
         font: UI,
         font_size: 11,
@@ -608,8 +595,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         height: 28,
         normal_color: PANEL_ALT,
         pressed_color: RAISED,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 8,
         font: UI,
         font_size: 11,
@@ -623,8 +609,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         height: 28,
         normal_color: PANEL_ALT,
         pressed_color: RAISED,
-        border_color: BORDER,
-        border_width: 1,
+        border: (BORDER, 1),
         border_radius: 8,
         font: UI,
         font_size: 11,

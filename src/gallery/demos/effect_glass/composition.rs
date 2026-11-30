@@ -27,7 +27,6 @@ pub fn build_widgets() {
                 walk 0..4i32 with col {
                     View (
                         bg_color: tile_color(row, col),
-                        position: Position::Absolute,
                         left: col * 32,
                         top: row * 32,
                         frame: 32
@@ -40,7 +39,6 @@ pub fn build_widgets() {
     let m_source = ui! {
         View (
             bg_color: Color::rgb(80, 160, 255),
-            position: Position::Absolute,
             left: 8,
             top: 8,
             frame: (40, 14)
@@ -49,7 +47,6 @@ pub fn build_widgets() {
 
     ui! {
         View (
-            position: Position::Absolute,
             left: 8,
             top: 24,
             frame: (40, 14)
@@ -61,7 +58,6 @@ pub fn build_widgets() {
     ui! {
         Text (
             "BLUR FIELD",
-            position: Position::Absolute,
             left: 8,
             top: 58,
             frame: (112, 14),
@@ -76,7 +72,6 @@ pub fn build_widgets() {
         View (
             bg_color: Color::rgba(255, 255, 255, 50),
             border_radius: Fixed::from_int(6),
-            position: Position::Absolute,
             left: GLASS_MARGIN,
             top: 50,
             frame: (GLASS_W, 30)

@@ -40,7 +40,6 @@ pub(super) fn lobby(view: &Snapshot, state: model!(DisplayState), metrics: Metri
             } {
                 walk [false, true].into_iter() with actions {
                     Column (
-    position: Position::Absolute,
     width: Dimension::FULL,
     top: 0,
     height: ${ Dimension::Percent(sheet_share(if actions { state.motion().deck } else { Fixed::ONE - state.motion().deck }) * Fixed::from_int(100)) },
@@ -50,7 +49,6 @@ pub(super) fn lobby(view: &Snapshot, state: model!(DisplayState), metrics: Metri
     clip_children: true
     ) {
                         Column (
-    position: Position::Absolute,
     width: Dimension::FULL,
     height: @(height as deck_height) { deck_height * DECK_FULL },
     top: 0,

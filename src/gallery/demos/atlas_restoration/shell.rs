@@ -213,7 +213,7 @@ fn map_level_button(
                 View (
                     grow: 1,
                     height: 57,
-                    padding: Padding::all(4),
+                    padding: 4,
                     bg_color: LOCKED,
                     border_radius: 7,
                     style: StylePreset::CENTER
@@ -286,7 +286,6 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
         Text (
             text: tr!(en : "ATLAS RESTORATION", zh : "星图修复局"),
             id: "picture_title",
-            position: Position::Absolute,
             left: 12,
             top: 7,
             frame: (108, 14),
@@ -300,7 +299,6 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             text: ${ format_args!("A{:02}", model.level_index() + 1) },
             capacity: 4,
             id: "picture_level",
-            position: Position::Absolute,
             left: 124,
             top: 7,
             frame: (28, 14),
@@ -314,7 +312,6 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             text: ${ chapter_name(model.level_index()) },
             capacity: 24,
             id: "picture_chapter",
-            position: Position::Absolute,
             left: 154,
             top: 7,
             frame: (110, 14),
@@ -333,7 +330,6 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             },
             capacity: 32,
             id: "picture_progress",
-            position: Position::Absolute,
             left: 268,
             top: 7,
             frame: (138, 14),
@@ -346,7 +342,6 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
         Button (
             "ⓘ",
             id: "picture_rules_button",
-            position: Position::Absolute,
             left: 414,
             top: 3,
             frame: (28, 22),
@@ -363,7 +358,6 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
         Button (
             "☰",
             id: "picture_map_button",
-            position: Position::Absolute,
             left: 446,
             top: 3,
             frame: (28, 22),
@@ -392,7 +386,6 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             capacity: 16,
             id: "pic_row_0",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ row_clue_left(model.level_index()) },
             top: ${ row_clue_top(model.level_index(), 0) },
             width: ${ row_clue_width(model.level_index()) },
@@ -414,7 +407,6 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             capacity: 16,
             id: "pic_row_1",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ row_clue_left(model.level_index()) },
             top: ${ row_clue_top(model.level_index(), 1) },
             width: ${ row_clue_width(model.level_index()) },
@@ -436,7 +428,6 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             capacity: 16,
             id: "pic_row_2",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ row_clue_left(model.level_index()) },
             top: ${ row_clue_top(model.level_index(), 2) },
             width: ${ row_clue_width(model.level_index()) },
@@ -458,7 +449,6 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             capacity: 16,
             id: "pic_row_3",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ row_clue_left(model.level_index()) },
             top: ${ row_clue_top(model.level_index(), 3) },
             width: ${ row_clue_width(model.level_index()) },
@@ -480,7 +470,6 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             capacity: 16,
             id: "pic_row_4",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ row_clue_left(model.level_index()) },
             top: ${ row_clue_top(model.level_index(), 4) },
             width: ${ row_clue_width(model.level_index()) },
@@ -502,7 +491,6 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             capacity: 16,
             id: "pic_row_5",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ row_clue_left(model.level_index()) },
             top: ${ row_clue_top(model.level_index(), 5) },
             width: ${ row_clue_width(model.level_index()) },
@@ -524,7 +512,6 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             capacity: 16,
             id: "pic_row_6",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ row_clue_left(model.level_index()) },
             top: ${ row_clue_top(model.level_index(), 6) },
             width: ${ row_clue_width(model.level_index()) },
@@ -546,7 +533,6 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             capacity: 16,
             id: "pic_row_7",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ row_clue_left(model.level_index()) },
             top: ${ row_clue_top(model.level_index(), 7) },
             width: ${ row_clue_width(model.level_index()) },
@@ -568,7 +554,6 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             capacity: 16,
             id: "pic_row_8",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ row_clue_left(model.level_index()) },
             top: ${ row_clue_top(model.level_index(), 8) },
             width: ${ row_clue_width(model.level_index()) },
@@ -590,7 +575,6 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             capacity: 16,
             id: "pic_row_9",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ row_clue_left(model.level_index()) },
             top: ${ row_clue_top(model.level_index(), 9) },
             width: ${ row_clue_width(model.level_index()) },
@@ -619,7 +603,6 @@ fn compose_column_clues(
             capacity: 16,
             id: "pic_col_0",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ column_clue_left(model.level_index(), 0) },
             top: ${ column_clue_top(model.level_index()) },
             width: ${ cell_size(model.level_index()) },
@@ -644,7 +627,6 @@ fn compose_column_clues(
             capacity: 16,
             id: "pic_col_1",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ column_clue_left(model.level_index(), 1) },
             top: ${ column_clue_top(model.level_index()) },
             width: ${ cell_size(model.level_index()) },
@@ -669,7 +651,6 @@ fn compose_column_clues(
             capacity: 16,
             id: "pic_col_2",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ column_clue_left(model.level_index(), 2) },
             top: ${ column_clue_top(model.level_index()) },
             width: ${ cell_size(model.level_index()) },
@@ -694,7 +675,6 @@ fn compose_column_clues(
             capacity: 16,
             id: "pic_col_3",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ column_clue_left(model.level_index(), 3) },
             top: ${ column_clue_top(model.level_index()) },
             width: ${ cell_size(model.level_index()) },
@@ -719,7 +699,6 @@ fn compose_column_clues(
             capacity: 16,
             id: "pic_col_4",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ column_clue_left(model.level_index(), 4) },
             top: ${ column_clue_top(model.level_index()) },
             width: ${ cell_size(model.level_index()) },
@@ -744,7 +723,6 @@ fn compose_column_clues(
             capacity: 16,
             id: "pic_col_5",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ column_clue_left(model.level_index(), 5) },
             top: ${ column_clue_top(model.level_index()) },
             width: ${ cell_size(model.level_index()) },
@@ -769,7 +747,6 @@ fn compose_column_clues(
             capacity: 16,
             id: "pic_col_6",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ column_clue_left(model.level_index(), 6) },
             top: ${ column_clue_top(model.level_index()) },
             width: ${ cell_size(model.level_index()) },
@@ -794,7 +771,6 @@ fn compose_column_clues(
             capacity: 16,
             id: "pic_col_7",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ column_clue_left(model.level_index(), 7) },
             top: ${ column_clue_top(model.level_index()) },
             width: ${ cell_size(model.level_index()) },
@@ -819,7 +795,6 @@ fn compose_column_clues(
             capacity: 16,
             id: "pic_col_8",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ column_clue_left(model.level_index(), 8) },
             top: ${ column_clue_top(model.level_index()) },
             width: ${ cell_size(model.level_index()) },
@@ -844,7 +819,6 @@ fn compose_column_clues(
             capacity: 16,
             id: "pic_col_9",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: ${ column_clue_left(model.level_index(), 9) },
             top: ${ column_clue_top(model.level_index()) },
             width: ${ cell_size(model.level_index()) },
@@ -872,7 +846,6 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             text: tr!(en : "■ Fill", zh : "■ 填色"),
             id: "picture_fill",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: 404,
             top: 40,
             frame: (70, 30),
@@ -889,7 +862,6 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             text: tr!(en : "× Mark", zh : "× 标空"),
             id: "picture_mark",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: 404,
             top: 76,
             frame: (70, 30),
@@ -906,7 +878,6 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             "↺",
             id: "picture_undo",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: 404,
             top: 120,
             frame: (33, 30),
@@ -924,7 +895,6 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             "↻",
             id: "picture_restart",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: 441,
             top: 120,
             frame: (33, 30),
@@ -942,7 +912,6 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             text: tr!(en : "? Hint", zh : "? 提示"),
             id: "picture_hint",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: 404,
             top: 156,
             frame: (70, 30),
@@ -960,7 +929,6 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             text: tr!(en : "Check", zh : "检查"),
             id: "picture_check",
             visible: ${ playing(expedition.panel(), model.modal()) },
-            position: Position::Absolute,
             left: 404,
             top: 192,
             frame: (70, 30),
@@ -983,7 +951,6 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             },
             capacity: 64,
             id: "picture_status",
-            position: Position::Absolute,
             left: 10,
             top: 296,
             frame: (462, 18),
@@ -1003,16 +970,14 @@ fn compose_banner(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
                 expedition.banner() && expedition.panel() == ExpeditionPanel::None
                     && model.modal() == ExpeditionModal::None
             },
-            position: Position::Absolute,
             left: ${ banner_origin(model.level_index()).0 },
             top: ${ banner_origin(model.level_index()).1 },
             frame: (160, 60),
-            padding: Padding::all(8),
+            padding: 8,
             row_gap: 2,
             align: AlignItems::Center,
             bg_color: PANEL,
-            border_color: APRICOT,
-            border_width: 1,
+            border: (APRICOT, 1),
             border_radius: 9
         ) [
             IgnoreHitTest,
@@ -1051,7 +1016,6 @@ fn compose_result_modal(
     ui! {
         View (
             id: "picture_result",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -1061,16 +1025,14 @@ fn compose_result_modal(
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 86,
                 top: 62,
                 frame: (308, 196),
-                padding: Padding::all(14),
+                padding: 14,
                 row_gap: 6,
                 align: AlignItems::Center,
                 bg_color: PANEL,
-                border_color: APRICOT,
-                border_width: 1,
+                border: (APRICOT, 1),
                 border_radius: 10
             ) {
                 Text (
@@ -1155,7 +1117,6 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
     ui! {
         View (
             id: "picture_map",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -1165,15 +1126,13 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 5,
                 top: 36,
                 frame: (470, 248),
-                padding: Padding::all(12),
+                padding: 12,
                 row_gap: 6,
                 bg_color: PANEL,
-                border_color: GRID,
-                border_width: 1,
+                border: (GRID, 1),
                 border_radius: 8
             ) {
                 Row (height: 26, align: AlignItems::Center) {
@@ -1299,7 +1258,6 @@ fn compose_rules_panel(expedition: model!(ExpeditionUiModel)) -> Entity {
     ui! {
         View (
             id: "picture_rules",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -1309,15 +1267,13 @@ fn compose_rules_panel(expedition: model!(ExpeditionUiModel)) -> Entity {
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 12,
                 top: 44,
                 frame: (456, 232),
-                padding: Padding::all(14),
+                padding: 14,
                 row_gap: 7,
                 bg_color: PANEL,
-                border_color: APRICOT,
-                border_width: 1,
+                border: (APRICOT, 1),
                 border_radius: 9
             ) {
                 Row (height: 26, align: AlignItems::Center) {
@@ -1400,7 +1356,6 @@ fn compose_briefing_panel(
     ui! {
         View (
             id: "picture_briefing",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -1410,16 +1365,14 @@ fn compose_briefing_panel(
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 32,
                 top: 58,
                 frame: (416, 204),
-                padding: Padding::all(16),
+                padding: 16,
                 row_gap: 10,
                 align: AlignItems::Center,
                 bg_color: PANEL,
-                border_color: APRICOT,
-                border_width: 1,
+                border: (APRICOT, 1),
                 border_radius: 9
             ) {
                 Text (
@@ -1507,7 +1460,6 @@ fn compose_summary_panel(
     ui! {
         View (
             id: "picture_summary",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -1517,15 +1469,13 @@ fn compose_summary_panel(
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 36,
                 top: 38,
                 frame: (408, 244),
-                padding: Padding::all(15),
+                padding: 15,
                 row_gap: 5,
                 bg_color: PANEL,
-                border_color: APRICOT,
-                border_width: 1,
+                border: (APRICOT, 1),
                 border_radius: 9
             ) {
                 Text (

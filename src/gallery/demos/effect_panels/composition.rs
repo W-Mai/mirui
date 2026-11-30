@@ -12,7 +12,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             align: AlignItems::Center,
-            padding: Padding::all(10),
+            padding: 10,
             row_gap: 8,
             bg_color: ColorToken::Surface
         ) {
@@ -37,7 +37,7 @@ pub fn build_widgets() {
                 Column (
                     id: "effect_mirror_card",
                     frame: (Dimension::percent(48), Dimension::percent(46)),
-                    padding: Padding::all(8),
+                    padding: 8,
                     row_gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 18
@@ -76,7 +76,7 @@ pub fn build_widgets() {
                 Column (
                     id: "effect_temporal_card",
                     frame: (Dimension::percent(48), Dimension::percent(46)),
-                    padding: Padding::all(8),
+                    padding: 8,
                     row_gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 18
@@ -112,7 +112,7 @@ pub fn build_widgets() {
                 Column (
                     id: "effect_blur_card",
                     frame: (Dimension::percent(48), Dimension::percent(46)),
-                    padding: Padding::all(8),
+                    padding: 8,
                     row_gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 18
@@ -139,7 +139,6 @@ pub fn build_widgets() {
                         }
                         View (
                             id: "effect_blur_overlay",
-                            position: Position::Absolute,
                             left: 0,
                             top: 8,
                             frame: (Dimension::percent(BLUR_OVERLAY_WIDTH_PERCENT), Dimension::percent(64)),
@@ -164,7 +163,7 @@ pub fn build_widgets() {
                 Column (
                     id: "effect_light_card",
                     frame: (Dimension::percent(48), Dimension::percent(46)),
-                    padding: Padding::all(8),
+                    padding: 8,
                     row_gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 18
@@ -180,7 +179,6 @@ pub fn build_widgets() {
                         View (grow: 1) {
                             View (
                                 id: "effect_shadow_fx",
-                                position: Position::Absolute,
                                 left: Dimension::percent(15),
                                 top: Dimension::percent(22),
                                 frame: (Dimension::percent(70), Dimension::percent(56))
@@ -203,7 +201,6 @@ pub fn build_widgets() {
                             ]
                             View (
                                 id: "effect_shadow_src",
-                                position: Position::Absolute,
                                 left: Dimension::percent(15),
                                 top: Dimension::percent(22),
                                 frame: (Dimension::percent(70), Dimension::percent(56)),
@@ -214,7 +211,6 @@ pub fn build_widgets() {
                         View (grow: 1) {
                             View (
                                 id: "effect_glow_fx",
-                                position: Position::Absolute,
                                 left: Dimension::percent(15),
                                 top: Dimension::percent(22),
                                 frame: (Dimension::percent(70), Dimension::percent(56))
@@ -236,7 +232,6 @@ pub fn build_widgets() {
                             ]
                             View (
                                 id: "effect_glow_src",
-                                position: Position::Absolute,
                                 left: Dimension::percent(15),
                                 top: Dimension::percent(22),
                                 frame: (Dimension::percent(70), Dimension::percent(56)),

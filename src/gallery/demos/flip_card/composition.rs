@@ -10,7 +10,6 @@ pub fn build_widgets() {
         View (bg_color: ColorToken::Surface) {
             Text (
                 "Projective flip, front and back",
-                position: Position::Absolute,
                 left: 16,
                 top: 12,
                 frame: (Dimension::FULL, 26),

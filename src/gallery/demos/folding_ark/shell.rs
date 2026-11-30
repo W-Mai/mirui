@@ -143,7 +143,7 @@ fn map_level_button(
                 View (
                     grow: 1,
                     height: 57,
-                    padding: Padding::all(4),
+                    padding: 4,
                     bg_color: DARK,
                     border_radius: 7,
                     style: StylePreset::CENTER
@@ -216,7 +216,6 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
         Text (
             text: tr!(en : "FOLDING ARK", zh : "折叠方舟"),
             id: "fold_title",
-            position: Position::Absolute,
             left: 12,
             top: 7,
             frame: (80, 14),
@@ -230,7 +229,6 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             text: ${ format_args!("F{:02}", game.level_index() + 1) },
             capacity: 4,
             id: "fold_level",
-            position: Position::Absolute,
             left: 94,
             top: 7,
             frame: (28, 14),
@@ -244,7 +242,6 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             text: ${ chapter_name(game.level_index()) },
             capacity: 24,
             id: "fold_chapter",
-            position: Position::Absolute,
             left: 124,
             top: 7,
             frame: (100, 14),
@@ -264,7 +261,6 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             },
             capacity: 48,
             id: "fold_steps",
-            position: Position::Absolute,
             left: 226,
             top: 7,
             frame: (180, 14),
@@ -277,7 +273,6 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
         Button (
             "ⓘ",
             id: "fold_rules_button",
-            position: Position::Absolute,
             left: 414,
             top: 3,
             frame: (28, 22),
@@ -294,7 +289,6 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
         Button (
             "☰",
             id: "fold_map_button",
-            position: Position::Absolute,
             left: 446,
             top: 3,
             frame: (28, 22),
@@ -318,7 +312,6 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             capacity: 16,
             id: "fold_seals",
             visible: ${ level_seals(game.level_index()) != 0 },
-            position: Position::Absolute,
             left: 4,
             top: 40,
             frame: (60, 14),
@@ -334,7 +327,6 @@ fn pad_key(game: model!(FoldModel), direction: Direction4, left: i32) -> Entity 
     ui! {
         Button (
             text: direction.arrow(),
-            position: Position::Absolute,
             left: left,
             top: 279,
             frame: (32, 30),
@@ -355,7 +347,6 @@ fn compose_controls(game: model!(FoldModel), hints: FoldHintService) -> Entity {
         Button (
             "↺",
             id: "fold_undo",
-            position: Position::Absolute,
             left: 10,
             top: 279,
             frame: (34, 30),
@@ -372,7 +363,6 @@ fn compose_controls(game: model!(FoldModel), hints: FoldHintService) -> Entity {
         Button (
             "↻",
             id: "fold_restart",
-            position: Position::Absolute,
             left: 48,
             top: 279,
             frame: (34, 30),
@@ -389,7 +379,6 @@ fn compose_controls(game: model!(FoldModel), hints: FoldHintService) -> Entity {
         Button (
             "?",
             id: "fold_hint",
-            position: Position::Absolute,
             left: 86,
             top: 279,
             frame: (34, 30),
@@ -412,7 +401,6 @@ fn compose_controls(game: model!(FoldModel), hints: FoldHintService) -> Entity {
             },
             capacity: 64,
             id: "fold_status",
-            position: Position::Absolute,
             left: 128,
             top: 276,
             frame: (196, 36),
@@ -438,16 +426,14 @@ fn compose_banner(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
                 expedition.banner() && expedition.panel() == ExpeditionPanel::None
                     && game.modal() == ExpeditionModal::None
             },
-            position: Position::Absolute,
             left: 140,
             top: 118,
             frame: (200, 60),
-            padding: Padding::all(8),
+            padding: 8,
             row_gap: 2,
             align: AlignItems::Center,
             bg_color: PANEL,
-            border_color: LAVENDER,
-            border_width: 1,
+            border: (LAVENDER, 1),
             border_radius: 9
         ) [
             IgnoreHitTest,
@@ -487,7 +473,6 @@ fn compose_result_overlay(
         View (
             id: "fold_result",
             visible: ${ game.modal() != ExpeditionModal::None },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -496,16 +481,14 @@ fn compose_result_overlay(
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 86,
                 top: 62,
                 frame: (308, 196),
-                padding: Padding::all(14),
+                padding: 14,
                 row_gap: 6,
                 align: AlignItems::Center,
                 bg_color: PANEL,
-                border_color: LAVENDER,
-                border_width: 1,
+                border: (LAVENDER, 1),
                 border_radius: 10
             ) {
                 Text (
@@ -594,7 +577,6 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
         View (
             id: "fold_map",
             visible: ${ expedition.panel() == ExpeditionPanel::Map },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -603,15 +585,13 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 5,
                 top: 36,
                 frame: (470, 248),
-                padding: Padding::all(12),
+                padding: 12,
                 row_gap: 6,
                 bg_color: PANEL,
-                border_color: GRID,
-                border_width: 1,
+                border: (GRID, 1),
                 border_radius: 8
             ) {
                 Row (height: 26, align: AlignItems::Center) {
@@ -738,7 +718,6 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
         View (
             id: "fold_rules",
             visible: ${ expedition.panel() == ExpeditionPanel::Rules },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -747,15 +726,13 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 12,
                 top: 44,
                 frame: (456, 232),
-                padding: Padding::all(14),
+                padding: 14,
                 row_gap: 7,
                 bg_color: PANEL,
-                border_color: LAVENDER,
-                border_width: 1,
+                border: (LAVENDER, 1),
                 border_radius: 9
             ) {
                 Row (height: 26, align: AlignItems::Center) {
@@ -841,7 +818,6 @@ fn compose_briefing_overlay(
         View (
             id: "fold_briefing",
             visible: ${ expedition.panel() == ExpeditionPanel::Briefing },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -850,16 +826,14 @@ fn compose_briefing_overlay(
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 32,
                 top: 58,
                 frame: (416, 204),
-                padding: Padding::all(16),
+                padding: 16,
                 row_gap: 10,
                 align: AlignItems::Center,
                 bg_color: PANEL,
-                border_color: LAVENDER,
-                border_width: 1,
+                border: (LAVENDER, 1),
                 border_radius: 9
             ) {
                 Text (
@@ -946,7 +920,6 @@ fn compose_summary_overlay(
         View (
             id: "fold_summary",
             visible: ${ expedition.panel() == ExpeditionPanel::Summary },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -955,15 +928,13 @@ fn compose_summary_overlay(
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 36,
                 top: 38,
                 frame: (408, 244),
-                padding: Padding::all(15),
+                padding: 15,
                 row_gap: 5,
                 bg_color: PANEL,
-                border_color: LAVENDER,
-                border_width: 1,
+                border: (LAVENDER, 1),
                 border_radius: 9
             ) {
                 Text (
@@ -1105,7 +1076,6 @@ fn build_widgets(
         ] {
             View (
                 id: "fold_board",
-                position: Position::Absolute,
                 left: panel_box().0,
                 top: panel_box().1,
                 frame: (panel_box().2, panel_box().3)

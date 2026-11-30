@@ -8,7 +8,7 @@ pub fn build_widgets(orbit: model!(Orbit)) {
     //~focus-start
     ui! {
         Column (
-            padding: Padding::all(12),
+            padding: 12,
             bg_color: ColorToken::Surface
         ) {
             Row (

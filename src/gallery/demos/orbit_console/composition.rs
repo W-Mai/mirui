@@ -43,8 +43,7 @@ fn compose_live_badge() -> Entity {
             style: StylePreset::CENTER,
             column_gap: 6,
             bg_color: BG,
-            border_color: BORDER,
-            border_width: 1,
+            border: (BORDER, 1),
             border_radius: 11
         ) {
             View (frame: 6, bg_color: OK, border_radius: 3)
@@ -67,11 +66,10 @@ fn compose_orbit_stage(model: model!(ConsoleState)) -> Entity {
             grow: 2,
             min_width: 260,
             min_height: Dimension::percent(48),
-            padding: Padding::all(12),
+            padding: 12,
             row_gap: 6,
             bg_color: SURFACE,
-            border_color: BORDER,
-            border_width: 1,
+            border: (BORDER, 1),
             border_radius: 12,
             clip_children: true
         ) [
@@ -122,11 +120,10 @@ fn compose_signal_card(model: model!(ConsoleState)) -> Entity {
             id: "orbit_console_signal",
             grow: 4,
             min_height: 44,
-            padding: Padding::all(10),
+            padding: 10,
             align: AlignItems::Center,
             bg_color: SURFACE,
-            border_color: BORDER,
-            border_width: 1,
+            border: (BORDER, 1),
             border_radius: 10
         ) [
             SignalMeter {
@@ -159,10 +156,9 @@ fn compose_activity_card(model: model!(ConsoleState)) -> Entity {
             id: "orbit_console_activity",
             grow: 5,
             min_height: 48,
-            padding: Padding::all(10),
+            padding: 10,
             bg_color: SURFACE,
-            border_color: BORDER,
-            border_width: 1,
+            border: (BORDER, 1),
             border_radius: 10
         ) [
             ActivityPlot {
@@ -205,11 +201,10 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
             id: "orbit_console_controls",
             grow: 4,
             min_height: 96,
-            padding: Padding::all(10),
+            padding: 10,
             row_gap: 6,
             bg_color: SURFACE,
-            border_color: BORDER,
-            border_width: 1,
+            border: (BORDER, 1),
             border_radius: 10
         ) {
             Row (height: 16, align: AlignItems::Center) {
@@ -231,7 +226,7 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
             }
             Row (
                 height: 24,
-                padding: Padding::all(2),
+                padding: 2,
                 column_gap: 2,
                 bg_color: BG,
                 border_radius: 7
@@ -286,8 +281,7 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
                     frame: (60, 22),
                     normal_color: SURFACE,
                     pressed_color: RAISED,
-                    border_color: BORDER,
-                    border_width: 1,
+                    border: (BORDER, 1),
                     border_radius: 6,
                     font: FontToken::Mono,
                     font_size: 10,
@@ -337,12 +331,11 @@ fn compose_status_strip() -> Entity {
     ui! {
         Row (
             height: 28,
-            padding: Padding::all(6),
+            padding: 6,
             align: AlignItems::Center,
             column_gap: 8,
             bg_color: SURFACE,
-            border_color: BORDER,
-            border_width: 1,
+            border: (BORDER, 1),
             border_radius: 8
         ) {
             Text (
@@ -385,7 +378,7 @@ pub(super) fn build_widgets(model: model!(ConsoleState)) {
         Column (
             id: "orbit_console_shell",
             style: StylePreset::FILL,
-            padding: Padding::all(14),
+            padding: 14,
             row_gap: 10,
             bg_color: BG,
             clip_children: true

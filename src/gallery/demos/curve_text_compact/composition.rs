@@ -12,7 +12,7 @@ pub fn build_widgets(path: PathId) {
     ui! {
         Column (
             id: "compact_curve_text_shell",
-            padding: Padding::all(6),
+            padding: 6,
             row_gap: 4,
             bg_color: BACKGROUND
         ) {
@@ -48,10 +48,9 @@ pub fn build_widgets(path: PathId) {
             View (
                 id: "compact_curve_text_footer",
                 frame: (Dimension::FULL, 18),
-                padding: Padding::hv(10, 3),
+                padding: (10, 3),
                 bg_color: PANEL,
-                border_color: BORDER,
-                border_width: 1,
+                border: (BORDER, 1),
                 border_radius: 8
             ) [
                 IgnoreHitTest,

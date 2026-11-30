@@ -67,7 +67,6 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                     text_block (${ state.status() }, FOREGROUND, TITLE_SIZE, Center, 0, 2)
                     View (height: 8, bg_color: PANEL, container: true) {
                         View (
-                            position: Position::Absolute,
                             left: ${ Dimension::Percent(state.span_start() * Fixed::from_int(100)) },
                             top: 0,
                             height: 8,
@@ -75,7 +74,6 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                             bg_color: ACCENT
                         )
                         View (
-                            position: Position::Absolute,
                             left: ${ Dimension::Percent(state.span_end() * Fixed::from_int(100)) },
                             top: 0,
                             frame: (2, 8)
@@ -144,8 +142,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                                 padding: Padding::all(metrics.gap),
                                 row_gap: metrics.gap,
                                 bg_color: BACKGROUND,
-                                border_width: 2,
-                                border_color: DIVIDER,
+                                border: (DIVIDER, 2),
                                 clip_children: true
                             ) {
                                 if page == Page::Options {
@@ -385,12 +382,10 @@ fn preview(state: model!(Manager), _metrics: Metrics) -> Entity {
             min_width: 0,
             container: true,
             clip_children: true,
-            border_width: 2,
-            border_color: DIVIDER,
+            border: (DIVIDER, 2),
             bg_color: PANEL
         ) {
             Row (
-                position: Position::Absolute,
                 left: Dimension::HALF,
                 top: Dimension::HALF,
                 frame: 32,
@@ -407,7 +402,6 @@ fn preview(state: model!(Manager), _metrics: Metrics) -> Entity {
                 Column (style: StylePreset::OVERLAY) {
                     Image (
                         src: ${ state.image() },
-                        position: Position::Absolute,
                         left: ${ (state.preview_size().width - state.image_extent().width) / Fixed::from_int(2) },
                         top: ${ (state.preview_size().height - state.image_extent().height) / Fixed::from_int(2) },
                         width: ${ state.image_extent().width },

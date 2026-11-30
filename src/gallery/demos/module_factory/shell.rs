@@ -99,7 +99,6 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
     ui! {
         Text (
             TITLE,
-            position: Position::Absolute,
             left: 8,
             top: 4,
             frame: (88, 18),
@@ -112,7 +111,6 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
         Button (
             tr!(en : "Line", zh : "产线"),
             id: "factory_tab_line",
-            position: Position::Absolute,
             left: 98,
             top: 1,
             frame: (42, 24),
@@ -129,7 +127,6 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
         Button (
             tr!(en : "Orders", zh : "订单"),
             id: "factory_tab_orders",
-            position: Position::Absolute,
             left: 142,
             top: 1,
             frame: (42, 24),
@@ -146,7 +143,6 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
         Button (
             tr!(en : "Stats", zh : "遥测"),
             id: "factory_tab_telemetry",
-            position: Position::Absolute,
             left: 186,
             top: 1,
             frame: (42, 24),
@@ -164,7 +160,6 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             text: ${ OrderMeta(model.mission_index()) },
             capacity: 40,
             id: "factory_order_meta",
-            position: Position::Absolute,
             left: 234,
             top: 6,
             frame: (116, 14),
@@ -178,7 +173,6 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             text: ${ format_args!("T+{:03}/{}", model.tick(), model.mission().limit) },
             capacity: 16,
             id: "factory_tick_meta",
-            position: Position::Absolute,
             left: 352,
             top: 7,
             frame: (64, 14),
@@ -192,7 +186,6 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             text: ${ if model.fast() { "×4" } else { "×1" } },
             capacity: 4,
             id: "factory_speed",
-            position: Position::Absolute,
             left: 420,
             top: 1,
             frame: (30, 24),
@@ -209,7 +202,6 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
         Button (
             "?",
             id: "factory_help",
-            position: Position::Absolute,
             left: 452,
             top: 1,
             frame: 24,
@@ -230,7 +222,6 @@ fn compose_column_name(index: usize) -> Entity {
     ui! {
         Text (
             COLUMN_NAMES[index],
-            position: Position::Absolute,
             left: GRID_LEFT + index as i32 * CELL,
             top: 32,
             frame: (CELL - 1, 12),
@@ -247,7 +238,6 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
         View (
             id: "factory_line_page",
             visible: ${ page_shown(model.page(), model.modal(), FactoryPage::Line) },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 296)
@@ -265,7 +255,6 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ model.mission().target.label() },
                 capacity: 16,
                 id: "factory_target",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 12,
                 top: 34,
                 frame: (SIDE_WIDTH - 12, 12),
@@ -277,7 +266,6 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ format_args!("{} / {}", model.delivered(), model.mission().goal) },
                 capacity: 16,
                 id: "factory_delivered",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 47,
                 frame: (SIDE_WIDTH, 26),
@@ -287,7 +275,6 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
             )
             Text (
                 tr!(en : "CREDITS", zh : "信用"),
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 84,
                 frame: (48, 12),
@@ -299,7 +286,6 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ format_args!("{} / {}", model.cost(), model.mission().budget) },
                 capacity: 16,
                 id: "factory_cost",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 48,
                 top: 83,
                 frame: (SIDE_WIDTH - 48, 14),
@@ -309,7 +295,6 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
             )
             Text (
                 tr!(en : "POWER", zh : "功率"),
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 105,
                 frame: (48, 12),
@@ -321,7 +306,6 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ format_args!("{} / {}", model.power(), model.mission().power) },
                 capacity: 16,
                 id: "factory_power",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 48,
                 top: 104,
                 frame: (SIDE_WIDTH - 48, 14),
@@ -333,7 +317,6 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ ModuleName(model.selected_cell()) },
                 capacity: 24,
                 id: "factory_selected",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 132,
                 frame: (SIDE_WIDTH, 14),
@@ -351,7 +334,6 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "factory_selected_detail",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 149,
                 frame: (SIDE_WIDTH, 42),
@@ -371,7 +353,6 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
         View (
             id: "factory_controls",
             visible: ${ model.page() != FactoryPage::Orders && model.modal() == FactoryModal::None },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 296)
@@ -380,7 +361,6 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 text: ${ ToolLabel(model.tool()) },
                 capacity: 24,
                 id: "factory_tool",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: TOOL_TOP,
                 frame: (SIDE_WIDTH, 28),
@@ -395,7 +375,6 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
             Button (
                 "↻",
                 id: "factory_rotate",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: TOOLS_TOP,
                 frame: (30, 28),
@@ -409,7 +388,6 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
             Button (
                 "↺",
                 id: "factory_undo",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 32,
                 top: TOOLS_TOP,
                 frame: (30, 28),
@@ -423,7 +401,6 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
             Button (
                 tr!(en : "Step", zh : "单步"),
                 id: "factory_step",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 64,
                 top: TOOLS_TOP,
                 frame: (30, 28),
@@ -443,7 +420,6 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
                 },
                 capacity: 24,
                 id: "factory_run",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: PRIMARY_TOP,
                 frame: (SIDE_WIDTH, 28),
@@ -468,7 +444,6 @@ fn compose_controls(model: model!(FactoryModel)) -> Entity {
 fn compose_order_tile(model: model!(FactoryModel), index: u8) -> Entity {
     ui! {
         View (
-            position: Position::Absolute,
             left: tile_left(index),
             top: tile_top(index),
             frame: (TILE_WIDTH, TILE_HEIGHT)
@@ -476,7 +451,6 @@ fn compose_order_tile(model: model!(FactoryModel), index: u8) -> Entity {
             Button (
                 text: ${ OrderTitle(usize::from(index)) },
                 capacity: 32,
-                position: Position::Absolute,
                 left: 0,
                 top: 0,
                 frame: (TILE_WIDTH, TILE_HEIGHT),
@@ -494,7 +468,6 @@ fn compose_order_tile(model: model!(FactoryModel), index: u8) -> Entity {
                 text: ${ StarRow(model.stars()[usize::from(index)]) },
                 capacity: 12,
                 visible: ${ model.stars()[usize::from(index)] > 0 },
-                position: Position::Absolute,
                 left: TILE_WIDTH - 44,
                 top: 22,
                 frame: (36, 14),
@@ -512,7 +485,6 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
         View (
             id: "factory_orders_page",
             visible: ${ page_shown(model.page(), model.modal(), FactoryPage::Orders) },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 296)
@@ -529,7 +501,6 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ OrderNumber(model.browse()) },
                 capacity: 16,
                 id: "factory_brief_number",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 34,
                 frame: (50, 12),
@@ -542,7 +513,6 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 capacity: 12,
                 id: "factory_brief_stars",
                 visible: ${ model.stars()[usize::from(model.browse())] > 0 },
-                position: Position::Absolute,
                 left: SIDE_LEFT + 50,
                 top: 34,
                 frame: (SIDE_WIDTH - 50, 12),
@@ -554,7 +524,6 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ model.browsed_mission().name },
                 capacity: 32,
                 id: "factory_brief_name",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 49,
                 frame: (SIDE_WIDTH, 14),
@@ -566,7 +535,6 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ model.browsed_mission().description },
                 capacity: 96,
                 id: "factory_brief_description",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 66,
                 frame: (SIDE_WIDTH, 78),
@@ -579,7 +547,6 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ OrderGoal(model.browse()) },
                 capacity: 32,
                 id: "factory_brief_goal",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 152,
                 frame: (SIDE_WIDTH, 14),
@@ -589,7 +556,6 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
             )
             Text (
                 SPEC_NAMES,
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: 170,
                 frame: (44, 42),
@@ -602,7 +568,6 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ OrderSpecs(model.browse()) },
                 capacity: 48,
                 id: "factory_brief_specs",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 44,
                 top: 170,
                 frame: (SIDE_WIDTH - 44, 42),
@@ -621,7 +586,6 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 },
                 capacity: 16,
                 id: "factory_start",
-                position: Position::Absolute,
                 left: SIDE_LEFT,
                 top: PRIMARY_TOP,
                 frame: (46, 28),
@@ -635,7 +599,6 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
             Button (
                 tr!(en : "Example", zh : "示范布局"),
                 id: "factory_reference",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 48,
                 top: PRIMARY_TOP,
                 frame: (46, 28),
@@ -657,7 +620,6 @@ fn compose_stat_name(words: crate::core::i18n::Phrase, top: i32) -> Entity {
     ui! {
         Text (
             words,
-            position: Position::Absolute,
             left: SIDE_LEFT,
             top: top + 10,
             frame: (50, 12),
@@ -674,14 +636,12 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
         View (
             id: "factory_telemetry_page",
             visible: ${ page_shown(model.page(), model.modal(), FactoryPage::Telemetry) },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 296)
         ) {
             Text (
                 tr!(en : "DELIVERED / LAST 80 TICKS", zh : "交付 / 最近 80 刻"),
-                position: Position::Absolute,
                 left: 10,
                 top: 35,
                 frame: (250, 12),
@@ -693,7 +653,6 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ format_args!("{} / {}", model.delivered(), model.mission().goal) },
                 capacity: 16,
                 id: "factory_chart_delivered",
-                position: Position::Absolute,
                 left: 270,
                 top: 35,
                 frame: (90, 12),
@@ -703,7 +662,6 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
             )
             Text (
                 tr!(en : "BLOCKED CELLS", zh : "堵塞格数"),
-                position: Position::Absolute,
                 left: 10,
                 top: 171,
                 frame: (250, 12),
@@ -715,7 +673,6 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ format_args!("{}", model.blocked()) },
                 capacity: 8,
                 id: "factory_chart_blocked",
-                position: Position::Absolute,
                 left: 270,
                 top: 171,
                 frame: (90, 12),
@@ -731,7 +688,6 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ format_args!("{}", model.produced()) },
                 capacity: 8,
                 id: "factory_telemetry_produced",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 50,
                 top: 38,
                 frame: (SIDE_WIDTH - 50, 26),
@@ -743,7 +699,6 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ format_args!("{}", model.delivered()) },
                 capacity: 8,
                 id: "factory_telemetry_delivered",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 50,
                 top: 78,
                 frame: (SIDE_WIDTH - 50, 26),
@@ -755,7 +710,6 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ format_args!("{}", model.rejected()) },
                 capacity: 8,
                 id: "factory_telemetry_rejected",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 50,
                 top: 118,
                 frame: (SIDE_WIDTH - 50, 26),
@@ -767,7 +721,6 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 text: ${ format_args!("{}", model.wip()) },
                 capacity: 8,
                 id: "factory_telemetry_wip",
-                position: Position::Absolute,
                 left: SIDE_LEFT + 50,
                 top: 158,
                 frame: (SIDE_WIDTH - 50, 26),
@@ -803,7 +756,6 @@ fn compose_status(model: model!(FactoryModel)) -> Entity {
             capacity: 128,
             id: "factory_status",
             visible: ${ model.modal() == FactoryModal::None && model.page() != FactoryPage::Orders },
-            position: Position::Absolute,
             left: 8,
             top: 298,
             frame: (464, 18),
@@ -822,7 +774,6 @@ fn compose_modal_button(model: model!(FactoryModel), index: usize) -> Entity {
             text: ${ modal_button_label(model.modal(), index) },
             capacity: 48,
             visible: ${ modal_button_visible(model.modal(), index) },
-            position: Position::Absolute,
             left: 43 + (index % 2) as i32 * 206,
             top: 128 + (index / 2) as i32 * 44,
             frame: (188, 35),
@@ -845,7 +796,6 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
         View (
             id: "factory_result",
             visible: ${ model.modal() == FactoryModal::Result },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -854,7 +804,6 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 text: ${ ResultTitle(model.mission_index()) },
                 capacity: 32,
                 id: "factory_result_title",
-                position: Position::Absolute,
                 left: 82,
                 top: 89,
                 frame: (276, 18),
@@ -872,7 +821,6 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "factory_result_line",
-                position: Position::Absolute,
                 left: 82,
                 top: 168,
                 frame: (276, 14),
@@ -883,7 +831,6 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
             Button (
                 tr!(en : "Stay", zh : "留在本单"),
                 id: "factory_result_stay",
-                position: Position::Absolute,
                 left: 84,
                 top: 194,
                 frame: (104, 30),
@@ -899,7 +846,6 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 text: ${ NextLabel(model.has_next()) },
                 capacity: 24,
                 id: "factory_result_next",
-                position: Position::Absolute,
                 left: 196,
                 top: 194,
                 frame: (160, 30),
@@ -920,7 +866,6 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
         View (
             id: "factory_modal",
             visible: ${ model.modal() != FactoryModal::None },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320)
@@ -938,7 +883,6 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "factory_modal_title",
-                position: Position::Absolute,
                 left: 43,
                 top: 66,
                 frame: (360, 20),
@@ -950,7 +894,6 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 text: ${ modal_subtitle(model.modal()) },
                 capacity: 96,
                 id: "factory_modal_subtitle",
-                position: Position::Absolute,
                 left: 43,
                 top: 101,
                 frame: (386, 18),
@@ -967,7 +910,6 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
             Text (
                 tr!(en : "MATERIAL FLOW", zh : "物料流程"),
                 visible: ${ model.modal() == FactoryModal::Help },
-                position: Position::Absolute,
                 left: 43,
                 top: 102,
                 frame: (150, 12),
@@ -978,7 +920,6 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
             Text (
                 HELP_FLOW,
                 visible: ${ model.modal() == FactoryModal::Help },
-                position: Position::Absolute,
                 left: 43,
                 top: 118,
                 frame: (150, 108),
@@ -990,7 +931,6 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
             Text (
                 tr!(en : "CONTROLS", zh : "操作"),
                 visible: ${ model.modal() == FactoryModal::Help },
-                position: Position::Absolute,
                 left: 205,
                 top: 102,
                 frame: (150, 12),
@@ -1001,7 +941,6 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
             Text (
                 HELP_CONTROLS,
                 visible: ${ model.modal() == FactoryModal::Help },
-                position: Position::Absolute,
                 left: 205,
                 top: 118,
                 frame: (238, 93),
@@ -1013,7 +952,6 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
             Text (
                 HELP_KEYS,
                 visible: ${ model.modal() == FactoryModal::Help },
-                position: Position::Absolute,
                 left: 43,
                 top: 246,
                 frame: (398, 14),
@@ -1025,7 +963,6 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 "×",
                 id: "factory_modal_close",
                 visible: ${ model.modal() != FactoryModal::Result },
-                position: Position::Absolute,
                 left: 420,
                 top: 64,
                 frame: 24,

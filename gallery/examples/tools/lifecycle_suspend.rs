@@ -79,7 +79,7 @@ fn build_ui(counters: LifecycleCounters) {
 
     ui! {
         Column (
-            padding: Padding::all(16),
+            padding: 16,
             style: StylePreset::CENTER
         ) {
             Text (

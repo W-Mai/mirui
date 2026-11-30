@@ -43,7 +43,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             bg_color: ColorToken::Surface,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 12
         ) [
             ScrollOffset::default(),
@@ -80,7 +80,7 @@ pub fn build_widgets() {
                 Text ("Nested vertical list", style: heading_style())
                 Column (
                     grow: 1,
-                    padding: Padding::all(6),
+                    padding: 6,
                     row_gap: 6
                 ) [
                     ScrollOffset::default(),
@@ -95,7 +95,7 @@ pub fn build_widgets() {
                             bg_color: ColorToken::Outline,
                             border_radius: 12,
                             align: AlignItems::Center,
-                            padding: Padding::all(16)
+                            padding: 16
                         ) {
                             Text (
                                 title,

@@ -83,7 +83,6 @@ fn effects_panel() {
         View (
             bg_color: ColorToken::Primary,
             border_radius: Fixed::from_int(8),
-            position: Position::Absolute,
             left: 30,
             top: 30,
             frame: (180, 50)
@@ -91,7 +90,6 @@ fn effects_panel() {
             Text (
                 "MirrorOf",
                 text_color: ColorToken::OnPrimary,
-                position: Position::Absolute,
                 left: 12,
                 top: 16,
                 frame: (160, 20)
@@ -100,7 +98,6 @@ fn effects_panel() {
     };
     ui! {
         View (
-            position: Position::Absolute,
             left: 30,
             top: 90,
             frame: (180, 50)
@@ -113,7 +110,6 @@ fn effects_panel() {
         View (
             bg_color: Color::rgb(220, 60, 60),
             border_radius: Fixed::from_int(8),
-            position: Position::Absolute,
             left: 50,
             top: HALF_H + 60,
             frame: 50
@@ -125,7 +121,6 @@ fn effects_panel() {
         View (
             bg_color: Color::rgb(220, 60, 60),
             border_radius: Fixed::from_int(8),
-            position: Position::Absolute,
             left: 160,
             top: HALF_H + 60,
             frame: 50
@@ -135,7 +130,6 @@ fn effects_panel() {
     };
     ui! {
         View (
-            position: Position::Absolute,
             left: 160,
             top: HALF_H + 60,
             frame: 50
@@ -147,7 +141,6 @@ fn effects_panel() {
         Text (
             "raw flash       TemporalMix",
             text_color: ColorToken::OnSurface,
-            position: Position::Absolute,
             left: 30,
             top: HALF_H + 20,
             frame: (220, 20)
@@ -156,7 +149,6 @@ fn effects_panel() {
 
     ui! {
         View (
-            position: Position::Absolute,
             left: HALF_W + 20,
             top: HALF_H + 20,
             frame: (220, 140)
@@ -164,7 +156,6 @@ fn effects_panel() {
             walk 0..12 with i {
                 View (
                     bg_color: tile_color(i),
-                    position: Position::Absolute,
                     left: (i % 4) * 55,
                     top: (i / 4) * 47,
                     frame: (55, 47)
@@ -176,7 +167,6 @@ fn effects_panel() {
         View (
             bg_color: Color::rgba(255, 255, 255, 50),
             border_radius: Fixed::from_int(10),
-            position: Position::Absolute,
             left: HALF_W + 50,
             top: HALF_H + 50,
             frame: (160, 80)
@@ -188,7 +178,6 @@ fn effects_panel() {
         Text (
             "BackgroundBlur",
             text_color: ColorToken::OnSurface,
-            position: Position::Absolute,
             left: HALF_W + 30,
             top: HALF_H + 165,
             frame: (200, 20)

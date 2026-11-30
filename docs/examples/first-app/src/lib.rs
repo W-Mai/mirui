@@ -149,10 +149,10 @@ pub fn install_named_recipe<B: Surface, F: RendererFactory<B>>(
 #[compose]
 fn first_window() {
     ui! {
-        Column (grow: 1, padding: Padding::all(20), row_gap: 16) {
+        Column (grow: 1, padding: 20, row_gap: 16) {
             Column (
                 height: 76,
-                padding: Padding::all(16),
+                padding: 16,
                 bg_color: ColorToken::Secondary,
                 border_radius: 12
             ) {

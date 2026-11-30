@@ -185,7 +185,7 @@ fn filters(tasks: model!(Tasks), chapter: Chapter, reduced: bool) -> Entity {
         Row (
             height: 38,
             shrink: 0,
-            padding: Padding::all(3),
+            padding: 3,
             bg_color: ColorToken::SurfaceVariant,
             border_radius: 10
         ) {
@@ -207,8 +207,7 @@ fn filters(tasks: model!(Tasks), chapter: Chapter, reduced: bool) -> Entity {
             View (
                 id: "filter_marker",
                 visible: ${ chapter.has_motion() },
-                border_color: ColorToken::Primary,
-                border_width: 2,
+                border: (ColorToken::Primary, 2),
                 border_radius: 6
             ) [
                 FollowBounds::new(id("filter_all"))
@@ -229,7 +228,7 @@ fn add_task(tasks: model!(Tasks), draft: model!(TextDocument)) -> Entity {
                 grow: 1,
                 min_width: 0,
                 height: 42,
-                padding: Padding::all(10),
+                padding: 10,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 9
             ) [
@@ -263,14 +262,14 @@ pub(crate) fn task_list(
         Column (
             grow: 1,
             min_height: 0,
-            padding: Padding::all(18),
+            padding: 18,
             row_gap: 9,
             text_color: ColorToken::OnSurface,
             font_size: 14
         ) {
             Column (
                 height: if chapter.has_motion() { 102 } else { 92 },
-                padding: Padding::all(14),
+                padding: 14,
                 row_gap: 6,
                 shrink: 0,
                 bg_color: ColorToken::Secondary,

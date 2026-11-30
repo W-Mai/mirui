@@ -213,7 +213,7 @@ fn collection_changes_relayout_rows_and_keep_overflow_scrollable() {
         last_rect.y + last_rect.h - list_rect.y
     );
     assert!(app.world.get::<Style>(list).unwrap().clip_children);
-    assert!(list_rect.y + list_rect.h <= Fixed::from_int(280));
+    assert!(list_rect.y + list_rect.h <= 280);
 }
 
 #[cfg(feature = "persistence")]

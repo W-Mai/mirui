@@ -62,14 +62,14 @@ pub fn build_widgets() {
                 max_width: 260,
                 max_height: 160,
                 border_radius: 18,
-                padding: Padding::all(6),
+                padding: 6,
                 row_gap: 6
             ) {
                 walk ${ rows.get() } with card by card.id {
                     Row (
                         bg_color: ColorToken::Outline,
                         frame: (Dimension::FULL, 32),
-                        padding: Padding::all(7),
+                        padding: 7,
                         column_gap: 10,
                         align: AlignItems::Center,
                         border_radius: 12

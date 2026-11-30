@@ -22,7 +22,7 @@ pub(super) fn header_direction(width: Fixed, height: Fixed) -> FlexDirection {
 }
 
 pub(super) fn padding(width: Fixed, height: Fixed, narrow: i32, regular: i32) -> Padding {
-    Padding::all(if width.min(height) < Fixed::from_int(112) {
+    Padding::all(if width.min(height) < 112 {
         narrow
     } else {
         regular

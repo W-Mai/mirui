@@ -376,10 +376,9 @@ fn editing_field(state: model!(Launcher), epoch: u64) -> Entity {
         Row (
             height: 36,
             shrink: 0,
-            padding: Padding::all(4),
+            padding: 4,
             bg_color: PANEL,
-            border_width: 2,
-            border_color: ACCENT,
+            border: (ACCENT, 2),
             min_width: 0
         ) [
             WifiEditor(epoch),
@@ -497,7 +496,6 @@ fn progress(state: model!(Launcher), metrics: Metrics) -> Entity {
                         }
                     ) {
                         View (
-                            position: Position::Absolute,
                             left: Dimension::FULL,
                             frame: 0
                         ) [

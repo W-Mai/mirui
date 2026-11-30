@@ -36,7 +36,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             align: AlignItems::Center,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 10,
             bg_color: ColorToken::Surface
         ) {

@@ -61,7 +61,6 @@ pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metr
                             ] {
                                 Text (
                                     if card.0 == 0 { "+" } else { "2" },
-                                    position: Position::Absolute,
                                     left: 6,
                                     top: 6,
                                     frame: (24, 20),
@@ -98,7 +97,7 @@ pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metr
                     height: 36,
                     shrink: 0,
                     bg_color: PANEL,
-                    padding: Padding::all(6),
+                    padding: 6,
                     transform: ${ state.card_motion().card_transform(2) }
                 ) [
                     SelectionTarget {

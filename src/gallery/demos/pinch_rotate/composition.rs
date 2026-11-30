@@ -7,7 +7,7 @@ use crate::ui::widgets::{ParagraphStyle, Text};
 pub(super) fn build_widgets(model: model!(PinchModel)) {
     ui! {
         Column (
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 12,
             bg_color: ColorToken::Surface
         ) {

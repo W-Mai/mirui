@@ -11,7 +11,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
     ui! {
         Column (
             id: "kinetic_console_shell",
-            padding: Padding::all(5),
+            padding: 5,
             row_gap: 4,
             bg_color: BACKGROUND
         ) [
@@ -28,11 +28,10 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
                 Button (
                     id: "kinetic_console_status",
                     frame: (42, 16),
-                    padding: Padding::all(2),
+                    padding: 2,
                     normal_color: PANEL,
                     pressed_color: RAISED,
-                    border_color: BORDER,
-                    border_width: 1,
+                    border: (BORDER, 1),
                     border_radius: 8,
                     style: StylePreset::CENTER,
                     column_gap: 3
@@ -95,7 +94,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
             }
             Row (
                 height: 16,
-                padding: Padding::all(1),
+                padding: 1,
                 column_gap: 1,
                 bg_color: PANEL,
                 border_radius: 5
@@ -104,7 +103,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
                     id: "kinetic_console_orbit",
                     grow: 1,
                     height: 14,
-                    padding: Padding::all(1),
+                    padding: 1,
                     normal_color: ${ ConsoleMode::Orbit.segment_fill(model.mode()) },
                     pressed_color: RAISED,
                     border_width: 0,
@@ -126,7 +125,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
                     id: "kinetic_console_flow",
                     grow: 1,
                     height: 14,
-                    padding: Padding::all(1),
+                    padding: 1,
                     normal_color: ${ ConsoleMode::Flow.segment_fill(model.mode()) },
                     pressed_color: RAISED,
                     border_width: 0,
@@ -148,7 +147,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
                     id: "kinetic_console_pulse",
                     grow: 1,
                     height: 14,
-                    padding: Padding::all(1),
+                    padding: 1,
                     normal_color: ${ ConsoleMode::Pulse.segment_fill(model.mode()) },
                     pressed_color: RAISED,
                     border_width: 0,

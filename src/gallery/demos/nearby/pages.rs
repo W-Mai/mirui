@@ -36,8 +36,7 @@ fn mounted_contents(
     };
     ui! {
         View (
-            border_color: ACCENT,
-            border_width: 0,
+            border: (ACCENT, 0),
             position: Position::Absolute,
             frame: 0
         ) [
@@ -50,13 +49,11 @@ fn mounted_contents(
             },
         ] {
             View (
-                position: Position::Absolute,
                 left: ${ Dimension::Percent(-state.motion().expansion().0) },
                 width: ${ Dimension::Percent(Fixed::from_int(100) + state.motion().expansion().0 * 2) },
                 top: ${ Dimension::Percent(-state.motion().expansion().1) },
                 height: ${ Dimension::Percent(Fixed::from_int(100) + state.motion().expansion().1 * 2) },
-                border_color: ACCENT,
-                border_width: 2
+                border: (ACCENT, 2)
             ) [
                 crate::ui::IgnoreHitTest,
             ]

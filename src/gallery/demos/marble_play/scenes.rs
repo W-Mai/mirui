@@ -114,7 +114,6 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
         ] {
             View (
                 id: "marble_scene_card_0",
-                position: Position::Absolute,
                 left: scene_card_x(0),
                 top: SCENE_CARD_TOP,
                 frame: (SCENE_CARD_WIDTH, SCENE_CARD_HEIGHT)
@@ -124,7 +123,6 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                 Text (
                     THEMES[0].name,
                     id: "marble_scene_0_name",
-                    position: Position::Absolute,
                     left: 14,
                     top: NAME_TOP,
                     frame: (112, 14),
@@ -135,7 +133,6 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                 Text (
                     THEMES[0].subtitle,
                     id: "marble_scene_0_sub",
-                    position: Position::Absolute,
                     left: 14,
                     top: SUBTITLE_TOP,
                     frame: (112, 13),
@@ -146,7 +143,6 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
             } on Tap { model.reset_scene(0); }
             View (
                 id: "marble_scene_card_1",
-                position: Position::Absolute,
                 left: scene_card_x(1),
                 top: SCENE_CARD_TOP,
                 frame: (SCENE_CARD_WIDTH, SCENE_CARD_HEIGHT)
@@ -156,7 +152,6 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                 Text (
                     THEMES[1].name,
                     id: "marble_scene_1_name",
-                    position: Position::Absolute,
                     left: 14,
                     top: NAME_TOP,
                     frame: (112, 14),
@@ -167,7 +162,6 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                 Text (
                     THEMES[1].subtitle,
                     id: "marble_scene_1_sub",
-                    position: Position::Absolute,
                     left: 14,
                     top: SUBTITLE_TOP,
                     frame: (112, 13),
@@ -178,7 +172,6 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
             } on Tap { model.reset_scene(1); }
             View (
                 id: "marble_scene_card_2",
-                position: Position::Absolute,
                 left: scene_card_x(2),
                 top: SCENE_CARD_TOP,
                 frame: (SCENE_CARD_WIDTH, SCENE_CARD_HEIGHT)
@@ -188,7 +181,6 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                 Text (
                     THEMES[2].name,
                     id: "marble_scene_2_name",
-                    position: Position::Absolute,
                     left: 14,
                     top: NAME_TOP,
                     frame: (112, 14),
@@ -199,7 +191,6 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                 Text (
                     THEMES[2].subtitle,
                     id: "marble_scene_2_sub",
-                    position: Position::Absolute,
                     left: 14,
                     top: SUBTITLE_TOP,
                     frame: (112, 13),

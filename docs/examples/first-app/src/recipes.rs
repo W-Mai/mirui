@@ -285,13 +285,13 @@ fn mini_window_scene() {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(20),
+            padding: 20,
             row_gap: 12,
             text_color: ColorToken::OnSurface
         ) {
             Column (
                 height: 64,
-                padding: Padding::all(14),
+                padding: 14,
                 justify: JustifyContent::Center,
                 bg_color: ColorToken::Secondary,
                 border_radius: 10
@@ -306,7 +306,7 @@ fn mini_window_scene() {
             Row (height: 44, column_gap: 10) {
                 Column (
                     grow: 1,
-                    padding: Padding::all(12),
+                    padding: 12,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 8
                 ) {
@@ -314,7 +314,7 @@ fn mini_window_scene() {
                 }
                 Column (
                     grow: 1,
-                    padding: Padding::all(12),
+                    padding: 12,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 8
                 ) {
@@ -351,7 +351,7 @@ fn mini_state_scene(state: model!(MiniSwitch)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(20),
+            padding: 20,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
@@ -454,7 +454,7 @@ fn note_row(notes: model!(MiniNotes), id: ModelItemId, item: model!(NoteItem)) -
     ui! {
         Row (
             height: 34,
-            padding: Padding::all(6),
+            padding: 6,
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween,
             bg_color: ColorToken::SurfaceVariant,
@@ -476,12 +476,12 @@ fn note_row(notes: model!(MiniNotes), id: ModelItemId, item: model!(NoteItem)) -
 #[compose]
 fn mini_list_scene(notes: model!(MiniNotes), draft: model!(TextDocument)) {
     ui! {
-        Column (grow: 1, padding: Padding::all(16), row_gap: 8, text_color: ColorToken::OnSurface) {
+        Column (grow: 1, padding: 16, row_gap: 8, text_color: ColorToken::OnSurface) {
             Row (height: 36, column_gap: 8) {
                 TextInput (
                     grow: 1,
                     height: 36,
-                    padding: Padding::all(8),
+                    padding: 8,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 8
                 ) [
@@ -542,7 +542,7 @@ fn mini_style_scene(pill: model!(MiniPill)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(20),
+            padding: 20,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
@@ -603,7 +603,7 @@ fn mini_storage_scene(counter: model!(SavedCount)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(20),
+            padding: 20,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
@@ -676,7 +676,7 @@ fn reactive_scene(gauge: model!(Gauge)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(20),
+            padding: 20,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
@@ -766,7 +766,7 @@ fn layout_scene(deck: model!(FlexDeck)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(18),
+            padding: 18,
             row_gap: 12,
             text_color: ColorToken::OnSurface
         ) {
@@ -793,7 +793,7 @@ fn layout_scene(deck: model!(FlexDeck)) {
             }
             Row (
                 grow: 1,
-                padding: Padding::all(14),
+                padding: 14,
                 column_gap: 10,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
@@ -803,7 +803,7 @@ fn layout_scene(deck: model!(FlexDeck)) {
                 Column (
                     width: ${ Dimension::px(if deck.compact() { 96 } else { 156 }) },
                     height: 76,
-                    padding: Padding::all(10),
+                    padding: 10,
                     justify: JustifyContent::SpaceBetween,
                     bg_color: ColorToken::Surface,
                     border_radius: 9
@@ -814,7 +814,7 @@ fn layout_scene(deck: model!(FlexDeck)) {
                 Column (
                     grow: 1,
                     height: 76,
-                    padding: Padding::all(10),
+                    padding: 10,
                     justify: JustifyContent::SpaceBetween,
                     bg_color: ColorToken::Surface,
                     border_radius: 9
@@ -868,7 +868,7 @@ fn spring_scene(tabs: model!(SpringTabs), reduced: bool) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(20),
+            padding: 20,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
@@ -881,7 +881,7 @@ fn spring_scene(tabs: model!(SpringTabs), reduced: bool) {
             )
             Row (
                 height: 52,
-                padding: Padding::all(5),
+                padding: 5,
                 column_gap: 6,
                 align: AlignItems::Center,
                 bg_color: ColorToken::SurfaceVariant,
@@ -917,8 +917,7 @@ fn spring_scene(tabs: model!(SpringTabs), reduced: bool) {
                 ) on Tap(pick_tab::callback(2, tabs))
                 View (
                     id: "spring_ring",
-                    border_width: 2,
-                    border_color: ColorToken::Primary,
+                    border: (ColorToken::Primary, 2),
                     border_radius: 9
                 ) [
                     FollowBounds::new(id("spring_first")).with_transition(indicator_transition(reduced)),
@@ -1021,7 +1020,7 @@ fn vector_scene() {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(18),
+            padding: 18,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
@@ -1133,7 +1132,7 @@ fn curve_scene(route: model!(CurveRoute)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 10,
             text_color: ColorToken::OnSurface
         ) {
@@ -1176,7 +1175,6 @@ fn curve_scene(route: model!(CurveRoute)) {
                 Text (
                     "mirui rides the wave",
                     path: ${ route.placement() },
-                    position: Position::Absolute,
                     left: 6,
                     top: 8,
                     frame: (Dimension::percent(96), Dimension::percent(88)),
@@ -1198,7 +1196,7 @@ fn scroll_item(title: &'static str) -> Entity {
         Row (
             height: 38,
             shrink: 0,
-            padding: Padding::all(10),
+            padding: 10,
             align: AlignItems::Center,
             bg_color: ColorToken::Surface,
             border_radius: 8
@@ -1238,7 +1236,7 @@ fn scroll_scene(reduced: bool) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 10,
             text_color: ColorToken::OnSurface
         ) {
@@ -1251,7 +1249,7 @@ fn scroll_scene(reduced: bool) {
                 id: "scroll_list",
                 grow: 1,
                 min_height: 0,
-                padding: Padding::all(8),
+                padding: 8,
                 row_gap: 6,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 10,
@@ -1294,7 +1292,7 @@ fn typo_ellipsis_scene(mode: model!(OverflowDemo)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(18),
+            padding: 18,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
@@ -1318,7 +1316,7 @@ fn typo_ellipsis_scene(mode: model!(OverflowDemo)) {
             }
             View (
                 height: 68,
-                padding: Padding::all(14),
+                padding: 14,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 10
             ) {
@@ -1355,7 +1353,7 @@ fn curved_title(arc: PathId) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             justify: JustifyContent::Center
         ) {
             View (
@@ -1367,7 +1365,6 @@ fn curved_title(arc: PathId) {
                 Text (
                     "Status · Ready on arc",
                     path: arc,
-                    position: Position::Absolute,
                     left: 8,
                     top: 10,
                     frame: (Dimension::percent(94), 86),
@@ -1397,7 +1394,7 @@ fn multiline_label(lines: PathId) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             justify: JustifyContent::Center
         ) {
             View (
@@ -1409,7 +1406,6 @@ fn multiline_label(lines: PathId) {
                 Text (
                     "First line stays straight\nand line two curves.",
                     path: lines,
-                    position: Position::Absolute,
                     left: 8,
                     top: 8,
                     frame: (Dimension::percent(94), 96),
@@ -1480,7 +1476,7 @@ fn typo_range_scene(state: model!(RangeControl)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 10,
             text_color: ColorToken::OnSurface
         ) {
@@ -1527,7 +1523,6 @@ fn typo_range_scene(state: model!(RangeControl)) {
                 Text (
                     "Range on subpath 1",
                     path: ${ state.placement() },
-                    position: Position::Absolute,
                     left: 6,
                     top: 8,
                     frame: (Dimension::percent(95), Dimension::percent(86)),
@@ -1549,7 +1544,7 @@ fn selectable_path(first: PathId, second: PathId) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 10,
             text_color: ColorToken::OnSurface
         ) {
@@ -1585,7 +1580,6 @@ fn selectable_path(first: PathId, second: PathId) {
                 Text (
                     "Live route swaps PathId",
                     path: $selection,
-                    position: Position::Absolute,
                     left: 6,
                     top: 10,
                     frame: (Dimension::percent(95), Dimension::percent(85)),
@@ -1626,7 +1620,7 @@ fn elastic_baseline(amplitude: Signal<Fixed>) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 10,
             text_color: ColorToken::OnSurface
         ) {
@@ -1657,7 +1651,6 @@ fn elastic_baseline(amplitude: Signal<Fixed>) {
                 Text (
                     "Signal-driven curve",
                     path: path,
-                    position: Position::Absolute,
                     left: 8,
                     top: 8,
                     frame: (Dimension::percent(94), Dimension::percent(86)),
@@ -1676,7 +1669,7 @@ fn bendable_label(path: PathId) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             justify: JustifyContent::Center
         ) {
             View (
@@ -1688,7 +1681,6 @@ fn bendable_label(path: PathId) {
                 Text (
                     "Tap text to bend curve",
                     path: path,
-                    position: Position::Absolute,
                     left: 8,
                     top: 10,
                     frame: (Dimension::percent(94), 88),
@@ -1700,9 +1692,7 @@ fn bendable_label(path: PathId) {
                             path,
                             |geometry| {
                                 let next_y = match geometry.commands().get(1) {
-                                    Some(
-                                        PathCmd::QuadTo { ctrl, .. },
-                                    ) if ctrl.y < Fixed::from_int(40) => 92,
+                                    Some(PathCmd::QuadTo { ctrl, .. }) if ctrl.y < 40 => 92,
                                     _ => 12,
                                 };
                                 geometry
@@ -1757,7 +1747,7 @@ fn typo_carets_scene(arc: PathId) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             justify: JustifyContent::Center
         ) {
             View (
@@ -1769,7 +1759,6 @@ fn typo_carets_scene(arc: PathId) {
                 Text (
                     "Carets along arc",
                     path: arc,
-                    position: Position::Absolute,
                     left: 8,
                     top: 14,
                     frame: (Dimension::percent(94), 84),
@@ -1850,7 +1839,7 @@ fn editor_shared_scene(form: model!(SearchForm)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 10,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -1888,23 +1877,21 @@ fn editor_shared_scene(form: model!(SearchForm)) {
                 document: Some(form.query()),
                 width: Dimension::FULL,
                 height: 38,
-                padding: Padding::all(9),
+                padding: 9,
                 font_size: 14,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 8,
-                border_width: 1,
-                border_color: ColorToken::Outline
+                border: (ColorToken::Outline, 1)
             ) [
                 Placeholder("Primary SearchEditor"),
             ] on TextEditing::Submitted { form.submit(); }
             TextInput (
                 frame: (Dimension::FULL, 38),
-                padding: Padding::all(9),
+                padding: 9,
                 font_size: 14,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 8,
-                border_width: 1,
-                border_color: ColorToken::Outline
+                border: (ColorToken::Outline, 1)
             ) [
                 TextEditing::new(form.query()),
                 Placeholder("Mirror TextInput (independent caret)"),
@@ -1926,7 +1913,7 @@ fn stack_devices_page(path: model!(NavigationPath<StackRoute>)) -> Entity {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(14),
+            padding: 14,
             row_gap: 8,
             bg_color: ColorToken::SurfaceVariant,
             border_radius: 10
@@ -1962,7 +1949,7 @@ fn stack_detail_page(path: model!(NavigationPath<StackRoute>), id: u32) -> Entit
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(14),
+            padding: 14,
             row_gap: 8,
             bg_color: ColorToken::Secondary,
             border_radius: 10
@@ -2019,7 +2006,7 @@ fn nav_stack_scene(path: model!(NavigationPath<StackRoute>), reduced: bool) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(18),
+            padding: 18,
             row_gap: 10,
             text_color: ColorToken::OnSurface
         ) {
@@ -2041,7 +2028,7 @@ fn nav_stack_scene(path: model!(NavigationPath<StackRoute>), reduced: bool) {
             ) {
                 Column (
                     grow: 1,
-                    padding: Padding::all(14),
+                    padding: 14,
                     justify: JustifyContent::SpaceBetween,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 10
@@ -2092,7 +2079,7 @@ fn create_view_page(event: event!(ViewCreatePage<ViewPage>)) -> Entity {
         ViewPage::Overview => ui! {
             Column (
                 grow: 1,
-                padding: Padding::all(16),
+                padding: 16,
                 justify: JustifyContent::Center,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 10
@@ -2108,7 +2095,7 @@ fn create_view_page(event: event!(ViewCreatePage<ViewPage>)) -> Entity {
         ViewPage::Metrics => ui! {
             Column (
                 grow: 1,
-                padding: Padding::all(16),
+                padding: 16,
                 justify: JustifyContent::Center,
                 bg_color: ColorToken::Secondary,
                 border_radius: 10
@@ -2124,7 +2111,7 @@ fn create_view_page(event: event!(ViewCreatePage<ViewPage>)) -> Entity {
         ViewPage::Logs => ui! {
             Column (
                 grow: 1,
-                padding: Padding::all(16),
+                padding: 16,
                 justify: JustifyContent::Center,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 10
@@ -2145,7 +2132,7 @@ fn nav_pageview_scene(session: model!(ViewSession), reduced: bool) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(18),
+            padding: 18,
             row_gap: 10,
             text_color: ColorToken::OnSurface
         ) {
@@ -2227,7 +2214,7 @@ fn compose_niche_scene(state: model!(NicheState)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             justify: JustifyContent::Center,
             text_color: ColorToken::OnSurface
         ) {
@@ -2267,7 +2254,7 @@ fn state_at_scene() {
             Column (
     container: true,
     grow: 1,
-    padding: Padding::all(18),
+    padding: 18,
     justify: JustifyContent::SpaceBetween,
     text_color: ColorToken::OnSurface
     ) {
@@ -2275,14 +2262,14 @@ fn state_at_scene() {
                     "Drag the bottom-right grip to cross 320 px",
                     height: 28,
                     font_size: @width {
-                        if width < Fixed::from_int(320) { 13_u16 } else { 18_u16 }
+                        if width < 320 { 13_u16 } else { 18_u16 }
                     },
                     text_color: ColorToken::Primary
                 )
                 View (
     id: "stage",
     frame: (Dimension::FULL, 44),
-    padding: Padding::all(12),
+    padding: 12,
     bg_color: ColorToken::Secondary,
     border_radius: 8
     ) {
@@ -2291,7 +2278,7 @@ fn state_at_scene() {
                 View (
                     width: @id(stage).width { stage.width / 2 },
                     height: 36,
-                    padding: Padding::all(8),
+                    padding: 8,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 8
                 ) {
@@ -2360,7 +2347,7 @@ fn porting_inspector_scene(probe: model!(SurfaceProbe)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
@@ -2403,15 +2390,13 @@ fn porting_inspector_scene(probe: model!(SurfaceProbe)) {
                 clip_children: true
             ) {
                 View (
-                    position: Position::Absolute,
                     left: ${ i32::from(probe.rect().0) },
                     top: ${ i32::from(probe.rect().1) },
                     width: ${ Dimension::px(i32::from(probe.rect().2)) },
                     height: ${ Dimension::px(i32::from(probe.rect().3)) },
-                    padding: Padding::all(6),
+                    padding: 6,
                     bg_color: ColorToken::Secondary,
-                    border_width: 2,
-                    border_color: ColorToken::Primary,
+                    border: (ColorToken::Primary, 2),
                     border_radius: 6
                 ) {
                     Text (
@@ -2494,7 +2479,7 @@ fn events_playground_scene(lab: model!(GestureLab)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
@@ -2519,7 +2504,7 @@ fn events_playground_scene(lab: model!(GestureLab)) {
             }
             Row (
                 height: 76,
-                padding: Padding::all(10),
+                padding: 10,
                 column_gap: 8,
                 align: AlignItems::Center,
                 bg_color: ColorToken::SurfaceVariant,
@@ -2540,13 +2525,12 @@ fn events_playground_scene(lab: model!(GestureLab)) {
                 View (
                     grow: 1,
                     height: 52,
-                    padding: Padding::all(10),
+                    padding: 10,
                     bg_color: ColorToken::Secondary,
                     border_radius: 8,
                     clip_children: true
                 ) {
                     View (
-                        position: Position::Absolute,
                         left: ${ 12 + lab.drag_dx() },
                         top: 16,
                         frame: (96, 20)
@@ -2618,7 +2602,7 @@ fn controls_gallery_scene(deck: model!(ControlDeck)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
@@ -2766,14 +2750,14 @@ fn clipboard_lab_scene(bench: model!(ClipboardBench)) {
     ui! {
         Column (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
             TextInput (
                 id: "clip_editor",
                 height: 36,
-                padding: Padding::all(9),
+                padding: 9,
                 font_size: 13
             ) [
                 TextEditing::new(bench.doc()),
@@ -2847,7 +2831,7 @@ fn offscreen_preview_scene(state: model!(MirrorCardState)) {
     ui! {
         Row (
             grow: 1,
-            padding: Padding::all(16),
+            padding: 16,
             column_gap: 12,
             align: AlignItems::Center,
             text_color: ColorToken::OnSurface
@@ -2856,7 +2840,7 @@ fn offscreen_preview_scene(state: model!(MirrorCardState)) {
                 id: "source_card",
                 grow: 1,
                 height: 112,
-                padding: Padding::all(12),
+                padding: 12,
                 justify: JustifyContent::SpaceBetween,
                 bg_color: ColorToken::Primary,
                 border_radius: 10

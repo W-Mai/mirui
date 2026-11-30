@@ -15,7 +15,7 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
             id: "life_shell",
             bg_color: ColorToken::Surface,
             width: Dimension::FULL,
-            padding: Padding::all(14),
+            padding: 14,
             row_gap: 10,
             style: StylePreset::CENTER
         ) {
@@ -42,7 +42,7 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
                 }
                 View (
                     frame: (76, 24),
-                    padding: Padding::hv(8, 5),
+                    padding: (8, 5),
                     direction: FlexDirection::Row,
                     align: AlignItems::Center,
                     column_gap: 5,
@@ -70,7 +70,7 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
                 max_width: 760,
                 min_height: 120,
                 grow: 1,
-                padding: Padding::all(8),
+                padding: 8,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18
             ) {

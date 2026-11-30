@@ -198,5 +198,5 @@ fn portrait_layout_keeps_the_workbench_inside_the_viewport() {
     assert_eq!(tabs_rect.w.to_int(), 288);
     assert_eq!(list_rect.x.to_int(), 16);
     assert_eq!(list_rect.w.to_int(), 288);
-    assert!(list_rect.y + list_rect.h <= Fixed::from_int(464));
+    assert!(list_rect.y + list_rect.h <= 464);
 }

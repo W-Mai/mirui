@@ -13,7 +13,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             style: StylePreset::CENTER,
-            padding: Padding::all(20),
+            padding: 20,
             row_gap: 10
         ) {
             Text (
@@ -33,8 +33,7 @@ pub fn build_widgets() {
             TextInput (
                 capacity: 256,
                 bg_color: ColorToken::SurfaceVariant,
-                border_color: ColorToken::Outline,
-                border_width: 1,
+                border: (ColorToken::Outline, 1),
                 border_radius: 22,
                 font_size: 15,
                 frame: (Dimension::FULL, 44),
@@ -46,11 +45,10 @@ pub fn build_widgets() {
                 capacity: 1024,
                 lines: 4,
                 bg_color: ColorToken::SurfaceVariant,
-                border_color: ColorToken::Outline,
-                border_width: 1,
+                border: (ColorToken::Outline, 1),
                 border_radius: 18,
                 font_size: 15,
-                padding: Padding::all(14),
+                padding: 14,
                 width: Dimension::FULL,
                 max_width: 420
             ) [

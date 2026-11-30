@@ -21,7 +21,7 @@ pub(super) fn bounds_panel(controls: model!(Studio)) -> Entity {
     ui! {
         Column (
             height: 118,
-            padding: Padding::all(12),
+            padding: 12,
             row_gap: 4,
             bg_color: CARD,
             border_radius: 16,
@@ -31,8 +31,7 @@ pub(super) fn bounds_panel(controls: model!(Studio)) -> Entity {
             tiles (controls, id("pages_follow_frame"))
             View (
                 id: "pages_follow_frame",
-                border_width: 2,
-                border_color: INK,
+                border: (INK, 2),
                 border_radius: 12
             ) [
                 FollowBounds::new(id("pages_follow_a"))

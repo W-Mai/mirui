@@ -327,10 +327,7 @@ fn animated_lane_baseline_is_temporally_continuous() {
         maximum_tangent_step <= Fixed::from_ratio(1, 32),
         "{maximum_tangent_step:?}"
     );
-    assert!(
-        maximum_quad_step <= Fixed::from_int(2),
-        "{maximum_quad_step:?}"
-    );
+    assert!(maximum_quad_step <= 2, "{maximum_quad_step:?}");
 }
 
 fn tap(world: &mut World, id: &'static str) {
@@ -449,7 +446,7 @@ fn animation_advances_each_registered_stage_instance() {
     run_curve_animation(&mut app.world);
 
     assert!(forward.phase() > Fixed::ZERO);
-    assert!(reverse.phase() > Fixed::from_int(300));
+    assert!(reverse.phase() > 300);
     assert_ne!(forward.phase(), reverse.phase());
 }
 

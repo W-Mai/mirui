@@ -9,7 +9,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             style: StylePreset::CENTER,
-            padding: Padding::all(10)
+            padding: 10
         ) {
             View (
                 id: "spatial_animation_stage",
@@ -21,7 +21,6 @@ pub fn build_widgets() {
             ) {
                 Row (
                     id: "spatial_animation_header",
-                    position: Position::Absolute,
                     left: 12,
                     top: 12,
                     frame: (Dimension::percent(92), 24),
@@ -60,7 +59,6 @@ pub fn build_widgets() {
                 }
                 walk [58, 170, 282] with x {
                     View (
-                        position: Position::Absolute,
                         left: x,
                         top: 52,
                         frame: (2, 190),
@@ -70,7 +68,6 @@ pub fn build_widgets() {
                 }
                 View (
                     bg_color: ColorToken::Error,
-                    position: Position::Absolute,
                     left: 48,
                     top: 48,
                     frame: 22,
@@ -89,7 +86,6 @@ pub fn build_widgets() {
                 ]
                 View (
                     bg_color: ColorToken::Success,
-                    position: Position::Absolute,
                     left: 160,
                     top: 48,
                     frame: 22,
@@ -103,7 +99,6 @@ pub fn build_widgets() {
                 ]
                 View (
                     bg_color: ColorToken::Primary,
-                    position: Position::Absolute,
                     left: 272,
                     top: 48,
                     frame: 22,

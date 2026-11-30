@@ -517,7 +517,7 @@ pub(super) fn chord_timeline(
                 let hot = mark.current
                     && model.clock_active
                     && needle >= mark.plain
-                    && needle - mark.plain <= Fixed::from_int(2);
+                    && needle - mark.plain <= 2;
                 let x = mark.plain.round();
                 if transform
                     .apply_rect_bbox(Rect::new(x - Fixed::ONE, rect.y, 2, CHORD_TRACK_HEIGHT))

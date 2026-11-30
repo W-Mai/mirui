@@ -102,10 +102,9 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
         height: @(id(compact_life_shell).width, id(compact_life_shell).height) {
                             super::compact_layout::content_height(compact_life_shell.width, compact_life_shell.height)
                         },
-        padding: Padding::all(2),
+        padding: 2,
         bg_color: ColorToken::SurfaceVariant,
-        border_color: ColorToken::Outline,
-        border_width: 1,
+        border: (ColorToken::Outline, 1),
         border_radius: 8
         ) {
                         View (
@@ -231,8 +230,8 @@ mod tests {
 
         let board = app.world.find_by_id("compact_life_board").unwrap();
         let rect = app.world.get::<ComputedRect>(board).unwrap().0;
-        assert!(rect.w > Fixed::from_int(80));
-        assert!(rect.h > Fixed::from_int(80));
+        assert!(rect.w > 80);
+        assert!(rect.h > 80);
         assert!(
             app.backend
                 .framebuffer()

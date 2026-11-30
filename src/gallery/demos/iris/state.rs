@@ -100,9 +100,9 @@ impl IrisLayout {
     pub fn classify(width: Fixed, height: Fixed) -> Self {
         let short = width.min(height);
         let long = width.max(height);
-        if long * 10 <= short * 12 && long <= Fixed::from_int(480) {
+        if long * 10 <= short * 12 && long <= 480 {
             Self::Dial
-        } else if short < Fixed::from_int(200) {
+        } else if short < 200 {
             Self::Micro
         } else if height * 10 > width * 13 {
             Self::Portrait

@@ -87,10 +87,8 @@ fn modal_tiles() {
         walk 0..(GRID_COLS * GRID_ROWS) with i {
             View (
                 bg_color: tile_color(i),
-                border_color: ColorToken::OnSurface,
-                border_width: Fixed::ONE,
+                border: (ColorToken::OnSurface, Fixed::ONE),
                 border_radius: Fixed::from_int(6),
-                position: Position::Absolute,
                 left: TILE_PAD + (i % GRID_COLS) * (TILE_W + TILE_GAP),
                 top: TILE_PAD + (i / GRID_COLS) * (TILE_H + TILE_GAP),
                 frame: (TILE_W, TILE_H)

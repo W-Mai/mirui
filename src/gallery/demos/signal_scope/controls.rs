@@ -72,7 +72,6 @@ fn compose_button_control(
 ) -> Entity {
     ui! {
             View (
-    position: Position::Absolute,
     left: x_dimension(spec.left_px),
     top: y_dimension(CONTROL_TOP),
     frame: (x_dimension(spec.width_px), y_dimension(CONTROL_HEIGHT)),
@@ -105,7 +104,6 @@ fn compose_channel_control(
 ) -> Entity {
     ui! {
             View (
-    position: Position::Absolute,
     left: x_dimension(spec.left_px),
     top: y_dimension(CONTROL_TOP),
     frame: (x_dimension(spec.width_px), y_dimension(CONTROL_HEIGHT)),
@@ -114,7 +112,6 @@ fn compose_channel_control(
             {
                 Text (
     spec.label,
-    position: Position::Absolute,
     left: 0,
     top: 0,
     frame: (child_percent(spec.label_width_px, spec.width_px), Dimension::FULL),
@@ -131,7 +128,6 @@ fn compose_channel_control(
                         ScopeReadout::ChannelB => "OFF",
                         _ => "",
                     } },
-    position: Position::Absolute,
     left: child_percent(spec.label_width_px, spec.width_px),
     top: 0,
     frame: (child_percent(spec.value_width_px, spec.width_px), Dimension::FULL),
@@ -153,7 +149,6 @@ fn compose_step_control(
 ) -> Entity {
     ui! {
             View (
-    position: Position::Absolute,
     left: x_dimension(spec.left_px),
     top: y_dimension(CONTROL_TOP),
     frame: (x_dimension(spec.width_px), y_dimension(CONTROL_HEIGHT)),
@@ -172,7 +167,6 @@ fn compose_step_control(
                         ScopeReadout::Trigger => "FALLING",
                         _ => "",
                     } },
-    position: Position::Absolute,
     left: 0,
     top: 0,
     frame: (child_percent(spec.value_width_px, spec.width_px), spec.text_height),
@@ -257,7 +251,6 @@ pub(super) fn build_widgets(model: model!(ScopeModel)) {
         ) [ScopeCanvas { model: model.clone() }, IgnoreHitTest]
                     Text (
         "SIGNAL SCOPE",
-        position: Position::Absolute,
         left: Dimension::percent(4),
         top: Dimension::percent(1),
         frame: (Dimension::percent(20), Dimension::percent(6)),
@@ -270,7 +263,6 @@ pub(super) fn build_widgets(model: model!(ScopeModel)) {
         ) [IgnoreHitTest]
                     Text (
         "CH A",
-        position: Position::Absolute,
         left: Dimension::percent(1),
         top: Dimension::percent(27),
         frame: (Dimension::percent(6), Dimension::percent(6)),
@@ -280,7 +272,6 @@ pub(super) fn build_widgets(model: model!(ScopeModel)) {
         ) [IgnoreHitTest]
                     Text (
         "CH B",
-        position: Position::Absolute,
         left: Dimension::percent(1),
         top: Dimension::percent(55),
         frame: (Dimension::percent(6), Dimension::percent(6)),
@@ -291,7 +282,6 @@ pub(super) fn build_widgets(model: model!(ScopeModel)) {
                     Text (
         id: "scope_uart_readout",
         text: ${ uart_label(model.uart_symbol()) },
-        position: Position::Absolute,
         left: Dimension::percent(71),
         top: Dimension::percent(68),
         frame: (Dimension::percent(24), Dimension::percent(4)),

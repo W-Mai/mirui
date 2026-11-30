@@ -11,7 +11,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             style: StylePreset::CENTER,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 16,
             bg_color: ColorToken::Surface
         ) {

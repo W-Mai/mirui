@@ -25,7 +25,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             bg_color: ColorToken::Surface,
-            padding: Padding::all(12),
+            padding: 12,
             align: AlignItems::Center
         ) {
             Text (
@@ -54,7 +54,7 @@ pub fn build_widgets() {
                 walk MODES.iter() with cell {
                     Column (
                         frame: (CARD_W, CARD_H),
-                        padding: Padding::all(6),
+                        padding: 6,
                         align: AlignItems::Center,
                         row_gap: 4,
                         bg_color: ColorToken::SurfaceVariant,
@@ -83,7 +83,6 @@ pub fn build_widgets() {
                                 frame: (CELL_W / 4, CELL_H)
                             )
                             Image (
-                                position: Position::Absolute,
                                 left: (CELL_W - FG) / 2,
                                 top: (CELL_H - FG) / 2,
                                 frame: FG,

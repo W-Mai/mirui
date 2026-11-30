@@ -59,7 +59,6 @@ fn input_targets() -> (Entity, Entity) {
     let tap_box = ui! {
         View (
             bg_color: Color::rgb(63, 185, 80),
-            position: Position::Absolute,
             left: 30,
             top: 30,
             frame: 80,
@@ -72,7 +71,6 @@ fn input_targets() -> (Entity, Entity) {
     let drag_box = ui! {
         View (
             bg_color: Color::rgb(88, 166, 255),
-            position: Position::Absolute,
             left: 140,
             top: 90,
             frame: 60,

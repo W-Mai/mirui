@@ -224,7 +224,6 @@ fn compose_header(model: model!(EchoModel)) -> Entity {
     ui! {
         Text (
             tr!(en : "ECHO WALKER", zh : "回响行者"),
-            position: Position::Absolute,
             left: 12,
             top: 7,
             frame: (104, 14),
@@ -238,7 +237,6 @@ fn compose_header(model: model!(EchoModel)) -> Entity {
             text: ${ RoomLabel(model.level()) },
             capacity: 16,
             id: "echo_room",
-            position: Position::Absolute,
             left: 124,
             top: 7,
             frame: (100, 14),
@@ -257,7 +255,6 @@ fn compose_header(model: model!(EchoModel)) -> Entity {
             },
             capacity: 16,
             id: "echo_memory",
-            position: Position::Absolute,
             left: 330,
             top: 7,
             frame: (142, 14),
@@ -273,7 +270,6 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
     ui! {
         Text (
             tr!(en : "BEAT", zh : "时间"),
-            position: Position::Absolute,
             left: 392,
             top: 36,
             frame: (80, 12),
@@ -287,7 +283,6 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
             text: ${ format_args!("{:02}", model.tick()) },
             capacity: 2,
             id: "echo_tick",
-            position: Position::Absolute,
             left: 392,
             top: 50,
             frame: (30, 24),
@@ -299,7 +294,6 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
     ui! {
         Text (
             tr!(en : "/ 48", zh : "/ 48 步"),
-            position: Position::Absolute,
             left: 424,
             top: 60,
             frame: (48, 12),
@@ -312,7 +306,6 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
         Button (
             tr!(en : "● REC ECHO", zh : "● 录下回响"),
             id: "echo_rewind",
-            position: Position::Absolute,
             left: 392,
             top: 82,
             frame: (80, 30),
@@ -328,7 +321,6 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
         Button (
             tr!(en : "· WAIT", zh : "· 原地等"),
             id: "echo_wait",
-            position: Position::Absolute,
             left: 392,
             top: 116,
             frame: (80, 28),
@@ -344,7 +336,6 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
         Button (
             "↺",
             id: "echo_undo",
-            position: Position::Absolute,
             left: 392,
             top: 148,
             frame: (25, 28),
@@ -360,7 +351,6 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
         Button (
             "↻",
             id: "echo_restart",
-            position: Position::Absolute,
             left: 419,
             top: 148,
             frame: (26, 28),
@@ -376,7 +366,6 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
         Button (
             "?",
             id: "echo_menu",
-            position: Position::Absolute,
             left: 447,
             top: 148,
             frame: (25, 28),
@@ -397,7 +386,6 @@ fn compose_tapes(model: model!(EchoModel)) -> Entity {
             text: ${ format_args!("{} {}/3", tr!(en : "ECHOES", zh : "回响"), model.ghost_count()) },
             capacity: 16,
             id: "echo_ghosts",
-            position: Position::Absolute,
             left: 392,
             top: 188,
             frame: (80, 12),
@@ -410,7 +398,6 @@ fn compose_tapes(model: model!(EchoModel)) -> Entity {
         Text (
             tr!(en : "None yet", zh : "还没有"),
             id: "echo_tapes_empty",
-            position: Position::Absolute,
             left: 392,
             top: 208,
             frame: (80, 12),
@@ -430,7 +417,6 @@ fn compose_tapes(model: model!(EchoModel)) -> Entity {
             },
             capacity: 16,
             id: "echo_tape_0",
-            position: Position::Absolute,
             left: 392,
             top: 204,
             frame: (80, 26),
@@ -453,7 +439,6 @@ fn compose_tapes(model: model!(EchoModel)) -> Entity {
             },
             capacity: 16,
             id: "echo_tape_1",
-            position: Position::Absolute,
             left: 392,
             top: 234,
             frame: (80, 26),
@@ -476,7 +461,6 @@ fn compose_tapes(model: model!(EchoModel)) -> Entity {
             },
             capacity: 16,
             id: "echo_tape_2",
-            position: Position::Absolute,
             left: 392,
             top: 264,
             frame: (80, 26),
@@ -498,7 +482,6 @@ fn compose_status(model: model!(EchoModel)) -> Entity {
             text: ${ MessageLabel(model.message()) },
             capacity: 96,
             id: "echo_message",
-            position: Position::Absolute,
             left: 12,
             top: 306,
             frame: (370, 13),
@@ -514,7 +497,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
     ui! {
         View (
             id: "echo_menu_body",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -522,7 +504,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
         ) {
             Text (
                 tr!(en : "PLATE", zh : "踏板"),
-                position: Position::Absolute,
                 left: LEGEND_X[0],
                 top: 112,
                 frame: (56, 12),
@@ -532,7 +513,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
             )
             Text (
                 tr!(en : "DOOR", zh : "门"),
-                position: Position::Absolute,
                 left: LEGEND_X[1],
                 top: 112,
                 frame: (56, 12),
@@ -542,7 +522,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
             )
             Text (
                 tr!(en : "TIMED", zh : "定时门"),
-                position: Position::Absolute,
                 left: LEGEND_X[2],
                 top: 112,
                 frame: (56, 12),
@@ -552,7 +531,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
             )
             Text (
                 tr!(en : "MEMORY", zh : "片段"),
-                position: Position::Absolute,
                 left: LEGEND_X[3],
                 top: 112,
                 frame: (56, 12),
@@ -562,7 +540,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
             )
             Text (
                 tr!(en : "EXIT", zh : "出口"),
-                position: Position::Absolute,
                 left: LEGEND_X[4],
                 top: 112,
                 frame: (56, 12),
@@ -575,7 +552,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "A door stays open while someone stands on its plate.", zh :
                     "有人站在踏板上时，对应的门才会打开。"
                 ),
-                position: Position::Absolute,
                 left: 52,
                 top: 136,
                 frame: (376, 13),
@@ -588,7 +564,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "REC ECHO sends you back to the start; your route replays.", zh :
                     "录下回响：你回到起点，回响重走这段路线。"
                 ),
-                position: Position::Absolute,
                 left: 52,
                 top: 152,
                 frame: (376, 13),
@@ -601,7 +576,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "Pick up every memory, then reach the exit. 48 beats a run.", zh :
                     "收集所有片段，再走到出口。每次最多 48 步。"
                 ),
-                position: Position::Absolute,
                 left: 52,
                 top: 168,
                 frame: (376, 13),
@@ -614,7 +588,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "Timed doors open for 2 beats, then shut for 2.", zh :
                     "定时门开 2 步，关 2 步。"
                 ),
-                position: Position::Absolute,
                 left: 52,
                 top: 184,
                 frame: (376, 13),
@@ -627,7 +600,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "Swipe or tap beside you to move; tap yourself to wait.", zh :
                     "滑动或点相邻格移动，点自己原地等一步。"
                 ),
-                position: Position::Absolute,
                 left: 52,
                 top: 206,
                 frame: (376, 13),
@@ -640,7 +612,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                     en : "Keys: arrows/WASD · Space wait · E echo · Z undo · R retry", zh :
                     "按键：方向键/WASD · 空格 等待 · E 回响 · Z 撤销 · R 重走"
                 ),
-                position: Position::Absolute,
                 left: 52,
                 top: 222,
                 frame: (376, 13),
@@ -651,7 +622,6 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
             Button (
                 tr!(en : "RESET ROOM", zh : "重置密室"),
                 id: "echo_modal_secondary",
-                position: Position::Absolute,
                 left: 52,
                 top: 250,
                 frame: (132, 32),
@@ -671,7 +641,6 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
     ui! {
         View (
             id: "echo_modal",
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -692,7 +661,6 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 },
                 capacity: 32,
                 id: "echo_modal_title",
-                position: Position::Absolute,
                 left: 52,
                 top: 48,
                 frame: (340, 24),
@@ -704,7 +672,6 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 text: ${ modal_subtitle(model.complete()) },
                 capacity: 64,
                 id: "echo_modal_subtitle",
-                position: Position::Absolute,
                 left: 52,
                 top: 82,
                 frame: (376, 13),
@@ -716,7 +683,6 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
             Button (
                 "×",
                 id: "echo_modal_close",
-                position: Position::Absolute,
                 left: 412,
                 top: 46,
                 frame: (26, 24),
@@ -741,7 +707,6 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 },
                 capacity: 48,
                 id: "echo_result_stats",
-                position: Position::Absolute,
                 left: 52,
                 top: 122,
                 frame: (376, 24),
@@ -754,7 +719,6 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 text: ${ primary_label(model.result_len()) },
                 capacity: 16,
                 id: "echo_modal_primary",
-                position: Position::Absolute,
                 left: 52,
                 top: 246,
                 frame: (220, 34),

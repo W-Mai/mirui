@@ -34,7 +34,7 @@ pub fn flip_system(
 
     for (entity, card, style) in cards {
         card.angle_deg += card.speed_deg_per_second * Fixed::from_ratio(i32::from(dt), 1_000);
-        if card.angle_deg >= Fixed::from_int(360) {
+        if card.angle_deg >= 360 {
             card.angle_deg -= Fixed::from_int(360);
         }
 

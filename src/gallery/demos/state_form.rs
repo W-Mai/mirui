@@ -45,8 +45,7 @@ pub fn build_widgets() {
                 height: 42,
                 font_size: 15,
                 bg_color: ColorToken::SurfaceVariant,
-                border_color: ColorToken::Outline,
-                border_width: 1,
+                border: (ColorToken::Outline, 1),
                 border_radius: 22
             ) [
                 Placeholder("Your name"),

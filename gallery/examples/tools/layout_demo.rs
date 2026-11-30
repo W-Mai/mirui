@@ -68,7 +68,7 @@ fn main() {
     let mut root = LayoutNode::new(LayoutStyle {
         direction: FlexDirection::Column,
         justify: JustifyContent::SpaceBetween,
-        padding: Padding::all(20.into()),
+        padding: Padding::px(20),
         width: Dimension::px(W as i32),
         height: Dimension::px(H as i32),
         ..Default::default()

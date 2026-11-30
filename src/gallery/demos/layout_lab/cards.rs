@@ -12,7 +12,7 @@ pub(super) fn compose_header() -> Entity {
             Row (
                 id: "layout_lab_header",
                 min_height: @id(layout_lab_document).width {
-                    if layout_lab_document.width < Fixed::from_int(640) { 108 } else { 70 }
+                    if layout_lab_document.width < 640 { 108 } else { 70 }
                 },
                 wrap: FlexWrap::Wrap,
                 align: AlignItems::Center,
@@ -41,7 +41,7 @@ pub(super) fn compose_header() -> Entity {
                 Text (
                     "8 capabilities",
                     width: @id(layout_lab_document).width {
-                        if layout_lab_document.width < Fixed::from_int(640) {
+                        if layout_lab_document.width < 640 {
                             Dimension::FULL
                         } else {
                             Dimension::percent(32)
@@ -49,7 +49,7 @@ pub(super) fn compose_header() -> Entity {
                     },
                     min_width: 96,
                     max_width: @id(layout_lab_document).width {
-                        if layout_lab_document.width < Fixed::from_int(640) {
+                        if layout_lab_document.width < 640 {
                             Dimension::FULL
                         } else {
                             Dimension::px(140)
@@ -57,8 +57,7 @@ pub(super) fn compose_header() -> Entity {
                     },
                     height: 28,
                     bg_color: PANEL,
-                    border_color: BORDER,
-                    border_width: 1,
+                    border: (BORDER, 1),
                     border_radius: 14,
                     font_size: 12,
                     text_color: MUTED,
@@ -75,7 +74,7 @@ pub(super) fn compose_flex_card() -> Entity {
     id: "layout_lab_flex",
     grow: 1,
     width: @id(layout_lab_grid).width {
-                    if layout_lab_grid.width < Fixed::from_int(560) {
+                    if layout_lab_grid.width < 560 {
                         Dimension::FULL
                     } else {
                         Dimension::percent(48)
@@ -83,12 +82,11 @@ pub(super) fn compose_flex_card() -> Entity {
                 },
     min_width: 250,
     min_height: 300,
-    padding: Padding::all(14),
+    padding: 14,
     row_gap: 10,
     clip_children: true,
     bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 10
     ) {
                 Text (
@@ -110,7 +108,7 @@ pub(super) fn compose_flex_card() -> Entity {
     id: "layout_lab_content",
     "Content",
     frame: (Dimension::Content, 36),
-    padding: Padding::all(10),
+    padding: 10,
     bg_color: ACCENT,
     border_radius: 8,
     font_size: 12,
@@ -135,8 +133,7 @@ pub(super) fn compose_flex_card() -> Entity {
     "96 px",
     frame: (96, 32),
     bg_color: PANEL_ALT,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 8,
     font_size: 12,
     text_color: TEXT,
@@ -156,8 +153,7 @@ pub(super) fn compose_flex_card() -> Entity {
     chip.label,
     frame: (76, 26),
     bg_color: PANEL_ALT,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 13,
     font_size: 11,
     text_color: MUTED,
@@ -184,7 +180,7 @@ pub(super) fn compose_surface_card() -> Entity {
     id: "layout_lab_surfaces",
     grow: 1,
     width: @id(layout_lab_grid).width {
-                    if layout_lab_grid.width < Fixed::from_int(560) {
+                    if layout_lab_grid.width < 560 {
                         Dimension::FULL
                     } else {
                         Dimension::percent(48)
@@ -192,12 +188,11 @@ pub(super) fn compose_surface_card() -> Entity {
                 },
     min_width: 250,
     min_height: 278,
-    padding: Padding::all(14),
+    padding: 14,
     row_gap: 12,
     clip_children: true,
     bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 10
     ) {
                 Text (
@@ -213,21 +208,18 @@ pub(super) fn compose_surface_card() -> Entity {
     id: "layout_lab_surface_round",
     frame: 72,
     bg_color: ACCENT,
-    border_color: PANEL,
-    border_width: 2,
+    border: (PANEL, 2),
     border_radius: 18
     )
                     View (
     frame: 72,
     bg_color: RAISED,
-    border_color: SLATE,
-    border_width: 3,
+    border: (SLATE, 3),
     border_radius: 36
     )
                     View (
     frame: 72,
-    border_color: MUTED,
-    border_width: 2,
+    border: (MUTED, 2),
     border_radius: 9
     )
                 }
@@ -250,7 +242,7 @@ pub(super) fn compose_overlay_card() -> Entity {
     id: "layout_lab_overlay_card",
     grow: 1,
     width: @id(layout_lab_grid).width {
-                    if layout_lab_grid.width < Fixed::from_int(560) {
+                    if layout_lab_grid.width < 560 {
                         Dimension::FULL
                     } else {
                         Dimension::percent(48)
@@ -258,12 +250,11 @@ pub(super) fn compose_overlay_card() -> Entity {
                 },
     min_width: 250,
     min_height: 278,
-    padding: Padding::all(14),
+    padding: 14,
     row_gap: 8,
     clip_children: true,
     bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 10
     ) {
                 Text (
@@ -289,7 +280,6 @@ pub(super) fn compose_overlay_card() -> Entity {
     )
                     View (
     id: "layout_lab_absolute",
-    position: Position::Absolute,
     left: 24,
     top: 46,
     frame: (126, 58),
@@ -298,7 +288,6 @@ pub(super) fn compose_overlay_card() -> Entity {
     )
                     Image (
     id: "layout_lab_image_overlay",
-    position: Position::Absolute,
     left: 166,
     top: 28,
     frame: 56,
@@ -306,7 +295,6 @@ pub(super) fn compose_overlay_card() -> Entity {
     )
                     Text (
     "Pinned",
-    position: Position::Absolute,
     top: 104,
     frame: (80, 28),
     bg_color: ACCENT,
@@ -329,7 +317,7 @@ pub(super) fn compose_collection_card() -> Entity {
     id: "layout_lab_collection",
     grow: 1,
     width: @id(layout_lab_grid).width {
-                    if layout_lab_grid.width < Fixed::from_int(560) {
+                    if layout_lab_grid.width < 560 {
                         Dimension::FULL
                     } else {
                         Dimension::percent(48)
@@ -337,12 +325,11 @@ pub(super) fn compose_collection_card() -> Entity {
                 },
     min_width: 250,
     min_height: 278,
-    padding: Padding::all(14),
+    padding: 14,
     row_gap: 10,
     clip_children: true,
     bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 10
     ) {
                 Text (
@@ -386,7 +373,7 @@ pub(super) fn compose_collection_card() -> Entity {
                         id: "layout_lab_conditional",
                         "Conditional branch retained",
                         height: 28,
-                        padding: Padding::all(10),
+                        padding: 10,
                         bg_color: RAISED,
                         border_radius: 6,
                         font_size: 12,

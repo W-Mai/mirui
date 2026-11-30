@@ -607,10 +607,7 @@ fn wifi_actor_follows_all_real_keys_and_the_transformed_loading_frontier() {
                         .unwrap(),
                 );
                 let expected = track.x + library.wifi_loading_end() * track.w;
-                assert!(
-                    (ink.x - expected).abs() <= Fixed::from_int(2),
-                    "{ink:?} {track:?}"
-                );
+                assert!((ink.x - expected).abs() <= 2, "{ink:?} {track:?}");
                 assert!(ink.x >= track.x && ink.x <= track.x + track.w + Fixed::ONE);
             }
         }
@@ -2163,7 +2160,7 @@ fn room_panel_retains_browser_entities_and_returns_to_the_same_selection() {
     assert_eq!(app.world.find_by_id("nearby_shelf"), Some(shelf));
     let panel = app.world.find_by_id("nearby_room_panel").unwrap();
     let rect = app.world.get::<crate::ui::ComputedRect>(panel).unwrap().0;
-    assert!(rect.w > Fixed::from_int(500) && rect.h > Fixed::from_int(350));
+    assert!(rect.w > 500 && rect.h > Fixed::from_int(350));
     let actor = app
         .world
         .query::<actor::ActorFrame>()
@@ -2638,14 +2635,8 @@ fn resizing_keeps_the_page_and_matches_direct_layout_at_the_same_size() {
         };
         assert_eq!(geometry(&app), geometry(&direct), "{width} x {height}");
         for (_, text) in &geometry(&app) {
-            assert!(
-                text.w >= Fixed::from_int(12),
-                "{width} x {height}: {text:?}"
-            );
-            assert!(
-                text.h >= Fixed::from_int(12),
-                "{width} x {height}: {text:?}"
-            );
+            assert!(text.w >= 12, "{width} x {height}: {text:?}");
+            assert!(text.h >= 12, "{width} x {height}: {text:?}");
         }
     }
 }

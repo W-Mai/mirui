@@ -134,7 +134,7 @@ fn map_level_button(
                 View (
                     grow: 1,
                     height: 57,
-                    padding: Padding::all(4),
+                    padding: 4,
                     bg_color: BG,
                     border_radius: 7,
                     style: StylePreset::CENTER
@@ -207,7 +207,6 @@ fn compose_header(game: model!(TwinModel), expedition: model!(ExpeditionUiModel)
         Text (
             text: tr!(en : "TWIN BEACONS", zh : "双子信标"),
             id: "twin_title",
-            position: Position::Absolute,
             left: 12,
             top: 7,
             frame: (84, 14),
@@ -221,7 +220,6 @@ fn compose_header(game: model!(TwinModel), expedition: model!(ExpeditionUiModel)
             text: ${ format_args!("T{:02}", game.level_index() + 1) },
             capacity: 4,
             id: "twin_level",
-            position: Position::Absolute,
             left: 98,
             top: 7,
             frame: (28, 14),
@@ -235,7 +233,6 @@ fn compose_header(game: model!(TwinModel), expedition: model!(ExpeditionUiModel)
             text: ${ chapter_name(game.level_index()) },
             capacity: 24,
             id: "twin_chapter",
-            position: Position::Absolute,
             left: 128,
             top: 7,
             frame: (100, 14),
@@ -255,7 +252,6 @@ fn compose_header(game: model!(TwinModel), expedition: model!(ExpeditionUiModel)
             },
             capacity: 48,
             id: "twin_steps",
-            position: Position::Absolute,
             left: 230,
             top: 7,
             frame: (176, 14),
@@ -268,7 +264,6 @@ fn compose_header(game: model!(TwinModel), expedition: model!(ExpeditionUiModel)
         Button (
             "ⓘ",
             id: "twin_rules_button",
-            position: Position::Absolute,
             left: 414,
             top: 3,
             frame: (28, 22),
@@ -285,7 +280,6 @@ fn compose_header(game: model!(TwinModel), expedition: model!(ExpeditionUiModel)
         Button (
             "☰",
             id: "twin_map_button",
-            position: Position::Absolute,
             left: 446,
             top: 3,
             frame: (28, 22),
@@ -306,7 +300,6 @@ fn compose_routes(game: model!(TwinModel)) -> Entity {
         Text (
             "A  ↑  →  ↓  ←",
             id: "twin_route_a",
-            position: Position::Absolute,
             left: 14,
             top: 31,
             frame: (110, 13),
@@ -320,7 +313,6 @@ fn compose_routes(game: model!(TwinModel)) -> Entity {
             text: ${ BRoute(level_mode(game.level_index())) },
             capacity: 24,
             id: "twin_route_b",
-            position: Position::Absolute,
             left: 253,
             top: 31,
             frame: (110, 13),
@@ -336,7 +328,6 @@ fn pad_key(game: model!(TwinModel), direction: Direction4, left: i32) -> Entity 
     ui! {
         Button (
             text: direction.arrow(),
-            position: Position::Absolute,
             left: left,
             top: 279,
             frame: (32, 30),
@@ -357,7 +348,6 @@ fn compose_controls(game: model!(TwinModel), hints: TwinHintService) -> Entity {
         Button (
             "↺",
             id: "twin_undo",
-            position: Position::Absolute,
             left: 10,
             top: 279,
             frame: (34, 30),
@@ -374,7 +364,6 @@ fn compose_controls(game: model!(TwinModel), hints: TwinHintService) -> Entity {
         Button (
             "↻",
             id: "twin_restart",
-            position: Position::Absolute,
             left: 48,
             top: 279,
             frame: (34, 30),
@@ -391,7 +380,6 @@ fn compose_controls(game: model!(TwinModel), hints: TwinHintService) -> Entity {
         Button (
             "?",
             id: "twin_hint",
-            position: Position::Absolute,
             left: 86,
             top: 279,
             frame: (34, 30),
@@ -409,7 +397,6 @@ fn compose_controls(game: model!(TwinModel), hints: TwinHintService) -> Entity {
             text: ${ StatusText(game.message()) },
             capacity: 64,
             id: "twin_status",
-            position: Position::Absolute,
             left: 128,
             top: 276,
             frame: (196, 36),
@@ -435,16 +422,14 @@ fn compose_banner(game: model!(TwinModel), expedition: model!(ExpeditionUiModel)
                 expedition.banner() && expedition.panel() == ExpeditionPanel::None
                     && game.modal() == ExpeditionModal::None
             },
-            position: Position::Absolute,
             left: 140,
             top: 118,
             frame: (200, 60),
-            padding: Padding::all(8),
+            padding: 8,
             row_gap: 2,
             align: AlignItems::Center,
             bg_color: PANEL,
-            border_color: MINT,
-            border_width: 1,
+            border: (MINT, 1),
             border_radius: 9
         ) [
             IgnoreHitTest,
@@ -484,7 +469,6 @@ fn compose_result_overlay(
         View (
             id: "twin_result",
             visible: ${ game.modal() != ExpeditionModal::None },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -493,16 +477,14 @@ fn compose_result_overlay(
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 86,
                 top: 62,
                 frame: (308, 196),
-                padding: Padding::all(14),
+                padding: 14,
                 row_gap: 6,
                 align: AlignItems::Center,
                 bg_color: PANEL,
-                border_color: MINT,
-                border_width: 1,
+                border: (MINT, 1),
                 border_radius: 10
             ) {
                 Text (
@@ -591,7 +573,6 @@ fn compose_map_overlay(game: model!(TwinModel), expedition: model!(ExpeditionUiM
         View (
             id: "twin_map",
             visible: ${ expedition.panel() == ExpeditionPanel::Map },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -600,15 +581,13 @@ fn compose_map_overlay(game: model!(TwinModel), expedition: model!(ExpeditionUiM
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 5,
                 top: 36,
                 frame: (470, 248),
-                padding: Padding::all(12),
+                padding: 12,
                 row_gap: 6,
                 bg_color: PANEL,
-                border_color: GRID,
-                border_width: 1,
+                border: (GRID, 1),
                 border_radius: 8
             ) {
                 Row (height: 26, align: AlignItems::Center) {
@@ -735,7 +714,6 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
         View (
             id: "twin_rules",
             visible: ${ expedition.panel() == ExpeditionPanel::Rules },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -744,15 +722,13 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 12,
                 top: 44,
                 frame: (456, 232),
-                padding: Padding::all(14),
+                padding: 14,
                 row_gap: 7,
                 bg_color: PANEL,
-                border_color: MINT,
-                border_width: 1,
+                border: (MINT, 1),
                 border_radius: 9
             ) {
                 Row (height: 26, align: AlignItems::Center) {
@@ -837,7 +813,6 @@ fn compose_briefing_overlay(
         View (
             id: "twin_briefing",
             visible: ${ expedition.panel() == ExpeditionPanel::Briefing },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -846,16 +821,14 @@ fn compose_briefing_overlay(
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 32,
                 top: 58,
                 frame: (416, 204),
-                padding: Padding::all(16),
+                padding: 16,
                 row_gap: 10,
                 align: AlignItems::Center,
                 bg_color: PANEL,
-                border_color: MINT,
-                border_width: 1,
+                border: (MINT, 1),
                 border_radius: 9
             ) {
                 Text (
@@ -942,7 +915,6 @@ fn compose_summary_overlay(
         View (
             id: "twin_summary",
             visible: ${ expedition.panel() == ExpeditionPanel::Summary },
-            position: Position::Absolute,
             left: 0,
             top: 0,
             frame: (480, 320),
@@ -951,15 +923,13 @@ fn compose_summary_overlay(
             TouchAction::None,
         ] {
             Column (
-                position: Position::Absolute,
                 left: 36,
                 top: 38,
                 frame: (408, 244),
-                padding: Padding::all(15),
+                padding: 15,
                 row_gap: 5,
                 bg_color: PANEL,
-                border_color: MINT,
-                border_width: 1,
+                border: (MINT, 1),
                 border_radius: 9
             ) {
                 Text (
@@ -1090,7 +1060,6 @@ fn board_target(
 ) -> Entity {
     ui! {
         View (
-            position: Position::Absolute,
             left: target_box(usize::from(station)).0,
             top: target_box(usize::from(station)).1,
             frame: (target_box(usize::from(station)).2, target_box(usize::from(station)).3)

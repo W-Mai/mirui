@@ -162,7 +162,6 @@ fn drifting_scene() {
             }
             walk drifters.iter() with d {
                 View (
-                    position: Position::Absolute,
                     left: d.0,
                     top: d.1,
                     frame: (iw, ih),

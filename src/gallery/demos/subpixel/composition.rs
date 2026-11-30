@@ -6,7 +6,7 @@ use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
 pub fn build_widgets() {
     ui! {
         Column (
-            padding: Padding::all(12),
+            padding: 12,
             style: StylePreset::CENTER,
             bg_color: ColorToken::Surface
         ) {
@@ -17,7 +17,7 @@ pub fn build_widgets() {
                 min_height: 140,
                 grow: 1,
                 max_height: 360,
-                padding: Padding::all(12),
+                padding: 12,
                 direction: FlexDirection::Column,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18,
@@ -54,7 +54,6 @@ pub fn build_widgets() {
                     View (
                         id: "subpixel_snapped_bar",
                         bg_color: ColorToken::Error,
-                        position: Position::Absolute,
                         left: BAR_MARGIN,
                         top: START_Y,
                         frame: (BAR_W, BAR_H),
@@ -71,7 +70,6 @@ pub fn build_widgets() {
                     View (
                         id: "subpixel_smooth_bar",
                         bg_color: ColorToken::Secondary,
-                        position: Position::Absolute,
                         left: 0,
                         top: START_Y,
                         frame: (BAR_W, BAR_H),

@@ -167,7 +167,7 @@ pub fn build_widgets() {
                             ] on CreateCell(create_row::callback())
                             Column (
         style: StylePreset::OVERLAY,
-        padding: Padding::all(6),
+        padding: 6,
         row_gap: 4,
         bg_color: ColorToken::SurfaceVariant
         ) [
@@ -246,7 +246,7 @@ pub fn build_widgets() {
                             }
                             Column (
         style: StylePreset::OVERLAY,
-        padding: Padding::all(6),
+        padding: 6,
         row_gap: 4,
         bg_color: ColorToken::SurfaceVariant
         ) [

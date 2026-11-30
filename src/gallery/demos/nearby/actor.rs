@@ -226,7 +226,6 @@ pub(super) fn actor(state: model!(DisplayState), launcher: bool) -> Entity {
             crate::ui::IgnoreHitTest,
         ] {
             View (
-                position: Position::Absolute,
                 left: ${
                     Dimension::Percent(
                         if (state.launcher().wifi_active() && state.launcher().wifi_page().pending())

@@ -16,13 +16,13 @@ fn compose_header(model: model!(InteractionModel)) -> Entity {
             Column (
                 id: "interaction_lab_header",
                 min_height: @id(interaction_lab_document).width {
-                    if interaction_lab_document.width < Fixed::from_int(400) { 116 } else { 96 }
+                    if interaction_lab_document.width < 400 { 116 } else { 96 }
                 },
                 row_gap: 8
             ) {
                 Row (
                     height: @id(interaction_lab_document).width {
-                        if interaction_lab_document.width < Fixed::from_int(400) { 74 } else { 54 }
+                        if interaction_lab_document.width < 400 { 74 } else { 54 }
                     },
                     align: AlignItems::Center,
                     column_gap: 14
@@ -65,8 +65,7 @@ fn compose_header(model: model!(InteractionModel)) -> Entity {
     capacity: 13,
     frame: (120, 28),
     bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 14,
     font_size: 12,
     text_color: MUTED,
@@ -88,14 +87,13 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
                 },
     min_width: 250,
     min_height: @id(interaction_lab_grid).width {
-                    if interaction_lab_grid.width < Fixed::from_int(400) { 340 } else { 304 }
+                    if interaction_lab_grid.width < 400 { 340 } else { 304 }
                 },
-    padding: Padding::all(14),
+    padding: 14,
     row_gap: 11,
     clip_children: true,
     bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 10
     ) {
                 Text (
@@ -110,7 +108,7 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
                     id: "interaction_gesture_status",
                     width: Dimension::FULL,
                     height: @id(interaction_gestures).width {
-                        if interaction_gestures.width < Fixed::from_int(400) { 52 } else { 28 }
+                        if interaction_gestures.width < 400 { 52 } else { 28 }
                     },
                     wrap: FlexWrap::Wrap,
                     row_gap: 4,
@@ -172,7 +170,7 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
                 Row (
                     id: "interaction_gesture_targets",
                     height: @id(interaction_gestures).width {
-                        if interaction_gestures.width < Fixed::from_int(400) { 144 } else { 68 }
+                        if interaction_gestures.width < 400 { 144 } else { 68 }
                     },
                     wrap: FlexWrap::Wrap,
                     align: AlignItems::Center,
@@ -189,8 +187,7 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
                         height: 68,
                         normal_color: PANEL_ALT,
                         pressed_color: RAISED,
-                        border_color: BORDER,
-                        border_width: 1,
+                        border: (BORDER, 1),
                         border_radius: 8,
                         font_size: 12,
                         text_color: TEXT
@@ -205,8 +202,7 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
                         height: 68,
                         normal_color: PANEL_ALT,
                         pressed_color: RAISED,
-                        border_color: BORDER,
-                        border_width: 1,
+                        border: (BORDER, 1),
                         border_radius: 8,
                         font_size: 12,
                         text_color: TEXT
@@ -221,8 +217,7 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
                         height: 68,
                         normal_color: PANEL_ALT,
                         pressed_color: RAISED,
-                        border_color: BORDER,
-                        border_width: 1,
+                        border: (BORDER, 1),
                         border_radius: 8,
                         font_size: 12,
                         text_color: TEXT
@@ -237,8 +232,7 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
                         height: 68,
                         normal_color: PANEL_ALT,
                         pressed_color: RAISED,
-                        border_color: BORDER,
-                        border_width: 1,
+                        border: (BORDER, 1),
                         border_radius: 8,
                         font_size: 12,
                         text_color: TEXT
@@ -268,12 +262,11 @@ fn compose_state_card(model: model!(InteractionModel)) -> Entity {
                 },
     min_width: 250,
     min_height: 278,
-    padding: Padding::all(14),
+    padding: 14,
     row_gap: 10,
     clip_children: true,
     bg_color: PANEL_ALT,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 10
     ) {
                 Text (
@@ -318,8 +311,7 @@ fn compose_state_card(model: model!(InteractionModel)) -> Entity {
     height: 36,
     normal_color: PANEL,
     pressed_color: ERROR,
-    border_color: ERROR,
-    border_width: 1,
+    border: (ERROR, 1),
     border_radius: 8,
     font_size: 12,
     text_color: TEXT
@@ -333,8 +325,7 @@ fn compose_state_card(model: model!(InteractionModel)) -> Entity {
     height: 36,
     normal_color: PANEL,
     pressed_color: ERROR,
-    border_color: ERROR,
-    border_width: 1,
+    border: (ERROR, 1),
     border_radius: 8,
     font_size: 12,
     text_color: TEXT
@@ -349,8 +340,7 @@ fn compose_state_card(model: model!(InteractionModel)) -> Entity {
     height: 36,
     normal_color: PANEL,
     pressed_color: PANEL,
-    border_color: MUTED,
-    border_width: 1,
+    border: (MUTED, 1),
     border_radius: 8,
     font_size: 12,
     text_color: TEXT
@@ -364,8 +354,7 @@ fn compose_state_card(model: model!(InteractionModel)) -> Entity {
     height: 36,
     normal_color: PANEL,
     pressed_color: PANEL,
-    border_color: MUTED,
-    border_width: 1,
+    border: (MUTED, 1),
     border_radius: 8,
     font_size: 12,
     text_color: TEXT
@@ -376,8 +365,7 @@ fn compose_state_card(model: model!(InteractionModel)) -> Entity {
                     id: "interaction_focus_target",
                     height: 34,
                     bg_color: BACKGROUND,
-                    border_color: BORDER,
-                    border_width: 1,
+                    border: (BORDER, 1),
                     border_radius: 8
                 ) [
                     Placeholder("Tap to focus, then type"),
@@ -388,8 +376,7 @@ fn compose_state_card(model: model!(InteractionModel)) -> Entity {
                     height: 34,
                     normal_color: ColorToken::SurfaceVariant,
                     pressed_color: RAISED,
-                    border_color: BORDER,
-                    border_width: 1,
+                    border: (BORDER, 1),
                     border_radius: 8,
                     font_size: 12,
                     text_color: TEXT
@@ -409,12 +396,11 @@ fn compose_motion_card(model: model!(InteractionModel)) -> Entity {
                 },
     min_width: 250,
     min_height: 278,
-    padding: Padding::all(14),
+    padding: 14,
     row_gap: 9,
     clip_children: true,
     bg_color: PANEL_ALT,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 10
     ) {
                 Text (
@@ -435,7 +421,6 @@ fn compose_motion_card(model: model!(InteractionModel)) -> Entity {
                     Button (
     "Drag",
     id: "interaction_drag_target",
-    position: Position::Absolute,
     left: ${ Fixed::from_int(24) + model.drag_x() },
     top: ${ Fixed::from_int(27) + model.drag_y() },
     frame: (92, 40),
@@ -450,10 +435,9 @@ fn compose_motion_card(model: model!(InteractionModel)) -> Entity {
                     Row (
     id: "interaction_bubble_parent",
     grow: 1,
-    padding: Padding::all(7),
+    padding: 7,
     bg_color: ColorToken::SurfaceVariant,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 8
     ) on Tap { model.record_parent_tap(); }
                     {
@@ -479,8 +463,7 @@ fn compose_motion_card(model: model!(InteractionModel)) -> Entity {
     frame: (88, 58),
     normal_color: ColorToken::SurfaceVariant,
     pressed_color: RAISED,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 8,
     font_size: 12,
     text_color: TEXT
@@ -515,12 +498,11 @@ fn compose_controls_card(model: model!(InteractionModel)) -> Entity {
                 },
     min_width: 250,
     min_height: 278,
-    padding: Padding::all(14),
+    padding: 14,
     row_gap: 12,
     clip_children: true,
     bg_color: PANEL,
-    border_color: BORDER,
-    border_width: 1,
+    border: (BORDER, 1),
     border_radius: 10
     ) {
                 Text (
@@ -568,7 +550,7 @@ fn compose_controls_card(model: model!(InteractionModel)) -> Entity {
                     id: "interaction_control_status",
                     width: Dimension::FULL,
                     height: @id(interaction_lab_grid).width {
-                        if interaction_lab_grid.width < Fixed::from_int(400) { 52 } else { 28 }
+                        if interaction_lab_grid.width < 400 { 52 } else { 28 }
                     },
                     wrap: FlexWrap::Wrap,
                     row_gap: 4,
@@ -609,7 +591,7 @@ fn compose_controls_card(model: model!(InteractionModel)) -> Entity {
                     id: "interaction_feedback_status",
                     "Cursor and rotary feedback · live input",
                     height: 32,
-                    padding: Padding::all(10),
+                    padding: 10,
                     bg_color: RAISED,
                     border_radius: 8,
                     font_size: 12,
@@ -633,7 +615,7 @@ pub(super) fn build_widgets(model: model!(InteractionModel)) {
                 id: "interaction_lab_document",
                 frame: (Dimension::FULL, Dimension::Content),
                 min_height: Dimension::FULL,
-                padding: Padding::all(18),
+                padding: 18,
                 row_gap: 12
             ) {
                 compose_header (model)

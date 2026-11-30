@@ -12,29 +12,26 @@ use crate::ui::widgets::{
 const ITEM_COUNT: u32 = 50;
 const FORM_BUTTON: StylePreset = style!(grow: 1, height: 40, border_radius: 20);
 
-fn tab_panel() -> StylePreset {
-    style!(
-    position: Position::Absolute,
+const TAB_PANEL: StylePreset = style!(
     left: 0,
     top: 0,
     frame: Dimension::FULL,
     bg_color: ColorToken::SurfaceVariant
-    )
-}
+);
 
 #[compose]
 pub fn build_widgets() {
     //~focus-start
-    let tab_label = style!(
-    grow: 1,
-    height: Dimension::FULL,
-    text_color: ColorToken::OnSurface,
-    paragraph: ParagraphStyle::label()
+    const TAB_LABEL: StylePreset<Text> = style!(
+        grow: 1,
+        height: Dimension::FULL,
+        text_color: ColorToken::OnSurface,
+        paragraph: ParagraphStyle::label()
     );
     ui! {
         Column (
             bg_color: ColorToken::Surface,
-            padding: Padding::all(16),
+            padding: 16,
             row_gap: 10
         ) {
             Column (
@@ -66,17 +63,17 @@ pub fn build_widgets() {
                 Text (
                     "List",
                     id: "widgets_tab_list",
-                    style: tab_label.clone()
+                    style: TAB_LABEL
                 )
                 Text (
                     "Controls",
                     id: "widgets_tab_form",
-                    style: tab_label.clone()
+                    style: TAB_LABEL
                 )
                 Text (
                     "Theme",
                     id: "widgets_tab_theme",
-                    style: tab_label
+                    style: TAB_LABEL
                 )
             }
             View (
@@ -88,7 +85,7 @@ pub fn build_widgets() {
             ) {
                 LazyList (
                     id: "widgets_list",
-                    style: tab_panel(),
+                    style: TAB_PANEL,
                     items: ITEM_COUNT,
                     item_extent: Fixed::from_int(NUMBERED_ROW_HEIGHT)
                 ) [
@@ -107,8 +104,8 @@ pub fn build_widgets() {
                     },
                 ] on CreateCell(create_numbered_row::callback(Dimension::px(14)))
                 Column (
-                    style: tab_panel(),
-                    padding: Padding::all(18),
+                    style: TAB_PANEL,
+                    padding: 18,
                     row_gap: 12
                 ) [
                     TabContent {
@@ -205,8 +202,8 @@ pub fn build_widgets() {
                     }
                 }
                 Column (
-                    style: tab_panel(),
-                    padding: Padding::all(18),
+                    style: TAB_PANEL,
+                    padding: 18,
                     row_gap: 8
                 ) [
                     TabContent {
