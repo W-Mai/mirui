@@ -474,3 +474,87 @@ fn zero_grow_page_fills_viewport_and_propagates_scroll_flexibility() {
     // Footer hugs 16px height at bottom (y = 10 + 20 + 6 + 72 + 6 = 114)
     assert_eq!(rect("footer"), Rect::new(10, 114, 180, 16));
 }
+
+#[test]
+fn const_style_padding_border_and_implicit_absolute_work() {
+    use mirui::ui::ComputedRect;
+
+    const CARD: StylePreset = style!(
+        padding: 12,
+        bg_color: ColorToken::SurfaceVariant,
+        border: (Color::rgb(10, 20, 30), 2),
+        frame: (Dimension::FULL, 48),
+        font_size: 14
+    );
+    const BADGE: StylePreset = style!(
+        padding: (10, 4),
+        left: 16,
+        top: 12,
+        bg_color: Color::rgb(40, 50, 60)
+    );
+
+    #[compose]
+    fn phase2_page() {
+        ui! {
+            Stack (padding: (8, 6), id: "root") {
+                View (style: CARD, id: "card")
+                View (style: BADGE, frame: (30, 18), id: "badge")
+                View (padding: 6, border: (Color::rgb(200, 20, 20), 3), left: 24, top: 40, frame: (40, 20), id: "shorthand")
+                View (border_width: 4, border_color: Color::rgb(20, 20, 200), frame: (20, 20), id: "ordered_border")
+                View (border_color: Color::rgb(20, 200, 20), frame: (20, 20), id: "default_width_border")
+                View (position: Position::Flex, left: 99, frame: (20, 20), id: "explicit_flex")
+            }
+        };
+    }
+
+    let mut app = App::headless(200, 140);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    app.compose(root, phase2_page());
+    app.render().unwrap();
+
+    let style_of = |id| {
+        app.world
+            .get::<Style>(app.world.find_by_id(id).unwrap())
+            .unwrap()
+            .clone()
+    };
+    let rect_of = |id| {
+        app.world
+            .get::<ComputedRect>(app.world.find_by_id(id).unwrap())
+            .unwrap()
+            .0
+    };
+
+    assert_eq!(style_of("root").layout.padding, Padding::hv_px(8, 6));
+
+    let card = style_of("card");
+    assert_eq!(card.layout.padding, Padding::px(12));
+    assert_eq!(card.bg_color, Some(ColorToken::SurfaceVariant.into()));
+    assert_eq!(card.border_color, Some(Color::rgb(10, 20, 30).into()));
+    assert_eq!(card.border_width, 2);
+    assert_eq!(card.font_size, FontSize::Pixels(14));
+
+    let badge = style_of("badge");
+    assert_eq!(badge.layout.padding, Padding::hv_px(10, 4));
+    assert_eq!(badge.layout.position, Position::Absolute);
+    assert_eq!(rect_of("badge"), Rect::new(16, 12, 30, 18));
+
+    let shorthand = style_of("shorthand");
+    assert_eq!(shorthand.layout.padding, Padding::px(6));
+    assert_eq!(shorthand.layout.position, Position::Absolute);
+    assert_eq!(shorthand.border_color, Some(Color::rgb(200, 20, 20).into()));
+    assert_eq!(shorthand.border_width, 3);
+    assert_eq!(rect_of("shorthand"), Rect::new(24, 40, 40, 20));
+
+    let ordered = style_of("ordered_border");
+    assert_eq!(ordered.border_color, Some(Color::rgb(20, 20, 200).into()));
+    assert_eq!(ordered.border_width, 4);
+
+    let default_w = style_of("default_width_border");
+    assert_eq!(default_w.border_color, Some(Color::rgb(20, 200, 20).into()));
+    assert_eq!(default_w.border_width, 1);
+
+    let explicit_flex = style_of("explicit_flex");
+    assert_eq!(explicit_flex.layout.position, Position::Flex);
+}

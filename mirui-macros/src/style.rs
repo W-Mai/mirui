@@ -193,9 +193,7 @@ impl Field {
 
     fn preset_value(&self, name: &str, value: &Expr) -> TokenStream {
         match self.convert {
-            Convert::Color => {
-                quote! { ::core::convert::Into::into(#value) }
-            }
+            Convert::Color => color(value),
             Convert::FontStack if name == "font" => quote! {
                 Some(::mirui::render::font::FontStack::new(::core::convert::Into::into(#value)))
             },
@@ -211,6 +209,9 @@ impl Field {
                 ) =>
             {
                 quote! { ::mirui::ui::FontSize::pixels(#value) }
+            }
+            Convert::FontSize if matches!(type_prefix(value).as_deref(), Some("FontSize")) => {
+                quote! { #value }
             }
             Convert::FontSize => quote! { ::core::convert::Into::into(#value) },
             Convert::Fixed => fixed(value),
@@ -266,6 +267,26 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             }
             continue;
         }
+        if key == "border" {
+            if !seen.insert("border_color") || !seen.insert("border_width") {
+                return Err(syn::Error::new(name.span(), "duplicate style field"));
+            }
+            match &value {
+                Expr::Tuple(tuple) if tuple.elems.len() == 2 => {
+                    let color = optional_color(&tuple.elems[0]);
+                    let width = fixed(&tuple.elems[1]);
+                    common.push(quote! { border_color: Some(#color) });
+                    common.push(quote! { border_width: Some(#width) });
+                }
+                other => {
+                    return Err(syn::Error::new(
+                        other.span(),
+                        "`border` must be a two-element tuple: (color, width)",
+                    ));
+                }
+            }
+            continue;
+        }
         let mut resolved = fields(&key).peekable();
         if resolved.peek().is_none() {
             return Err(syn::Error::new(name.span(), "unknown style field"));
@@ -280,7 +301,11 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 return Err(syn::Error::new(name.span(), "duplicate style field"));
             }
             let field_name = format_ident!("{}", field.key);
-            let converted = field.preset_value(&key, &value);
+            let converted = if key == "padding" {
+                padding(&value)?
+            } else {
+                field.preset_value(&key, &value)
+            };
             match field.target {
                 Target::Text if key == "line_height" => line_height = Some(value.clone()),
                 Target::Text => paragraph = Some(converted),
@@ -302,6 +327,9 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 _ => common.push(quote! { #field_name: Some(#converted) }),
             }
         }
+    }
+    if (seen.contains("left") || seen.contains("top")) && !seen.contains("position") {
+        common.push(quote! { position: Some(::mirui::ui::layout::Position::Absolute) });
     }
     if let Some(line_height) = line_height {
         let paragraph_value =
@@ -339,11 +367,48 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     })
 }
 
+pub(crate) fn padding(value: &Expr) -> syn::Result<TokenStream> {
+    match value {
+        Expr::Tuple(tuple) => {
+            if tuple.elems.len() != 2 {
+                return Err(syn::Error::new(
+                    tuple.span(),
+                    "`padding` tuple must have exactly two elements: (horizontal, vertical)",
+                ));
+            }
+            let horizontal = dimension(&tuple.elems[0]);
+            let vertical = dimension(&tuple.elems[1]);
+            Ok(quote! { ::mirui::ui::layout::Padding::hv_dim(#horizontal, #vertical) })
+        }
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(number),
+            ..
+        }) if matches!(number.suffix(), "" | "i32" | "u16") => {
+            let number = as_i32(number);
+            Ok(quote! { ::mirui::ui::layout::Padding::px(#number) })
+        }
+        other if matches!(type_prefix(other).as_deref(), Some("Dimension")) => {
+            Ok(quote! { ::mirui::ui::layout::Padding::from_dim(#other) })
+        }
+        other => Ok(quote! { #other }),
+    }
+}
+
+fn color(value: &Expr) -> TokenStream {
+    match type_prefix(value).as_deref() {
+        Some("ColorToken") => quote! { ::mirui::ui::theme::ThemedColor::Token(#value) },
+        Some("Color") => quote! { ::mirui::ui::theme::ThemedColor::Raw(#value) },
+        Some("ThemedColor") => quote! { #value },
+        _ => quote! { ::core::convert::Into::into(#value) },
+    }
+}
+
 fn optional_color(value: &Expr) -> TokenStream {
     if matches!(value, Expr::Path(path) if path.path.is_ident("None")) {
         quote! { None }
     } else {
-        quote! { Some(::core::convert::Into::into(#value)) }
+        let color = color(value);
+        quote! { Some(#color) }
     }
 }
 
@@ -356,6 +421,8 @@ fn dimension(value: &Expr) -> TokenStream {
     {
         let number = as_i32(number);
         quote! { ::mirui::types::Dimension::px(#number) }
+    } else if matches!(type_prefix(value).as_deref(), Some("Dimension")) {
+        quote! { #value }
     } else {
         quote! { ::mirui::types::Dimension::from(#value) }
     }
@@ -376,8 +443,27 @@ fn fixed(value: &Expr) -> TokenStream {
         }) if matches!(number.suffix(), "" | "f32") => {
             quote! { ::mirui::types::Fixed::from_f32(#number) }
         }
+        other if matches!(type_prefix(other).as_deref(), Some("Fixed")) => {
+            quote! { #other }
+        }
         _ => quote! { ::mirui::types::Fixed::from(#value) },
     }
+}
+
+fn type_prefix(expr: &Expr) -> Option<String> {
+    let path = match expr {
+        Expr::Path(path) => &path.path,
+        Expr::Call(call) => match call.func.as_ref() {
+            Expr::Path(path) => &path.path,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let len = path.segments.len();
+    if len < 2 {
+        return None;
+    }
+    Some(path.segments[len - 2].ident.to_string())
 }
 
 fn as_i32(number: &syn::LitInt) -> TokenStream {

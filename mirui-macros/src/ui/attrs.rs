@@ -14,6 +14,8 @@ impl MiruiRune {
         let mut classes = None;
         let mut style_fields = std::collections::BTreeSet::new();
         let mut frame_set = false;
+        let mut border_set = false;
+        let mut static_border_color: Option<proc_macro2::TokenStream> = None;
         let mut errors = Vec::new();
         let mut component_inserts = Vec::new();
         let mut component_fields = Vec::new();
@@ -185,6 +187,71 @@ impl MiruiRune {
                     syn::Error::new(
                         attr_span,
                         format!("duplicate `{name}` attribute (already set by `frame`)"),
+                    )
+                    .to_compile_error(),
+                );
+                continue;
+            }
+            if name == "border" {
+                if attr.reactive {
+                    errors.push(
+                        syn::Error::new(
+                            attr_span,
+                            "`border` does not support reactive `$` binding; bind `border_color` and `border_width` separately",
+                        )
+                        .to_compile_error(),
+                    );
+                    continue;
+                }
+                if crate::layout_reactive::is_layout_placeholder(&attr.value) {
+                    errors.push(
+                        syn::Error::new(
+                            attr_span,
+                            "`border` does not support layout-responsive `@` binding; bind `border_color` and `border_width` separately",
+                        )
+                        .to_compile_error(),
+                    );
+                    continue;
+                }
+                if border_set
+                    || style_fields.contains("border_color")
+                    || style_fields.contains("border_width")
+                {
+                    errors.push(
+                        syn::Error::new(
+                            attr_span,
+                            "duplicate `border_color` or `border_width` attribute (conflicts with `border`)",
+                        )
+                        .to_compile_error(),
+                    );
+                    continue;
+                }
+                match value {
+                    syn::Expr::Tuple(tuple) if tuple.elems.len() == 2 => {
+                        border_set = true;
+                        style_fields.insert("border_color");
+                        style_fields.insert("border_width");
+                        let color = &tuple.elems[0];
+                        let width = &tuple.elems[1];
+                        builder_calls.push(quote! { .border(#color, #width) });
+                    }
+                    other => {
+                        errors.push(
+                            syn::Error::new_spanned(
+                                other,
+                                "`border` must be a two-element tuple: (color, width)",
+                            )
+                            .to_compile_error(),
+                        );
+                    }
+                }
+                continue;
+            }
+            if border_set && matches!(name.as_str(), "border_color" | "border_width") {
+                errors.push(
+                    syn::Error::new(
+                        attr_span,
+                        format!("duplicate `{name}` attribute (already set by `border`)"),
                     )
                     .to_compile_error(),
                 );
@@ -388,7 +455,18 @@ impl MiruiRune {
             for field in style::fields(&name).filter(|field| field.target == style::Target::Layout)
             {
                 let key = quote::format_ident!("{}", field.key);
-                let value = field.layout_value(value, false);
+                let value = if name == "padding" {
+                    match style::padding(value) {
+                        Ok(expr) => expr,
+                        Err(error) => {
+                            errors.push(error.to_compile_error());
+                            is_layout = true;
+                            continue;
+                        }
+                    }
+                } else {
+                    field.layout_value(value, false)
+                };
                 layout_fields.push(quote! { #key: #value });
                 is_layout = true;
             }
@@ -399,7 +477,7 @@ impl MiruiRune {
 
             if style::fields(&name).any(|field| field.target == style::Target::Common) {
                 if name == "border_color" {
-                    builder_calls.push(quote! { .border(#value, 1) });
+                    static_border_color = Some(quote! { #value });
                 } else {
                     let name = quote::format_ident!("{name}");
                     builder_calls.push(quote! { .#name(#value) });
@@ -432,8 +510,8 @@ impl MiruiRune {
                     }
                     WidgetKind::Layout | WidgetKind::IllegalLowercase => {
                         let mut msg = format!("unknown widget attribute `{unknown}`");
-                        let candidates =
-                            style::common_names().chain(["text", "image", "id", "style", "class"]);
+                        let candidates = style::common_names()
+                            .chain(["frame", "border", "text", "image", "id", "style", "class"]);
                         if let Some(hint) = crate::diag::closest(unknown, candidates, 2) {
                             msg.push_str(&format!(". did you mean `{hint}`?"));
                         }
@@ -441,6 +519,19 @@ impl MiruiRune {
                     }
                 },
             }
+        }
+        if let Some(color) = static_border_color {
+            if style_fields.contains("border_width") {
+                builder_calls.push(quote! { .border_color(#color) });
+            } else {
+                builder_calls.push(quote! { .border(#color, 1) });
+            }
+        }
+        if (style_fields.contains("left") || style_fields.contains("top"))
+            && !style_fields.contains("position")
+        {
+            style_fields.insert("position");
+            layout_fields.push(quote! { position: ::mirui::ui::layout::Position::Absolute });
         }
         if let Some(line_height) = text_line_height {
             let paragraph = text_paragraph_value.unwrap_or_else(|| {
