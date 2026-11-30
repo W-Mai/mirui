@@ -115,3 +115,29 @@ fn perspective_preserves_an_intentional_open_cell() {
         assert_eq!(tile.sample_depth(12, 12), Some(Fixed::MAX));
     });
 }
+
+#[test]
+fn draw_faces_reports_exposed_axis_and_side() {
+    let levels = [SparseLevel::new(1, &[0, 3, 6, 9], &BLOCK).unwrap()];
+    let source =
+        PreparedSpriteStack::new([3, 1, 3], [256, 0, 256], 256, &[[255, 0, 0, 255]], &levels)
+            .unwrap();
+    let stack = SolidStack::new(&source, 24).unwrap();
+    let mut frame = Frame::new(24, 24).unwrap();
+    let mut workspace = Workspace::new(24, 24).unwrap();
+    let mut seen = [[false; 2]; 3];
+
+    workspace.with_canvas(&mut frame, |tile| {
+        tile.clear_depth();
+        stack.draw_faces(
+            tile,
+            &camera(Fixed64::ZERO),
+            &pose(),
+            |rgba, _, axis, side| {
+                seen[axis][usize::from(side)] = true;
+                u32::from_le_bytes(rgba)
+            },
+        );
+    });
+    assert_eq!(seen, [[true; 2]; 3]);
+}

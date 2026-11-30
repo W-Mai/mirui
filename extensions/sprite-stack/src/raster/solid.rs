@@ -79,6 +79,21 @@ impl<'a> SolidStack<'a> {
         transform: &StackTransform,
         mut shade: impl FnMut([u8; 4], usize) -> u32,
     ) {
+        self.draw_faces(tile, projection, transform, |rgba, index, _, _| {
+            shade(rgba, index)
+        });
+    }
+
+    /// Draw exposed voxel faces, passing each face's local axis (`0` = X, `1` = Y, `2` = Z)
+    /// and direction (`true` for the positive face, `false` for the negative face) so callers
+    /// can apply directional lighting without duplicating geometry.
+    pub fn draw_faces(
+        &self,
+        tile: &mut SceneCanvas<'_, '_>,
+        projection: &Projection,
+        transform: &StackTransform,
+        mut shade: impl FnMut([u8; 4], usize, usize, bool) -> u32,
+    ) {
         let extent = self.source.extent().map(usize::from);
         let [right, forward, up] = transform.axes.map(|axis| axis.map(|v| v * transform.scale));
         let steps = [
@@ -102,7 +117,7 @@ impl<'a> SolidStack<'a> {
             for sample in level.layer(z).expect("validated layer index") {
                 let cell = [usize::from(sample.x), usize::from(sample.y), z];
                 let index = usize::from(sample.color);
-                let color = shade(palette[index], index) | 0xff00_0000;
+                let rgba = palette[index];
                 let base = array::from_fn(|i| {
                     origin[i]
                         + steps[0][i] * i32::from(sample.x)
@@ -125,6 +140,7 @@ impl<'a> SolidStack<'a> {
                                 continue;
                             }
                         }
+                        let color = shade(rgba, index, axis, side) | 0xff00_0000;
                         let a = if side { add(base, step) } else { base };
                         let b = add(a, u);
                         draw_quad(tile, projection, [a, b, add(b, v), add(a, v)], color);
