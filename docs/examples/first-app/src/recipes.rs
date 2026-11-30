@@ -284,7 +284,6 @@ pub fn install_recipe<B: Surface, F: RendererFactory<B>>(
 fn mini_window_scene() {
     ui! {
         Column (
-            grow: 1,
             padding: 20,
             row_gap: 12,
             text_color: ColorToken::OnSurface
@@ -350,7 +349,6 @@ impl MiniSwitch {
 fn mini_state_scene(state: model!(MiniSwitch)) {
     ui! {
         Column (
-            grow: 1,
             padding: 20,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -476,7 +474,7 @@ fn note_row(notes: model!(MiniNotes), id: ModelItemId, item: model!(NoteItem)) -
 #[compose]
 fn mini_list_scene(notes: model!(MiniNotes), draft: model!(TextDocument)) {
     ui! {
-        Column (grow: 1, padding: 16, row_gap: 8, text_color: ColorToken::OnSurface) {
+        Column (padding: 16, row_gap: 8, text_color: ColorToken::OnSurface) {
             Row (height: 36, column_gap: 8) {
                 TextInput (
                     grow: 1,
@@ -541,7 +539,6 @@ fn status_badge(title: prop!(String), active: prop!(bool), pill: model!(MiniPill
 fn mini_style_scene(pill: model!(MiniPill)) {
     ui! {
         Column (
-            grow: 1,
             padding: 20,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -602,7 +599,6 @@ impl SavedCount {
 fn mini_storage_scene(counter: model!(SavedCount)) {
     ui! {
         Column (
-            grow: 1,
             padding: 20,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -675,7 +671,6 @@ impl Gauge {
 fn reactive_scene(gauge: model!(Gauge)) {
     ui! {
         Column (
-            grow: 1,
             padding: 20,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -765,7 +760,6 @@ impl FlexDeck {
 fn layout_scene(deck: model!(FlexDeck)) {
     ui! {
         Column (
-            grow: 1,
             padding: 18,
             row_gap: 12,
             text_color: ColorToken::OnSurface
@@ -867,7 +861,6 @@ impl SpringTabs {
 fn spring_scene(tabs: model!(SpringTabs), reduced: bool) {
     ui! {
         Column (
-            grow: 1,
             padding: 20,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -1019,7 +1012,6 @@ fn paint_glyph(glyph: component!(), paint: paint!()) {
 fn vector_scene() {
     ui! {
         Column (
-            grow: 1,
             padding: 18,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -1131,7 +1123,6 @@ impl CurveRoute {
 fn curve_scene(route: model!(CurveRoute)) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             row_gap: 10,
             text_color: ColorToken::OnSurface
@@ -1235,7 +1226,6 @@ fn scroll_button(label: &'static str, list: Entity, y: i32, primary: bool) -> En
 fn scroll_scene(reduced: bool) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             row_gap: 10,
             text_color: ColorToken::OnSurface
@@ -1291,7 +1281,6 @@ impl OverflowDemo {
 fn typo_ellipsis_scene(mode: model!(OverflowDemo)) {
     ui! {
         Column (
-            grow: 1,
             padding: 18,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -1352,7 +1341,6 @@ fn register_arc<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> PathI
 fn curved_title(arc: PathId) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             justify: JustifyContent::Center
         ) {
@@ -1393,7 +1381,6 @@ fn register_lines<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> Pat
 fn multiline_label(lines: PathId) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             justify: JustifyContent::Center
         ) {
@@ -1475,7 +1462,6 @@ impl RangeControl {
 fn typo_range_scene(state: model!(RangeControl)) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             row_gap: 10,
             text_color: ColorToken::OnSurface
@@ -1543,7 +1529,6 @@ fn selectable_path(first: PathId, second: PathId) {
 
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             row_gap: 10,
             text_color: ColorToken::OnSurface
@@ -1619,7 +1604,6 @@ fn elastic_baseline(amplitude: Signal<Fixed>) {
 
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             row_gap: 10,
             text_color: ColorToken::OnSurface
@@ -1668,7 +1652,6 @@ fn elastic_baseline(amplitude: Signal<Fixed>) {
 fn bendable_label(path: PathId) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             justify: JustifyContent::Center
         ) {
@@ -1746,7 +1729,6 @@ fn caret_overlay(entity: entity!(), geometries: res!(Outputs<TextGeometry>), pai
 fn typo_carets_scene(arc: PathId) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             justify: JustifyContent::Center
         ) {
@@ -1838,7 +1820,6 @@ fn search_view() {}
 fn editor_shared_scene(form: model!(SearchForm)) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             row_gap: 10,
             justify: JustifyContent::SpaceBetween,
@@ -2005,7 +1986,6 @@ fn build_stack_page(
 fn nav_stack_scene(path: model!(NavigationPath<StackRoute>), reduced: bool) {
     ui! {
         Column (
-            grow: 1,
             padding: 18,
             row_gap: 10,
             text_color: ColorToken::OnSurface
@@ -2131,7 +2111,6 @@ fn create_view_page(event: event!(ViewCreatePage<ViewPage>)) -> Entity {
 fn nav_pageview_scene(session: model!(ViewSession), reduced: bool) {
     ui! {
         Column (
-            grow: 1,
             padding: 18,
             row_gap: 10,
             text_color: ColorToken::OnSurface
@@ -2213,7 +2192,6 @@ impl NicheState {
 fn compose_niche_scene(state: model!(NicheState)) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             justify: JustifyContent::Center,
             text_color: ColorToken::OnSurface
@@ -2253,7 +2231,6 @@ fn state_at_scene() {
     ui! {
             Column (
     container: true,
-    grow: 1,
     padding: 18,
     justify: JustifyContent::SpaceBetween,
     text_color: ColorToken::OnSurface
@@ -2346,7 +2323,6 @@ impl SurfaceProbe {
 fn porting_inspector_scene(probe: model!(SurfaceProbe)) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -2478,7 +2454,6 @@ fn drag_puck(event: event!(DragMove), lab: model!(GestureLab)) {
 fn events_playground_scene(lab: model!(GestureLab)) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -2601,7 +2576,6 @@ impl ControlDeck {
 fn controls_gallery_scene(deck: model!(ControlDeck)) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -2749,7 +2723,6 @@ fn clipboard_toolbar(editor: Entity) -> Entity {
 fn clipboard_lab_scene(bench: model!(ClipboardBench)) {
     ui! {
         Column (
-            grow: 1,
             padding: 16,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
@@ -2830,7 +2803,6 @@ fn mirror_preview(item: component!(), outputs: res!(Outputs<WidgetTexture>), pai
 fn offscreen_preview_scene(state: model!(MirrorCardState)) {
     ui! {
         Row (
-            grow: 1,
             padding: 16,
             column_gap: 12,
             align: AlignItems::Center,

@@ -164,10 +164,16 @@ For a full comparison of `#[model]`, `Signal<T>`, `#[component]`, `#[compose]`, 
 
 ## Reusable styles {#reusable-styles}
 
-`style!` produces a typed `StylePreset` of declared fields—including layout shorthands such as `frame: 24`, `frame: (w, h)`, and integer flex factors (`grow: 1`, `shrink: 0`). Apply a preset with `style:` and override individual fields directly on the widget.
+`style!` produces a typed `StylePreset` of declared fields—including `frame: 24`, `frame: (w, h)`, `padding: 12`, `padding: (h, v)`, `border: (color, width)`, implicit `Position::Absolute` on `left`/`top`, and integer flex factors (`grow: 1`, `shrink: 0`). Presets built from literals, `ColorToken::*`, `Color::rgb(...)`, `Dimension::*`, `Padding::px(...)`, and `ParagraphStyle::label()` are `const`-evaluable and live in read-only memory without runtime construction. Apply a preset with `style:` and override individual fields directly on the widget.
 
 ```rust,ignore
-const STEP: StylePreset = style!(grow: 1, height: 44, border_radius: 22);
+const STEP: StylePreset = style!(
+    grow: 1,
+    height: 44,
+    padding: (12, 8),
+    border: (ColorToken::Outline, 1),
+    border_radius: 22
+);
 
 ui! {
     Row (column_gap: 4) {
@@ -182,12 +188,12 @@ ui! {
 Combine multiple presets without heap allocation by passing a tuple `(A, B)` (up to 4 elements, allowing mixed generic and widget-specific presets) or a fixed-size array `[A, B]` to `style:`, or by calling `base.with(overlay)` in Rust code. Later entries override earlier entries, and inline widget attributes always win:
 
 ```rust,ignore
-let title = style!(font_size: 16, paragraph: ParagraphStyle::label());
+const TITLE: StylePreset<Text> = style!(font_size: 16, paragraph: ParagraphStyle::label());
 let badge = StylePreset::FIXED.with(style!(frame: (64, 24), border_radius: 12));
 
 ui! {
-    Column (style: [StylePreset::EXPAND, StylePreset::CENTER], padding: Padding::hv(12, 8)) {
-        Text ("Overview", style: (StylePreset::FILL_W, title))
+    Column (style: [StylePreset::EXPAND, StylePreset::CENTER], padding: (12, 8)) {
+        Text ("Overview", style: (StylePreset::FILL_W, TITLE))
         Button ("Sync", style: badge)
     }
 };

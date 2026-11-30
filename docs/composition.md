@@ -68,14 +68,18 @@ Six built-in layout primitives cover horizontal flow, vertical flow, Z-axis laye
 
 Sizing helpers and automatic layout propagation eliminate repetitive `grow: 1` and pixel-height boilerplate without changing `LayoutStyle` memory footprint:
 - **Root, content hugging & upward flex propagation**: `App::spawn_root()` defaults to `FlexDirection::Stack` with `AlignItems::Stretch`, so top-level `Auto`-sized pages fill the viewport without `grow: 1`. Non-empty containers hug their children instead of collapsing to `0 px`, and automatically propagate flexibility upward along any axis where a descendant expands (`Spacer`, `Scroll`, `LazyList`, `PageView`, `NavigationStack`, `StackViewport`, or explicit `grow > 0`). Only weighted splits (`grow: 2` vs `grow: 1`) or equal-width strips need explicit `grow`.
-- **`frame`**: `frame: 24` sets both `width` and `height` to `24`; `frame: (Dimension::FULL, 32)` sets width and height from a 2-tuple. `Button::size` stays reserved for `ButtonSize` density (`Compact` / `Regular` / `Custom`).
-- **`Dimension` & `Padding` constants**: `Dimension::ZERO`, `Dimension::FULL` (`100%`), `Dimension::HALF` (`50%`); `Padding::ZERO`, `Padding::all(v)`, `Padding::hv(h, v)`, `Padding::horizontal(h)`, `Padding::vertical(v)`.
-- **Integer flex factors & cross-axis stretch**: `grow: 1` and `shrink: 0` accept integer literals as well as floats. Setting `align: AlignItems::Stretch` on a `Column`, `Row`, or `Stack` stretches `Auto`-sized children—including `Text` and `Button`—across the container while respecting `min_*` and `max_*` bounds.
+- **Sizing, padding, border, and absolute shorthands**:
+  - `frame: 24` sets both `width` and `height` to `24`; `frame: (Dimension::FULL, 32)` sets width and height from a 2-tuple. `Button::size` stays reserved for `ButtonSize` density (`Compact` / `Regular` / `Custom`).
+  - `padding: 12` sets uniform pixel padding; `padding: (16, 8)` sets symmetric horizontal/vertical padding (equivalent to `Padding::hv(16, 8)`). `Padding` also provides `const` constructors `Padding::ZERO`, `Padding::px(v)`, `Padding::hv_px(h, v)`, `Padding::from_dim(d)`, `Padding::hv_dim(h, v)`, plus `Padding::all(v)`, `Padding::hv(h, v)`, `Padding::horizontal(h)`, `Padding::vertical(v)`.
+  - `border: (color, width)` sets `border_color` and `border_width` together (in both `ui!` and `style!`). `border_color` and `border_width` can also be written in either order without overwriting each other.
+  - Setting `left` or `top` without an explicit `position` automatically selects `Position::Absolute` (set `position: Position::Flex` to opt out).
+- **`Dimension` constants & `Fixed` integer comparisons**: `Dimension::ZERO`, `Dimension::FULL` (`100%`), `Dimension::HALF` (`50%`). `Fixed` compares directly against `i32` (for example `node.width < 400` in `@id(...)` responsive expressions).
+- **Integer flex factors & cross-axis stretch**: `grow: 1` and `shrink: 0` accept integer literals as well as floats. Setting `align: AlignItems::Stretch` on a `Column`, `Row`, or `Stack` stretches `Auto`-sized children—including `Text` and `Button`—across the container while respecting `min_*` and `max_*` bounds, moving `width: Dimension::FULL` from individual children onto the parent `Column`.
 - **Text sizing**: `Text` measures its own intrinsic width and wraps on a second pass against the resolved box width, so labels and wrapped paragraphs do not need hardcoded pixel heights. Put `align: AlignItems::Stretch` on a parent `Column` (or `style: StylePreset::FILL_W` on a single label) when text should span the available width, use `Spacer ()` or `style: StylePreset::EXPAND` inside a `Row`, and reserve explicit `width` / `frame` for fixed-width readouts.
 
 ```rust,ignore
 ui! {
-    Column (align: AlignItems::Stretch, padding: Padding::hv(12, 8), row_gap: 8) {
+    Column (align: AlignItems::Stretch, padding: (12, 8), row_gap: 8) {
         Row (align: AlignItems::Center) {
             Text ("Layers", font_size: 14)
             Spacer ()
@@ -83,7 +87,7 @@ ui! {
         }
         Scroll {
             // Claims all remaining vertical space automatically—zero `grow: 1` needed
-            Stack (style: StylePreset::CENTER) {
+            Stack (style: StylePreset::CENTER, border: (ColorToken::Outline, 1), border_radius: 10) {
                 Image (src: path!(M 0 0 H 32 V 32 H 0 Z), viewbox: 32, color: ColorToken::SurfaceVariant)
                 Text ("Centered badge", font_size: 12)
             }

@@ -260,8 +260,6 @@ pub(crate) fn task_list(
     let start = progress_ratio(tasks.completed(), tasks.total());
     ui! {
         Column (
-            grow: 1,
-            min_height: 0,
             padding: 18,
             row_gap: 9,
             text_color: ColorToken::OnSurface,
