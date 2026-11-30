@@ -49,6 +49,7 @@ function buildLlmsTxt(base, context) {
 - [Events & Callbacks](${origin}events.html) / [手势识别与事件回调](${origin}zh/events.html): Gesture recognition, bubbling, and \`#[event]\` handlers.
 - [Navigation & Motion](${origin}navigation.html) / [页面导航与物理动效](${origin}zh/navigation.html): \`FollowBounds\`, \`NavigationStack\`, \`PageView\`, springs, and tweens.
 - [Scrolling](${origin}scrolling.html) / [滚动容器与惯性控制](${origin}zh/scrolling.html): \`ScrollOffset\`, \`ScrollConfig\`, momentum, and nested scrollers.
+- [Theming & I18n](${origin}theming-i18n.html) / [主题色板与国际化](${origin}zh/theming-i18n.html): \`Theme\`, \`ColorToken\`, automatic \`WidgetState\` overlays, and static \`I18n\` / \`Locale\` switching.
 
 ## Views, Typography, Assets & Backends
 
@@ -57,6 +58,9 @@ function buildLlmsTxt(base, context) {
 - [Text Editing](${origin}text-editing.html) / [文本编辑与输入法](${origin}zh/text-editing.html): Custom text editors, selection geometry, and IME commit handling.
 - [Clipboard](${origin}clipboard.html) / [跨平台剪贴板](${origin}zh/clipboard.html): Cross-platform clipboard integration.
 - [Resources](${origin}resources.html) / [静态与托管资源池](${origin}zh/resources.html): \`ResourceManager\`, static/factory entries, and bounded caches.
+- [MIRX Media Assets](${origin}mirx-media.html) / [MIRX 媒体资产与编解码](${origin}zh/mirx-media.html): Checked \`IMAGE\`, \`FONT\`, and \`FRAMES\` containers, \`gen-mirx\`, \`DecodeRequest\`, and zero-allocation playback.
+- [2.5D Sprite Stack](${origin}sprite-stack.html) / [2.5D 堆叠精灵扩展](${origin}zh/sprite-stack.html): Layered MIRX atlases, procedural \`SolidStack\`, \`StackViewport\`, and \`SceneLayers::post_tile\`.
+- [Audio & PCM Mixing](${origin}audio.html) / [音频系统与整数 PCM](${origin}zh/audio.html): \`AudioPlugin\`, static \`AudioBank\`, integer \`AudioMixer<V>\`, and SDL/Web/embedded sinks.
 - [Shared Textures](${origin}shared-textures.html) / [跨线程纹理移交](${origin}zh/shared-textures.html): Cross-thread \`sync\` textures and device upload lifetimes.
 - [Persistence](${origin}persistence.html) / [状态快照与自动落盘](${origin}zh/persistence.html): \`PersistencePlugin\`, \`#[persist]\`, and storage backends.
 - [Porting Display & Input](${origin}porting.html) / [屏幕、输入与硬件加速移植](${origin}zh/porting.html): \`FramebufSurface\`, custom \`Surface\` + \`FramebufferAccess\`, double-buffered mirroring, touch/rotary/key input, \`compose_backend!\` 2D DMA engines, and \`no_std\` clocks/storage/audio.

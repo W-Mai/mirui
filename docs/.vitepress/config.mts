@@ -21,7 +21,7 @@ function navigation(zh: boolean) {
   return [
     { text: zh ? '教程' : 'Tutorial', link: zh ? '/zh/learn/' : '/learn/', activeMatch: '/learn/(?!recipes)' },
     { text: zh ? '常用写法' : 'Patterns', link: zh ? '/zh/learn/recipes' : '/learn/recipes', activeMatch: '/learn/recipes' },
-    { text: zh ? '指南' : 'Guides', link: zh ? '/zh/#guides' : '/#guides', activeMatch: '^/(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widget-events|navigation|scrolling|typography|text-editing|clipboard|resources|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|timing-diagnostics|ci)\\b' },
+    { text: zh ? '指南' : 'Guides', link: zh ? '/zh/#guides' : '/#guides', activeMatch: '^/(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widget-events|navigation|scrolling|theming-i18n|typography|text-editing|clipboard|resources|mirx-media|sprite-stack|audio|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|timing-diagnostics|ci)\\b' },
     { text: 'Gallery', link: 'https://mirui.rs/' },
     { text: 'API', link: api },
   ];
@@ -52,6 +52,7 @@ const sidebar = [
       { text: 'Building custom widgets', link: '/widget-events' },
       { text: 'Navigation and motion', link: '/navigation' },
       { text: 'Scrolling', link: '/scrolling' },
+      { text: 'Theming and i18n', link: '/theming-i18n' },
     ],
   },
   {
@@ -61,6 +62,9 @@ const sidebar = [
       { text: 'Text editing', link: '/text-editing' },
       { text: 'Clipboard', link: '/clipboard' },
       { text: 'Resources', link: '/resources' },
+      { text: 'MIRX media assets', link: '/mirx-media' },
+      { text: '2.5D Sprite Stack', link: '/sprite-stack' },
+      { text: 'Audio and PCM mixing', link: '/audio' },
       { text: 'Shared textures', link: '/shared-textures' },
       { text: 'Persistence', link: '/persistence' },
     ],
@@ -127,6 +131,7 @@ export default defineConfig({
               { text: '自定义控件与绘制', link: '/zh/widget-events' },
               { text: '页面导航与物理动效', link: '/zh/navigation' },
               { text: '滚动容器与惯性控制', link: '/zh/scrolling' },
+              { text: '主题色板与国际化', link: '/zh/theming-i18n' },
             ],
           },
           {
@@ -136,6 +141,9 @@ export default defineConfig({
               { text: '文本编辑与输入法', link: '/zh/text-editing' },
               { text: '跨平台剪贴板', link: '/zh/clipboard' },
               { text: '静态与托管资源池', link: '/zh/resources' },
+              { text: 'MIRX 媒体资产与编解码', link: '/zh/mirx-media' },
+              { text: '2.5D 堆叠精灵扩展', link: '/zh/sprite-stack' },
+              { text: '音频系统与整数 PCM', link: '/zh/audio' },
               { text: '跨线程纹理移交', link: '/zh/shared-textures' },
               { text: '状态快照与自动落盘', link: '/zh/persistence' },
             ],

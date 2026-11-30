@@ -430,8 +430,9 @@ Default features are `["quad-aa", "log-stderr"]`. Bare-metal MCU targets should 
 | --- | --- |
 | **Getting Started** | [Quick Start](docs/quickstart.md) · [Composition](docs/composition.md) · [Surface Sizing](docs/surface-sizing.md) |
 | **State & Events** | [State Management](docs/state-management.md) · [Model Collections](docs/model-collections.md) · [Events](docs/events.md) · [Widget Events](docs/widget-events.md) · [Resources](docs/resources.md) · [Persistence](docs/persistence.md) |
-| **UI & Text** | [Typography & Text Paths](docs/typography.md) · [Text Editing](docs/text-editing.md) · [Scrolling](docs/scrolling.md) · [Navigation](docs/navigation.md) · [Clipboard](docs/clipboard.md) |
-| **Backends & Performance** | [Backend Targets](docs/backend-targets.md) · [Backend Fallback](docs/backend-fallback.md) · [Shared Textures](docs/shared-textures.md) · [Porting](docs/porting.md) · [Timing Diagnostics](docs/timing-diagnostics.md) |
+| **UI & Text** | [Theming & I18n](docs/theming-i18n.md) · [Typography & Text Paths](docs/typography.md) · [Text Editing](docs/text-editing.md) · [Scrolling](docs/scrolling.md) · [Navigation](docs/navigation.md) · [Clipboard](docs/clipboard.md) |
+| **Media & Extensions** | [MIRX Media Assets](docs/mirx-media.md) · [2.5D Sprite Stack](docs/sprite-stack.md) · [Audio & PCM Mixing](docs/audio.md) · [Shared Textures](docs/shared-textures.md) |
+| **Backends & Performance** | [Backend Targets](docs/backend-targets.md) · [Backend Fallback](docs/backend-fallback.md) · [Porting](docs/porting.md) · [Timing Diagnostics](docs/timing-diagnostics.md) |
 | **Contributing** | [CI & Verification Guide](docs/ci.md) |
 
 ---

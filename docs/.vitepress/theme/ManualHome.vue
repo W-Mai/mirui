@@ -63,6 +63,7 @@ const catalog = computed(() => [
       { en: 'Events and callbacks', zh: '手势识别与事件回调', href: '/events.html', code: '#[event]' },
       { en: 'Navigation and motion', zh: '页面导航与物理动效', href: '/navigation.html', code: '#[animate]' },
       { en: 'Scrolling', zh: '滚动容器与惯性控制', href: '/scrolling.html', code: 'ScrollOffset' },
+      { en: 'Theming and i18n', zh: '主题色板与国际化', href: '/theming-i18n.html', code: 'ColorToken' },
     ],
   },
   {
@@ -75,6 +76,9 @@ const catalog = computed(() => [
       { en: 'Text editing', zh: '文本编辑与输入法', href: '/text-editing.html', code: 'TextEditing' },
       { en: 'Clipboard', zh: '跨平台剪贴板', href: '/clipboard.html', code: 'Clipboard' },
       { en: 'Resources', zh: '静态与托管资源池', href: '/resources.html', code: 'Handle<T>' },
+      { en: 'MIRX media assets', zh: 'MIRX 媒体资产与编解码', href: '/mirx-media.html', code: 'mirx' },
+      { en: '2.5D Sprite Stack', zh: '2.5D 堆叠精灵扩展', href: '/sprite-stack.html', code: 'SolidStack' },
+      { en: 'Audio and PCM mixing', zh: '音频系统与整数 PCM', href: '/audio.html', code: 'AudioPlugin' },
       { en: 'Shared textures', zh: '跨线程纹理移交', href: '/shared-textures.html', code: 'sync' },
       { en: 'Persistence', zh: '状态快照与自动落盘', href: '/persistence.html', code: '#[persist]' },
     ],

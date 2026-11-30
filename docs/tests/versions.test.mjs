@@ -33,7 +33,7 @@ test('version and language fallbacks stay within the requested version', () => {
   expect(chapterTarget(index, 'zh/', 'en')).toBe('/docs/0.57.0/');
 });
 
-test('all 20 reference guides have Chinese counterparts with 1:1 anchor parity', async () => {
+test('all 24 reference guides have Chinese counterparts with 1:1 anchor parity', async () => {
   const { existsSync, readFileSync } = await import('node:fs');
   const { resolve } = await import('node:path');
   const distIndex = resolve(import.meta.dir, '../.vitepress/dist/page-index.json');
@@ -41,8 +41,9 @@ test('all 20 reference guides have Chinese counterparts with 1:1 anchor parity',
   const built = JSON.parse(readFileSync(distIndex, 'utf8'));
   const guides = [
     'quickstart', 'state-management', 'composition', 'model-collections',
-    'events', 'widget-events', 'navigation', 'scrolling',
+    'events', 'widget-events', 'navigation', 'scrolling', 'theming-i18n',
     'typography', 'text-editing', 'clipboard', 'resources',
+    'mirx-media', 'sprite-stack', 'audio',
     'shared-textures', 'persistence', 'porting', 'surface-sizing',
     'backend-targets', 'backend-fallback', 'timing-diagnostics', 'ci',
   ];
