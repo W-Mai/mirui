@@ -182,9 +182,22 @@ app.with_event_capacity(
 
 ## 回调参数校验与延迟命令执行 {#prepared-callback-execution}
 
-`#[event]`、`#[system]` 与 `#[timer]` 共用同一套编译期与安装期访问计划校验器：若参数中存在组件/资源可变借用冲突，或混入了属于其他 `App` 的模型句柄，安装阶段即会拦截并输出结构化错误日志。
+`CommandCapacity` 从 `mirui::ecs` 与 `mirui::prelude` 导出，支持无分配的 `const` 构造，用强类型操作计数声明延迟命令容量（`insert`、`remove`、`despawn`、`insert_resource`、`remove_resource` 以及携带载荷的 `set`、`set_theme`、`emit`、`text_input`），不暴露底层字节对齐细节：
 
-在回调执行期间，`commands!()` 先将操作记录在当前回调专属的定长命令缓冲中；待回调函数体返回、所有参数借用全部释放后，执行器再按源码顺序依次提交命令。
+```rust
+use mirui::prelude::*;
+
+#[component]
+struct Marker;
+
+const COMMANDS: CommandCapacity = CommandCapacity::new()
+    .insert::<Marker>(1)
+    .despawn(2);
+```
+
+- **子树销毁（`commands.despawn(entity)`）**：在所有回调借用释放后移除目标实体及其 `Parent`/`Children` 子树，自动解除父节点关联、清理节点级 ID 与响应式绑定并标脏腾出的区域（已注册的 View 系统保持安装；尝试销毁当前 `App` 根节点或其祖先会记录警告并跳过；对过期实体重复销毁不会误删复用同一槽位的新实体）。
+- **编译期与安装期访问校验**：`#[event]`、`#[system]` 与 `#[timer]` 共用同一套访问计划校验器；组件/资源可变借用冲突或跨 `App` 混用声明式模型句柄会在安装期拦截并输出结构化错误日志（普通手动构造的 Rust 捕获值保留值语义，不扫描也不拒绝）。
+- **两阶段错误边界**：回调体先将命令写入定长命令缓冲，返回释放全部参数借用后再按源码顺序提交；记录超限会丢弃该批次，提交阶段失败返回 `CommandError::Commit` 并终止同批后续命令（已提交的更新及模型/资源变更不回滚，缓冲仍可复用）。`SystemScheduler::run_all` 返回 `Result<(), SystemRunError>`，定时器回调出错时同样推进周期进度并停止当批剩余定时器。
 
 ## 监听器选择与路由快照 {#listener-selection-and-notification-delivery}
 

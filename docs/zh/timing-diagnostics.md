@@ -134,16 +134,25 @@ driver.wait_previous()?;
 
 ## 渲染后端证据探针 (`Backend evidence`) {#backend-evidence}
 
-启用 `perf` 特性后，渲染后端会向有界追踪流写入精细的决策与传输证据：
-- **`output.target`**：记录每次离屏输出决策（`Unchanged` 复用已完成像素、`Reused` 复用可写存储、`Allocated` 新建存储、`CpuConsumerPreferred` 因存在 CPU 消费者而主动选择 CPU 生产，或 `Budget` / `WorkspaceUnavailable` / `WorkingSetProtected` 等拒绝原因）以及当時の `available_bytes` 剩余预算；
-- **`sdl.target.workspace`**：单独汇报因 SDL 目标回退工作区不足而导致的原生目标拒绝；
-- **离屏与传输区间**：`draw.offscreen.software`、`draw.offscreen.native`、`sdl.texture.upload(.bytes)`、`sdl.target.readback(.bytes)` 与 `sdl.target.writeback(.bytes)`；
-- **Linux DRM 翻页反馈**：将追踪令牌挂载在待决的 page flip 上，待收到内核 CRTC 翻页完成事件时记录硬件时钟域（`drm.monotonic` 或 `drm.realtime`）与刷新序号。
+启用 `perf` 特性后，渲染后端会向有界追踪流写入精细的决策、传输与呈现证据：
+
+- **`output.target`**：记录每次离屏输出决策（`Unchanged` 复用已完成像素、`Reused` 复用可写存储、`Allocated` 新建存储、`NotOffered` 表示渲染器未给出原生方案、`CpuConsumerPreferred` 因存在待读的 CPU 消费者而主动选择 CPU 生产，或 `Budget` / `ArithmeticOverflow` / `WorkspaceUnavailable` / `WorkspaceAllocation` / `AllocationFailed` / `Busy` / `HistoryFrozen` / `WorkingSetProtected` / `BackendError` 等拒绝与失败原因）。记录同时附带物理尺寸、有效缩放、历史策略、`available_bytes` 剩余准入预算以及将 64 位 `(entity_id, generation)` 无损打包为十进制字符串的 `resource` 字段（未知值与算术溢出导出为 `null`；原生拒绝后可能紧接着一次成功的 CPU 分配，统计时需将最终选中路径与拒绝尝试区分开）。
+- **`sdl.target.workspace`**：独立于输出池汇报 SDL 目标回退工作区拒绝原因（缺失工作区或所需/可用字节数），可按 operation 与物理尺寸辅助解释 `output.target` 的 `NotOffered` 结果。
+- **离屏与传输区间及字节记录**：`draw.offscreen.software` 与 `draw.offscreen.native` 按选中的渲染器拆分生产 span；`sdl.texture.create` 与 `sdl.texture.upload` 测量图像上传存储创建与共享上传调用；`sdl.target.readback` 测量原生回读；目标编辑拆分为 `sdl.target.edit`、`sdl.target.edit.body` 回调与 `sdl.target.writeback` 回写。配套的 `sdl.texture.upload.bytes`、`sdl.target.readback.bytes` 与 `sdl.target.writeback.bytes` 记录单次同步原生调用尝试传输的逻辑像素载荷字节数（`Issued` / `Failed` 仅代表同步调用返回状态，不代表 GPU 执行或屏幕显示完成；字形图集与渐变纹理不计入这些字节总数）。所有区间均为调用线程的包含式墙钟时间，重叠 span 不可直接相加。
+- **呈现提交与硬件反馈**：SDL 软件/GPU 在原生 `present` 处记录提交尝试（SDL GPU 额外单独记录显式 queue flush）；WGPU 记录队列提交、呈现调用、surface 获取与同步回读设备轮询（均不引入额外等待或回调）。Linux DRM 将追踪令牌挂载在待决的 page flip 上，待收到内核 CRTC 翻页完成事件时记录硬件时钟域（`drm.monotonic` 或 `drm.realtime`）、32 位原生刷新序号以及单独采样的回调时刻。Web Canvas 确认与嵌入式帧缓冲刷屏只保留既有 App 接收与墙钟 span，不提供硬件 scanout 时序反馈；第三方后端保持现有 `Surface` 契约，可按需复用上述 recorder 接口。
+
+所有内置决策探针在未启用 `perf` 时都会在编译期完全移除。
 
 ## 线程 CPU 耗时采样 {#thread-cpu-time}
 
-调用 `FpsSummaryPlugin::with_thread_cpu_time(true)`、`PerfReportPlugin::with_thread_cpu_time(true)` 或 `capture.set_thread_cpu_time(true)` 可在操作边界与提交/等待作用域处额外采集当前线程的实际 CPU 执行时间（Linux / Android / macOS / iOS 使用 `CLOCK_THREAD_CPUTIME_ID`，Windows 使用 `GetThreadTimes`；默认关闭）。
+调用 `FpsSummaryPlugin::with_thread_cpu_time(true)` 可在操作边界采集线程 CPU 时间（无需开启详细追踪）；`PerfReportPlugin::with_thread_cpu_time(true)` 还会同时为追踪到的提交与等待作用域采样；直接捕获模式则使用 `capture.set_thread_cpu_time(true)`。普通绘制 span 不读取线程 CPU 时钟，CPU 采样默认关闭。
+
+Linux、Android、macOS 与 iOS 使用 `CLOCK_THREAD_CPUTIME_ID`，Windows 汇总 `GetThreadTimes` 返回的当前线程内核态与用户态时间；读取失败、时钟回拨或不支持的平台（如 Web 与裸机目标）不返回样本，不会用墙钟时间或周期计数替代。原生线程 ID 会独立于逻辑 track ID 导出，仅在当前进程与捕获生命周期内有效。
+
+`TimingSample::instrumented` 与汇总里的 `instrumented_operations` 标识启用了详细追踪的操作。汇总上的 `thread_cpu_nanos()` 要求该组操作具备完整 CPU 样本覆盖；存在部分缺失时，可通过 `partial_thread_cpu_nanos()` 与 `cpu_samples()` 显式读取。墙钟时间减去线程 CPU 时间只是两项测量值之差，本身不能直接等同于 GPU 执行或某一特定等待原因。
 
 ## 诊断观察者自身开销 (`Observer cost`) {#observer-cost}
 
-为了防止性能分析工具自身的开销掩盖真实问题，追踪流会单独通过 `probe.aggregate`、`probe.encode`、`probe.sink`、`probe.drain` 与 `probe.report` 记录排空聚合、JSON 编码与报告回调所消耗的墙钟时间，并在下一次排空时交付。
+为了防止性能分析工具自身的开销掩盖真实问题，追踪流会通过 `probe.aggregate`、`probe.encode` 与 `probe.sink` 记录单次排空中互不重叠测量区间的累计墙钟时间（带 `intervals: disjoint-total` 标记，并非连续执行切片或 CPU 采样；`probe.encode` 不含 sink 调用，其余排空墙钟时间计入 `probe.drain`），并由 `probe.report` 单独测量汇总回调耗时。
+
+观察者记录由后续排空交付；仅导出观察者记录本身不会再次触发新一轮观察者报告。停止并最终排空会导出已知尾部，但最后一次 sink 调用本身无法被后续观察覆盖（元数据会显式标注该未覆盖尾部）。业务操作内部的记录追加、时钟读取与探针分支仍包含在插桩测量结果中，需要通过开关对照运行来量化。

@@ -106,7 +106,7 @@ for (source_rect, pixels) in region.tiles() {
 }
 ```
 
-也可以将 `ResourcePlugin`（配置底层 `AssetProvider` 与 `AssetCacheConfig` 块缓存）与 `ImageResourcesPlugin` 配合使用，或通过 `decoder.for_source(name, resolver)` 为无固定魔数头部的原始格式显式指定解码器：
+也可以将 `ResourcePlugin`（配置底层 `AssetProvider` 与 `AssetCacheConfig` 块缓存）与 `ImageResourcesPlugin` 配合使用：
 
 ```rust,ignore
 app.add_plugin(
@@ -126,6 +126,21 @@ app.add_plugin(
         .with_loader(|images| images.add_probed_loader(decoder)),
 );
 ```
+
+对于没有可识别魔数头部的原始格式，可通过 `decoder.for_source(name, resolver)` 将解码器显式绑定到指定字节源并返回 `BoundLoader`（同样用 `add_loader` 或 `add_probed_loader` 注册，不参与自动格式嗅探；重叠声明或未知提供方名会在 App 启动时报错）：
+
+```rust,ignore
+app.add_plugin(
+    ImageResourcesPlugin::empty().with_loader(|images| {
+        images.add_probed_loader(decoder.for_source("assets", |token| {
+            let id = token.strip_prefix("raw/")?;
+            Some(format!("images/{id}.raw").into())
+        }));
+    }),
+);
+```
+
+注意：`paint.draw`、`paint.read_pixels` 与场景重放遵循严格语义——遇到尚未就绪的像素源会返回 `ResourcePending`、保留脏区且不发布半成品离屏输出；自定义视图只有在显式调用 `paint.poll_draw(&command)` 并处理 `Poll::Pending` 时才会绘制替代占位内容。`with_decode_budget` 控制内置解码器的共享活动像素池（与资源索引 `values` 预算、元数据 `probes` 预算以及 `AssetCacheConfig` 源字节块缓存互相独立），池耗尽时返回 `ResourceLimit(Texture)` 而不会静默扩容。
 
 ### 保留已打开的数据源 (`take_source`) {#retaining-an-opened-source}
 

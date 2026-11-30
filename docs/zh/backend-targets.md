@@ -83,15 +83,39 @@ WGPU 帧附件决定渲染管线格式、采样数、裁剪边界与回读格式
 
 ## 源目标回读 (`Source reads`) {#source-reads}
 
-原生目标的 CPU 回读（`read_target_pixels`）在首次需要 CPU 像素时按需拉取并缓存在源端。尚未完成写入或仍处于活动绑定状态的目标会被拒绝回读。回读完成后，多个 CPU 消费者共享同一份缓存像素；只有在目标被重新写入并推进修订号后才会触发下一次回读。
+`Renderer::route` 对绘制请求分类，`prepare(request, route, cx)` 准备并保留就绪的源像素存储，随后 `submit(&PreparedDraw)` 消费该存储（`prepare` 不会跨返回值借用渲染器）。`RenderEngine<T>` 暴露相同的准备步骤，`compose_backend!` 会按声明路由转发分类、准备与提交，且仅在准备成功后才调用引擎的 `begin`。
+
+`poll_draw_request(request, text_run, cx)` 用调用方的任务上下文与可选 `TextRunIdentity` 串联同一套流程；处于 `Pending` 的准备绝不会提交。`draw_request` 与 `draw_text_run` 使用空唤醒器调用该入口，并在源未就绪时返回 `ResourcePending`。
+
+```rust
+use core::task::{Context, Poll};
+use mirui::render::{DrawRequest, RenderError, Renderer};
+
+fn poll_draw(
+    renderer: &mut dyn Renderer,
+    request: DrawRequest<'_, '_>,
+    cx: &mut Context<'_>,
+) -> Poll<Result<(), RenderError>> {
+    let route = renderer.route(&request)?;
+    let draw = core::task::ready!(renderer.prepare(request, route, cx))?;
+    Poll::Ready(renderer.submit(&draw))
+}
+```
+
+SDL-GPU、WGPU 与 Web Canvas 均按准备好的局部矩形上传到全尺寸缓存纹理而不改写 UV 坐标（每个缓存条目仅在上传成功后记录单个无空洞的覆盖矩形）。第三方上传后端可调用 `PreparedDraw::poll_upload(request, route, scale, cx)` 或 `poll_complete`，并直接从 `draw.texture_region().tiles()` 读取租约像素，避免二次查询缓存。
 
 ### 局部区域回读与 CPU 缓存 {#region-readback-and-cpu-cache}
 
-当局部区域编辑（region edit）或软件复合回退只需要目标的一小块裁剪矩形时，SDL-GPU 与原生 WGPU 会直接将该矩形区域回读到调用方提供的目标切片中，无需先分配整张全尺寸的中间 CPU 纹理。未覆盖的像素与行尾填充保持原样不变。
+- `PreparedDraw::poll_cpu(request, route, output_scale, cx)` 仅保留本次绘制所需的源像素区域；直接借用的 CPU/映射 RAW 纹理直接返回完整视图而不触发整图解码或拷贝；`PreparedDraw::native` 保留命令与源身份，跳过 CPU 回读并将设备兼容性校验交给原生后端。
+- `Texture::backend_target()` 为后端提供经校验的只读原生载荷（通过 `as_any` 检查）；不可用或 CPU 纹理返回 `None`，随后准备路径回退到受检的 CPU 区域租约。
+- `read_pixels_into(region, destination)` 按 `TargetDescriptor::readback_region` 校验局部矩形并写入直通 Alpha（straight-alpha）像素，即便底层原生存储是预乘格式；源端在成功或失败时均需恢复设备状态。
+- `Texture::pixels()` 与 `Texture::pixels_in(Region)` 仅零分配借用已驻留像素（缺失返回 `Ok(None)`）；`Texture::read_pixels()`、`poll_pixels_in(region, cx)` 与 `poll_read_pixels(cx)` 负责准备共享的不可变 CPU 拷贝（多个 `TexturePixels` 守卫共享同一缓冲，源设备丢失后已缓存拷贝仍可读，重新写入源纹理会使旧拷贝失效并复用其存储）。
 
 ### 离屏输出准入与发布 {#output-admission-and-publication}
 
-离屏输出预留会针对目标生产者与 `TargetPlan` 校验待写入槽位的兼容性：兼容的存储直接原地复用；不兼容的存储在现有预算内释放并重建（不会破坏已冻结的历史帧槽位）。正在被读取的输出会钉住（pin）其底层存储，内存修剪（`trim_memory`）会自动跳过正在被借用的输出像素。
+- **预算预留**：原生 CPU 缓存准入预留一整张像素平面及缓存属主元数据；原生离屏输出在共享输出预算中一并计入目标存储、按需分配的 CPU 拷贝及后端回读 staging 预留，容量不足时返回 `ResourceLimit(Texture)` 而不破坏已有视图。
+- **槽位复用与钉住**：离屏输出预留针对生产者与 `TargetPlan` 校验待写入槽位：兼容存储原地复用，不兼容存储在预算内释放重建且不覆写已冻结的历史帧槽位。正在被读取的输出会钉住底层存储，`trim_memory()` 会跳过活跃租约并在释放后回收。
+- **自动原生/软件选择**：当后端计划与全部存储/工作区预算满足条件时，离屏生产自动选用原生目标；否则在进入 `View` 回调前即切换为软件像素生产（回调失败不会在软件路径重放，历史帧保持上一次成功结果）。
 
 ## 渲染器目标作用域 (`Renderer scopes`) {#renderer-scopes}
 

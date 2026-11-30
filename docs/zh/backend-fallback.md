@@ -155,13 +155,34 @@ let fallback = ProjectiveFallback::borrowed_with(&mut bytes, requirements)?;
 
 ## 保留的控件离屏输出 (`Retained widget outputs`) {#retained-widget-outputs}
 
-`App::snapshot()` 在渲染并呈现完整一帧的同时，赶在渲染器释放目标前拷贝一份拥有独立像素所有权的 `Texture`。而日常控件级离屏捕获则通过 `Outputs<WidgetTexture>` 在 `with_offscreen_pool_budget(bytes)` 账本下统一管理。
+`App::snapshot()` 在渲染并呈现完整一帧的同时，赶在渲染器释放目标前拷贝一份拥有独立像素所有权的 `Texture`。而日常控件级离屏捕获则通过 `OffscreenRender`（支持 `with_scale` 与 `with_opacity`）和 `Outputs<WidgetTexture>` 在 `app.with_offscreen_pool_budget(bytes)` 账本下统一管理（设为 `0` 时禁用离屏池并将显式离屏节点内联绘制）。
+
+- **类型安全读取**：在回调中声明 `textures: res!(Outputs<WidgetTexture>)`，`textures.get(source)` 返回已完成的借用输出（可能驻留在 GPU 设备上，不触发 CPU 回读）。
+- **独立快照与所有权移交**：当像素必须超出回调借用期存活时，调用 `App::snapshot_widget(entity)` 获取自有 CPU 拷贝；无消费者/历史帧/活跃批次冲突时，可用 `App::take_widget_output(entity)` 移交 `WidgetTextureOwned`（附带 `layout_rect()` 与 `local_bounds()`，其存储仍计入原输出池直至释放）。
 
 ### 纹理上传与几何网格缓存 (`Upload and geometry caches`) {#upload-and-geometry-caches}
 
 - **图像上传缓存**：SDL、WGPU 与 Web Canvas 在缓存未命中时通过经过校验的像素借用读取源纹理（紧凑 RGBA 直接借用切片，每次可写借用递增一次上传修订号）；
-- **标量字形与路径细分缓存**：SDL 与 WGPU 共享字形缓存键与经过校验的路径三角剖分（tessellation），可通过工厂的 `trim_memory()` 一键释放空闲缓存；
+- **字形与路径几何缓存**：`SdlGpuFactory` 维护 `sdl_gpu/label`（默认 4 MiB）、`sdl_gpu/glyph_surface`（默认 4 MiB）以及可经 `with_geometry_cache_budget(bytes)` 配置的 `sdl_gpu/geometry`（默认 1 MiB）缓存，可通过 `InspectCaches` 观测并用 `trim_memory()` 一键释放空闲缓存；
 - **SDL-GPU 渐变硬件加速**：最多 16 个严格递增色标的仿射线性渐变直接使用原生顶点色绘制（单批次最多 768 个顶点）；内径为 0 的居中径向渐变则生成归一化线性滤波 GPU 调色板纹理（与图像上传共享默认 16 MiB 的纹理缓存预算与 LRU 淘汰策略）。
+- **View 内按需像素访问**：在 `#[view]` 中调用 `paint.read_pixels(texture)` 可借用源像素且不占用 `paint` 上下文借用，返回 `None` 表示发生了读取错误并已锁存到绘制上下文中。
+
+```rust
+use mirui::render::renderer::RenderError;
+use mirui::render::texture::{ColorFormat, Texture};
+use mirui::types::Color;
+
+fn marker() -> Result<Texture<'static>, RenderError> {
+    let mut texture = Texture::owned(16, 16, ColorFormat::RGBA8888)?;
+    {
+        let mut pixels = texture.pixels_mut()?;
+        for y in 0..16 {
+            pixels.set_pixel(8, y, &Color::rgb(32, 160, 224));
+        }
+    }
+    Ok(texture)
+}
+```
 
 ### 无需 CPU 回读的跨控件输出合成 {#composing-an-output-without-cpu-access}
 
@@ -179,7 +200,8 @@ let fallback = ProjectiveFallback::borrowed_with(&mut bytes, requirements)?;
 
 ```rust
 use mirui::prelude::*;
-use mirui::render::{DrawCommand, RenderError, SamplerConfig};
+use mirui::render::RenderError;
+use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::ui::{Outputs, WidgetTexture};
 
 #[component]
@@ -189,19 +211,20 @@ struct Preview {
 }
 
 #[view(component = Preview)]
-fn preview(
-    preview: &Preview,
-    outputs: res!(Outputs<WidgetTexture>),
-    paint: paint!(),
-) {
-    let Some(output) = outputs.get(preview.source) else {
+fn preview(item: component!(), outputs: res!(Outputs<WidgetTexture>), paint: paint!()) {
+    let Some(source) = outputs.get(item.source) else {
         return;
     };
+    let rect = paint.rect();
     paint.draw(&DrawCommand::Blit {
-        rect: paint.rect(),
-        texture: output.texture(),
-        sampler: SamplerConfig::default(),
-        opacity: 255,
+        pos: Point::new(rect.x, rect.y),
+        size: Point::new(rect.w, rect.h),
+        transform: paint.transform(),
+        quad: paint.quad(),
+        texture: source.texture(),
+        opa: 255,
+        radius: Fixed::ZERO,
+        composite: CompositeMode::SourceOver,
     });
 }
 ```

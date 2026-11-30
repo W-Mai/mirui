@@ -137,11 +137,11 @@ macOS 原生文件传输采用“每个条目单个 URI”的规范：多个文�
 
 ### Windows、X11 与 Wayland {#windows-x11-and-wayland}
 
-在 Windows 上，SDL 软件、SDL-GPU 与 WGPU 共享原生 Win32 剪贴板桥接。单个条目可包含多种表示：Unicode 文本、HTML 片段、RTF、PNG、文件 URI 列表以及自定义注册的 MIME 数据（多条目写入返回 `Unsupported`）。导出 PNG 时会同时提供原生 BGRA 位图；导入原生位图时则通过 Windows Imaging Component (WIC) 转换为 PNG。文件 URI 列表会同时提供原生文件路径而不打开文件本身。写入前会使用表面自带的窗口句柄预先准备好所有格式与内存块；读取则在单次打开剪贴板期间拷贝完整快照并立即关闭句柄，随后再执行图像解码。被其他进程占用的剪贴板直接返回 `Unavailable`，不进行阻塞重试。
+在 Windows 上，SDL 软件、SDL-GPU 与 WGPU 共享原生 Win32 剪贴板桥接。单个条目可包含多种表示：Unicode 文本、HTML 片段、RTF、PNG、文件 URI 列表以及自定义注册的 MIME 数据（多条目写入返回 `Unsupported`）。导出 PNG 时会同时提供原生 BGRA 位图；导入原生位图时则通过 Windows Imaging Component (WIC) 转换为 PNG（系统编解码器无法保留的 Alpha 或色彩配置会显式报错而非静默丢弃）。文件 URI 列表会同时提供原生文件路径而不打开文件本身。写入前会使用表面自带的窗口句柄预先准备好所有格式与内存块；读取则在单次打开剪贴板期间拷贝完整快照并立即关闭句柄，随后再执行图像解码。被其他进程占用的剪贴板直接返回 `Unavailable`，不进行阻塞重试。自定义注册的不透明二进制格式保留系统全局内存块完整长度（不会猜测截断末尾零字节），写入前拒绝空载荷；Unicode 文本拒绝内嵌 NUL 字节，而不透明二进制载荷允许内嵌 NUL。
 
-在 Linux X11 上，SDL 软件、SDL-GPU 与 WGPU 共享异步选区（selection）桥接。单个条目支持多种 MIME 表示与二进制数据，超大表示自动采用 `INCR` 增量分块传输。支持 `XFixes` 时，读取操作通过最终服务端事件跟踪选区所有权声明；无 `XFixes` 时则校验源时间戳。X11 桥接按需延迟打开独立的显示连接，仅使用一个请求槽位与一个完成槽位，关闭 `Surface` 时可立即取消套接字等待而无需在 UI 线程阻塞等待工作线程退出。
+在 Linux X11 上，SDL 软件、SDL-GPU 与 WGPU 共享异步选区（selection）桥接。单个条目支持多种 MIME 表示与二进制数据，超大表示自动采用 `INCR` 增量分块传输。支持 `XFixes` 时，读取操作通过最终服务端事件跟踪选区所有权声明（同一所有者重新声明同样令旧读取失效）；无 `XFixes` 时则校验源时间戳。复制的数据在源控件被移除后依然有效，直至选区所有权丢失或 `Surface` 关闭。X11 桥接按需延迟打开独立的显示连接，仅使用一个请求槽位与一个完成槽位，关闭 `Surface` 时可立即取消套接字等待而无需在 UI 线程阻塞等待工作线程退出。
 
-在 Linux Wayland 上，SDL 软件、SDL-GPU 与 WGPU 复用窗口原生的 display 与 seat。操作要求窗口拥有键盘焦点与真实输入序列号（serial）。读取操作绑定到单次选区提供项（selection offer），若中途焦点或选区改变则立即失败；源端传输保留已捕获的数据快照，通过宿主事件循环推进有界非阻塞管道读写（带有总字节数、系统调用次数与绝对超时保护），并在服务端同步（server sync）后确认写入完成。
+在 Linux Wayland 上，SDL 软件、SDL-GPU 与 WGPU 复用窗口原生的 display 与 seat。操作要求窗口拥有键盘焦点与真实输入序列号（serial）。读取操作绑定到单次选区提供项（selection offer），若中途焦点或选区改变则立即失败；源端传输保留已捕获的数据快照，通过宿主事件循环推进有界非阻塞管道读写（带有总字节数、系统调用次数与绝对超时保护，不另起显示读取线程），并在服务端同步（server sync）后确认写入完成。窗口挂起时保留失败确认并丢弃过期输入。
 
 ### 移动端与嵌入式目标 {#mobile-and-embedded-targets}
 
@@ -153,17 +153,32 @@ Android 端的 WGPU、软件上传、SDL 与 SDL-GPU 共享异步桥接。宿主
 
 ## 原生契约测试 {#native-contract-checks}
 
-Android 宿主库可作为 Gradle 依赖并入应用工程（测试需开启 `android.useAndroidX=true`）。在安装有 JDK 17、Android SDK 35 与 Gradle 8.11.1 的环境下可运行存储与 Lint 检查：
+Android 宿主库可作为 Gradle 依赖并入应用工程（测试需开启 `android.useAndroidX=true`）。在安装有 JDK 17、Android SDK 35 与 Gradle 8.11.1 的环境下可运行存储、Lint 与真机生命周期检查：
 
 ```bash
 gradle -p platform/android testDebugUnitTest lintDebug assembleDebug
 ```
 
-Wayland 与 X11 的协议、管道流、增量分块传输与工作线程回执契约测试均基于内存级协议夹具或私有 Unix 套接字运行，不会触碰宿主桌面的真实系统剪贴板。若本机安装了 `Xvfb`，还可显式运行隔离的 X11 原生服务契约测试：
+连接真机或模拟器时，还可运行 `gradle -p platform/android connectedDebugAndroidTest` 验证提供方解析器与会话生命周期（使用测试应用自身的隔离提供方，不读写系统剪贴板）。
+
+Wayland（`wayland_clipboard_transfer`、`wayland_clipboard_source`）与 X11（`x11_clipboard_source`、`x11_clipboard_transfer`、`x11_clipboard_stream`）的协议、管道流、增量分块传输与工作线程回执契约测试均基于内存级协议夹具或私有 Unix 套接字运行，不会触碰宿主桌面的真实系统剪贴板。若本机安装了 `Xvfb`，还可显式运行隔离的 X11 原生服务契约测试与生产工作线程契约测试：
 
 ```bash
 cargo test --test x11_clipboard_source --no-default-features --features std native_contracts -- --ignored
+```
+
+```bash
 cargo test --lib --no-default-features --features sdl native_worker_preserves_app_receipts_and_releases_server_resources -- --ignored
 ```
 
-在 macOS 桌面会话中，可通过 `--menu-window`、`--menu-sdl` 或 `--menu-sdl-gpu` 运行 `native_clipboard` 集成测试，在隔离的具名剪贴板（named pasteboard）上验证 AppKit 菜单路由、响应链卸载与格式桥接，不会污染系统公共剪贴板。iOS 模拟器构建同样支持运行该测试目标。
+在 macOS 桌面会话中，可通过 `--features wgpu -- --menu-window`、`--features sdl-gpu -- --menu-sdl` / `--menu-sdl-gpu`（以及不抢焦点的 `--menu-sdl-responder` / `--menu-sdl-gpu-responder`）运行 `native_clipboard` 集成测试，在隔离的具名剪贴板（named pasteboard）上验证 AppKit 菜单路由、响应链卸载与格式桥接，不会污染系统公共剪贴板。iOS 模拟器同样支持以 `--ignored` 运行该测试目标：
+
+```bash
+cargo test --test native_clipboard --features sdl -- --ignored
+```
+
+在 Windows 上，上述命令在不打开系统剪贴板的前提下校验 WIC 图像转换与文件 URI 映射；若要在一次性桌面会话中执行真实系统剪贴板交换测试（**会覆盖当前 Windows 系统剪贴板内容且不自动恢复**），需显式附带标志：
+
+```bash
+cargo test --test native_clipboard --features wgpu -- --ignored --replace-system-clipboard
+```
