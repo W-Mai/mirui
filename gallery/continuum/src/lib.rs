@@ -3,8 +3,11 @@
 extern crate alloc;
 
 pub mod math;
+pub mod presentation;
 pub mod sim;
 pub mod world;
+
+pub use presentation::{CarLivery, ModelBank};
 
 pub use sim::{
     CameraMode, CarState, ContinuumSim, DriveInput, FieldJournal, HoverPhase, HoverRig,

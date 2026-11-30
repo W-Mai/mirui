@@ -11,3 +11,4 @@ mirui-sprite-stack = { path = "../../extensions/sprite-stack" }
 
 [dev-dependencies]
 mirui = { path = "../..", default-features = false, features = ["std"] }
+png = "0.18"
