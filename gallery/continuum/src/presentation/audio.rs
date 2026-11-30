@@ -1,0 +1,133 @@
+use mirui::audio::{AudioBank, AudioCue, CueId, NoteEvent, Score, Waveform};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u16)]
+pub enum SoundCue {
+    WorldCrossing = 1,
+    HoverEngage = 2,
+    HoverDisengage = 3,
+    LandingThud = 4,
+    StyleBrush = 5,
+    SurveyorPin = 6,
+    LightningCrack = 7,
+    CorkscrewChime = 8,
+}
+
+pub const fn cue_id(cue: SoundCue) -> CueId {
+    CueId::new(cue as u16)
+}
+
+static CUES: &[AudioCue] = &[
+    // Gentle pentatonic chime when crossing into a new world.
+    AudioCue::new(
+        cue_id(SoundCue::WorldCrossing),
+        Score::new(
+            1000,
+            260,
+            false,
+            &[
+                NoteEvent::new(0, 80, 62, 46, Waveform::Triangle),
+                NoteEvent::new(65, 90, 69, 52, Waveform::Triangle),
+                NoteEvent::new(135, 120, 74, 48, Waveform::Triangle),
+            ],
+        ),
+    ),
+    // Smooth rising harmonic hum as Stratos-GT wheels fold 90° into hover!
+    AudioCue::new(
+        cue_id(SoundCue::HoverEngage),
+        Score::new(
+            1000,
+            220,
+            false,
+            &[
+                NoteEvent::new(0, 70, 52, 42, Waveform::Triangle),
+                NoteEvent::new(55, 80, 59, 48, Waveform::Triangle),
+                NoteEvent::new(115, 100, 67, 50, Waveform::Square),
+            ],
+        ),
+    ),
+    // Descending hydraulic settle when wheels unfold below 20 km/h.
+    AudioCue::new(
+        cue_id(SoundCue::HoverDisengage),
+        Score::new(
+            1000,
+            190,
+            false,
+            &[
+                NoteEvent::new(0, 60, 64, 44, Waveform::Triangle),
+                NoteEvent::new(55, 70, 57, 40, Waveform::Triangle),
+                NoteEvent::new(115, 75, 50, 36, Waveform::Triangle),
+            ],
+        ),
+    ),
+    // Suspension compression thud after catching air over a crest.
+    AudioCue::new(
+        cue_id(SoundCue::LandingThud),
+        Score::new(
+            1000,
+            130,
+            false,
+            &[
+                NoteEvent::new(0, 48, 36, 68, Waveform::Noise),
+                NoteEvent::new(22, 72, 31, 60, Waveform::Triangle),
+            ],
+        ),
+    ),
+    // Crisp paper-scroll swoosh on style switch.
+    AudioCue::new(
+        cue_id(SoundCue::StyleBrush),
+        Score::new(
+            1000,
+            110,
+            false,
+            &[
+                NoteEvent::new(0, 50, 68, 36, Waveform::Noise),
+                NoteEvent::new(35, 65, 76, 38, Waveform::Triangle),
+            ],
+        ),
+    ),
+    // Engineering confirmation ping when placing a Surveyor route waypoint.
+    AudioCue::new(
+        cue_id(SoundCue::SurveyorPin),
+        Score::new(
+            1000,
+            140,
+            false,
+            &[
+                NoteEvent::new(0, 40, 74, 50, Waveform::Square),
+                NoteEvent::new(50, 80, 81, 46, Waveform::Triangle),
+            ],
+        ),
+    ),
+    // Upside-Down distant red-cloud thunder crack.
+    AudioCue::new(
+        cue_id(SoundCue::LightningCrack),
+        Score::new(
+            1000,
+            240,
+            false,
+            &[
+                NoteEvent::new(0, 45, 56, 66, Waveform::Noise),
+                NoteEvent::new(35, 195, 29, 54, Waveform::Noise),
+            ],
+        ),
+    ),
+    // Surreal low harmonic chord on corkscrew inversion.
+    AudioCue::new(
+        cue_id(SoundCue::CorkscrewChime),
+        Score::new(
+            1000,
+            320,
+            false,
+            &[
+                NoteEvent::new(0, 140, 45, 52, Waveform::Triangle),
+                NoteEvent::new(80, 160, 52, 54, Waveform::Triangle),
+                NoteEvent::new(150, 170, 58, 48, Waveform::Square),
+            ],
+        ),
+    ),
+];
+
+pub fn bank() -> AudioBank {
+    AudioBank::new(CUES)
+}

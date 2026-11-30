@@ -29,6 +29,11 @@ pub fn floor(x: f32) -> f32 {
 }
 
 #[inline]
+pub fn ceil(x: f32) -> f32 {
+    libm::ceilf(x)
+}
+
+#[inline]
 pub fn abs(x: f32) -> f32 {
     libm::fabsf(x)
 }
