@@ -2,7 +2,8 @@ use super::{
     ROAD_HALF_WIDTH, ROAD_STEP_M, RoadNetwork, RoadStructure, WorldId, WorldSchedule,
     shaped_ground_height,
 };
-use crate::math::{PI, cos, hash_u32, sin};
+use crate::math::{PI, abs, clamp, cos, fx, fxi, hash_u32, mul_wide, rem_euclid_fixed, sin};
+use mirui::types::Fixed;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PropKind {
@@ -29,35 +30,52 @@ pub enum PropKind {
 pub struct WorldProp {
     pub kind: PropKind,
     pub world: WorldId,
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub yaw: f32,
-    pub pitch: f32,
-    pub roll: f32,
-    pub scale: f32,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub z: Fixed,
+    pub yaw: Fixed,
+    pub pitch: Fixed,
+    pub roll: Fixed,
+    pub scale: Fixed,
     pub variant: u8,
-    pub station_s: f32,
+    pub station_s: Fixed,
 }
 
-/// Deterministically populates visible roadside landmarks, structures, and dynamic world props
-/// around `center_s` into caller-provided `out` with zero heap allocations.
+impl Default for WorldProp {
+    fn default() -> Self {
+        Self {
+            kind: PropKind::PineTree,
+            world: WorldId::Alpine,
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            z: Fixed::ZERO,
+            yaw: Fixed::ZERO,
+            pitch: Fixed::ZERO,
+            roll: Fixed::ZERO,
+            scale: Fixed::ONE,
+            variant: 0,
+            station_s: Fixed::ZERO,
+        }
+    }
+}
+
+/// Deterministically populates visible roadside landmarks & structures (pure `Fixed`, zero alloc).
 pub fn collect_visible_props(
     road: &RoadNetwork,
     schedule: &WorldSchedule,
-    center_s: f32,
-    time_s: f32,
+    center_s: Fixed,
+    time_s: Fixed,
     out: &mut [WorldProp],
 ) -> usize {
     if out.is_empty() {
         return 0;
     }
     let mut count = 0usize;
-    let s_min = (center_s - 48.0).max(road.first_s());
-    let s_max = (center_s + 260.0).min(road.last_s());
+    let s_min = (center_s - fxi(48)).max(road.first_s());
+    let s_max = (center_s + fxi(260)).min(road.last_s());
 
-    let start_slot = (s_min / ROAD_STEP_M) as i32;
-    let end_slot = (s_max / ROAD_STEP_M) as i32;
+    let start_slot = (s_min / ROAD_STEP_M).to_int();
+    let end_slot = (s_max / ROAD_STEP_M).to_int();
 
     let mut prev_struct = road.sample_at(s_min).structure;
 
@@ -65,13 +83,12 @@ pub fn collect_visible_props(
         if count >= out.len() {
             break;
         }
-        let s = (slot as f32) * ROAD_STEP_M;
+        let s = fxi(slot) * 12;
         let smp = road.sample_at(s);
         let right_x = cos(smp.heading);
         let right_z = -sin(smp.heading);
         let h = hash_u32(road.seed ^ (slot as u32).wrapping_mul(0x9e37_79b1));
 
-        // 1. Structural engineering props: Tunnel portals, Bridge piers, Corkscrew red-light arches.
         if (smp.structure == RoadStructure::Tunnel) != (prev_struct == RoadStructure::Tunnel) {
             push_prop(
                 out,
@@ -83,9 +100,9 @@ pub fn collect_visible_props(
                     y: smp.y,
                     z: smp.z,
                     yaw: smp.heading,
-                    pitch: 0.0,
+                    pitch: Fixed::ZERO,
                     roll: smp.roll,
-                    scale: 1.0,
+                    scale: Fixed::ONE,
                     variant: 0,
                     station_s: s,
                 },
@@ -104,9 +121,9 @@ pub fn collect_visible_props(
                     y: smp.y,
                     z: smp.z,
                     yaw: smp.heading,
-                    pitch: 0.0,
+                    pitch: Fixed::ZERO,
                     roll: smp.roll,
-                    scale: 1.0,
+                    scale: Fixed::ONE,
                     variant: (slot.rem_euclid(4)) as u8,
                     station_s: s,
                 },
@@ -128,53 +145,58 @@ pub fn collect_visible_props(
                     y: smp.y,
                     z: smp.z,
                     yaw: smp.heading,
-                    pitch: 0.0,
-                    roll: 0.0,
-                    scale: smp.clearance.clamp(5.0, 28.0),
+                    pitch: Fixed::ZERO,
+                    roll: Fixed::ZERO,
+                    scale: clamp(smp.clearance, fxi(5), fxi(28)),
                     variant: 0,
                     station_s: s,
                 },
             );
         }
 
-        // Skip roadside trees inside tunnels.
         if smp.structure == RoadStructure::Tunnel {
             continue;
         }
 
-        // 2. World-specific landmarks & dynamic scenery.
         match smp.world_id {
             WorldId::Alpine | WorldId::Hills | WorldId::Valley => {
-                // Red/white snow poles flanking road shoulders.
                 if slot.rem_euclid(3) == 0 && smp.structure != RoadStructure::Bridge {
-                    let side = if (h & 1) == 0 { 1.0 } else { -1.0 };
-                    let lat = side * (ROAD_HALF_WIDTH + 1.4);
+                    let side = if (h & 1) == 0 {
+                        Fixed::ONE
+                    } else {
+                        -Fixed::ONE
+                    };
+                    let lat = mul_wide(side, ROAD_HALF_WIDTH + fx(14, 10));
                     push_prop(
                         out,
                         &mut count,
                         WorldProp {
                             kind: PropKind::SnowPole,
                             world: smp.world_id,
-                            x: smp.x + right_x * lat,
+                            x: smp.x + mul_wide(right_x, lat),
                             y: smp.y,
-                            z: smp.z + right_z * lat,
+                            z: smp.z + mul_wide(right_z, lat),
                             yaw: smp.heading,
-                            pitch: 0.0,
-                            roll: 0.0,
-                            scale: 1.0,
+                            pitch: Fixed::ZERO,
+                            roll: Fixed::ZERO,
+                            scale: Fixed::ONE,
                             variant: 0,
                             station_s: s,
                         },
                     );
                 }
-                // Conifer clusters along slopes.
                 if (h & 3) != 0 {
-                    let side = if (h & 4) == 0 { 1.0 } else { -1.0 };
-                    let dist = ROAD_HALF_WIDTH + 6.5 + ((h >> 4) & 31) as f32 * 0.9;
-                    let px = smp.x + right_x * side * dist;
-                    let pz = smp.z + right_z * side * dist;
+                    let side = if (h & 4) == 0 {
+                        Fixed::ONE
+                    } else {
+                        -Fixed::ONE
+                    };
+                    let dist = ROAD_HALF_WIDTH + fx(65, 10) + fx((((h >> 4) & 31) as i32) * 9, 10);
+                    let lat = mul_wide(side, dist);
+                    let px = smp.x + mul_wide(right_x, lat);
+                    let pz = smp.z + mul_wide(right_z, lat);
                     let py = shaped_ground_height(road, schedule, px, pz, s);
-                    if py > -12.0 && py < 34.0 {
+                    if py > fxi(-12) && py < fxi(34) {
                         push_prop(
                             out,
                             &mut count,
@@ -184,10 +206,10 @@ pub fn collect_visible_props(
                                 x: px,
                                 y: py,
                                 z: pz,
-                                yaw: ((h >> 9) & 15) as f32 * 0.4,
-                                pitch: 0.0,
-                                roll: 0.0,
-                                scale: 0.8 + ((h >> 13) & 7) as f32 * 0.08,
+                                yaw: fx((((h >> 9) & 15) as i32) * 4, 10),
+                                pitch: Fixed::ZERO,
+                                roll: Fixed::ZERO,
+                                scale: fx(80 + (((h >> 13) & 7) as i32) * 8, 100),
                                 variant: ((h >> 16) & 3) as u8,
                                 station_s: s,
                             },
@@ -196,11 +218,12 @@ pub fn collect_visible_props(
                 }
             }
             WorldId::Coast => {
-                // Offshore sailboats on the sea side (+X).
                 if slot.rem_euclid(7) == 0 {
-                    let dist = 24.0 + ((h >> 4) & 31) as f32 * 1.1;
-                    let px = smp.x + right_x * dist;
-                    let pz = smp.z + right_z * dist + sin(time_s * 0.4 + s * 0.02) * 3.0;
+                    let dist = fxi(24) + fx((((h >> 4) & 31) as i32) * 11, 10);
+                    let px = smp.x + mul_wide(right_x, dist);
+                    let pz = smp.z
+                        + mul_wide(right_z, dist)
+                        + sin(mul_wide(time_s, fx(4, 10)) + s / 50) * 3;
                     push_prop(
                         out,
                         &mut count,
@@ -208,22 +231,21 @@ pub fn collect_visible_props(
                             kind: PropKind::Sailboat,
                             world: WorldId::Coast,
                             x: px,
-                            y: 0.2,
+                            y: fx(2, 10),
                             z: pz,
-                            yaw: smp.heading + 0.35 + sin(time_s * 0.6 + s) * 0.08,
-                            pitch: 0.0,
-                            roll: sin(time_s * 1.3 + s * 0.1) * 0.08,
-                            scale: 1.0,
+                            yaw: smp.heading + fx(35, 100) + sin(time_s / 2 + s) * fx(8, 100),
+                            pitch: Fixed::ZERO,
+                            roll: sin(time_s + s / 10) * fx(8, 100),
+                            scale: Fixed::ONE,
                             variant: (h & 3) as u8,
                             station_s: s,
                         },
                     );
                 }
-                // Coastal lighthouse on headlands every ~360 m, or sea rocks.
                 if slot.rem_euclid(26) == 5 {
-                    let px = smp.x - right_x * 22.0;
-                    let pz = smp.z - right_z * 22.0;
-                    let py = shaped_ground_height(road, schedule, px, pz, s).max(1.0);
+                    let px = smp.x - right_x * 22;
+                    let pz = smp.z - right_z * 22;
+                    let py = shaped_ground_height(road, schedule, px, pz, s).max(Fixed::ONE);
                     push_prop(
                         out,
                         &mut count,
@@ -234,19 +256,24 @@ pub fn collect_visible_props(
                             y: py,
                             z: pz,
                             yaw: smp.heading,
-                            pitch: 0.0,
-                            roll: 0.0,
-                            scale: 1.2,
+                            pitch: Fixed::ZERO,
+                            roll: Fixed::ZERO,
+                            scale: fx(12, 10),
                             variant: 0,
                             station_s: s,
                         },
                     );
                 } else if slot.rem_euclid(3) == 1 {
-                    let side = if (h & 1) == 0 { 1.0 } else { -1.0 };
-                    let dist = ROAD_HALF_WIDTH + 8.0 + ((h >> 5) & 15) as f32;
-                    let px = smp.x + right_x * side * dist;
-                    let pz = smp.z + right_z * side * dist;
-                    let py = shaped_ground_height(road, schedule, px, pz, s).max(-0.5);
+                    let side = if (h & 1) == 0 {
+                        Fixed::ONE
+                    } else {
+                        -Fixed::ONE
+                    };
+                    let dist = ROAD_HALF_WIDTH + fxi(8 + (((h >> 5) & 15) as i32));
+                    let lat = mul_wide(side, dist);
+                    let px = smp.x + mul_wide(right_x, lat);
+                    let pz = smp.z + mul_wide(right_z, lat);
+                    let py = shaped_ground_height(road, schedule, px, pz, s).max(-Fixed::HALF);
                     push_prop(
                         out,
                         &mut count,
@@ -256,10 +283,10 @@ pub fn collect_visible_props(
                             x: px,
                             y: py,
                             z: pz,
-                            yaw: (h & 7) as f32 * 0.8,
-                            pitch: 0.0,
-                            roll: 0.0,
-                            scale: 0.9 + ((h >> 8) & 7) as f32 * 0.1,
+                            yaw: fx(((h & 7) as i32) * 8, 10),
+                            pitch: Fixed::ZERO,
+                            roll: Fixed::ZERO,
+                            scale: fx(9 + (((h >> 8) & 7) as i32), 10),
                             variant: (h & 1) as u8,
                             station_s: s,
                         },
@@ -268,30 +295,39 @@ pub fn collect_visible_props(
             }
             WorldId::Desert => {
                 if slot.rem_euclid(11) == 0 {
-                    let side = if (h & 1) == 0 { 1.0 } else { -1.0 };
-                    let lat = side * (ROAD_HALF_WIDTH + 3.2);
+                    let side = if (h & 1) == 0 {
+                        Fixed::ONE
+                    } else {
+                        -Fixed::ONE
+                    };
+                    let lat = mul_wide(side, ROAD_HALF_WIDTH + fx(32, 10));
                     push_prop(
                         out,
                         &mut count,
                         WorldProp {
                             kind: PropKind::RoadSign,
                             world: WorldId::Desert,
-                            x: smp.x + right_x * lat,
+                            x: smp.x + mul_wide(right_x, lat),
                             y: smp.y,
-                            z: smp.z + right_z * lat,
+                            z: smp.z + mul_wide(right_z, lat),
                             yaw: smp.heading,
-                            pitch: 0.0,
-                            roll: 0.0,
-                            scale: 1.0,
+                            pitch: Fixed::ZERO,
+                            roll: Fixed::ZERO,
+                            scale: Fixed::ONE,
                             variant: (h & 3) as u8,
                             station_s: s,
                         },
                     );
                 } else if (h & 3) != 0 {
-                    let side = if (h & 2) == 0 { 1.0 } else { -1.0 };
-                    let dist = ROAD_HALF_WIDTH + 7.0 + ((h >> 4) & 31) as f32 * 0.9;
-                    let px = smp.x + right_x * side * dist;
-                    let pz = smp.z + right_z * side * dist;
+                    let side = if (h & 2) == 0 {
+                        Fixed::ONE
+                    } else {
+                        -Fixed::ONE
+                    };
+                    let dist = ROAD_HALF_WIDTH + fxi(7) + fx((((h >> 4) & 31) as i32) * 9, 10);
+                    let lat = mul_wide(side, dist);
+                    let px = smp.x + mul_wide(right_x, lat);
+                    let pz = smp.z + mul_wide(right_z, lat);
                     let py = shaped_ground_height(road, schedule, px, pz, s);
                     push_prop(
                         out,
@@ -302,20 +338,21 @@ pub fn collect_visible_props(
                             x: px,
                             y: py,
                             z: pz,
-                            yaw: (h & 15) as f32 * 0.4,
-                            pitch: 0.0,
-                            roll: 0.0,
-                            scale: 0.85 + ((h >> 10) & 7) as f32 * 0.08,
+                            yaw: fx(((h & 15) as i32) * 4, 10),
+                            pitch: Fixed::ZERO,
+                            roll: Fixed::ZERO,
+                            scale: fx(85 + (((h >> 10) & 7) as i32) * 8, 100),
                             variant: (h & 2) as u8,
                             station_s: s,
                         },
                     );
                 }
-                // Rolling tumbleweed blowing across the highway!
                 if slot.rem_euclid(13) == 4 {
-                    let drift = ((time_s * 6.5 + (slot as f32) * 3.1) % 34.0) - 17.0;
-                    let px = smp.x + right_x * drift;
-                    let pz = smp.z + right_z * drift;
+                    let drift =
+                        rem_euclid_fixed(mul_wide(time_s, fx(13, 2)) + fx(slot * 31, 10), fxi(34))
+                            - fxi(17);
+                    let px = smp.x + mul_wide(right_x, drift);
+                    let pz = smp.z + mul_wide(right_z, drift);
                     let py = shaped_ground_height(road, schedule, px, pz, s).max(smp.y);
                     push_prop(
                         out,
@@ -324,12 +361,12 @@ pub fn collect_visible_props(
                             kind: PropKind::Tumbleweed,
                             world: WorldId::Desert,
                             x: px,
-                            y: py + 0.5 + (sin(time_s * 5.0 + s) * 0.35).abs(),
+                            y: py + Fixed::HALF + mul_wide(abs(sin(time_s * 5 + s)), fx(35, 100)),
                             z: pz,
                             yaw: smp.heading,
-                            pitch: 0.0,
-                            roll: time_s * 4.5,
-                            scale: 1.0,
+                            pitch: Fixed::ZERO,
+                            roll: mul_wide(time_s, fx(9, 2)),
+                            scale: Fixed::ONE,
                             variant: 0,
                             station_s: s,
                         },
@@ -337,13 +374,14 @@ pub fn collect_visible_props(
                 }
             }
             WorldId::City => {
-                // Lit skyline towers flanking both sides of the elevated viaduct.
-                for side in [-1.0_f32, 1.0_f32] {
+                for side in [-Fixed::ONE, Fixed::ONE] {
                     if slot.rem_euclid(2) == 0 {
-                        let bh = hash_u32(h ^ if side > 0.0 { 0x1337 } else { 0x7331 });
-                        let dist = ROAD_HALF_WIDTH + 14.0 + ((bh >> 4) & 15) as f32 * 1.4;
-                        let px = smp.x + right_x * side * dist;
-                        let pz = smp.z + right_z * side * dist;
+                        let bh = hash_u32(h ^ if side.is_positive() { 0x1337 } else { 0x7331 });
+                        let dist =
+                            ROAD_HALF_WIDTH + fxi(14) + fx((((bh >> 4) & 15) as i32) * 14, 10);
+                        let lat = mul_wide(side, dist);
+                        let px = smp.x + mul_wide(right_x, lat);
+                        let pz = smp.z + mul_wide(right_z, lat);
                         let py = shaped_ground_height(road, schedule, px, pz, s);
                         push_prop(
                             out,
@@ -355,9 +393,9 @@ pub fn collect_visible_props(
                                 y: py,
                                 z: pz,
                                 yaw: smp.heading,
-                                pitch: 0.0,
-                                roll: 0.0,
-                                scale: 1.0 + ((bh >> 8) & 7) as f32 * 0.18,
+                                pitch: Fixed::ZERO,
+                                roll: Fixed::ZERO,
+                                scale: fx(100 + (((bh >> 8) & 7) as i32) * 18, 100),
                                 variant: (bh & 3) as u8,
                                 station_s: s,
                             },
@@ -366,12 +404,16 @@ pub fn collect_visible_props(
                 }
             }
             WorldId::Heaven | WorldId::Space => {
-                // Floating island pagoda/temple & gliding crane flocks above the cloud sea.
                 if slot.rem_euclid(16) == 2 {
-                    let side = if (h & 1) == 0 { 1.0 } else { -1.0 };
-                    let px = smp.x + right_x * side * 24.0;
-                    let pz = smp.z + right_z * side * 24.0;
-                    let py = shaped_ground_height(road, schedule, px, pz, s).max(smp.y - 4.0);
+                    let side = if (h & 1) == 0 {
+                        Fixed::ONE
+                    } else {
+                        -Fixed::ONE
+                    };
+                    let lat = side * 24;
+                    let px = smp.x + mul_wide(right_x, lat);
+                    let pz = smp.z + mul_wide(right_z, lat);
+                    let py = shaped_ground_height(road, schedule, px, pz, s).max(smp.y - fxi(4));
                     push_prop(
                         out,
                         &mut count,
@@ -382,30 +424,30 @@ pub fn collect_visible_props(
                             y: py,
                             z: pz,
                             yaw: smp.heading,
-                            pitch: 0.0,
-                            roll: 0.0,
-                            scale: 1.15,
+                            pitch: Fixed::ZERO,
+                            roll: Fixed::ZERO,
+                            scale: fx(115, 100),
                             variant: (h & 1) as u8,
                             station_s: s,
                         },
                     );
                 }
                 if slot.rem_euclid(7) == 3 {
-                    let phase = time_s * 1.4 + s * 0.04;
-                    let side = sin(phase * 0.35) * 18.0;
+                    let phase = mul_wide(time_s, fx(14, 10)) + s / 25;
+                    let side = sin(mul_wide(phase, fx(35, 100))) * 18;
                     push_prop(
                         out,
                         &mut count,
                         WorldProp {
                             kind: PropKind::Crane,
                             world: smp.world_id,
-                            x: smp.x + right_x * side,
-                            y: smp.y + 8.5 + sin(phase) * 1.8,
-                            z: smp.z + right_z * side,
-                            yaw: smp.heading + 0.15,
-                            pitch: sin(phase * 2.0) * 0.12,
-                            roll: cos(phase * 0.7) * 0.15,
-                            scale: 1.0,
+                            x: smp.x + mul_wide(right_x, side),
+                            y: smp.y + fx(17, 2) + mul_wide(sin(phase), fx(18, 10)),
+                            z: smp.z + mul_wide(right_z, side),
+                            yaw: smp.heading + fx(15, 100),
+                            pitch: mul_wide(sin(phase * 2), fx(12, 100)),
+                            roll: mul_wide(cos(mul_wide(phase, fx(7, 10))), fx(15, 100)),
+                            scale: Fixed::ONE,
                             variant: (h & 3) as u8,
                             station_s: s,
                         },
@@ -413,17 +455,21 @@ pub fn collect_visible_props(
                 }
             }
             WorldId::UpsideDown | WorldId::Inferno | WorldId::Cavern | WorldId::Abyss => {
-                // Eerie bending tentacles & glowing spore pods flanking the inverted road!
                 if slot.rem_euclid(2) == 0 {
-                    let side = if (h & 1) == 0 { 1.0 } else { -1.0 };
-                    let dist = ROAD_HALF_WIDTH + 4.5 + ((h >> 4) & 15) as f32 * 0.7;
-                    let px = smp.x + right_x * side * dist;
-                    let pz = smp.z + right_z * side * dist;
+                    let side = if (h & 1) == 0 {
+                        Fixed::ONE
+                    } else {
+                        -Fixed::ONE
+                    };
+                    let dist = ROAD_HALF_WIDTH + fx(45, 10) + fx((((h >> 4) & 15) as i32) * 7, 10);
+                    let lat = mul_wide(side, dist);
+                    let px = smp.x + mul_wide(right_x, lat);
+                    let pz = smp.z + mul_wide(right_z, lat);
                     let py = shaped_ground_height(road, schedule, px, pz, s);
-                    let proximity = (1.0 - ((s - center_s).abs() / 42.0)).clamp(0.0, 1.0);
-                    // Tentacles bend menacingly inward toward the car as it approaches!
-                    let bend =
-                        -side * (0.18 + proximity * 0.42) + sin(time_s * 2.2 + s * 0.1) * 0.1;
+                    let proximity =
+                        clamp(Fixed::ONE - abs(s - center_s) / 42, Fixed::ZERO, Fixed::ONE);
+                    let bend = -mul_wide(side, fx(18, 100) + mul_wide(proximity, fx(42, 100)))
+                        + mul_wide(sin(time_s * 2 + s / 10), fx(1, 10));
                     push_prop(
                         out,
                         &mut count,
@@ -438,9 +484,9 @@ pub fn collect_visible_props(
                             y: py,
                             z: pz,
                             yaw: smp.heading,
-                            pitch: 0.0,
+                            pitch: Fixed::ZERO,
                             roll: smp.roll + bend,
-                            scale: 0.9 + ((h >> 8) & 7) as f32 * 0.12,
+                            scale: fx(90 + (((h >> 8) & 7) as i32) * 12, 100),
                             variant: (h & 3) as u8,
                             station_s: s,
                         },
@@ -450,32 +496,30 @@ pub fn collect_visible_props(
         }
     }
 
-    // 3. Oncoming elevated metro train in City world (passes every ~22 seconds along parallel viaduct).
     let cur_smp = road.sample_at(center_s);
     if cur_smp.world_id == WorldId::City && count + 3 <= out.len() {
-        let cycle = 22.0;
-        let phase = (time_s % cycle) / cycle;
-        let train_s = center_s + (1.0 - phase * 1.6) * 210.0;
+        let phase = rem_euclid_fixed(time_s, fxi(22)) / 22;
+        let train_s = center_s + mul_wide(Fixed::ONE - mul_wide(phase, fx(16, 10)), fxi(210));
         if train_s >= s_min && train_s <= s_max {
             for car_i in 0..3 {
-                let cs = train_s + (car_i as f32) * 14.0;
+                let cs = train_s + fxi(car_i * 14);
                 let tsmp = road.sample_at(cs);
                 let rx = cos(tsmp.heading);
                 let rz = -sin(tsmp.heading);
-                let lat = ROAD_HALF_WIDTH + 7.6;
+                let lat = ROAD_HALF_WIDTH + fx(76, 10);
                 push_prop(
                     out,
                     &mut count,
                     WorldProp {
                         kind: PropKind::MetroTrain,
                         world: WorldId::City,
-                        x: tsmp.x + rx * lat,
-                        y: tsmp.y + 1.8,
-                        z: tsmp.z + rz * lat,
+                        x: tsmp.x + mul_wide(rx, lat),
+                        y: tsmp.y + fx(18, 10),
+                        z: tsmp.z + mul_wide(rz, lat),
                         yaw: tsmp.heading + PI,
-                        pitch: 0.0,
-                        roll: 0.0,
-                        scale: 1.0,
+                        pitch: Fixed::ZERO,
+                        roll: Fixed::ZERO,
+                        scale: Fixed::ONE,
                         variant: car_i as u8,
                         station_s: cs,
                     },

@@ -1,3 +1,4 @@
+use crate::math::{fx, fxi};
 use crate::presentation::{CarLivery, SoundCue, cue_id, view::build};
 use crate::sim::{CameraMode, ContinuumSim, DriveInput, HoverPhase, JournalEntry, StyleId};
 use crate::world::{RoadStructure, SkyMood, WorldId};
@@ -62,13 +63,13 @@ impl HudSnapshot {
         let rem = sim
             .road
             .structure_remaining_m(sim.car.s)
-            .map(|(_, m)| m as u16)
+            .map(|(_, m)| m.to_int().max(0) as u16)
             .unwrap_or(0);
         Self {
-            station_m: sim.car.s.max(0.0) as u32,
-            speed_kmh: sim.car.speed_kmh().clamp(0.0, 999.0) as u16,
-            elevation_m: sim.car.y as i32,
-            grade_tenths: (smp.grade * 1000.0) as i16,
+            station_m: sim.car.s.max(Fixed::ZERO).to_int() as u32,
+            speed_kmh: sim.car.speed_kmh().clamp(Fixed::ZERO, fxi(999)).to_int() as u16,
+            elevation_m: sim.car.y.to_int(),
+            grade_tenths: (smp.grade * 1000).to_int() as i16,
             world: blend.primary,
             next_world: if blend.is_transition() {
                 Some(blend.secondary)
@@ -81,7 +82,7 @@ impl HudSnapshot {
             split_style: sim.split_curtain.map(|(s, _)| s),
             split_pct: sim
                 .split_curtain
-                .map(|(_, r)| (r * 100.0) as u8)
+                .map(|(_, r)| (r * 100).to_int().clamp(0, 100) as u8)
                 .unwrap_or(50),
             camera: sim.camera_mode,
             sky_mood: sim.schedule.sky_mood,
@@ -95,7 +96,7 @@ impl HudSnapshot {
             off_road: sim.car.off_road,
             wallpaper: sim.wallpaper_mode,
             inset_radar: sim.inset_radar,
-            banner_world: (sim.banner_timer > 0.05).then_some(sim.banner_world),
+            banner_world: (sim.banner_timer > fx(5, 100)).then_some(sim.banner_world),
             surveyor_active: sim.road.surveyor_pin.active,
             journal_count: sim.journal.len() as u8,
         }
@@ -168,21 +169,21 @@ impl ContinuumApp {
         if self.suspended {
             return;
         }
-        let dt = (delta_ms.clamp(1, 50) as f32) * 0.001;
+        let dt = fx(delta_ms.clamp(1, 50) as i32, 1000);
         let bit = |k: input::DriveKey| (self.held & (1 << k as u8)) != 0;
         let throttle = if bit(input::DriveKey::Up) {
-            1.0
+            Fixed::ONE
         } else if bit(input::DriveKey::Down) {
-            -1.0
+            -Fixed::ONE
         } else {
-            0.0
+            Fixed::ZERO
         };
         let steer = if bit(input::DriveKey::Right) {
-            1.0
+            Fixed::ONE
         } else if bit(input::DriveKey::Left) {
-            -1.0
+            -Fixed::ONE
         } else {
-            0.0
+            Fixed::ZERO
         };
 
         let prev_shock = self.sim.car.landing_shock;
@@ -215,9 +216,9 @@ impl ContinuumApp {
                 SoundCue::HoverDisengage
             });
             self.prev_hovering = cur_hover;
-        } else if self.sim.car.landing_shock > prev_shock + 0.12 {
+        } else if self.sim.car.landing_shock > prev_shock + fx(12, 100) {
             self.pending_cue = Some(SoundCue::LandingThud);
-        } else if self.sim.lightning_flash > prev_flash + 0.5 {
+        } else if self.sim.lightning_flash > prev_flash + Fixed::HALF {
             self.pending_cue = Some(SoundCue::LightningCrack);
         }
         self.prev_corkscrew = cur_corkscrew;
@@ -259,7 +260,7 @@ impl ContinuumApp {
         );
         self.sim.return_to_road();
         self.sim.banner_world = world;
-        self.sim.banner_timer = 4.0;
+        self.sim.banner_timer = fxi(4);
         self.prev_world = world;
         self.refresh();
     }
@@ -282,7 +283,7 @@ impl ContinuumApp {
         self.refresh();
     }
 
-    pub fn nudge_split(&mut self, delta: f32) {
+    pub fn nudge_split(&mut self, delta: Fixed) {
         if let Some((_, cur)) = self.sim.split_curtain {
             self.sim.set_split_ratio(cur + delta);
             self.refresh();
@@ -330,7 +331,7 @@ impl ContinuumApp {
         self.refresh();
     }
 
-    pub fn place_surveyor_pin(&mut self, lateral_m: f32, forward_m: f32, force_cut: bool) {
+    pub fn place_surveyor_pin(&mut self, lateral_m: Fixed, forward_m: Fixed, force_cut: bool) {
         self.sim.place_surveyor_pin(lateral_m, forward_m, force_cut);
         self.sim.camera_mode = CameraMode::Surveyor;
         self.pending_cue = Some(SoundCue::SurveyorPin);

@@ -1,4 +1,5 @@
 use mirui::{app::App, render::texture::Texture};
+use mirui_continuum::math::fxi;
 use mirui_continuum::{StyleId, WorldId, setup_app, setup_compact_app};
 
 fn dump_texture(tex: &Texture<'_>, name: &str) {
@@ -46,7 +47,7 @@ fn desktop_banner_and_compact_apps_render_full_frames_headlessly() {
     model.jump_to_world(WorldId::Alpine);
     model.select_style(StyleId::Ink);
     model.toggle_split_curtain();
-    model.place_surveyor_pin(55.0, 380.0, false);
+    model.place_surveyor_pin(fxi(55), fxi(380), false);
     for _ in 0..45 {
         model.advance(32);
         assert!(!app.tick());

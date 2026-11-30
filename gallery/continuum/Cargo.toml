@@ -5,7 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
-libm = "0.2"
 mirui = { path = "../..", default-features = false, features = ["audio"] }
 mirui-sprite-stack = { path = "../../extensions/sprite-stack" }
 

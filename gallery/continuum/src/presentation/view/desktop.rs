@@ -1,4 +1,5 @@
 use crate::app::{ContinuumApp, MenuTab};
+use crate::math::{fx, fxi};
 use crate::sim::StyleId;
 use crate::world::{RoadStructure, WorldId};
 use alloc::format;
@@ -103,7 +104,11 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
                         RoadStructure::Tunnel => format!("TUN {}m", hud.structure_rem_m),
                         RoadStructure::Corkscrew => alloc::string::String::from("TWIST 180"),
                         _ if hud.hovering => alloc::string::String::from("HOVER"),
-                        _ => format!("{:+.1}%", f32::from(hud.grade_tenths) * 0.1),
+                        _ => {
+                            let sign = if hud.grade_tenths < 0 { "-" } else { "+" };
+                            let a = hud.grade_tenths.unsigned_abs();
+                            format!("{sign}{}.{}%", a / 10, a % 10)
+                        }
                     };
                     format!("{} km/h  {}m  {}", hud.speed_kmh, hud.elevation_m, tag)
                 },
@@ -276,11 +281,11 @@ fn style_drawer(model: model!(ContinuumApp)) -> Entity {
             })
             pill_btn ("<", false, 24, {
                 let m = model.clone();
-                move || m.nudge_split(-0.1)
+                move || m.nudge_split(fx(-1, 10))
             })
             pill_btn (">", false, 24, {
                 let m = model.clone();
-                move || m.nudge_split(0.1)
+                move || m.nudge_split(fx(1, 10))
             })
         }
     }
@@ -307,15 +312,15 @@ fn surveyor_drawer(model: model!(ContinuumApp)) -> Entity {
             )
             pill_btn ("PIN LEFT", false, 64, {
                 let m = model.clone();
-                move || m.place_surveyor_pin(-65.0, 420.0, false)
+                move || m.place_surveyor_pin(fxi(-65), fxi(420), false)
             })
             pill_btn ("PIN RIGHT", false, 68, {
                 let m = model.clone();
-                move || m.place_surveyor_pin(65.0, 420.0, false)
+                move || m.place_surveyor_pin(fxi(65), fxi(420), false)
             })
             pill_btn ("BORE TUNNEL", false, 80, {
                 let m = model.clone();
-                move || m.place_surveyor_pin(0.0, 380.0, true)
+                move || m.place_surveyor_pin(Fixed::ZERO, fxi(380), true)
             })
             pill_btn ("CLEAR", model.hud().surveyor_active, 48, {
                 let m = model.clone();

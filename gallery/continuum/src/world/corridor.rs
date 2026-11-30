@@ -1,61 +1,52 @@
 use super::{ROAD_HALF_WIDTH, RoadNetwork, RoadStructure, WorldSchedule, blended_terrain_height};
-use crate::math::{abs, smoothstep};
+use crate::math::{abs, clamp, fx, fxi, lerp, mul_wide, smoothstep};
+use mirui::types::{Fixed, Fixed64};
 
-/// Computes earthwork-shaped ground elevation around the engineered roadbed:
-/// - Flat roadbed shoulder platform (`|lat| <= ROAD_HALF_WIDTH + 1.5`)
-/// - 1:0.8 rock cut slope when road cuts below terrain
-/// - 1:1.6 embankment slope when road fills above terrain
-/// - Bridges leave the valley untouched below the deck (clamped beneath beam soffit)
-/// - Tunnels keep overburden intact above the tunnel arch
+/// Computes earthwork-shaped ground elevation around the engineered roadbed (pure `Fixed`).
 pub fn shaped_ground_height(
     road: &RoadNetwork,
     schedule: &WorldSchedule,
-    x: f32,
-    z: f32,
-    hint_s: f32,
-) -> f32 {
+    x: Fixed,
+    z: Fixed,
+    hint_s: Fixed,
+) -> Fixed {
     let (sample, lat, d2) = road.nearest_sample(x, z, hint_s);
     let raw = blended_terrain_height(road.seed, schedule, x, z, sample.s);
 
-    // Far from corridor -> raw landform untouched.
-    if d2 > 42.0 * 42.0 {
+    if d2 > Fixed64::from_int(42 * 42) {
         return raw;
     }
 
     let alat = abs(lat);
-    let shoulder = ROAD_HALF_WIDTH + 1.6;
+    let shoulder = ROAD_HALF_WIDTH + fx(16, 10);
     match sample.structure {
         RoadStructure::Bridge | RoadStructure::Corkscrew => {
-            // Beneath a bridge, keep ground cleanly below girder soffit so piers show underneath.
-            if alat < shoulder + 6.0 {
-                let soffit = sample.y - 2.6;
-                raw.min(soffit)
+            if alat < shoulder + fxi(6) {
+                raw.min(sample.y - fx(26, 10))
             } else {
                 raw
             }
         }
         RoadStructure::Tunnel => {
-            // Keep mountain overburden cleanly above tunnel crown.
-            if alat < shoulder + 4.0 {
-                raw.max(sample.y + 8.5)
+            if alat < shoulder + fxi(4) {
+                raw.max(sample.y + fx(85, 10))
             } else {
                 raw
             }
         }
         RoadStructure::Ground | RoadStructure::Cut | RoadStructure::Embankment => {
+            let bed = sample.y - fx(12, 100);
             if alat <= shoulder {
-                sample.y - 0.12
+                bed
             } else {
                 let outside = alat - shoulder;
                 let max_span = if raw > sample.y {
-                    // 1:0.8 rock cut slope
-                    ((raw - sample.y) * 0.85).clamp(5.0, 26.0)
+                    clamp(mul_wide(raw - sample.y, fx(85, 100)), fxi(5), fxi(26))
                 } else {
-                    // 1:1.6 embankment fill
-                    ((sample.y - raw) * 1.55).clamp(6.0, 30.0)
+                    clamp(mul_wide(sample.y - raw, fx(155, 100)), fxi(6), fxi(30))
                 };
-                let t = smoothstep(0.0, max_span, outside);
-                (sample.y - 0.12) * (1.0 - t) + raw * t
+                let t = smoothstep(Fixed::ZERO, max_span, outside);
+                lerp(bed, raw, t)
             }
         }
     }

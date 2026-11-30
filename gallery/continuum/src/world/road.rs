@@ -1,14 +1,18 @@
 use super::{LiquidKind, WorldId, WorldSchedule, blended_terrain_height};
-use crate::math::{PI, TAU, abs, atan2, clamp, cos, lerp, sin, smoothstep, sqrt, wrap_angle};
+use crate::math::{
+    PI, TAU, abs, atan2, clamp, cos, dist2_wide, div_wide, fx, fxi, lerp, lerp_angle, mul_wide,
+    rem_euclid_fixed, sin, smoothstep, wrap_angle,
+};
 use alloc::vec::Vec;
+use mirui::types::{Fixed, Fixed64};
 
-pub const ROAD_STEP_M: f32 = 12.0;
+pub const ROAD_STEP_M: Fixed = fxi(12);
 pub const ROAD_RING_CAP: usize = 512;
-pub const ROAD_HALF_WIDTH: f32 = 5.4;
-pub const MAX_GRADE: f32 = 0.095;
-pub const BRIDGE_MIN_CLEARANCE: f32 = 6.2;
-pub const TUNNEL_MIN_COVER: f32 = 14.0;
-pub const CORKSCREW_LEN_M: f32 = 260.0;
+pub const ROAD_HALF_WIDTH: Fixed = fx(54, 10);
+pub const MAX_GRADE: Fixed = fx(95, 1000);
+pub const BRIDGE_MIN_CLEARANCE: Fixed = fx(62, 10);
+pub const TUNNEL_MIN_COVER: Fixed = fxi(14);
+pub const CORKSCREW_LEN_M: Fixed = fxi(260);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RoadStructure {
@@ -23,16 +27,16 @@ pub enum RoadStructure {
 
 #[derive(Clone, Copy, Debug)]
 pub struct RoadSample {
-    pub s: f32,
-    pub x: f32,
-    pub z: f32,
-    pub ground_y: f32,
-    pub y: f32,
-    pub heading: f32,
-    pub grade: f32,
-    pub curvature: f32,
-    pub roll: f32,
-    pub clearance: f32,
+    pub s: Fixed,
+    pub x: Fixed,
+    pub z: Fixed,
+    pub ground_y: Fixed,
+    pub y: Fixed,
+    pub heading: Fixed,
+    pub grade: Fixed,
+    pub curvature: Fixed,
+    pub roll: Fixed,
+    pub clearance: Fixed,
     pub structure: RoadStructure,
     pub is_switchback: bool,
     pub world_id: WorldId,
@@ -41,16 +45,16 @@ pub struct RoadSample {
 impl Default for RoadSample {
     fn default() -> Self {
         Self {
-            s: 0.0,
-            x: 0.0,
-            z: 0.0,
-            ground_y: 0.0,
-            y: 0.0,
-            heading: 0.0,
-            grade: 0.0,
-            curvature: 0.0,
-            roll: 0.0,
-            clearance: 0.0,
+            s: Fixed::ZERO,
+            x: Fixed::ZERO,
+            z: Fixed::ZERO,
+            ground_y: Fixed::ZERO,
+            y: Fixed::ZERO,
+            heading: Fixed::ZERO,
+            grade: Fixed::ZERO,
+            curvature: Fixed::ZERO,
+            roll: Fixed::ZERO,
+            clearance: Fixed::ZERO,
             structure: RoadStructure::Ground,
             is_switchback: false,
             world_id: WorldId::Alpine,
@@ -62,13 +66,12 @@ impl Default for RoadSample {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SurveyorPin {
     pub active: bool,
-    pub x: f32,
-    pub z: f32,
+    pub x: Fixed,
+    pub z: Fixed,
     pub force_tunnel_or_bridge: bool,
 }
 
-/// Single-source-of-truth engineered road ring buffer.
-/// All rendering, terrain earthwork, physics, autopilot, and CAD profile HUD read from this.
+/// Single-source-of-truth engineered road ring buffer (pure fixed-point, zero per-frame alloc).
 pub struct RoadNetwork {
     samples: Vec<RoadSample>,
     start_index: usize,
@@ -76,8 +79,8 @@ pub struct RoadNetwork {
     len: usize,
     pub seed: u32,
     pub surveyor_pin: SurveyorPin,
-    switchback_cooldown: f32,
-    switchback_dir: f32,
+    switchback_cooldown: Fixed,
+    switchback_dir: Fixed,
 }
 
 impl RoadNetwork {
@@ -93,21 +96,21 @@ impl RoadNetwork {
             len: 0,
             seed,
             surveyor_pin: SurveyorPin::default(),
-            switchback_cooldown: 0.0,
-            switchback_dir: 1.0,
+            switchback_cooldown: Fixed::ZERO,
+            switchback_dir: Fixed::ONE,
         };
-        net.reset_at(0.0, 0.0, 0.0, schedule);
+        net.reset_at(Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, schedule);
         net
     }
 
-    pub fn reset_at(&mut self, start_s: f32, x: f32, z: f32, schedule: &WorldSchedule) {
-        let base_index = (start_s / ROAD_STEP_M).max(0.0) as usize;
+    pub fn reset_at(&mut self, start_s: Fixed, x: Fixed, z: Fixed, schedule: &WorldSchedule) {
+        let base_index = (start_s.max(Fixed::ZERO) / ROAD_STEP_M).to_int().max(0) as usize;
         self.start_index = base_index;
         self.head_idx = 0;
         self.len = 0;
-        self.switchback_cooldown = 0.0;
+        self.switchback_cooldown = Fixed::ZERO;
 
-        let s0 = base_index as f32 * ROAD_STEP_M;
+        let s0 = fxi(base_index as i32) * 12;
         let blend = schedule.blend_at(s0, x);
         let gy = blended_terrain_height(self.seed, schedule, x, z, s0);
         let y = initial_road_elevation(gy, blend);
@@ -118,9 +121,9 @@ impl RoadNetwork {
             z,
             ground_y: gy,
             y,
-            heading: 0.0,
-            grade: 0.0,
-            curvature: 0.0,
+            heading: Fixed::ZERO,
+            grade: Fixed::ZERO,
+            curvature: Fixed::ZERO,
             roll,
             clearance: y - gy,
             structure: classify_structure(y - gy, blend, roll),
@@ -131,15 +134,15 @@ impl RoadNetwork {
         self.ensure_ahead(s0, schedule);
     }
 
-    pub fn first_s(&self) -> f32 {
-        self.start_index as f32 * ROAD_STEP_M
+    pub fn first_s(&self) -> Fixed {
+        fxi(self.start_index as i32) * 12
     }
 
-    pub fn last_s(&self) -> f32 {
+    pub fn last_s(&self) -> Fixed {
         if self.len == 0 {
             self.first_s()
         } else {
-            (self.start_index + self.len - 1) as f32 * ROAD_STEP_M
+            fxi((self.start_index + self.len - 1) as i32) * 12
         }
     }
 
@@ -167,21 +170,21 @@ impl RoadNetwork {
         }
     }
 
-    /// Truncates committed samples beyond `cut_s` and re-aligns ahead (used on world switch or Surveyor pin).
-    pub fn reroute_from(&mut self, cut_s: f32, schedule: &WorldSchedule) {
+    pub fn reroute_from(&mut self, cut_s: Fixed, schedule: &WorldSchedule) {
         if self.len < 4 {
             return;
         }
-        let target_index = ((cut_s / ROAD_STEP_M).max(self.start_index as f32 + 2.0)) as usize;
+        let min_idx = self.start_index + 2;
+        let target_index =
+            ((cut_s.max(Fixed::ZERO) / ROAD_STEP_M).to_int().max(0) as usize).max(min_idx);
         if target_index < self.start_index + self.len {
             self.len = (target_index - self.start_index + 1).max(2);
         }
         self.ensure_ahead(cut_s, schedule);
     }
 
-    /// Extends engineered road samples to at least `current_s + 2800 m`.
-    pub fn ensure_ahead(&mut self, current_s: f32, schedule: &WorldSchedule) {
-        let target_s = current_s + 2_800.0;
+    pub fn ensure_ahead(&mut self, current_s: Fixed, schedule: &WorldSchedule) {
+        let target_s = current_s + fxi(2_800);
         let mut steps = 0usize;
         while self.last_s() < target_s && steps < ROAD_RING_CAP {
             self.advance_one(schedule);
@@ -196,60 +199,56 @@ impl RoadNetwork {
         let in_corkscrew = is_in_corkscrew_twist(next_s, schedule);
         let blend = schedule.blend_at(next_s, prev.x);
 
-        // 1. Horizontal alignment: A* lookahead corridor steering + switchback hairpin detection.
         let (next_heading, is_switchback) = if in_corkscrew {
-            // Corkscrew twist stays straight and centered along +Z so the 180° helical deck reads cleanly.
-            let target_h = clamp(-prev.x * 0.004, -0.18, 0.18);
-            (lerp_angle(prev.heading, target_h, 0.22), false)
+            let target_h = clamp(-prev.x / 250, fx(-18, 100), fx(18, 100));
+            (lerp_angle(prev.heading, target_h, fx(22, 100)), false)
         } else {
             self.choose_horizontal_heading(prev, next_s, schedule)
         };
 
-        let curvature = wrap_angle(next_heading - prev.heading) / ROAD_STEP_M;
-        let nx = prev.x + sin(next_heading) * ROAD_STEP_M;
-        let nz = prev.z + cos(next_heading) * ROAD_STEP_M;
+        let curvature = wrap_angle(next_heading - prev.heading) / 12;
+        let nx = prev.x + sin(next_heading) * 12;
+        let nz = prev.z + cos(next_heading) * 12;
         let ground_y = blended_terrain_height(self.seed, schedule, nx, nz, next_s);
 
-        // 2. Vertical profile solver: grade-clamped target elevation with bridge/tunnel/crest rules.
-        let mut target_y = self.desired_elevation(next_s, nx, nz, ground_y, blend, in_corkscrew);
+        let mut target_y = self.desired_elevation(nx, nz, ground_y, blend, in_corkscrew);
 
-        // Deliberate crest rollers on dry straight segments so fast driving catches air.
         let spec = blend.dominant().spec();
-        if !in_corkscrew && abs(curvature) < 0.008 && spec.crest_intensity > 0.1 {
-            let phase = (next_s % 540.0) / 540.0;
-            if phase > 0.52 && phase < 0.88 {
-                let local = (phase - 0.52) / 0.36;
-                let env = sin(local * PI);
-                let roller = sin(local * TAU * 3.0) * 2.8 * spec.crest_intensity * env;
+        if !in_corkscrew && abs(curvature) < fx(1, 100) && spec.crest_intensity > fx(1, 10) {
+            let phase = div_wide(rem_euclid_fixed(next_s, fxi(540)), fxi(540));
+            if phase > fx(52, 100) && phase < fx(88, 100) {
+                let local = div_wide(phase - fx(52, 100), fx(36, 100));
+                let env = sin(mul_wide(local, PI));
+                let roller = mul_wide(
+                    mul_wide(sin(mul_wide(local, TAU) * 3), fx(28, 10)),
+                    mul_wide(spec.crest_intensity, env),
+                );
                 target_y += roller;
             }
         }
 
-        // Smooth & clamp grade to MAX_GRADE (9.5%).
-        let max_dy = MAX_GRADE * ROAD_STEP_M;
+        let max_dy = mul_wide(MAX_GRADE, ROAD_STEP_M);
         let desired_dy = clamp(target_y - prev.y, -max_dy, max_dy);
-        let prev_dy = prev.grade * ROAD_STEP_M;
-        let smoothed_dy = clamp(lerp(prev_dy, desired_dy, 0.38), -max_dy, max_dy);
+        let prev_dy = mul_wide(prev.grade, ROAD_STEP_M);
+        let smoothed_dy = clamp(lerp(prev_dy, desired_dy, fx(38, 100)), -max_dy, max_dy);
         let mut y = prev.y + smoothed_dy;
 
-        // Hard floor above visible liquid surface (except Abyss which runs on the sea floor).
         let (liquid_kind, liquid_y, clearance_req) = blend.blended_liquid();
         if liquid_kind != LiquidKind::None && liquid_kind != LiquidKind::OceanCeiling {
             let min_bridge_y = liquid_y + clearance_req;
-            if ground_y < liquid_y + 1.5 && y < min_bridge_y {
+            if ground_y < liquid_y + fx(3, 2) && y < min_bridge_y {
                 y = (prev.y + max_dy).min(min_bridge_y);
             }
         }
 
-        // Keep city elevated highway gracefully above street level.
-        if blend.dominant() == WorldId::City && blend.t < 0.5 {
-            let city_deck = ground_y + 10.5;
+        if blend.dominant() == WorldId::City && blend.t < Fixed::HALF {
+            let city_deck = ground_y + fx(21, 2);
             if y < city_deck {
                 y = (prev.y + max_dy).min(city_deck);
             }
         }
 
-        let grade = (y - prev.y) / ROAD_STEP_M;
+        let grade = (y - prev.y) / 12;
         let clearance = y - ground_y;
         let structure = if in_corkscrew {
             RoadStructure::Corkscrew
@@ -257,11 +256,9 @@ impl RoadNetwork {
             classify_structure(clearance, blend, roll)
         };
 
-        // Deactivate surveyor pin once we pass near it.
         if self.surveyor_pin.active {
-            let dx = self.surveyor_pin.x - nx;
-            let dz = self.surveyor_pin.z - nz;
-            if dx * dx + dz * dz < 48.0 * 48.0 || nz > self.surveyor_pin.z + 40.0 {
+            let d2 = dist2_wide(self.surveyor_pin.x - nx, self.surveyor_pin.z - nz);
+            if d2 < Fixed64::from_int(48 * 48) || nz > self.surveyor_pin.z + fxi(40) {
                 self.surveyor_pin.active = false;
             }
         }
@@ -282,13 +279,12 @@ impl RoadNetwork {
             world_id: blend.dominant(),
         });
 
-        // Apply subtle 3-point vertical smoothing behind the frontier for crisp highway transitions.
         if self.len >= 4 && !in_corkscrew {
             let i_mid = self.len - 2;
             let a = self.get_by_offset(i_mid - 1).y;
             let b = self.get_by_offset(i_mid).y;
             let c = self.get_by_offset(i_mid + 1).y;
-            let smooth_y = a * 0.2 + b * 0.6 + c * 0.2;
+            let smooth_y = a / 5 + (b * 3) / 5 + c / 5;
             let mid = self.get_by_offset_mut(i_mid);
             if mid.structure != RoadStructure::Bridge {
                 mid.y = smooth_y;
@@ -300,66 +296,67 @@ impl RoadNetwork {
     fn choose_horizontal_heading(
         &mut self,
         prev: RoadSample,
-        next_s: f32,
+        next_s: Fixed,
         schedule: &WorldSchedule,
-    ) -> (f32, bool) {
-        // Check if terrain ahead is climbing way steeper than highway grade -> initiate serpentine switchback.
-        self.switchback_cooldown = (self.switchback_cooldown - ROAD_STEP_M).max(0.0);
-        let ahead_x = prev.x + sin(prev.heading) * 60.0;
-        let ahead_z = prev.z + cos(prev.heading) * 60.0;
-        let ahead_gy = blended_terrain_height(self.seed, schedule, ahead_x, ahead_z, next_s + 60.0);
-        let raw_slope = abs(ahead_gy - prev.y) / 60.0;
+    ) -> (Fixed, bool) {
+        self.switchback_cooldown = (self.switchback_cooldown - ROAD_STEP_M).max(Fixed::ZERO);
+        let ahead_x = prev.x + sin(prev.heading) * 60;
+        let ahead_z = prev.z + cos(prev.heading) * 60;
+        let ahead_gy =
+            blended_terrain_height(self.seed, schedule, ahead_x, ahead_z, next_s + fxi(60));
+        let raw_slope = abs(ahead_gy - prev.y) / 60;
 
-        if raw_slope > 0.24
-            && self.switchback_cooldown <= 0.0
+        if raw_slope > fx(24, 100)
+            && self.switchback_cooldown <= Fixed::ZERO
             && !self.surveyor_pin.active
             && prev.world_id == WorldId::Alpine
         {
-            self.switchback_cooldown = 210.0;
+            self.switchback_cooldown = fxi(210);
             self.switchback_dir = -self.switchback_dir;
-            let hairpin = clamp(prev.heading + self.switchback_dir * 0.34, -0.92, 0.92);
+            let hairpin = clamp(
+                prev.heading + mul_wide(self.switchback_dir, fx(34, 100)),
+                fx(-92, 100),
+                fx(92, 100),
+            );
             return (hairpin, true);
         }
 
-        // Evaluate 13 candidate steering deltas over a 3-step engineering lookahead corridor.
         let mut best_heading = prev.heading;
-        let mut best_cost = f32::MAX;
+        let mut best_cost = Fixed::MAX;
 
         for slot in -6..=6 {
-            let delta = (slot as f32) * 0.042;
-            let cand_h = clamp(prev.heading + delta, -0.95, 0.95);
-            let mut cost = delta * delta * 26.0;
-            // Gentle corridor drift keep-in so road trends generally +Z without drifting to infinity.
+            let delta = fx(slot * 42, 1000);
+            let cand_h = clamp(prev.heading + delta, fx(-95, 100), fx(95, 100));
+            let mut cost = mul_wide(delta, delta) * 26;
             let mut cx = prev.x;
             let mut cz = prev.z;
             let mut cy = prev.y;
+            let step_dx = sin(cand_h) * 30;
+            let step_dz = cos(cand_h) * 30;
+
             for step in 1..=3 {
-                let dist = step as f32 * 30.0;
-                cx += sin(cand_h) * 30.0;
-                cz += cos(cand_h) * 30.0;
-                let s_probe = next_s + dist;
+                cx += step_dx;
+                cz += step_dz;
+                let s_probe = next_s + fxi(step * 30);
                 let blend = schedule.blend_at(s_probe, cx);
                 let gy = blended_terrain_height(self.seed, schedule, cx, cz, s_probe);
                 let climb = abs(gy - cy);
-                cost += climb * 1.45;
-                // Liquid crossing penalty (2.5x) -> skirts coastline, bridges narrow straits.
+                cost += mul_wide(climb, fx(145, 100));
                 let (liq, liq_y, _) = blend.blended_liquid();
                 if liq != LiquidKind::None && liq != LiquidKind::OceanCeiling && gy < liq_y {
-                    cost += (liq_y - gy) * 2.5 + 14.0;
+                    cost += mul_wide(liq_y - gy, fx(5, 2)) + fxi(14);
                 }
-                // Soft corridor tether.
-                cost += abs(cx) * 0.018;
-                // Surveyor pin pull!
+                cost += abs(cx) / 56;
                 if self.surveyor_pin.active {
                     let dx = self.surveyor_pin.x - cx;
                     let dz = self.surveyor_pin.z - cz;
-                    if dz > -15.0 {
-                        let desired_h = atan2(dx, dz.max(12.0));
+                    if dz > fxi(-15) {
+                        let desired_h = atan2(dx, dz.max(fxi(12)));
                         let err = abs(wrap_angle(cand_h - desired_h));
-                        cost += err * 85.0;
+                        cost += err * 85;
                     }
                 }
-                cy = lerp(cy, gy, 0.4);
+                cy = lerp(cy, gy, fx(4, 10));
             }
 
             if cost < best_cost {
@@ -369,53 +366,47 @@ impl RoadNetwork {
         }
 
         let turn = abs(wrap_angle(best_heading - prev.heading));
-        (best_heading, turn > 0.19)
+        (best_heading, turn > fx(19, 100))
     }
 
     fn desired_elevation(
         &self,
-        s: f32,
-        x: f32,
-        z: f32,
-        ground_y: f32,
+        x: Fixed,
+        z: Fixed,
+        ground_y: Fixed,
         blend: super::WorldBlend,
         in_corkscrew: bool,
-    ) -> f32 {
+    ) -> Fixed {
         if in_corkscrew {
-            return ground_y.max(12.0);
+            return ground_y.max(fxi(12));
         }
-        // Look ahead slightly so the vertical solver anticipates valleys (bridge) and peaks (tunnel).
         let (liq, liq_y, clearance_req) = blend.blended_liquid();
-        let mut target = ground_y + 0.6;
+        let mut target = ground_y + fx(6, 10);
         if liq != LiquidKind::None && liq != LiquidKind::OceanCeiling {
             let bridge_floor = liq_y + clearance_req;
-            if ground_y < liq_y + 2.0 {
+            if ground_y < liq_y + fxi(2) {
                 target = target.max(bridge_floor);
             }
         }
-        // If Surveyor pin forces bridge/tunnel straight through a peak, dampen vertical climb.
         if self.surveyor_pin.active && self.surveyor_pin.force_tunnel_or_bridge {
             let dz = abs(self.surveyor_pin.z - z);
             let dx = abs(self.surveyor_pin.x - x);
-            if dz < 140.0 && dx < 90.0 {
-                target = target.min(ground_y - 16.0).max(liq_y + clearance_req);
+            if dz < fxi(140) && dx < fxi(90) {
+                target = target.min(ground_y - fxi(16)).max(liq_y + clearance_req);
             }
         }
-        // Gently smooth against steep isolated spires (encourages genuine tunnels through Alpine ridges).
-        let _ = s;
         target
     }
 
-    /// Interpolates the exact road sample at mileage `s`.
-    pub fn sample_at(&self, s: f32) -> RoadSample {
+    pub fn sample_at(&self, s: Fixed) -> RoadSample {
         if self.len == 0 {
             return RoadSample::default();
         }
         let clamped_s = clamp(s, self.first_s(), self.last_s());
-        let rel = (clamped_s - self.first_s()) / ROAD_STEP_M;
-        let idx0 = (rel as usize).min(self.len - 1);
+        let rel = (clamped_s - self.first_s()) / 12;
+        let idx0 = (rel.floor().to_int().max(0) as usize).min(self.len - 1);
         let idx1 = (idx0 + 1).min(self.len - 1);
-        let t = clamp(rel - idx0 as f32, 0.0, 1.0);
+        let t = clamp(rel - fxi(idx0 as i32), Fixed::ZERO, Fixed::ONE);
         let a = *self.get_by_offset(idx0);
         let b = *self.get_by_offset(idx1);
         if idx0 == idx1 {
@@ -432,30 +423,41 @@ impl RoadNetwork {
             curvature: lerp(a.curvature, b.curvature, t),
             roll: lerp(a.roll, b.roll, t),
             clearance: lerp(a.clearance, b.clearance, t),
-            structure: if t < 0.5 { a.structure } else { b.structure },
+            structure: if t < Fixed::HALF {
+                a.structure
+            } else {
+                b.structure
+            },
             is_switchback: a.is_switchback || b.is_switchback,
-            world_id: if t < 0.5 { a.world_id } else { b.world_id },
+            world_id: if t < Fixed::HALF {
+                a.world_id
+            } else {
+                b.world_id
+            },
         }
     }
 
-    /// Finds the nearest road sample to world `(x, z)` around a station hint `hint_s`.
-    /// Returns `(sample, signed_lateral_offset, squared_distance)`.
-    pub fn nearest_sample(&self, x: f32, z: f32, hint_s: f32) -> (RoadSample, f32, f32) {
+    /// Returns `(sample, signed_lateral_offset, squared_distance_wide)`.
+    pub fn nearest_sample(
+        &self,
+        x: Fixed,
+        z: Fixed,
+        hint_s: Fixed,
+    ) -> (RoadSample, Fixed, Fixed64) {
         if self.len == 0 {
-            return (RoadSample::default(), 0.0, 0.0);
+            return (RoadSample::default(), Fixed::ZERO, Fixed64::ZERO);
         }
-        let center_offset =
-            ((hint_s - self.first_s()) / ROAD_STEP_M).clamp(0.0, (self.len - 1) as f32) as usize;
+        let center_offset = ((hint_s - self.first_s()) / 12)
+            .to_int()
+            .clamp(0, (self.len - 1) as i32) as usize;
         let lo = center_offset.saturating_sub(28);
         let hi = (center_offset + 36).min(self.len - 1);
 
         let mut best_idx = center_offset;
-        let mut best_d2 = f32::MAX;
+        let mut best_d2 = Fixed64::from_int(i64::MAX / 256);
         for i in lo..=hi {
             let smp = self.get_by_offset(i);
-            let dx = x - smp.x;
-            let dz = z - smp.z;
-            let d2 = dx * dx + dz * dz;
+            let d2 = dist2_wide(x - smp.x, z - smp.z);
             if d2 < best_d2 {
                 best_d2 = d2;
                 best_idx = i;
@@ -464,33 +466,33 @@ impl RoadNetwork {
         let smp = *self.get_by_offset(best_idx);
         let dx = x - smp.x;
         let dz = z - smp.z;
-        let along = dx * sin(smp.heading) + dz * cos(smp.heading);
+        let along = mul_wide(dx, sin(smp.heading)) + mul_wide(dz, cos(smp.heading));
         let refined = self.sample_at(smp.s + clamp(along, -ROAD_STEP_M, ROAD_STEP_M));
         let rdx = x - refined.x;
         let rdz = z - refined.z;
-        let rlat = rdx * cos(refined.heading) - rdz * sin(refined.heading);
-        (refined, rlat, rdx * rdx + rdz * rdz)
+        let rlat = mul_wide(rdx, cos(refined.heading)) - mul_wide(rdz, sin(refined.heading));
+        (refined, rlat, dist2_wide(rdx, rdz))
     }
 
-    /// Writes evenly spaced samples from `s_start` to `s_end` into caller-provided `out` (zero alloc).
-    pub fn fill_profile_window(&self, s_start: f32, s_end: f32, out: &mut [RoadSample]) -> usize {
+    pub fn fill_profile_window(
+        &self,
+        s_start: Fixed,
+        s_end: Fixed,
+        out: &mut [RoadSample],
+    ) -> usize {
         if out.is_empty() || self.len == 0 {
             return 0;
         }
         let n = out.len();
+        let denom = (n - 1).max(1) as i32;
         for (i, slot) in out.iter_mut().enumerate() {
-            let t = if n <= 1 {
-                0.0
-            } else {
-                i as f32 / (n - 1) as f32
-            };
+            let t = fx(i as i32, denom);
             *slot = self.sample_at(lerp(s_start, s_end, t));
         }
         n
     }
 
-    /// Computes remaining length (meters) of the current Bridge or Tunnel ahead of `s`.
-    pub fn structure_remaining_m(&self, s: f32) -> Option<(RoadStructure, f32)> {
+    pub fn structure_remaining_m(&self, s: Fixed) -> Option<(RoadStructure, Fixed)> {
         let cur = self.sample_at(s);
         if !matches!(
             cur.structure,
@@ -499,96 +501,79 @@ impl RoadNetwork {
             return None;
         }
         let mut probe = s;
-        let max_probe = (s + 1_200.0).min(self.last_s());
+        let max_probe = (s + fxi(1_200)).min(self.last_s());
         while probe < max_probe {
             probe += ROAD_STEP_M;
             if self.sample_at(probe).structure != cur.structure {
-                return Some((cur.structure, (probe - s).max(0.0)));
+                return Some((cur.structure, (probe - s).max(Fixed::ZERO)));
             }
         }
-        Some((cur.structure, (max_probe - s).max(0.0)))
+        Some((cur.structure, (max_probe - s).max(Fixed::ZERO)))
     }
 
-    /// Computes vertical crest curvature radius (`1 / R`) at `s` for parabolic airtime launches.
-    pub fn crest_curvature_at(&self, s: f32) -> f32 {
-        let h_back = self.sample_at(s - 4.0).y;
+    pub fn crest_curvature_at(&self, s: Fixed) -> Fixed {
+        let h_back = self.sample_at(s - fxi(4)).y;
         let h_mid = self.sample_at(s).y;
-        let h_fwd = self.sample_at(s + 4.0).y;
-        // Downward convexity: positive when cresting over a hill.
-        let d2y = (h_back + h_fwd - 2.0 * h_mid) / 16.0;
-        (-d2y).max(0.0)
+        let h_fwd = self.sample_at(s + fxi(4)).y;
+        let d2y = (h_back + h_fwd - h_mid * 2) / 16;
+        (-d2y).max(Fixed::ZERO)
     }
 }
 
-fn initial_road_elevation(ground_y: f32, blend: super::WorldBlend) -> f32 {
+fn initial_road_elevation(ground_y: Fixed, blend: super::WorldBlend) -> Fixed {
     let (liq, liq_y, clearance) = blend.blended_liquid();
-    if liq != LiquidKind::None && liq != LiquidKind::OceanCeiling && ground_y < liq_y + 1.5 {
-        (liq_y + clearance).max(ground_y + 0.6)
+    if liq != LiquidKind::None && liq != LiquidKind::OceanCeiling && ground_y < liq_y + fx(3, 2) {
+        (liq_y + clearance).max(ground_y + fx(6, 10))
     } else if blend.dominant() == WorldId::City {
-        ground_y + 10.5
+        ground_y + fx(21, 2)
     } else {
-        ground_y + 0.6
+        ground_y + fx(6, 10)
     }
 }
 
-fn classify_structure(clearance: f32, blend: super::WorldBlend, roll: f32) -> RoadStructure {
-    if roll > 0.02 && roll < PI - 0.02 || (roll > PI + 0.02 && roll < TAU - 0.02) {
+fn classify_structure(clearance: Fixed, blend: super::WorldBlend, roll: Fixed) -> RoadStructure {
+    let eps = fx(2, 100);
+    if (roll > eps && roll < PI - eps) || (roll > PI + eps && roll < TAU - eps) {
         return RoadStructure::Corkscrew;
     }
     let (liq, liq_y, _) = blend.blended_liquid();
     let over_liquid = liq != LiquidKind::None
         && liq != LiquidKind::OceanCeiling
-        && (clearance > 2.0)
+        && clearance > fxi(2)
         && ((blend.dominant() == WorldId::Heaven || blend.dominant() == WorldId::Space)
-            || liq_y > -30.0 && clearance > 5.0);
+            || (liq_y > fxi(-30) && clearance > fxi(5)));
     if clearance >= BRIDGE_MIN_CLEARANCE || over_liquid || blend.dominant() == WorldId::City {
         RoadStructure::Bridge
     } else if clearance <= -TUNNEL_MIN_COVER {
         RoadStructure::Tunnel
-    } else if clearance <= -1.8 {
+    } else if clearance <= fx(-18, 10) {
         RoadStructure::Cut
-    } else if clearance >= 1.8 {
+    } else if clearance >= fx(18, 10) {
         RoadStructure::Embankment
     } else {
         RoadStructure::Ground
     }
 }
 
-/// Computes the corkscrew roll angle (radians) at station `s`:
-/// - Entering `UpsideDown`: twists smoothly `0 -> PI` over `CORKSCREW_LEN_M`.
-/// - Inside `UpsideDown`: holds `PI` (180° inverted!).
-/// - Exiting `UpsideDown`: twists smoothly `PI -> TAU` over `CORKSCREW_LEN_M`.
-pub fn corkscrew_roll_at(s: f32, schedule: &WorldSchedule) -> f32 {
-    let blend = schedule.blend_at(s, 0.0);
+pub fn corkscrew_roll_at(s: Fixed, schedule: &WorldSchedule) -> Fixed {
+    let blend = schedule.blend_at(s, Fixed::ZERO);
     if blend.primary == WorldId::UpsideDown {
         let entry_end = blend.segment_start_s + CORKSCREW_LEN_M;
         let exit_start = blend.segment_end_s - CORKSCREW_LEN_M;
         if s < entry_end {
-            smoothstep(blend.segment_start_s, entry_end, s) * PI
+            mul_wide(smoothstep(blend.segment_start_s, entry_end, s), PI)
         } else if s > exit_start {
-            PI + smoothstep(exit_start, blend.segment_end_s, s) * PI
+            PI + mul_wide(smoothstep(exit_start, blend.segment_end_s, s), PI)
         } else {
             PI
         }
     } else {
-        0.0
+        Fixed::ZERO
     }
 }
 
-pub fn is_in_corkscrew_twist(s: f32, schedule: &WorldSchedule) -> bool {
+pub fn is_in_corkscrew_twist(s: Fixed, schedule: &WorldSchedule) -> bool {
     let r = corkscrew_roll_at(s, schedule);
-    (r > 0.02 && r < PI - 0.02) || (r > PI + 0.02 && r < TAU - 0.02)
-}
-
-#[inline]
-fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
-    wrap_angle(a + wrap_angle(b - a) * t)
-}
-
-/// Helper: computes distance between two 2D points.
-#[inline]
-pub fn dist2d(ax: f32, az: f32, bx: f32, bz: f32) -> f32 {
-    let dx = ax - bx;
-    let dz = az - bz;
-    sqrt(dx * dx + dz * dz)
+    let eps = fx(2, 100);
+    (r > eps && r < PI - eps) || (r > PI + eps && r < TAU - eps)
 }

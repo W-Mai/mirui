@@ -1,4 +1,5 @@
 use mirui::types::Fixed;
+use mirui_continuum::math::{fx, fxi};
 use mirui_continuum::presentation::{CarLivery, ContinuumLayers, ModelBank, RoadCamera};
 use mirui_continuum::{CameraMode, ContinuumSim, DriveInput, StyleId, WorldId};
 use mirui_sprite_stack::FrameSize;
@@ -50,9 +51,10 @@ fn scene_renders_all_six_worlds_and_six_styles_distinctly() {
     let mut world_panels = Vec::new();
     for (idx, world) in WorldId::PHASE1_LOOP.into_iter().enumerate() {
         let mut sim = ContinuumSim::new(42 + idx as u32);
-        sim.schedule.reset_at(420.0, world);
-        sim.road.reset_at(420.0, 0.0, 420.0, &sim.schedule);
-        let smp = sim.road.sample_at(420.0);
+        sim.schedule.reset_at(fxi(420), world);
+        sim.road
+            .reset_at(fxi(420), Fixed::ZERO, fxi(420), &sim.schedule);
+        let smp = sim.road.sample_at(fxi(420));
         sim.car.s = smp.s;
         sim.car.x = smp.x;
         sim.car.y = smp.y;
@@ -60,11 +62,10 @@ fn scene_renders_all_six_worlds_and_six_styles_distinctly() {
         sim.car.heading = smp.heading;
         sim.car.speed_mps = world.spec().target_speed_mps;
         for _ in 0..45 {
-            sim.step(1.0 / 30.0, DriveInput::default());
+            sim.step(fx(1, 30), DriveInput::default());
         }
         let px = render_panel(&sim, &bank, pw, ph, false);
         assert_eq!(px.len(), pw * ph * 4);
-        // Ensure real non-uniform color variance (not blank/flat).
         let first = &px[0..4];
         assert!(
             px.chunks_exact(4).any(|p| p != first),
@@ -76,21 +77,19 @@ fn scene_renders_all_six_worlds_and_six_styles_distinctly() {
     let mut style_panels = Vec::new();
     let mut base_sim = ContinuumSim::new(77);
     for _ in 0..50 {
-        base_sim.step(1.0 / 30.0, DriveInput::default());
+        base_sim.step(fx(1, 30), DriveInput::default());
     }
     for style in StyleId::ALL {
         base_sim.style = style;
-        base_sim.style_transition.progress = 1.0;
+        base_sim.style_transition.progress = Fixed::ONE;
         let px = render_panel(&base_sim, &bank, pw, ph, false);
         style_panels.push(px);
     }
-    // Verify Ink and Blueprint produce distinct outputs from Voxel.
     assert_ne!(style_panels[0], style_panels[1]);
     assert_ne!(style_panels[0], style_panels[3]);
 
-    // Also smoke-test Surveyor & Diorama & Split Curtain!
     base_sim.style = StyleId::Ink;
-    base_sim.split_curtain = Some((StyleId::Blueprint, 0.5));
+    base_sim.split_curtain = Some((StyleId::Blueprint, Fixed::HALF));
     base_sim.camera_mode = CameraMode::Diorama;
     let split_px = render_panel(&base_sim, &bank, pw, ph, false);
     assert_eq!(split_px.len(), pw * ph * 4);
@@ -100,5 +99,4 @@ fn scene_renders_all_six_worlds_and_six_styles_distinctly() {
         save_sheet("styles-6.png", 3, 2, pw, ph, &style_panels);
         save_sheet("diorama-split.png", 1, 1, pw, ph, &[split_px]);
     }
-    let _ = Fixed::ZERO;
 }

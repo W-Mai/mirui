@@ -1,5 +1,5 @@
-use crate::math::{lerp, lerp_color, noise2, smoothstep};
-use mirui::types::Color;
+use crate::math::{fx, fxi, lerp, lerp_color, noise2, smoothstep};
+use mirui::types::{Color, Fixed};
 
 pub mod corridor;
 pub mod props;
@@ -119,7 +119,7 @@ pub struct WorldPalette {
 }
 
 impl WorldPalette {
-    pub fn lerp(a: Self, b: Self, t: f32) -> Self {
+    pub fn lerp(a: Self, b: Self, t: Fixed) -> Self {
         Self {
             sky_zenith: lerp_color(a.sky_zenith, b.sky_zenith, t),
             sky_horizon: lerp_color(a.sky_horizon, b.sky_horizon, t),
@@ -146,16 +146,19 @@ impl WorldPalette {
         match mood {
             SkyMood::Noon => self,
             SkyMood::Golden => {
-                self.sky_zenith = lerp_color(self.sky_zenith, Color::rgb(78, 86, 138), 0.45);
-                self.sky_horizon = lerp_color(self.sky_horizon, Color::rgb(252, 168, 102), 0.65);
-                self.fog = lerp_color(self.fog, Color::rgb(244, 186, 136), 0.55);
+                self.sky_zenith = lerp_color(self.sky_zenith, Color::rgb(78, 86, 138), fx(45, 100));
+                self.sky_horizon =
+                    lerp_color(self.sky_horizon, Color::rgb(252, 168, 102), fx(65, 100));
+                self.fog = lerp_color(self.fog, Color::rgb(244, 186, 136), fx(55, 100));
                 self.sun = Color::rgb(255, 214, 138);
                 self
             }
             SkyMood::Grey => {
-                self.sky_zenith = lerp_color(self.sky_zenith, Color::rgb(132, 144, 156), 0.7);
-                self.sky_horizon = lerp_color(self.sky_horizon, Color::rgb(196, 204, 210), 0.72);
-                self.fog = lerp_color(self.fog, Color::rgb(184, 192, 200), 0.72);
+                self.sky_zenith =
+                    lerp_color(self.sky_zenith, Color::rgb(132, 144, 156), fx(70, 100));
+                self.sky_horizon =
+                    lerp_color(self.sky_horizon, Color::rgb(196, 204, 210), fx(72, 100));
+                self.fog = lerp_color(self.fog, Color::rgb(184, 192, 200), fx(72, 100));
                 self.sun = Color::rgb(224, 230, 236);
                 self
             }
@@ -173,12 +176,12 @@ pub struct WorldSpec {
     pub seal_zh: &'static str,
     pub daytime: bool,
     pub liquid: LiquidKind,
-    pub liquid_y: f32,
-    pub bridge_clearance: f32,
-    pub ceiling_y: Option<f32>,
+    pub liquid_y: Fixed,
+    pub bridge_clearance: Fixed,
+    pub ceiling_y: Option<Fixed>,
     pub has_corkscrew: bool,
-    pub target_speed_mps: f32,
-    pub crest_intensity: f32,
+    pub target_speed_mps: Fixed,
+    pub crest_intensity: Fixed,
     pub palette: WorldPalette,
 }
 
@@ -193,12 +196,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "山行",
         daytime: true,
         liquid: LiquidKind::Water,
-        liquid_y: -14.0,
-        bridge_clearance: 7.0,
+        liquid_y: fxi(-14),
+        bridge_clearance: fxi(7),
         ceiling_y: None,
         has_corkscrew: false,
-        target_speed_mps: 26.0,
-        crest_intensity: 0.75,
+        target_speed_mps: fxi(26),
+        crest_intensity: fx(3, 4),
         palette: WorldPalette {
             sky_zenith: Color::rgb(52, 108, 178),
             sky_horizon: Color::rgb(188, 218, 238),
@@ -227,12 +230,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "丘原",
         daytime: true,
         liquid: LiquidKind::None,
-        liquid_y: -40.0,
-        bridge_clearance: 6.5,
+        liquid_y: fxi(-40),
+        bridge_clearance: fx(13, 2),
         ceiling_y: None,
         has_corkscrew: false,
-        target_speed_mps: 29.0,
-        crest_intensity: 1.0,
+        target_speed_mps: fxi(29),
+        crest_intensity: Fixed::ONE,
         palette: WorldPalette {
             sky_zenith: Color::rgb(66, 126, 192),
             sky_horizon: Color::rgb(212, 226, 216),
@@ -261,12 +264,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "溪行",
         daytime: true,
         liquid: LiquidKind::Water,
-        liquid_y: 0.0,
-        bridge_clearance: 6.5,
+        liquid_y: Fixed::ZERO,
+        bridge_clearance: fx(13, 2),
         ceiling_y: None,
         has_corkscrew: false,
-        target_speed_mps: 27.0,
-        crest_intensity: 0.55,
+        target_speed_mps: fxi(27),
+        crest_intensity: fx(55, 100),
         palette: WorldPalette {
             sky_zenith: Color::rgb(64, 122, 168),
             sky_horizon: Color::rgb(204, 224, 222),
@@ -295,12 +298,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "观海",
         daytime: true,
         liquid: LiquidKind::Water,
-        liquid_y: 0.0,
-        bridge_clearance: 6.5,
+        liquid_y: Fixed::ZERO,
+        bridge_clearance: fx(13, 2),
         ceiling_y: None,
         has_corkscrew: false,
-        target_speed_mps: 30.0,
-        crest_intensity: 0.7,
+        target_speed_mps: fxi(30),
+        crest_intensity: fx(70, 100),
         palette: WorldPalette {
             sky_zenith: Color::rgb(38, 122, 198),
             sky_horizon: Color::rgb(184, 230, 246),
@@ -329,12 +332,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "大漠",
         daytime: true,
         liquid: LiquidKind::None,
-        liquid_y: -40.0,
-        bridge_clearance: 7.0,
+        liquid_y: fxi(-40),
+        bridge_clearance: fxi(7),
         ceiling_y: None,
         has_corkscrew: false,
-        target_speed_mps: 34.0,
-        crest_intensity: 1.15,
+        target_speed_mps: fxi(34),
+        crest_intensity: fx(115, 100),
         palette: WorldPalette {
             sky_zenith: Color::rgb(54, 114, 182),
             sky_horizon: Color::rgb(244, 212, 166),
@@ -363,12 +366,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "夜驰",
         daytime: false,
         liquid: LiquidKind::Water,
-        liquid_y: -8.0,
-        bridge_clearance: 11.0,
+        liquid_y: fxi(-8),
+        bridge_clearance: fxi(11),
         ceiling_y: None,
         has_corkscrew: false,
-        target_speed_mps: 31.0,
-        crest_intensity: 0.25,
+        target_speed_mps: fxi(31),
+        crest_intensity: fx(1, 4),
         palette: WorldPalette {
             sky_zenith: Color::rgb(16, 26, 58),
             sky_horizon: Color::rgb(184, 114, 96),
@@ -397,12 +400,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "地脉",
         daytime: false,
         liquid: LiquidKind::Water,
-        liquid_y: -10.0,
-        bridge_clearance: 6.5,
-        ceiling_y: Some(68.0),
+        liquid_y: fxi(-10),
+        bridge_clearance: fx(13, 2),
+        ceiling_y: Some(fxi(68)),
         has_corkscrew: false,
-        target_speed_mps: 25.0,
-        crest_intensity: 0.4,
+        target_speed_mps: fxi(25),
+        crest_intensity: fx(4, 10),
         palette: WorldPalette {
             sky_zenith: Color::rgb(12, 18, 28),
             sky_horizon: Color::rgb(26, 46, 58),
@@ -431,12 +434,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "熔途",
         daytime: false,
         liquid: LiquidKind::Lava,
-        liquid_y: -4.0,
-        bridge_clearance: 9.0,
+        liquid_y: fxi(-4),
+        bridge_clearance: fxi(9),
         ceiling_y: None,
         has_corkscrew: false,
-        target_speed_mps: 32.0,
-        crest_intensity: 0.9,
+        target_speed_mps: fxi(32),
+        crest_intensity: fx(9, 10),
         palette: WorldPalette {
             sky_zenith: Color::rgb(26, 10, 12),
             sky_horizon: Color::rgb(148, 46, 24),
@@ -465,12 +468,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "潜渊",
         daytime: false,
         liquid: LiquidKind::OceanCeiling,
-        liquid_y: 62.0,
-        bridge_clearance: 6.5,
-        ceiling_y: Some(62.0),
+        liquid_y: fxi(62),
+        bridge_clearance: fx(13, 2),
+        ceiling_y: Some(fxi(62)),
         has_corkscrew: false,
-        target_speed_mps: 25.0,
-        crest_intensity: 0.45,
+        target_speed_mps: fxi(25),
+        crest_intensity: fx(45, 100),
         palette: WorldPalette {
             sky_zenith: Color::rgb(24, 116, 152),
             sky_horizon: Color::rgb(12, 54, 86),
@@ -499,12 +502,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "云游",
         daytime: true,
         liquid: LiquidKind::CloudSea,
-        liquid_y: -18.0,
-        bridge_clearance: 24.0,
+        liquid_y: fxi(-18),
+        bridge_clearance: fxi(24),
         ceiling_y: None,
         has_corkscrew: false,
-        target_speed_mps: 30.0,
-        crest_intensity: 0.5,
+        target_speed_mps: fxi(30),
+        crest_intensity: Fixed::HALF,
         palette: WorldPalette {
             sky_zenith: Color::rgb(82, 148, 224),
             sky_horizon: Color::rgb(248, 238, 226),
@@ -533,12 +536,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "星渡",
         daytime: false,
         liquid: LiquidKind::CloudSea,
-        liquid_y: -48.0,
-        bridge_clearance: 36.0,
+        liquid_y: fxi(-48),
+        bridge_clearance: fxi(36),
         ceiling_y: None,
         has_corkscrew: false,
-        target_speed_mps: 36.0,
-        crest_intensity: 0.35,
+        target_speed_mps: fxi(36),
+        crest_intensity: fx(35, 100),
         palette: WorldPalette {
             sky_zenith: Color::rgb(6, 8, 18),
             sky_horizon: Color::rgb(18, 24, 48),
@@ -567,12 +570,12 @@ const WORLD_SPECS: [WorldSpec; 12] = [
         seal_zh: "颠倒",
         daytime: false,
         liquid: LiquidKind::None,
-        liquid_y: -40.0,
-        bridge_clearance: 8.0,
+        liquid_y: fxi(-40),
+        bridge_clearance: fxi(8),
         ceiling_y: None,
         has_corkscrew: true,
-        target_speed_mps: 29.0,
-        crest_intensity: 0.85,
+        target_speed_mps: fxi(29),
+        crest_intensity: fx(85, 100),
         palette: WorldPalette {
             sky_zenith: Color::rgb(34, 10, 18),
             sky_horizon: Color::rgb(126, 26, 36),
@@ -598,10 +601,10 @@ const WORLD_SPECS: [WorldSpec; 12] = [
 pub struct WorldBlend {
     pub primary: WorldId,
     pub secondary: WorldId,
-    /// `0.0` = purely `primary`, `1.0` = purely `secondary`.
-    pub t: f32,
-    pub segment_start_s: f32,
-    pub segment_end_s: f32,
+    /// `0` = purely `primary`, `1` = purely `secondary`.
+    pub t: Fixed,
+    pub segment_start_s: Fixed,
+    pub segment_end_s: Fixed,
 }
 
 impl WorldBlend {
@@ -609,7 +612,7 @@ impl WorldBlend {
         let a = self.primary.spec();
         let b = self.secondary.spec();
         let pa = a.palette.apply_sky_mood(mood, a.daytime);
-        if self.t <= 0.001 || self.primary == self.secondary {
+        if self.t <= fx(1, 256) || self.primary == self.secondary {
             return pa;
         }
         let pb = b.palette.apply_sky_mood(mood, b.daytime);
@@ -617,7 +620,7 @@ impl WorldBlend {
     }
 
     pub fn dominant(self) -> WorldId {
-        if self.t >= 0.5 {
+        if self.t >= Fixed::HALF {
             self.secondary
         } else {
             self.primary
@@ -625,23 +628,27 @@ impl WorldBlend {
     }
 
     pub fn is_transition(self) -> bool {
-        self.primary != self.secondary && self.t > 0.01 && self.t < 0.99
+        self.primary != self.secondary && self.t > fx(1, 64) && self.t < fx(63, 64)
     }
 
-    pub fn blended_liquid(self) -> (LiquidKind, f32, f32) {
+    pub fn blended_liquid(self) -> (LiquidKind, Fixed, Fixed) {
         let a = self.primary.spec();
         let b = self.secondary.spec();
-        if self.t <= 0.01 || self.primary == self.secondary {
+        if self.t <= fx(1, 64) || self.primary == self.secondary {
             return (a.liquid, a.liquid_y, a.bridge_clearance);
         }
-        if self.t >= 0.99 {
+        if self.t >= fx(63, 64) {
             return (b.liquid, b.liquid_y, b.bridge_clearance);
         }
-        let kind = if self.t < 0.5 { a.liquid } else { b.liquid };
+        let kind = if self.t < Fixed::HALF {
+            a.liquid
+        } else {
+            b.liquid
+        };
         let y = match (a.liquid, b.liquid) {
-            (LiquidKind::None, LiquidKind::None) => -40.0,
-            (LiquidKind::None, _) => lerp(b.liquid_y - 24.0, b.liquid_y, self.t),
-            (_, LiquidKind::None) => lerp(a.liquid_y, a.liquid_y - 24.0, self.t),
+            (LiquidKind::None, LiquidKind::None) => fxi(-40),
+            (LiquidKind::None, _) => lerp(b.liquid_y - fxi(24), b.liquid_y, self.t),
+            (_, LiquidKind::None) => lerp(a.liquid_y, a.liquid_y - fxi(24), self.t),
             _ => lerp(a.liquid_y, b.liquid_y, self.t),
         };
         let clearance = lerp(a.bridge_clearance, b.bridge_clearance, self.t);
@@ -651,8 +658,8 @@ impl WorldBlend {
 
 #[derive(Clone, Copy, Debug)]
 struct ScheduledSpan {
-    start_s: f32,
-    end_s: f32,
+    start_s: Fixed,
+    end_s: Fixed,
     world: WorldId,
 }
 
@@ -662,8 +669,8 @@ const MAX_SPANS: usize = 16;
 #[derive(Clone, Debug)]
 pub struct WorldSchedule {
     pub seed: u32,
-    pub world_len: f32,
-    pub blend_len: f32,
+    pub world_len: Fixed,
+    pub blend_len: Fixed,
     pub sky_mood: SkyMood,
     enabled_mask: u16,
     spans: [ScheduledSpan; MAX_SPANS],
@@ -679,19 +686,19 @@ impl WorldSchedule {
         }
         let mut sched = Self {
             seed,
-            world_len: 2_200.0,
-            blend_len: 360.0,
+            world_len: fxi(2_200),
+            blend_len: fxi(360),
             sky_mood: SkyMood::Noon,
             enabled_mask,
             spans: [ScheduledSpan {
-                start_s: 0.0,
-                end_s: 2_200.0,
+                start_s: Fixed::ZERO,
+                end_s: fxi(2_200),
                 world: WorldId::Alpine,
             }; MAX_SPANS],
             span_count: 1,
             loop_cursor: 1,
         };
-        sched.ensure_ahead(0.0);
+        sched.ensure_ahead(Fixed::ZERO);
         sched
     }
 
@@ -718,17 +725,15 @@ impl WorldSchedule {
         avoid
     }
 
-    /// Ensures scheduled spans cover at least `current_s + 5000 m`.
-    pub fn ensure_ahead(&mut self, current_s: f32) {
-        // Retire old spans far behind the car.
-        while self.span_count > 2 && self.spans[0].end_s < current_s - 1_200.0 {
+    pub fn ensure_ahead(&mut self, current_s: Fixed) {
+        while self.span_count > 2 && self.spans[0].end_s < current_s - fxi(1_200) {
             for i in 0..self.span_count - 1 {
                 self.spans[i] = self.spans[i + 1];
             }
             self.span_count -= 1;
         }
         while self.span_count < MAX_SPANS
-            && self.spans[self.span_count - 1].end_s < current_s + 5_000.0
+            && self.spans[self.span_count - 1].end_s < current_s + fxi(5_000)
         {
             let prev = self.spans[self.span_count - 1];
             let next_world = self.next_loop_world(prev.world);
@@ -741,17 +746,13 @@ impl WorldSchedule {
         }
     }
 
-    /// Schedules `target` starting cleanly ahead of `current_s` (cut point ~260 m ahead).
-    /// Returns the cut station `s` so the road network can re-align beyond it.
-    pub fn request_world(&mut self, current_s: f32, target: WorldId) -> f32 {
-        let cut_s = current_s + 260.0;
+    pub fn request_world(&mut self, current_s: Fixed, target: WorldId) -> Fixed {
+        let cut_s = current_s + fxi(260);
         let idx = self.span_index_at(cut_s);
         let current_world = self.spans[idx].world;
         if current_world == target && idx + 1 < self.span_count {
             return cut_s;
         }
-        // Keep everything up to idx, shorten idx to end cleanly at cut_s + blend_len,
-        // and begin `target` immediately after.
         let switch_end = cut_s + self.blend_len;
         self.spans[idx].end_s = switch_end;
         let next_idx = idx + 1;
@@ -767,10 +768,9 @@ impl WorldSchedule {
         cut_s
     }
 
-    /// Jumps schedule directly to start `world` at station `s` (used for journal teleport).
-    pub fn reset_at(&mut self, s: f32, world: WorldId) {
+    pub fn reset_at(&mut self, s: Fixed, world: WorldId) {
         self.spans[0] = ScheduledSpan {
-            start_s: (s - 600.0).max(0.0),
+            start_s: (s - fxi(600)).max(Fixed::ZERO),
             end_s: s + self.world_len,
             world,
         };
@@ -779,7 +779,7 @@ impl WorldSchedule {
         self.ensure_ahead(s);
     }
 
-    fn span_index_at(&self, s: f32) -> usize {
+    fn span_index_at(&self, s: Fixed) -> usize {
         for i in 0..self.span_count {
             if s < self.spans[i].end_s {
                 return i;
@@ -788,10 +788,9 @@ impl WorldSchedule {
         self.span_count - 1
     }
 
-    pub fn blend_at(&self, s: f32, lateral_x: f32) -> WorldBlend {
-        // Gentle lateral wobble so world boundaries curve organically across hills.
-        let wobble = (noise2(self.seed ^ 0x51a7, lateral_x * 0.008, s * 0.002) - 0.5) * 90.0;
-        let ws = (s + wobble).max(0.0);
+    pub fn blend_at(&self, s: Fixed, lateral_x: Fixed) -> WorldBlend {
+        let wobble = (noise2(self.seed ^ 0x51a7, lateral_x / 128, s / 512) - Fixed::HALF) * 90;
+        let ws = (s + wobble).max(Fixed::ZERO);
         let idx = self.span_index_at(ws);
         let cur = self.spans[idx];
         let next = if idx + 1 < self.span_count {
@@ -814,14 +813,14 @@ impl WorldSchedule {
             WorldBlend {
                 primary: cur.world,
                 secondary: cur.world,
-                t: 0.0,
+                t: Fixed::ZERO,
                 segment_start_s: cur.start_s,
                 segment_end_s: cur.end_s,
             }
         }
     }
 
-    pub fn next_world_boundary(&self, s: f32) -> Option<(f32, WorldId)> {
+    pub fn next_world_boundary(&self, s: Fixed) -> Option<(Fixed, WorldId)> {
         let idx = self.span_index_at(s);
         if idx + 1 < self.span_count && self.spans[idx].world != self.spans[idx + 1].world {
             Some((self.spans[idx].end_s, self.spans[idx + 1].world))

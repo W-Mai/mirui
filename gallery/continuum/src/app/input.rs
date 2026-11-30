@@ -1,4 +1,5 @@
 use super::{ContinuumApp, MenuTab};
+use crate::math::fx;
 use crate::world::WorldId;
 use mirui::{
     core::model::ModelHandle,
@@ -50,8 +51,8 @@ impl ContinuumApp {
             PhysicalKey::KeyL => self.cycle_livery(),
             PhysicalKey::KeyG => self.toggle_radar(),
             PhysicalKey::KeyT => self.cycle_sky_mood(),
-            PhysicalKey::KeyQ => self.nudge_split(-0.08),
-            PhysicalKey::KeyE => self.nudge_split(0.08),
+            PhysicalKey::KeyQ => self.nudge_split(fx(-8, 100)),
+            PhysicalKey::KeyE => self.nudge_split(fx(8, 100)),
             PhysicalKey::Digit1 => self.select_world(WorldId::Alpine),
             PhysicalKey::Digit2 => self.select_world(WorldId::Coast),
             PhysicalKey::Digit3 => self.select_world(WorldId::Desert),
