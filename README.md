@@ -14,6 +14,10 @@ Layout, hit testing, and draw geometry run in Q24.8 fixed point before submissio
 
 > The hero artwork above is the **Iris** demo — one component tree rendered at `128×160`, `240×240`, `390×844`, and `1280×800`.
 
+<p align="center">
+  <img src="docs/assets/readme-architecture.svg" alt="mirui architecture: a retained ui! component tree flows through ECS SystemSlot scheduling, Q24.8 fixed-point Flexbox layout, dirty-region diffing, and unified DrawCommand emission to MCU, NuttX, Linux, Desktop, Mobile, and WebAssembly targets" width="1200" />
+</p>
+
 ---
 
 ## Highlights
@@ -145,6 +149,10 @@ Run interactive browser demos with live Rust source at [mirui.rs](https://mirui.
 ---
 
 ## Authoring: DSL, Models & ECS
+
+<p align="center">
+  <img src="docs/assets/readme-reactivity.svg" alt="mirui two-channel reactivity: registered #[model] and owned child state drive $ bindings and #[view] watch selectors, while @ layout queries evaluate responsive geometry, converging into bounded dirty-rect redraws" width="1200" />
+</p>
 
 ### `ui!` DSL & Layout Queries (`@`)
 
@@ -338,6 +346,10 @@ Custom plugins implement `mirui::app::plugin::Plugin`.
 
 ## MIRX Assets & Sprite Stack
 
+<p align="center">
+  <img src="docs/assets/readme-mirx.svg" alt="MIRX checked media pipeline: gen-mirx encodes images, fonts, and tile frames into checked MIRX containers planned under DecodeRequest for zero-copy flash borrowing and caller-owned workspace playback" width="1200" />
+</p>
+
 `mirx` is the checked binary asset format for `IMAGE`, `FONT`, and `FRAMES` timelines, supporting RAW (zero-copy borrowed), native pixel, RLE, LZ4, reversible frequency, and quantized frequency coding with explicit `DecodeRequest` memory/alignment/cache planning:
 
 ```sh
@@ -371,6 +383,10 @@ let texture = Texture::from_mirx_with(include_bytes!("logo.mirx"), options)?;
 ---
 
 ## Performance & Diagnostics
+
+<p align="center">
+  <img src="docs/assets/readme-performance.svg" alt="ESP32-C3 160 MHz no-FPU benchmark chart showing ~13 ms (~77 FPS) for Three-body widgets with dirty rects and ~52 ms (~19 FPS) for Cover-flow 3D quads alongside opt-in Perfetto span tracing" width="1200" />
+</p>
 
 ### ESP32-C3 Benchmark
 

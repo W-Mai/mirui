@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 530" role="img" aria-labelledby="title desc">
+  <title id="title">mirui state and layout reactivity</title>
+  <desc id="desc">Registered #[model] and owned child models publish changes through $ state bindings and #[view] watch selectors, while @ layout queries evaluate responsive geometry from container or named IDs, converging into bounded dirty-rect redraws.</desc>
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1">
+      <stop class="surface-start" offset="0"/>
+      <stop class="surface-end" offset="1"/>
+    </linearGradient>
+    <linearGradient id="input" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ef8a68" offset="0"/>
+      <stop stop-color="#ce422b" offset="1"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ce422b" offset="0"/>
+      <stop stop-color="#2479c4" offset=".55"/>
+      <stop stop-color="#00a38c" offset="1"/>
+    </linearGradient>
+    <filter id="z-blur" x="-25%" y="-25%" width="150%" height="170%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="arrow" d="M1 1 9 5 1 9Z"/>
+    </marker>
+  </defs>
+  <style>
+    .surface-start { stop-color: #ffffff; }
+    .surface-end { stop-color: #f3f7fb; }
+    .frame { fill: url(#surface); stroke: #d9e2ec; }
+    .card { fill: #ffffff; stroke: #d7e1eb; }
+    .card-soft { fill: #f7f9fc; stroke: #d7e1eb; }
+    .title { fill: #172033; font: 700 25px ui-sans-serif, system-ui, sans-serif; letter-spacing: -.4px; }
+    .eyebrow { fill: #5b6b80; font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 1.3px; }
+    .label { fill: #172033; font: 700 18px ui-sans-serif, system-ui, sans-serif; }
+    .copy { fill: #65758a; font: 500 12px ui-sans-serif, system-ui, sans-serif; }
+    .code { fill: #41536a; font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .code-teal { fill: #008c78; font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .code-blue { fill: #1f6db3; font: 700 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .code-coral { fill: #ce422b; font: 700 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .pill { fill: #edf2f7; }
+    .screen { fill: #f4f7fb; stroke: #cfd9e5; }
+    .tile { fill: #e6edf5; stroke: #cfd9e5; }
+    .dirty-box { fill: #e6f7f4; stroke: #00a38c; stroke-width: 2; stroke-dasharray: 5 4; }
+    .guide { fill: none; stroke: #91a1b5; stroke-width: 1.5; stroke-dasharray: 5 5; }
+    .dim-line { fill: none; stroke: #2479c4; stroke-width: 1.8; }
+    .connector { fill: none; stroke: #91a1b5; stroke-width: 2; marker-end: url(#arrow); }
+    .arrow { fill: #91a1b5; }
+    .flow-line { fill: none; stroke: url(#flow); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 5 9; animation: stream 2.6s linear infinite; }
+    .z-shadow {
+      fill: #172033;
+      opacity: .1;
+      animation: depth-shadow 12s cubic-bezier(.4, 0, .2, 1) infinite;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .stage {
+      animation: lift 12s cubic-bezier(.4, 0, .2, 1) infinite;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .stage-0 { animation-delay: 0s; }
+    .stage-1 { animation-delay: 4s; }
+    .stage-2 { animation-delay: 8s; }
+    @keyframes stream { to { stroke-dashoffset: -28; } }
+    @keyframes lift {
+      0%, 14%, 100% { transform: scale(1); }
+      5%, 8% { transform: translateY(-5px) scale(1.04); }
+    }
+    @keyframes depth-shadow {
+      0%, 14%, 100% { opacity: .1; transform: translateY(2px) scale(.98, .94); }
+      5%, 8% { opacity: .24; transform: translateY(11px) scale(1.1, .9); }
+    }
+    @media (prefers-color-scheme: dark) {
+      .surface-start { stop-color: #111827; }
+      .surface-end { stop-color: #09111e; }
+      .frame { stroke: #2b3a50; }
+      .card { fill: #121d2d; stroke: #33445b; }
+      .card-soft { fill: #0d1726; stroke: #33445b; }
+      .title, .label { fill: #f1f5f9; }
+      .eyebrow, .copy { fill: #9eabc0; }
+      .code { fill: #c3cede; }
+      .code-teal { fill: #3be0c7; }
+      .code-blue { fill: #72bdf4; }
+      .code-coral { fill: #ef9b79; }
+      .pill { fill: #1c2a3d; }
+      .screen { fill: #0a1220; stroke: #2b3b52; }
+      .tile { fill: #162235; stroke: #29384e; }
+      .dirty-box { fill: #0f2c2d; stroke: #26c9b0; }
+      .guide, .connector { stroke: #53657e; }
+      .arrow { fill: #53657e; }
+      .dim-line { stroke: #72bdf4; }
+      .z-shadow { fill: #000; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .flow-line, .stage, .z-shadow { animation: none; }
+      .z-shadow { opacity: .1; transform: translateY(2px) scale(.98, .94); }
+    }
+  </style>
+
+  <rect class="frame" x="1" y="1" width="1198" height="528" rx="30"/>
+  <text class="eyebrow" x="48" y="48">TWO-CHANNEL REACTIVITY</text>
+  <text class="title" x="48" y="82">State ($) and layout geometry (@) converge without tree rebuilds</text>
+
+  <rect class="z-shadow stage-0" x="44" y="124" width="328" height="354" rx="18" filter="url(#z-blur)"/>
+  <rect class="z-shadow stage-1" x="408" y="124" width="368" height="354" rx="18" filter="url(#z-blur)"/>
+  <rect class="z-shadow stage-2" x="812" y="124" width="344" height="354" rx="18" filter="url(#z-blur)"/>
+  <path class="flow-line" d="M372 301H408M776 301H812"/>
+  <path class="connector" d="M372 301H408"/>
+  <path class="connector" d="M776 301H812"/>
+
+  <!-- Card 1: State Tree -->
+  <g class="stage stage-0">
+    <rect x="44" y="124" width="328" height="354" rx="18" fill="url(#input)"/>
+    <text x="68" y="158" fill="#fff1ec" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600" letter-spacing="1.3">STATE OWNERSHIP</text>
+    <text x="68" y="196" fill="#fff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="18" font-weight="700">One registered #[model]</text>
+
+    <rect x="68" y="216" width="280" height="72" rx="11" fill="#fff" fill-opacity=".16"/>
+    <text x="84" y="242" fill="#fff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="700">AppModel</text>
+    <text x="84" y="264" fill="#fff1ec" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600">#[observe] speed: u16</text>
+    <text x="84" y="280" fill="#fff1ec" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="500">child: model!(owned Settings)</text>
+
+    <path d="M98 288V316H118" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="2"/>
+    <rect x="118" y="300" width="230" height="46" rx="10" fill="#fff" fill-opacity=".14"/>
+    <text x="132" y="320" fill="#fff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">Settings (owned)</text>
+    <text x="132" y="337" fill="#fff1ec" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">Stable field identity on swap</text>
+
+    <text x="68" y="374" fill="#fff1ec" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Result&lt;T, E&gt; commits atomically;</text>
+    <text x="68" y="392" fill="#fff1ec" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12">Err discards pending updates &amp; effects</text>
+
+    <rect x="68" y="416" width="246" height="30" rx="8" fill="#fff" fill-opacity=".18"/>
+    <text x="82" y="435" fill="#fff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">app.add_model(state).finish()</text>
+  </g>
+
+  <!-- Card 2: Bind + Query -->
+  <g class="stage stage-1">
+    <rect class="card" x="408" y="124" width="368" height="354" rx="18"/>
+    <text class="eyebrow" x="434" y="158">BIND + QUERY</text>
+    <text class="label" x="434" y="196">Two reactive channels</text>
+    <text class="copy" x="434" y="218">Data changes and layout geometry stay separate</text>
+
+    <!-- $ State lane -->
+    <rect class="card-soft" x="434" y="236" width="316" height="76" rx="12"/>
+    <circle cx="454" cy="257" r="5" fill="#00a38c"/>
+    <text class="code-teal" x="468" y="261">$ state binding</text>
+    <text class="code" x="450" y="283">text: ${ format!("{} km/h", m.speed()) }</text>
+    <text class="copy" x="450" y="301">Fires only on #[observe] or watch() change</text>
+
+    <!-- @ Layout lane -->
+    <rect class="card-soft" x="434" y="326" width="316" height="84" rx="12"/>
+    <circle cx="454" cy="347" r="5" fill="#2479c4"/>
+    <text class="code-blue" x="468" y="351">@ layout query</text>
+    <text class="code" x="450" y="373">direction: @id(hud).width { ... }</text>
+    <!-- Caliper graphic -->
+    <path class="dim-line" d="M450 393H566M450 388V398M566 388V398"/>
+    <text class="copy" x="576" y="397">≤ 4 inline deps · 0 alloc</text>
+
+    <rect class="pill" x="434" y="424" width="316" height="28" rx="8"/>
+    <text class="code" x="448" y="442">#[view(component = T)] · watch(selector)</text>
+  </g>
+
+  <!-- Card 3: Bounded Dirty Redraw -->
+  <g class="stage stage-2">
+    <rect class="card" x="812" y="124" width="344" height="354" rx="18"/>
+    <text class="eyebrow" x="838" y="158">INCREMENTAL PAINT</text>
+    <text class="label" x="838" y="196">Bounded dirty redraw</text>
+    <text class="copy" x="838" y="218">Only changed nodes re-rasterize &amp; flush</text>
+
+    <!-- Wireframe display showing partial dirty region -->
+    <rect class="screen" x="838" y="238" width="292" height="164" rx="14"/>
+    <rect class="tile" x="854" y="254" width="260" height="24" rx="6"/>
+    <rect class="tile" x="854" y="288" width="110" height="98" rx="8"/>
+    <rect class="tile" x="974" y="288" width="140" height="44" rx="8"/>
+    <!-- Highlighted dirty union -->
+    <rect class="dirty-box" x="972" y="338" width="144" height="50" rx="8"/>
+    <text class="code-coral" x="1044" y="354" text-anchor="middle">Prev ∪ Curr</text>
+    <circle cx="1012" cy="372" r="7" fill="#91a1b5" opacity=".45"/>
+    <path class="connector" d="M1023 372H1051"/>
+    <circle cx="1068" cy="372" r="8" fill="#00a38c"/>
+
+    <rect class="pill" x="838" y="420" width="292" height="30" rx="8"/>
+    <text class="code" x="852" y="439">Dirty + PrevRect → partial surface flush</text>
+  </g>
+</svg>

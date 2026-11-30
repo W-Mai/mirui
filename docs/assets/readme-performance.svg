@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" role="img" aria-labelledby="title desc">
+  <title id="title">ESP32-C3 performance and opt-in Perfetto diagnostics</title>
+  <desc id="desc">Measured ESP32-C3 160 MHz no-FPU frame times on a 128x128 SPI display (13 ms / 77 FPS for Three-body widgets with dirty rects; 52 ms / 19 FPS for Cover-flow 3D quads), paired with zero-overhead opt-in span tracing exported to Perfetto.</desc>
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1">
+      <stop class="surface-start" offset="0"/>
+      <stop class="surface-end" offset="1"/>
+    </linearGradient>
+    <linearGradient id="bar-teal" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#2479c4" offset="0"/>
+      <stop stop-color="#00a38c" offset="1"/>
+    </linearGradient>
+    <linearGradient id="bar-coral" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ef8a68" offset="0"/>
+      <stop stop-color="#ce422b" offset="1"/>
+    </linearGradient>
+    <filter id="z-blur" x="-25%" y="-25%" width="150%" height="170%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+  </defs>
+  <style>
+    .surface-start { stop-color: #ffffff; }
+    .surface-end { stop-color: #f3f7fb; }
+    .frame { fill: url(#surface); stroke: #d9e2ec; }
+    .card { fill: #ffffff; stroke: #d7e1eb; }
+    .card-soft { fill: #f7f9fc; stroke: #d7e1eb; }
+    .title { fill: #172033; font: 700 25px ui-sans-serif, system-ui, sans-serif; letter-spacing: -.4px; }
+    .eyebrow { fill: #5b6b80; font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 1.3px; }
+    .label { fill: #172033; font: 700 17px ui-sans-serif, system-ui, sans-serif; }
+    .copy { fill: #65758a; font: 500 12px ui-sans-serif, system-ui, sans-serif; }
+    .code { fill: #41536a; font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .pill { fill: #edf2f7; }
+    .axis { stroke: #cfd9e5; stroke-width: 1.5; }
+    .ref-60 { stroke: #00a38c; stroke-width: 1.3; stroke-dasharray: 4 4; }
+    .ref-30 { stroke: #ce422b; stroke-width: 1.3; stroke-dasharray: 4 4; }
+    .txt-60 { fill: #008c78; font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .txt-30 { fill: #ce422b; font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .span-txt { fill: #ffffff; font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .z-shadow {
+      fill: #172033;
+      opacity: .1;
+      animation: depth-shadow 10s cubic-bezier(.4, 0, .2, 1) infinite;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .stage {
+      animation: lift 10s cubic-bezier(.4, 0, .2, 1) infinite;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .stage-0 { animation-delay: 0s; }
+    .stage-1 { animation-delay: 5s; }
+    @keyframes lift {
+      0%, 16%, 100% { transform: scale(1); }
+      6%, 10% { transform: translateY(-4px) scale(1.02); }
+    }
+    @keyframes depth-shadow {
+      0%, 16%, 100% { opacity: .1; transform: translateY(2px) scale(.98, .94); }
+      6%, 10% { opacity: .22; transform: translateY(10px) scale(1.06, .92); }
+    }
+    @media (prefers-color-scheme: dark) {
+      .surface-start { stop-color: #111827; }
+      .surface-end { stop-color: #09111e; }
+      .frame { stroke: #2b3a50; }
+      .card { fill: #121d2d; stroke: #33445b; }
+      .card-soft { fill: #0d1726; stroke: #33445b; }
+      .title, .label { fill: #f1f5f9; }
+      .eyebrow, .copy { fill: #9eabc0; }
+      .code { fill: #c3cede; }
+      .pill { fill: #1c2a3d; }
+      .axis { stroke: #33445b; }
+      .txt-60 { fill: #3be0c7; }
+      .txt-30 { fill: #ef9b79; }
+      .z-shadow { fill: #000; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .stage, .z-shadow { animation: none; }
+      .z-shadow { opacity: .1; transform: translateY(2px) scale(.98, .94); }
+    }
+  </style>
+
+  <rect class="frame" x="1" y="1" width="1198" height="438" rx="30"/>
+  <text class="eyebrow" x="48" y="48">EMBEDDED FOOTPRINT &amp; DIAGNOSTICS</text>
+  <text class="title" x="48" y="82">No-FPU fixed-point speed on ESP32-C3</text>
+  <g transform="translate(860 44)">
+    <rect class="pill" width="292" height="35" rx="17.5"/>
+    <circle cx="20" cy="17.5" r="5" fill="#00a38c"/>
+    <text class="code" x="34" y="21.5">RV32IMC 160 MHz · 128×128 SPI</text>
+  </g>
+
+  <rect class="z-shadow stage-0" x="44" y="122" width="600" height="276" rx="18" filter="url(#z-blur)"/>
+  <rect class="z-shadow stage-1" x="676" y="122" width="480" height="276" rx="18" filter="url(#z-blur)"/>
+
+  <!-- Left Card: Frame Time Chart -->
+  <g class="stage stage-0">
+    <rect class="card" x="44" y="122" width="600" height="276" rx="18"/>
+    <text class="eyebrow" x="72" y="156">MEASURED FRAME TIME</text>
+    <text class="label" x="72" y="186">ST7735S 128×128 SPI Panel</text>
+    <text class="copy" x="616" y="184" text-anchor="end">Lower is faster</text>
+
+    <!-- Plot area: x=72..596 (0..80 ms -> 6.2 px/ms) -->
+    <line class="axis" x1="72" y1="208" x2="72" y2="352"/>
+    <line class="ref-60" x1="175" y1="226" x2="175" y2="352"/>
+    <text class="txt-60" x="175" y="372" text-anchor="middle">16.7ms · 60Hz</text>
+
+    <line class="ref-30" x1="279" y1="226" x2="279" y2="352"/>
+    <text class="txt-30" x="279" y="372" text-anchor="middle">33.3ms · 30Hz</text>
+
+    <line class="axis" x1="444" y1="226" x2="444" y2="352" stroke-dasharray="3 4"/>
+    <text class="code" x="444" y="372" text-anchor="middle">60 ms</text>
+    <text class="code" x="72" y="372" text-anchor="middle">0</text>
+
+    <!-- Three-body: 13 ms -> 80.6 px -->
+    <text class="code" x="80" y="220">Three-body (widgets + dirty-rect partial refresh)</text>
+    <rect x="72" y="230" width="81" height="32" rx="9" fill="url(#bar-teal)"/>
+    <rect class="pill" x="163" y="233" width="144" height="26" rx="8"/>
+    <text class="txt-60" x="235" y="250" text-anchor="middle">~13 ms · ~77 FPS</text>
+
+    <!-- Cover-flow: 52 ms -> 322.4 px -->
+    <text class="code" x="80" y="294">Cover-flow (3D projective quad transforms)</text>
+    <rect x="72" y="304" width="322" height="32" rx="9" fill="url(#bar-coral)"/>
+    <rect class="pill" x="404" y="307" width="144" height="26" rx="8"/>
+    <text class="txt-30" x="476" y="324" text-anchor="middle">~52 ms · ~19 FPS</text>
+  </g>
+
+  <!-- Right Card: Opt-in Diagnostics & Perfetto Track -->
+  <g class="stage stage-1">
+    <rect class="card" x="676" y="122" width="480" height="276" rx="18"/>
+    <text class="eyebrow" x="704" y="156">OPT-IN TIMING &amp; SPANS</text>
+    <text class="label" x="704" y="186">Demand-driven Perfetto traces</text>
+    <text class="copy" x="704" y="208">Zero clock cost when no reporter or capture is active</text>
+
+    <!-- Perfetto timeline mockup -->
+    <rect class="card-soft" x="704" y="226" width="424" height="106" rx="12"/>
+    <text class="code" x="720" y="248">frame #1042 · total 12.8 ms</text>
+    <!-- Track 1: main phases -->
+    <rect x="720" y="260" width="54" height="24" rx="6" fill="#3949b8"/>
+    <text class="span-txt" x="747" y="276" text-anchor="middle">Input</text>
+    <rect x="778" y="260" width="96" height="24" rx="6" fill="#2479c4"/>
+    <text class="span-txt" x="826" y="276" text-anchor="middle">Q24.8 Layout</text>
+    <rect x="878" y="260" width="122" height="24" rx="6" fill="#00a38c"/>
+    <text class="span-txt" x="939" y="276" text-anchor="middle">Dirty Raster</text>
+    <rect x="1004" y="260" width="108" height="24" rx="6" fill="#ce422b"/>
+    <text class="span-txt" x="1058" y="276" text-anchor="middle">SPI Flush</text>
+
+    <!-- Track 2: nested spans -->
+    <rect x="778" y="292" width="54" height="22" rx="5" fill="#2479c4" fill-opacity=".28"/>
+    <text class="code" x="786" y="307">flex</text>
+    <rect x="872" y="292" width="76" height="22" rx="5" fill="#00a38c" fill-opacity=".28"/>
+    <text class="code" x="880" y="307">textflow</text>
+    <rect x="952" y="292" width="48" height="22" rx="5" fill="#00a38c" fill-opacity=".28"/>
+    <text class="code" x="960" y="307">aa</text>
+
+    <rect class="pill" x="704" y="348" width="424" height="28" rx="8"/>
+    <text class="code" x="718" y="366">trace_span! · PerfReportPlugin · tools/esp-trace.py</text>
+  </g>
+</svg>

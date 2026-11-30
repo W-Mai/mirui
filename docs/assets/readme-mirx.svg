@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-labelledby="title desc">
+  <title id="title">MIRX checked media pipeline and memory contract</title>
+  <desc id="desc">Source images, glyph strikes, and animation frame sequences are encoded by gen-mirx into checked MIRX containers with RAW, RLE, LZ4, or frequency coding, planned under DecodeRequest alignment and cache rules, and presented from caller-owned buffers or borrowed flash slices.</desc>
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="1" y2="1">
+      <stop class="surface-start" offset="0"/>
+      <stop class="surface-end" offset="1"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#ce422b" offset="0"/>
+      <stop stop-color="#3949b8" offset="0.38"/>
+      <stop stop-color="#2479c4" offset="0.68"/>
+      <stop stop-color="#00a38c" offset="1"/>
+    </linearGradient>
+    <linearGradient id="input-card" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ef8a68" offset="0"/>
+      <stop stop-color="#ce422b" offset="1"/>
+    </linearGradient>
+    <linearGradient id="output" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#2479c4" offset="0"/>
+      <stop stop-color="#00a38c" offset="1"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#172033" flood-opacity="0.1"/>
+    </filter>
+    <filter id="z-blur" x="-25%" y="-25%" width="150%" height="170%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path class="arrow" d="M1 1 9 5 1 9Z"/>
+    </marker>
+  </defs>
+  <style>
+    .surface-start { stop-color: #ffffff; }
+    .surface-end { stop-color: #f3f7fb; }
+    .frame { fill: url(#surface); stroke: #d9e2ec; }
+    .card { fill: #ffffff; stroke: #d7e1eb; }
+    .card-soft { fill: #f7f9fc; stroke: #d7e1eb; }
+    .title { fill: #172033; font: 700 25px ui-sans-serif, system-ui, sans-serif; letter-spacing: -0.4px; }
+    .eyebrow { fill: #5b6b80; font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 1.3px; }
+    .label { fill: #172033; font: 700 16px ui-sans-serif, system-ui, sans-serif; }
+    .copy { fill: #65758a; font: 500 12px ui-sans-serif, system-ui, sans-serif; }
+    .code { fill: #41536a; font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .pill { fill: #edf2f7; }
+    .connector { fill: none; stroke: #91a1b5; stroke-width: 2; marker-end: url(#arrow); }
+    .arrow { fill: #91a1b5; }
+    .flow-line { fill: none; stroke: url(#flow); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 5 9; animation: stream 2.6s linear infinite; }
+    .support { fill: none; stroke: #9aabc0; stroke-width: 1.8; stroke-dasharray: 4 6; marker-end: url(#arrow); }
+    .port { opacity: .9; }
+    .stage {
+      animation: lift 10s cubic-bezier(.4, 0, .2, 1) infinite;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .z-shadow {
+      fill: #172033;
+      opacity: .1;
+      animation: depth-shadow 10s cubic-bezier(.4, 0, .2, 1) infinite;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .stage-0 { animation-delay: 0s; }
+    .stage-1 { animation-delay: 2.3s; }
+    .stage-2 { animation-delay: 4.6s; }
+    .stage-3 { animation-delay: 6.9s; }
+    @keyframes stream { to { stroke-dashoffset: -28; } }
+    @keyframes lift {
+      0%, 16%, 100% { transform: scale(1); }
+      6%, 10% { transform: translateY(-5px) scale(1.04); }
+    }
+    @keyframes depth-shadow {
+      0%, 16%, 100% { opacity: .1; transform: translateY(2px) scale(.98, .94); }
+      6%, 10% { opacity: .24; transform: translateY(11px) scale(1.1, .9); }
+    }
+    @media (prefers-color-scheme: dark) {
+      .surface-start { stop-color: #111827; }
+      .surface-end { stop-color: #09111e; }
+      .frame { stroke: #2b3a50; }
+      .card { fill: #121d2d; stroke: #33445b; }
+      .card-soft { fill: #0d1726; stroke: #33445b; }
+      .title, .label { fill: #f1f5f9; }
+      .eyebrow, .copy { fill: #9eabc0; }
+      .code { fill: #c3cede; }
+      .pill { fill: #1c2a3d; }
+      .connector, .support { stroke: #53657e; }
+      .arrow { fill: #53657e; }
+      .z-shadow { fill: #000; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .flow-line, .stage, .z-shadow { animation: none; }
+      .z-shadow { opacity: .1; transform: translateY(2px) scale(.98, .94); }
+    }
+  </style>
+
+  <rect class="frame" x="1" y="1" width="1198" height="478" rx="30"/>
+
+  <text class="eyebrow" x="48" y="48">CHECKED BINARY MEDIA</text>
+  <text class="title" x="48" y="82">MIRX assets with explicit memory contracts</text>
+  <g transform="translate(888 44)">
+    <rect class="pill" width="264" height="35" rx="17.5"/>
+    <circle cx="20" cy="17.5" r="5" fill="#00a38c"/>
+    <text class="code" x="34" y="21.5">zero hidden per-frame allocs</text>
+  </g>
+
+  <rect class="z-shadow stage-0" x="44" y="122" width="246" height="146" rx="18" filter="url(#z-blur)"/>
+  <rect class="z-shadow stage-1" x="330" y="122" width="256" height="146" rx="18" filter="url(#z-blur)"/>
+  <rect class="z-shadow stage-2" x="626" y="122" width="256" height="146" rx="18" filter="url(#z-blur)"/>
+  <rect class="z-shadow stage-3" x="922" y="122" width="234" height="146" rx="18" filter="url(#z-blur)"/>
+
+  <path class="flow-line" d="M290 195H330M586 195H626M882 195H922"/>
+  <path class="connector" d="M290 195H330"/>
+  <path class="connector" d="M586 195H626"/>
+  <path class="connector" d="M882 195H922"/>
+
+  <g class="stage stage-0">
+    <rect x="44" y="122" width="246" height="146" rx="18" fill="url(#input-card)"/>
+    <circle class="port" cx="272" cy="140" r="5" fill="#fff" fill-opacity=".88"/>
+    <text x="66" y="153" fill="#fff1ec" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600" letter-spacing="1.3">AUTHOR</text>
+    <text x="66" y="182" fill="#fff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">gen-mirx CLI</text>
+    <text x="66" y="206" fill="#fff1ec" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="500">PNG · glyph strikes · tile frames</text>
+    <rect x="66" y="226" width="166" height="24" rx="8" fill="#fff" fill-opacity=".18"/>
+    <text x="78" y="242" fill="#fff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">cargo xtask gen-mirx</text>
+  </g>
+
+  <g class="stage stage-1">
+    <rect class="card" x="330" y="122" width="256" height="146" rx="18"/>
+    <circle class="port" cx="568" cy="140" r="5" fill="#3949b8"/>
+    <text class="eyebrow" x="352" y="153">ENCODE</text>
+    <text class="label" x="352" y="182">.mirx Container</text>
+    <text class="copy" x="352" y="206">RAW borrow · RLE · LZ4</text>
+    <text class="copy" x="352" y="226">Reversible / quantized frequency</text>
+    <rect class="pill" x="352" y="238" width="174" height="20" rx="7"/>
+    <text class="code" x="362" y="252">IMAGE · FONT · FRAMES</text>
+  </g>
+
+  <g class="stage stage-2">
+    <rect class="card" x="626" y="122" width="256" height="146" rx="18"/>
+    <circle class="port" cx="864" cy="140" r="5" fill="#2479c4"/>
+    <text class="eyebrow" x="648" y="153">PREFLIGHT</text>
+    <text class="label" x="648" y="182">DecodeRequest</text>
+    <text class="copy" x="648" y="206">base &amp; plane align · stride</text>
+    <text class="copy" x="648" y="226">cache clean / invalidate plan</text>
+    <rect class="pill" x="648" y="238" width="164" height="20" rx="7"/>
+    <text class="code" x="658" y="252">SurfaceRequirements</text>
+  </g>
+
+  <g class="stage stage-3">
+    <rect x="922" y="122" width="234" height="146" rx="18" fill="url(#output)"/>
+    <text x="944" y="153" fill="#d9fff6" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600" letter-spacing="1.3">RUNTIME</text>
+    <text x="944" y="182" fill="#fff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">Zero-Alloc Present</text>
+    <text x="944" y="206" fill="#e5fbff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="500">Texture::from_mirx</text>
+    <text x="944" y="226" fill="#e5fbff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="500">MirxFramesSession</text>
+    <text x="944" y="246" fill="#e5fbff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="500">MirxFontStorage</text>
+  </g>
+
+  <path class="support" d="M214 344V306H458V275"/>
+  <path class="support" d="M574 344V298H754V275"/>
+  <path class="connector" d="M1039 275V312H958V338"/>
+  <g filter="url(#shadow)">
+    <rect class="card-soft" x="44" y="344" width="340" height="94" rx="18"/>
+    <circle cx="71" cy="369" r="7" fill="#2479c4"/>
+    <text class="label" x="88" y="375">Borrowed Flash Input</text>
+    <text class="copy" x="70" y="401">RAW slices borrow include_bytes! directly</text>
+    <rect class="pill" x="70" y="411" width="166" height="20" rx="7"/>
+    <text class="code" x="80" y="425">0 B decode copy</text>
+
+    <rect class="card-soft" x="404" y="344" width="340" height="94" rx="18"/>
+    <circle cx="431" cy="369" r="7" fill="#00a38c"/>
+    <text class="label" x="448" y="375">Caller-Owned Workspace</text>
+    <text class="copy" x="430" y="401">Canvas, backup, and codec arena bound once</text>
+    <rect class="pill" x="430" y="411" width="212" height="20" rx="7"/>
+    <text class="code" x="440" y="425">bind(MirxFramesStorage)</text>
+
+    <rect class="card-soft" x="764" y="344" width="392" height="94" rx="18"/>
+    <circle cx="791" cy="369" r="7" fill="#ce422b"/>
+    <text class="label" x="808" y="375">2.5D Sprite Stack Extension</text>
+    <text class="copy" x="790" y="401">Layered MIRX &amp; procedural SolidStack scenes</text>
+    <rect class="pill" x="790" y="411" width="276" height="20" rx="7"/>
+    <text class="code" x="800" y="425">Pixel Flight · Flux Run · Continuum</text>
+  </g>
+</svg>
