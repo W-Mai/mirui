@@ -121,6 +121,27 @@ impl StylePassConfig {
                         shade_blueprint(x, y, [r, g, b], d_cur, depth_256, edge_256, is_sky)
                     }
                     StyleId::Cel => shade_cel([r, g, b], edge_256, is_sky),
+                    StyleId::Woodblock => {
+                        shade_woodblock(x, y, [r, g, b], depth_256, edge_256, is_sky)
+                    }
+                    StyleId::Pixel => {
+                        let bx = (x & !1).max(left);
+                        let by = (y & !1).max(top);
+                        if x == bx && y == by {
+                            shade_pixel(x, y, [r, g, b])
+                        } else {
+                            let b_off = (((by - oy) as usize) * pitch + ((bx - ox) as usize)) * 4;
+                            if b_off + 3 <= tile.color.bytes.len() {
+                                [
+                                    tile.color.bytes[b_off],
+                                    tile.color.bytes[b_off + 1],
+                                    tile.color.bytes[b_off + 2],
+                                ]
+                            } else {
+                                shade_pixel(x, y, [r, g, b])
+                            }
+                        }
+                    }
                     StyleId::Dither => shade_dither(x, y, [r, g, b], edge_256, is_sky),
                 };
 
@@ -328,6 +349,144 @@ fn shade_cel(rgb: [u8; 3], edge_256: i32, is_sky: bool) -> [u8; 3] {
     let b = ((i32::from(rgb[2]) * scale_256) >> 8).clamp(0, 255);
     let k = ((edge_256 * 230) >> 8).clamp(0, 230);
     [mix_u8(r, 22, k), mix_u8(g, 24, k), mix_u8(b, 34, k)]
+}
+
+/// 6-ink Ukiyo-e / Japanese woodblock print (`版画`) on warm fibrous washi paper
+/// with carved sumi key-block contours and registration ink blocks.
+fn shade_woodblock(
+    x: i32,
+    y: i32,
+    rgb: [u8; 3],
+    depth_256: i32,
+    edge_256: i32,
+    is_sky: bool,
+) -> [u8; 3] {
+    // Subtle horizontal woodblock grain fiber texture (`-5..=5`).
+    let fiber = paper_grain_i(x / 4, y);
+    let washi = [
+        (242 + fiber).clamp(0, 255) as u8,
+        (233 + fiber).clamp(0, 255) as u8,
+        (212 + fiber).clamp(0, 255) as u8,
+    ];
+    let key_ink = [26u8, 28, 34];
+
+    if edge_256 > 96 {
+        return key_ink;
+    }
+
+    // 7 print plates: washi paper, indigo, cerulean, moss green, ochre, vermilion, key ink.
+    const PRINT_PLATES: [[u8; 3]; 7] = [
+        [242, 233, 212], // Washi paper
+        [34, 62, 108],   // Prussian indigo
+        [98, 148, 184],  // Cerulean sky/sea
+        [76, 114, 72],   // Moss pine green
+        [194, 138, 78],  // Warm ochre
+        [208, 66, 52],   // Vermilion seal red
+        [44, 48, 56],    // Soft charcoal slate
+    ];
+
+    let r = i32::from(rgb[0]);
+    let g = i32::from(rgb[1]);
+    let b = i32::from(rgb[2]);
+    let lum = lum_255(rgb[0], rgb[1], rgb[2]);
+
+    // Bold vermilion callout for taillights / beacons / red accents.
+    if r > 185 && r > g + 70 && r > b + 70 {
+        return PRINT_PLATES[5];
+    }
+
+    // Sky prints as clean flat washi -> cerulean -> prussian indigo horizontal woodblock gradation.
+    if is_sky {
+        let bayer = i32::from(BAYER4[(y & 3) as usize][(x & 3) as usize]) * 3 - 24;
+        let sky_l = lum + bayer;
+        return if sky_l > 192 {
+            washi
+        } else if sky_l > 118 {
+            PRINT_PLATES[2]
+        } else {
+            PRINT_PLATES[1]
+        };
+    }
+
+    // Nearest print plate in weighted integer RGB space, with distant peak indigo fade.
+    let mut best = PRINT_PLATES[0];
+    let mut best_d = i32::MAX;
+    for plate in PRINT_PLATES {
+        let dr = r - i32::from(plate[0]);
+        let dg = g - i32::from(plate[1]);
+        let db = b - i32::from(plate[2]);
+        let dist = dr * dr * 2 + dg * dg * 4 + db * db;
+        if dist < best_d {
+            best_d = dist;
+            best = plate;
+        }
+    }
+    if depth_256 > 135 && best != PRINT_PLATES[5] {
+        best = [
+            mix_u8(i32::from(best[0]), i32::from(PRINT_PLATES[2][0]), 110),
+            mix_u8(i32::from(best[1]), i32::from(PRINT_PLATES[2][1]), 110),
+            mix_u8(i32::from(best[2]), i32::from(PRINT_PLATES[2][2]), 110),
+        ];
+    }
+    [
+        (i32::from(best[0]) + fiber).clamp(0, 255) as u8,
+        (i32::from(best[1]) + fiber).clamp(0, 255) as u8,
+        (i32::from(best[2]) + fiber).clamp(0, 255) as u8,
+    ]
+}
+
+/// Curated 24-color retro pixel-art studio palette (`像素`) spanning all 12 worlds.
+const PIXEL_PALETTE_24: [[u8; 3]; 24] = [
+    [14, 18, 28],    // Deep obsidian night
+    [36, 42, 54],    // Dark slate asphalt
+    [76, 82, 92],    // Mid asphalt / stone
+    [136, 138, 136], // Concrete / limestone
+    [198, 196, 188], // Pale stone / silver
+    [244, 242, 234], // Crisp snow / pearl
+    [28, 66, 136],   // Deep sky blue
+    [76, 136, 196],  // Mid sky cerulean
+    [164, 206, 232], // Pale mist sky
+    [22, 72, 92],    // Deep sea teal
+    [52, 146, 160],  // Turquoise shelf
+    [88, 230, 242],  // Luminous cyan hover/crystal
+    [34, 58, 32],    // Deep pine canopy
+    [72, 106, 52],   // Alpine meadow olive
+    [122, 142, 74],  // Sunlit pasture green
+    [194, 172, 96],  // Golden wheat / sand
+    [220, 186, 134], // Warm dune sand
+    [176, 114, 72],  // Terracotta sandstone
+    [114, 68, 46],   // Cedar bark / dark rock
+    [224, 58, 46],   // Stratos crimson accent
+    [252, 148, 54],  // Magma / sunset amber
+    [254, 224, 126], // Sun / headlight gold
+    [68, 42, 88],    // Twilight violet / amethyst
+    [176, 98, 198],  // Cavern crystal violet
+];
+
+fn shade_pixel(x: i32, y: i32, rgb: [u8; 3]) -> [u8; 3] {
+    // Subtle ordered 2x2 Bayer dither nudge (`-4..=4`) for crisp retro pixel gradients.
+    let dither = match ((x >> 1) & 1, (y >> 1) & 1) {
+        (0, 0) => -4,
+        (1, 1) => 4,
+        (1, 0) => 1,
+        _ => -1,
+    };
+    let r = (i32::from(rgb[0]) + dither).clamp(0, 255);
+    let g = (i32::from(rgb[1]) + dither).clamp(0, 255);
+    let b = (i32::from(rgb[2]) + dither).clamp(0, 255);
+    let mut best = PIXEL_PALETTE_24[0];
+    let mut best_d = i32::MAX;
+    for p in PIXEL_PALETTE_24 {
+        let dr = r - i32::from(p[0]);
+        let dg = g - i32::from(p[1]);
+        let db = b - i32::from(p[2]);
+        let dist = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+        if dist < best_d {
+            best_d = dist;
+            best = p;
+        }
+    }
+    best
 }
 
 /// 1-bit E-ink / Woodcut ordered Bayer dither with bold ridge outlines.

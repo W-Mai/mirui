@@ -298,11 +298,19 @@ fn style_drawer(model: model!(ContinuumApp)) -> Entity {
                 let m = model.clone();
                 move || m.select_style(StyleId::Blueprint)
             })
-            pill_btn ("CEL", ${ model.hud().style == StyleId::Cel }, 38, {
+            pill_btn ("CEL", ${ model.hud().style == StyleId::Cel }, 36, {
                 let m = model.clone();
                 move || m.select_style(StyleId::Cel)
             })
-            pill_btn ("1-BIT", ${ model.hud().style == StyleId::Dither }, 44, {
+            pill_btn ("PRINT", ${ model.hud().style == StyleId::Woodblock }, 44, {
+                let m = model.clone();
+                move || m.select_style(StyleId::Woodblock)
+            })
+            pill_btn ("PIXEL", ${ model.hud().style == StyleId::Pixel }, 44, {
+                let m = model.clone();
+                move || m.select_style(StyleId::Pixel)
+            })
+            pill_btn ("1-BIT", ${ model.hud().style == StyleId::Dither }, 42, {
                 let m = model.clone();
                 move || m.select_style(StyleId::Dither)
             })

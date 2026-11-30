@@ -13,7 +13,7 @@ pub const TRAFFIC_CAP: usize = 6;
 pub const CRITTER_CAP: usize = 12;
 pub const SCORCH_CAP: usize = 6;
 
-/// Visual stylization mode for `SceneLayers::post_tile`.
+/// Visual stylization mode for `SceneLayers::post_tile` (8 curated styles).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u8)]
 pub enum StyleId {
@@ -23,16 +23,20 @@ pub enum StyleId {
     Qianjiang = 2,
     Blueprint = 3,
     Cel = 4,
-    Dither = 5,
+    Woodblock = 5,
+    Pixel = 6,
+    Dither = 7,
 }
 
 impl StyleId {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Voxel,
         Self::Ink,
         Self::Qianjiang,
         Self::Blueprint,
         Self::Cel,
+        Self::Woodblock,
+        Self::Pixel,
         Self::Dither,
     ];
 
@@ -47,6 +51,8 @@ impl StyleId {
             Self::Qianjiang => "浅绛",
             Self::Blueprint => "蓝图",
             Self::Cel => "赛璐璐",
+            Self::Woodblock => "版画",
+            Self::Pixel => "像素",
             Self::Dither => "墨水屏",
         }
     }
@@ -58,12 +64,14 @@ impl StyleId {
             Self::Qianjiang => "Qianjiang",
             Self::Blueprint => "Blueprint",
             Self::Cel => "Cel",
+            Self::Woodblock => "Woodblock",
+            Self::Pixel => "Pixel",
             Self::Dither => "Dither",
         }
     }
 
     pub const fn has_colophon(self) -> bool {
-        matches!(self, Self::Ink | Self::Qianjiang)
+        matches!(self, Self::Ink | Self::Qianjiang | Self::Woodblock)
     }
 }
 

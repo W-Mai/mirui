@@ -145,11 +145,46 @@ fn scene_renders_all_six_worlds_and_six_styles_distinctly() {
         ground_panels.push(render_panel(&cam_sim, &bank, pw, ph, false));
     }
 
+    // Living-world showcase (2x2): City night headlights+traffic, Alpine deer+traffic,
+    // Cavern night headlights+crystals, UpsideDown scorch crater+tentacles.
+    let mut eco_panels = Vec::new();
+    for (world, seed) in [
+        (WorldId::City, 81u32),
+        (WorldId::Alpine, 82),
+        (WorldId::Cavern, 83),
+        (WorldId::UpsideDown, 84),
+    ] {
+        let mut s_eco = ContinuumSim::new(seed);
+        s_eco.schedule.reset_at(fxi(450), world);
+        s_eco
+            .road
+            .reset_at(fxi(450), Fixed::ZERO, fxi(450), &s_eco.schedule);
+        s_eco.car.s = fxi(520);
+        s_eco.return_to_road();
+        s_eco.seed_living_world();
+        if world == WorldId::UpsideDown {
+            let strike = s_eco.road.sample_at(s_eco.car.s + fxi(24));
+            s_eco.scorches[0] = mirui_continuum::sim::ScorchMark {
+                active: true,
+                x: strike.x,
+                y: strike.y,
+                z: strike.z,
+                heading: strike.heading,
+                age_s: fx(15, 10),
+            };
+        }
+        for _ in 0..24 {
+            s_eco.step(fx(1, 30), DriveInput::default());
+        }
+        eco_panels.push(render_panel(&s_eco, &bank, pw, ph, false));
+    }
+
     if std::env::var_os("MIRUI_DUMP_SCENES").is_some() {
         save_sheet("worlds-12.png", 4, 3, pw, ph, &world_panels);
-        save_sheet("styles-6.png", 3, 2, pw, ph, &style_panels);
+        save_sheet("styles-8.png", 4, 2, pw, ph, &style_panels);
         save_sheet("cameras-9.png", 3, 3, pw, ph, &cam_panels);
         save_sheet("diorama-split.png", 1, 1, pw, ph, &[split_px]);
         save_sheet("grounding-compare.png", 4, 2, pw, ph, &ground_panels);
+        save_sheet("ecosystem-showcase.png", 2, 2, pw, ph, &eco_panels);
     }
 }

@@ -41,6 +41,8 @@ fn main() {
                 "qianjiang" => Some(StyleId::Qianjiang),
                 "blueprint" | "cad" => Some(StyleId::Blueprint),
                 "cel" => Some(StyleId::Cel),
+                "woodblock" | "print" => Some(StyleId::Woodblock),
+                "pixel" => Some(StyleId::Pixel),
                 "dither" | "eink" => Some(StyleId::Dither),
                 _ => None,
             };
