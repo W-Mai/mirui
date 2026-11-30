@@ -1,7 +1,7 @@
 use crate::app::{ContinuumApp, MenuTab};
 use crate::math::{fx, fxi};
-use crate::sim::{CameraMode, StyleId};
-use crate::world::{RoadStructure, WorldId};
+use crate::sim::{CameraMode, SpeedUnit, StyleId, UiLang};
+use crate::world::{RoadStructure, SkyMood, WorldId};
 use alloc::format;
 use mirui::{
     prelude::*,
@@ -31,8 +31,34 @@ fn label_style(align: TextAlign) -> ParagraphStyle {
     }
 }
 
-fn format_station(meters: u32) -> alloc::string::String {
-    format!("K{}+{:03}", meters / 1000, meters % 1000)
+fn format_station(meters: u32, unit: SpeedUnit) -> alloc::string::String {
+    match unit {
+        SpeedUnit::Kmh => format!("K{}+{:03}", meters / 1000, meters % 1000),
+        SpeedUnit::Mph => {
+            let mi_hundredths = (meters as u64 * 100) / 1609;
+            format!("MI {}.{:02}", mi_hundredths / 100, mi_hundredths % 100)
+        }
+    }
+}
+
+fn world_label(world: WorldId, lang: UiLang) -> &'static str {
+    match lang {
+        UiLang::En => world.spec().name_en,
+        UiLang::Zh => match world {
+            WorldId::Alpine => "SHAN JIAN",
+            WorldId::Hills => "QIU LING",
+            WorldId::Valley => "HE GU",
+            WorldId::Coast => "YAN HAI",
+            WorldId::Desert => "SHA MO",
+            WorldId::City => "CHENG SHI",
+            WorldId::Cavern => "DI DI",
+            WorldId::Inferno => "DI YU",
+            WorldId::Abyss => "SHEN HAI",
+            WorldId::Heaven => "TIAN TANG",
+            WorldId::Space => "TAI KONG",
+            WorldId::UpsideDown => "DIAN DAO",
+        },
+    }
 }
 
 #[mirui::compose]
@@ -86,11 +112,12 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
             Text (
                 text: ${
                     let hud = model.hud();
+                    let w_cur = world_label(hud.world, hud.lang);
                     let world_txt = match hud.next_world {
-                        Some(next) => format!("{} -> {}", hud.world.spec().name_en, next.spec().name_en),
-                        None => alloc::string::String::from(hud.world.spec().name_en),
+                        Some(next) => format!("{} -> {}", w_cur, world_label(next, hud.lang)),
+                        None => alloc::string::String::from(w_cur),
                     };
-                    format!("{}  {}", format_station(hud.station_m), world_txt)
+                    format!("{}  {}", format_station(hud.station_m, hud.unit), world_txt)
                 },
                 font_size: 12,
                 height: 16,
@@ -113,7 +140,16 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
                             format!("{sign}{}.{}%", a / 10, a % 10)
                         }
                     };
-                    format!("{} km/h  {}m  {}", hud.speed_kmh, hud.elevation_m, tag)
+                    match hud.unit {
+                        SpeedUnit::Kmh => {
+                            format!("{} km/h  {}m  {}", hud.speed_kmh, hud.elevation_m, tag)
+                        }
+                        SpeedUnit::Mph => {
+                            let mph = (u32::from(hud.speed_kmh) * 621) / 1000;
+                            let ft = (hud.elevation_m * 328) / 100;
+                            format!("{mph} mph  {ft}ft  {tag}")
+                        }
+                    }
                 },
                 font_size: 11,
                 height: 16,
@@ -175,16 +211,25 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
             pill_btn (
                 "LOG",
                 ${ model.menu() == MenuTab::Journal },
-                38,
+                36,
                 {
                     let m = model.clone();
                     move || m.toggle_menu(MenuTab::Journal)
                 }
             )
             pill_btn (
+                "SET",
+                ${ model.menu() == MenuTab::Settings },
+                36,
+                {
+                    let m = model.clone();
+                    move || m.toggle_menu(MenuTab::Settings)
+                }
+            )
+            pill_btn (
                 "H",
                 false,
-                24,
+                22,
                 {
                     let m = model.clone();
                     move || m.toggle_wallpaper()
@@ -462,6 +507,119 @@ fn journal_drawer(model: model!(ContinuumApp)) -> Entity {
 }
 
 #[mirui::compose]
+fn settings_drawer(model: model!(ContinuumApp)) -> Entity {
+    ui! {
+        Column (
+            padding: Padding::all(6),
+            gap: 4,
+            bg_color: DRAWER_BG,
+            border_radius: 8,
+            border_width: 1,
+            border_color: BORDER_COL,
+            align: AlignItems::FlexEnd
+        ) {
+            Row (gap: 4, align: AlignItems::Center) {
+                Text (
+                    text: ${
+                        let hud = model.hud();
+                        let u = if hud.unit == SpeedUnit::Mph { "MPH" } else { "KM/H" };
+                        let l = if hud.lang == UiLang::Zh { "ZH" } else { "EN" };
+                        let p = match hud.current_sky_pin {
+                            None => "AUTO",
+                            Some(SkyMood::Noon) => "NOON",
+                            Some(SkyMood::Golden) => "GOLD",
+                            Some(SkyMood::Grey) => "GREY",
+                        };
+                        format!("{u}  {l}  PIN:{p}")
+                    },
+                    font_size: 10,
+                    height: 14,
+                    text_color: ACCENT_CYAN,
+                    paragraph: label_style(TextAlign::Start)
+                )
+                pill_btn ("UNIT", ${ model.hud().unit == SpeedUnit::Mph }, 42, {
+                    let m = model.clone();
+                    move || m.toggle_unit()
+                })
+                pill_btn ("LANG", ${ model.hud().lang == UiLang::Zh }, 42, {
+                    let m = model.clone();
+                    move || m.toggle_lang()
+                })
+                pill_btn ("SKY PIN", ${ model.hud().current_sky_pin.is_some() }, 58, {
+                    let m = model.clone();
+                    move || m.cycle_current_world_sky_pin()
+                })
+                pill_btn ("RADAR", ${ model.hud().inset_radar }, 48, {
+                    let m = model.clone();
+                    move || m.toggle_radar()
+                })
+                pill_btn ("PAINT", false, 44, {
+                    let m = model.clone();
+                    move || m.cycle_livery()
+                })
+            }
+            Row (gap: 3, align: AlignItems::Center) {
+                Text (
+                    text: "LOOP:",
+                    font_size: 9,
+                    height: 14,
+                    text_color: INK_MUTED,
+                    paragraph: label_style(TextAlign::Start)
+                )
+                pill_btn ("ALP", ${ (model.hud().world_mask & (1 << WorldId::Alpine as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::Alpine)
+                })
+                pill_btn ("HIL", ${ (model.hud().world_mask & (1 << WorldId::Hills as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::Hills)
+                })
+                pill_btn ("VAL", ${ (model.hud().world_mask & (1 << WorldId::Valley as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::Valley)
+                })
+                pill_btn ("CST", ${ (model.hud().world_mask & (1 << WorldId::Coast as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::Coast)
+                })
+                pill_btn ("DSR", ${ (model.hud().world_mask & (1 << WorldId::Desert as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::Desert)
+                })
+                pill_btn ("CTY", ${ (model.hud().world_mask & (1 << WorldId::City as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::City)
+                })
+                pill_btn ("CAV", ${ (model.hud().world_mask & (1 << WorldId::Cavern as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::Cavern)
+                })
+                pill_btn ("INF", ${ (model.hud().world_mask & (1 << WorldId::Inferno as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::Inferno)
+                })
+                pill_btn ("ABY", ${ (model.hud().world_mask & (1 << WorldId::Abyss as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::Abyss)
+                })
+                pill_btn ("HVN", ${ (model.hud().world_mask & (1 << WorldId::Heaven as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::Heaven)
+                })
+                pill_btn ("SPC", ${ (model.hud().world_mask & (1 << WorldId::Space as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::Space)
+                })
+                pill_btn ("UPS", ${ (model.hud().world_mask & (1 << WorldId::UpsideDown as u8)) != 0 }, 34, {
+                    let m = model.clone();
+                    move || m.toggle_world_in_loop(WorldId::UpsideDown)
+                })
+            }
+        }
+    }
+}
+
+#[mirui::compose]
 fn world_banner(model: model!(ContinuumApp)) -> Entity {
     ui! {
         Column (
@@ -564,6 +722,9 @@ pub(super) fn desktop_shell(
                             }
                             if ${ model.menu() == MenuTab::Journal } {
                                 journal_drawer (model.clone())
+                            }
+                            if ${ model.menu() == MenuTab::Settings } {
+                                settings_drawer (model.clone())
                             }
                         }
                         Row (

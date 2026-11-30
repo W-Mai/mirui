@@ -75,6 +75,38 @@ impl StyleId {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SpeedUnit {
+    #[default]
+    Kmh,
+    Mph,
+}
+
+impl SpeedUnit {
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::Kmh => Self::Mph,
+            Self::Mph => Self::Kmh,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum UiLang {
+    #[default]
+    En,
+    Zh,
+}
+
+impl UiLang {
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::En => Self::Zh,
+            Self::Zh => Self::En,
+        }
+    }
+}
+
 /// Active camera framing mode (9 viewpoints: full Continuum suite + Diorama & Surveyor).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u8)]
@@ -465,6 +497,8 @@ pub struct ContinuumSim {
     pub style_transition: StyleTransition,
     pub split_curtain: Option<(StyleId, Fixed)>,
     pub camera_mode: CameraMode,
+    pub unit: SpeedUnit,
+    pub lang: UiLang,
     pub inset_radar: bool,
     pub wallpaper_mode: bool,
     pub time_s: Fixed,
@@ -524,6 +558,8 @@ impl ContinuumSim {
             },
             split_curtain: None,
             camera_mode: CameraMode::Chase,
+            unit: SpeedUnit::Kmh,
+            lang: UiLang::En,
             inset_radar: true,
             wallpaper_mode: false,
             time_s: Fixed::ZERO,

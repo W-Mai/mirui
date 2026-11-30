@@ -1,6 +1,8 @@
 use crate::math::{fx, fxi};
 use crate::presentation::{CarLivery, SoundCue, cue_id, view::build};
-use crate::sim::{CameraMode, ContinuumSim, DriveInput, HoverPhase, JournalEntry, StyleId};
+use crate::sim::{
+    CameraMode, ContinuumSim, DriveInput, HoverPhase, JournalEntry, SpeedUnit, StyleId, UiLang,
+};
 use crate::world::{RoadStructure, SkyMood, WorldId};
 use mirui::{
     core::model::ModelHandle,
@@ -27,6 +29,7 @@ pub enum MenuTab {
     Camera,
     Surveyor,
     Journal,
+    Settings,
 }
 
 /// Compact observed HUD snapshot so `ui!` widgets stay fast and allocation-minimal.
@@ -44,7 +47,11 @@ pub struct HudSnapshot {
     pub split_style: Option<StyleId>,
     pub split_pct: u8,
     pub camera: CameraMode,
+    pub unit: SpeedUnit,
+    pub lang: UiLang,
     pub sky_mood: SkyMood,
+    pub current_sky_pin: Option<SkyMood>,
+    pub world_mask: u16,
     pub livery: CarLivery,
     pub autopilot: bool,
     pub hovering: bool,
@@ -87,7 +94,11 @@ impl HudSnapshot {
                 .map(|(_, r)| (r * 100).to_int().clamp(0, 100) as u8)
                 .unwrap_or(50),
             camera: sim.camera_mode,
-            sky_mood: sim.schedule.sky_mood,
+            unit: sim.unit,
+            lang: sim.lang,
+            sky_mood: sim.schedule.sky_for(blend.dominant()),
+            current_sky_pin: sim.schedule.world_sky_pin(blend.dominant()),
+            world_mask: sim.schedule.enabled_mask(),
             livery,
             autopilot: sim.autopilot,
             hovering: matches!(
@@ -326,7 +337,45 @@ impl ContinuumApp {
     }
 
     pub fn cycle_sky_mood(&mut self) {
+        self.wake_hud();
         self.sim.cycle_sky_mood();
+        self.refresh();
+    }
+
+    pub fn cycle_current_world_sky_pin(&mut self) {
+        self.wake_hud();
+        let w = self.sim.current_blend().dominant();
+        self.sim.schedule.cycle_world_sky_pin(w);
+        self.refresh();
+    }
+
+    pub fn toggle_world_in_loop(&mut self, world: WorldId) {
+        self.wake_hud();
+        self.sim.schedule.toggle_world(world);
+        self.refresh();
+    }
+
+    pub fn toggle_unit(&mut self) {
+        self.wake_hud();
+        self.sim.unit = self.sim.unit.toggle();
+        self.refresh();
+    }
+
+    pub fn set_unit(&mut self, unit: SpeedUnit) {
+        self.wake_hud();
+        self.sim.unit = unit;
+        self.refresh();
+    }
+
+    pub fn toggle_lang(&mut self) {
+        self.wake_hud();
+        self.sim.lang = self.sim.lang.toggle();
+        self.refresh();
+    }
+
+    pub fn set_lang(&mut self, lang: UiLang) {
+        self.wake_hud();
+        self.sim.lang = lang;
         self.refresh();
     }
 

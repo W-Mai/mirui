@@ -16,7 +16,7 @@ pub use app::{
 pub use presentation::{CarLivery, ModelBank, audio_bank};
 pub use sim::{
     CameraMode, CarState, ContinuumSim, DriveInput, FieldJournal, HoverPhase, HoverRig,
-    JournalEntry, StyleId, StyleTransition,
+    JournalEntry, SpeedUnit, StyleId, StyleTransition, UiLang,
 };
 pub use world::{
     LiquidKind, PropKind, ROAD_HALF_WIDTH, ROAD_RING_CAP, ROAD_STEP_M, RoadNetwork, RoadSample,

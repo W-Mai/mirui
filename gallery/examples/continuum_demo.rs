@@ -1,9 +1,11 @@
-use mirui_continuum::{CameraMode, StyleId, WorldId};
+use mirui_continuum::{CameraMode, SpeedUnit, StyleId, UiLang, WorldId};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let compact = args.iter().any(|a| a == "--compact");
     let manual = args.iter().any(|a| a == "--manual");
+    let mph = args.iter().any(|a| a == "--mph");
+    let zh = args.iter().any(|a| a == "--zh");
     let world_arg = args.iter().find_map(|a| a.strip_prefix("--world="));
     let style_arg = args.iter().find_map(|a| a.strip_prefix("--style="));
     let cam_arg = args.iter().find_map(|a| a.strip_prefix("--cam="));
@@ -28,6 +30,12 @@ fn main() {
         };
         if manual {
             model.set_autopilot(false);
+        }
+        if mph {
+            model.set_unit(SpeedUnit::Mph);
+        }
+        if zh {
+            model.set_lang(UiLang::Zh);
         }
         if let Some(slug) = world_arg
             && let Some(world) = WorldId::ALL.into_iter().find(|w| w.spec().slug == slug)

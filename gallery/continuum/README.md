@@ -16,7 +16,7 @@ Compact embedded layout (`128×128`, bounded tile output):
 cargo run -p gallery --example continuum_demo --profile release-opt --no-default-features --features wgpu,continuum -- --compact
 ```
 
-Optional flags: `--manual`, `--world=<alpine|hills|valley|coast|desert|city|cavern|inferno|abyss|heaven|space|upside>`, `--style=<voxel|ink|qianjiang|blueprint|cel|dither>`, `--cam=<chase|director|drone|side|low|front|hood|diorama|surveyor>`.
+Optional flags: `--manual`, `--mph`, `--zh`, `--world=<alpine|hills|valley|coast|desert|city|cavern|inferno|abyss|heaven|space|upside>`, `--style=<voxel|ink|qianjiang|blueprint|cel|woodblock|pixel|dither>`, `--cam=<chase|director|drone|side|low|front|hood|diorama|surveyor>`.
 
 ## Controls
 
@@ -24,7 +24,7 @@ Optional flags: `--manual`, `--world=<alpine|hills|valley|coast|desert|city|cave
 | --- | --- |
 | Toggle Autopilot / Manual Drive | `P` |
 | Throttle / Brake / Steer | `W` `A` `S` `D` or Arrow keys |
-| Cycle visual style (`Voxel / Ink / Qianjiang / Blueprint / Cel / Dither`) | `V` |
+| Cycle visual style (`Voxel / Ink / Qianjiang / Blueprint / Cel / Woodblock / Pixel / Dither`) | `V` |
 | Request next world (seamless transition ahead) | `N` (or `1`–`0`, `-`, `=`) |
 | Cycle camera (`Chase / Director / Drone / Side / Low / Front / Hood / Diorama / Surveyor`) | `C` |
 | Toggle live split-curtain style comparison / adjust split | `B` / `Q` `E` |

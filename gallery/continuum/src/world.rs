@@ -775,6 +775,7 @@ pub struct WorldSchedule {
     pub world_len: Fixed,
     pub blend_len: Fixed,
     pub sky_mood: SkyMood,
+    pinned_sky: [Option<SkyMood>; 12],
     enabled_mask: u16,
     spans: [ScheduledSpan; MAX_SPANS],
     span_count: usize,
@@ -793,6 +794,7 @@ impl WorldSchedule {
             world_len: fxi(2_200),
             blend_len: fxi(360),
             sky_mood: SkyMood::Noon,
+            pinned_sky: [None; 12],
             enabled_mask,
             spans: [ScheduledSpan {
                 start_s: Fixed::ZERO,
@@ -808,6 +810,28 @@ impl WorldSchedule {
 
     pub fn is_enabled(&self, id: WorldId) -> bool {
         (self.enabled_mask & (1u16 << (id as u8))) != 0
+    }
+
+    pub fn enabled_mask(&self) -> u16 {
+        self.enabled_mask
+    }
+
+    pub fn sky_for(&self, id: WorldId) -> SkyMood {
+        self.pinned_sky[id as usize].unwrap_or(self.sky_mood)
+    }
+
+    pub fn world_sky_pin(&self, id: WorldId) -> Option<SkyMood> {
+        self.pinned_sky[id as usize]
+    }
+
+    pub fn cycle_world_sky_pin(&mut self, id: WorldId) {
+        let slot = &mut self.pinned_sky[id as usize];
+        *slot = match *slot {
+            None => Some(SkyMood::Noon),
+            Some(SkyMood::Noon) => Some(SkyMood::Golden),
+            Some(SkyMood::Golden) => Some(SkyMood::Grey),
+            Some(SkyMood::Grey) => None,
+        };
     }
 
     pub fn toggle_world(&mut self, id: WorldId) {

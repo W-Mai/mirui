@@ -167,4 +167,19 @@ fn traffic_drives_and_critter_knockup_launches_cleanly() {
     assert!(sim.critters[0].knocked, "deer should launch when struck");
     assert!(sim.critters[0].vy > fxi(4));
     assert!(sim.car.collision_shock > fx(3, 10));
+
+    // Verify per-world sky pinning and loop toggling.
+    assert_eq!(sim.schedule.world_sky_pin(WorldId::Alpine), None);
+    sim.schedule.cycle_world_sky_pin(WorldId::Alpine);
+    assert_eq!(
+        sim.schedule.world_sky_pin(WorldId::Alpine),
+        Some(mirui_continuum::SkyMood::Noon)
+    );
+    sim.schedule.cycle_world_sky_pin(WorldId::Alpine);
+    assert_eq!(
+        sim.schedule.sky_for(WorldId::Alpine),
+        mirui_continuum::SkyMood::Golden
+    );
+    sim.schedule.toggle_world(WorldId::Desert);
+    assert!(!sim.schedule.is_enabled(WorldId::Desert));
 }

@@ -97,7 +97,7 @@ impl<'a> ContinuumLayers<'a> {
         compact: bool,
     ) -> Self {
         let blend = sim.current_blend();
-        let mut palette = blend.palette(sim.schedule.sky_mood);
+        let mut palette = blend.palette(sim.schedule.sky_for(blend.dominant()));
 
         if sim.lightning_flash > fx(1, 100) {
             let f = mul_wide(sim.lightning_flash, fx(55, 100));
