@@ -5,6 +5,7 @@
 //! - Procedural `SolidStack` Stratos-GT Hover Tourer (5 articulated parts) & world landmarks
 //! - Depth-aware `post_tile` stylizer (Voxel, Ink, Qianjiang, Blueprint, Cel, Dither + split curtain)
 
+use crate::app::{ContinuumApp, ContinuumAppHandle};
 use crate::math::{PI, abs, ceil, clamp, cos, floor, hash_u32, lerp_color, sin, to_fixed};
 use crate::presentation::camera::RoadCamera;
 use crate::presentation::models::{CarLivery, DEFAULT_PALETTE, ModelBank, mat};
@@ -17,7 +18,54 @@ use crate::world::{
 };
 use mirui::render::RenderError;
 use mirui::types::{Color, Fixed};
-use mirui_sprite_stack::raster::{SceneCanvas, SceneLayers};
+use mirui_sprite_stack::{
+    ContentFrame, FrameContent, FrameSize, ViewportContent, ViewportOutput, WorldCamera,
+    raster::{FrameEffects, SceneCanvas, SceneLayers},
+};
+
+struct ContinuumContent {
+    compact: bool,
+    bank: ModelBank,
+}
+
+pub fn continuum_content(model: ContinuumAppHandle, compact: bool) -> ViewportContent {
+    let bank = ModelBank::new().expect("procedural voxel occupancy tables fit fixed budget");
+    ViewportContent::from_model(
+        &model,
+        ContinuumAppHandle::revision,
+        ContinuumContent { compact, bank },
+    )
+}
+
+impl FrameContent<ContinuumApp> for ContinuumContent {
+    fn output(&self) -> ViewportOutput {
+        if self.compact {
+            ViewportOutput::Bounded
+        } else {
+            ViewportOutput::Full
+        }
+    }
+
+    fn camera(&self, app: &ContinuumApp, size: FrameSize) -> Result<WorldCamera, RenderError> {
+        let [w, h] = size.pixels();
+        let banner = !self.compact && (f32::from(w) / f32::from(h.max(1))) >= 2.55;
+        Ok(RoadCamera::from_sim(&app.sim, size, banner).world_camera())
+    }
+
+    fn prepare<'a>(
+        &'a mut self,
+        app: &'a ContinuumApp,
+        input: ContentFrame,
+    ) -> Result<(impl SceneLayers + 'a, impl FrameEffects + 'a), RenderError> {
+        let [w, h] = input.size.pixels();
+        let banner = !self.compact && (f32::from(w) / f32::from(h.max(1))) >= 2.55;
+        let cam = RoadCamera::from_sim(&app.sim, input.size, banner);
+        Ok((
+            ContinuumLayers::prepare(&app.sim, &self.bank, cam, app.livery, self.compact),
+            (),
+        ))
+    }
+}
 
 const MAX_VISIBLE_PROPS: usize = 40;
 

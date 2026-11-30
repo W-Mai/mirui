@@ -141,6 +141,20 @@ pub mod demos {
             mirui::gallery::DemoSize::at_least(128, 128);
     }
 
+    #[cfg(feature = "continuum")]
+    pub mod continuum {
+        pub use mirui_continuum::{audio_bank, setup_app};
+        pub const DEMO_SIZE: mirui::gallery::DemoSize =
+            mirui::gallery::DemoSize::at_least(320, 220);
+    }
+
+    #[cfg(feature = "continuum")]
+    pub mod continuum_compact {
+        pub use mirui_continuum::{audio_bank, setup_compact_app as setup_app};
+        pub const DEMO_SIZE: mirui::gallery::DemoSize =
+            mirui::gallery::DemoSize::at_least(128, 128);
+    }
+
     #[cfg(feature = "pixel-flight")]
     pub mod pixel_flight {
         pub use mirui_pixel_flight::setup_app;
@@ -231,6 +245,8 @@ register_demos! {
     ("pixel_flight_compact",  "Pixel Flight Compact",  "Play",        pixel_flight_compact, source = demo_sources::PIXEL_FLIGHT, preferred_size = mirui_pixel_flight::COMPACT_VIEWPORT),
     ("flux_run",              "Flux Run",              "Play",        flux_run, source = demo_sources::FLUX_RUN, preferred_size = mirui_flux_run::VIEWPORT),
     ("flux_run_compact",      "Flux Run Compact",      "Play",        flux_run_compact, source = demo_sources::FLUX_RUN, preferred_size = mirui_flux_run::COMPACT_VIEWPORT),
+    ("continuum",             "Continuum",             "Play",        continuum, source = demo_sources::CONTINUUM, preferred_size = mirui_continuum::VIEWPORT),
+    ("continuum_compact",     "Continuum Compact",     "Play",        continuum_compact, source = demo_sources::CONTINUUM, preferred_size = mirui_continuum::COMPACT_VIEWPORT),
     ("page_studio",          "Page Studio",          "Showcase",    page_studio, source = demo_sources::PAGE_STUDIO),
     ("kinetic_console",      "Kinetic Console",      "Showcase",    kinetic_console, source = demo_sources::KINETIC_CONSOLE),
 

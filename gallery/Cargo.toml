@@ -12,6 +12,7 @@ wgpu = ["mirui/wgpu"]
 web-canvas = [
     "pixel-flight",
     "flux-run",
+    "continuum",
     "mirui/web-canvas",
     "mirui/web-audio",
     "dep:wasm-bindgen",
@@ -21,13 +22,15 @@ linux-fb = ["mirui/linux-fb"]
 linux-drm = ["mirui/linux-drm"]
 perf = ["mirui/perf"]
 persistence = ["mirui/persistence"]
-snapshot = ["mirui/std", "persistence", "pixel-flight", "flux-run"]
+snapshot = ["mirui/std", "persistence", "pixel-flight", "flux-run", "continuum"]
 pixel-flight = ["dep:mirui-pixel-flight"]
 flux-run = ["dep:mirui-flux-run"]
+continuum = ["dep:mirui-continuum"]
 
 [dependencies]
 mirui-pixel-flight = { path = "pixel-flight", optional = true }
 mirui-flux-run = { path = "flux-run", optional = true }
+mirui-continuum = { path = "continuum", optional = true }
 mirui = { path = "..", default-features = false, features = ["quad-aa", "gallery"] }
 mirui-macros = { path = "../mirui-macros" }
 mirx = { path = "../mirx" }
@@ -61,6 +64,10 @@ required-features = ["pixel-flight"]
 [[example]]
 name = "flux_run_demo"
 required-features = ["flux-run"]
+
+[[example]]
+name = "continuum_demo"
+required-features = ["continuum"]
 
 [[example]]
 name = "pixel_flight_snapshot"

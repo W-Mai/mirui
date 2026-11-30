@@ -1,0 +1,487 @@
+use crate::app::{ContinuumApp, MenuTab};
+use crate::sim::StyleId;
+use crate::world::{RoadStructure, WorldId};
+use alloc::format;
+use mirui::{
+    prelude::*,
+    ui::theme::ColorToken::Surface,
+    ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign, TextOverflow},
+};
+use mirui_sprite_stack::{Resolution, StackViewport, ViewportContent, ViewportOverlay};
+
+const PANEL_BG: Color = Color::rgba(12, 18, 28, 204);
+const DRAWER_BG: Color = Color::rgba(14, 22, 34, 228);
+const BTN_BG: Color = Color::rgba(30, 44, 64, 224);
+const BTN_ACTIVE: Color = Color::rgb(242, 114, 52);
+const BORDER_COL: Color = Color::rgba(128, 168, 206, 92);
+const INK_LIGHT: Color = Color::rgb(240, 246, 252);
+const INK_MUTED: Color = Color::rgb(162, 190, 214);
+const ACCENT_CYAN: Color = Color::rgb(78, 232, 248);
+const ACCENT_GOLD: Color = Color::rgb(252, 206, 98);
+
+fn label_style(align: TextAlign) -> ParagraphStyle {
+    ParagraphStyle {
+        align,
+        overflow: TextOverflow::Ellipsis,
+        ..ParagraphStyle::label()
+    }
+}
+
+fn format_station(meters: u32) -> alloc::string::String {
+    format!("K{}+{:03}", meters / 1000, meters % 1000)
+}
+
+#[mirui::compose]
+fn pill_btn(
+    label: &'static str,
+    active: impl Into<Prop<bool>>,
+    width: i32,
+    on_press: impl Fn() + 'static,
+) -> Entity {
+    let active = active.into();
+    ui! {
+        Button (
+            text: label,
+            size: ButtonSize::Custom,
+            width: width,
+            height: 24,
+            shrink: 0.0,
+            font_size: 10,
+            padding: Padding::all(3),
+            border_radius: 6,
+            normal_color: ${ ThemedColor::from(if active.get() { BTN_ACTIVE } else { BTN_BG }) },
+            text_color: ThemedColor::from(INK_LIGHT),
+            pressed_color: ThemedColor::from(ACCENT_GOLD),
+            pressed_text_color: ThemedColor::from(Color::rgb(12, 18, 28))
+        ) on Tap {
+            on_press();
+        }
+    }
+}
+
+#[mirui::compose]
+fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
+    let start = label_style(TextAlign::Start);
+    ui! {
+        Row (
+            width: Dimension::percent(100),
+            height: 34,
+            padding: Padding {
+                left: Dimension::px(10),
+                right: Dimension::px(8),
+                top: Dimension::px(4),
+                bottom: Dimension::px(4),
+            },
+            gap: 6,
+            bg_color: PANEL_BG,
+            border_radius: 8,
+            border_width: 1,
+            border_color: BORDER_COL,
+            align: AlignItems::Center
+        ) {
+            Text (
+                text: ${
+                    let hud = model.hud();
+                    let world_txt = match hud.next_world {
+                        Some(next) => format!("{} -> {}", hud.world.spec().name_en, next.spec().name_en),
+                        None => alloc::string::String::from(hud.world.spec().name_en),
+                    };
+                    format!("{}  {}", format_station(hud.station_m), world_txt)
+                },
+                font_size: 12,
+                height: 16,
+                min_width: 0,
+                grow: 1.0,
+                text_color: INK_LIGHT,
+                paragraph: start.clone()
+            )
+            Text (
+                text: ${
+                    let hud = model.hud();
+                    let tag = match hud.structure {
+                        RoadStructure::Bridge => format!("BRG {}m", hud.structure_rem_m),
+                        RoadStructure::Tunnel => format!("TUN {}m", hud.structure_rem_m),
+                        RoadStructure::Corkscrew => alloc::string::String::from("TWIST 180"),
+                        _ if hud.hovering => alloc::string::String::from("HOVER"),
+                        _ => format!("{:+.1}%", f32::from(hud.grade_tenths) * 0.1),
+                    };
+                    format!("{} km/h  {}m  {}", hud.speed_kmh, hud.elevation_m, tag)
+                },
+                font_size: 11,
+                height: 16,
+                shrink: 0.0,
+                text_color: ${
+                    if model.hud().hovering {
+                        ACCENT_CYAN
+                    } else {
+                        ACCENT_GOLD
+                    }
+                },
+                paragraph: start
+            )
+            pill_btn (
+                "AUTO",
+                ${ model.hud().autopilot },
+                44,
+                {
+                    let m = model.clone();
+                    move || m.toggle_autopilot()
+                }
+            )
+            pill_btn (
+                "WORLD",
+                ${ model.menu() == MenuTab::World },
+                50,
+                {
+                    let m = model.clone();
+                    move || m.toggle_menu(MenuTab::World)
+                }
+            )
+            pill_btn (
+                "STYLE",
+                ${ model.menu() == MenuTab::Style },
+                48,
+                {
+                    let m = model.clone();
+                    move || m.toggle_menu(MenuTab::Style)
+                }
+            )
+            pill_btn (
+                "CAM",
+                false,
+                38,
+                {
+                    let m = model.clone();
+                    move || m.cycle_camera()
+                }
+            )
+            pill_btn (
+                "SURV",
+                ${ model.menu() == MenuTab::Surveyor },
+                44,
+                {
+                    let m = model.clone();
+                    move || m.toggle_menu(MenuTab::Surveyor)
+                }
+            )
+            pill_btn (
+                "LOG",
+                ${ model.menu() == MenuTab::Journal },
+                38,
+                {
+                    let m = model.clone();
+                    move || m.toggle_menu(MenuTab::Journal)
+                }
+            )
+            pill_btn (
+                "H",
+                false,
+                24,
+                {
+                    let m = model.clone();
+                    move || m.toggle_wallpaper()
+                }
+            )
+        }
+    }
+}
+
+#[mirui::compose]
+fn world_drawer(model: model!(ContinuumApp)) -> Entity {
+    ui! {
+        Row (
+            padding: Padding::all(6),
+            gap: 4,
+            bg_color: DRAWER_BG,
+            border_radius: 8,
+            border_width: 1,
+            border_color: BORDER_COL,
+            align: AlignItems::Center
+        ) {
+            pill_btn ("ALPINE", model.hud().world == WorldId::Alpine, 54, {
+                let m = model.clone();
+                move || m.select_world(WorldId::Alpine)
+            })
+            pill_btn ("COAST", model.hud().world == WorldId::Coast, 50, {
+                let m = model.clone();
+                move || m.select_world(WorldId::Coast)
+            })
+            pill_btn ("DESERT", model.hud().world == WorldId::Desert, 54, {
+                let m = model.clone();
+                move || m.select_world(WorldId::Desert)
+            })
+            pill_btn ("CITY", model.hud().world == WorldId::City, 44, {
+                let m = model.clone();
+                move || m.select_world(WorldId::City)
+            })
+            pill_btn ("HEAVEN", model.hud().world == WorldId::Heaven, 56, {
+                let m = model.clone();
+                move || m.select_world(WorldId::Heaven)
+            })
+            pill_btn ("UPSIDE", model.hud().world == WorldId::UpsideDown, 56, {
+                let m = model.clone();
+                move || m.select_world(WorldId::UpsideDown)
+            })
+            pill_btn ("SKY", false, 38, {
+                let m = model.clone();
+                move || m.cycle_sky_mood()
+            })
+            pill_btn ("PAINT", false, 46, {
+                let m = model.clone();
+                move || m.cycle_livery()
+            })
+        }
+    }
+}
+
+#[mirui::compose]
+fn style_drawer(model: model!(ContinuumApp)) -> Entity {
+    ui! {
+        Row (
+            padding: Padding::all(6),
+            gap: 4,
+            bg_color: DRAWER_BG,
+            border_radius: 8,
+            border_width: 1,
+            border_color: BORDER_COL,
+            align: AlignItems::Center
+        ) {
+            pill_btn ("VOXEL", model.hud().style == StyleId::Voxel, 48, {
+                let m = model.clone();
+                move || m.select_style(StyleId::Voxel)
+            })
+            pill_btn ("INK", model.hud().style == StyleId::Ink, 38, {
+                let m = model.clone();
+                move || m.select_style(StyleId::Ink)
+            })
+            pill_btn ("QIANJ", model.hud().style == StyleId::Qianjiang, 50, {
+                let m = model.clone();
+                move || m.select_style(StyleId::Qianjiang)
+            })
+            pill_btn ("CAD", model.hud().style == StyleId::Blueprint, 40, {
+                let m = model.clone();
+                move || m.select_style(StyleId::Blueprint)
+            })
+            pill_btn ("CEL", model.hud().style == StyleId::Cel, 38, {
+                let m = model.clone();
+                move || m.select_style(StyleId::Cel)
+            })
+            pill_btn ("1-BIT", model.hud().style == StyleId::Dither, 44, {
+                let m = model.clone();
+                move || m.select_style(StyleId::Dither)
+            })
+            pill_btn ("SPLIT", model.hud().split_style.is_some(), 46, {
+                let m = model.clone();
+                move || m.toggle_split_curtain()
+            })
+            pill_btn ("<", false, 24, {
+                let m = model.clone();
+                move || m.nudge_split(-0.1)
+            })
+            pill_btn (">", false, 24, {
+                let m = model.clone();
+                move || m.nudge_split(0.1)
+            })
+        }
+    }
+}
+
+#[mirui::compose]
+fn surveyor_drawer(model: model!(ContinuumApp)) -> Entity {
+    ui! {
+        Row (
+            padding: Padding::all(6),
+            gap: 5,
+            bg_color: DRAWER_BG,
+            border_radius: 8,
+            border_width: 1,
+            border_color: BORDER_COL,
+            align: AlignItems::Center
+        ) {
+            Text (
+                text: "LIVE ROUTE",
+                font_size: 10,
+                height: 14,
+                text_color: ACCENT_CYAN,
+                paragraph: label_style(TextAlign::Start)
+            )
+            pill_btn ("PIN LEFT", false, 64, {
+                let m = model.clone();
+                move || m.place_surveyor_pin(-65.0, 420.0, false)
+            })
+            pill_btn ("PIN RIGHT", false, 68, {
+                let m = model.clone();
+                move || m.place_surveyor_pin(65.0, 420.0, false)
+            })
+            pill_btn ("BORE TUNNEL", false, 80, {
+                let m = model.clone();
+                move || m.place_surveyor_pin(0.0, 380.0, true)
+            })
+            pill_btn ("CLEAR", model.hud().surveyor_active, 48, {
+                let m = model.clone();
+                move || m.clear_surveyor_pin()
+            })
+        }
+    }
+}
+
+#[mirui::compose]
+fn journal_drawer(model: model!(ContinuumApp)) -> Entity {
+    ui! {
+        Row (
+            padding: Padding::all(6),
+            gap: 4,
+            bg_color: DRAWER_BG,
+            border_radius: 8,
+            border_width: 1,
+            border_color: BORDER_COL,
+            align: AlignItems::Center
+        ) {
+            Text (
+                text: ${ format!("JOURNAL ({})", model.hud().journal_count) },
+                font_size: 10,
+                height: 14,
+                text_color: ACCENT_GOLD,
+                paragraph: label_style(TextAlign::Start)
+            )
+            pill_btn ("LATEST", false, 54, {
+                let m = model.clone();
+                move || m.jump_journal_slot(0)
+            })
+            pill_btn ("PREV", false, 46, {
+                let m = model.clone();
+                move || m.jump_journal_slot(1)
+            })
+            pill_btn ("ORIGIN", false, 52, {
+                let m = model.clone();
+                move || {
+                    let count = m.hud().journal_count as usize;
+                    if count > 0 {
+                        m.jump_journal_slot(count - 1);
+                    }
+                }
+            })
+        }
+    }
+}
+
+#[mirui::compose]
+fn world_banner(model: model!(ContinuumApp)) -> Entity {
+    ui! {
+        Column (
+            padding: Padding {
+                left: Dimension::px(16),
+                right: Dimension::px(16),
+                top: Dimension::px(6),
+                bottom: Dimension::px(6),
+            },
+            gap: 2,
+            bg_color: Color::rgba(10, 14, 22, 188),
+            border_radius: 8,
+            border_width: 1,
+            border_color: BORDER_COL,
+            align: AlignItems::Center
+        ) [
+            mirui::ui::IgnoreHitTest,
+        ] {
+            Text (
+                text: ${
+                    model
+                        .hud()
+                        .banner_world
+                        .map(|w| w.spec().name_en)
+                        .unwrap_or("")
+                },
+                font_size: 14,
+                height: 18,
+                text_color: ACCENT_GOLD,
+                paragraph: label_style(TextAlign::Center)
+            )
+            Text (
+                text: "P:DRIVE  V:STYLE  N:WORLD  C:CAM  B:SPLIT  H:WALLPAPER",
+                font_size: 9,
+                height: 12,
+                text_color: INK_MUTED,
+                paragraph: label_style(TextAlign::Center)
+            )
+        }
+    }
+}
+
+#[mirui::compose]
+pub(super) fn desktop_shell(
+    model: model!(ContinuumApp),
+    resolution: Resolution,
+    content: ViewportContent,
+    overlay: ViewportOverlay,
+) -> Entity {
+    ui! {
+        Column (
+            grow: 1.0,
+            bg_color: Surface,
+            clip_children: true,
+            min_height: 0
+        ) {
+            StackViewport (
+                stage: model.stage(),
+                resolution: resolution,
+                grow: 1.0,
+                width: Dimension::percent(100),
+                min_height: 0,
+                clip_children: true
+            ) [
+                content,
+                overlay,
+            ] {
+                if ${ !model.hud().wallpaper } {
+                    Column (
+                        position: Position::Absolute,
+                        left: 0,
+                        top: 0,
+                        width: Dimension::percent(100),
+                        height: Dimension::percent(100),
+                        padding: Padding::all(8),
+                        justify: JustifyContent::SpaceBetween
+                    ) [
+                        mirui::ui::IgnoreHitTest,
+                    ] {
+                        Column (
+                            width: Dimension::percent(100),
+                            gap: 6,
+                            shrink: 0.0,
+                            align: AlignItems::FlexEnd
+                        ) [
+                            mirui::ui::IgnoreHitTest,
+                        ] {
+                            top_telemetry (model.clone())
+                            if ${ model.menu() == MenuTab::World } {
+                                world_drawer (model.clone())
+                            }
+                            if ${ model.menu() == MenuTab::Style } {
+                                style_drawer (model.clone())
+                            }
+                            if ${ model.menu() == MenuTab::Surveyor } {
+                                surveyor_drawer (model.clone())
+                            }
+                            if ${ model.menu() == MenuTab::Journal } {
+                                journal_drawer (model.clone())
+                            }
+                        }
+                        Row (
+                            width: Dimension::percent(100),
+                            justify: JustifyContent::Center,
+                            align: AlignItems::FlexEnd,
+                            shrink: 0.0
+                        ) [
+                            mirui::ui::IgnoreHitTest,
+                        ] {
+                            if ${ model.hud().banner_world.is_some() } {
+                                world_banner (model.clone())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

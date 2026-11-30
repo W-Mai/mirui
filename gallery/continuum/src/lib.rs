@@ -2,13 +2,17 @@
 
 extern crate alloc;
 
+pub mod app;
 pub mod math;
 pub mod presentation;
 pub mod sim;
 pub mod world;
 
-pub use presentation::{CarLivery, ModelBank};
-
+pub use app::{
+    COMPACT_VIEWPORT, ContinuumApp, ContinuumAppHandle, HudSnapshot, MenuTab, VIEWPORT, setup_app,
+    setup_compact_app,
+};
+pub use presentation::{CarLivery, ModelBank, audio_bank};
 pub use sim::{
     CameraMode, CarState, ContinuumSim, DriveInput, FieldJournal, HoverPhase, HoverRig,
     JournalEntry, StyleId, StyleTransition,

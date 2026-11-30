@@ -112,21 +112,21 @@ impl RoadCamera {
                 )
             }
             CameraMode::SideScroll => {
-                // 《千里江山图》 scrolling side-profile banner camera!
-                let side = 24.0;
-                let fwd_lead = 8.0;
-                let up = 6.5;
+                // 《千里江山图》 scrolling panoramic side-3/4 banner camera!
+                let side = 15.0;
+                let fwd_lead = -6.0;
+                let up = 8.5;
                 (
                     [
                         car.x + right_x * side + fwd_x * fwd_lead,
                         car.y + up,
                         car.z + right_z * side + fwd_z * fwd_lead,
                     ],
-                    car.heading - PI * 0.44,
-                    0.16,
-                    26.0,
-                    0.068,
-                    0.48,
+                    car.heading - PI * 0.28,
+                    0.26,
+                    28.0,
+                    0.072,
+                    0.50,
                     210.0,
                 )
             }
