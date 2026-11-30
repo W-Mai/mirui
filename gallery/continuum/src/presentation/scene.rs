@@ -150,35 +150,56 @@ impl<'a> ContinuumLayers<'a> {
             .clamp(h * 14 / 100, h * 62 / 100)
             .max(1);
 
-        let sun_x = (w * 74 / 100) - (sin(self.cam.yaw_rad / 2) * (w * 18 / 100)).to_int();
-        let sun_y = horizon * 44 / 100;
-        let sun_r = (w.min(h) * 55 / 1000).max(5);
+        let dominant = self.blend.dominant();
+        let sun_x = (w * 72 / 100) - (sin(self.cam.yaw_rad / 2) * (w * 18 / 100)).to_int();
+        let sun_y = if dominant == WorldId::City {
+            horizon * 82 / 100
+        } else {
+            horizon * 42 / 100
+        };
+        let sun_r = (w.min(h) * 48 / 1000).max(4);
         let sun_r2 = sun_r * sun_r;
-        let halo_r = (sun_r * 38) / 10;
+        let halo_r = (sun_r * 45) / 10;
         let halo_r2 = (halo_r * halo_r).max(1);
 
-        let dominant = self.blend.dominant();
+        // Ringed planet center for Space world (off-center left above horizon).
+        let planet_x = (w * 30 / 100) - (sin(self.cam.yaw_rad / 2) * (w * 16 / 100)).to_int();
+        let planet_y = horizon * 54 / 100;
+        let planet_r = (w.min(h) * 16 / 100).max(12);
+        let planet_r2 = planet_r * planet_r;
+
         let has_stars = matches!(
             dominant,
             WorldId::City | WorldId::Space | WorldId::UpsideDown
         );
+        let has_ridges = !matches!(dominant, WorldId::Space | WorldId::Cavern | WorldId::Abyss);
         let ridge_scale_100: i32 = match dominant {
-            WorldId::Alpine => 125,
-            WorldId::City => 35,
-            WorldId::Coast | WorldId::Heaven => 45,
-            WorldId::Desert => 55,
-            _ => 85,
+            WorldId::Alpine => 128,
+            WorldId::Hills | WorldId::Valley => 86,
+            WorldId::City => 28,
+            WorldId::Coast | WorldId::Heaven => 46,
+            WorldId::Desert => 58,
+            _ => 84,
         };
+        let cloud_lit = lerp_color(self.palette.sky_horizon, self.palette.sun, fx(55, 100));
+        let cloud_shade = lerp_color(self.palette.sky_mid, self.palette.shadow_tint, fx(42, 100));
 
         for y in top..bottom {
             let ly = (y - oy) as usize;
+            // Smooth 3-stop atmospheric sky dome (`zenith -> sky_mid -> sky_horizon`).
             let row_col = if y <= horizon {
                 let sky_t = fx(y.clamp(0, horizon), horizon);
-                lerp_color(
-                    self.palette.sky_zenith,
-                    self.palette.sky_horizon,
-                    mul_wide(sky_t, sky_t),
-                )
+                if sky_t < fx(58, 100) {
+                    let u = div_wide(sky_t, fx(58, 100));
+                    lerp_color(self.palette.sky_zenith, self.palette.sky_mid, u)
+                } else {
+                    let u = div_wide(sky_t - fx(58, 100), fx(42, 100));
+                    lerp_color(
+                        self.palette.sky_mid,
+                        self.palette.sky_horizon,
+                        mul_wide(u, fx(65, 100) + mul_wide(u, fx(35, 100))),
+                    )
+                }
             } else {
                 let below_t = fx(
                     (y - horizon).clamp(0, (h - horizon).max(1)),
@@ -187,7 +208,7 @@ impl<'a> ContinuumLayers<'a> {
                 lerp_color(
                     self.palette.fog,
                     self.palette.liquid_deep,
-                    mul_wide(below_t, fx(7, 10)),
+                    mul_wide(below_t, fx(72, 100)),
                 )
             };
 
@@ -200,21 +221,113 @@ impl<'a> ContinuumLayers<'a> {
 
                 let mut col = row_col;
 
-                if y <= horizon + 2 {
-                    let az = fx((x * 2 - w) * 11, w * 10) + self.cam.yaw_rad;
-                    let r1 = (sin(mul_wide(az, fx(31, 10)) + Fixed::HALF) + Fixed::ONE) * 11;
-                    let r2 = (sin(mul_wide(az, fx(73, 10)) - fx(11, 10)) + Fixed::ONE) * 5;
-                    let ridge_h = ((r1 + r2).to_int() * ridge_scale_100 * h) / (100 * 240);
-                    let ridge_top = horizon - ridge_h;
-
-                    if y >= ridge_top {
-                        let span = (horizon - ridge_top).max(1);
-                        let mist = fx((y - ridge_top).clamp(0, span), span);
-                        col = lerp_color(
-                            self.palette.cliff,
-                            self.palette.fog,
-                            fx(58, 100) + mul_wide(mist, fx(32, 100)),
+                if dominant == WorldId::Cavern && y <= horizon + 4 {
+                    // Subterranean vaulted rock ceiling starred with bioluminescent glow-worms.
+                    let arch = fx((x * 2 - w).abs(), w.max(1));
+                    let rib = sin(fx(x, 26) + self.cam.yaw_rad * 3 + fx(y, 18));
+                    let cave_t = clamp(
+                        fx(24, 100) + mul_wide(arch, fx(32, 100)) + rib / 10,
+                        Fixed::ZERO,
+                        fx(68, 100),
+                    );
+                    col = lerp_color(col, self.palette.cliff_dark, cave_t);
+                    if y < horizon * 84 / 100 {
+                        let sh = hash_u32(
+                            ((x as u32).wrapping_mul(2243))
+                                ^ ((y as u32).wrapping_mul(7919))
+                                ^ 0x51a7_3311,
                         );
+                        if (sh & 0x3ff) == 0 {
+                            col = if (sh & 0x400) == 0 {
+                                Color::rgb(112, 242, 232)
+                            } else {
+                                Color::rgb(188, 250, 236)
+                            };
+                        }
+                    }
+                } else if dominant == WorldId::Abyss && y <= horizon + 4 {
+                    // Luminous rippling ocean surface overhead + diagonal sunlit caustic shafts.
+                    let wave = sin(fx(x, 18) + self.sim.time_s * 2 + fx(y, 10)) / 2 + Fixed::HALF;
+                    if y < horizon * 34 / 100 {
+                        let surf_k =
+                            fx((horizon * 34 / 100 - y).max(0), (horizon * 34 / 100).max(1));
+                        col = lerp_color(
+                            col,
+                            self.palette.sun,
+                            mul_wide(
+                                mul_wide(surf_k, surf_k),
+                                fx(32, 100) + mul_wide(wave, fx(28, 100)),
+                            ),
+                        );
+                    }
+                    let ray = sin(fx(x * 2 + y, 36) - self.sim.time_s / 2);
+                    if ray > fx(55, 100) {
+                        let rk = mul_wide(
+                            ray - fx(55, 100),
+                            fx(34, 100) - fx(y.min(horizon), horizon * 4),
+                        )
+                        .max(Fixed::ZERO);
+                        col = lerp_color(col, self.palette.sun, rk);
+                    }
+                } else if y <= horizon + 2 {
+                    let az = fx((x * 2 - w) * 11, w * 10) + self.cam.yaw_rad;
+
+                    // Celestial sky (stars, ringed planet in Space, sun & bloom, 2-tone clouds).
+                    if has_stars && y < horizon * 88 / 100 {
+                        let sh = hash_u32(
+                            ((x as u32).wrapping_mul(1973))
+                                ^ ((y as u32).wrapping_mul(9277))
+                                ^ 0x3141_5926,
+                        );
+                        let mask = if dominant == WorldId::Space {
+                            0x1ff
+                        } else {
+                            0x3ff
+                        };
+                        if (sh & mask) == 0 {
+                            let bright = 188 + ((sh >> 12) & 63) as u8;
+                            col = Color::rgb(bright, bright.saturating_add(4), 255);
+                        }
+                    }
+
+                    if dominant == WorldId::Space {
+                        // Banded ringed planet hanging over the horizon.
+                        let pdx = x - planet_x;
+                        let pdy = y - planet_y;
+                        let pd2 = pdx * pdx + pdy * pdy;
+                        // Tilted elliptical ring plane: rotate by ~20 deg
+                        let rx_p = (pdx * 94 + pdy * 34) / 100;
+                        let ry_p = (-pdx * 34 + pdy * 94) / 100;
+                        let ring_d2 = rx_p * rx_p + (ry_p * 4) * (ry_p * 4);
+                        let ring_inner = (planet_r * 135 / 100) * (planet_r * 135 / 100);
+                        let ring_outer = (planet_r * 225 / 100) * (planet_r * 225 / 100);
+                        let in_ring = ring_d2 >= ring_inner && ring_d2 <= ring_outer;
+                        if in_ring && (pd2 > planet_r2 || ry_p > 0) {
+                            let ring_t = fx(
+                                (ring_d2 - ring_inner).max(0),
+                                (ring_outer - ring_inner).max(1),
+                            );
+                            let band = sin(ring_t * 14) / 2 + Fixed::HALF;
+                            let rc = lerp_color(
+                                Color::rgb(156, 170, 198),
+                                Color::rgb(226, 220, 206),
+                                band,
+                            );
+                            col = lerp_color(col, rc, fx(72, 100));
+                        } else if pd2 <= planet_r2 {
+                            let lit_x = fx(pdx + planet_r, planet_r * 2);
+                            let band = sin(fx(ry_p, (planet_r / 4).max(2))) / 2 + Fixed::HALF;
+                            let base_p = lerp_color(
+                                Color::rgb(138, 154, 186),
+                                Color::rgb(218, 202, 178),
+                                band,
+                            );
+                            col = lerp_color(
+                                Color::rgb(14, 20, 38),
+                                base_p,
+                                clamp(mul_wide(lit_x, fx(125, 100)), fx(12, 100), Fixed::ONE),
+                            );
+                        }
                     } else {
                         let dx = x - sun_x;
                         let dy = y - sun_y;
@@ -223,35 +336,81 @@ impl<'a> ContinuumLayers<'a> {
                             col = self.palette.sun;
                         } else if d2 < halo_r2 {
                             let h_t = fx(halo_r2 - d2, halo_r2);
-                            let glow = mul_wide(mul_wide(h_t, h_t), fx(42, 100));
+                            let glow = mul_wide(mul_wide(h_t, h_t), fx(48, 100));
                             col = lerp_color(col, self.palette.sun, glow);
                         }
+                    }
 
-                        if has_stars && y < horizon * 72 / 100 {
-                            let sh = hash_u32(
-                                ((x as u32).wrapping_mul(1973))
-                                    ^ ((y as u32).wrapping_mul(9277))
-                                    ^ 0x3141_5926,
+                    // Two-tone sculpted cumulus clouds (lit warm top + cool shaded underside).
+                    if !self.compact
+                        && dominant != WorldId::Space
+                        && y < horizon * 76 / 100
+                        && y > horizon * 12 / 100
+                    {
+                        let cx = fx(x, 68)
+                            + mul_wide(self.cam.yaw_rad, fx(24, 10))
+                            + self.sim.time_s / 24;
+                        let cy = fx(y, 20);
+                        let c_val = mul_wide(sin(cx), sin(cx * 2 + cy)) + sin(cx / 2 - cy);
+                        let thresh = match dominant {
+                            WorldId::Desert | WorldId::City => fx(128, 100),
+                            WorldId::UpsideDown | WorldId::Inferno => fx(96, 100),
+                            _ => fx(108, 100),
+                        };
+                        if c_val > thresh {
+                            let ct = clamp(
+                                mul_wide(c_val - thresh, fx(92, 100)),
+                                Fixed::ZERO,
+                                fx(68, 100),
                             );
-                            if (sh & 0x3ff) == 0 {
-                                col = Color::rgb(236, 242, 255);
-                            }
+                            let belly = sin(cx * 2 + cy + fx(6, 10));
+                            let c_col = if belly > fx(2, 10) {
+                                cloud_lit
+                            } else {
+                                cloud_shade
+                            };
+                            col = lerp_color(col, c_col, ct);
                         }
+                    }
 
-                        if !self.compact && y < horizon * 78 / 100 && y > horizon * 14 / 100 {
-                            let cx = fx(x, 72)
-                                + mul_wide(self.cam.yaw_rad, fx(24, 10))
-                                + self.sim.time_s / 20;
-                            let cy = fx(y, 22);
-                            let cloud = mul_wide(sin(cx), sin(cx * 2 + cy)) + sin(cx / 2 - cy);
-                            if cloud > fx(112, 100) {
-                                let ct = clamp(
-                                    mul_wide(cloud - fx(112, 100), fx(85, 100)),
-                                    Fixed::ZERO,
-                                    fx(55, 100),
-                                );
-                                col = lerp_color(col, self.palette.sky_horizon, ct);
-                            }
+                    // Two receding layered mountain silhouettes for crisp atmospheric perspective.
+                    if has_ridges {
+                        let f1 = (sin(mul_wide(az, fx(27, 10)) + fx(14, 10)) + Fixed::ONE) * 12;
+                        let f2 = (sin(mul_wide(az, fx(61, 10)) - fx(8, 10)) + Fixed::ONE) * 5;
+                        let far_h = ((f1 + f2).to_int() * (ridge_scale_100 + 22) * h) / (100 * 240);
+                        let far_top = horizon - far_h;
+
+                        let n1 = (sin(mul_wide(az, fx(37, 10)) - Fixed::HALF) + Fixed::ONE) * 9;
+                        let n2 = (sin(mul_wide(az, fx(83, 10)) + fx(12, 10)) + Fixed::ONE) * 4;
+                        let near_h = ((n1 + n2).to_int() * ridge_scale_100 * h) / (100 * 240);
+                        let near_top = horizon - near_h;
+
+                        if y >= near_top {
+                            let span = (horizon - near_top).max(1);
+                            let mist = fx((y - near_top).clamp(0, span), span);
+                            let near_base = lerp_color(
+                                self.palette.cliff,
+                                self.palette.shadow_tint,
+                                fx(32, 100),
+                            );
+                            col = lerp_color(
+                                near_base,
+                                self.palette.fog,
+                                fx(48, 100) + mul_wide(mist, fx(42, 100)),
+                            );
+                        } else if y >= far_top {
+                            let span = (horizon - far_top).max(1);
+                            let mist = fx((y - far_top).clamp(0, span), span);
+                            let far_base = lerp_color(
+                                self.palette.shadow_tint,
+                                self.palette.sky_mid,
+                                fx(38, 100),
+                            );
+                            col = lerp_color(
+                                far_base,
+                                self.palette.fog,
+                                fx(68, 100) + mul_wide(mist, fx(26, 100)),
+                            );
                         }
                     }
                 }
@@ -267,7 +426,8 @@ impl<'a> ContinuumLayers<'a> {
         }
     }
 
-    /// Pure fixed-point per-column Voxel-Space heightfield terrain + liquid raymarcher.
+    /// Pure fixed-point per-column Voxel-Space heightfield terrain + liquid raymarcher
+    /// with directional sun-vs-shadow normal lighting on visible spans.
     fn draw_terrain_columns(&self, tile: &mut SceneCanvas<'_, '_>, depth_limit: Option<Fixed>) {
         let [left, top, right, bottom] = tile.color.clip;
         if left >= right || top >= bottom {
@@ -334,18 +494,27 @@ impl<'a> ContinuumLayers<'a> {
                 if sy < horizon_row {
                     let df = div_wide(d, far);
                     let fog_t = clamp(
-                        mul_wide(mul_wide(df, df), fx(115, 100)),
+                        mul_wide(mul_wide(df, df), fx(110, 100)),
                         Fixed::ZERO,
-                        fx(92, 100),
+                        fx(90, 100),
                     );
                     let col = if depth_limit.is_some() {
                         Color::rgb(0, 0, 0)
                     } else if is_liq {
-                        self.shade_liquid(liq_kind, wx, wz, d, fog_t)
+                        self.shade_liquid(liq_kind, wx, wz, liq_y - raw_h, d, fog_t)
                     } else {
                         let step_denom = fx(3, 2) + d / 25;
                         let slope_est = div_wide(abs(surf_h - prev_h), step_denom);
-                        self.shade_terrain(wx, wz, surf_h, slope_est, fog_t)
+                        // Sample one sun-direction neighbor ONLY on visible spans for crisp directional shading.
+                        let h_sun = blended_terrain_height(
+                            self.sim.road.seed,
+                            &self.sim.schedule,
+                            wx + fx(46, 10),
+                            wz - fx(42, 10),
+                            approx_s,
+                        );
+                        let sun_diff = clamp((surf_h - h_sun) / 5, -Fixed::ONE, Fixed::ONE);
+                        self.shade_terrain(wx, wz, surf_h, slope_est, sun_diff, fog_t)
                     };
 
                     let fill_top = sy.max(top);
@@ -385,7 +554,17 @@ impl<'a> ContinuumLayers<'a> {
     }
 
     #[inline]
-    fn shade_terrain(&self, wx: Fixed, wz: Fixed, y: Fixed, slope: Fixed, fog_t: Fixed) -> Color {
+    fn shade_terrain(
+        &self,
+        wx: Fixed,
+        wz: Fixed,
+        y: Fixed,
+        slope: Fixed,
+        sun_diff: Fixed,
+        fog_t: Fixed,
+    ) -> Color {
+        let dominant = self.blend.dominant();
+        let spec = dominant.spec();
         let mat_kind = classify_material(y, slope, self.blend);
         let mut base = match mat_kind {
             TerrainMaterial::GroundLow => self.palette.ground_low,
@@ -394,27 +573,80 @@ impl<'a> ContinuumLayers<'a> {
             TerrainMaterial::Cliff => self.palette.cliff,
             TerrainMaterial::Liquid => self.palette.liquid_surface,
         };
+
+        // Shoreline sand/cobble band in Valley & Coast near water level.
+        let (liq_kind, liq_y, _) = self.blend.blended_liquid();
+        if liq_kind == LiquidKind::Water
+            && mat_kind != TerrainMaterial::Cliff
+            && y < liq_y + fx(26, 10)
+        {
+            let shore_t = clamp((liq_y + fx(26, 10) - y) / 2, Fixed::ZERO, Fixed::ONE);
+            base = lerp_color(base, self.palette.sand, mul_wide(shore_t, fx(78, 100)));
+        }
+
+        // Hills pastoral patchwork farmland fields & hedgerow borders.
+        if spec.has_fields && mat_kind != TerrainMaterial::Cliff {
+            let u = (wx / 44 + wz / 62).floor().to_int();
+            let v = (-wx / 62 + wz / 44).floor().to_int();
+            let cell = hash_u32(
+                ((u as u32).wrapping_mul(374_761_393)) ^ ((v as u32).wrapping_mul(668_265_263)),
+            );
+            let fu = wx / 44 + wz / 62 - fxi(u);
+            let fv = -wx / 62 + wz / 44 - fxi(v);
+            let is_hedge = fu < fx(6, 100) || fv < fx(6, 100);
+            if is_hedge {
+                base = Color::rgb(46, 62, 30);
+            } else {
+                base = match cell % 4 {
+                    0 => self.palette.ground_low,
+                    1 => self.palette.ground_mid,
+                    2 => self.palette.ground_high,
+                    _ => lerp_color(
+                        self.palette.ground_low,
+                        self.palette.ground_mid,
+                        Fixed::HALF,
+                    ),
+                };
+            }
+        }
+
         if mat_kind == TerrainMaterial::Cliff {
-            let strata = sin(mul_wide(y, fx(55, 100)) + wx / 66);
-            if strata > fx(35, 100) {
-                base = lerp_color(base, Color::rgb(230, 232, 236), fx(14, 100));
-            } else if strata < fx(-45, 100) {
-                base = lerp_color(base, Color::rgb(24, 28, 34), fx(22, 100));
+            // Geological rock strata bands + dark crevices.
+            let strata = sin(mul_wide(y, fx(62, 100)) + wx / 54 + wz / 72);
+            if strata > fx(32, 100) {
+                base = lerp_color(base, self.palette.sand, fx(22, 100));
+            } else if strata < fx(-36, 100) {
+                base = lerp_color(base, self.palette.cliff_dark, fx(46, 100));
             }
         } else {
-            let shade = clamp(
-                fx(86, 100) + sin(wx / 25 + wz / 33) / 12 - mul_wide(slope, fx(22, 100)),
-                fx(58, 100),
-                fx(108, 100),
-            );
-            let k = (shade * 256).to_int().clamp(140, 276);
-            base = Color::rgb(
-                ((i32::from(base.r) * k) >> 8).min(255) as u8,
-                ((i32::from(base.g) * k) >> 8).min(255) as u8,
-                ((i32::from(base.b) * k) >> 8).min(255) as u8,
-            );
+            // Subtle organic meadow/sand micro-variation.
+            let micro = sin(wx / 22 + wz / 31) + sin(wx / 49 - wz / 41) / 2;
+            if micro > fx(35, 100) {
+                base = lerp_color(base, self.palette.ground_mid, fx(16, 100));
+            } else if micro < fx(-35, 100) {
+                base = lerp_color(base, self.palette.cliff_dark, fx(12, 100));
+            }
         }
-        lerp_color(base, self.palette.fog, fog_t)
+
+        // Directional sunlit highlight vs cool sky-tinted shadow (and blue-tinted Alpine snow shadow).
+        let lit = if sun_diff >= Fixed::ZERO {
+            let k = clamp(mul_wide(sun_diff, fx(36, 100)), Fixed::ZERO, fx(34, 100));
+            lerp_color(base, self.palette.sun, k)
+        } else {
+            let k = clamp(
+                mul_wide(-sun_diff, fx(58, 100)) + mul_wide(slope, fx(14, 100)),
+                Fixed::ZERO,
+                fx(62, 100),
+            );
+            if dominant == WorldId::Alpine && mat_kind == TerrainMaterial::GroundHigh {
+                // Crisp alpine sky-blue snow shadow (`SNOW_BLUE`).
+                lerp_color(base, Color::rgb(154, 182, 218), mul_wide(k, fx(78, 100)))
+            } else {
+                lerp_color(base, self.palette.shadow_tint, k)
+            }
+        };
+
+        lerp_color(lit, self.palette.fog, fog_t)
     }
 
     #[inline]
@@ -423,25 +655,29 @@ impl<'a> ContinuumLayers<'a> {
         kind: LiquidKind,
         wx: Fixed,
         wz: Fixed,
+        water_depth: Fixed,
         depth: Fixed,
         fog_t: Fixed,
     ) -> Color {
         let t = self.sim.time_s;
         let col = match kind {
             LiquidKind::Lava => {
-                let crack = mul_wide(sin(wx / 7 + t), cos(wz / 8 - t / 2));
-                if crack > fx(38, 100) {
+                let crack = mul_wide(sin(wx / 7 + t), cos(wz / 8 - t / 2))
+                    + sin(wx / 15 - wz / 13 + t / 2) / 3;
+                if crack > fx(54, 100) {
+                    Color::rgb(255, 212, 86) // Incandescent magma core
+                } else if crack > fx(22, 100) {
                     self.palette.liquid_surface
                 } else {
                     lerp_color(
                         self.palette.liquid_deep,
-                        Color::rgb(36, 18, 16),
-                        fx(55, 100),
+                        Color::rgb(28, 14, 12),
+                        fx(62, 100),
                     )
                 }
             }
             LiquidKind::CloudSea => {
-                let billow = mul_wide(sin(wx / 28 + t / 4), cos(wz / 36 - t / 5)) / 2 + Fixed::HALF;
+                let billow = mul_wide(sin(wx / 26 + t / 4), cos(wz / 34 - t / 5)) / 2 + Fixed::HALF;
                 lerp_color(
                     self.palette.liquid_deep,
                     self.palette.liquid_surface,
@@ -449,27 +685,39 @@ impl<'a> ContinuumLayers<'a> {
                 )
             }
             _ => {
-                let wave = sin(wx / 6 + wz / 9 + t * 2) / 2 + Fixed::HALF;
-                let base = lerp_color(self.palette.liquid_deep, self.palette.liquid_surface, wave);
-                if wave > fx(88, 100) && depth < fxi(140) {
-                    lerp_color(base, self.palette.sun, fx(42, 100))
+                // Depth-aware turquoise coastal shelf + soft shoreline foam + subtle sunlit ripples.
+                let shallow_t = clamp(Fixed::ONE - water_depth / 5, Fixed::ZERO, Fixed::ONE);
+                let wave = sin(wx / 14 + wz / 22 + t * 2) / 2 + Fixed::HALF;
+                let shelf = lerp_color(
+                    self.palette.liquid_deep,
+                    self.palette.liquid_surface,
+                    clamp(
+                        shallow_t + mul_wide(wave, fx(20, 100)),
+                        Fixed::ZERO,
+                        Fixed::ONE,
+                    ),
+                );
+                if water_depth < fx(65, 100) && depth < fxi(140) && wave > fx(52, 100) {
+                    lerp_color(shelf, Color::rgb(236, 244, 246), fx(58, 100))
+                } else if wave > fx(90, 100) && depth < fxi(150) {
+                    lerp_color(shelf, self.palette.sun, fx(40, 100))
                 } else {
-                    base
+                    shelf
                 }
             }
         };
-        lerp_color(col, self.palette.fog, mul_wide(fog_t, fx(88, 100)))
+        lerp_color(col, self.palette.fog, mul_wide(fog_t, fx(86, 100)))
     }
 
     fn draw_road_ribbon(&self, tile: &mut SceneCanvas<'_, '_>, depth_limit: Option<Fixed>) {
         let (s_start, s_end) = if self.cam.mode == CameraMode::Front {
             (
                 (self.sim.car.s - self.cam.far_depth).max(self.sim.road.first_s()),
-                (self.sim.car.s + fxi(22)).min(self.sim.road.last_s()),
+                (self.sim.car.s + fxi(32)).min(self.sim.road.last_s()),
             )
         } else {
             (
-                (self.sim.car.s - fxi(18)).max(self.sim.road.first_s()),
+                (self.sim.car.s - fxi(30)).max(self.sim.road.first_s()),
                 (self.sim.car.s + self.cam.far_depth).min(self.sim.road.last_s()),
             )
         };
@@ -499,12 +747,24 @@ impl<'a> ContinuumLayers<'a> {
             // Keep road comparison bias tight near the car and scale gently with distance
             // where the terrain raymarch step grows coarser; stored depth remains true 3D depth.
             let road_bias = fx(32, 100) + mul_wide(d_norm, fx(155, 100));
-            let deck_col = lerp_color(self.palette.road_deck, self.palette.fog, fog_t);
+            // Subtle per-segment asphalt tonal grain & rain-damp sheen (City/Valley/Coast/Abyss).
+            let grain_bit = (s.to_int() / 7) & 1;
+            let raw_deck = if grain_bit == 0 {
+                self.palette.road_deck
+            } else {
+                lerp_color(self.palette.road_deck, self.palette.shadow_tint, fx(8, 100))
+            };
+            let deck_col = lerp_color(raw_deck, self.palette.fog, fog_t);
             let sh_col = lerp_color(self.palette.road_shoulder, self.palette.fog, fog_t);
+            let edge_col = lerp_color(
+                self.palette.road_edge,
+                self.palette.fog,
+                mul_wide(fog_t, fx(82, 100)),
+            );
             let stripe_col = lerp_color(
                 self.palette.road_stripe,
                 self.palette.fog,
-                mul_wide(fog_t, fx(3, 4)),
+                mul_wide(fog_t, fx(72, 100)),
             );
 
             let sh_ax = mul_wide(ra_x, sh_w);
@@ -554,8 +814,46 @@ impl<'a> ContinuumLayers<'a> {
                 depth_limit.is_some(),
             );
 
+            // Crisp solid painted highway edge lines framing both sides of the asphalt.
+            if dist_from_car < fxi(145) && !self.compact {
+                let e_in = hw - fx(58, 100);
+                let e_out = hw - fx(34, 100);
+                for side in [-Fixed::ONE, Fixed::ONE] {
+                    let s0 = mul_wide(side, e_in);
+                    let s1 = mul_wide(side, e_out);
+                    self.draw_world_quad(
+                        tile,
+                        [
+                            [
+                                a.x + mul_wide(ra_x, s0),
+                                a.y + ROAD_DECK_OFFSET + fx(3, 100),
+                                a.z + mul_wide(ra_z, s0),
+                            ],
+                            [
+                                a.x + mul_wide(ra_x, s1),
+                                a.y + ROAD_DECK_OFFSET + fx(3, 100),
+                                a.z + mul_wide(ra_z, s1),
+                            ],
+                            [
+                                b.x + mul_wide(rb_x, s1),
+                                b.y + ROAD_DECK_OFFSET + fx(3, 100),
+                                b.z + mul_wide(rb_z, s1),
+                            ],
+                            [
+                                b.x + mul_wide(rb_x, s0),
+                                b.y + ROAD_DECK_OFFSET + fx(3, 100),
+                                b.z + mul_wide(rb_z, s0),
+                            ],
+                        ],
+                        edge_col,
+                        -(road_bias + fx(16, 100)),
+                        depth_limit.is_some(),
+                    );
+                }
+            }
+
             if ((s.to_int() / 14) & 1) == 0 {
-                let sw = fx(28, 100);
+                let sw = fx(24, 100);
                 let sw_ax = mul_wide(ra_x, sw);
                 let sw_az = mul_wide(ra_z, sw);
                 let sw_bx = mul_wide(rb_x, sw);
@@ -590,14 +888,75 @@ impl<'a> ContinuumLayers<'a> {
                 );
             }
 
+            // Warm streetlamp / torch light pools cast onto the asphalt in night worlds.
+            if depth_limit.is_none()
+                && !self.compact
+                && dist_from_car < fxi(120)
+                && matches!(
+                    a.world_id,
+                    WorldId::City | WorldId::Cavern | WorldId::Inferno
+                )
+                && (s.to_int() / 12).rem_euclid(4) == 0
+            {
+                let pw = hw - fx(6, 10);
+                let pw_ax = mul_wide(ra_x, pw);
+                let pw_az = mul_wide(ra_z, pw);
+                let pw_bx = mul_wide(rb_x, pw);
+                let pw_bz = mul_wide(rb_z, pw);
+                let pool_col = if a.world_id == WorldId::Inferno {
+                    Color::rgb(255, 134, 62)
+                } else {
+                    Color::rgb(255, 206, 134)
+                };
+                self.draw_ground_decal_quad(
+                    tile,
+                    [
+                        [
+                            a.x - pw_ax,
+                            a.y + ROAD_DECK_OFFSET + fx(5, 100),
+                            a.z - pw_az,
+                        ],
+                        [
+                            a.x + pw_ax,
+                            a.y + ROAD_DECK_OFFSET + fx(5, 100),
+                            a.z + pw_az,
+                        ],
+                        [
+                            b.x + pw_bx,
+                            b.y + ROAD_DECK_OFFSET + fx(5, 100),
+                            b.z + pw_bz,
+                        ],
+                        [
+                            b.x - pw_bx,
+                            b.y + ROAD_DECK_OFFSET + fx(5, 100),
+                            b.z - pw_bz,
+                        ],
+                    ],
+                    pool_col,
+                    44,
+                    -(road_bias + fx(24, 100)),
+                );
+            }
+
             if matches!(
                 a.structure,
                 RoadStructure::Bridge | RoadStructure::Corkscrew
             ) {
-                let rail_col = if a.structure == RoadStructure::Corkscrew {
-                    Color::rgb(255, 64, 68)
+                let (rail_cap, girder_col) = if a.structure == RoadStructure::Corkscrew {
+                    (Color::rgb(246, 68, 72), Color::rgb(48, 26, 34))
                 } else {
-                    lerp_color(self.palette.bridge_pier, self.palette.fog, fog_t)
+                    (
+                        lerp_color(self.palette.bridge_pier, self.palette.fog, fog_t),
+                        lerp_color(
+                            lerp_color(
+                                self.palette.bridge_pier,
+                                self.palette.shadow_tint,
+                                fx(46, 100),
+                            ),
+                            self.palette.fog,
+                            fog_t,
+                        ),
+                    )
                 };
                 let rail_off = hw + fx(65, 100);
                 for side in [-Fixed::ONE, Fixed::ONE] {
@@ -606,16 +965,30 @@ impl<'a> ContinuumLayers<'a> {
                     let rz_a = mul_wide(ra_z, off_s);
                     let rx_b = mul_wide(rb_x, off_s);
                     let rz_b = mul_wide(rb_z, off_s);
+                    // Lower structural bridge girder below deck level
                     self.draw_world_quad(
                         tile,
                         [
-                            [a.x + rx_a, a.y - fx(3, 2), a.z + rz_a],
+                            [a.x + rx_a, a.y - fx(16, 10), a.z + rz_a],
+                            [a.x + rx_a, a.y + fx(12, 100), a.z + rz_a],
+                            [b.x + rx_b, b.y + fx(12, 100), b.z + rz_b],
+                            [b.x + rx_b, b.y - fx(16, 10), b.z + rz_b],
+                        ],
+                        girder_col,
+                        fx(-55, 100),
+                        depth_limit.is_some(),
+                    );
+                    // Upper parapet barrier above deck level
+                    self.draw_world_quad(
+                        tile,
+                        [
+                            [a.x + rx_a, a.y + fx(12, 100), a.z + rz_a],
                             [a.x + rx_a, a.y + fx(85, 100), a.z + rz_a],
                             [b.x + rx_b, b.y + fx(85, 100), b.z + rz_b],
-                            [b.x + rx_b, b.y - fx(3, 2), b.z + rz_b],
+                            [b.x + rx_b, b.y + fx(12, 100), b.z + rz_b],
                         ],
-                        rail_col,
-                        fx(-75, 100),
+                        rail_cap,
+                        fx(-58, 100),
                         depth_limit.is_some(),
                     );
                 }
@@ -752,6 +1125,8 @@ impl<'a> ContinuumLayers<'a> {
         }
     }
 
+    /// Clips a world-space quad against the valid perspective near plane in stack memory
+    /// so road segments flow seamlessly all the way off the bottom of the screen.
     fn draw_world_quad(
         &self,
         tile: &mut SceneCanvas<'_, '_>,
@@ -760,15 +1135,62 @@ impl<'a> ContinuumLayers<'a> {
         depth_bias: Fixed,
         depth_only: bool,
     ) {
-        let mut pts = [[Fixed::ZERO; 3]; 4];
-        for (i, c) in corners.iter().enumerate() {
-            let Some(p) = self.cam.project_world(c[0], c[1], c[2]) else {
+        let cam_pts = [
+            self.cam
+                .world_to_camera(corners[0][0], corners[0][1], corners[0][2]),
+            self.cam
+                .world_to_camera(corners[1][0], corners[1][1], corners[1][2]),
+            self.cam
+                .world_to_camera(corners[2][0], corners[2][1], corners[2][2]),
+            self.cam
+                .world_to_camera(corners[3][0], corners[3][1], corners[3][2]),
+        ];
+        // `Projection` uses `denom = 1 + depth / focal`, so negative depths down to `-7m`
+        // (with `denom >= 0.25`) project cleanly off the bottom of the viewport.
+        let near = fxi(-7);
+        let mut clipped = [[Fixed::ZERO; 3]; 5];
+        let mut n = 0usize;
+        for i in 0..4 {
+            let a = cam_pts[i];
+            let b = cam_pts[(i + 1) & 3];
+            let a_in = a[1] >= near;
+            let b_in = b[1] >= near;
+            if a_in {
+                clipped[n] = a;
+                n += 1;
+            }
+            if a_in != b_in {
+                let denom = b[1] - a[1];
+                let t = div_wide(near - a[1], denom);
+                clipped[n] = [
+                    a[0] + mul_wide(b[0] - a[0], t),
+                    near,
+                    a[2] + mul_wide(b[2] - a[2], t),
+                ];
+                n += 1;
+            }
+        }
+        if n < 3 {
+            return;
+        }
+        let mut proj = [[Fixed::ZERO; 3]; 5];
+        for i in 0..n {
+            let Some(p) = self.cam.project_camera(clipped[i]) else {
                 return;
             };
-            pts[i] = p;
+            proj[i] = p;
         }
-        self.raster_tri(tile, pts[0], pts[1], pts[2], color, depth_bias, depth_only);
-        self.raster_tri(tile, pts[0], pts[2], pts[3], color, depth_bias, depth_only);
+        for i in 1..(n - 1) {
+            self.raster_tri(
+                tile,
+                proj[0],
+                proj[i],
+                proj[i + 1],
+                color,
+                depth_bias,
+                depth_only,
+            );
+        }
     }
 
     /// Alpha-blends a ground decal (contact shadow / hover glow) onto the road surface
@@ -977,6 +1399,8 @@ impl<'a> ContinuumLayers<'a> {
 
         let is_dark =
             !self.blend.dominant().spec().daytime || car.current_structure == RoadStructure::Tunnel;
+        let sun_tint = self.palette.sun;
+        let sh_tint = self.palette.shadow_tint;
 
         let shade_fn = |_: [u8; 4], idx: usize, axis: usize, side: bool| -> u32 {
             let [r, g, b, _] = palette[idx];
@@ -987,19 +1411,22 @@ impl<'a> ContinuumLayers<'a> {
             if emissive {
                 return u32::from_le_bytes([r, g, b, 255]);
             }
-            let lit: i32 = match (axis, side) {
-                (2, true) => 256,
-                (2, false) => 122,
-                (0, true) => 226,
-                (0, false) => 168,
-                (1, true) => 240,
-                _ => 152,
+            let base = Color::rgb(r, g, b);
+            // Warm-key / cool-shadow directional studio shading so the GT chassis feels sculpted.
+            let styled = match (axis, side) {
+                (2, true) => lerp_color(base, sun_tint, fx(12, 100)),
+                (2, false) => lerp_color(base, sh_tint, fx(56, 100)),
+                (0, true) => lerp_color(base, sun_tint, fx(6, 100)),
+                (0, false) => lerp_color(base, sh_tint, fx(34, 100)),
+                (1, true) => lerp_color(base, sun_tint, fx(9, 100)),
+                _ => lerp_color(base, sh_tint, fx(42, 100)),
             };
-            let night_k = if is_dark { 222 } else { 256 };
-            let sr = ((((i32::from(r) * lit) >> 8) * night_k) >> 8).min(255) as u8;
-            let sg = ((((i32::from(g) * lit) >> 8) * night_k) >> 8).min(255) as u8;
-            let sb = ((((i32::from(b) * lit) >> 8) * (night_k + 18).min(256)) >> 8).min(255) as u8;
-            u32::from_le_bytes([sr, sg, sb, 255])
+            let lit_c = if is_dark {
+                lerp_color(styled, sh_tint, fx(18, 100))
+            } else {
+                styled
+            };
+            u32::from_le_bytes([lit_c.r, lit_c.g, lit_c.b, 255])
         };
 
         // Anchor the car cleanly to the rendered asphalt surface (`road.y + ROAD_DECK_OFFSET`).
@@ -1229,31 +1656,33 @@ impl<'a> ContinuumLayers<'a> {
                             | mat::TOWER_WIN_CYAN
                             | mat::RED_BEACON
                             | mat::RIFT_GLOW
+                            | mat::CRYSTAL_CYAN
+                            | mat::CRYSTAL_VIOLET
+                            | mat::LAVA_CORE
                     );
                     let col = if emissive {
                         Color::rgb(r, g, b)
                     } else {
-                        let lit: i32 = match (axis, side) {
-                            (2, true) => 256,
-                            (2, false) => 124,
-                            (0, true) => 222,
-                            (0, false) => 168,
-                            (1, true) => 236,
-                            _ => 152,
+                        let base = Color::rgb(r, g, b);
+                        let styled = match (axis, side) {
+                            (2, true) => lerp_color(base, self.palette.sun, fx(16, 100)),
+                            (2, false) => lerp_color(base, self.palette.shadow_tint, fx(58, 100)),
+                            (0, true) => lerp_color(base, self.palette.sun, fx(8, 100)),
+                            (0, false) => lerp_color(base, self.palette.shadow_tint, fx(36, 100)),
+                            (1, true) => lerp_color(base, self.palette.sun, fx(10, 100)),
+                            _ => lerp_color(base, self.palette.shadow_tint, fx(44, 100)),
                         };
-                        let dk = if is_dark { 205 } else { 256 };
-                        Color::rgb(
-                            ((((i32::from(r) * lit) >> 8) * dk) >> 8).min(255) as u8,
-                            ((((i32::from(g) * lit) >> 8) * dk) >> 8).min(255) as u8,
-                            ((((i32::from(b) * lit) >> 8) * (dk + 18).min(256)) >> 8).min(255)
-                                as u8,
-                        )
+                        if is_dark {
+                            lerp_color(styled, self.palette.shadow_tint, fx(22, 100))
+                        } else {
+                            styled
+                        }
                     };
                     let final_c = lerp_color(
                         col,
                         fog,
                         if emissive {
-                            mul_wide(fog_t, fx(45, 100))
+                            mul_wide(fog_t, fx(38, 100))
                         } else {
                             fog_t
                         },
@@ -1266,10 +1695,7 @@ impl<'a> ContinuumLayers<'a> {
 
     fn draw_atmosphere_fx(&self, tile: &mut SceneCanvas<'_, '_>) {
         let dominant = self.blend.dominant();
-        if !matches!(
-            dominant,
-            WorldId::UpsideDown | WorldId::Heaven | WorldId::Desert
-        ) {
+        if matches!(dominant, WorldId::City | WorldId::Coast | WorldId::Valley) {
             return;
         }
         let [left, top, right, bottom] = tile.color.clip;
@@ -1278,29 +1704,60 @@ impl<'a> ContinuumLayers<'a> {
         let pitch = tile.color.pitch;
         let w = tile.color.width.max(1) as i32;
         let h = tile.color.height.max(1) as i32;
-        let count = if self.compact { 10 } else { 28 };
+        let count = if self.compact { 8 } else { 24 };
         let time_q = self.sim.time_s;
 
         for i in 0..count {
             let h0 = hash_u32(0x9182_7364 ^ (i as u32).wrapping_mul(2_654_435_761));
             let base_x = (h0 % w as u32) as i32;
-            let speed = 28 + (((h0 >> 10) & 31) as i32) * 2;
+            let speed = 22 + (((h0 >> 10) & 31) as i32) * 2;
             let seed_y = (h0 >> 16) as i32;
             let (px, py, col, len) = match dominant {
+                WorldId::Alpine => {
+                    let x = (base_x - (time_q * 16).to_int()).rem_euclid(w);
+                    let y = ((time_q * 14).to_int() + seed_y).rem_euclid(h);
+                    (x, y, Color::rgb(242, 246, 255), 1)
+                }
+                WorldId::Hills => {
+                    let x = (base_x + (time_q * 10).to_int()).rem_euclid(w);
+                    let y = (h - ((time_q * 8).to_int() + seed_y).rem_euclid(h)).clamp(0, h - 1);
+                    (x, y, Color::rgb(255, 241, 184), 1)
+                }
+                WorldId::Cavern => {
+                    let x = (base_x + (sin(time_q + fxi(i)) * 8).to_int()).rem_euclid(w);
+                    let y = (seed_y + (sin(time_q / 2 + fxi(i * 3)) * 10).to_int()).rem_euclid(h);
+                    (x, y, Color::rgb(224, 200, 154), 1)
+                }
+                WorldId::Inferno => {
+                    let x = (base_x + (sin(time_q * 2 + fxi(i)) * 12).to_int()).rem_euclid(w);
+                    let y = (h - ((time_q * (speed + 12)).to_int() + seed_y).rem_euclid(h))
+                        .clamp(0, h - 1);
+                    (x, y, Color::rgb(255, 128, 42), 2)
+                }
+                WorldId::Abyss => {
+                    let x = (base_x + (sin(time_q + fxi(i)) * 6).to_int()).rem_euclid(w);
+                    let y = ((time_q * 10).to_int() + seed_y).rem_euclid(h);
+                    (x, y, Color::rgb(207, 238, 232), 1)
+                }
+                WorldId::Space => {
+                    let x = (base_x - (time_q * 10).to_int()).rem_euclid(w);
+                    let y = seed_y.rem_euclid(h.max(1));
+                    (x, y, Color::rgb(207, 224, 255), 1)
+                }
                 WorldId::UpsideDown => {
                     let y =
                         (h - ((time_q * speed).to_int() + seed_y).rem_euclid(h)).clamp(0, h - 1);
-                    (base_x, y, Color::rgb(236, 98, 92), 4)
+                    (base_x, y, Color::rgb(218, 226, 234), 3)
                 }
                 WorldId::Heaven => {
                     let x = (base_x + (time_q * 18).to_int()).rem_euclid(w);
                     let y = (seed_y + (sin(time_q + fxi(i)) * 14).to_int()).rem_euclid(h);
-                    (x, y, Color::rgb(255, 244, 198), 1)
+                    (x, y, Color::rgb(255, 226, 160), 1)
                 }
                 _ => {
                     let x = (base_x - (time_q * (speed * 14 / 10)).to_int()).rem_euclid(w);
                     let y = h / 2 + seed_y.rem_euclid((h / 2).max(1));
-                    (x, y.clamp(0, h - 1), Color::rgb(242, 212, 162), 2)
+                    (x, y.clamp(0, h - 1), Color::rgb(232, 197, 142), 2)
                 }
             };
             for dy in 0..len {

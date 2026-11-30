@@ -270,10 +270,9 @@ impl RoadCamera {
         [right, depth, ry]
     }
 
-    /// Projects world `[x, y, z]` to screen `[sx, sy, depth]`. Returns `None` behind near plane.
+    /// Projects camera-space `[right, depth, up]` to screen `[sx, sy, depth]`.
     #[inline]
-    pub fn project_world(&self, wx: Fixed, wy: Fixed, wz: Fixed) -> Option<[Fixed; 3]> {
-        let [right, depth, up] = self.world_to_camera(wx, wy, wz);
+    pub fn project_camera(&self, [right, depth, up]: [Fixed; 3]) -> Option<[Fixed; 3]> {
         let denom = Fixed::ONE + self.frame.projection.apply_perspective(depth);
         if denom < fx(14, 100) || depth < fxi(-8) {
             return None;
@@ -284,6 +283,12 @@ impl RoadCamera {
         let sx = cx + mul_wide(sc, right);
         let sy = cy - mul_wide(sc, up + mul_wide(slope, depth));
         Some([sx, sy, depth])
+    }
+
+    /// Projects world `[x, y, z]` to screen `[sx, sy, depth]`. Returns `None` behind near plane.
+    #[inline]
+    pub fn project_world(&self, wx: Fixed, wy: Fixed, wz: Fixed) -> Option<[Fixed; 3]> {
+        self.project_camera(self.world_to_camera(wx, wy, wz))
     }
 
     /// Builds a `StackTransform` for a 3D `SolidStack` at `(pos, yaw, pitch, roll, scale)`.

@@ -49,7 +49,7 @@ fn scene_renders_all_six_worlds_and_six_styles_distinctly() {
     let ph = 160usize;
 
     let mut world_panels = Vec::new();
-    for (idx, world) in WorldId::PHASE1_LOOP.into_iter().enumerate() {
+    for (idx, world) in WorldId::ALL.into_iter().enumerate() {
         let mut sim = ContinuumSim::new(42 + idx as u32);
         sim.schedule.reset_at(fxi(420), world);
         sim.road
@@ -146,7 +146,7 @@ fn scene_renders_all_six_worlds_and_six_styles_distinctly() {
     }
 
     if std::env::var_os("MIRUI_DUMP_SCENES").is_some() {
-        save_sheet("worlds-6.png", 3, 2, pw, ph, &world_panels);
+        save_sheet("worlds-12.png", 4, 3, pw, ph, &world_panels);
         save_sheet("styles-6.png", 3, 2, pw, ph, &style_panels);
         save_sheet("cameras-9.png", 3, 3, pw, ph, &cam_panels);
         save_sheet("diorama-split.png", 1, 1, pw, ph, &[split_px]);

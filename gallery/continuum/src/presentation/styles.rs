@@ -145,11 +145,11 @@ fn depth_edge_256(d: Fixed, dr: Fixed, dd: Fixed, is_sky: bool) -> i32 {
         return 0;
     }
     let jump = (d - dr).abs().max((d - dd).abs());
-    let thresh = (d / 9).max(fx(26, 10));
+    let thresh = (d / 7).max(fx(34, 10));
     if jump > thresh {
         let excess = (jump - thresh) * 256;
         let denom = thresh.max(Fixed::ONE);
-        (excess / denom).to_int().clamp(90, 256)
+        (excess / denom).to_int().clamp(84, 256)
     } else {
         0
     }
@@ -232,18 +232,18 @@ fn shade_ink(
         let r_i = i32::from(rgb[0]);
         let g_i = i32::from(rgb[1]);
         let b_i = i32::from(rgb[2]);
-        let is_green = g_i > r_i + 10 && g_i > b_i + 4;
-        let is_warm = r_i > b_i + 18;
-        let wash_rgb = if depth_256 > 92 {
-            [72, 108, 136] // Mineral indigo far peaks (花青)
+        let is_green = g_i > r_i + 8 && g_i > b_i + 6;
+        let is_warm = r_i > b_i + 16;
+        let wash_rgb = if depth_256 > 86 {
+            [68, 104, 134] // Mineral indigo far peaks (花青)
         } else if is_green {
-            [92, 134, 86] // Sap green foliage (汁绿)
+            [86, 124, 78] // Mineral sap-green foliage (汁绿)
         } else if is_warm {
-            [184, 122, 74] // Light ochre earth & road (赭石)
+            [178, 120, 74] // Warm light-ochre earth & sandstone (赭石)
         } else {
-            [74, 78, 84] // Pine-soot ink road/rock
+            [72, 76, 84] // Pine-soot ink road & slate
         };
-        let t = ((ink_density * 286) >> 8).clamp(0, 226);
+        let t = ((ink_density * 276) >> 8).clamp(0, 224);
         (
             i32::from(mix_u8(paper[0], wash_rgb[0], t)),
             i32::from(mix_u8(paper[1], wash_rgb[1], t)),
@@ -251,17 +251,17 @@ fn shade_ink(
         )
     } else {
         (
-            i32::from(mix_u8(paper[0], 20, ink_density)),
-            i32::from(mix_u8(paper[1], 23, ink_density)),
-            i32::from(mix_u8(paper[2], 28, ink_density)),
+            i32::from(mix_u8(paper[0], 24, ink_density)),
+            i32::from(mix_u8(paper[1], 27, ink_density)),
+            i32::from(mix_u8(paper[2], 32, ink_density)),
         )
     };
 
-    let k = ((ink_edge * 236) >> 8).clamp(0, 236);
+    let k = ((ink_edge * 224) >> 8).clamp(0, 224);
     [
-        mix_u8(base_r, 20, k),
-        mix_u8(base_g, 22, k),
-        mix_u8(base_b, 26, k),
+        mix_u8(base_r, 24, k),
+        mix_u8(base_g, 26, k),
+        mix_u8(base_b, 30, k),
     ]
 }
 
@@ -332,12 +332,12 @@ fn shade_cel(rgb: [u8; 3], edge_256: i32, is_sky: bool) -> [u8; 3] {
 
 /// 1-bit E-ink / Woodcut ordered Bayer dither with bold ridge outlines.
 fn shade_dither(x: i32, y: i32, rgb: [u8; 3], edge_256: i32, is_sky: bool) -> [u8; 3] {
-    let paper = [236, 234, 224];
+    let paper = [238, 236, 226];
     let ink = [24, 26, 30];
-    if edge_256 > 108 {
+    if edge_256 > 120 {
         return ink;
     }
-    let lum = lum_255(rgb[0], rgb[1], rgb[2]) + if is_sky { 36 } else { 0 };
+    let lum = lum_255(rgb[0], rgb[1], rgb[2]) + if is_sky { 52 } else { 24 };
     let thresh = i32::from(BAYER4[(y & 3) as usize][(x & 3) as usize]) * 16 + 8;
     if lum >= thresh { paper } else { ink }
 }
