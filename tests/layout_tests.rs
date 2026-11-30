@@ -765,4 +765,59 @@ mod tests {
             Fixed::from_int(8)
         );
     }
+
+    #[test]
+    fn dimension_constants_and_padding_hv_helpers() {
+        assert_eq!(Dimension::ZERO, Dimension::px(0));
+        assert_eq!(Dimension::FULL, Dimension::percent(100));
+        assert_eq!(Dimension::HALF, Dimension::percent(50));
+
+        assert_eq!(Padding::ZERO, Padding::all(0));
+        assert_eq!(
+            Padding::hv(12, 6),
+            Padding {
+                top: Dimension::px(6),
+                right: Dimension::px(12),
+                bottom: Dimension::px(6),
+                left: Dimension::px(12),
+            }
+        );
+        assert_eq!(Padding::horizontal(8), Padding::hv(8, 0));
+        assert_eq!(Padding::vertical(4), Padding::hv(0, 4));
+    }
+
+    #[test]
+    fn stack_direction_layouts_without_allocating() {
+        let mut root = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Stack,
+            justify: JustifyContent::FlexEnd,
+            align: AlignItems::FlexEnd,
+            padding: Padding::hv(10, 8),
+            width: Dimension::px(200),
+            height: Dimension::px(100),
+            ..Default::default()
+        });
+        root.add_child(LayoutNode::new(LayoutStyle::default()));
+        root.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::HALF,
+            height: Dimension::px(24),
+            ..Default::default()
+        }));
+
+        let allocations = tracked_allocations(|| {
+            compute_layout(
+                &mut root,
+                Fixed::ZERO,
+                Fixed::ZERO,
+                Fixed::from_int(200),
+                Fixed::from_int(100),
+            );
+        });
+
+        assert_eq!(allocations, 0);
+        // Content rect is x=10, y=8, w=180, h=84
+        assert_eq!(root.children[0].rect, Rect::new(10, 8, 180, 84));
+        // Second child is 50% of 180 = 90 wide, 24 tall, aligned to bottom-right
+        assert_eq!(root.children[1].rect, Rect::new(100, 68, 90, 24));
+    }
 }

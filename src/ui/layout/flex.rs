@@ -77,6 +77,19 @@ fn compute_node(
         }
     }
 
+    if node.style.direction == FlexDirection::Stack {
+        layout_stack(
+            &mut node.children,
+            inner_x,
+            inner_y,
+            inner_w,
+            inner_h,
+            node.style.justify,
+            node.style.align,
+        );
+        return;
+    }
+
     let should_wrap = node.style.wrap == FlexWrap::Wrap;
     let mut line_cursor = 0usize;
     let mut line_count = 0usize;
@@ -219,6 +232,68 @@ pub(super) fn layout_absolute(child: &mut LayoutNode, x: Fixed, y: Fixed, w: Fix
     compute_node(child, abs_x, abs_y, abs_w, abs_h, false);
 }
 
+fn layout_stack(
+    children: &mut [LayoutNode],
+    inner_x: Fixed,
+    inner_y: Fixed,
+    inner_w: Fixed,
+    inner_h: Fixed,
+    justify: JustifyContent,
+    align: AlignItems,
+) {
+    for child in children {
+        if child.style.position == Position::Absolute {
+            continue;
+        }
+        let natural_w = if align == AlignItems::Stretch && child.style.width == Dimension::Auto {
+            inner_w
+        } else {
+            resolve_dimension(child.style.width, inner_w, child.intrinsic_width).unwrap_or(inner_w)
+        };
+        let natural_h = if align == AlignItems::Stretch && child.style.height == Dimension::Auto {
+            inner_h
+        } else {
+            resolve_dimension(child.style.height, inner_h, child.intrinsic_height)
+                .unwrap_or(inner_h)
+        };
+        let child_w = constrain_size(
+            natural_w,
+            child.style.min_width,
+            child.style.max_width,
+            inner_w,
+            child.intrinsic_width,
+        );
+        let child_h = constrain_size(
+            natural_h,
+            child.style.min_height,
+            child.style.max_height,
+            inner_h,
+            child.intrinsic_height,
+        );
+        let offset_x = match justify {
+            JustifyContent::Center => (inner_w - child_w) / 2,
+            JustifyContent::FlexEnd => inner_w - child_w,
+            JustifyContent::FlexStart
+            | JustifyContent::SpaceBetween
+            | JustifyContent::SpaceAround
+            | JustifyContent::SpaceEvenly => Fixed::ZERO,
+        };
+        let offset_y = match align {
+            AlignItems::Center => (inner_h - child_h) / 2,
+            AlignItems::FlexEnd => inner_h - child_h,
+            AlignItems::FlexStart | AlignItems::Stretch => Fixed::ZERO,
+        };
+        compute_node(
+            child,
+            inner_x + offset_x,
+            inner_y + offset_y,
+            child_w,
+            child_h,
+            false,
+        );
+    }
+}
+
 fn layout_line(children: &mut [LayoutNode], layout: LineLayout) {
     let mut fixed_total = Fixed::ZERO;
     let mut grow_total = Fixed::ZERO;
@@ -265,16 +340,7 @@ fn layout_line(children: &mut [LayoutNode], layout: LineLayout) {
     let mut shrink = shrink_plan.cursor();
     for child in children.iter() {
         if child.style.position != Position::Absolute {
-            total_main += child_size(
-                child,
-                layout.is_row,
-                layout.main_size,
-                layout.cross_size,
-                layout.line_cross,
-                flex_unit,
-                &mut shrink,
-            )
-            .0;
+            total_main += child_size(child, layout, flex_unit, &mut shrink).0;
         }
     }
 
@@ -286,15 +352,7 @@ fn layout_line(children: &mut [LayoutNode], layout: LineLayout) {
         if child.style.position == Position::Absolute {
             continue;
         }
-        let (main, cross) = child_size(
-            child,
-            layout.is_row,
-            layout.main_size,
-            layout.cross_size,
-            layout.line_cross,
-            flex_unit,
-            &mut shrink,
-        );
+        let (main, cross) = child_size(child, layout, flex_unit, &mut shrink);
         let item_cross_offset = match layout.align {
             AlignItems::FlexStart | AlignItems::Stretch => Fixed::ZERO,
             AlignItems::FlexEnd => layout.line_cross - cross,
@@ -346,17 +404,14 @@ fn justify_spacing(
 
 fn child_size(
     child: &LayoutNode,
-    is_row: bool,
-    main_size: Fixed,
-    cross_size: Fixed,
-    line_cross: Fixed,
+    layout: LineLayout,
     flex_unit: Fixed,
     shrink: &mut ShrinkCursor,
 ) -> (Fixed, Fixed) {
-    let base_main = base_main_size(child, is_row, main_size, flex_unit);
-    let main = shrink.apply(child, is_row, main_size, base_main);
+    let base_main = base_main_size(child, layout.is_row, layout.main_size, flex_unit);
+    let main = shrink.apply(child, layout.is_row, layout.main_size, base_main);
 
-    let (cross_dimension, min_cross, max_cross, cross_intrinsic) = if is_row {
+    let (cross_dimension, min_cross, max_cross, cross_intrinsic) = if layout.is_row {
         (
             child.style.height,
             child.style.min_height,
@@ -371,11 +426,18 @@ fn child_size(
             child.intrinsic_width,
         )
     };
+    let natural_cross = if layout.align == AlignItems::Stretch && cross_dimension == Dimension::Auto
+    {
+        layout.line_cross
+    } else {
+        resolve_dimension(cross_dimension, layout.cross_size, cross_intrinsic)
+            .unwrap_or(layout.line_cross)
+    };
     let cross = constrain_size(
-        resolve_dimension(cross_dimension, cross_size, cross_intrinsic).unwrap_or(line_cross),
+        natural_cross,
         min_cross,
         max_cross,
-        cross_size,
+        layout.cross_size,
         cross_intrinsic,
     );
     (main, cross)
@@ -704,5 +766,108 @@ fn resolve_dimension(
         Dimension::Content => Some(intrinsic.unwrap_or(Fixed::ZERO)),
         Dimension::Auto => intrinsic,
         Dimension::Px(_) | Dimension::Percent(_) => dimension.resolve(parent),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::layout::{LayoutStyle, Padding};
+
+    #[test]
+    fn align_stretch_overrides_intrinsic_cross_size_only_for_auto() {
+        let mut column = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Column,
+            align: AlignItems::Stretch,
+            width: Dimension::px(200),
+            height: Dimension::px(120),
+            ..Default::default()
+        });
+
+        let mut auto_text = LayoutNode::new(LayoutStyle::default());
+        auto_text.set_intrinsic_size(Fixed::from_int(48), Fixed::from_int(16));
+
+        let mut capped_text = LayoutNode::new(LayoutStyle {
+            max_width: Dimension::px(120),
+            ..Default::default()
+        });
+        capped_text.set_intrinsic_size(Fixed::from_int(48), Fixed::from_int(16));
+
+        let mut explicit_text = LayoutNode::new(LayoutStyle {
+            width: Dimension::px(72),
+            ..Default::default()
+        });
+        explicit_text.set_intrinsic_size(Fixed::from_int(48), Fixed::from_int(16));
+
+        column.add_child(auto_text);
+        column.add_child(capped_text);
+        column.add_child(explicit_text);
+
+        compute_layout(
+            &mut column,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(200),
+            Fixed::from_int(120),
+        );
+
+        assert_eq!(column.children[0].rect, Rect::new(0, 0, 200, 16));
+        assert_eq!(column.children[1].rect, Rect::new(0, 16, 120, 16));
+        assert_eq!(column.children[2].rect, Rect::new(0, 32, 72, 16));
+    }
+
+    #[test]
+    fn stack_overlays_children_with_alignment_and_stretch() {
+        let mut stack = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Stack,
+            justify: JustifyContent::Center,
+            align: AlignItems::Center,
+            padding: Padding::hv(10, 5),
+            width: Dimension::px(120),
+            height: Dimension::px(70),
+            ..Default::default()
+        });
+
+        // Auto without intrinsic fills content_rect (100x60 at (10, 5))
+        let fill_layer = LayoutNode::new(LayoutStyle::default());
+        // Intrinsic text stays natural size and centers inside content_rect
+        let mut label = LayoutNode::new(LayoutStyle::default());
+        label.set_intrinsic_size(Fixed::from_int(40), Fixed::from_int(20));
+        // Absolute child positions relative to border box (0, 0, 120, 70)
+        let badge = LayoutNode::new(LayoutStyle {
+            position: Position::Absolute,
+            left: Dimension::px(4),
+            top: Dimension::px(6),
+            width: Dimension::px(12),
+            height: Dimension::px(12),
+            ..Default::default()
+        });
+
+        stack.add_child(fill_layer);
+        stack.add_child(label);
+        stack.add_child(badge);
+
+        compute_layout(
+            &mut stack,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(120),
+            Fixed::from_int(70),
+        );
+
+        assert_eq!(stack.children[0].rect, Rect::new(10, 5, 100, 60));
+        assert_eq!(stack.children[1].rect, Rect::new(40, 25, 40, 20));
+        assert_eq!(stack.children[2].rect, Rect::new(4, 6, 12, 12));
+
+        // With AlignItems::Stretch, intrinsic Auto child stretches to fill content_rect
+        stack.style.align = AlignItems::Stretch;
+        compute_layout(
+            &mut stack,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(120),
+            Fixed::from_int(70),
+        );
+        assert_eq!(stack.children[1].rect, Rect::new(10, 5, 100, 60));
     }
 }

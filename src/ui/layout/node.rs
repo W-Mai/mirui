@@ -8,6 +8,7 @@ pub enum FlexDirection {
     #[default]
     Row,
     Column,
+    Stack,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -124,6 +125,14 @@ pub struct Padding {
 }
 
 impl Padding {
+    /// Explicit zero padding on every edge.
+    pub const ZERO: Self = Self {
+        top: Dimension::ZERO,
+        right: Dimension::ZERO,
+        bottom: Dimension::ZERO,
+        left: Dimension::ZERO,
+    };
+
     pub fn all(v: impl Into<Dimension>) -> Self {
         let v = v.into();
         Self {
@@ -132,6 +141,28 @@ impl Padding {
             bottom: v,
             left: v,
         }
+    }
+
+    /// Symmetric horizontal (`left`/`right`) and vertical (`top`/`bottom`) padding.
+    pub fn hv(horizontal: impl Into<Dimension>, vertical: impl Into<Dimension>) -> Self {
+        let h = horizontal.into();
+        let v = vertical.into();
+        Self {
+            top: v,
+            right: h,
+            bottom: v,
+            left: h,
+        }
+    }
+
+    /// Horizontal (`left`/`right`) padding with zero vertical padding.
+    pub fn horizontal(v: impl Into<Dimension>) -> Self {
+        Self::hv(v, Dimension::ZERO)
+    }
+
+    /// Vertical (`top`/`bottom`) padding with zero horizontal padding.
+    pub fn vertical(v: impl Into<Dimension>) -> Self {
+        Self::hv(Dimension::ZERO, v)
     }
 }
 

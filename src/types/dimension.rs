@@ -15,6 +15,15 @@ pub enum Dimension {
 }
 
 impl Dimension {
+    /// Zero pixels (`Dimension::px(0)`).
+    pub const ZERO: Self = Self::px(0);
+
+    /// Full parent extent (`Dimension::percent(100)`).
+    pub const FULL: Self = Self::percent(100);
+
+    /// Half parent extent (`Dimension::percent(50)`).
+    pub const HALF: Self = Self::percent(50);
+
     /// Resolve this dimension to a concrete Fixed value given the parent's size.
     /// - Px: returns the value directly
     /// - Percent: parent_size * percent / 100
