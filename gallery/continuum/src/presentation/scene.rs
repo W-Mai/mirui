@@ -1173,8 +1173,11 @@ impl<'a> ContinuumLayers<'a> {
             }
 
             let (stack, base_scale) = match prop.kind {
-                PropKind::PineTree => (&self.bank.pine_tree, fx(44, 100)),
+                PropKind::PineTree => (&self.bank.pine_tree, fx(46, 100)),
+                PropKind::BroadleafTree => (&self.bank.broadleaf_tree, fx(50, 100)),
+                PropKind::StoneWall => (&self.bank.stone_wall, fx(34, 100)),
                 PropKind::SnowPole => (&self.bank.snow_pole, fx(28, 100)),
+                PropKind::StreetLamp => (&self.bank.street_lamp, fx(42, 100)),
                 PropKind::Sailboat => (&self.bank.sailboat, fx(46, 100)),
                 PropKind::SeaRock => (&self.bank.sea_rock, fx(55, 100)),
                 PropKind::Lighthouse => (&self.bank.lighthouse, fx(65, 100)),
@@ -1183,8 +1186,14 @@ impl<'a> ContinuumLayers<'a> {
                 PropKind::Tumbleweed => (&self.bank.tumbleweed, fx(24, 100)),
                 PropKind::CityTower => (&self.bank.city_tower, fx(105, 100)),
                 PropKind::MetroTrain => (&self.bank.metro_car, fx(42, 100)),
+                PropKind::CrystalCluster => (&self.bank.crystal_cluster, fx(42, 100)),
+                PropKind::RoadTorch => (&self.bank.road_torch, fx(30, 100)),
+                PropKind::BasaltSpire => (&self.bank.basalt_spire, fx(54, 100)),
+                PropKind::KelpStalk => (&self.bank.kelp_stalk, fx(42, 100)),
+                PropKind::GlowFish => (&self.bank.glow_fish, fx(28, 100)),
                 PropKind::HeavenPagoda => (&self.bank.heaven_pagoda, fx(62, 100)),
                 PropKind::Crane => (&self.bank.crane, fx(32, 100)),
+                PropKind::SpaceBollard => (&self.bank.space_bollard, fx(26, 100)),
                 PropKind::CorkscrewArch => (&self.bank.corkscrew_arch, fx(58, 100)),
                 PropKind::Tentacle => (&self.bank.tentacle, fx(46, 100)),
                 PropKind::SporePod => (&self.bank.spore_pod, fx(32, 100)),

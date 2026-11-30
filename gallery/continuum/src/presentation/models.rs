@@ -10,8 +10,9 @@ pub const EMPTY: StackSample = StackSample {
     color: 0,
 };
 
-/// Shared 28-color indexed material table for all procedural Continuum `SolidStack` models.
-/// Colors are chosen so both native Voxel shading and Ink/Qianjiang/Blueprint post-passes read cleanly.
+/// Shared 32-color indexed material table for all procedural Continuum `SolidStack` models.
+/// Colors are tuned against the curated 12-world palettes so both native Voxel shading
+/// and Ink/Qianjiang/Blueprint post-passes read with cohesive studio-miniature harmony.
 pub mod mat {
     pub const BODY_MAIN: u8 = 0; // Pearl ivory GT paint
     pub const BODY_SHADE: u8 = 1; // Cool silver-ivory lower contour
@@ -28,52 +29,60 @@ pub mod mat {
 
     // World landmark materials
     pub const WOOD: u8 = 12; // Bark / hulls / poles
-    pub const FOLIAGE_DARK: u8 = 13; // Deep conifer / cactus shade
-    pub const FOLIAGE_MID: u8 = 14; // Pine / desert sage green
+    pub const FOLIAGE_DARK: u8 = 13; // Deep alpine spruce / oak shade
+    pub const FOLIAGE_MID: u8 = 14; // Conifer / sage / kelp green
     pub const SNOW_WHITE: u8 = 15; // Snow cap / sails / crane wings
-    pub const STONE_DARK: u8 = 16; // Basalt / asphalt / shadow concrete
-    pub const STONE_LIGHT: u8 = 17; // Architectural concrete / pier / pagoda stone
-    pub const GOLD_ACCENT: u8 = 18; // Pagoda roof gold / desert brass / window warm
-    pub const TOWER_BODY: u8 = 19; // Blue-hour dark slate skyscraper facade
-    pub const TOWER_WIN_WARM: u8 = 20; // Lit apartment amber window
-    pub const TOWER_WIN_CYAN: u8 = 21; // Lit cyan office / metro window
-    pub const RED_BEACON: u8 = 22; // Lighthouse stripe / snow pole / corkscrew beacon
-    pub const DARK_RIFT: u8 = 23; // Upside-Down obsidian vine / tentacle
+    pub const STONE_DARK: u8 = 16; // Basalt / shadow concrete / drystone
+    pub const STONE_LIGHT: u8 = 17; // Architectural warm limestone / pier / pagoda stone
+    pub const GOLD_ACCENT: u8 = 18; // Pagoda roof gold / brass / warm accent
+    pub const TOWER_BODY: u8 = 19; // Blue-hour architectural slate skyscraper facade
+    pub const TOWER_WIN_WARM: u8 = 20; // Lit apartment tungsten window / streetlamp
+    pub const TOWER_WIN_CYAN: u8 = 21; // Lit cool office / metro window
+    pub const RED_BEACON: u8 = 22; // Lighthouse stripe / snow pole / beacon
+    pub const DARK_RIFT: u8 = 23; // Dead ash-slate / obsidian vine / tentacle
     pub const RIFT_GLOW: u8 = 24; // Upside-Down crimson vein / spore glow
     pub const RUST_SIGN: u8 = 25; // Desert weathered signboard
     pub const VERMILION: u8 = 26; // Heaven pavilion pillar red
     pub const CABIN_SEAT: u8 = 27; // Interior saddle-tan seat hint
+    pub const FOLIAGE_LIGHT: u8 = 28; // Sunlit meadow broadleaf canopy
+    pub const CRYSTAL_CYAN: u8 = 29; // Cavern crystal / abyss bioluminescence / space bollard
+    pub const CRYSTAL_VIOLET: u8 = 30; // Cavern amethyst crystal prism
+    pub const LAVA_CORE: u8 = 31; // Inferno magma fissure / cavern torch flame
 }
 
-pub const DEFAULT_PALETTE: [[u8; 4]; 28] = [
+pub const DEFAULT_PALETTE: [[u8; 4]; 32] = [
     [242, 238, 228, 255], // 0  BODY_MAIN (Pearl Alabaster)
-    [194, 198, 208, 255], // 1  BODY_SHADE
-    [224, 58, 46, 255],   // 2  BODY_STRIPE (Stratos Vermilion)
-    [32, 36, 44, 255],    // 3  CARBON
+    [194, 198, 206, 255], // 1  BODY_SHADE
+    [218, 56, 44, 255],   // 2  BODY_STRIPE (Stratos Vermilion)
+    [32, 35, 42, 255],    // 3  CARBON
     [24, 34, 48, 255],    // 4  GLASS_DARK
-    [136, 186, 218, 255], // 5  GLASS_GLINT
-    [154, 162, 174, 255], // 6  TITANIUM
+    [142, 188, 218, 255], // 5  GLASS_GLINT
+    [158, 164, 174, 255], // 6  TITANIUM
     [22, 24, 28, 255],    // 7  TIRE
-    [255, 246, 206, 255], // 8  HEADLIGHT
-    [248, 46, 52, 255],   // 9  TAILLIGHT
-    [72, 234, 252, 255],  // 10 HOVER_RING
-    [252, 178, 66, 255],  // 11 ENGINE_GLOW
-    [104, 68, 44, 255],   // 12 WOOD
-    [38, 72, 52, 255],    // 13 FOLIAGE_DARK
-    [66, 114, 74, 255],   // 14 FOLIAGE_MID
-    [242, 246, 250, 255], // 15 SNOW_WHITE
-    [68, 74, 84, 255],    // 16 STONE_DARK
-    [176, 178, 182, 255], // 17 STONE_LIGHT
-    [242, 196, 78, 255],  // 18 GOLD_ACCENT
-    [36, 46, 68, 255],    // 19 TOWER_BODY
-    [255, 206, 112, 255], // 20 TOWER_WIN_WARM
-    [98, 224, 248, 255],  // 21 TOWER_WIN_CYAN
-    [238, 62, 54, 255],   // 22 RED_BEACON
-    [36, 22, 32, 255],    // 23 DARK_RIFT
-    [255, 64, 76, 255],   // 24 RIFT_GLOW
-    [186, 118, 68, 255],  // 25 RUST_SIGN
-    [198, 52, 44, 255],   // 26 VERMILION
+    [255, 244, 206, 255], // 8  HEADLIGHT
+    [244, 48, 52, 255],   // 9  TAILLIGHT
+    [76, 230, 248, 255],  // 10 HOVER_RING
+    [250, 176, 68, 255],  // 11 ENGINE_GLOW
+    [92, 66, 46, 255],    // 12 WOOD (weathered cedar)
+    [34, 52, 27, 255],    // 13 FOLIAGE_DARK (deep alpine spruce)
+    [56, 80, 42, 255],    // 14 FOLIAGE_MID (organic conifer / kelp)
+    [240, 244, 248, 255], // 15 SNOW_WHITE
+    [64, 62, 58, 255],    // 16 STONE_DARK (warm slate basalt)
+    [168, 162, 150, 255], // 17 STONE_LIGHT (architectural limestone)
+    [234, 190, 82, 255],  // 18 GOLD_ACCENT
+    [34, 44, 64, 255],    // 19 TOWER_BODY (blue-hour slate)
+    [255, 208, 128, 255], // 20 TOWER_WIN_WARM (tungsten amber)
+    [122, 208, 232, 255], // 21 TOWER_WIN_CYAN (cool architectural glass)
+    [224, 64, 52, 255],   // 22 RED_BEACON
+    [34, 36, 42, 255],    // 23 DARK_RIFT (ash-obsidian)
+    [244, 68, 72, 255],   // 24 RIFT_GLOW
+    [176, 114, 68, 255],  // 25 RUST_SIGN
+    [194, 56, 46, 255],   // 26 VERMILION
     [164, 98, 58, 255],   // 27 CABIN_SEAT
+    [106, 126, 62, 255],  // 28 FOLIAGE_LIGHT (sunlit oak canopy)
+    [96, 234, 236, 255],  // 29 CRYSTAL_CYAN
+    [194, 120, 244, 255], // 30 CRYSTAL_VIOLET
+    [255, 112, 34, 255],  // 31 LAVA_CORE
 ];
 
 /// Alternate car livery palettes (same 28-entry layout, zero-alloc swap).
@@ -166,7 +175,10 @@ pub struct ModelBank {
     pub car_body: SolidStack<'static>,
     pub wheel_pod: SolidStack<'static>,
     pub pine_tree: SolidStack<'static>,
+    pub broadleaf_tree: SolidStack<'static>,
+    pub stone_wall: SolidStack<'static>,
     pub snow_pole: SolidStack<'static>,
+    pub street_lamp: SolidStack<'static>,
     pub sailboat: SolidStack<'static>,
     pub sea_rock: SolidStack<'static>,
     pub lighthouse: SolidStack<'static>,
@@ -175,8 +187,14 @@ pub struct ModelBank {
     pub tumbleweed: SolidStack<'static>,
     pub city_tower: SolidStack<'static>,
     pub metro_car: SolidStack<'static>,
+    pub crystal_cluster: SolidStack<'static>,
+    pub road_torch: SolidStack<'static>,
+    pub basalt_spire: SolidStack<'static>,
+    pub kelp_stalk: SolidStack<'static>,
+    pub glow_fish: SolidStack<'static>,
     pub heaven_pagoda: SolidStack<'static>,
     pub crane: SolidStack<'static>,
+    pub space_bollard: SolidStack<'static>,
     pub corkscrew_arch: SolidStack<'static>,
     pub tentacle: SolidStack<'static>,
     pub spore_pod: SolidStack<'static>,
@@ -191,7 +209,10 @@ impl ModelBank {
             car_body: build(&car::CAR_BODY)?,
             wheel_pod: build(&car::WHEEL_POD)?,
             pine_tree: build(&landmarks::PINE_TREE)?,
+            broadleaf_tree: build(&landmarks::BROADLEAF_TREE)?,
+            stone_wall: build(&landmarks::STONE_WALL)?,
             snow_pole: build(&landmarks::SNOW_POLE)?,
+            street_lamp: build(&landmarks::STREET_LAMP)?,
             sailboat: build(&landmarks::SAILBOAT)?,
             sea_rock: build(&landmarks::SEA_ROCK)?,
             lighthouse: build(&landmarks::LIGHTHOUSE)?,
@@ -200,8 +221,14 @@ impl ModelBank {
             tumbleweed: build(&landmarks::TUMBLEWEED)?,
             city_tower: build(&landmarks::CITY_TOWER)?,
             metro_car: build(&landmarks::METRO_CAR)?,
+            crystal_cluster: build(&landmarks::CRYSTAL_CLUSTER)?,
+            road_torch: build(&landmarks::ROAD_TORCH)?,
+            basalt_spire: build(&landmarks::BASALT_SPIRE)?,
+            kelp_stalk: build(&landmarks::KELP_STALK)?,
+            glow_fish: build(&landmarks::GLOW_FISH)?,
             heaven_pagoda: build(&landmarks::HEAVEN_PAGODA)?,
             crane: build(&landmarks::CRANE)?,
+            space_bollard: build(&landmarks::SPACE_BOLLARD)?,
             corkscrew_arch: build(&landmarks::CORKSCREW_ARCH)?,
             tentacle: build(&landmarks::TENTACLE)?,
             spore_pod: build(&landmarks::SPORE_POD)?,

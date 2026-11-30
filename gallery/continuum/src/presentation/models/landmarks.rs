@@ -1,5 +1,5 @@
 //! Compile-time procedural `PreparedSpriteStack` landmark & road-structure bank
-//! for all six Phase-1 worlds plus shared engineering structures.
+//! covering all twelve worlds plus shared civil-engineering structures.
 
 use super::{Cells, make_prepared, mat, pack_grid};
 use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
@@ -20,33 +20,94 @@ macro_rules! static_stack {
     };
 }
 
-// 1. Alpine layered snow-dusted pine tree (13x13x20)
-const fn build_pine() -> [[[u8; 13]; 13]; 20] {
-    let mut g = [[[0xffu8; 13]; 13]; 20];
+// 1. Gracefully tapered Alpine spruce with organic layered boughs (13x13x22)
+const fn build_pine() -> [[[u8; 13]; 13]; 22] {
+    let mut g = [[[0xffu8; 13]; 13]; 22];
     let c = 6i32;
     let mut z = 0;
-    while z < 20 {
+    while z < 22 {
         let mut y = 0;
         while y < 13 {
             let mut x = 0;
             while x < 13 {
                 let dx = (x as i32 - c).abs();
                 let dy = (y as i32 - c).abs();
-                let dist = dx + dy;
+                let d2 = dx * dx + dy * dy;
                 if z < 4 {
-                    if dx <= 1 && dy <= 1 && dist <= 1 {
+                    // Slender cedar trunk with subtle flared root at z=0
+                    if (z == 0 && d2 <= 2) || (z > 0 && dx == 0 && dy == 0) {
                         g[z][y][x] = mat::WOOD;
                     }
+                } else if z >= 20 {
+                    // Sharp pointed spire crown
+                    if dx == 0 && dy == 0 {
+                        g[z][y][x] = mat::FOLIAGE_MID;
+                    }
                 } else {
-                    // Four tiered jagged bough skirts tapering to a snow-dusted crown.
-                    let tier = (z - 4) / 4;
-                    let local = (z - 4) % 4;
-                    let max_r = (6 - tier as i32) - (local as i32) / 2;
-                    let jagged = if (x + y) % 2 == 0 { 0 } else { -1 };
-                    if dist <= max_r + jagged && dx <= max_r && dy <= max_r {
-                        g[z][y][x] = if z >= 17 || (local == 3 && dist >= max_r - 1 && z >= 10) {
-                            mat::SNOW_WHITE
-                        } else if local <= 1 {
+                    // Five crisp overlapping bough tiers tapering cleanly from radius 5 down to 1
+                    let rel = (z - 4) as i32; // 0..15
+                    let tier = rel / 3; // 0..5
+                    let local = rel % 3; // 0=wide skirt, 1=mid, 2=tuck
+                    let base_r = 5 - (tier * 4) / 5;
+                    let r = base_r - local;
+                    if r >= 0 {
+                        let notch = if local == 0 && ((x ^ y) & 1) == 1 && d2 > r * r - 2 {
+                            1
+                        } else {
+                            0
+                        };
+                        if d2 <= r * r + 1 - notch && dx <= r && dy <= r {
+                            g[z][y][x] = if local == 0 && d2 >= r * r - 1 {
+                                mat::FOLIAGE_DARK
+                            } else if local == 2 || (z >= 15 && d2 <= 2) {
+                                mat::FOLIAGE_LIGHT
+                            } else {
+                                mat::FOLIAGE_MID
+                            };
+                        }
+                    }
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        z += 1;
+    }
+    g
+}
+
+// 1b. Lush rounded broadleaf oak/willow tree for Hills & Valley (13x13x18)
+const fn build_broadleaf() -> [[[u8; 13]; 13]; 18] {
+    let mut g = [[[0xffu8; 13]; 13]; 18];
+    let c = 6i32;
+    let mut z = 0;
+    while z < 18 {
+        let mut y = 0;
+        while y < 13 {
+            let mut x = 0;
+            while x < 13 {
+                let dx = x as i32 - c;
+                let dy = y as i32 - c;
+                let d2 = dx * dx + dy * dy;
+                if z < 6 && ((z == 0 && d2 <= 2) || (z > 0 && dx == 0 && dy == 0)) {
+                    g[z][y][x] = mat::WOOD;
+                }
+                if z >= 5 {
+                    // Three overlapping organic canopy lobes for picturesque silhouette
+                    let dz0 = z as i32 - 11;
+                    let l0 = dx * dx + dy * dy + dz0 * dz0 * 2 <= 30;
+                    let dx1 = dx - 2;
+                    let dy1 = dy + 1;
+                    let dz1 = z as i32 - 9;
+                    let l1 = dx1 * dx1 + dy1 * dy1 + dz1 * dz1 * 2 <= 16;
+                    let dx2 = dx + 2;
+                    let dy2 = dy - 1;
+                    let dz2 = z as i32 - 10;
+                    let l2 = dx2 * dx2 + dy2 * dy2 + dz2 * dz2 * 2 <= 16;
+                    if l0 || l1 || l2 {
+                        g[z][y][x] = if z >= 13 || (z >= 11 && dx + dy > 1) {
+                            mat::FOLIAGE_LIGHT
+                        } else if z <= 7 || dx + dy < -3 {
                             mat::FOLIAGE_DARK
                         } else {
                             mat::FOLIAGE_MID
@@ -56,6 +117,61 @@ const fn build_pine() -> [[[u8; 13]; 13]; 20] {
                 x += 1;
             }
             y += 1;
+        }
+        z += 1;
+    }
+    g
+}
+
+// 1c. Dry-stacked countryside fieldstone wall for Hills (4x14x5)
+const fn build_stone_wall() -> [[[u8; 4]; 14]; 5] {
+    let mut g = [[[0xffu8; 4]; 14]; 5];
+    let mut z = 0;
+    while z < 5 {
+        let mut y = 0;
+        while y < 14 {
+            let mut x = 0;
+            while x < 4 {
+                let is_cap = z == 4 && (x == 1 || x == 2);
+                let is_body = z < 4 && (z < 3 || (x >= 1 && x <= 2));
+                if is_body || is_cap {
+                    let stone_var = (x * 3 + y * 5 + z * 7) % 5;
+                    g[z][y][x] = if z == 4 || stone_var <= 2 {
+                        mat::STONE_LIGHT
+                    } else {
+                        mat::STONE_DARK
+                    };
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        z += 1;
+    }
+    g
+}
+
+// 1d. Sleek blue-hour cantilevered expressway streetlamp (7x3x18)
+const fn build_street_lamp() -> [[[u8; 7]; 3]; 18] {
+    let mut g = [[[0xffu8; 7]; 3]; 18];
+    let mut z = 0;
+    while z < 18 {
+        if z < 2 {
+            g[z][1][0] = mat::STONE_DARK;
+            g[z][1][1] = mat::STONE_DARK;
+        } else if z < 17 {
+            g[z][1][1] = mat::TITANIUM;
+        }
+        if z == 16 || z == 17 {
+            let mut x = 1;
+            while x <= 5 {
+                g[z][1][x] = mat::TITANIUM;
+                x += 1;
+            }
+        }
+        if z == 15 {
+            g[z][1][4] = mat::TOWER_WIN_WARM;
+            g[z][1][5] = mat::TOWER_WIN_WARM;
         }
         z += 1;
     }
@@ -663,8 +779,171 @@ const fn build_tunnel_portal() -> [[[u8; 24]; 6]; 16] {
     g
 }
 
-static_stack!(PINE_TREE, 13, 13, 20, 0, build_pine());
+// 18. Subterranean glowing crystal cluster for Cavern (11x11x16)
+const fn build_crystal_cluster() -> [[[u8; 11]; 11]; 16] {
+    let mut g = [[[0xffu8; 11]; 11]; 16];
+    let mut z = 0;
+    while z < 16 {
+        let mut y = 0;
+        while y < 11 {
+            let mut x = 0;
+            while x < 11 {
+                let dx = x as i32 - 5;
+                let dy = y as i32 - 5;
+                // Dark stone base
+                if z < 3 && dx * dx + dy * dy <= 16 {
+                    g[z][y][x] = mat::STONE_DARK;
+                }
+                // Tall central cyan prism (z=1..15)
+                let cr = if z < 11 { 1 } else { 0 };
+                if z >= 1 && (dx.abs() + dy.abs()) <= cr {
+                    g[z][y][x] = mat::CRYSTAL_CYAN;
+                }
+                // Secondary leaning violet prism (z=1..11)
+                let vx = dx - (2 + (z as i32) / 5);
+                let vy = dy + 1;
+                if z >= 1 && z <= 11 && (vx.abs() + vy.abs()) <= if z < 9 { 1 } else { 0 } {
+                    g[z][y][x] = mat::CRYSTAL_VIOLET;
+                }
+                // Third low cyan shard (z=1..9)
+                let sx = dx + 2 + (z as i32) / 5;
+                let sy = dy - 2;
+                if z >= 1 && z <= 9 && sx == 0 && sy == 0 {
+                    g[z][y][x] = mat::CRYSTAL_CYAN;
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        z += 1;
+    }
+    g
+}
+
+// 19. Warm roadside iron brazier torch for Cavern & Inferno (3x3x11)
+const fn build_road_torch() -> [[[u8; 3]; 3]; 11] {
+    let mut g = [[[0xffu8; 3]; 3]; 11];
+    let mut z = 0;
+    while z < 11 {
+        if z < 8 {
+            g[z][1][1] = mat::CARBON;
+        } else if z == 8 {
+            g[z][1][0] = mat::STONE_DARK;
+            g[z][1][1] = mat::STONE_DARK;
+            g[z][1][2] = mat::STONE_DARK;
+            g[z][0][1] = mat::STONE_DARK;
+            g[z][2][1] = mat::STONE_DARK;
+        } else if z == 9 {
+            g[z][1][1] = mat::TOWER_WIN_WARM;
+            g[z][1][0] = mat::LAVA_CORE;
+            g[z][1][2] = mat::LAVA_CORE;
+        } else {
+            g[z][1][1] = mat::HEADLIGHT;
+        }
+        z += 1;
+    }
+    g
+}
+
+// 20. Jagged hexagonal volcanic basalt spire with glowing magma base for Inferno (11x11x22)
+const fn build_basalt_spire() -> [[[u8; 11]; 11]; 22] {
+    let mut g = [[[0xffu8; 11]; 11]; 22];
+    let mut z = 0;
+    while z < 22 {
+        let mut y = 0;
+        while y < 11 {
+            let mut x = 0;
+            while x < 11 {
+                let dx = (x as i32 - 5).abs();
+                let dy = (y as i32 - 5).abs();
+                let dist = dx + dy;
+                let max_r = 5 - (z as i32) / 4;
+                if dist <= max_r && dx <= max_r && dy <= max_r {
+                    g[z][y][x] = if z <= 2 && dist >= max_r - 1 {
+                        mat::LAVA_CORE
+                    } else if z >= 15 && dist == max_r {
+                        mat::STONE_DARK
+                    } else {
+                        mat::DARK_RIFT
+                    };
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        z += 1;
+    }
+    g
+}
+
+// 21. Sinuous underwater kelp stalk with swaying fronds for Abyss (7x7x20)
+const fn build_kelp_stalk() -> [[[u8; 7]; 7]; 20] {
+    let mut g = [[[0xffu8; 7]; 7]; 20];
+    let mut z = 0;
+    while z < 20 {
+        let cx: usize = if z % 8 < 4 { 3 } else { 4 };
+        let cy: usize = if (z + 2) % 8 < 4 { 3 } else { 2 };
+        g[z][cy][cx] = mat::FOLIAGE_DARK;
+        if z >= 3 && z % 3 == 0 {
+            if cx + 1 < 7 {
+                g[z][cy][cx + 1] = mat::FOLIAGE_MID;
+            }
+            if cx > 0 && z % 6 == 0 {
+                g[z][cy][cx - 1] = mat::FOLIAGE_MID;
+            }
+        }
+        if z >= 5 && z % 4 == 2 && cy + 1 < 7 {
+            g[z][cy + 1][cx] = mat::FOLIAGE_LIGHT;
+        }
+        z += 1;
+    }
+    g
+}
+
+// 22. Bioluminescent deep-sea fish for Abyss schools (3x9x5)
+const fn build_glow_fish() -> [[[u8; 3]; 9]; 5] {
+    let mut g = [[[0xffu8; 3]; 9]; 5];
+    let mut y = 1;
+    while y <= 7 {
+        g[2][y][1] = if y <= 2 || y >= 6 {
+            mat::CRYSTAL_CYAN
+        } else {
+            mat::TOWER_WIN_CYAN
+        };
+        if y >= 2 && y <= 5 {
+            g[3][y][1] = mat::CRYSTAL_CYAN;
+            g[1][y][1] = mat::TOWER_BODY;
+        }
+        y += 1;
+    }
+    g[3][8][1] = mat::CRYSTAL_CYAN;
+    g[1][8][1] = mat::CRYSTAL_CYAN;
+    g[2][0][1] = mat::SNOW_WHITE;
+    g
+}
+
+// 23. Luminous orbital skyway parapet bollard for Space (3x3x8)
+const fn build_space_bollard() -> [[[u8; 3]; 3]; 8] {
+    let mut g = [[[0xffu8; 3]; 3]; 8];
+    let mut z = 0;
+    while z < 8 {
+        g[z][1][1] = if z >= 6 {
+            mat::CRYSTAL_CYAN
+        } else if z == 5 {
+            mat::SNOW_WHITE
+        } else {
+            mat::TITANIUM
+        };
+        z += 1;
+    }
+    g
+}
+
+static_stack!(PINE_TREE, 13, 13, 22, 0, build_pine());
+static_stack!(BROADLEAF_TREE, 13, 13, 18, 0, build_broadleaf());
+static_stack!(STONE_WALL, 4, 14, 5, 0, build_stone_wall());
 static_stack!(SNOW_POLE, 3, 3, 12, 0, build_snow_pole());
+static_stack!(STREET_LAMP, 7, 3, 18, 0, build_street_lamp());
 static_stack!(SAILBOAT, 11, 17, 18, 0, build_sailboat());
 static_stack!(SEA_ROCK, 11, 11, 10, 0, build_sea_rock());
 static_stack!(LIGHTHOUSE, 11, 11, 24, 0, build_lighthouse());
@@ -673,8 +952,14 @@ static_stack!(ROAD_SIGN, 11, 3, 13, 0, build_road_sign());
 static_stack!(TUMBLEWEED, 7, 7, 7, 7 * 128, build_tumbleweed());
 static_stack!(CITY_TOWER, 14, 14, 32, 0, build_city_tower());
 static_stack!(METRO_CAR, 10, 24, 10, 0, build_metro_car());
+static_stack!(CRYSTAL_CLUSTER, 11, 11, 16, 0, build_crystal_cluster());
+static_stack!(ROAD_TORCH, 3, 3, 11, 0, build_road_torch());
+static_stack!(BASALT_SPIRE, 11, 11, 22, 0, build_basalt_spire());
+static_stack!(KELP_STALK, 7, 7, 20, 0, build_kelp_stalk());
+static_stack!(GLOW_FISH, 3, 9, 5, 5 * 128, build_glow_fish());
 static_stack!(HEAVEN_PAGODA, 16, 16, 24, 0, build_heaven_pagoda());
 static_stack!(CRANE, 15, 11, 5, 5 * 128, build_crane());
+static_stack!(SPACE_BOLLARD, 3, 3, 8, 0, build_space_bollard());
 static_stack!(CORKSCREW_ARCH, 24, 4, 18, 0, build_corkscrew_arch());
 static_stack!(TENTACLE, 9, 9, 22, 0, build_tentacle());
 static_stack!(SPORE_POD, 9, 9, 9, 0, build_spore_pod());
