@@ -1,6 +1,6 @@
 use crate::app::{ContinuumApp, MenuTab};
 use crate::math::{fx, fxi};
-use crate::sim::StyleId;
+use crate::sim::{CameraMode, StyleId};
 use crate::world::{RoadStructure, WorldId};
 use alloc::format;
 use mirui::{
@@ -153,11 +153,11 @@ fn top_telemetry(model: model!(ContinuumApp)) -> Entity {
             )
             pill_btn (
                 "CAM",
-                false,
-                38,
+                ${ model.menu() == MenuTab::Camera },
+                40,
                 {
                     let m = model.clone();
-                    move || m.cycle_camera()
+                    move || m.toggle_menu(MenuTab::Camera)
                 }
             )
             pill_btn (
@@ -286,6 +286,58 @@ fn style_drawer(model: model!(ContinuumApp)) -> Entity {
             pill_btn (">", false, 24, {
                 let m = model.clone();
                 move || m.nudge_split(fx(1, 10))
+            })
+        }
+    }
+}
+
+#[mirui::compose]
+fn camera_drawer(model: model!(ContinuumApp)) -> Entity {
+    ui! {
+        Row (
+            padding: Padding::all(6),
+            gap: 4,
+            bg_color: DRAWER_BG,
+            border_radius: 8,
+            border_width: 1,
+            border_color: BORDER_COL,
+            align: AlignItems::Center
+        ) {
+            pill_btn ("CHASE", ${ model.hud().camera == CameraMode::Chase }, 48, {
+                let m = model.clone();
+                move || m.set_camera(CameraMode::Chase)
+            })
+            pill_btn ("DIR", ${ model.hud().camera == CameraMode::Director }, 36, {
+                let m = model.clone();
+                move || m.set_camera(CameraMode::Director)
+            })
+            pill_btn ("DRONE", ${ model.hud().camera == CameraMode::Drone }, 48, {
+                let m = model.clone();
+                move || m.set_camera(CameraMode::Drone)
+            })
+            pill_btn ("SIDE", ${ model.hud().camera == CameraMode::SideScroll }, 40, {
+                let m = model.clone();
+                move || m.set_camera(CameraMode::SideScroll)
+            })
+            pill_btn ("LOW", ${ model.hud().camera == CameraMode::Low }, 38, {
+                let m = model.clone();
+                move || m.set_camera(CameraMode::Low)
+            })
+            pill_btn ("FRONT", ${ model.hud().camera == CameraMode::Front }, 48, {
+                let m = model.clone();
+                move || m.set_camera(CameraMode::Front)
+            })
+            pill_btn ("HOOD", ${ model.hud().camera == CameraMode::Hood }, 44, {
+                let m = model.clone();
+                move || m.set_camera(CameraMode::Hood)
+            })
+            pill_btn ("DIOR", ${ model.hud().camera == CameraMode::Diorama }, 42, {
+                let m = model.clone();
+                move || m.set_camera(CameraMode::Diorama)
+            })
+            pill_btn ("SURV", ${ model.hud().camera == CameraMode::Surveyor }, 42, {
+                let m = model.clone();
+                move || m.set_camera(CameraMode::Surveyor)
             })
         }
     }
@@ -464,6 +516,9 @@ pub(super) fn desktop_shell(
                             }
                             if ${ model.menu() == MenuTab::Style } {
                                 style_drawer (model.clone())
+                            }
+                            if ${ model.menu() == MenuTab::Camera } {
+                                camera_drawer (model.clone())
                             }
                             if ${ model.menu() == MenuTab::Surveyor } {
                                 surveyor_drawer (model.clone())

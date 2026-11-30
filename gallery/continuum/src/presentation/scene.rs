@@ -460,12 +460,22 @@ impl<'a> ContinuumLayers<'a> {
     }
 
     fn draw_road_ribbon(&self, tile: &mut SceneCanvas<'_, '_>, depth_limit: Option<Fixed>) {
-        let s_start = (self.sim.car.s - fxi(18)).max(self.sim.road.first_s());
-        let s_end = (self.sim.car.s + self.cam.far_depth).min(self.sim.road.last_s());
+        let (s_start, s_end) = if self.cam.mode == CameraMode::Front {
+            (
+                (self.sim.car.s - self.cam.far_depth).max(self.sim.road.first_s()),
+                (self.sim.car.s + fxi(22)).min(self.sim.road.last_s()),
+            )
+        } else {
+            (
+                (self.sim.car.s - fxi(18)).max(self.sim.road.first_s()),
+                (self.sim.car.s + self.cam.far_depth).min(self.sim.road.last_s()),
+            )
+        };
 
         let mut s = s_start;
         while s < s_end {
-            let seg_step = if s < self.sim.car.s + fxi(22) {
+            let near_car = abs(s - self.sim.car.s) < fxi(24);
+            let seg_step = if near_car {
                 fx(5, 2)
             } else if self.compact {
                 fxi(10)
@@ -481,7 +491,7 @@ impl<'a> ContinuumLayers<'a> {
             let hw = ROAD_HALF_WIDTH;
             let sh_w = hw + Fixed::ONE;
 
-            let d_norm = div_wide((s - self.sim.car.s).max(Fixed::ZERO), self.cam.far_depth);
+            let d_norm = div_wide(abs(s - self.sim.car.s), self.cam.far_depth);
             let fog_t = clamp(mul_wide(d_norm, d_norm), Fixed::ZERO, fx(85, 100));
             let deck_col = lerp_color(self.palette.road_deck, self.palette.fog, fog_t);
             let sh_col = lerp_color(self.palette.road_shoulder, self.palette.fog, fog_t);

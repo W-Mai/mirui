@@ -64,28 +64,32 @@ impl StyleId {
     }
 }
 
-/// Active camera framing mode.
+/// Active camera framing mode (9 viewpoints: full Continuum suite + Diorama & Surveyor).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u8)]
 pub enum CameraMode {
     #[default]
     Chase = 0,
     Director = 1,
-    Diorama = 2,
-    Drone = 3,
-    SideScroll = 4,
-    Hood = 5,
-    Surveyor = 6,
+    Drone = 2,
+    SideScroll = 3,
+    Low = 4,
+    Front = 5,
+    Hood = 6,
+    Diorama = 7,
+    Surveyor = 8,
 }
 
 impl CameraMode {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Chase,
         Self::Director,
-        Self::Diorama,
         Self::Drone,
         Self::SideScroll,
+        Self::Low,
+        Self::Front,
         Self::Hood,
+        Self::Diorama,
         Self::Surveyor,
     ];
 
@@ -97,10 +101,12 @@ impl CameraMode {
         match self {
             Self::Chase => "追车",
             Self::Director => "导演",
-            Self::Diorama => "沙盘",
             Self::Drone => "航拍",
-            Self::SideScroll => "长卷",
+            Self::SideScroll => "侧拍",
+            Self::Low => "低机位",
+            Self::Front => "正面",
             Self::Hood => "引擎盖",
+            Self::Diorama => "沙盘",
             Self::Surveyor => "勘测",
         }
     }
@@ -109,10 +115,12 @@ impl CameraMode {
         match self {
             Self::Chase => "CHASE",
             Self::Director => "DIR",
-            Self::Diorama => "DIORAMA",
             Self::Drone => "DRONE",
             Self::SideScroll => "SIDE",
+            Self::Low => "LOW",
+            Self::Front => "FRONT",
             Self::Hood => "HOOD",
+            Self::Diorama => "DIORAMA",
             Self::Surveyor => "SURVEY",
         }
     }
@@ -560,6 +568,7 @@ impl ContinuumSim {
 
     pub fn return_to_road(&mut self) {
         let smp = self.road.sample_at(self.car.s);
+        self.car.s = smp.s;
         self.car.x = smp.x;
         self.car.y = smp.y;
         self.car.z = smp.z;

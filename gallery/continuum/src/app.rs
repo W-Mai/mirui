@@ -24,6 +24,7 @@ pub enum MenuTab {
     None,
     World,
     Style,
+    Camera,
     Surveyor,
     Journal,
 }

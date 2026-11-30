@@ -88,6 +88,27 @@ fn scene_renders_all_six_worlds_and_six_styles_distinctly() {
     assert_ne!(style_panels[0], style_panels[1]);
     assert_ne!(style_panels[0], style_panels[3]);
 
+    // Render all 9 camera viewpoints (Chase, Director, Drone, SideScroll, Low, Front, Hood, Diorama, Surveyor).
+    let mut cam_sim = ContinuumSim::new(51);
+    cam_sim.schedule.reset_at(fxi(450), WorldId::Alpine);
+    cam_sim
+        .road
+        .reset_at(fxi(450), Fixed::ZERO, fxi(450), &cam_sim.schedule);
+    cam_sim.car.s = fxi(680);
+    cam_sim.return_to_road();
+    for _ in 0..45 {
+        cam_sim.step(fx(1, 30), DriveInput::default());
+    }
+    let mut cam_panels = Vec::new();
+    for mode in CameraMode::ALL {
+        cam_sim.camera_mode = mode;
+        let px = render_panel(&cam_sim, &bank, pw, ph, false);
+        assert_eq!(px.len(), pw * ph * 4);
+        cam_panels.push(px);
+    }
+    // Front and Chase must produce distinctly different views.
+    assert_ne!(cam_panels[0], cam_panels[5]);
+
     base_sim.style = StyleId::Ink;
     base_sim.split_curtain = Some((StyleId::Blueprint, Fixed::HALF));
     base_sim.camera_mode = CameraMode::Diorama;
@@ -97,6 +118,7 @@ fn scene_renders_all_six_worlds_and_six_styles_distinctly() {
     if std::env::var_os("MIRUI_DUMP_SCENES").is_some() {
         save_sheet("worlds-6.png", 3, 2, pw, ph, &world_panels);
         save_sheet("styles-6.png", 3, 2, pw, ph, &style_panels);
+        save_sheet("cameras-9.png", 3, 3, pw, ph, &cam_panels);
         save_sheet("diorama-split.png", 1, 1, pw, ph, &[split_px]);
     }
 }

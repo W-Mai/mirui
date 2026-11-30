@@ -71,8 +71,8 @@ pub fn collect_visible_props(
         return 0;
     }
     let mut count = 0usize;
-    let s_min = (center_s - fxi(48)).max(road.first_s());
-    let s_max = (center_s + fxi(260)).min(road.last_s());
+    let s_min = (center_s - fxi(180)).max(road.first_s());
+    let s_max = (center_s + fxi(240)).min(road.last_s());
 
     let start_slot = (s_min / ROAD_STEP_M).to_int();
     let end_slot = (s_max / ROAD_STEP_M).to_int();

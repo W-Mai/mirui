@@ -29,12 +29,13 @@ impl RoadCamera {
         let effective_mode = if banner_mode && sim.camera_mode == CameraMode::Chase {
             CameraMode::SideScroll
         } else if sim.camera_mode == CameraMode::Director {
-            match ((sim.time_s / 9).to_int().max(0) as usize) % 5 {
+            match ((sim.time_s / 8).to_int().max(0) as usize) % 6 {
                 0 => CameraMode::Chase,
-                1 => CameraMode::Diorama,
+                1 => CameraMode::Low,
                 2 => CameraMode::Drone,
-                3 => CameraMode::SideScroll,
-                _ => CameraMode::Chase,
+                3 => CameraMode::Front,
+                4 => CameraMode::SideScroll,
+                _ => CameraMode::Diorama,
             }
         } else {
             sim.camera_mode
@@ -125,6 +126,44 @@ impl RoadCamera {
                     fx(72, 1000),
                     Fixed::HALF,
                     fxi(210),
+                )
+            }
+            CameraMode::Low => {
+                // Heroic low-slung asphalt-skimming angle highlighting the wide GT stance & hover discs.
+                let back = fx(21, 2);
+                let side = fx(-22, 10);
+                let up = fx(22, 10) + shake_y / 2;
+                (
+                    [
+                        car.x - mul_wide(fwd_x, back) + mul_wide(right_x, side),
+                        car.y + up,
+                        car.z - mul_wide(fwd_z, back) + mul_wide(right_z, side),
+                    ],
+                    car.heading + fx(14, 100),
+                    fx(4, 100),
+                    fxi(17),
+                    fx(76, 1000),
+                    fx(52, 100),
+                    fxi(225),
+                )
+            }
+            CameraMode::Front => {
+                // Forward-mounted reverse commercial angle showcasing the sculpted GT wedge nose & DRLs!
+                let ahead = fx(21, 2);
+                let side = fx(26, 10);
+                let up = fx(27, 10) + shake_y / 2;
+                (
+                    [
+                        car.x + mul_wide(fwd_x, ahead) + mul_wide(right_x, side),
+                        car.y + up,
+                        car.z + mul_wide(fwd_z, ahead) + mul_wide(right_z, side),
+                    ],
+                    car.heading + PI - fx(22, 100),
+                    fx(8, 100),
+                    fxi(18),
+                    fx(76, 1000),
+                    fx(50, 100),
+                    fxi(220),
                 )
             }
             CameraMode::Hood => {

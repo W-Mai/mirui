@@ -1,4 +1,4 @@
-use mirui_continuum::{StyleId, WorldId};
+use mirui_continuum::{CameraMode, StyleId, WorldId};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -6,6 +6,7 @@ fn main() {
     let manual = args.iter().any(|a| a == "--manual");
     let world_arg = args.iter().find_map(|a| a.strip_prefix("--world="));
     let style_arg = args.iter().find_map(|a| a.strip_prefix("--style="));
+    let cam_arg = args.iter().find_map(|a| a.strip_prefix("--cam="));
 
     let (width, height) = if compact {
         mirui_continuum::COMPACT_VIEWPORT
@@ -45,6 +46,23 @@ fn main() {
             };
             if let Some(style) = style {
                 model.select_style(style);
+            }
+        }
+        if let Some(name) = cam_arg {
+            let mode = match name {
+                "chase" => Some(CameraMode::Chase),
+                "director" | "dir" => Some(CameraMode::Director),
+                "drone" => Some(CameraMode::Drone),
+                "side" | "scroll" => Some(CameraMode::SideScroll),
+                "low" => Some(CameraMode::Low),
+                "front" => Some(CameraMode::Front),
+                "hood" => Some(CameraMode::Hood),
+                "diorama" => Some(CameraMode::Diorama),
+                "surveyor" => Some(CameraMode::Surveyor),
+                _ => None,
+            };
+            if let Some(mode) = mode {
+                model.set_camera(mode);
             }
         }
         parent
