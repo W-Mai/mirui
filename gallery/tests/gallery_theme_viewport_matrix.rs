@@ -208,6 +208,8 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
     compact!(flux_run_compact);
     fixed_palette!(pixel_flight, [(320, 320), (800, 600), (1024, 640)]);
     fixed_palette!(pixel_flight_compact, [(128, 128)]);
+    fixed_palette!(continuum, [(320, 320), (480, 320), (960, 560)]);
+    fixed_palette!(continuum_compact, [(128, 128)]);
     compact!(kinetic_console);
     fixed_palette!(signal_scope);
     fixed_palette!(marble_play);
