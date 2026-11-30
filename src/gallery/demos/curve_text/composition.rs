@@ -26,7 +26,6 @@ fn compose_header() -> Entity {
                 row_gap: 6
             ) {
                 Row (
-                    width: Dimension::FULL,
                     height: @id(curve_text_document).width {
                         if curve_text_document.width < 520 { 82 } else { 66 }
                     },
@@ -36,7 +35,7 @@ fn compose_header() -> Entity {
                     View (frame: 32) [
                         MiruiMark,
                     ]
-                    Column (grow: 1, min_width: 150, row_gap: 2) {
+                    Column (grow: 1, min_width: 150, row_gap: 2, align: AlignItems::Stretch) {
                         Text (
     "Kinetic Type",
     frame: (Dimension::FULL, 34),
@@ -47,7 +46,6 @@ fn compose_header() -> Entity {
     )
                         Text (
                             "One shaped run, one retained path, continuous pose",
-                            width: Dimension::FULL,
                             height: @id(curve_text_document).width {
                                 if curve_text_document.width < 520 { 46 } else { 30 }
                             },

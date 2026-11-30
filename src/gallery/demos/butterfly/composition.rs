@@ -22,7 +22,8 @@ pub fn build_widgets() {
     ui! {
         Column (
             padding: 12,
-            bg_color: ColorToken::Surface
+            bg_color: ColorToken::Surface,
+            align: AlignItems::Stretch
         ) {
             Row (
                 frame: (Dimension::FULL, 34),
@@ -50,7 +51,7 @@ pub fn build_widgets() {
                     paragraph: ParagraphStyle::label()
                 )
             }
-            Butterfly (grow: 1.0, width: Dimension::FULL) [
+            Butterfly (grow: 1.0) [
                 Flap(turn_every(760)),
                 DriftX(turn_every(6200)),
                 DriftY(turn_every(3800)),

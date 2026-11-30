@@ -9,7 +9,8 @@ pub fn build_widgets(orbit: model!(Orbit)) {
     ui! {
         Column (
             padding: 12,
-            bg_color: ColorToken::Surface
+            bg_color: ColorToken::Surface,
+            align: AlignItems::Stretch
         ) {
             Row (
                 frame: (Dimension::FULL, 34),
@@ -37,7 +38,7 @@ pub fn build_widgets(orbit: model!(Orbit)) {
                     paragraph: ParagraphStyle::label()
                 )
             }
-            View (grow: 1, width: Dimension::FULL) [
+            View (grow: 1) [
                 Field { orbit: orbit.clone() },
             ]
         }

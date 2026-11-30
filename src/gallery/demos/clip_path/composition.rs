@@ -8,7 +8,8 @@ pub fn build_widgets() {
         Column (
             padding: 16,
             row_gap: 6,
-            bg_color: ColorToken::Surface
+            bg_color: ColorToken::Surface,
+            align: AlignItems::Stretch
         ) {
             Text (
                 "Clip path",
@@ -26,7 +27,6 @@ pub fn build_widgets() {
             )
             ClipPath (
                 grow: 1.0,
-                width: Dimension::FULL,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18
             )

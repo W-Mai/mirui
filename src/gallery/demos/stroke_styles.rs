@@ -174,12 +174,12 @@ pub fn build_widgets() {
             )
             Column (
                 grow: 1,
-                width: Dimension::FULL,
                 padding: 14,
                 row_gap: 2,
                 justify: JustifyContent::SpaceBetween,
                 bg_color: ColorToken::SurfaceVariant,
-                border_radius: 18
+                border_radius: 18,
+                align: AlignItems::Stretch
             ) {
                 Text (
                     "Line caps: butt, round, square",
@@ -188,7 +188,7 @@ pub fn build_widgets() {
                     text_color: ColorToken::OnSurfaceVariant,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
-                StrokeStyles (kind: 0, width: Dimension::FULL, height: 48)
+                StrokeStyles (kind: 0, height: 48)
                 Text (
                     "Line joins: miter, round, bevel",
                     height: 18,
@@ -196,7 +196,7 @@ pub fn build_widgets() {
                     text_color: ColorToken::OnSurfaceVariant,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
-                StrokeStyles (kind: 1, width: Dimension::FULL, height: 48)
+                StrokeStyles (kind: 1, height: 48)
                 Text (
                     "Dashes: three patterns",
                     height: 18,
@@ -204,7 +204,7 @@ pub fn build_widgets() {
                     text_color: ColorToken::OnSurfaceVariant,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
-                StrokeStyles (kind: 2, width: Dimension::FULL, height: 48)
+                StrokeStyles (kind: 2, height: 48)
                 Text (
                     "Widths: 1, 3 and 8",
                     height: 18,
@@ -212,7 +212,7 @@ pub fn build_widgets() {
                     text_color: ColorToken::OnSurfaceVariant,
                     paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
                 )
-                StrokeStyles (kind: 3, width: Dimension::FULL, height: 48)
+                StrokeStyles (kind: 3, height: 48)
             }
         }
     };

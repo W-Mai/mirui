@@ -30,17 +30,15 @@ fn compose_header(model: model!(InteractionModel)) -> Entity {
                     View (frame: 32) [
                         MiruiMark,
                     ]
-                    Column (grow: 1, min_width: 0, row_gap: 3) {
+                    Column (grow: 1, min_width: 0, row_gap: 3, align: AlignItems::Stretch) {
                         Text (
                             "Interaction Lab",
-                            width: Dimension::FULL,
                             font_size: 22,
                             text_color: TEXT,
                             paragraph: bounded_text(1)
                         )
                         Text (
                             "Gesture actions and observed model state",
-                            width: Dimension::FULL,
                             min_height: 18,
                             font_size: 13,
                             text_color: MUTED,
@@ -95,10 +93,9 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
     bg_color: PANEL,
     border: (BORDER, 1),
     border_radius: 10
-    ) {
+    , align: AlignItems::Stretch) {
                 Text (
                     "Gestures: tap counts and long press",
-                    width: Dimension::FULL,
                     min_height: 28,
                     font_size: 14,
                     text_color: TEXT,
@@ -106,7 +103,6 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
                 )
                 Row (
                     id: "interaction_gesture_status",
-                    width: Dimension::FULL,
                     height: @id(interaction_gestures).width {
                         if interaction_gestures.width < 400 { 52 } else { 28 }
                     },
@@ -241,7 +237,6 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
                 Text (
                     id: "interaction_gesture_caption",
                     "Each callback updates model state; observed counters refresh automatically.",
-                    width: Dimension::FULL,
                     min_height: 48,
                     font_size: 12,
                     text_color: MUTED,
@@ -402,10 +397,9 @@ fn compose_motion_card(model: model!(InteractionModel)) -> Entity {
     bg_color: PANEL_ALT,
     border: (BORDER, 1),
     border_radius: 10
-    ) {
+    , align: AlignItems::Stretch) {
                 Text (
                     "Motion: drag and dynamic bubbling",
-                    width: Dimension::FULL,
                     min_height: 28,
                     font_size: 14,
                     text_color: TEXT,
@@ -548,7 +542,6 @@ fn compose_controls_card(model: model!(InteractionModel)) -> Entity {
                 }
                 Row (
                     id: "interaction_control_status",
-                    width: Dimension::FULL,
                     height: @id(interaction_lab_grid).width {
                         if interaction_lab_grid.width < 400 { 52 } else { 28 }
                     },

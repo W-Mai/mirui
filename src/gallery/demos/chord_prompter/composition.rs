@@ -161,7 +161,8 @@ fn sheet_page(session: model!(Session), page: u8) -> Entity {
                         Fixed::ZERO
                     },
                 }
-            }
+            },
+            align: AlignItems::Stretch
         ) [
             crate::input::event::scroll::ScrollOffset::default(),
             crate::input::event::scroll::ScrollConfig {
@@ -170,7 +171,6 @@ fn sheet_page(session: model!(Session), page: u8) -> Entity {
             },
         ] {
             View (
-                width: Dimension::FULL,
                 height: ${
                     if page == 0 {
                         session.previous_content_height()

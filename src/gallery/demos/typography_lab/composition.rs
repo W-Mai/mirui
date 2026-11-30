@@ -117,10 +117,9 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                             View (frame: 32) [
                                 MiruiMark,
                             ]
-                            Column (grow: 1, min_width: 150, row_gap: 3) {
+                            Column (grow: 1, min_width: 150, row_gap: 3, align: AlignItems::Stretch) {
                                 Text (
                                     "Typography Lab",
-                                    width: Dimension::FULL,
                                     font: UI,
                                     font_size: 22,
                                     text_color: TEXT,
@@ -128,7 +127,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 )
                                 Text (
                                     "中文排版 · borrowed MIRX · bounded shaping",
-                                    width: Dimension::FULL,
                                     min_height: 18,
                                     font_stack: mixed_stack(),
                                     font_size: 13,
@@ -153,7 +151,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                         }
                         Row (
                             id: "typography_lab_grid",
-                            width: Dimension::FULL,
                             height: @id(typography_lab_document).width {
                                 typography_grid_height(typography_lab_document.width)
                             },
@@ -173,12 +170,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         bg_color: PANEL,
         border: (BORDER, 1),
         border_radius: 10
-        ) {
+        , align: AlignItems::Stretch) {
                                 Text ("Latin · GSUB/GPOS", font: UI, font_size: 12, text_color: MUTED)
                                 Text (
                                     id: "typography_latin_shaped",
                                     "office ffi · AVATAR To",
-                                    width: Dimension::FULL,
                                     font: UI,
                                     font_size: 27,
                                     text_color: TEXT,
@@ -187,7 +183,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 Text (
                                     id: "typography_latin_plain",
                                     "office ffi · AVATAR To",
-                                    width: Dimension::FULL,
                                     font: UI,
                                     font_size: 17,
                                     text_color: MUTED,
@@ -195,7 +190,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 )
                                 Text (
                                     "top liga kern · bottom disabled",
-                                    width: Dimension::FULL,
                                     font: UI,
                                     font_size: 12,
                                     text_color: MUTED
@@ -212,12 +206,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         bg_color: PANEL_ALT,
         border: (BORDER, 1),
         border_radius: 10
-        ) {
+        , align: AlignItems::Stretch) {
                                 Text ("CJK · glyph metrics", font: UI, font_size: 12, text_color: MUTED)
                                 Text (
                                     id: "typography_cjk_sample",
                                     "中文字体排版",
-                                    width: Dimension::FULL,
                                     font: CJK,
                                     font_size: 30,
                                     text_color: TEXT,
@@ -225,7 +218,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 )
                                 Text (
                                     "真实 bearing · advance · atlas bounds",
-                                    width: Dimension::FULL,
                                     font: UI,
                                     font_size: 13,
                                     text_color: MUTED
@@ -242,7 +234,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         bg_color: PANEL,
         border: (BORDER, 1),
         border_radius: 10
-        ) {
+        , align: AlignItems::Stretch) {
                                 Text (
                                     "Arabic · RTL joining",
                                     font: UI,
@@ -252,7 +244,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 Text (
                                     id: "typography_arabic_sample",
                                     "مَرْحَبًا بِالْعَالَمِ",
-                                    width: Dimension::FULL,
                                     font: ARABIC,
                                     font_size: 30,
                                     text_color: TEXT,
@@ -260,7 +251,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 )
                                 Text (
                                     "joining · cursive · mark anchors",
-                                    width: Dimension::FULL,
                                     font: UI,
                                     font_size: 13,
                                     text_color: MUTED
@@ -277,12 +267,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         bg_color: PANEL_ALT,
         border: (BORDER, 1),
         border_radius: 10
-        ) {
+        , align: AlignItems::Stretch) {
                                 Text ("Thai · mark placement", font: UI, font_size: 12, text_color: MUTED)
                                 Text (
                                     id: "typography_thai_sample",
                                     "สวัสดีครับ · ตั้ง",
-                                    width: Dimension::FULL,
                                     font: THAI,
                                     font_size: 27,
                                     text_color: TEXT,
@@ -290,7 +279,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 )
                                 Text (
                                     "decomposition · GDEF mark filtering",
-                                    width: Dimension::FULL,
                                     font: UI,
                                     font_size: 13,
                                     text_color: MUTED
@@ -307,7 +295,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         bg_color: PANEL,
         border: (BORDER, 1),
         border_radius: 10
-        ) {
+        , align: AlignItems::Stretch) {
                                 Text (
                                     "Devanagari · conjuncts",
                                     font: UI,
@@ -317,7 +305,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 Text (
                                     id: "typography_devanagari_sample",
                                     "किरण · क्षत्रिय",
-                                    width: Dimension::FULL,
                                     font: DEVANAGARI,
                                     font_size: 27,
                                     text_color: TEXT,
@@ -325,7 +312,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 )
                                 Text (
                                     "pre-base matra · conjunct forms",
-                                    width: Dimension::FULL,
                                     font: UI,
                                     font_size: 13,
                                     text_color: MUTED
@@ -342,12 +328,11 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         bg_color: PANEL,
         border: (BORDER, 1),
         border_radius: 10
-        ) {
+        , align: AlignItems::Stretch) {
                                 Text ("Mixed bidi · fallback", font: UI, font_size: 12, text_color: MUTED)
                                 Text (
                                     id: "typography_bidi_sample",
                                     "mirui 42 · 中文字体排版 · مرحبا",
-                                    width: Dimension::FULL,
                                     font_stack: mixed_stack(),
                                     font_size: 21,
                                     text_color: TEXT,
@@ -359,7 +344,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 )
                                 Text (
                                     "grapheme-safe face selection",
-                                    width: Dimension::FULL,
                                     font: UI,
                                     font_size: 13,
                                     text_color: MUTED
@@ -465,7 +449,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                         }
                         Row (
                             id: "typography_controls",
-                            width: Dimension::FULL,
                             height: @id(typography_lab_document).width {
                                 typography_controls_height(typography_lab_document.width)
                             },
@@ -484,7 +467,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         frame: (Dimension::percent(56), 130),
         min_width: 250,
         row_gap: 6
-        ) {
+        , align: AlignItems::Stretch) {
                                 Text ("Live paragraph", font: UI, font_size: 12, text_color: MUTED)
                                 View (grow: 1, height: 78) {
                                     Text (
@@ -507,7 +490,6 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                 }
                                 Text (
                                     "Blue LTR · violet RTL · lines are authoritative caret stops",
-                                    width: Dimension::FULL,
                                     font: UI,
                                     font_size: 11,
                                     text_color: MUTED,

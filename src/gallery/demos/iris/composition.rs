@@ -351,13 +351,14 @@ fn compose_histogram(model: model!(IrisState)) -> Entity {
             grow: 1,
             min_height: 64,
             padding: 14,
-            row_gap: 10
+            row_gap: 10,
+            align: AlignItems::Stretch
         ) {
             Row (height: 20, align: AlignItems::Center) {
                 Text ("Histogram", grow: 1, font_size: 13, text_color: TEXT, paragraph: label())
                 Text ("Luminance", font_size: 11, text_color: MUTED, paragraph: label())
             }
-            View (width: Dimension::FULL, grow: 1) [
+            View (grow: 1) [
                 Histogram { model: model.clone() },
             ]
         }

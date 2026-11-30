@@ -88,10 +88,9 @@ pub(super) fn compose_flex_card() -> Entity {
     bg_color: PANEL,
     border: (BORDER, 1),
     border_radius: 10
-    ) {
+    , align: AlignItems::Stretch) {
                 Text (
                     "Flex: content, grow and limits",
-                    width: Dimension::FULL,
                     min_height: 28,
                     font_size: 14,
                     text_color: TEXT,
@@ -163,7 +162,6 @@ pub(super) fn compose_flex_card() -> Entity {
                 }
                 Text (
                     "The same row wraps when its minimum widths no longer fit.",
-                    width: Dimension::FULL,
                     min_height: 32,
                     font_size: 12,
                     text_color: MUTED,
@@ -194,10 +192,9 @@ pub(super) fn compose_surface_card() -> Entity {
     bg_color: PANEL,
     border: (BORDER, 1),
     border_radius: 10
-    ) {
+    , align: AlignItems::Stretch) {
                 Text (
                     "Fill, stroke and radius",
-                    width: Dimension::FULL,
                     min_height: 28,
                     font_size: 14,
                     text_color: TEXT,
@@ -256,10 +253,9 @@ pub(super) fn compose_overlay_card() -> Entity {
     bg_color: PANEL,
     border: (BORDER, 1),
     border_radius: 10
-    ) {
+    , align: AlignItems::Stretch) {
                 Text (
                     "Absolute overlay in a flex card",
-                    width: Dimension::FULL,
                     min_height: 28,
                     font_size: 14,
                     text_color: TEXT,
@@ -346,17 +342,15 @@ pub(super) fn compose_collection_card() -> Entity {
     frame: 58,
     src: "thumbs_up"
     )
-                    Column (grow: 1, row_gap: 6) {
+                    Column (grow: 1, row_gap: 6, align: AlignItems::Stretch) {
                         Text (
                             "Typed image stays in flex flow.",
-                            width: Dimension::FULL,
                             font_size: 13,
                             text_color: TEXT,
                             paragraph: bounded_body(2)
                         )
                         Text (
                             "Overlay reuses its resource.",
-                            width: Dimension::FULL,
                             font_size: 12,
                             text_color: MUTED,
                             paragraph: bounded_body(2)

@@ -9,7 +9,8 @@ pub fn build_widgets(swarm: model!(Swarm)) {
     ui! {
         Column (
             padding: 12,
-            bg_color: ColorToken::Surface
+            bg_color: ColorToken::Surface,
+            align: AlignItems::Stretch
         ) {
             Row (
                 frame: (Dimension::FULL, 34),
@@ -37,7 +38,7 @@ pub fn build_widgets(swarm: model!(Swarm)) {
                     paragraph: ParagraphStyle::label()
                 )
             }
-            View (grow: 1, width: Dimension::FULL) [
+            View (grow: 1) [
                 Field { swarm: swarm.clone() },
             ]
         }

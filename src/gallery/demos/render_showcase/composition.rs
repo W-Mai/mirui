@@ -8,7 +8,8 @@ pub fn build_widgets() {
         Column (
             padding: 16,
             row_gap: 6,
-            bg_color: ColorToken::Surface
+            bg_color: ColorToken::Surface,
+            align: AlignItems::Stretch
         ) {
             Text (
                 "Render showcase",
@@ -24,10 +25,7 @@ pub fn build_widgets() {
                 text_color: ColorToken::OnSurfaceVariant,
                 paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
             )
-            RenderShowcase (
-                grow: 1.0,
-                width: Dimension::FULL
-            )
+            RenderShowcase (grow: 1.0)
         }
     };
 }

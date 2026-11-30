@@ -1842,7 +1842,8 @@ fn editor_shared_scene(form: model!(SearchForm)) {
             padding: 16,
             row_gap: 10,
             justify: JustifyContent::SpaceBetween,
-            text_color: ColorToken::OnSurface
+            text_color: ColorToken::OnSurface,
+            align: AlignItems::Stretch
         ) {
             Row (height: 30, column_gap: 6, align: AlignItems::Center) {
                 Text (
@@ -1875,7 +1876,6 @@ fn editor_shared_scene(form: model!(SearchForm)) {
             }
             SearchEditor (
                 document: Some(form.query()),
-                width: Dimension::FULL,
                 height: 38,
                 padding: 9,
                 font_size: 14,

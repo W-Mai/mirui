@@ -77,7 +77,6 @@ pub fn build_widgets() {
                 )
             }
             View (
-                width: Dimension::FULL,
                 grow: 1,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18,
