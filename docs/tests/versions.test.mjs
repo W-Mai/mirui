@@ -33,25 +33,50 @@ test('version and language fallbacks stay within the requested version', () => {
   expect(chapterTarget(index, 'zh/', 'en')).toBe('/docs/0.57.0/');
 });
 
-test('all 24 reference guides have Chinese counterparts with 1:1 anchor parity', async () => {
-  const { existsSync, readFileSync } = await import('node:fs');
+test('every top-level reference guide has a Chinese counterpart with matching code blocks', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
   const { resolve } = await import('node:path');
-  const distIndex = resolve(import.meta.dir, '../.vitepress/dist/page-index.json');
+  const docsRoot = resolve(import.meta.dir, '..');
+  const listGuides = (dir) =>
+    readdirSync(dir)
+      .filter((name) => name.endsWith('.md') && name !== 'index.md')
+      .map((name) => name.slice(0, -3))
+      .sort();
+
+  const enGuides = listGuides(docsRoot);
+  const zhGuides = listGuides(resolve(docsRoot, 'zh'));
+  expect(zhGuides).toEqual(enGuides);
+
+  const countFences = (file) => (readFileSync(file, 'utf8').match(/^```/gm) ?? []).length;
+  for (const guide of enGuides) {
+    const enFences = countFences(resolve(docsRoot, `${guide}.md`));
+    const zhFences = countFences(resolve(docsRoot, 'zh', `${guide}.md`));
+    expect(enFences % 2).toBe(0);
+    expect(zhFences % 2).toBe(0);
+    expect({ guide, blocks: zhFences / 2 }).toEqual({ guide, blocks: enFences / 2 });
+  }
+});
+
+test('all reference guides have 1:1 EN/ZH anchor parity and llms.txt entries when built', async () => {
+  const { existsSync, readdirSync, readFileSync } = await import('node:fs');
+  const { resolve } = await import('node:path');
+  const docsRoot = resolve(import.meta.dir, '..');
+  const distDir = resolve(docsRoot, '.vitepress/dist');
+  const distIndex = resolve(distDir, 'page-index.json');
   if (!existsSync(distIndex)) return;
   const built = JSON.parse(readFileSync(distIndex, 'utf8'));
-  const guides = [
-    'quickstart', 'state-management', 'composition', 'model-collections',
-    'events', 'widget-events', 'navigation', 'scrolling', 'theming-i18n',
-    'typography', 'text-editing', 'clipboard', 'resources',
-    'mirx-media', 'sprite-stack', 'audio',
-    'shared-textures', 'persistence', 'porting', 'surface-sizing',
-    'backend-targets', 'backend-fallback', 'timing-diagnostics', 'ci',
-  ];
+  const llmsTxt = readFileSync(resolve(distDir, 'llms.txt'), 'utf8');
+  const guides = readdirSync(docsRoot)
+    .filter((name) => name.endsWith('.md') && name !== 'index.md')
+    .map((name) => name.slice(0, -3))
+    .sort();
   for (const guide of guides) {
     const enIds = built.pages[`${guide}.html`];
     const zhIds = built.pages[`zh/${guide}.html`];
     expect(Array.isArray(enIds)).toBe(true);
     expect(Array.isArray(zhIds)).toBe(true);
+    expect(llmsTxt).toContain(`/${guide}.html`);
+    expect(llmsTxt).toContain(`/zh/${guide}.html`);
     for (const id of enIds) {
       expect(zhIds).toContain(id);
       expect(chapterTarget(built, `${guide}.html`, 'zh', `#${id}`)).toBe(`/docs/${built.version}/zh/${guide}.html#${id}`);

@@ -667,6 +667,7 @@ fn cmd_bump(level: &str) -> Result {
         let doc_paths = [
             format!("{root}/README.md"),
             format!("{root}/docs/quickstart.md"),
+            format!("{root}/docs/zh/quickstart.md"),
             format!("{root}/src/lib.rs"),
         ];
         for doc in &doc_paths {
