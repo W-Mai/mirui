@@ -127,16 +127,22 @@ impl TextEditing {
         Ok(self)
     }
 
-    /// Initialize content and place this editor's caret at its end.
-    pub fn with_text(mut self, text: &str) -> Result<Self, TextEditError> {
+    /// Replace the bound document text and move this editor's caret to its end.
+    pub fn set_text(&mut self, text: &str) -> Result<(), TextEditError> {
         match &self.document {
             Some(document) => document.set_text(text)?,
             None => self.local.as_mut().unwrap().set_text(text)?,
         }
-        self.set_selection(TextSelection {
+        let _ = self.set_selection(TextSelection {
             anchor: text.len(),
             cursor: text.len(),
-        })?;
+        });
+        Ok(())
+    }
+
+    /// Initialize content and place this editor's caret at its end.
+    pub fn with_text(mut self, text: &str) -> Result<Self, TextEditError> {
+        self.set_text(text)?;
         Ok(self)
     }
 

@@ -1,9 +1,29 @@
 //! Module-level IR parsed from Rust source files or `#[mirui::module]` blocks for `mirc`.
 
-use syn::{Attribute, File, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse, Meta};
+use syn::parse::{Parse, ParseStream};
+use syn::{
+    Attribute, Block, Expr, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse,
+    Meta, Token,
+};
 
-use crate::compose::{ComposeFnIr, parse_compose_fn};
+use crate::compose::{ComposeFnIr, ComposeParamIr, parse_compose_fn};
 use crate::model::{ModelImplIr, ModelStructIr, parse_model_impl, parse_model_struct};
+
+#[derive(Clone)]
+pub enum TimerScheduleIr {
+    After(Expr),
+    Every(Expr),
+    Repeat { count: Expr, period: Expr },
+    Until { deadline: Expr, period: Expr },
+}
+
+#[derive(Clone)]
+pub struct TimerFnIr {
+    pub name: Ident,
+    pub schedule: TimerScheduleIr,
+    pub params: Vec<ComposeParamIr>,
+    pub body: Block,
+}
 
 #[derive(Clone, Default)]
 pub struct ModuleIr {
@@ -14,8 +34,65 @@ pub struct ModuleIr {
     pub models: Vec<ModelStructIr>,
     pub model_impls: Vec<ModelImplIr>,
     pub composes: Vec<ComposeFnIr>,
+    pub timers: Vec<TimerFnIr>,
     pub helper_fns: Vec<ItemFn>,
     pub submodules: Vec<syn::Ident>,
+}
+
+struct ParsedTimerArgs(TimerScheduleIr);
+
+impl Parse for ParsedTimerArgs {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let key: Ident = input.parse()?;
+        input.parse::<Token![=]>()?;
+        let schedule = match key.to_string().as_str() {
+            "after" => TimerScheduleIr::After(input.parse()?),
+            "every" => TimerScheduleIr::Every(input.parse()?),
+            "repeat" => {
+                let content;
+                syn::parenthesized!(content in input);
+                let count: Expr = content.parse()?;
+                content.parse::<Token![,]>()?;
+                let period: Expr = content.parse()?;
+                if !content.is_empty() {
+                    let _ = content.parse::<Token![,]>();
+                }
+                TimerScheduleIr::Repeat { count, period }
+            }
+            "until" => {
+                let content;
+                syn::parenthesized!(content in input);
+                let deadline: Expr = content.parse()?;
+                content.parse::<Token![,]>()?;
+                let period: Expr = content.parse()?;
+                if !content.is_empty() {
+                    let _ = content.parse::<Token![,]>();
+                }
+                TimerScheduleIr::Until { deadline, period }
+            }
+            _ => {
+                return Err(syn::Error::new(
+                    key.span(),
+                    "unknown `#[timer]` schedule; expected `after`, `every`, `repeat`, or `until`",
+                ));
+            }
+        };
+        if !input.is_empty() {
+            let _ = input.parse::<Token![,]>();
+        }
+        Ok(Self(schedule))
+    }
+}
+
+fn parse_timer_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<TimerFnIr> {
+    let ParsedTimerArgs(schedule) = attr.parse_args()?;
+    let compose_like = parse_compose_fn(item_fn, false)?;
+    Ok(TimerFnIr {
+        name: compose_like.name,
+        schedule,
+        params: compose_like.params,
+        body: compose_like.body,
+    })
 }
 
 fn attr_is(attr: &Attribute, expected: &str) -> bool {
@@ -69,6 +146,9 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                 if let Some(compose_attr) = item_fn.attrs.iter().find(|a| attr_is(a, "compose")) {
                     let exported = attr_has_export(compose_attr);
                     module.composes.push(parse_compose_fn(item_fn, exported)?);
+                } else if let Some(timer_attr) = item_fn.attrs.iter().find(|a| attr_is(a, "timer"))
+                {
+                    module.timers.push(parse_timer_fn(timer_attr, item_fn)?);
                 } else {
                     module.helper_fns.push(item_fn.clone());
                 }

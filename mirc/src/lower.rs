@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use mirui::types::{Color, Fixed};
 use mirui_ir::compose::{ComposeFnIr, ComposeParamKind};
 use mirui_ir::layout::{Axis, Dependency, Source};
+use mirui_ir::module::{TimerFnIr, TimerScheduleIr};
 use mirui_ir::style::{StyleEntryIr, StyleIr, parse_style};
 use mirui_ir::ui::{EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui};
 use mirui_schema::color::{ColorTokenId, color_token_by_name};
@@ -18,7 +19,8 @@ use mirui_schema::schema_abi_fingerprint;
 use mirui_schema::widget::WidgetId;
 use mirvm::format::{
     BlueprintOp, CapabilityMask, ExportKind, FormatPart, FunctionFlags, ImportKind, Inst,
-    ModelFieldSchema, ModuleBuilder, Op, VerifyLimits, verify_module,
+    ModelFieldSchema, ModuleBuilder, Op, TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT,
+    TIMER_MODE_UNTIL, VerifyLimits, pack_timer_schedule, verify_module,
 };
 use mirvm::val::Val;
 use syn::parse::Parser;
@@ -99,8 +101,16 @@ enum ExprTy {
     Str,
     Entity,
     Option,
+    Result,
     Signal,
     Unknown,
+}
+
+#[derive(Clone)]
+struct EnumMeta {
+    type_id: u16,
+    has_payloads: bool,
+    variants: BTreeMap<String, (u32, Option<ExprTy>)>,
 }
 
 #[derive(Clone)]
@@ -128,7 +138,7 @@ struct Lowerer {
     capabilities: CapabilityMask,
     extensions: Vec<&'static ExtensionSchema>,
     consts: BTreeMap<String, ConstValue>,
-    enums: BTreeMap<String, (u16, BTreeMap<String, u32>)>,
+    enums: BTreeMap<String, EnumMeta>,
     models: BTreeMap<String, ModelMeta>,
     host_model_imports: BTreeMap<String, u16>,
     host_compose_imports: BTreeMap<String, u16>,
@@ -200,21 +210,74 @@ impl Lowerer {
     }
 
     fn lower_program(mut self, program: &ProgramIr) -> Result<LowerResult, CompileError> {
-        // 1. Register enums
+        // 1. Register enums (unit enums AND single-scalar-payload enums)
+        // First pass: register enum type names so self-referential/cross-enum payload types resolve.
+        for (idx, (prefix, item_enum)) in program.enums.iter().enumerate() {
+            let type_id = idx as u16;
+            let enum_name = item_enum.ident.to_string();
+            let empty = EnumMeta {
+                type_id,
+                has_payloads: false,
+                variants: BTreeMap::new(),
+            };
+            if !prefix.is_empty() {
+                self.enums
+                    .insert(format!("{prefix}::{enum_name}"), empty.clone());
+            }
+            self.enums.insert(enum_name, empty);
+        }
         for (idx, (prefix, item_enum)) in program.enums.iter().enumerate() {
             let type_id = idx as u16;
             let enum_name = item_enum.ident.to_string();
             let mut variants = BTreeMap::new();
+            let mut has_payloads = false;
             for (disc, variant) in item_enum.variants.iter().enumerate() {
-                variants.insert(variant.ident.to_string(), disc as u32);
+                let payload_ty = match &variant.fields {
+                    syn::Fields::Unit => None,
+                    syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+                        has_payloads = true;
+                        let fty_name = type_short_name(&fields.unnamed[0].ty);
+                        let resolved = self.resolve_expr_ty(&fty_name);
+                        if !matches!(
+                            resolved,
+                            ExprTy::Unit
+                                | ExprTy::Bool
+                                | ExprTy::I32
+                                | ExprTy::U32
+                                | ExprTy::Fixed
+                                | ExprTy::Str
+                                | ExprTy::Enum(_)
+                        ) {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "unsupported payload type `{fty_name}` on enum variant `{enum_name}::{}`",
+                                    variant.ident
+                                ),
+                            });
+                        }
+                        Some(resolved)
+                    }
+                    _ => {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "enum variant `{enum_name}::{}` supports only unit or single-scalar tuple payloads",
+                                variant.ident
+                            ),
+                        });
+                    }
+                };
+                variants.insert(variant.ident.to_string(), (disc as u32, payload_ty));
             }
+            let meta = EnumMeta {
+                type_id,
+                has_payloads,
+                variants,
+            };
             if !prefix.is_empty() {
-                self.enums.insert(
-                    format!("{prefix}::{enum_name}"),
-                    (type_id, variants.clone()),
-                );
+                self.enums
+                    .insert(format!("{prefix}::{enum_name}"), meta.clone());
             }
-            self.enums.insert(enum_name, (type_id, variants));
+            self.enums.insert(enum_name, meta);
         }
 
         // 2. Evaluate consts (including `style! { ... }` presets & const arrays)
@@ -282,7 +345,14 @@ impl Lowerer {
                 let expr_ty = field_map[fname].1;
                 let default_val = defaults_override
                     .and_then(|m| m.get(fname).copied())
-                    .unwrap_or_else(|| default_val_for_ty(expr_ty));
+                    .unwrap_or_else(|| {
+                        if expr_ty == ExprTy::Str {
+                            let empty_idx = self.builder.add_str("");
+                            Val::const_str(empty_idx)
+                        } else {
+                            default_val_for_ty(expr_ty)
+                        }
+                    });
                 schema_fields.push((fname.as_str(), flags, default_val));
             }
             let model_idx = self
@@ -413,6 +483,19 @@ impl Lowerer {
             });
         }
 
+        // 7. Lower `#[timer(...)]` functions and export their packed schedules
+        for (prefix, timer) in &program.timers {
+            let short = timer.name.to_string();
+            let export_name = if prefix.is_empty() {
+                short
+            } else {
+                format!("{prefix}::{short}")
+            };
+            let (fn_idx, packed_schedule) = self.lower_timer_fn(&export_name, timer)?;
+            self.builder
+                .add_export(ExportKind::Timer, &export_name, fn_idx, packed_schedule);
+        }
+
         self.builder.set_capabilities(self.capabilities);
         let mrvm_bytes = self.builder.encode();
 
@@ -471,13 +554,14 @@ impl Lowerer {
             "Color" => ExprTy::Color,
             "ColorToken" => ExprTy::ColorToken,
             "Dimension" => ExprTy::Dimension,
-            "str" | "&str" => ExprTy::Str,
+            "str" | "&str" | "String" => ExprTy::Str,
             "Entity" => ExprTy::Entity,
             "Option" => ExprTy::Option,
+            "Result" => ExprTy::Result,
             "Signal" => ExprTy::Signal,
             other => {
-                if let Some((type_id, _)) = self.enums.get(other) {
-                    ExprTy::Enum(*type_id)
+                if let Some(meta) = self.enums.get(other) {
+                    ExprTy::Enum(meta.type_id)
                 } else {
                     ExprTy::Unknown
                 }
@@ -489,7 +573,7 @@ impl Lowerer {
         self.resolve_expr_ty(&return_type_short_name(ret))
     }
 
-    fn extract_struct_lit_defaults(&self, block: &Block) -> Option<BTreeMap<String, Val>> {
+    fn extract_struct_lit_defaults(&mut self, block: &Block) -> Option<BTreeMap<String, Val>> {
         let last = block.stmts.last()?;
         let expr = match last {
             Stmt::Expr(e, _) => e,
@@ -503,11 +587,78 @@ impl Lowerer {
             let syn::Member::Named(ident) = member else {
                 continue;
             };
-            if let Ok(ConstValue::Scalar(val, _)) = self.eval_const_expr(expr) {
+            if let Some(val) = self.eval_model_default_val(expr) {
                 map.insert(ident.to_string(), val);
             }
         }
         Some(map)
+    }
+
+    fn eval_model_default_val(&mut self, expr: &Expr) -> Option<Val> {
+        let e = unwrap_expr_wrappers(expr);
+        if let Ok(c) = self.eval_const_expr(e) {
+            return match c {
+                ConstValue::Scalar(val, _) => Some(val),
+                ConstValue::Str(s) => {
+                    let sidx = self.builder.add_str(&s);
+                    Some(Val::const_str(sidx))
+                }
+                _ => None,
+            };
+        }
+        // Handle `String::new()`, `String::from("...")`, `"..." .to_string()` / `.into()` / `.to_owned()`,
+        // `Some(...)`, `Ok(...)`, `Err(...)`, and payload enum `MyEnum::Var(...)` in `Model::new()`!
+        match e {
+            Expr::Call(call) => {
+                let Expr::Path(p) = call.func.as_ref() else {
+                    return None;
+                };
+                let name = path_to_string(&p.path);
+                if (name == "String::new" || name.ends_with("::String::new"))
+                    && call.args.is_empty()
+                {
+                    let sidx = self.builder.add_str("");
+                    return Some(Val::const_str(sidx));
+                }
+                if (name == "String::from" || name.ends_with("::String::from"))
+                    && call.args.len() == 1
+                {
+                    return self.eval_model_default_val(&call.args[0]);
+                }
+                if (name == "Some"
+                    || name == "Option::Some"
+                    || name == "Ok"
+                    || name == "Result::Ok")
+                    && call.args.len() == 1
+                {
+                    return self.eval_model_default_val(&call.args[0]);
+                }
+                if (name == "Err" || name == "Result::Err") && call.args.len() == 1 {
+                    return self
+                        .eval_model_default_val(&call.args[0])
+                        .map(Val::wrap_err);
+                }
+                if let Some((ty, var)) = name.rsplit_once("::")
+                    && let Some(&(disc, Some(_))) =
+                        self.enums.get(ty).and_then(|m| m.variants.get(var))
+                    && call.args.len() == 1
+                {
+                    let inner = self.eval_model_default_val(&call.args[0])?;
+                    return Val::enum_payload(disc as u16, inner).ok();
+                }
+                None
+            }
+            Expr::MethodCall(mc)
+                if mc.args.is_empty()
+                    && matches!(
+                        mc.method.to_string().as_str(),
+                        "to_string" | "to_owned" | "into"
+                    ) =>
+            {
+                self.eval_model_default_val(&mc.receiver)
+            }
+            _ => None,
+        }
     }
 
     fn eval_const_expr(&self, expr: &Expr) -> Result<ConstValue, CompileError> {
@@ -625,13 +776,15 @@ impl Lowerer {
                     _ => {}
                 }
             }
-            if let Some((type_id, variants)) = self.enums.get(ty)
-                && let Some(&disc) = variants.get(var)
+            if let Some(meta) = self.enums.get(ty)
+                && let Some(&(disc, None)) = meta.variants.get(var)
             {
-                return Ok(ConstValue::Scalar(
-                    Val::enum_val(*type_id, disc),
-                    ExprTy::Enum(*type_id),
-                ));
+                let val = if meta.has_payloads {
+                    Val::enum_payload(disc as u16, Val::UNIT).expect("unit payload")
+                } else {
+                    Val::enum_val(meta.type_id, disc)
+                };
+                return Ok(ConstValue::Scalar(val, ExprTy::Enum(meta.type_id)));
             }
         }
         Err(CompileError::UndefinedSymbol { name: joined })
@@ -945,6 +1098,65 @@ impl Lowerer {
             16,
             code,
         ))
+    }
+
+    fn lower_timer_fn(
+        &mut self,
+        export_name: &str,
+        timer: &TimerFnIr,
+    ) -> Result<(u16, u64), CompileError> {
+        let eval_u32 = |expr: &Expr| -> Result<u32, CompileError> {
+            match self.eval_const_expr(expr)? {
+                ConstValue::Scalar(v, _) => Ok(v.as_i32().unwrap_or(0).max(0) as u32),
+                _ => Err(CompileError::Unsupported {
+                    detail: "`#[timer]` schedule argument must be a constant integer".into(),
+                }),
+            }
+        };
+        let packed = match &timer.schedule {
+            TimerScheduleIr::After(ms) => pack_timer_schedule(TIMER_MODE_AFTER, 0, eval_u32(ms)?),
+            TimerScheduleIr::Every(ms) => pack_timer_schedule(TIMER_MODE_EVERY, 0, eval_u32(ms)?),
+            TimerScheduleIr::Repeat { count, period } => {
+                pack_timer_schedule(TIMER_MODE_REPEAT, eval_u32(count)?, eval_u32(period)?)
+            }
+            TimerScheduleIr::Until { deadline, period } => {
+                pack_timer_schedule(TIMER_MODE_UNTIL, eval_u32(deadline)?, eval_u32(period)?)
+            }
+        };
+
+        let mut env = ComposeEnv::default();
+        for param in &timer.params {
+            let pname = param.name.to_string();
+            match &param.kind {
+                ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty) => {
+                    let mname = type_short_name(ty);
+                    if self.models.contains_key(&mname) {
+                        env.model_params.insert(pname, ModelBinding::Local(mname));
+                    } else {
+                        let imp_idx = self.ensure_host_model_import(&mname);
+                        env.model_params
+                            .insert(pname, ModelBinding::Host(mname, imp_idx));
+                    }
+                }
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "unsupported parameter `{pname}` on `#[timer]` function `{export_name}` (only `model!(...)` parameters are supported)"
+                        ),
+                    });
+                }
+            }
+        }
+
+        let mut fc = FnCompiler::new(self, None, false, ExprTy::Unit);
+        fc.compose_env = Some(env);
+        fc.compile_block_value(&timer.body)?;
+        fc.emit(Inst::op(Op::Return));
+        let locals = fc.local_count();
+        let code = fc.finish();
+        let fn_idx =
+            self.add_function_checked(export_name, FunctionFlags::NONE, 0, locals, 32, code);
+        Ok((fn_idx, packed))
     }
 
     fn lower_ui_nodes(
@@ -1550,6 +1762,7 @@ impl Lowerer {
                             Some(PropId::MirrorSource)
                         }
                         (Some(WidgetId::MirrorOf), "fade") => Some(PropId::MirrorFade),
+                        (Some(WidgetId::TextInput), "text" | "value") => Some(PropId::TextContent),
                         _ => None,
                     };
                     if let Some(pid) = prop_id {
@@ -1594,7 +1807,9 @@ impl Lowerer {
                                 prop_id: pid as u16,
                                 const_idx: c,
                             });
-                        } else if (pid == PropId::ImageSource || pid == PropId::MirrorSource)
+                        } else if (pid == PropId::ImageSource
+                            || pid == PropId::MirrorSource
+                            || pid == PropId::TextContent)
                             && let Some(token) = self.try_eval_str(expr, env)
                         {
                             let sidx = self.builder.add_str(&token);
@@ -2988,6 +3203,8 @@ impl<'a> FnCompiler<'a> {
                     "dx" | "vx" | "scale_delta" | "scale" | "angle" => (2u8, ExprTy::Fixed),
                     "dy" | "vy" => (3u8, ExprTy::Fixed),
                     "now" => (0u8, ExprTy::Bool),
+                    "text" => (0u8, ExprTy::Str),
+                    "len" => (1u8, ExprTy::U32),
                     "reason" => (2u8, ExprTy::Enum(0)),
                     _ => {
                         return Err(CompileError::UndefinedSymbol {
@@ -3102,6 +3319,15 @@ impl<'a> FnCompiler<'a> {
             BinOp::BitXor(_) => (Op::BitXor, lt),
             BinOp::Shl(_) => (Op::Shl, lt),
             BinOp::Shr(_) => (Op::Shr, lt),
+            BinOp::Eq(_) if lt == ExprTy::Str || rt == ExprTy::Str => {
+                self.emit(Inst::op(Op::StrEq));
+                return Ok(ExprTy::Bool);
+            }
+            BinOp::Ne(_) if lt == ExprTy::Str || rt == ExprTy::Str => {
+                self.emit(Inst::op(Op::StrEq));
+                self.emit(Inst::op(Op::Not));
+                return Ok(ExprTy::Bool);
+            }
             BinOp::Eq(_) => (Op::Eq, ExprTy::Bool),
             BinOp::Ne(_) => (Op::Ne, ExprTy::Bool),
             BinOp::Lt(_) => (Op::Lt, ExprTy::Bool),
@@ -3315,10 +3541,48 @@ impl<'a> FnCompiler<'a> {
             self.compile_expr(&call.args[0])?;
             return Ok(ExprTy::Option);
         }
+        if (name == "Ok" || name == "Result::Ok" || name.ends_with("::Result::Ok"))
+            && call.args.len() == 1
+        {
+            self.compile_expr(&call.args[0])?;
+            return Ok(ExprTy::Result);
+        }
+        if (name == "Err" || name == "Result::Err" || name.ends_with("::Result::Err"))
+            && call.args.len() == 1
+        {
+            self.compile_expr(&call.args[0])?;
+            self.emit(Inst::op(Op::WrapErr));
+            return Ok(ExprTy::Result);
+        }
+        if (name == "String::new" || name.ends_with("::String::new")) && call.args.is_empty() {
+            let sidx = self.lowerer.builder.add_str("");
+            let c = self.lowerer.builder.add_const(Val::const_str(sidx));
+            self.emit(Inst::new(Op::PushConst, 0, c));
+            self.emit(Inst::op(Op::StrNew));
+            return Ok(ExprTy::Str);
+        }
+        if (name == "String::from" || name.ends_with("::String::from")) && call.args.len() == 1 {
+            self.compile_expr(&call.args[0])?;
+            self.emit(Inst::op(Op::StrNew));
+            return Ok(ExprTy::Str);
+        }
         if (name == "Signal::new" || name.ends_with("::Signal::new")) && call.args.len() == 1 {
             self.compile_expr(&call.args[0])?;
             self.emit(Inst::op(Op::SignalNew));
             return Ok(ExprTy::Signal);
+        }
+        // Single-scalar payload enum constructor: `MyEnum::Variant(payload_expr)`
+        if let Some((ty_name, var_name)) = name.rsplit_once("::")
+            && call.args.len() == 1
+            && let Some((type_id, disc)) = self
+                .lowerer
+                .enums
+                .get(ty_name)
+                .and_then(|m| m.variants.get(var_name).map(|&(d, _)| (m.type_id, d)))
+        {
+            self.compile_expr(&call.args[0])?;
+            self.emit(Inst::new(Op::MakeEnumPayload, 0, disc as u16));
+            return Ok(ExprTy::Enum(type_id));
         }
 
         // Const-evaluable builtin calls
@@ -3411,7 +3675,54 @@ impl<'a> FnCompiler<'a> {
             }
         }
 
-        // 2. Signal, Option, construction-event, and builtin scalar methods
+        // 1b. Event methods (`ev.text()`, `ev.route()`, `ev.index()`)
+        if let Expr::Path(p) = mc.receiver.as_ref()
+            && self.event_param.as_deref() == Some(path_to_string(&p.path).as_str())
+            && mc.args.is_empty()
+            && mname == "text"
+        {
+            self.emit(Inst::new(Op::LoadEventField, 0, 0));
+            return Ok(ExprTy::Str);
+        }
+
+        // 1c. In-place String field mutations on `self.<field>.clear()` / `self.<field>.push_str(s)`
+        if matches!(mname.as_str(), "clear" | "push_str")
+            && let Expr::Field(f) = mc.receiver.as_ref()
+            && let Expr::Path(p) = f.base.as_ref()
+            && path_to_string(&p.path) == "self"
+            && let syn::Member::Named(field_ident) = &f.member
+            && let Some((ref model_name, slot_idx)) = self.self_model.clone()
+            && let Some(&(fidx, ExprTy::Str)) = self
+                .lowerer
+                .models
+                .get(model_name)
+                .and_then(|m| m.fields.get(&field_ident.to_string()))
+        {
+            // Ensure the model field holds a live StringSlot (upgrade ConstStr on first mutation)
+            self.emit(Inst::new(Op::ModelLoadFieldUntracked, slot_idx, fidx));
+            if mname == "clear" && mc.args.is_empty() {
+                let sidx = self.lowerer.builder.add_str("");
+                let c = self.lowerer.builder.add_const(Val::const_str(sidx));
+                self.emit(Inst::op(Op::Pop));
+                self.emit(Inst::new(Op::PushConst, 0, c));
+                self.emit(Inst::new(Op::ModelStoreField, slot_idx, fidx));
+                return Ok(ExprTy::Unit);
+            }
+            if mname == "push_str" && mc.args.len() == 1 {
+                // Format `format_args!("{}{}", self.field, suffix)` into scratch, then store in-place
+                // into the model's pooled StringSlot (reuses slot capacity with 0 steady-state allocs!).
+                self.compile_expr(&mc.args[0])?;
+                let fmt_idx = self.lowerer.builder.add_format_spec(vec![
+                    FormatPart::arg_padded(0, 0),
+                    FormatPart::arg_padded(1, 0),
+                ]);
+                self.emit(Inst::new(Op::FormatToScratch, 2, fmt_idx));
+                self.emit(Inst::new(Op::ModelStoreField, slot_idx, fidx));
+                return Ok(ExprTy::Unit);
+            }
+        }
+
+        // 2. Signal, Option, Result, String, construction-event, and builtin scalar methods
         let rty = self.compile_expr(&mc.receiver)?;
         match mname.as_str() {
             "get" | "get_untracked" if rty == ExprTy::Signal && mc.args.is_empty() => {
@@ -3456,15 +3767,50 @@ impl<'a> FnCompiler<'a> {
                 self.emit(Inst::op(Op::IsSome));
                 Ok(ExprTy::Bool)
             }
+            "is_ok" if mc.args.is_empty() => {
+                self.emit(Inst::op(Op::IsOk));
+                Ok(ExprTy::Bool)
+            }
+            "is_err" if mc.args.is_empty() => {
+                self.emit(Inst::op(Op::IsErr));
+                Ok(ExprTy::Bool)
+            }
             "unwrap_or" if mc.args.len() == 1 => {
                 self.emit(Inst::op(Op::Dup));
-                self.emit(Inst::op(Op::IsNone));
+                if rty == ExprTy::Result {
+                    self.emit(Inst::op(Op::IsErr));
+                } else {
+                    self.emit(Inst::op(Op::IsNone));
+                }
                 let jmp_keep = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
                 self.emit(Inst::op(Op::Pop));
                 let def_ty = self.compile_expr(&mc.args[0])?;
                 let keep_pc = self.code.len();
                 self.patch_jump(jmp_keep, keep_pc);
                 Ok(def_ty)
+            }
+            "as_str" if rty == ExprTy::Str && mc.args.is_empty() => Ok(ExprTy::Str),
+            "to_string" | "to_owned" | "into" if rty == ExprTy::Str && mc.args.is_empty() => {
+                Ok(ExprTy::Str)
+            }
+            "len" if rty == ExprTy::Str && mc.args.is_empty() => {
+                self.emit(Inst::op(Op::StrLen));
+                Ok(ExprTy::U32)
+            }
+            "is_empty" if rty == ExprTy::Str && mc.args.is_empty() => {
+                self.emit(Inst::op(Op::StrLen));
+                self.emit(Inst::new(Op::PushSmallI32, 0, 0));
+                self.emit(Inst::op(Op::Eq));
+                Ok(ExprTy::Bool)
+            }
+            "clear" if rty == ExprTy::Str && mc.args.is_empty() => {
+                self.emit(Inst::op(Op::StrClear));
+                Ok(ExprTy::Unit)
+            }
+            "push_str" if rty == ExprTy::Str && mc.args.len() == 1 => {
+                self.compile_expr(&mc.args[0])?;
+                self.emit(Inst::op(Op::StrPush));
+                Ok(ExprTy::Unit)
             }
             "route" | "index" if mc.args.is_empty() => Ok(ExprTy::U32),
             "to_int" if mc.args.is_empty() => {
@@ -3681,8 +4027,13 @@ impl<'a> FnCompiler<'a> {
             }
             Pat::Lit(pl) => {
                 self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
-                self.compile_lit(pl)?;
-                self.emit(Inst::op(Op::Eq));
+                let lit_ty = self.compile_lit(pl)?;
+                let eq_op = if lit_ty == ExprTy::Str || scrut_ty == ExprTy::Str {
+                    Op::StrEq
+                } else {
+                    Op::Eq
+                };
+                self.emit(Inst::op(eq_op));
                 fail_jumps.push(self.emit(Inst::new(Op::JumpIfFalse, 0, 0)));
                 Ok(false)
             }
@@ -3691,6 +4042,18 @@ impl<'a> FnCompiler<'a> {
                 if pstr == "None" || pstr == "Option::None" || pstr.ends_with("::Option::None") {
                     self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
                     self.emit(Inst::op(Op::IsNone));
+                    fail_jumps.push(self.emit(Inst::new(Op::JumpIfFalse, 0, 0)));
+                    return Ok(false);
+                }
+                if let Some((ty_name, var_name)) = pstr.rsplit_once("::")
+                    && let Some(meta) = self.lowerer.enums.get(ty_name)
+                    && let Some(&(disc, None)) = meta.variants.get(var_name)
+                {
+                    self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                    self.emit(Inst::op(Op::EnumDiscriminant));
+                    let c = self.lowerer.builder.add_const(Val::u32(disc));
+                    self.emit(Inst::new(Op::PushConst, 0, c));
+                    self.emit(Inst::op(Op::Eq));
                     fail_jumps.push(self.emit(Inst::new(Op::JumpIfFalse, 0, 0)));
                     return Ok(false);
                 }
@@ -3719,6 +4082,82 @@ impl<'a> FnCompiler<'a> {
                         }
                         other => {
                             self.emit_pat_check(scrut_slot, ExprTy::Unknown, other, fail_jumps)
+                        }
+                    }
+                } else if (pstr == "Ok" || pstr == "Result::Ok" || pstr.ends_with("::Result::Ok"))
+                    && pts.elems.len() == 1
+                {
+                    self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                    self.emit(Inst::op(Op::IsOk));
+                    fail_jumps.push(self.emit(Inst::new(Op::JumpIfFalse, 0, 0)));
+                    match &pts.elems[0] {
+                        Pat::Wild(_) => Ok(false),
+                        Pat::Ident(pi) => {
+                            let slot = self.alloc_local(pi.ident.to_string(), ExprTy::Unknown)?;
+                            self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                            self.emit(Inst::new(Op::StoreLocal, slot, 0));
+                            Ok(false)
+                        }
+                        other => {
+                            self.emit_pat_check(scrut_slot, ExprTy::Unknown, other, fail_jumps)
+                        }
+                    }
+                } else if (pstr == "Err"
+                    || pstr == "Result::Err"
+                    || pstr.ends_with("::Result::Err"))
+                    && pts.elems.len() == 1
+                {
+                    self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                    self.emit(Inst::op(Op::IsErr));
+                    fail_jumps.push(self.emit(Inst::new(Op::JumpIfFalse, 0, 0)));
+                    let unwrapped_slot = self
+                        .alloc_local(format!("__err_val_{}", self.next_local), ExprTy::Unknown)?;
+                    self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                    self.emit(Inst::op(Op::UnwrapErr));
+                    self.emit(Inst::new(Op::StoreLocal, unwrapped_slot, 0));
+                    match &pts.elems[0] {
+                        Pat::Wild(_) => Ok(false),
+                        Pat::Ident(pi) => {
+                            let slot = self.alloc_local(pi.ident.to_string(), ExprTy::Unknown)?;
+                            self.emit(Inst::new(Op::LoadLocal, unwrapped_slot, 0));
+                            self.emit(Inst::new(Op::StoreLocal, slot, 0));
+                            Ok(false)
+                        }
+                        other => {
+                            self.emit_pat_check(unwrapped_slot, ExprTy::Unknown, other, fail_jumps)
+                        }
+                    }
+                } else if pts.elems.len() == 1
+                    && let Some((ty_name, var_name)) = pstr.rsplit_once("::")
+                    && let Some((disc, payload_ty)) = self
+                        .lowerer
+                        .enums
+                        .get(ty_name)
+                        .and_then(|m| m.variants.get(var_name).copied())
+                {
+                    let inner_ty = payload_ty.unwrap_or(ExprTy::Unknown);
+                    self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                    self.emit(Inst::op(Op::EnumDiscriminant));
+                    let c = self.lowerer.builder.add_const(Val::u32(disc));
+                    self.emit(Inst::new(Op::PushConst, 0, c));
+                    self.emit(Inst::op(Op::Eq));
+                    fail_jumps.push(self.emit(Inst::new(Op::JumpIfFalse, 0, 0)));
+                    match &pts.elems[0] {
+                        Pat::Wild(_) => Ok(false),
+                        Pat::Ident(pi) => {
+                            let slot = self.alloc_local(pi.ident.to_string(), inner_ty)?;
+                            self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                            self.emit(Inst::op(Op::EnumUnwrapPayload));
+                            self.emit(Inst::new(Op::StoreLocal, slot, 0));
+                            Ok(false)
+                        }
+                        other => {
+                            let unwrapped_slot = self
+                                .alloc_local(format!("__enum_val_{}", self.next_local), inner_ty)?;
+                            self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                            self.emit(Inst::op(Op::EnumUnwrapPayload));
+                            self.emit(Inst::new(Op::StoreLocal, unwrapped_slot, 0));
+                            self.emit_pat_check(unwrapped_slot, inner_ty, other, fail_jumps)
                         }
                     }
                 } else {

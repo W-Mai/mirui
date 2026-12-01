@@ -171,7 +171,7 @@ pub mod __macro_support {
         BindingRole, OwnedEffects, effect_with_role, with_owned_effects,
     };
     pub use crate::core::timer::generated::{
-        TimerSchedule, bound_timer, require_timer_model, static_timer,
+        TimerSchedule, bound_timer, install_world_timer, require_timer_model, static_timer,
     };
     pub use crate::ecs::commands::{CommandCommitError, CommandError, DeferredCommands};
     pub use crate::ecs::query::system::QueryReadScope;

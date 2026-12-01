@@ -953,3 +953,79 @@ fn signal_and_option_opcodes_have_zero_steady_state_allocs() {
         "steady-state Signal + Option VM execution must do 0 heap allocations"
     );
 }
+
+#[test]
+fn result_enum_payload_and_string_slot_opcodes_have_zero_steady_state_allocs() {
+    assert_eq!(core::mem::size_of::<Val>(), 8);
+    assert!(Val::i32(5).is_ok());
+    assert!(Val::wrap_err(Val::i32(404)).is_err());
+    assert_eq!(Val::wrap_err(Val::i32(404)).unwrap_err(), Val::i32(404));
+    let ep = Val::enum_payload(3, Val::u32(77)).unwrap();
+    assert_eq!(ep.enum_discriminant().unwrap(), 3);
+    assert_eq!(ep.enum_unwrap_payload().unwrap(), Val::u32(77));
+
+    let mut b = ModuleBuilder::new();
+    let init_s = b.add_str("hello");
+    let next_s = b.add_str("world!");
+    let c_init = b.add_const(Val::const_str(init_s));
+    let c_next = b.add_const(Val::const_str(next_s));
+
+    // fn 0: alloc_str() -> StringSlot("hello")
+    let f_new = b.add_function(
+        "alloc_str",
+        FunctionFlags::NONE,
+        0,
+        0,
+        4,
+        vec![
+            Inst::new(Op::PushConst, 0, c_init),
+            Inst::op(Op::StrNew),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    // fn 1: overwrite_and_check(slot) -> u32 (assigns "world!" in-place, checks Result + EnumPayload)
+    let f_hot = b.add_function(
+        "hot",
+        FunctionFlags::NONE,
+        1,
+        1,
+        8,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::PushConst, 0, c_next),
+            Inst::op(Op::StrAssign),
+            Inst::op(Op::StrLen),
+            Inst::new(Op::MakeEnumPayload, 0, 2),
+            Inst::op(Op::WrapErr),
+            Inst::op(Op::UnwrapErr),
+            Inst::op(Op::EnumUnwrapPayload),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+
+    let mut app = App::headless(120, 80);
+    let mod_id = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode())).expect("load");
+    let slot_val = VmRuntime::call(&mut app.world, mod_id, FnId(f_new), &[]).expect("alloc_str");
+    let slot_id = slot_val.as_string_slot().expect("string slot");
+
+    // Warm up once
+    let r0 = VmRuntime::call(&mut app.world, mod_id, FnId(f_hot), &[slot_val]).expect("warm");
+    assert_eq!(r0.as_u32().unwrap(), 6);
+
+    // Steady-state in-place StringSlot assign + StrLen + EnumPayload + Result wrap/unwrap = 0 allocs!
+    let (r1, allocs) = count_allocs(|| {
+        VmRuntime::call(&mut app.world, mod_id, FnId(f_hot), &[slot_val]).expect("hot")
+    });
+    assert_eq!(r1.as_u32().unwrap(), 6);
+    assert_eq!(
+        app.world
+            .resource::<VmRuntime>()
+            .unwrap()
+            .read_string_slot(slot_id),
+        Some("world!")
+    );
+    assert_eq!(
+        allocs, 0,
+        "steady-state StringSlot + Result + EnumPayload execution must do 0 heap allocations"
+    );
+}

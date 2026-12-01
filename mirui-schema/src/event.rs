@@ -31,6 +31,7 @@ pub enum EventId {
     DragCancel = 25,
     ScrollStarted = 26,
     ScrollEnded = 27,
+    TextChanged = 28,
 }
 
 #[repr(u8)]
@@ -190,10 +191,19 @@ pub const BUILTIN_EVENTS: &[EventDescriptor] = &[
         name: "ScrollEnded",
         route: EventRouteKind::Notification,
     },
+    EventDescriptor {
+        id: EventId::TextChanged,
+        name: "TextChanged",
+        route: EventRouteKind::Notification,
+    },
 ];
 
 pub fn event_by_name(name: &str) -> Option<&'static EventDescriptor> {
-    let canonical = if name == "Quit" { "Quitting" } else { name };
+    let canonical = match name {
+        "Quit" => "Quitting",
+        "Changed" => "TextChanged",
+        other => other,
+    };
     BUILTIN_EVENTS.iter().find(|desc| desc.name == canonical)
 }
 

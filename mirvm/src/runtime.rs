@@ -119,6 +119,7 @@ pub(crate) struct LoadedModule {
     pub(crate) id: ModuleId,
     pub(crate) mrvm_bytes: Rc<[u8]>,
     pub(crate) model_slots: Vec<ModelSlotId>,
+    timer_entities: Vec<Entity>,
     assets: ScopedAssets,
 }
 
@@ -131,6 +132,14 @@ impl LoadedModule {
 struct DynamicSignalSlot {
     value: Val,
     signal: Signal<u32>,
+    owner_module: ModuleId,
+}
+
+pub(crate) const MAX_STRING_SLOT_BYTES: usize = 256;
+const DEFAULT_STRING_SLOT_CAP: usize = 64;
+
+pub(crate) struct DynamicStringSlot {
+    pub(crate) buf: String,
     owner_module: ModuleId,
 }
 
@@ -173,6 +182,8 @@ pub struct VmRuntime {
     model_slots: Vec<DynamicModelSlot>,
     signal_slots: Vec<Option<DynamicSignalSlot>>,
     free_signal_slots: Vec<u32>,
+    pub(crate) string_slots: Vec<Option<DynamicStringSlot>>,
+    free_string_slots: Vec<u32>,
     mounts: Vec<ActiveMount>,
     pending_effects: Vec<PendingEffect>,
     next_module_id: u32,
@@ -202,6 +213,8 @@ impl VmRuntime {
             model_slots: Vec::new(),
             signal_slots: Vec::new(),
             free_signal_slots: Vec::new(),
+            string_slots: Vec::new(),
+            free_string_slots: Vec::new(),
             mounts: Vec::new(),
             pending_effects: Vec::new(),
             next_module_id: 1,
@@ -258,6 +271,98 @@ impl VmRuntime {
         }
     }
 
+    pub(crate) fn alloc_string_slot(&mut self, owner_module: ModuleId, initial: &str) -> u32 {
+        let cap = initial
+            .len()
+            .clamp(DEFAULT_STRING_SLOT_CAP, MAX_STRING_SLOT_BYTES);
+        let mut buf = String::with_capacity(cap);
+        let take = clamp_utf8_len(initial, MAX_STRING_SLOT_BYTES);
+        buf.push_str(&initial[..take]);
+        let entry = DynamicStringSlot { buf, owner_module };
+        if let Some(id) = self.free_string_slots.pop() {
+            self.string_slots[id as usize] = Some(entry);
+            id
+        } else {
+            let id = self.string_slots.len() as u32;
+            self.string_slots.push(Some(entry));
+            id
+        }
+    }
+
+    pub(crate) fn string_get(&self, slot_id: u32) -> Result<&str, VmError> {
+        self.string_slots
+            .get(slot_id as usize)
+            .and_then(|s| s.as_ref())
+            .map(|s| s.buf.as_str())
+            .ok_or(VmError::TypeMismatch)
+    }
+
+    pub(crate) fn string_assign_in_place(
+        &mut self,
+        slot_id: u32,
+        src: &str,
+    ) -> Result<bool, VmError> {
+        let slot = self
+            .string_slots
+            .get_mut(slot_id as usize)
+            .and_then(|s| s.as_mut())
+            .ok_or(VmError::TypeMismatch)?;
+        let take = clamp_utf8_len(src, MAX_STRING_SLOT_BYTES);
+        let slice = &src[..take];
+        if slot.buf.as_str() == slice {
+            return Ok(false);
+        }
+        slot.buf.clear();
+        slot.buf.push_str(slice);
+        Ok(true)
+    }
+
+    pub(crate) fn string_push_in_place(
+        &mut self,
+        slot_id: u32,
+        suffix: &str,
+    ) -> Result<bool, VmError> {
+        let slot = self
+            .string_slots
+            .get_mut(slot_id as usize)
+            .and_then(|s| s.as_mut())
+            .ok_or(VmError::TypeMismatch)?;
+        let remaining = MAX_STRING_SLOT_BYTES.saturating_sub(slot.buf.len());
+        let take = clamp_utf8_len(suffix, remaining);
+        if take == 0 {
+            return Ok(false);
+        }
+        slot.buf.push_str(&suffix[..take]);
+        Ok(true)
+    }
+
+    pub(crate) fn string_clear_in_place(&mut self, slot_id: u32) -> Result<bool, VmError> {
+        let slot = self
+            .string_slots
+            .get_mut(slot_id as usize)
+            .and_then(|s| s.as_mut())
+            .ok_or(VmError::TypeMismatch)?;
+        if slot.buf.is_empty() {
+            return Ok(false);
+        }
+        slot.buf.clear();
+        Ok(true)
+    }
+
+    fn release_module_strings(&mut self, module_id: ModuleId) {
+        for (idx, slot) in self.string_slots.iter_mut().enumerate() {
+            if slot.as_ref().is_some_and(|s| s.owner_module == module_id) {
+                *slot = None;
+                self.free_string_slots.push(idx as u32);
+            }
+        }
+    }
+
+    /// Read a module's pooled dynamic string slot (for host inspection & tests).
+    pub fn read_string_slot(&self, slot_id: u32) -> Option<&str> {
+        self.string_get(slot_id).ok()
+    }
+
     /// Create a runtime pre-populated with mirui's default widget and event registrations
     /// when the `builtins` feature is enabled (empty otherwise).
     pub fn new() -> Self {
@@ -296,7 +401,7 @@ impl VmRuntime {
         }
         let prop = PropId::from_u16(prop_id).ok_or(VmError::TypeMismatch)?;
         if prop == PropId::ImageSource {
-            let name = resolve_str_val(val, view, &self.scratch)?;
+            let name = resolve_str_val(val, view, &self.scratch, &self.string_slots)?;
             if let Some(path) = self.find_vector_asset(name) {
                 if let Some(icon) = world.get_mut::<Icon>(entity) {
                     icon.path = path.clone();
@@ -324,7 +429,16 @@ impl VmRuntime {
             world.invalidate_visual(entity);
             return Ok(());
         }
-        apply_val_to_prop(world, entity, prop, val, view, arena, &self.scratch)
+        apply_val_to_prop(
+            world,
+            entity,
+            prop,
+            val,
+            view,
+            arena,
+            &self.scratch,
+            &self.string_slots,
+        )
     }
 
     pub fn with_fuel(mut self, fuel: u32) -> Self {
@@ -512,10 +626,14 @@ impl VmRuntime {
             }
         }
 
+        let default_model_slot = model_slots.first().copied();
+        let timer_entities = install_module_timers(world, view, id, default_model_slot);
+
         self.modules.push(LoadedModule {
             id,
             mrvm_bytes,
             model_slots,
+            timer_entities,
             assets,
         });
         Ok(id)
@@ -598,9 +716,18 @@ impl VmRuntime {
                 self.registry.register_module_compose(ename, module_id);
             }
         }
+        let old_timers = core::mem::take(&mut self.modules[mod_pos].timer_entities);
+        for timer_e in old_timers {
+            if world.is_alive(timer_e) {
+                world.despawn(timer_e);
+            }
+        }
+        let default_model_slot = updated_slots.first().copied();
+        let new_timers = install_module_timers(world, new_view, module_id, default_model_slot);
         let old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
         self.modules[mod_pos].mrvm_bytes = new_mrvm_rc;
         self.modules[mod_pos].model_slots = updated_slots;
+        self.modules[mod_pos].timer_entities = new_timers;
         let mut old_assets = old_assets;
         old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
 
@@ -722,12 +849,18 @@ impl VmRuntime {
             self.unmount_inner(world, mid);
         }
         let mut loaded = self.modules.remove(pos);
+        for timer_e in loaded.timer_entities.drain(..) {
+            if world.is_alive(timer_e) {
+                world.despawn(timer_e);
+            }
+        }
         for slot_id in &loaded.model_slots {
             if let Some(slot) = self.model_slots.get_mut(slot_id.0 as usize) {
                 slot.release();
             }
         }
         self.release_module_signals(module_id);
+        self.release_module_strings(module_id);
         loaded.assets.unload(world);
         self.registry.unregister_module_exports(module_id);
         true
@@ -801,20 +934,26 @@ impl VmRuntime {
                 }
                 BlueprintOp::SetStaticText { str_idx, capacity } => {
                     let text = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
-                    let existing_paragraph =
-                        world.get::<Text>(current).map(|t| t.paragraph().clone());
-                    let mut widget = if capacity > 0 {
-                        let mut bounded = Text::new_bounded(usize::from(capacity))
-                            .map_err(|_| VmError::ScratchBufferOverflow)?;
-                        let _ = bounded.try_set_str(text);
-                        bounded
+                    if let Some(editing) =
+                        world.get_mut::<mirui::ui::widgets::text_editing::TextEditing>(current)
+                    {
+                        let _ = editing.set_text(text);
                     } else {
-                        Text::new(String::from(text))
-                    };
-                    if let Some(paragraph) = existing_paragraph {
-                        widget = widget.with_paragraph(paragraph);
+                        let existing_paragraph =
+                            world.get::<Text>(current).map(|t| t.paragraph().clone());
+                        let mut widget = if capacity > 0 {
+                            let mut bounded = Text::new_bounded(usize::from(capacity))
+                                .map_err(|_| VmError::ScratchBufferOverflow)?;
+                            let _ = bounded.try_set_str(text);
+                            bounded
+                        } else {
+                            Text::new(String::from(text))
+                        };
+                        if let Some(paragraph) = existing_paragraph {
+                            widget = widget.with_paragraph(paragraph);
+                        }
+                        world.insert(current, widget);
                     }
-                    world.insert(current, widget);
                 }
                 BlueprintOp::SetNamedId { str_idx } => {
                     let name = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
@@ -863,6 +1002,7 @@ impl VmRuntime {
                 }
                 BlueprintOp::BindReactiveText { fn_idx, capacity } => {
                     if capacity > 0
+                        && !world.has::<mirui::ui::widgets::text_editing::TextEditing>(current)
                         && world.get::<Text>(current).and_then(Text::capacity)
                             != Some(usize::from(capacity))
                     {
@@ -1132,7 +1272,12 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                         && let Some(loaded) = rt.get_module(module_id)
                                     {
                                         let view = loaded.view();
-                                        if let Ok(text) = resolve_str_val(val, view, &rt.scratch) {
+                                        if let Ok(text) = resolve_str_val(
+                                            val,
+                                            view,
+                                            &rt.scratch,
+                                            &rt.string_slots,
+                                        ) {
                                             mirui::ui::property::apply_text_str(
                                                 world, entity, text,
                                             );
@@ -1502,4 +1647,62 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
             rt.registry.register_prop_applier(prop_id, applier);
         }
     }
+}
+
+fn clamp_utf8_len(s: &str, max_bytes: usize) -> usize {
+    if s.len() <= max_bytes {
+        return s.len();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+fn install_module_timers(
+    world: &mut World,
+    view: ModuleView<'_>,
+    module_id: ModuleId,
+    default_model_slot: Option<ModelSlotId>,
+) -> Vec<Entity> {
+    use crate::format::{
+        ExportKind, TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
+        unpack_timer_schedule,
+    };
+    use mirui::__macro_support::{TimerSchedule, install_world_timer};
+
+    let mut installed = Vec::new();
+    for i in 0..view.export_count() {
+        let Some(exp) = view.get_export(i) else {
+            continue;
+        };
+        if exp.kind != ExportKind::Timer {
+            continue;
+        }
+        let (mode, aux_param, period_ms) = unpack_timer_schedule(exp.sig_hash);
+        let schedule = match mode {
+            TIMER_MODE_AFTER => TimerSchedule::after(period_ms),
+            TIMER_MODE_EVERY => TimerSchedule::every(period_ms),
+            TIMER_MODE_REPEAT => TimerSchedule::repeat(aux_param.max(1), period_ms),
+            TIMER_MODE_UNTIL => TimerSchedule::until(aux_param, period_ms),
+            _ => continue,
+        };
+        let fn_id = FnId(exp.target_idx);
+        let timer_entity = install_world_timer(world, schedule, move |world, timer_e| {
+            let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
+                let ctx = ExecContext {
+                    layout_values: [Fixed::ZERO; 4],
+                    event_fields: [Val::UNIT; 4],
+                    compose_args: [Val::UNIT; 8],
+                    self_entity: Some(timer_e),
+                    default_model_slot,
+                };
+                let _ = rt.call_inner(world, module_id, fn_id, &[], ctx);
+            });
+            mirui::core::reactive::flush_signal_dirty(world);
+        });
+        installed.push(timer_entity);
+    }
+    installed
 }

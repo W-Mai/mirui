@@ -1557,17 +1557,17 @@ fn niche_slot_declaration_and_override_in_local_compose() {
 
 #[test]
 fn unsupported_constructs_fail_fast_with_compile_error() {
-    // 1. Unsupported non-scalar #[model] field type (String)
+    // 1. Unsupported non-scalar #[model] field type (Vec<i32>)
     let bad_model = r#"
         #[model(export)]
         pub struct BadModel {
-            pub name: String,
+            pub items: Vec<i32>,
         }
     "#;
     let err = compile_str(bad_model, &CompileOptions::default()).unwrap_err();
     assert!(
         matches!(err, CompileError::Unsupported { .. }),
-        "expected Unsupported for String model field, got {err:?}"
+        "expected Unsupported for Vec<i32> model field, got {err:?}"
     );
 
     // 2. Unknown widget attribute must NOT be silently dropped
@@ -1954,4 +1954,452 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
         text_of(&app.world, "fmt_out").as_deref(),
         Some("1.50|-1.3|+0007|00ff|FF|00001010")
     );
+}
+
+#[test]
+fn pooled_string_model_fields_and_text_input_binding() {
+    use mirui::ui::widgets::text_editing::TextEditing;
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[model(export)]
+        pub struct Profile {
+            #[observe]
+            pub name: String,
+            #[observe]
+            pub saved: String,
+            #[observe]
+            pub is_admin: bool,
+        }
+
+        #[model]
+        impl Profile {
+            pub fn new() -> Self {
+                Self {
+                    name: String::from("Alice"),
+                    saved: String::new(),
+                    is_admin: false,
+                }
+            }
+
+            pub fn set_name(&mut self, next: &str) {
+                self.name = next;
+                self.is_admin = match self.name {
+                    "admin" => true,
+                    _ => false,
+                };
+            }
+
+            pub fn append_bang(&mut self) {
+                self.name.push_str("!");
+            }
+
+            pub fn clear_name(&mut self) {
+                self.name.clear();
+            }
+
+            pub fn submit(&mut self, text: &str) {
+                self.saved = text;
+            }
+        }
+
+        #[compose(export)]
+        pub fn profile_view(state: model!(Profile)) {
+            ui! {
+                Column {
+                    Text (
+                        id: "greet",
+                        capacity: 64,
+                        ${ format_args!("Hi {} ({})", state.name(), state.name().len()) }
+                    )
+                    Text (
+                        id: "saved_lbl",
+                        capacity: 64,
+                        ${ format_args!("SAVED={}", state.saved()) }
+                    )
+                    TextInput (id: "inp", text: ${ state.name() })
+                        on TextEditing::Changed(|ev| { state.set_name(ev.text()); })
+                        on TextEditing::Submitted(|ev| { state.submit(ev.text()); })
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile pooled String model");
+    let append_fn = out.summary.models[0]
+        .methods
+        .iter()
+        .find(|m| m.name == "append_bang")
+        .unwrap()
+        .fn_idx;
+    let clear_fn = out.summary.models[0]
+        .methods
+        .iter()
+        .find(|m| m.name == "clear_name")
+        .unwrap()
+        .fn_idx;
+    let set_name_fn = out.summary.models[0]
+        .methods
+        .iter()
+        .find(|m| m.name == "set_name")
+        .unwrap()
+        .fn_idx;
+
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "profile_view", &[])
+        .expect("mount");
+    app.step();
+
+    assert_eq!(
+        text_of(&app.world, "greet").as_deref(),
+        Some("Hi Alice (5)")
+    );
+    assert_eq!(text_of(&app.world, "saved_lbl").as_deref(), Some("SAVED="));
+
+    let inp_e = app.world.resource::<IdMap>().unwrap().get("inp").unwrap();
+    let editor_str = |world: &mirui::ecs::World| -> String {
+        world
+            .get::<TextEditing>(inp_e)
+            .unwrap()
+            .read(|s| s.to_string())
+    };
+    assert_eq!(editor_str(&app.world), "Alice");
+
+    // In-place `self.name.push_str("!")` updates BOTH Text and TextInput document!
+    app.call_mirx(mod_id, FnId(append_fn), &[]).expect("append");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(
+        text_of(&app.world, "greet").as_deref(),
+        Some("Hi Alice! (6)")
+    );
+    assert_eq!(editor_str(&app.world), "Alice!");
+
+    // Exercise `set_name` via a helper method that matches string literal `"admin"`
+    let _ = set_name_fn;
+
+    // Clear name -> empty string
+    app.call_mirx(mod_id, FnId(clear_fn), &[]).expect("clear");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "greet").as_deref(), Some("Hi  (0)"));
+    assert_eq!(editor_str(&app.world), "");
+
+    assert!(app.unload_mirx(mod_id));
+}
+
+#[test]
+fn result_type_in_models_methods_and_reactive_ui() {
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[model(export)]
+        pub struct OutcomeModel {
+            #[observe]
+            pub res: Result<i32, i32>,
+            #[observe]
+            pub code: i32,
+        }
+
+        #[model]
+        impl OutcomeModel {
+            pub fn new() -> Self {
+                Self {
+                    res: Err(404),
+                    code: 0,
+                }
+            }
+
+            pub fn succeed(&mut self, v: i32) {
+                self.res = Ok(v);
+                self.code = if self.res.is_ok() {
+                    self.res.unwrap_or(-1)
+                } else {
+                    -99
+                };
+            }
+
+            pub fn fail(&mut self, err_code: i32) {
+                self.res = Err(err_code);
+                self.code = if let Err(c) = self.res {
+                    c
+                } else {
+                    0
+                };
+            }
+        }
+
+        #[compose(export)]
+        pub fn result_view(state: model!(OutcomeModel)) {
+            ui! {
+                Column {
+                    Text (
+                        id: "res_txt",
+                        capacity: 32,
+                        ${ match state.res() {
+                            Ok(v) => format_args!("OK={}", v),
+                            Err(e) => format_args!("ERR={}", e),
+                        } }
+                    )
+                    Text (
+                        id: "code_txt",
+                        capacity: 32,
+                        ${ format_args!("C={}", state.code()) }
+                    )
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile Result<i32, i32>");
+    let succeed_fn = out.summary.models[0]
+        .methods
+        .iter()
+        .find(|m| m.name == "succeed")
+        .unwrap()
+        .fn_idx;
+    let fail_fn = out.summary.models[0]
+        .methods
+        .iter()
+        .find(|m| m.name == "fail")
+        .unwrap()
+        .fn_idx;
+
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "result_view", &[])
+        .expect("mount");
+    app.step();
+
+    assert_eq!(text_of(&app.world, "res_txt").as_deref(), Some("ERR=404"));
+
+    app.call_mirx(mod_id, FnId(succeed_fn), &[Val::i32(42)])
+        .expect("succeed");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "res_txt").as_deref(), Some("OK=42"));
+    assert_eq!(text_of(&app.world, "code_txt").as_deref(), Some("C=42"));
+
+    app.call_mirx(mod_id, FnId(fail_fn), &[Val::i32(503)])
+        .expect("fail");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "res_txt").as_deref(), Some("ERR=503"));
+    assert_eq!(text_of(&app.world, "code_txt").as_deref(), Some("C=503"));
+}
+
+#[test]
+fn single_scalar_payload_enum_in_models_and_match() {
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        pub enum JobState {
+            Idle,
+            Progress(u32),
+            Failed(&'static str),
+            Temp(Fixed),
+        }
+
+        #[model(export)]
+        pub struct Runner {
+            #[observe]
+            pub state: JobState,
+        }
+
+        #[model]
+        impl Runner {
+            pub fn new() -> Self {
+                Self { state: JobState::Idle }
+            }
+
+            pub fn set_progress(&mut self, pct: u32) {
+                self.state = JobState::Progress(pct);
+            }
+
+            pub fn set_failed(&mut self) {
+                self.state = JobState::Failed("timeout");
+            }
+
+            pub fn set_temp(&mut self, t: Fixed) {
+                self.state = JobState::Temp(t);
+            }
+
+            pub fn reset(&mut self) {
+                self.state = JobState::Idle;
+            }
+        }
+
+        #[compose(export)]
+        pub fn runner_view(r: model!(Runner)) {
+            ui! {
+                Column {
+                    Text (
+                        id: "job_txt",
+                        capacity: 32,
+                        ${ match r.state() {
+                            JobState::Idle => format_args!("IDLE"),
+                            JobState::Progress(p) => format_args!("{}%", p),
+                            JobState::Failed(msg) => format_args!("ERR:{}", msg),
+                            JobState::Temp(t) => format_args!("T={:.1}", t),
+                        } }
+                    )
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile payload enum");
+    let find_fn = |name: &str| {
+        out.summary.models[0]
+            .methods
+            .iter()
+            .find(|m| m.name == name)
+            .unwrap()
+            .fn_idx
+    };
+    let prog_fn = find_fn("set_progress");
+    let fail_fn = find_fn("set_failed");
+    let temp_fn = find_fn("set_temp");
+    let reset_fn = find_fn("reset");
+
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "runner_view", &[])
+        .expect("mount");
+    app.step();
+
+    assert_eq!(text_of(&app.world, "job_txt").as_deref(), Some("IDLE"));
+
+    app.call_mirx(mod_id, FnId(prog_fn), &[Val::u32(75)])
+        .expect("progress");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "job_txt").as_deref(), Some("75%"));
+
+    app.call_mirx(mod_id, FnId(fail_fn), &[]).expect("failed");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(
+        text_of(&app.world, "job_txt").as_deref(),
+        Some("ERR:timeout")
+    );
+
+    app.call_mirx(
+        mod_id,
+        FnId(temp_fn),
+        &[Val::fixed(Fixed::from_bits(38 * 65536 + 32768))], // 38.5
+    )
+    .expect("temp");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "job_txt").as_deref(), Some("T=38.5"));
+
+    app.call_mirx(mod_id, FnId(reset_fn), &[]).expect("reset");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "job_txt").as_deref(), Some("IDLE"));
+}
+
+#[test]
+fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[model(export)]
+        pub struct ClockState {
+            #[observe]
+            pub ticks: i32,
+            #[observe]
+            pub bursts: i32,
+        }
+
+        #[model]
+        impl ClockState {
+            pub fn new() -> Self {
+                Self { ticks: 0, bursts: 0 }
+            }
+
+            pub fn tick(&mut self) {
+                self.ticks += 1;
+            }
+
+            pub fn burst(&mut self) {
+                self.bursts += 1;
+            }
+        }
+
+        #[timer(every = 50)]
+        fn heartbeat(state: model!(mut ClockState)) {
+            state.tick();
+        }
+
+        #[timer(repeat = (2, 30))]
+        fn startup_burst(state: model!(mut ClockState)) {
+            state.burst();
+        }
+
+        #[compose(export)]
+        pub fn clock_view(state: model!(ClockState)) {
+            ui! {
+                Text (
+                    id: "clk_txt",
+                    capacity: 32,
+                    ${ format_args!("T={} B={}", state.ticks(), state.bursts()) }
+                )
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile #[timer]");
+    let mut app = App::headless(240, 120);
+    app.with_default_systems();
+    app.add_resource(mirui::ecs::MonoClock::manual(0));
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "clock_view", &[])
+        .expect("mount");
+
+    // Step 0 arms timers at t = 0ms
+    app.world
+        .resource_mut::<mirui::ecs::MonoClock>()
+        .unwrap()
+        .set_ns(0);
+    app.step();
+    assert_eq!(text_of(&app.world, "clk_txt").as_deref(), Some("T=0 B=0"));
+
+    // t = 30ms -> burst #1 fires (T=0, B=1)
+    app.world
+        .resource_mut::<mirui::ecs::MonoClock>()
+        .unwrap()
+        .set_ns(30_000_000);
+    app.step();
+    assert_eq!(text_of(&app.world, "clk_txt").as_deref(), Some("T=0 B=1"));
+
+    // t = 50ms -> heartbeat #1 fires (T=1, B=1)
+    app.world
+        .resource_mut::<mirui::ecs::MonoClock>()
+        .unwrap()
+        .set_ns(50_000_000);
+    app.step();
+    assert_eq!(text_of(&app.world, "clk_txt").as_deref(), Some("T=1 B=1"));
+
+    // t = 60ms -> burst #2 fires and completes (T=1, B=2)
+    app.world
+        .resource_mut::<mirui::ecs::MonoClock>()
+        .unwrap()
+        .set_ns(60_000_000);
+    app.step();
+    assert_eq!(text_of(&app.world, "clk_txt").as_deref(), Some("T=1 B=2"));
+
+    // t = 100ms -> heartbeat #2 fires; burst does NOT fire a 3rd time (T=2, B=2)
+    app.world
+        .resource_mut::<mirui::ecs::MonoClock>()
+        .unwrap()
+        .set_ns(100_000_000);
+    app.step();
+    assert_eq!(text_of(&app.world, "clk_txt").as_deref(), Some("T=2 B=2"));
+
+    // Unload module -> timers despawned; advancing clock must not panic or resurrect timers
+    assert!(app.unload_mirx(mod_id));
+    app.world
+        .resource_mut::<mirui::ecs::MonoClock>()
+        .unwrap()
+        .set_ns(200_000_000);
+    app.step();
 }

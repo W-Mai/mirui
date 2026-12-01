@@ -86,6 +86,7 @@ pub fn register_default_events(registry: &mut ModuleRegistry) {
     registry.register_event_binder(EventId::ValueChanged as u16, bind_value_changed);
     registry.register_event_binder(EventId::Toggled as u16, bind_toggled);
     registry.register_event_binder(EventId::Submitted as u16, bind_submitted);
+    registry.register_event_binder(EventId::TextChanged as u16, bind_text_changed);
     registry.register_event_binder(EventId::CreateCell as u16, bind_create_cell);
     registry.register_event_binder(EventId::CreatePage as u16, bind_create_page);
     registry.register_event_binder(EventId::ScrollStarted as u16, bind_scroll_started);
@@ -723,6 +724,48 @@ fn bind_drag_cancel(
     Ok(())
 }
 
+fn invoke_text_event_fn(
+    world: &mut World,
+    target_entity: Entity,
+    bind: EventBindTarget,
+    len_override: Option<u32>,
+) {
+    let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
+        rt.scratch.clear();
+        rt.arena.reset();
+        let mut text_val = Val::UNIT;
+        let mut text_len = len_override.unwrap_or(0);
+        if let Some(editing) = world.get::<TextEditing>(target_entity) {
+            editing.read(|s| {
+                text_len = len_override.unwrap_or(s.len() as u32);
+                let start = rt.scratch.len();
+                if rt.scratch.push_str_bounded(s).is_ok() {
+                    let len = rt.scratch.len() - start;
+                    text_val = Val::scratch_str(start as u16, len as u16);
+                }
+            });
+        }
+        let ctx = ExecContext {
+            layout_values: [Fixed::ZERO; 4],
+            event_fields: [text_val, Val::u32(text_len), Val::UNIT, Val::UNIT],
+            compose_args: bind.compose_args,
+            self_entity: Some(target_entity),
+            default_model_slot: bind.default_model_slot,
+        };
+        let mut fuel = rt.fuel_budget;
+        let _ = crate::exec::exec_function(
+            rt,
+            world,
+            bind.module_id,
+            bind.fn_id.0,
+            &[],
+            ctx,
+            &mut fuel,
+            0,
+        );
+    });
+}
+
 fn bind_submitted(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     if !world.has::<TextEditing>(entity) {
         return Err(VmError::TypeMismatch);
@@ -730,10 +773,28 @@ fn bind_submitted(world: &mut World, entity: Entity, bind: EventBindTarget) -> R
     let cb = TextEditing::Submitted.__bind_world::<NodeContext, _>(
         "mirvm::Submitted",
         move |world, _event, target| {
-            invoke_event_fn(world, target, bind, [Val::UNIT; 4]);
+            invoke_text_event_fn(world, target, bind, None);
         },
     );
     install_entity_event(world, entity, TextEditing::Submitted, cb);
+    Ok(())
+}
+
+fn bind_text_changed(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    if !world.has::<TextEditing>(entity) {
+        return Err(VmError::TypeMismatch);
+    }
+    let cb = TextEditing::Changed.__bind_world::<NodeContext, _>(
+        "mirvm::TextChanged",
+        move |world, event, target| {
+            invoke_text_event_fn(world, target, bind, Some(event.len));
+        },
+    );
+    install_entity_event(world, entity, TextEditing::Changed, cb);
     Ok(())
 }
 

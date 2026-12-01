@@ -88,6 +88,17 @@ impl DynamicModelSlot {
             return Ok(false);
         }
         field.value = value;
+        self.mark_dirty(index)?;
+        Ok(true)
+    }
+
+    /// Force-mark `index` dirty (used when an in-place pooled handle like `StringSlot` mutates
+    /// its backing buffer while keeping the same 8-byte handle `Val`).
+    pub fn mark_dirty(&mut self, index: u16) -> Result<(), VmError> {
+        let idx = usize::from(index);
+        if idx >= self.fields.len() {
+            return Err(VmError::InvalidField { index });
+        }
         if idx < 64 {
             self.dirty_low |= 1u64 << idx;
         } else {
@@ -97,7 +108,7 @@ impl DynamicModelSlot {
                 *slot |= 1u64 << bit;
             }
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Flush dirty bits to field `Signal`s with zero heap allocations.

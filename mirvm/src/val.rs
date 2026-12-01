@@ -31,6 +31,7 @@ pub enum ValTag {
     EventRef = 15,
     Entity = 16,
     None = 17,
+    EnumPayload = 18,
 }
 
 impl ValTag {
@@ -54,6 +55,7 @@ impl ValTag {
             15 => Some(Self::EventRef),
             16 => Some(Self::Entity),
             17 => Some(Self::None),
+            18 => Some(Self::EnumPayload),
             _ => None,
         }
     }
@@ -83,6 +85,7 @@ pub enum HandleKind {
     HostResource = 2,
     Opaque = 3,
     Signal = 4,
+    StringSlot = 5,
 }
 
 /// Strictly 8-byte, `Copy`, heap-free VM stack/field value.
@@ -261,6 +264,99 @@ impl Val {
             aux: 0,
             flags: type_id,
             data: discriminant,
+        }
+    }
+
+    /// High bit of `Val.tag` reserved for `Result::Err(payload)` wrapping (zero alloc, 8 bytes).
+    pub const VAL_ERR_BIT: u8 = 0x80;
+
+    /// Wrap any `Val` as `Result::Err(val)` without heap allocation.
+    pub const fn wrap_err(val: Self) -> Self {
+        Self {
+            tag: val.tag | Self::VAL_ERR_BIT,
+            aux: val.aux,
+            flags: val.flags,
+            data: val.data,
+        }
+    }
+
+    pub const fn is_err(self) -> bool {
+        (self.tag & Self::VAL_ERR_BIT) != 0
+    }
+
+    pub const fn is_ok(self) -> bool {
+        (self.tag & Self::VAL_ERR_BIT) == 0
+    }
+
+    /// Unwrap `Result::Err(payload)` back into its original `Val`.
+    pub const fn unwrap_err(self) -> Self {
+        Self {
+            tag: self.tag & !Self::VAL_ERR_BIT,
+            aux: self.aux,
+            flags: self.flags,
+            data: self.data,
+        }
+    }
+
+    /// Pack a single-scalar-payload enum variant into 8 bytes (zero alloc).
+    ///
+    /// Supports `Unit`, `Bool`, `I32`, `U32`, `Fixed`, `ConstStr`, `Enum`, and `StringSlot` payloads.
+    pub fn enum_payload(discriminant: u16, payload: Self) -> Result<Self, VmError> {
+        let (kind_byte, data) = match payload.tag_enum() {
+            Some(ValTag::Unit) => (ValTag::Unit as u8, 0),
+            Some(ValTag::Bool | ValTag::I32 | ValTag::U32 | ValTag::Fixed | ValTag::Enum) => {
+                (payload.tag, payload.data)
+            }
+            Some(ValTag::ConstStr) => (ValTag::ConstStr as u8, u32::from(payload.flags)),
+            Some(ValTag::Handle) if payload.aux == HandleKind::StringSlot as u8 => {
+                (ValTag::Handle as u8, payload.data)
+            }
+            _ => return Err(VmError::TypeMismatch),
+        };
+        Ok(Self {
+            tag: ValTag::EnumPayload as u8,
+            aux: kind_byte,
+            flags: discriminant,
+            data,
+        })
+    }
+
+    /// Extract the variant discriminant from either a unit `Enum` or a payload `EnumPayload`.
+    pub fn enum_discriminant(self) -> Result<u32, VmError> {
+        match self.tag_enum() {
+            Some(ValTag::Enum) => Ok(self.data),
+            Some(ValTag::EnumPayload) => Ok(u32::from(self.flags)),
+            _ => Err(VmError::TypeMismatch),
+        }
+    }
+
+    /// Unwrap the packed scalar payload of a `ValTag::EnumPayload`.
+    pub fn enum_unwrap_payload(self) -> Result<Self, VmError> {
+        if self.tag != ValTag::EnumPayload as u8 {
+            return Err(VmError::TypeMismatch);
+        }
+        match ValTag::from_u8(self.aux) {
+            Some(ValTag::Unit) => Ok(Self::UNIT),
+            Some(ValTag::Bool) => Ok(Self::bool(self.data != 0)),
+            Some(ValTag::I32) => Ok(Self::i32(self.data as i32)),
+            Some(ValTag::U32) => Ok(Self::u32(self.data)),
+            Some(ValTag::Fixed) => Ok(Self::fixed(Fixed::from_bits(self.data as i32))),
+            Some(ValTag::ConstStr) => Ok(Self::const_str(self.data as u16)),
+            Some(ValTag::Enum) => Ok(Self::enum_val(0, self.data)),
+            Some(ValTag::Handle) => Ok(Self::string_slot(self.data)),
+            _ => Err(VmError::TypeMismatch),
+        }
+    }
+
+    pub const fn string_slot(slot_id: u32) -> Self {
+        Self::handle(HandleKind::StringSlot, slot_id)
+    }
+
+    pub fn as_string_slot(self) -> Result<u32, VmError> {
+        if self.tag == ValTag::Handle as u8 && self.aux == HandleKind::StringSlot as u8 {
+            Ok(self.data)
+        } else {
+            Err(VmError::TypeMismatch)
         }
     }
 
@@ -570,6 +666,20 @@ impl ScratchBuf {
             return Err(VmError::ScratchBufferOverflow);
         }
         self.bytes.extend_from_slice(s.as_bytes());
+        Ok(())
+    }
+
+    /// Copy an existing slice inside this `ScratchBuf` to its tail without allocating.
+    pub fn copy_internal_slice(&mut self, offset: u16, len: u16) -> Result<(), VmError> {
+        let start = usize::from(offset);
+        let end = start.saturating_add(usize::from(len));
+        if end > self.bytes.len() {
+            return Err(VmError::TypeMismatch);
+        }
+        if self.bytes.len().saturating_add(usize::from(len)) > self.bytes.capacity() {
+            return Err(VmError::ScratchBufferOverflow);
+        }
+        self.bytes.extend_from_within(start..end);
         Ok(())
     }
 

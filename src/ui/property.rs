@@ -143,19 +143,34 @@ pub fn apply_text_str(world: &mut World, entity: Entity, value: &str) -> Propert
     if !world.is_alive(entity) || !world.has::<crate::ui::Widget>(entity) {
         return PropertyChange::Unchanged;
     }
-    let Some(text) = world.get_mut::<crate::ui::widgets::Text>(entity) else {
-        return PropertyChange::Unchanged;
-    };
-    let change = match text.try_set_str(value) {
-        Ok(true) => PropertyChange::Layout,
-        Ok(false) => PropertyChange::Unchanged,
-        Err(error) => {
-            crate::warn!("text update of {:?} rejected: {}", entity, error);
-            PropertyChange::Unchanged
+    if let Some(text) = world.get_mut::<crate::ui::widgets::Text>(entity) {
+        let change = match text.try_set_str(value) {
+            Ok(true) => PropertyChange::Layout,
+            Ok(false) => PropertyChange::Unchanged,
+            Err(error) => {
+                crate::warn!("text update of {:?} rejected: {}", entity, error);
+                PropertyChange::Unchanged
+            }
+        };
+        invalidate_for_change(world, entity, change);
+        return change;
+    }
+    if let Some(editing) = world.get_mut::<crate::ui::widgets::text_editing::TextEditing>(entity) {
+        let unchanged = editing.read(|cur| cur == value);
+        if unchanged {
+            return PropertyChange::Unchanged;
         }
-    };
-    invalidate_for_change(world, entity, change);
-    change
+        let change = match editing.set_text(value) {
+            Ok(()) => PropertyChange::Layout,
+            Err(error) => {
+                crate::warn!("text editor update of {:?} rejected: {:?}", entity, error);
+                PropertyChange::Unchanged
+            }
+        };
+        invalidate_for_change(world, entity, change);
+        return change;
+    }
+    PropertyChange::Unchanged
 }
 
 /// Format into a caller-provided scratch buffer before borrowing the World, then

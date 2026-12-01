@@ -140,6 +140,19 @@ pub enum Op {
     SignalNew = 63,      // pops init: Val -> Val::signal(slot_id)
     SignalGet = 64,      // pops sig: Val -> Val (observed)
     SignalSet = 65,      // pops val: Val, pops sig: Val -> ()
+    WrapErr = 66,        // pops payload: Val -> Val::wrap_err(payload)
+    IsOk = 67,           // pops Val -> Bool
+    IsErr = 68,          // pops Val -> Bool
+    UnwrapErr = 69,      // pops err: Val -> Val::unwrap_err(err)
+    MakeEnumPayload = 70, // imm: discriminant, pops payload: Val -> Val::EnumPayload
+    EnumDiscriminant = 71, // pops Enum/EnumPayload -> Val::u32(discriminant)
+    EnumUnwrapPayload = 72, // pops EnumPayload -> inner Val
+    StrNew = 73,         // pops init_str: Val -> Val::string_slot(slot_id)
+    StrAssign = 74,      // pops src_str: Val, pops dst_slot: Val -> dst_slot (in-place)
+    StrPush = 75,        // pops suffix_str: Val, pops dst_slot: Val -> () (in-place)
+    StrClear = 76,       // pops dst_slot: Val -> () (in-place)
+    StrLen = 77,         // pops any str Val -> Val::u32(byte_len)
+    StrEq = 78,          // pops b: str, pops a: str -> Val::bool(a == b)
 }
 
 impl Op {
@@ -211,6 +224,19 @@ impl Op {
             63 => Some(Self::SignalNew),
             64 => Some(Self::SignalGet),
             65 => Some(Self::SignalSet),
+            66 => Some(Self::WrapErr),
+            67 => Some(Self::IsOk),
+            68 => Some(Self::IsErr),
+            69 => Some(Self::UnwrapErr),
+            70 => Some(Self::MakeEnumPayload),
+            71 => Some(Self::EnumDiscriminant),
+            72 => Some(Self::EnumUnwrapPayload),
+            73 => Some(Self::StrNew),
+            74 => Some(Self::StrAssign),
+            75 => Some(Self::StrPush),
+            76 => Some(Self::StrClear),
+            77 => Some(Self::StrLen),
+            78 => Some(Self::StrEq),
             _ => None,
         }
     }
@@ -369,6 +395,24 @@ pub struct ImportEntry {
 pub enum ExportKind {
     Model = 0,
     Compose = 1,
+    Timer = 2,
+}
+
+/// Timer schedule modes packed into `ExportEntry::sig_hash` for `ExportKind::Timer`.
+pub const TIMER_MODE_AFTER: u8 = 0;
+pub const TIMER_MODE_EVERY: u8 = 1;
+pub const TIMER_MODE_REPEAT: u8 = 2;
+pub const TIMER_MODE_UNTIL: u8 = 3;
+
+pub const fn pack_timer_schedule(mode: u8, aux_param: u32, period_ms: u32) -> u64 {
+    ((mode as u64 & 0x0f) << 60) | (((aux_param & 0x0fff_ffff) as u64) << 32) | (period_ms as u64)
+}
+
+pub const fn unpack_timer_schedule(sig_hash: u64) -> (u8, u32, u32) {
+    let mode = ((sig_hash >> 60) & 0x0f) as u8;
+    let aux_param = ((sig_hash >> 32) & 0x0fff_ffff) as u32;
+    let period_ms = (sig_hash & 0xffff_ffff) as u32;
+    (mode, aux_param, period_ms)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -620,6 +664,7 @@ impl<'a> ModuleView<'a> {
         let kind = match slice[0] {
             0 => ExportKind::Model,
             1 => ExportKind::Compose,
+            2 => ExportKind::Timer,
             _ => return None,
         };
         Some(ExportEntry {
