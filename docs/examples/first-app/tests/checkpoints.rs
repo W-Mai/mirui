@@ -508,3 +508,33 @@ fn effects_glass_renders_on_odd_fractional_viewports_across_all_presets() {
         }
     }
 }
+
+#[test]
+fn state_at_text_stays_within_narrow_220px_containers() {
+    use mirui::ui::Parent;
+    use mirui::ui::widgets::Text;
+
+    for (w, h) in [(220_u16, 260_u16), (380, 200)] {
+        let mut app = App::headless(w, h);
+        install_named_recipe(&mut app, Recipe::StateAt, false, None);
+        assert!(!app.tick(), "state-at@{w}x{h} tick");
+        app.render().unwrap();
+
+        for (entity, _) in app.world.query::<Text>().iter() {
+            let rect = app.world.get::<ComputedRect>(entity).unwrap().0;
+            assert!(
+                rect.x >= Fixed::ZERO && rect.x + rect.w <= Fixed::from_int(i32::from(w)),
+                "state-at@{w}x{h} text escaped viewport: {rect:?}"
+            );
+            if let Some(parent) = app.world.get::<Parent>(entity)
+                && let Some(parent_rect) = app.world.get::<ComputedRect>(parent.0)
+            {
+                assert!(
+                    rect.x + rect.w <= parent_rect.0.x + parent_rect.0.w,
+                    "state-at@{w}x{h} text {rect:?} overflowed parent {:?}",
+                    parent_rect.0
+                );
+            }
+        }
+    }
+}

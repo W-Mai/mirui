@@ -2365,40 +2365,51 @@ fn compose_niche_scene(state: model!(NicheState)) {
 #[compose]
 fn state_at_scene() {
     ui! {
-            Column (
-    container: true,
-    padding: 18,
-    justify: JustifyContent::SpaceBetween,
-    text_color: ColorToken::OnSurface
-    ) {
+        Column (
+            container: true,
+            padding: 18,
+            gap: 10,
+            justify: JustifyContent::SpaceBetween,
+            text_color: ColorToken::OnSurface
+        ) {
+            Text (
+                "Drag the bottom-right grip to cross 320 px",
+                font_size: @width {
+                    if width < 320 { 13_u16 } else { 18_u16 }
+                },
+                text_color: ColorToken::Primary
+            )
+            View (
+                id: "stage",
+                frame: (Dimension::FULL, 44),
+                padding: Padding::hv(12, 0),
+                align: AlignItems::Center,
+                bg_color: ColorToken::Secondary,
+                border_radius: 8
+            ) {
                 Text (
-                    "Drag the bottom-right grip to cross 320 px",
-                    height: 28,
-                    font_size: @width {
-                        if width < 320 { 13_u16 } else { 18_u16 }
-                    },
-                    text_color: ColorToken::Primary
+                    "#stage (100% width)",
+                    font_size: 13,
+                    text_color: ColorToken::OnSecondary,
+                    paragraph: ParagraphStyle::label_start().with_overflow(TextOverflow::Ellipsis)
                 )
-                View (
-    id: "stage",
-    frame: (Dimension::FULL, 44),
-    padding: 12,
-    bg_color: ColorToken::Secondary,
-    border_radius: 8
-    ) {
-                    Text ("#stage (100% width)", height: 20, font_size: 13, text_color: ColorToken::OnSecondary)
-                }
-                View (
-                    width: @id(stage).width { stage.width / 2 },
-                    height: 36,
-                    padding: 8,
-                    bg_color: ColorToken::SurfaceVariant,
-                    border_radius: 8
-                ) {
-                    Text ("@id(stage).width / 2", height: 20, font_size: 12)
-                }
             }
-        };
+            View (
+                width: @id(stage).width { stage.width / 2 },
+                height: 36,
+                padding: Padding::hv(8, 0),
+                align: AlignItems::Center,
+                bg_color: ColorToken::SurfaceVariant,
+                border_radius: 8
+            ) {
+                Text (
+                    "@id(stage).width / 2",
+                    font_size: 12,
+                    paragraph: ParagraphStyle::label_start().with_overflow(TextOverflow::Ellipsis)
+                )
+            }
+        }
+    };
 }
 //~focus-end:state-at
 
