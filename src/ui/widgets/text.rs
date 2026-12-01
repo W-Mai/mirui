@@ -314,7 +314,7 @@ pub enum TextContent {
 }
 
 impl TextContent {
-    fn resolve(&self, i18n: Option<&I18n>) -> Cow<'_, str> {
+    fn resolve<'a>(&'a self, i18n: Option<&'a I18n>) -> Cow<'a, str> {
         match self {
             Self::Plain(content) => Cow::Borrowed(content.as_ref()),
             Self::Localized(localized) => Cow::Borrowed(localized.resolve_or_key(i18n)),
@@ -546,7 +546,7 @@ impl Text {
     }
 
     /// Borrow the current text, resolving localized keys with the supplied translation resource. Missing translations fall back to the key. Typed callbacks can pass their `res!(optional I18n)` parameter directly; plain content needs no translation resource.
-    pub fn resolve(&self, i18n: Option<&I18n>) -> Cow<'_, str> {
+    pub fn resolve<'a>(&'a self, i18n: Option<&'a I18n>) -> Cow<'a, str> {
         self.content.resolve(i18n)
     }
 

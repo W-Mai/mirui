@@ -69,7 +69,9 @@ pub(crate) fn flush_bindings(world: &mut crate::ecs::World) {
     bindings::flush_signal_dirty(world);
     style::reconcile_classes(world);
 }
-pub use theme::{ColorToken, Theme, ThemeCatalog, ThemeError, ThemeSource, ThemedColor};
+pub use theme::{
+    ColorToken, ColorTokenKey, Theme, ThemeCatalog, ThemeError, ThemeSource, ThemedColor,
+};
 pub use view::{View, ViewInvalidation, ViewRegistry};
 pub use visibility::{Hidden, HitTarget, IgnoreHitTest, InteractionFeedback};
 

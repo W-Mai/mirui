@@ -8,6 +8,30 @@ use alloc::vec::Vec;
 use crate::ecs::World;
 use crate::types::{Color, Fixed};
 
+/// Stable 64-bit key for custom colour tokens so dynamic modules can address
+/// custom theme entries without holding `&'static str` or losing `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ColorTokenKey(u64);
+
+impl ColorTokenKey {
+    /// Compute the deterministic FNV-1a key for a custom colour token name.
+    pub const fn from_str(name: &str) -> Self {
+        let bytes = name.as_bytes();
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut i = 0;
+        while i < bytes.len() {
+            hash ^= bytes[i] as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            i += 1;
+        }
+        Self(hash)
+    }
+
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
 /// Token = role. State modifiers (Disabled / Hovered / …) belong on
 /// [`WidgetState`], not in this enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,6 +51,7 @@ pub enum ColorToken {
     Outline,
     Shadow,
     Custom(&'static str),
+    Key(ColorTokenKey),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -42,6 +67,15 @@ pub enum WidgetState {
 impl ColorToken {
     pub const fn custom(name: &'static str) -> Self {
         Self::Custom(name)
+    }
+
+    /// Address a custom theme colour by any runtime string without requiring `'static`.
+    pub const fn dynamic(name: &str) -> Self {
+        Self::Key(ColorTokenKey::from_str(name))
+    }
+
+    pub const fn from_key(key: ColorTokenKey) -> Self {
+        Self::Key(key)
     }
 }
 
@@ -164,7 +198,7 @@ pub struct Theme {
     error: Color,
     outline: Color,
     shadow: Color,
-    extras: BTreeMap<&'static str, Color>,
+    extras: BTreeMap<ColorTokenKey, Color>,
 }
 
 impl Theme {
@@ -229,7 +263,12 @@ impl Theme {
             ColorToken::Shadow => self.shadow,
             ColorToken::Custom(name) => self
                 .extras
-                .get(name)
+                .get(&ColorTokenKey::from_str(name))
+                .copied()
+                .unwrap_or(MISSING_TOKEN_FALLBACK),
+            ColorToken::Key(key) => self
+                .extras
+                .get(&key)
                 .copied()
                 .unwrap_or(MISSING_TOKEN_FALLBACK),
         }
@@ -315,17 +354,32 @@ impl Theme {
             ColorToken::Outline => self.outline = color,
             ColorToken::Shadow => self.shadow = color,
             ColorToken::Custom(name) => {
-                self.extras.insert(name, color);
+                self.extras.insert(ColorTokenKey::from_str(name), color);
+            }
+            ColorToken::Key(key) => {
+                self.extras.insert(key, color);
             }
         }
         self
     }
 
-    /// Drop a `Custom` token. No-op for builtins (which always have a value).
+    /// Drop a `Custom` or `Key` token. No-op for builtins (which always have a value).
     pub fn unset(&mut self, token: ColorToken) -> &mut Self {
-        if let ColorToken::Custom(name) = token {
-            self.extras.remove(name);
+        match token {
+            ColorToken::Custom(name) => {
+                self.extras.remove(&ColorTokenKey::from_str(name));
+            }
+            ColorToken::Key(key) => {
+                self.extras.remove(&key);
+            }
+            _ => {}
         }
+        self
+    }
+
+    /// Bind a custom colour token using any runtime string name.
+    pub fn set_custom(&mut self, name: &str, color: Color) -> &mut Self {
+        self.extras.insert(ColorTokenKey::from_str(name), color);
         self
     }
 
@@ -792,5 +846,27 @@ mod tests {
         assert_eq!(p, raw.blend_with(t.on_surface, Fixed::from_f32(0.12)));
         let er = ThemedColor::Raw(raw).resolve_in(&t, WidgetState::Error);
         assert_eq!(er, raw.blend_with(t.error, Fixed::from_f32(0.16)));
+    }
+
+    #[test]
+    fn dynamic_color_token_key_interoperates_with_custom_tokens() {
+        let mut theme = Theme::dark();
+        let accent = Color::rgb(42, 180, 210);
+        let runtime_name = alloc::string::String::from("watch.accent");
+
+        theme.set_custom(&runtime_name, accent);
+        let dynamic_token = ColorToken::dynamic(&runtime_name);
+        let static_token = ColorToken::custom("watch.accent");
+
+        assert_eq!(theme.resolve(dynamic_token), accent);
+        assert_eq!(theme.resolve(static_token), accent);
+        assert_eq!(
+            ColorToken::from_key(ColorTokenKey::from_str(&runtime_name)),
+            dynamic_token
+        );
+
+        theme.unset(dynamic_token);
+        assert_eq!(theme.resolve(static_token), MISSING_TOKEN_FALLBACK);
+        assert_eq!(theme.resolve(dynamic_token), MISSING_TOKEN_FALLBACK);
     }
 }

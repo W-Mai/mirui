@@ -2,7 +2,19 @@
 
 extern crate alloc;
 
+use alloc::borrow::Cow;
+use alloc::vec::Vec;
+
 use crate::core::reactive::Signal;
+
+/// Opaque handle returned when registering a dynamic translation overlay layer.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TranslationLayerId(u64);
+
+struct TranslationOverlay {
+    id: TranslationLayerId,
+    entries: Vec<(Locale, Cow<'static, str>, Cow<'static, str>)>,
+}
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Locale {
@@ -38,6 +50,9 @@ pub type Translation = (Locale, &'static str, &'static str);
 pub struct I18n {
     locale: Signal<Locale>,
     table: &'static [Translation],
+    overlays: Vec<TranslationOverlay>,
+    next_layer_id: u64,
+    revision: Signal<u64>,
 }
 
 impl I18n {
@@ -45,6 +60,9 @@ impl I18n {
         Self {
             locale: Signal::new(locale),
             table: &[],
+            overlays: Vec::new(),
+            next_layer_id: 1,
+            revision: Signal::new(0),
         }
     }
 
@@ -53,8 +71,39 @@ impl I18n {
         self
     }
 
+    /// Register a dynamic translation overlay layer (newest layers take precedence over
+    /// older overlays and the static base table). Notifies reactive readers.
+    pub fn register_layer(
+        &mut self,
+        entries: impl IntoIterator<Item = (Locale, Cow<'static, str>, Cow<'static, str>)>,
+    ) -> TranslationLayerId {
+        let id = TranslationLayerId(self.next_layer_id);
+        self.next_layer_id = self.next_layer_id.saturating_add(1);
+        self.overlays.push(TranslationOverlay {
+            id,
+            entries: entries.into_iter().collect(),
+        });
+        self.revision.update(|rev| *rev = rev.wrapping_add(1));
+        id
+    }
+
+    /// Remove a previously registered dynamic translation layer. Notifies reactive readers.
+    pub fn unregister_layer(&mut self, id: TranslationLayerId) -> bool {
+        let before = self.overlays.len();
+        self.overlays.retain(|layer| layer.id != id);
+        let removed = self.overlays.len() != before;
+        if removed {
+            self.revision.update(|rev| *rev = rev.wrapping_add(1));
+        }
+        removed
+    }
+
     pub fn locale(&self) -> Locale {
         self.locale.get_untracked()
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.get_untracked()
     }
 
     /// The current locale, observed: a reactive binding that reads it re-runs on `set_locale`.
@@ -70,14 +119,22 @@ impl I18n {
         self.locale.set(locale);
     }
 
-    pub fn translate(&self, key: &str) -> Option<&'static str> {
-        // `get()` (tracked) so reactive bindings re-fire on `set_locale`.
+    pub fn translate(&self, key: &str) -> Option<&str> {
+        // `get()` (tracked) so reactive bindings re-fire on `set_locale` or layer changes.
         let current = self.locale.get();
+        let _ = self.revision.get();
         self.lookup(current, key)
             .or_else(|| self.lookup(Locale::EnUs, key))
     }
 
-    fn lookup(&self, locale: Locale, key: &str) -> Option<&'static str> {
+    fn lookup(&self, locale: Locale, key: &str) -> Option<&str> {
+        for overlay in self.overlays.iter().rev() {
+            for (loc, k, v) in &overlay.entries {
+                if *loc == locale && k.as_ref() == key {
+                    return Some(v.as_ref());
+                }
+            }
+        }
         for (loc, k, v) in self.table {
             if *loc == locale && *k == key {
                 return Some(v);
@@ -96,6 +153,7 @@ impl Default for I18n {
 #[derive(Default)]
 struct LocaleWatch {
     last_locale: Option<Locale>,
+    last_revision: u64,
 }
 
 // First tick (`last_locale = None`) marks every Localized Text Dirty so
@@ -107,11 +165,14 @@ pub fn i18n_dirty_system(
     texts: query!(Entity, crate::ui::widgets::text::Text),
     commands: commands!(),
 ) {
-    let current = match i18n {
-        Some(i18n) => i18n.locale(),
+    let (current, revision) = match i18n {
+        Some(i18n) => (i18n.locale(), i18n.revision()),
         None => return,
     };
-    let force_refresh = !matches!(watch, Some(watch) if watch.last_locale == Some(current));
+    let force_refresh = !matches!(
+        watch,
+        Some(watch) if watch.last_locale == Some(current) && watch.last_revision == revision
+    );
     if !force_refresh {
         return;
     }
@@ -124,23 +185,30 @@ pub fn i18n_dirty_system(
 
     commands.insert_resource(LocaleWatch {
         last_locale: Some(current),
+        last_revision: revision,
     });
 }
 
 /// Translation-key reference returned by `t!`. Resolve with an explicitly borrowed [`I18n`], or format inside a reactive binding to use its installed translation resource.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Localized {
-    pub key: &'static str,
+    pub key: Cow<'static, str>,
 }
 
 impl Localized {
     pub const fn new(key: &'static str) -> Self {
-        Self { key }
+        Self {
+            key: Cow::Borrowed(key),
+        }
+    }
+
+    pub fn dynamic(key: impl Into<Cow<'static, str>>) -> Self {
+        Self { key: key.into() }
     }
 
     /// Resolve a key, returning `None` when the translation resource or key is absent.
-    pub fn resolve(self, i18n: Option<&I18n>) -> Option<&'static str> {
-        i18n?.translate(self.key)
+    pub fn resolve<'a>(&self, i18n: Option<&'a I18n>) -> Option<&'a str> {
+        i18n?.translate(self.key.as_ref())
     }
 
     /// Resolve against the supplied translation resource, falling back to the key.
@@ -154,19 +222,20 @@ impl Localized {
     /// assert_eq!(greeting.resolve_or_key(Some(&translations)), "你好");
     /// assert_eq!(greeting.resolve_or_key(None), "greeting");
     /// ```
-    pub fn resolve_or_key(self, i18n: Option<&I18n>) -> &'static str {
-        self.resolve(i18n).unwrap_or(self.key)
+    pub fn resolve_or_key<'a>(&'a self, i18n: Option<&'a I18n>) -> &'a str {
+        self.resolve(i18n).unwrap_or(self.key.as_ref())
     }
 }
 
 impl core::fmt::Display for Localized {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let key = self.key;
-        let resolved = crate::core::reactive::with_world(|world| {
-            self.resolve(world.resource()).unwrap_or(key)
-        })
-        .unwrap_or(key);
-        f.write_str(resolved)
+        match crate::core::reactive::with_world(|world| {
+            let resolved = self.resolve(world.resource()).unwrap_or(self.key.as_ref());
+            f.write_str(resolved)
+        }) {
+            Some(result) => result,
+            None => f.write_str(self.key.as_ref()),
+        }
     }
 }
 
@@ -311,12 +380,14 @@ mod tests {
         let locale = i18n.locale_signal();
         let translated = with_world_scope(&mut world, || {
             crate::core::reactive::Computed::new(move || {
-                Localized::new("welcome").resolve(Some(&i18n))
+                Localized::new("welcome")
+                    .resolve(Some(&i18n))
+                    .map(alloc::string::ToString::to_string)
             })
         });
-        assert_eq!(translated.get(), Some("Welcome"));
+        assert_eq!(translated.get().as_deref(), Some("Welcome"));
         locale.set(Locale::ZhCn);
-        assert_eq!(translated.get(), Some("欢迎"));
+        assert_eq!(translated.get().as_deref(), Some("欢迎"));
     }
 
     #[test]
@@ -511,6 +582,80 @@ mod tests {
         assert_eq!(
             world.resource::<LocaleWatch>().unwrap().last_locale,
             Some(Locale::ZhCn)
+        );
+    }
+
+    #[test]
+    fn dynamic_translation_layers_override_and_restore_base_table() {
+        let mut i18n = I18n::new(Locale::EnUs).with_translations(TABLE);
+        assert_eq!(i18n.translate("welcome"), Some("Welcome"));
+
+        let first = i18n.register_layer([
+            (Locale::EnUs, Cow::from("welcome"), Cow::from("Overlay 1")),
+            (
+                Locale::EnUs,
+                Cow::from(alloc::string::String::from("module.title")),
+                Cow::from(alloc::string::String::from("Watch Face")),
+            ),
+        ]);
+        assert_eq!(i18n.translate("welcome"), Some("Overlay 1"));
+        assert_eq!(
+            Localized::dynamic(alloc::string::String::from("module.title")).resolve(Some(&i18n)),
+            Some("Watch Face")
+        );
+
+        let second =
+            i18n.register_layer([(Locale::EnUs, Cow::from("welcome"), Cow::from("Overlay 2"))]);
+        assert_eq!(i18n.translate("welcome"), Some("Overlay 2"));
+
+        assert!(i18n.unregister_layer(second));
+        assert!(!i18n.unregister_layer(second));
+        assert_eq!(i18n.translate("welcome"), Some("Overlay 1"));
+
+        assert!(i18n.unregister_layer(first));
+        assert_eq!(i18n.translate("welcome"), Some("Welcome"));
+        assert_eq!(i18n.translate("module.title"), None);
+    }
+
+    #[test]
+    fn i18n_dirty_system_marks_localized_text_on_layer_registration_and_removal() {
+        use crate::ui::dirty::Dirty;
+        use crate::ui::widgets::text::Text;
+
+        let mut world = World::new();
+        world.insert_resource(I18n::new(Locale::EnUs).with_translations(TABLE));
+        let entity = world.spawn_empty();
+        world.insert(entity, Text::from(t!("welcome")));
+
+        let sys = i18n_dirty_system::system();
+        sys.run_once(&mut world).unwrap();
+        assert!(world.has::<Dirty>(entity));
+        world.remove::<Dirty>(entity);
+
+        let layer = world.resource_mut::<I18n>().unwrap().register_layer([(
+            Locale::EnUs,
+            Cow::from("welcome"),
+            Cow::from("Dynamic Hello"),
+        )]);
+        sys.run_once(&mut world).unwrap();
+        assert!(world.has::<Dirty>(entity));
+        assert_eq!(
+            world.get::<Text>(entity).unwrap().resolve(world.resource()),
+            "Dynamic Hello"
+        );
+        world.remove::<Dirty>(entity);
+
+        assert!(
+            world
+                .resource_mut::<I18n>()
+                .unwrap()
+                .unregister_layer(layer)
+        );
+        sys.run_once(&mut world).unwrap();
+        assert!(world.has::<Dirty>(entity));
+        assert_eq!(
+            world.get::<Text>(entity).unwrap().resolve(world.resource()),
+            "Welcome"
         );
     }
 }
