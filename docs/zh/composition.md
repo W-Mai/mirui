@@ -72,14 +72,15 @@
   - `frame: 24` 同时设置宽高为 `24`；`frame: (Dimension::FULL, 32)` 通过二元组分别设置宽和高。`Button::size` 继续专用于按钮密度档位（`ButtonSize::Compact` / `Regular` / `Custom`）。
   - `padding: 12` 设置四边等距像素内边距；`padding: (16, 8)` 设置水平/垂直对称内边距（等价于 `Padding::hv(16, 8)`）。`Padding` 同时提供编译期常量构造 `Padding::ZERO`、`Padding::px(v)`、`Padding::hv_px(h, v)`、`Padding::from_dim(d)`、`Padding::hv_dim(h, v)`，以及 `Padding::all(v)`、`Padding::hv(h, v)`、`Padding::horizontal(h)`、`Padding::vertical(v)`。
   - `border: (color, width)` 同时设置边框颜色与宽度（`ui!` 与 `style!` 均支持）；单独写 `border_color` 与 `border_width` 时两者书写顺序无关，不会互相覆盖。
+  - 单向 `Column`、`Scroll`、`Row` 直接使用 `gap: 8` 即可设置主轴间距（仅在 `FlexWrap::Wrap` 需要行列不同间距时分别写 `row_gap` 与 `column_gap`）。
   - 声明 `left` 或 `top` 且未显式指定 `position` 时，自动设为 `Position::Absolute`（若需关闭可显式写 `position: Position::Flex`）。
 - **`Dimension` 常量与 `Fixed` 整数比较**：`Dimension::ZERO`、`Dimension::FULL`（`100%`）、`Dimension::HALF`（`50%`）。`Fixed` 支持直接与 `i32` 比较（例如在 `@id(...)` 响应式表达式中直接写 `node.width < 400`）。
 - **整数弹性系数与交叉轴拉伸**：`grow: 1` 与 `shrink: 0` 同时支持整数与浮点字面量。在 `Column`、`Row` 或 `Stack` 上显式声明 `align: AlignItems::Stretch` 时，`Auto` 尺寸的子项（包括 `Text` 与 `Button`）会受 `min_*`/`max_*` 约束地拉伸至容器交叉轴宽度，从而把子项重复写的 `width: Dimension::FULL` 统一收口到父级 `Column`。
-- **文本尺寸策略**：`Text` 自带两趟自动测量（先测固有宽高，再按实际盒宽折行重测高度），常规标签与多行段落无需硬编码像素 `height`。需要在 `Column` 内占满宽度换行或对齐时，给父级设 `align: AlignItems::Stretch`（或单条文本写 `style: StylePreset::FILL_W`）；在 `Row` 内推开或吃剩余空间时使用 `Spacer ()` 或 `style: StylePreset::EXPAND`；仅在需要防抖/对齐的固定槽位显式锁定 `width` 或 `frame`。
+- **文本尺寸与段落简写**：`Text` 自带两趟自动测量（先测固有宽高，再按实际盒宽折行重测高度），常规标签与多行段落无需硬编码像素 `height`。需要在 `Column` 内占满宽度换行或对齐时，给父级设 `align: AlignItems::Stretch`（或单条文本写 `style: StylePreset::FILL_W`）；在 `Row` 内推开或吃剩余空间时使用 `Spacer ()` 或 `style: StylePreset::EXPAND`；仅在需要防抖/对齐的固定槽位显式锁定 `width` 或 `frame`。`ParagraphStyle` 提供编译期常量预设（`ParagraphStyle::label()`、`label_start()`、`label_end()`）与链式构造（`with_align`、`with_wrap`、`with_overflow`、`with_max_lines`、`with_direction`）；`ui!` 与 `style!` 也支持零运行时开销的 `text_align`、`text_wrap`、`overflow`、`max_lines`、`line_height` 简写（编译期直接折叠进 `ParagraphStyle`）。
 
 ```rust,ignore
 ui! {
-    Column (align: AlignItems::Stretch, padding: (12, 8), row_gap: 8) {
+    Column (align: AlignItems::Stretch, padding: (12, 8), gap: 8) {
         Row (align: AlignItems::Center) {
             Text ("Layers", font_size: 14)
             Spacer ()

@@ -164,7 +164,7 @@ let _effect = Effect::new(move || {
 
 ## 可复用样式 {#reusable-styles}
 
-`style!` 宏构造强类型的样式预设（`StylePreset`），支持 `frame: 24`、`frame: (w, h)`、`padding: 12`、`padding: (h, v)`、`border: (color, width)`、`left`/`top` 隐式绝对定位以及整数弹性系数（`grow: 1`、`shrink: 0`）。当字段由字面量、`ColorToken::*`、`Color::rgb(...)`、`Dimension::*`、`Padding::px(...)` 与 `ParagraphStyle::label()` 组成时，预设可在编译期求值为 `const`，直接落入只读存储区而零运行期构造开销。通过 `style:` 属性将其应用到控件上，同时可以直接在控件上覆盖个别字段。
+`style!` 宏构造强类型的样式预设（`StylePreset`），支持 `frame: 24`、`frame: (w, h)`、`padding: 12`、`padding: (h, v)`、`border: (color, width)`、`gap: 8`、`left`/`top` 隐式绝对定位、`text_align` / `text_wrap` / `overflow` / `max_lines` 以及整数弹性系数（`grow: 1`、`shrink: 0`）。当字段由字面量、`ColorToken::*`、`Color::rgb(...)`、`Dimension::*`、`Padding::px(...)` 与 `const` `ParagraphStyle` 预设/构造器组成时，预设可在编译期求值为 `const`，直接落入只读存储区而零运行期构造开销。通过 `style:` 属性将其应用到控件上，同时可以直接在控件上覆盖个别字段。
 
 ```rust,ignore
 const STEP: StylePreset = style!(
@@ -176,7 +176,7 @@ const STEP: StylePreset = style!(
 );
 
 ui! {
-    Row (column_gap: 4) {
+    Row (gap: 4) {
         Button (style: STEP, text: "-")
         Button (style: STEP, height: 48, text: "+")
     }

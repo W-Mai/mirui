@@ -122,15 +122,13 @@ fn task_row(
 }
 //~focus-end:ch2,ch4
 
-fn filter_style() -> StylePreset<Button> {
-    style!(
+const FILTER_STYLE: StylePreset<Button> = style!(
     grow: 1,
     height: 32,
     border_radius: 7,
     pressed_color: ColorToken::Surface,
     text_color: ColorToken::OnSurface
-    )
-}
+);
 
 fn tab_surface(active: bool) -> ColorToken {
     if active {
@@ -154,7 +152,7 @@ fn filter_button(
     ui! {
         Button (
             text: ${ title },
-            style: filter_style(),
+            style: FILTER_STYLE,
             normal_color: ${ tab_surface(tasks.filter() == filter) },
             class: chapter.has_presets().then_some("filter")
         ) on Tap(select_filter::callback(filter, tasks, marker))
@@ -170,7 +168,7 @@ fn all_tasks(tasks: model!(Tasks), marker: Option<Entity>, chapter: Chapter) -> 
         Button (
             "All",
             id: "filter_all",
-            style: filter_style(),
+            style: FILTER_STYLE,
             normal_color: ${ tab_surface(tasks.filter() == Filter::All) },
             class: chapter.has_presets().then_some("filter")
         ) on Tap(select_filter::callback(Filter::All, tasks, marker))

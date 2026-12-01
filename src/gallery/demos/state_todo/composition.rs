@@ -1,22 +1,18 @@
 use super::model::{TodoItemModel, TodoModel};
 use crate::core::model::ModelHandle;
-use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
 use crate::prelude::*;
 use crate::ui::icons::ICON_CHECK;
 use crate::ui::widgets::{Button, Icon, ParagraphStyle, Text};
 
 const ACTION: StylePreset = style!(grow: 1, border_radius: 17);
-
-fn list_width() -> StylePreset {
-    style!(width: Dimension::FULL, max_width: 280)
-}
+const LIST_WIDTH: StylePreset = style!(width: Dimension::FULL, max_width: 280);
 
 #[compose]
 fn todo_row(item: model!(TodoItemModel)) -> Entity {
     let title = item.read(|item| item.title.clone());
     ui! {
         Button (
-            style: list_width(),
+            style: LIST_WIDTH,
             height: 40,
             border_radius: 14,
             normal_color: ColorToken::SurfaceVariant,
@@ -51,14 +47,14 @@ pub fn build_widgets(todo: model!(TodoModel)) {
             Text (
                 text: ${ format_args!("{} remaining", todo.remaining()) },
                 capacity: usize::MAX.ilog10() as usize + 1 + " remaining".len(),
-                style: list_width(),
+                style: LIST_WIDTH,
                 height: 30,
                 font_size: 18,
                 text_color: ColorToken::OnSurface,
                 paragraph: ParagraphStyle::label()
             )
             Row (
-                style: list_width(),
+                style: LIST_WIDTH,
                 height: 42,
                 padding: 4,
                 gap: 4,
@@ -89,15 +85,7 @@ pub fn build_widgets(todo: model!(TodoModel)) {
                     text_color: ColorToken::OnSurface
                 ) on Tap { todo.clear_completed(); }
             }
-            Column (
-                grow: 1,
-                style: list_width(),
-                gap: 8,
-                clip_children: true
-            ) [
-                ScrollOffset::default(),
-                ScrollConfig::default(),
-            ] {
+            Scroll (style: LIST_WIDTH, gap: 8) {
                 walk ${ todo.items().entries() } with row by row.0 {
                     todo_row (row.1)
                 }

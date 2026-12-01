@@ -5,13 +5,9 @@ use crate::gallery::sample_style::{centered_sample, primary_action};
 use crate::prelude::*;
 use crate::ui::widgets::{Button, Checkbox, Placeholder, Text, TextEditing, TextInput};
 
-fn form_width() -> StylePreset {
-    style!(width: Dimension::FULL, max_width: 280)
-}
-
-fn submit_style() -> StylePreset {
-    style!(frame: (Dimension::FULL, 44), max_width: 280, font_size: 16, border_radius: 22)
-}
+const FORM_WIDTH: StylePreset = style!(width: Dimension::FULL, max_width: 280);
+const SUBMIT_STYLE: StylePreset =
+    style!(frame: (Dimension::FULL, 44), max_width: 280, font_size: 16, border_radius: 22);
 
 #[compose]
 pub fn build_widgets() {
@@ -34,14 +30,14 @@ pub fn build_widgets() {
         ) {
             Text (
                 "Signal form",
-                style: form_width(),
+                style: FORM_WIDTH,
                 height: 34,
                 font_size: 20,
                 text_color: ColorToken::OnSurface
             )
             TextInput (
                 id: "state_form_name",
-                style: form_width(),
+                style: FORM_WIDTH,
                 height: 42,
                 font_size: 15,
                 bg_color: ColorToken::SurfaceVariant,
@@ -51,7 +47,7 @@ pub fn build_widgets() {
                 Placeholder("Your name"),
             ] on TextEditing::Changed { name_changed.set(event.len > 0); }
             Row (
-                style: form_width(),
+                style: FORM_WIDTH,
                 height: 38,
                 align: AlignItems::Center,
                 gap: 10
@@ -81,7 +77,7 @@ pub fn build_widgets() {
                 Button (
                     "Complete the form",
                     id: "state_form_submit_pending",
-                    style: submit_style(),
+                    style: SUBMIT_STYLE,
                     normal_color: ColorToken::Outline,
                     pressed_color: ColorToken::Outline,
                     text_color: ColorToken::OnSurfaceVariant

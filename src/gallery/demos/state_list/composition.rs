@@ -2,7 +2,6 @@ use super::state::{PALETTE, ROW_H};
 use crate::gallery::sample_style::{
     centered_label, centered_sample, primary_action, secondary_action, stepper_track,
 };
-use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
 use crate::prelude::*;
 use crate::ui::widgets::{Button, Text};
 
@@ -56,21 +55,16 @@ pub fn build_widgets() {
                     });
                 }
             }
-            Column (
+            Scroll (
                 id: "state_list_scroll",
                 bg_color: ColorToken::SurfaceVariant,
-                grow: 1,
                 width: Dimension::FULL,
                 max_width: 260,
                 max_height: 180,
-                clip_children: true,
                 border_radius: 18,
                 padding: 6,
                 gap: 4
-            ) [
-                ScrollOffset::default(),
-                ScrollConfig::default(),
-            ] {
+            ) {
                 walk ${ rows.get() } with fruit {
                     Row (
                         bg_color: ColorToken::Outline,

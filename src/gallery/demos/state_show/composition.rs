@@ -1,13 +1,10 @@
 use crate::gallery::sample_style::{primary_action, secondary_action};
-use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
 use crate::prelude::*;
 use crate::ui::widgets::{Button, ProgressBar, Text};
 
 const TILE: StylePreset = style!(grow: 1, height: 60, border_radius: 18);
-
-fn message() -> StylePreset {
-    style!(font_size: 17, frame: (Dimension::FULL, 58), max_width: 260, border_radius: 18)
-}
+const MESSAGE: StylePreset =
+    style!(font_size: 17, frame: (Dimension::FULL, 58), max_width: 260, border_radius: 18);
 
 #[compose]
 pub fn build_widgets() {
@@ -21,15 +18,11 @@ pub fn build_widgets() {
 
     //~focus-start
     ui! {
-        Column (
+        Scroll (
             align: AlignItems::Center,
             padding: 20,
-            gap: 10,
-            clip_children: true
-        ) [
-            ScrollOffset::default(),
-            ScrollConfig::default(),
-        ] {
+            gap: 10
+        ) {
             Button (
                 "Toggle branch",
                 style: primary_action(),
@@ -40,7 +33,7 @@ pub fn build_widgets() {
             ) on Tap { toggle.update(|v| *v = !*v); }
             if $cond {
                 View (
-                    style: message(),
+                    style: MESSAGE,
                     bg_color: ColorToken::Success,
                     text_color: ColorToken::OnPrimary
                 ) [
@@ -48,7 +41,7 @@ pub fn build_widgets() {
                 ]
             } else {
                 View (
-                    style: message(),
+                    style: MESSAGE,
                     bg_color: ColorToken::SurfaceVariant,
                     text_color: ColorToken::OnSurfaceVariant
                 ) [

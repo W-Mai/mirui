@@ -4,18 +4,15 @@ use crate::prelude::plugin::InputFeedbackPlugin;
 use crate::prelude::*;
 use crate::ui::widgets::{ParagraphStyle, Text};
 
-fn section_style() -> StylePreset {
-    style!(bg_color: ColorToken::SurfaceVariant, border_radius: 18, clip_children: true)
-}
+const SECTION_STYLE: StylePreset =
+    style!(bg_color: ColorToken::SurfaceVariant, border_radius: 18, clip_children: true);
 
-fn heading_style() -> StylePreset<Text> {
-    style!(
-        height: 34,
-        font_size: 13,
-        text_color: ColorToken::OnSurfaceVariant,
-        paragraph: ParagraphStyle::label_start()
-    )
-}
+const HEADING_STYLE: StylePreset<Text> = style!(
+    height: 34,
+    font_size: 13,
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::label_start()
+);
 
 #[compose]
 pub fn build_widgets() {
@@ -60,8 +57,8 @@ pub fn build_widgets() {
                 paragraph: ParagraphStyle::label_start()
             )
             walk sections with title {
-                Column (style: section_style(), height: 200) {
-                    Text (title, style: heading_style())
+                Column (style: SECTION_STYLE, height: 200) {
+                    Text (title, style: HEADING_STYLE)
                     Row (grow: 1, gap: 8) [
                         ScrollOffset::default(),
                         ScrollConfig {
@@ -76,8 +73,8 @@ pub fn build_widgets() {
                     }
                 }
             }
-            Column (style: section_style(), height: 300) {
-                Text ("Nested vertical list", style: heading_style())
+            Column (style: SECTION_STYLE, height: 300) {
+                Text ("Nested vertical list", style: HEADING_STYLE)
                 Column (
                     grow: 1,
                     padding: 6,

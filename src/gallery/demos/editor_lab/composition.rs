@@ -6,10 +6,8 @@ use crate::ui::clipboard::ClipboardFinished;
 use crate::ui::widgets::{Button, ParagraphStyle, Placeholder, Text, TextEditing};
 
 const EDITOR_ACTION: StylePreset = style!(font_size: 12, border_radius: 8);
-
-fn editor_style() -> StylePreset {
-    style!(height: 40, font_size: 16, bg_color: ColorToken::SurfaceVariant, border_radius: 8)
-}
+const EDITOR_STYLE: StylePreset =
+    style!(height: 40, font_size: 16, bg_color: ColorToken::SurfaceVariant, border_radius: 8);
 
 #[compose]
 pub fn build_widgets(model: model!(EditorLab)) {
@@ -21,7 +19,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
                 id: "editor_search",
                 document: Some(model.search()),
                 width: Dimension::FULL,
-                style: editor_style()
+                style: EDITOR_STYLE
             ) [
                 Placeholder("Filter tools..."),
             ]
@@ -44,8 +42,8 @@ pub fn build_widgets(model: model!(EditorLab)) {
                 CommandEditor (
                     id: "editor_command",
                     document: Some(model.command()),
-                    grow: 1.0,
-                    style: editor_style()
+                    grow: 1,
+                    style: EDITOR_STYLE
                 ) [
                     Placeholder("Type a command, press Enter"),
                 ] on TextEditing::Submitted {
@@ -71,7 +69,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
                 id: "editor_shared_a",
                 document: Some(model.shared()),
                 width: Dimension::FULL,
-                style: editor_style()
+                style: EDITOR_STYLE
             ) on ClipboardFinished(|event: event!(ClipboardFinished)| {
                 model.clipboard_finished(event.result);
             })
@@ -79,7 +77,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
                 id: "editor_shared_b",
                 document: Some(model.shared()),
                 width: Dimension::FULL,
-                style: editor_style()
+                style: EDITOR_STYLE
             )
             shared_actions (model.clone(), id("editor_shared_a"))
             Text (text: ${ model.clipboard_status() }, height: 20, font_size: 12)

@@ -72,14 +72,15 @@ Sizing helpers and automatic layout propagation eliminate repetitive `grow: 1` a
   - `frame: 24` sets both `width` and `height` to `24`; `frame: (Dimension::FULL, 32)` sets width and height from a 2-tuple. `Button::size` stays reserved for `ButtonSize` density (`Compact` / `Regular` / `Custom`).
   - `padding: 12` sets uniform pixel padding; `padding: (16, 8)` sets symmetric horizontal/vertical padding (equivalent to `Padding::hv(16, 8)`). `Padding` also provides `const` constructors `Padding::ZERO`, `Padding::px(v)`, `Padding::hv_px(h, v)`, `Padding::from_dim(d)`, `Padding::hv_dim(h, v)`, plus `Padding::all(v)`, `Padding::hv(h, v)`, `Padding::horizontal(h)`, `Padding::vertical(v)`.
   - `border: (color, width)` sets `border_color` and `border_width` together (in both `ui!` and `style!`). `border_color` and `border_width` can also be written in either order without overwriting each other.
+  - `gap: 8` sets spacing on single-axis `Column`, `Scroll`, and `Row` containers (reserve `row_gap` / `column_gap` for wrapping containers that need distinct spacing per axis).
   - Setting `left` or `top` without an explicit `position` automatically selects `Position::Absolute` (set `position: Position::Flex` to opt out).
 - **`Dimension` constants & `Fixed` integer comparisons**: `Dimension::ZERO`, `Dimension::FULL` (`100%`), `Dimension::HALF` (`50%`). `Fixed` compares directly against `i32` (for example `node.width < 400` in `@id(...)` responsive expressions).
 - **Integer flex factors & cross-axis stretch**: `grow: 1` and `shrink: 0` accept integer literals as well as floats. Setting `align: AlignItems::Stretch` on a `Column`, `Row`, or `Stack` stretches `Auto`-sized children—including `Text` and `Button`—across the container while respecting `min_*` and `max_*` bounds, moving `width: Dimension::FULL` from individual children onto the parent `Column`.
-- **Text sizing**: `Text` measures its own intrinsic width and wraps on a second pass against the resolved box width, so labels and wrapped paragraphs do not need hardcoded pixel heights. Put `align: AlignItems::Stretch` on a parent `Column` (or `style: StylePreset::FILL_W` on a single label) when text should span the available width, use `Spacer ()` or `style: StylePreset::EXPAND` inside a `Row`, and reserve explicit `width` / `frame` for fixed-width readouts.
+- **Text sizing & paragraph shorthands**: `Text` measures its own intrinsic width and wraps on a second pass against the resolved box width, so labels and wrapped paragraphs do not need hardcoded pixel heights. Put `align: AlignItems::Stretch` on a parent `Column` (or `style: StylePreset::FILL_W` on a single label) when text should span the available width, use `Spacer ()` or `style: StylePreset::EXPAND` inside a `Row`, and reserve explicit `width` / `frame` for fixed-width readouts. `ParagraphStyle` provides `const` presets (`ParagraphStyle::label()`, `label_start()`, `label_end()`) and builders (`with_align`, `with_wrap`, `with_overflow`, `with_max_lines`, `with_direction`), and `ui!` / `style!` accept zero-overhead `text_align`, `text_wrap`, `overflow`, `max_lines`, and `line_height` shorthands that fold onto `ParagraphStyle` at compile time.
 
 ```rust,ignore
 ui! {
-    Column (align: AlignItems::Stretch, padding: (12, 8), row_gap: 8) {
+    Column (align: AlignItems::Stretch, padding: (12, 8), gap: 8) {
         Row (align: AlignItems::Center) {
             Text ("Layers", font_size: 14)
             Spacer ()

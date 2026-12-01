@@ -164,7 +164,7 @@ For a full comparison of `#[model]`, `Signal<T>`, `#[component]`, `#[compose]`, 
 
 ## Reusable styles {#reusable-styles}
 
-`style!` produces a typed `StylePreset` of declared fields—including `frame: 24`, `frame: (w, h)`, `padding: 12`, `padding: (h, v)`, `border: (color, width)`, implicit `Position::Absolute` on `left`/`top`, and integer flex factors (`grow: 1`, `shrink: 0`). Presets built from literals, `ColorToken::*`, `Color::rgb(...)`, `Dimension::*`, `Padding::px(...)`, and `ParagraphStyle::label()` are `const`-evaluable and live in read-only memory without runtime construction. Apply a preset with `style:` and override individual fields directly on the widget.
+`style!` produces a typed `StylePreset` of declared fields—including `frame: 24`, `frame: (w, h)`, `padding: 12`, `padding: (h, v)`, `border: (color, width)`, `gap: 8`, implicit `Position::Absolute` on `left`/`top`, `text_align` / `text_wrap` / `overflow` / `max_lines`, and integer flex factors (`grow: 1`, `shrink: 0`). Presets built from literals, `ColorToken::*`, `Color::rgb(...)`, `Dimension::*`, `Padding::px(...)`, and `const` `ParagraphStyle` presets/builders are `const`-evaluable and live in read-only memory without runtime construction. Apply a preset with `style:` and override individual fields directly on the widget.
 
 ```rust,ignore
 const STEP: StylePreset = style!(
@@ -176,7 +176,7 @@ const STEP: StylePreset = style!(
 );
 
 ui! {
-    Row (column_gap: 4) {
+    Row (gap: 4) {
         Button (style: STEP, text: "-")
         Button (style: STEP, height: 48, text: "+")
     }

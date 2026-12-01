@@ -1,6 +1,5 @@
 use super::model::{Route, Scene};
 use super::style::*;
-use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
 use crate::prelude::*;
 use crate::ui::widgets::{Button, Placeholder, Slider, Switch, Text, TextInput};
 use crate::ui::widgets::{
@@ -55,9 +54,8 @@ pub(super) fn artwork(index: u8) -> Entity {
     }
 }
 
-fn page_action() -> StylePreset {
-    style!(frame: (Dimension::FULL, 44), border_radius: 12, font_size: 14)
-}
+const PAGE_ACTION: StylePreset =
+    style!(frame: (Dimension::FULL, 44), border_radius: 12, font_size: 14);
 
 #[compose]
 pub(super) fn home(path: model!(NavigationPath<Route>)) -> Entity {
@@ -74,7 +72,7 @@ pub(super) fn home(path: model!(NavigationPath<Route>)) -> Entity {
             Button (
                 id: "pages_explore",
                 text: "Explore the collection  >",
-                style: page_action(),
+                style: PAGE_ACTION,
                 normal_color: INK,
                 pressed_color: MUTED,
                 text_color: CARD
@@ -116,10 +114,7 @@ fn library(path: model!(NavigationPath<Route>)) -> Entity {
                 font_size: 13,
                 text_color: MUTED
             )
-            Column (id: "pages_collection", grow: 1, gap: 10, clip_children: true) [
-                ScrollOffset::default(),
-                ScrollConfig::default(),
-            ] {
+            Scroll (id: "pages_collection", gap: 10) {
                 walk PLACES.iter().enumerate() with entry {
                     place_card (path.clone(), entry.0 as u8)
                 }
@@ -177,7 +172,7 @@ fn place(path: model!(NavigationPath<Route>), index: u8) -> Entity {
             )
             Button (
                 text: "Write a note  >",
-                style: page_action(),
+                style: PAGE_ACTION,
                 normal_color: MINT,
                 pressed_color: LINE,
                 text_color: INK
