@@ -5,7 +5,7 @@ use crate::prelude::*;
 use crate::render::scene::{LineCap, LineJoin, Paint};
 use crate::types::Transform;
 use crate::ui::Theme;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 /// One row of samples; `kind` picks caps, joins, dashes or widths.
 #[crate::component]
@@ -163,14 +163,14 @@ pub fn build_widgets() {
                 height: 28,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 "Caps, joins, dashes and widths",
                 height: 18,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Column (
                 grow: 1,
@@ -186,7 +186,7 @@ pub fn build_widgets() {
                     height: 18,
                     font_size: 12,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 StrokeStyles (kind: 0, height: 48)
                 Text (
@@ -194,7 +194,7 @@ pub fn build_widgets() {
                     height: 18,
                     font_size: 12,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 StrokeStyles (kind: 1, height: 48)
                 Text (
@@ -202,7 +202,7 @@ pub fn build_widgets() {
                     height: 18,
                     font_size: 12,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 StrokeStyles (kind: 2, height: 48)
                 Text (
@@ -210,7 +210,7 @@ pub fn build_widgets() {
                     height: 18,
                     font_size: 12,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 StrokeStyles (kind: 3, height: 48)
             }

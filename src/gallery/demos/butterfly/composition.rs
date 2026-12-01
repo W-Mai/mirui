@@ -2,7 +2,7 @@ use super::motion::{DriftX, DriftY, Flap};
 use super::state::Butterfly;
 use crate::anim::{Motion, PlayMode, Tween, ease};
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 /// A full turn, from 0 to 360 degrees, every `period_ms`, forever.
 fn turn_every(period_ms: u16) -> Motion {
@@ -39,7 +39,7 @@ pub fn build_widgets() {
                     grow: 1,
                     font_size: 16,
                     text_color: ColorToken::OnSurface,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     "Vector, live",

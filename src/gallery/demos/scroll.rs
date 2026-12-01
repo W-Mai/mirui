@@ -1,6 +1,6 @@
 use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 #[compose]
 pub fn build_widgets() {
@@ -29,7 +29,7 @@ pub fn build_widgets() {
                 max_width: 420,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Column (
                 width: Dimension::FULL,
@@ -68,7 +68,7 @@ pub fn build_widgets() {
                             height: 24,
                             font_size: 15,
                             text_color: ColorToken::OnSurface,
-                            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                            paragraph: ParagraphStyle::label_start()
                         )
                     }
                 }

@@ -1,6 +1,6 @@
 use super::render::ClipPath;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 #[compose]
 pub fn build_widgets() {
@@ -16,14 +16,14 @@ pub fn build_widgets() {
                 height: 28,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 "One boundary, four layers",
                 frame: (Dimension::FULL, 18),
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             ClipPath (
                 grow: 1.0,

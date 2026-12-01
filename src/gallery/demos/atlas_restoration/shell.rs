@@ -291,7 +291,7 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             frame: (108, 14),
             font_size: 10,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -304,7 +304,7 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             frame: (28, 14),
             font_size: 10,
             text_color: APRICOT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -317,7 +317,7 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             frame: (110, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -335,7 +335,7 @@ fn compose_header(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             frame: (138, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -392,7 +392,7 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             height: ${ cell_size(model.level_index()) },
             font_size: 10,
             text_color: ${ clue_color(model.matched_lines(), 0) },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -413,7 +413,7 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             height: ${ cell_size(model.level_index()) },
             font_size: 10,
             text_color: ${ clue_color(model.matched_lines(), 1) },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -434,7 +434,7 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             height: ${ cell_size(model.level_index()) },
             font_size: 10,
             text_color: ${ clue_color(model.matched_lines(), 2) },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -455,7 +455,7 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             height: ${ cell_size(model.level_index()) },
             font_size: 10,
             text_color: ${ clue_color(model.matched_lines(), 3) },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -476,7 +476,7 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             height: ${ cell_size(model.level_index()) },
             font_size: 10,
             text_color: ${ clue_color(model.matched_lines(), 4) },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -497,7 +497,7 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             height: ${ cell_size(model.level_index()) },
             font_size: 10,
             text_color: ${ clue_color(model.matched_lines(), 5) },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -518,7 +518,7 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             height: ${ cell_size(model.level_index()) },
             font_size: 10,
             text_color: ${ clue_color(model.matched_lines(), 6) },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -539,7 +539,7 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             height: ${ cell_size(model.level_index()) },
             font_size: 10,
             text_color: ${ clue_color(model.matched_lines(), 7) },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -560,7 +560,7 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             height: ${ cell_size(model.level_index()) },
             font_size: 10,
             text_color: ${ clue_color(model.matched_lines(), 8) },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -581,7 +581,7 @@ fn compose_row_clues(model: model!(PictureModel), expedition: model!(ExpeditionU
             height: ${ cell_size(model.level_index()) },
             font_size: 10,
             text_color: ${ clue_color(model.matched_lines(), 9) },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     }
 }
@@ -956,7 +956,7 @@ fn compose_tools(model: model!(PictureModel), expedition: model!(ExpeditionUiMod
             frame: (462, 18),
             font_size: 10,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -1142,7 +1142,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                         height: 22,
                         font_size: 10,
                         text_color: TEXT,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Button (
                         "×",
@@ -1168,7 +1168,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                     height: 14,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Row (height: 26, column_gap: 7) {
                     View (id: "picture_map_chapter_0", grow: 1, height: 25) {
@@ -1197,7 +1197,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                     height: 16,
                     font_size: 10,
                     text_color: APRICOT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${ CHAPTER_MECHANICS[usize::from(expedition.chapter())] },
@@ -1206,7 +1206,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                     height: 14,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Row (height: 58, column_gap: 7) {
                     View (id: "picture_map_level_0", grow: 1, height: 57) {
@@ -1233,7 +1233,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                     height: 16,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
             }
         } on Tap { }
@@ -1248,7 +1248,7 @@ fn rule_line(line: Phrase, color: Color) -> Entity {
             height: 17,
             font_size: 10,
             text_color: color,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -1283,7 +1283,7 @@ fn compose_rules_panel(expedition: model!(ExpeditionUiModel)) -> Entity {
                         height: 22,
                         font_size: 10,
                         text_color: APRICOT,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Button (
                         "×",
@@ -1511,7 +1511,7 @@ fn compose_summary_panel(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${
@@ -1526,7 +1526,7 @@ fn compose_summary_panel(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${
@@ -1541,7 +1541,7 @@ fn compose_summary_panel(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${
@@ -1556,7 +1556,7 @@ fn compose_summary_panel(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${
@@ -1571,7 +1571,7 @@ fn compose_summary_panel(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${
@@ -1586,7 +1586,7 @@ fn compose_summary_panel(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Row (height: 27, column_gap: 5) {
                     summary_tab (expedition, 0)

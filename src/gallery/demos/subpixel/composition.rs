@@ -1,6 +1,6 @@
 use super::state::{BAR_H, BAR_MARGIN, BAR_W, BarState, START_Y};
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 #[compose]
 pub fn build_widgets() {
@@ -33,14 +33,14 @@ pub fn build_widgets() {
                         grow: 1,
                         font_size: 13,
                         text_color: ColorToken::Error,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Text (
                         "Q24.8 subpixel",
                         grow: 1,
                         font_size: 13,
                         text_color: ColorToken::Secondary,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+                        paragraph: ParagraphStyle::label_end()
                     )
                 }
                 View (

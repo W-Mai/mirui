@@ -3,7 +3,7 @@ use super::style::tile_color;
 use crate::anim::{PlayMode, Tween, ease};
 use crate::prelude::*;
 use crate::ui::widgets::{
-    BackgroundBlur, DropGlow, DropShadow, MirrorOf, ParagraphStyle, TemporalMix, Text, TextAlign,
+    BackgroundBlur, DropGlow, DropShadow, MirrorOf, ParagraphStyle, TemporalMix, Text,
     WidgetTransform,
 };
 
@@ -22,7 +22,7 @@ pub fn build_widgets() {
                 max_width: 900,
                 font_size: 18,
                 text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Row (
                 id: "effect_panel_grid",
@@ -47,7 +47,7 @@ pub fn build_widgets() {
                         height: 16,
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Row (grow: 1, align: AlignItems::Center, column_gap: 8) {
                         Text (
@@ -86,7 +86,7 @@ pub fn build_widgets() {
                         height: 16,
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Row (grow: 1, align: AlignItems::Center, column_gap: 8) {
                         View (
@@ -122,7 +122,7 @@ pub fn build_widgets() {
                         height: 16,
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Column (
                         id: "effect_blur_stage",
@@ -173,7 +173,7 @@ pub fn build_widgets() {
                         height: 16,
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Row (grow: 1, column_gap: 10) {
                         View (grow: 1) {

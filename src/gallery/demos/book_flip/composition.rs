@@ -1,7 +1,7 @@
 use super::state::Page;
 use crate::prelude::*;
 use crate::types::Transform3D;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign, TransformOrigin, WidgetTransform3D};
+use crate::ui::widgets::{ParagraphStyle, Text, TransformOrigin, WidgetTransform3D};
 
 #[compose]
 pub fn build_widgets() {
@@ -19,7 +19,7 @@ pub fn build_widgets() {
                 max_width: 440,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Row (
                 id: "book_flip_spread",

@@ -1,7 +1,7 @@
 use super::render::Field;
 use super::state::Swarm;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 #[compose]
 pub fn build_widgets(swarm: model!(Swarm)) {
@@ -26,7 +26,7 @@ pub fn build_widgets(swarm: model!(Swarm)) {
                     grow: 1,
                     font_size: 16,
                     text_color: ColorToken::OnSurface,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     "12 nodes",

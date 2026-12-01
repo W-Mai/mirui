@@ -1,7 +1,7 @@
 use super::render::Field;
 use super::state::Orbit;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 #[compose]
 pub fn build_widgets(orbit: model!(Orbit)) {
@@ -26,7 +26,7 @@ pub fn build_widgets(orbit: model!(Orbit)) {
                     grow: 1,
                     font_size: 16,
                     text_color: ColorToken::OnSurface,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     "Fixed, live",

@@ -1,7 +1,7 @@
 use super::motion::AnimateX;
 use crate::anim::{PlayMode, Tween, ease};
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 #[compose]
 pub fn build_widgets() {
@@ -31,7 +31,7 @@ pub fn build_widgets() {
                         grow: 1,
                         font_size: 13,
                         text_color: ColorToken::OnSurfaceVariant,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Text (
                         "Ping-pong",

@@ -22,18 +22,18 @@ use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 
 fn label_style() -> ParagraphStyle {
-    ParagraphStyle::label().with_align(TextAlign::Start)
+    ParagraphStyle::label_start()
 }
 
 fn end_style() -> ParagraphStyle {
-    ParagraphStyle::label().with_align(TextAlign::End)
+    ParagraphStyle::label_end()
 }
 
 fn centered() -> ParagraphStyle {
-    ParagraphStyle::label().with_align(TextAlign::Center)
+    ParagraphStyle::label()
 }
 
 /// A control that cannot act looks idle even when it is the highlighted one.

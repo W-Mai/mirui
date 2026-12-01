@@ -1,7 +1,7 @@
 use super::motion::Spinner;
 use crate::prelude::*;
 use crate::types::Transform;
-use crate::ui::widgets::{Image, ParagraphStyle, Text, TextAlign, WidgetTransform};
+use crate::ui::widgets::{Image, ParagraphStyle, Text, WidgetTransform};
 
 #[compose]
 pub fn build_widgets() {
@@ -18,7 +18,7 @@ pub fn build_widgets() {
                 max_width: 440,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Row (
                 width: Dimension::FULL,

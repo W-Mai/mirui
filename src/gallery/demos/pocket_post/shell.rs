@@ -18,7 +18,7 @@ use crate::gallery::play::post::{
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
 const STATION_LETTERS: [&str; 3] = ["A", "B", "C"];
@@ -305,7 +305,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             frame: (70, 20),
             font_size: 10,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -318,7 +318,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             frame: (92, 20),
             font_size: 10,
             text_color: ACCENT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -336,7 +336,7 @@ fn compose_header(model: model!(PostModel)) -> Entity {
             frame: (92, 20),
             font_size: 10,
             text_color: MUTED,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -432,7 +432,7 @@ fn station_labels(station: usize) -> Entity {
             frame: 14,
             font_size: 10,
             text_color: STATION_COLORS[station],
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -443,7 +443,7 @@ fn station_labels(station: usize) -> Entity {
             frame: (64, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -496,7 +496,7 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 frame: (24, 14),
                 font_size: 10,
                 text_color: STATION_COLORS[0],
-                paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${ format_args!("{}", model.arrivals() [1]) },
@@ -507,7 +507,7 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 frame: (24, 14),
                 font_size: 10,
                 text_color: STATION_COLORS[1],
-                paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${ format_args!("{}", model.arrivals() [2]) },
@@ -518,7 +518,7 @@ fn compose_route_labels(model: model!(PostModel)) -> Entity {
                 frame: (24, 14),
                 font_size: 10,
                 text_color: STATION_COLORS[2],
-                paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+                paragraph: ParagraphStyle::label_end()
             )
         }
     }
@@ -545,7 +545,7 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
                 top: FOOT_TOP,
                 frame: (34, 14),
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ destination_letter(model.queued_slots()[0]) },
@@ -605,7 +605,7 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
                 top: FOOT_TOP,
                 frame: (76, 14),
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${
@@ -623,7 +623,7 @@ fn compose_foot(model: model!(PostModel)) -> Entity {
                 top: FOOT_TOP,
                 frame: (214, 14),
                 text_color: ${ if model.missed() > 0 && model.started() { MISS } else { ACCENT } },
-                paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+                paragraph: ParagraphStyle::label_end()
             )
         }
     }
@@ -736,7 +736,7 @@ fn compose_shift_list(model: model!(PostModel)) -> Entity {
                 frame: (88, 18),
                 font_size: 10,
                 text_color: STATION_COLORS[0],
-                paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+                paragraph: ParagraphStyle::label_end()
             )
             shift_tile (model, 0, 29, 82)
             shift_tile (model, 1, 172, 82)
@@ -756,7 +756,7 @@ fn compose_shift_list(model: model!(PostModel)) -> Entity {
                 frame: (420, 14),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
         }
     }
@@ -775,7 +775,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             frame: (175, 48),
             font_size: 35,
             text_color: ACCENT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -788,7 +788,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             frame: (130, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -807,7 +807,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             frame: (170, 15),
             font_size: 10,
             text_color: ${ if model.new_best() { ACCENT } else { MUTED } },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -826,7 +826,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             frame: (134, 22),
             font_size: 20,
             text_color: STATION_COLORS[0],
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -845,7 +845,7 @@ fn compose_summary(model: model!(PostModel)) -> Entity {
             frame: (134, 16),
             font_size: 10,
             text_color: ${ if model.missed() > 0 { MISS } else { MUTED } },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -905,7 +905,7 @@ fn compose_reset(model: model!(PostModel)) -> Entity {
             frame: (420, 18),
             font_size: 10,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -975,7 +975,7 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
                 frame: (290, 22),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${
@@ -991,7 +991,7 @@ fn compose_modal(model: model!(PostModel)) -> Entity {
                 frame: (390, 15),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Button (
                 "×",

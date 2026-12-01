@@ -5,7 +5,7 @@ use crate::app::plugins::StdInstantClockPlugin;
 #[cfg(feature = "std")]
 use crate::prelude::plugin::FpsSummaryPlugin;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, TabBar, TabContent, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, TabBar, TabContent, Text};
 use alloc::format;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -38,7 +38,7 @@ pub fn build_widgets() {
         height: 30,
         font_size: 22,
         text_color: ColorToken::OnSurface,
-        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+        paragraph: ParagraphStyle::label_start()
     );
 
     //~focus-start
@@ -62,7 +62,7 @@ pub fn build_widgets() {
                 max_width: 480,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             TabBar (
                 id: "tabbar_demo_tabs",

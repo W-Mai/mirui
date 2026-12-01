@@ -221,7 +221,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             frame: (80, 14),
             font_size: 10,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -234,7 +234,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             frame: (28, 14),
             font_size: 10,
             text_color: LAVENDER,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -247,7 +247,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             frame: (100, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -266,7 +266,7 @@ fn compose_header(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             frame: (180, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -601,7 +601,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                         height: 22,
                         font_size: 10,
                         text_color: TEXT,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Button (
                         "×",
@@ -627,7 +627,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     height: 14,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Row (height: 26, column_gap: 7) {
                     View (id: "fold_map_chapter_0", grow: 1, height: 25) {
@@ -656,7 +656,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     height: 16,
                     font_size: 10,
                     text_color: LAVENDER,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${ CHAPTER_MECHANICS[usize::from(expedition.chapter())] },
@@ -665,7 +665,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     height: 14,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Row (height: 58, column_gap: 7) {
                     View (id: "fold_map_level_0", grow: 1, height: 57) {
@@ -692,7 +692,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     height: 16,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
             }
         } on Tap { }
@@ -707,7 +707,7 @@ fn rule_line(line: Phrase, color: Color) -> Entity {
             height: 17,
             font_size: 10,
             text_color: color,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -742,7 +742,7 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
                         height: 22,
                         font_size: 10,
                         text_color: LAVENDER,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Button (
                         "×",
@@ -967,7 +967,7 @@ fn compose_summary_overlay(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${
@@ -982,7 +982,7 @@ fn compose_summary_overlay(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${
@@ -997,7 +997,7 @@ fn compose_summary_overlay(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${
@@ -1012,7 +1012,7 @@ fn compose_summary_overlay(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${
@@ -1027,7 +1027,7 @@ fn compose_summary_overlay(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${
@@ -1042,7 +1042,7 @@ fn compose_summary_overlay(
                     height: 17,
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Row (height: 27, column_gap: 5) {
                     summary_tab (expedition, 0)

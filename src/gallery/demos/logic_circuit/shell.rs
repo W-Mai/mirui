@@ -34,15 +34,15 @@ const HELP: Phrase = tr!(
 );
 
 fn label_style() -> ParagraphStyle {
-    ParagraphStyle::label().with_align(TextAlign::Start)
+    ParagraphStyle::label_start()
 }
 
 fn centered() -> ParagraphStyle {
-    ParagraphStyle::label().with_align(TextAlign::Center)
+    ParagraphStyle::label()
 }
 
 fn end_style() -> ParagraphStyle {
-    ParagraphStyle::label().with_align(TextAlign::End)
+    ParagraphStyle::label_end()
 }
 
 /// A column of a table: one value per line from the top.

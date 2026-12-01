@@ -11,7 +11,7 @@ use self::render::{GlassToggle, glass_render};
 use self::state::GlassModel;
 use crate::ecs::DeltaTimeMs;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 pub const DEMO_SIZE: crate::gallery::DemoSize = crate::gallery::DemoSize::at_least(320, 320);
 pub const VIEWPORT: (u16, u16) = (760, 520);
@@ -80,7 +80,7 @@ fn build_widgets(model: model!(GlassModel)) {
                 frame: (Dimension::FULL, 16),
                 font_size: 9,
                 text_color: ${ model.hint_color() },
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Center)
+                paragraph: ParagraphStyle::label()
             ) [
                 crate::ui::IgnoreHitTest,
             ]

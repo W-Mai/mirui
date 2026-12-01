@@ -12,7 +12,7 @@ use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
 /// Where the board sits; the result card covers the same box.
@@ -219,7 +219,7 @@ fn compose_header(model: model!(LumenModel)) -> Entity {
                 frame: (56, 20),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ LevelTitle(model.level_index()) },
@@ -228,7 +228,7 @@ fn compose_header(model: model!(LumenModel)) -> Entity {
                 frame: (112, 20),
                 font_size: 10,
                 text_color: ACCENT,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${
@@ -243,7 +243,7 @@ fn compose_header(model: model!(LumenModel)) -> Entity {
                 height: 20,
                 font_size: 10,
                 text_color: ${ note_color(model.note()) },
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
         }
     }
@@ -288,7 +288,7 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
                 height: 12,
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{:02}", model.moves().min(99)) },
@@ -297,7 +297,7 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
                 height: 36,
                 font_size: 30,
                 text_color: ACCENT,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{} {}", tr!(en : "PAR", zh : "最少"), model.par()) },
@@ -306,7 +306,7 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
                 height: 12,
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             View (id: "lumen_live_stars", frame: (66, 18)) [
                 LumenStars {
@@ -331,7 +331,7 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
                 height: 12,
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ LampCount(model.lamp_count()) },
@@ -340,7 +340,7 @@ fn compose_readout(model: model!(LumenModel)) -> Entity {
                 height: 12,
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
         }
     }
@@ -533,14 +533,14 @@ fn level_set(model: model!(LumenModel), set: usize) -> Entity {
                     height: 16,
                     font_size: 10,
                     text_color: ACCENT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     SETS[set].rule,
                     height: 14,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
             }
             level_tile (model, set * SET_SIZE)
@@ -582,7 +582,7 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
                         height: 20,
                         font_size: 10,
                         text_color: ACCENT,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Text (
                         text: ${
@@ -595,7 +595,7 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
                         frame: (90, 18),
                         font_size: 10,
                         text_color: ACCENT,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+                        paragraph: ParagraphStyle::label_end()
                     )
                     Button (
                         "×",
@@ -621,7 +621,7 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
                     height: 14,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
             }
         } on Tap { }

@@ -4,7 +4,7 @@ use crate::core::i18n::{Locale, Phrase, locale};
 use crate::gallery::play::marble::{MarbleModel, Page};
 use crate::prelude::*;
 use crate::tr;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
 #[cfg(feature = "audio")]
@@ -197,7 +197,7 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
                 frame: (66, 14),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             compose_tabs (model)
             View (grow: 1, height: 24)
@@ -339,7 +339,7 @@ fn compose_status(model: model!(MarbleModel)) -> Entity {
                 height: 14,
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${
@@ -357,7 +357,7 @@ fn compose_status(model: model!(MarbleModel)) -> Entity {
                 frame: (196, 14),
                 font_size: 10,
                 text_color: LIME,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+                paragraph: ParagraphStyle::label_end()
             )
         }
     }

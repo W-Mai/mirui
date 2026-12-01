@@ -6,8 +6,8 @@ use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
 use mirui::prelude::*;
 use mirui::ui::icons::ICON_CHECK;
 use mirui::ui::widgets::{
-    Button, FollowBounds, Icon, ParagraphStyle, Placeholder, Text, TextAlign, TextDocument,
-    TextEditing, TextInput,
+    Button, FollowBounds, Icon, ParagraphStyle, Placeholder, Text, TextDocument, TextEditing,
+    TextInput,
 };
 
 #[derive(Clone, Copy)]
@@ -101,7 +101,7 @@ fn task_row(
                             grow: 1,
                             min_width: 0,
                             height: 22,
-                            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                            paragraph: ParagraphStyle::label_start()
                         )
                     }
                 } on Tap { task.toggle(); }

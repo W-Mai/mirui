@@ -16,7 +16,7 @@ use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
 /// The glider tool shows the way its next glider will fly.
@@ -121,7 +121,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             frame: (62, 20),
             font_size: 10,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -134,7 +134,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             frame: (52, 20),
             font_size: 10,
             text_color: ACTIVE,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -147,7 +147,7 @@ fn compose_header(model: model!(MossModel)) -> Entity {
             frame: (44, 20),
             font_size: 10,
             text_color: MUTED,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -362,7 +362,7 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
                 frame: (420, 14),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(
@@ -376,7 +376,7 @@ fn compose_seeds(model: model!(MossModel)) -> Entity {
                 frame: (420, 14),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Button (
                 id: "moss_clear",
@@ -481,7 +481,7 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
                 frame: (390, 22),
                 font_size: 10,
                 text_color: ACTIVE,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${
@@ -498,7 +498,7 @@ fn compose_modal(model: model!(MossModel)) -> Entity {
                 frame: (410, 15),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Button (
                 "×",

@@ -13,7 +13,7 @@ use crate::ui::Style;
 use crate::ui::layout::{AlignItems, FlexDirection, JustifyContent, LayoutStyle, Padding};
 use crate::ui::property::prop;
 use crate::ui::theme::ColorToken;
-use crate::ui::widgets::{Button, ParagraphStyle, ProgressBar, Slider, Switch, Text, TextAlign};
+use crate::ui::widgets::{Button, ParagraphStyle, ProgressBar, Slider, Switch, Text};
 
 #[crate::model]
 struct Controls {
@@ -111,7 +111,7 @@ where
                         font_size: 20.into(),
                         ..row_style(32)
                     })
-                    .paragraph(ParagraphStyle::label().with_align(TextAlign::Start)),
+                    .paragraph(ParagraphStyle::label_start()),
             );
             c.spawn(
                 Text::build("Level and notifications")
@@ -120,7 +120,7 @@ where
                         text_color: ColorToken::OnSurfaceVariant.into(),
                         ..row_style(26)
                     })
-                    .paragraph(ParagraphStyle::label().with_align(TextAlign::Start)),
+                    .paragraph(ParagraphStyle::label_start()),
             );
             let source = controls.clone();
             c.spawn(
@@ -156,7 +156,7 @@ where
                                 },
                                 ..Default::default()
                             })
-                            .paragraph(ParagraphStyle::label().with_align(TextAlign::Start)),
+                            .paragraph(ParagraphStyle::label_start()),
                     );
                     let source = controls.clone();
                     row.spawn(

@@ -18,7 +18,7 @@ use mirui::ui::widgets::navigation::{
 use mirui::ui::widgets::page_view::{self, CreatePage as ViewCreatePage, PageView};
 use mirui::ui::widgets::{
     Button, Checkbox, FollowBounds, ParagraphStyle, Placeholder, ProgressBar, Slider, Switch, Text,
-    TextAlign, TextDocument, TextEditing, TextInput, TextOverflow, TextWrap,
+    TextDocument, TextEditing, TextInput, TextOverflow, TextWrap,
 };
 use mirui::ui::{Outputs, WidgetTexture};
 
@@ -610,7 +610,7 @@ fn mini_storage_scene(counter: model!(SavedCount)) {
                     height: 20,
                     font_size: 13,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${ format_args!("Saved: {}", counter.value()) },
@@ -618,7 +618,7 @@ fn mini_storage_scene(counter: model!(SavedCount)) {
                     grow: 1,
                     font_size: 20,
                     height: 28,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+                    paragraph: ParagraphStyle::label_end()
                 )
             }
             Row (height: 40, column_gap: 8) {
@@ -682,7 +682,7 @@ fn reactive_scene(gauge: model!(Gauge)) {
                     height: 20,
                     font_size: 14,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     text: ${ format_args!("{} %", gauge.level()) },
@@ -690,7 +690,7 @@ fn reactive_scene(gauge: model!(Gauge)) {
                     grow: 1,
                     font_size: 22,
                     height: 28,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+                    paragraph: ParagraphStyle::label_end()
                 )
             }
             View (
@@ -773,7 +773,7 @@ fn layout_scene(deck: model!(FlexDeck)) {
                     height: 22,
                     font_size: 13,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Button (
                     "Toggle width",
@@ -870,7 +870,7 @@ fn spring_scene(tabs: model!(SpringTabs), reduced: bool) {
                 height: 22,
                 font_size: 13,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Row (
                 height: 52,
@@ -927,7 +927,7 @@ fn spring_scene(tabs: model!(SpringTabs), reduced: bool) {
                 height: 20,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
         }
     };
@@ -1021,7 +1021,7 @@ fn vector_scene() {
                 height: 20,
                 font_size: 13,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Row (
                 grow: 1,
@@ -1136,7 +1136,7 @@ fn curve_scene(route: model!(CurveRoute)) {
                     height: 22,
                     font_size: 13,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Button (
                     "Slide +14",
@@ -1479,7 +1479,7 @@ fn typo_range_scene(state: model!(RangeControl)) {
                     height: 20,
                     font_size: 12,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Button (
                     "Offset +12",
@@ -1834,7 +1834,7 @@ fn editor_shared_scene(form: model!(SearchForm)) {
                     height: 20,
                     font_size: 12,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Button (
                     "Set 'SPI'",
@@ -1996,7 +1996,7 @@ fn nav_stack_scene(path: model!(NavigationPath<StackRoute>), reduced: bool) {
                 height: 20,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             NavigationStack (
                 path: path.clone(),
@@ -2399,7 +2399,7 @@ fn porting_inspector_scene(probe: model!(SurfaceProbe)) {
                 height: 18,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
         }
     };

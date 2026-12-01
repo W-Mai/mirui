@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::ui::OffscreenRender;
 use crate::ui::widgets::{
     Button, Checkbox, Image, LazyList, ParagraphStyle, ProgressBar, Slider, Switch, TabBar,
-    TabContent, Text, TextAlign,
+    TabContent, Text,
 };
 
 const ITEM_COUNT: u32 = 50;
@@ -43,14 +43,14 @@ pub fn build_widgets() {
                     frame: (Dimension::FULL, 28),
                     font_size: 20,
                     text_color: ColorToken::OnSurface,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     "List, controls and live theme",
                     frame: (Dimension::FULL, 18),
                     font_size: 12,
                     text_color: ColorToken::OnSurfaceVariant,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
             }
             TabBar (
@@ -119,7 +119,7 @@ pub fn build_widgets() {
                             height: 24,
                             font_size: 16,
                             text_color: ColorToken::OnSurface,
-                            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                            paragraph: ParagraphStyle::label_start()
                         )
                         Switch (
                             id: "widgets_switch",
@@ -135,7 +135,7 @@ pub fn build_widgets() {
                         frame: (Dimension::FULL, 16),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Slider (
                         id: "widgets_slider",
@@ -183,7 +183,7 @@ pub fn build_widgets() {
                             height: 24,
                             font_size: 14,
                             text_color: ColorToken::OnSurface,
-                            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                            paragraph: ParagraphStyle::label_start()
                         )
                         Checkbox (
                             frame: 24,
@@ -215,14 +215,14 @@ pub fn build_widgets() {
                         frame: (Dimension::FULL, 28),
                         font_size: 18,
                         text_color: ColorToken::OnSurface,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Text (
                         "Primary",
                         frame: (Dimension::FULL, 16),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     View (
                         frame: (Dimension::FULL, 44),
@@ -234,7 +234,7 @@ pub fn build_widgets() {
                         frame: (Dimension::FULL, 16),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     View (
                         frame: (Dimension::FULL, 44),
@@ -246,7 +246,7 @@ pub fn build_widgets() {
                         frame: (Dimension::FULL, 20),
                         font_size: 12,
                         text_color: ColorToken::OnSurfaceVariant,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                 }
             }

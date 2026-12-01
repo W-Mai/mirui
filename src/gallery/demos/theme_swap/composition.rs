@@ -2,7 +2,7 @@ use super::state::{ACCENT, ThemeChoice};
 use crate::prelude::*;
 use crate::ui::widgets::{
     Button, Checkbox, ParagraphStyle, Placeholder, ProgressBar, Slider, Switch, TabBar, Text,
-    TextAlign, TextInput,
+    TextInput,
 };
 
 const THEME_BUTTON: StylePreset = style!(grow: 1, height: 40, border_radius: 20);
@@ -26,7 +26,7 @@ pub fn build_widgets() {
     let control_label = style!(
     frame: (64, 38),
     text_color: ColorToken::OnSurfaceVariant,
-    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+    paragraph: ParagraphStyle::label_start()
     );
     let tab_label =
         style!(grow: 1, text_color: ColorToken::OnSurface, paragraph: ParagraphStyle::label());
@@ -43,7 +43,7 @@ pub fn build_widgets() {
                 max_width: 480,
                 font_size: 18,
                 text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Row (
                 frame: (Dimension::FULL, 40),

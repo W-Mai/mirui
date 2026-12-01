@@ -5,7 +5,7 @@ use crate::ui;
 use crate::ui::icons::{ICON_CIRCLE, ICON_HEART, ICON_PLAY, ICON_PLUS, ICON_STAR};
 use crate::ui::theme::{ColorToken, ThemedColor};
 use crate::ui::widgets::icon::Icon;
-use crate::ui::widgets::{Image, ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{Image, ParagraphStyle, Text};
 
 #[compose]
 pub fn build_widgets() {
@@ -22,14 +22,14 @@ pub fn build_widgets() {
                 height: 26,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 "Static paths, live theme, retained motion",
                 height: 18,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Row (
                 id: "icon_gallery_grid",
@@ -57,7 +57,7 @@ pub fn build_widgets() {
                 height: 18,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Row (
                 id: "icon_gallery_motion",

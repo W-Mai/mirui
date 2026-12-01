@@ -4,7 +4,7 @@ use crate::gallery::play::marble::{MarbleModel, PALETTE, THEMES};
 use crate::gallery::play::paint::PlayPainter;
 use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 const SCENE_CARD_LEFT: i32 = 18;
 const SCENE_CARD_TOP: i32 = 24;
@@ -128,7 +128,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     frame: (112, 14),
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     THEMES[0].subtitle,
@@ -138,7 +138,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     frame: (112, 13),
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
             } on Tap { model.reset_scene(0); }
             View (
@@ -157,7 +157,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     frame: (112, 14),
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     THEMES[1].subtitle,
@@ -167,7 +167,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     frame: (112, 13),
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
             } on Tap { model.reset_scene(1); }
             View (
@@ -186,7 +186,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     frame: (112, 14),
                     font_size: 10,
                     text_color: TEXT,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Text (
                     THEMES[2].subtitle,
@@ -196,7 +196,7 @@ pub(super) fn marble_scenes_page(model: model!(MarbleModel)) -> Entity {
                     frame: (112, 13),
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
             } on Tap { model.reset_scene(2); }
         }

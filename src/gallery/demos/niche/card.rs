@@ -1,5 +1,5 @@
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 //~focus-start
 ui!(compose Card {
@@ -22,7 +22,7 @@ ui!(compose Card {
                     "(untitled)",
                     grow: 1.0,
                     text_color: ColorToken::OnPrimary,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
             }
         }

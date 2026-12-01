@@ -1,7 +1,7 @@
 #![allow(clippy::needless_update)]
 
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 use super::view::{Diamond, PALETTE};
 
@@ -21,7 +21,7 @@ pub fn build_widgets() {
                 max_width: 480,
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 "Static path, tap a tile to recolour",
@@ -29,7 +29,7 @@ pub fn build_widgets() {
                 max_width: 480,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Row (
                 id: "custom_view_tiles",

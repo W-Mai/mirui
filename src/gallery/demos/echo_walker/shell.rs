@@ -13,11 +13,11 @@ use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
 fn label() -> ParagraphStyle {
-    ParagraphStyle::label().with_align(TextAlign::Start)
+    ParagraphStyle::label_start()
 }
 
 fn action_color(enabled: bool) -> Color {
@@ -260,7 +260,7 @@ fn compose_header(model: model!(EchoModel)) -> Entity {
             frame: (142, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     }
 }

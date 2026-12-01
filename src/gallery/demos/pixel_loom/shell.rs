@@ -21,7 +21,7 @@ use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
 use crate::ui::clipboard::{ClipboardFinished, ClipboardOutcome};
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
 /// The title row's right side: the last clipboard result until the next
@@ -89,7 +89,7 @@ fn compose_header(model: model!(PixelModel)) -> Entity {
             frame: (64, 14),
             font_size: 10,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -109,7 +109,7 @@ fn compose_header(model: model!(PixelModel)) -> Entity {
             frame: (80, 14),
             font_size: 10,
             text_color: ${ if model.clipboard_status() == PixelClipboardStatus::Ready { MUTED } else { ACTIVE } },
-            paragraph: ParagraphStyle::label().with_align(TextAlign::End)
+            paragraph: ParagraphStyle::label_end()
         )
     }
 }
@@ -138,7 +138,7 @@ fn compose_preview(model: model!(PixelModel)) -> Entity {
             frame: (78, 13),
             font_size: 10,
             text_color: TEXT,
-            paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -548,7 +548,7 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 frame: (390, 24),
                 font_size: 20,
                 text_color: ACTIVE,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${
@@ -571,7 +571,7 @@ fn compose_modal(model: model!(PixelModel)) -> Entity {
                 frame: (410, 13),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Button (
                 "×",

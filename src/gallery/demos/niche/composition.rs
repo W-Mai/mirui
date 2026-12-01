@@ -1,6 +1,6 @@
 use super::card::Card;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 #[compose]
 pub fn build_widgets() {
@@ -24,7 +24,7 @@ pub fn build_widgets() {
                         "Alert",
                         grow: 1,
                         text_color: ColorToken::OnPrimary,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                 }
                 @body {

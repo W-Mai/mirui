@@ -2,7 +2,7 @@ use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 #[cfg(feature = "std")]
 use crate::prelude::plugin::InputFeedbackPlugin;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 fn section_style() -> StylePreset {
     style!(bg_color: ColorToken::SurfaceVariant, border_radius: 18, clip_children: true)
@@ -13,7 +13,7 @@ fn heading_style() -> StylePreset<Text> {
         height: 34,
         font_size: 13,
         text_color: ColorToken::OnSurfaceVariant,
-        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+        paragraph: ParagraphStyle::label_start()
     )
 }
 
@@ -57,7 +57,7 @@ pub fn build_widgets() {
                 frame: (Dimension::FULL, 30),
                 font_size: 20,
                 text_color: ColorToken::OnSurface,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             walk sections with title {
                 Column (style: section_style(), height: 200) {
@@ -103,7 +103,7 @@ pub fn build_widgets() {
                                 height: 24,
                                 font_size: 15,
                                 text_color: ColorToken::OnSurface,
-                                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                                paragraph: ParagraphStyle::label_start()
                             )
                         }
                     }

@@ -1,6 +1,6 @@
 use super::view::Shapes;
 use crate::prelude::*;
-use crate::ui::widgets::{ParagraphStyle, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Text};
 
 #[compose]
 pub fn build_widgets() {
@@ -35,7 +35,7 @@ pub fn build_widgets() {
                         grow: 1,
                         font_size: 16,
                         text_color: ColorToken::OnSurface,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Text (
                         "Tap to change the dial",

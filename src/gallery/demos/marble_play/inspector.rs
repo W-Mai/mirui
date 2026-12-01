@@ -4,7 +4,7 @@ use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::types::Fixed64;
-use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Slider, Text, TextAlign};
+use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Slider, Text};
 
 /// A ring around the swatch of the selected pad's colour.
 const SWATCH_RING: Color = Color::rgb(225, 233, 214);
@@ -52,7 +52,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         height: 20,
                         font_size: 10,
                         text_color: TEXT,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Button (
                         "×",
@@ -72,7 +72,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     height: 13,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Row (height: 20, column_gap: 8) {
                     Button (
@@ -137,7 +137,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         frame: (50, 18),
                         font_size: 10,
                         text_color: MUTED,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Button (
                         "-",
@@ -180,7 +180,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         frame: (50, 18),
                         font_size: 10,
                         text_color: MUTED,
-                        paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                        paragraph: ParagraphStyle::label_start()
                     )
                     Button (
                         text: ${ model.selected_timbre().label() },
@@ -202,7 +202,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     height: 13,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Slider (
                     id: "marble_bounce",
@@ -219,7 +219,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     height: 13,
                     font_size: 10,
                     text_color: MUTED,
-                    paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                    paragraph: ParagraphStyle::label_start()
                 )
                 Slider (
                     id: "marble_radius",

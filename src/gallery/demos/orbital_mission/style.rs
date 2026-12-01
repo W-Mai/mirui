@@ -1,5 +1,5 @@
 use crate::prelude::Color;
-use crate::ui::widgets::{ParagraphStyle, TextAlign};
+use crate::ui::widgets::ParagraphStyle;
 
 pub(super) const INK: Color = Color::rgb(24, 34, 45);
 pub(super) const BACKGROUND: Color = Color::rgb(239, 239, 233);
@@ -27,11 +27,11 @@ pub(super) const DV_BOX: (i32, i32) = (96, 44);
 pub(super) const ANGLE_BOX: (i32, i32) = (232, 38);
 
 pub(super) fn label_style() -> ParagraphStyle {
-    ParagraphStyle::label().with_align(TextAlign::Start)
+    ParagraphStyle::label_start()
 }
 
 pub(super) fn end_style() -> ParagraphStyle {
-    ParagraphStyle::label().with_align(TextAlign::End)
+    ParagraphStyle::label_end()
 }
 
 pub(super) fn center_style() -> ParagraphStyle {

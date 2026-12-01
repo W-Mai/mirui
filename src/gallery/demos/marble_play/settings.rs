@@ -6,7 +6,7 @@ use crate::gallery::play::paint::PlayPainter;
 use crate::prelude::*;
 use crate::tr;
 use crate::types::Fixed64;
-use crate::ui::widgets::{ParagraphStyle, Slider, Switch, Text, TextAlign};
+use crate::ui::widgets::{ParagraphStyle, Slider, Switch, Text};
 use core::fmt;
 
 /// `GRAVITY · 0.80 g` and `TEMPO · 96 BPM`, or `重力 0.80 g` and
@@ -87,7 +87,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 frame: (200, 14),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ SettingLabel::Tempo(model.bpm()) },
@@ -98,7 +98,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 frame: (200, 14),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(en : "TRAILS", zh : "轨迹"),
@@ -108,7 +108,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 frame: (260, 14),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(en : "HIT EFFECTS", zh : "撞击效果"),
@@ -118,7 +118,7 @@ pub(super) fn marble_settings_page(model: model!(MarbleModel)) -> Entity {
                 frame: (260, 14),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: ParagraphStyle::label().with_align(TextAlign::Start)
+                paragraph: ParagraphStyle::label_start()
             )
             Slider (
                 id: "marble_setting_gravity_control",
