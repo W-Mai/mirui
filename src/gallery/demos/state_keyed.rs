@@ -1,6 +1,6 @@
 extern crate alloc;
 
-use crate::gallery::sample_style::{centered_sample, primary_action};
+use crate::gallery::sample_style::{CENTERED_SAMPLE, PRIMARY_ACTION};
 use crate::prelude::*;
 use crate::ui::widgets::{Button, Text};
 
@@ -43,12 +43,12 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            style: centered_sample(),
+            style: CENTERED_SAMPLE,
             gap: 12
         ) {
             Button (
                 "Rotate keyed rows",
-                style: primary_action(),
+                style: PRIMARY_ACTION,
                 font_size: 15,
                 frame: (Dimension::FULL, 42),
                 max_width: 260,

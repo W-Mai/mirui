@@ -1,4 +1,4 @@
-use crate::gallery::sample_style::{primary_action, secondary_action};
+use crate::gallery::sample_style::{PRIMARY_ACTION, SECONDARY_ACTION};
 use crate::prelude::*;
 use crate::ui::widgets::{Button, ProgressBar, Text};
 
@@ -25,7 +25,7 @@ pub fn build_widgets() {
         ) {
             Button (
                 "Toggle branch",
-                style: primary_action(),
+                style: PRIMARY_ACTION,
                 frame: (Dimension::FULL, 42),
                 max_width: 220,
                 border_radius: 21,
@@ -50,7 +50,7 @@ pub fn build_widgets() {
             }
             Button (
                 "Cycle keyed layout",
-                style: secondary_action(),
+                style: SECONDARY_ACTION,
                 frame: (Dimension::FULL, 42),
                 max_width: 220,
                 border_radius: 21,

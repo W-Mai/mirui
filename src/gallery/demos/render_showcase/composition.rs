@@ -25,7 +25,7 @@ pub fn build_widgets() {
                 text_color: ColorToken::OnSurfaceVariant,
                 paragraph: ParagraphStyle::label_start()
             )
-            RenderShowcase (grow: 1.0)
+            RenderShowcase (grow: 1)
         }
     };
 }

@@ -8,10 +8,11 @@ use crate::ui::{Children, ComputedRect};
 #[crate::compose]
 fn panel() -> Entity {
     ui! {
-        Column(width: 80, height: 60, clip_children: true) [
-            ScrollOffset::default(), ScrollConfig::default(),
+        Column (width: 80, height: 60, clip_children: true) [
+            ScrollOffset::default(),
+            ScrollConfig::default(),
         ] {
-            View(width: 120, height: 150, shrink: 0.0)
+            View (width: 120, height: 150, shrink: 0)
         }
     }
 }
@@ -100,7 +101,9 @@ fn clipping_and_resizing_share_the_controller_extent_algorithm() {
     let (mut app, root, list) = setup();
     let child = app.world.get::<Children>(list).unwrap().0[0];
     app.compose(child, |cx| {
-        ui! { View(width: 200, height: 300, shrink: 0.0) }
+        ui! {
+            View (width: 200, height: 300, shrink: 0)
+        }
     });
     app.render().unwrap();
     assert_eq!(app.world.get::<ScrollBounds>(list).unwrap().max_y, 240);
@@ -123,7 +126,9 @@ fn failed_layout_keeps_last_published_scroll_geometry() {
         ..crate::text::TextLayoutLimits::default()
     });
     let input = app.compose(root, |cx| {
-        ui! { TextInput(width: 64, height: 20) }
+        ui! {
+            TextInput (width: 64, height: 20)
+        }
     });
     app.render().unwrap();
     let before = *app.world.get::<ScrollBounds>(list).unwrap();

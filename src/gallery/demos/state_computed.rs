@@ -1,7 +1,7 @@
 extern crate alloc;
 
 use crate::core::reactive::{Computed, Signal};
-use crate::gallery::sample_style::{centered_label, centered_sample, primary_action};
+use crate::gallery::sample_style::{CENTERED_LABEL, CENTERED_SAMPLE, PRIMARY_ACTION};
 use crate::prelude::*;
 use crate::ui::widgets::{Button, Text};
 
@@ -20,13 +20,13 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            style: centered_sample(),
+            style: CENTERED_SAMPLE,
             gap: 14
         ) {
             Text (
                 text: ${ format_args!("n × n = {}", label.get()) },
                 capacity: "n × n = ".len() + 11,
-                style: centered_label(),
+                style: CENTERED_LABEL,
                 max_width: 260,
                 height: 58,
                 font_size: 28,
@@ -34,7 +34,7 @@ pub fn build_widgets() {
             )
             Button (
                 "Increment n",
-                style: primary_action(),
+                style: PRIMARY_ACTION,
                 font_size: 16,
                 width: Dimension::FULL,
                 max_width: 180

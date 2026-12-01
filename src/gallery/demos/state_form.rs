@@ -1,7 +1,7 @@
 extern crate alloc;
 
 use crate::core::reactive::{Computed, Signal};
-use crate::gallery::sample_style::{centered_sample, primary_action};
+use crate::gallery::sample_style::{CENTERED_SAMPLE, PRIMARY_ACTION};
 use crate::prelude::*;
 use crate::ui::widgets::{Button, Checkbox, Placeholder, Text, TextEditing, TextInput};
 
@@ -25,7 +25,7 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            style: centered_sample(),
+            style: CENTERED_SAMPLE,
             gap: 12
         ) {
             Text (
@@ -68,7 +68,7 @@ pub fn build_widgets() {
                 Button (
                     "Ready to submit",
                     id: "state_form_submit_ready",
-                    style: primary_action(),
+                    style: PRIMARY_ACTION,
                     width: Dimension::FULL,
                     max_width: 280,
                     font_size: 16

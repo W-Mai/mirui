@@ -1,6 +1,6 @@
 use super::state::{PALETTE, ROW_H};
 use crate::gallery::sample_style::{
-    centered_label, centered_sample, primary_action, secondary_action, stepper_track,
+    CENTERED_LABEL, CENTERED_SAMPLE, PRIMARY_ACTION, SECONDARY_ACTION, STEPPER_TRACK,
 };
 use crate::prelude::*;
 use crate::ui::widgets::{Button, Text};
@@ -18,22 +18,22 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            style: centered_sample(),
+            style: CENTERED_SAMPLE,
             gap: 10
         ) {
             Text (
                 text: ${ format_args!("{} fruits", label.with(| f | f.len())) },
                 capacity: usize::MAX.ilog10() as usize + 1 + " fruits".len(),
-                style: centered_label(),
+                style: CENTERED_LABEL,
                 max_width: 260,
                 height: 36,
                 font_size: 18,
                 text_color: ColorToken::OnSurface
             )
-            Row (style: stepper_track(), max_width: 188, height: 48, border_radius: 24) {
+            Row (style: STEPPER_TRACK, max_width: 188, height: 48, border_radius: 24) {
                 Button (
                     "-",
-                    style: secondary_action(),
+                    style: SECONDARY_ACTION,
                     grow: 1,
                     height: 40,
                     border_radius: 20
@@ -44,7 +44,7 @@ pub fn build_widgets() {
                 }
                 Button (
                     "+",
-                    style: primary_action(),
+                    style: PRIMARY_ACTION,
                     grow: 1,
                     height: 40,
                     border_radius: 20

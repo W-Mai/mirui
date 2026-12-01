@@ -171,14 +171,14 @@ fn nested_motion_plans_final_inner_positions_without_chasing_each_frame() {
                 ScrollOffset::default(),
                 ScrollConfig::default().with_transition(SNAPPY),
             ] {
-                View (height: 60, shrink: 0.0)
-                Column (id: "inner", width: 80, height: 40, shrink: 0.0, clip_children: true) [
+                View (height: 60, shrink: 0)
+                Column (id: "inner", width: 80, height: 40, shrink: 0, clip_children: true) [
                     ScrollOffset::default(),
                     ScrollConfig::default().with_transition(SNAPPY),
                 ] {
-                    View (height: 60, shrink: 0.0)
-                    View (id: "target", height: 20, shrink: 0.0)
-                    View (height: 60, shrink: 0.0)
+                    View (height: 60, shrink: 0)
+                    View (id: "target", height: 20, shrink: 0)
+                    View (height: 60, shrink: 0)
                 }
             }
         };

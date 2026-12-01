@@ -159,7 +159,7 @@ fn rapid_pop_clear_and_new_push_use_entry_identity_and_preserve_current_position
 #[crate::event]
 fn make_page(event: event!(CreatePage<Route>), target: entity!()) -> Entity {
     match event.route() {
-        Route::Details(id) => ui! { Text(text: alloc::format!("Device {id}"), grow: 1.0) },
+        Route::Details(id) => ui! { Text(text: alloc::format!("Device {id}"), grow: 1) },
         Route::Rejected => target,
     }
 }
@@ -167,8 +167,8 @@ fn make_page(event: event!(CreatePage<Route>), target: entity!()) -> Entity {
 #[crate::compose]
 fn panel(path: model!(NavigationPath<Route>)) -> Entity {
     ui! {
-        NavigationStack(path: path, grow: 1.0) {
-            Text("home", grow: 1.0)
+        NavigationStack(path: path, grow: 1) {
+            Text("home", grow: 1)
         } on CreatePage(make_page::callback())
     }
 }

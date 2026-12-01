@@ -49,7 +49,7 @@ pub fn build_widgets() {
                 }
                 Shapes (
                     start_ms: now_ms,
-                    grow: 1.0,
+                    grow: 1,
                     width: Dimension::FULL,
                     height: Dimension::FULL
                 ) on Tap(|event: event!(Tap), rows: query!(Shapes), commands: commands!()| {

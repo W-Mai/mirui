@@ -27,20 +27,20 @@ impl SelectionModel {
 #[crate::event]
 fn make_page(event: event!(CreatePage<Route>), target: entity!()) -> Entity {
     match *event.route() {
-        Route::Home => ui! { Text("home", grow: 1.0) },
-        Route::Details => ui! { Text("details", grow: 1.0) },
+        Route::Home => ui! { Text("home", grow: 1) },
+        Route::Details => ui! { Text("details", grow: 1) },
         Route::Rejected => {
             ui! { Text("discarded") };
             target
         }
-        Route::Other(_) => ui! { Text("other", grow: 1.0) },
+        Route::Other(_) => ui! { Text("other", grow: 1) },
     }
 }
 
 #[crate::compose]
 fn panel(selection: model!(SelectionModel)) -> Entity {
     ui! {
-        PageView(page: ${ selection.selected() }, grow: 1.0)
+        PageView(page: ${ selection.selected() }, grow: 1)
         on CreatePage(make_page::callback())
     }
 }
@@ -132,7 +132,7 @@ fn redirect_page(event: event!(CreatePage<Route>), selection: model!(SelectionMo
 #[crate::compose]
 fn redirected(selection: model!(SelectionModel)) -> Entity {
     ui! {
-        PageView(page: ${ selection.selected() }, grow: 1.0)
+        PageView(page: ${ selection.selected() }, grow: 1)
         on CreatePage(redirect_page::callback(selection))
     }
 }

@@ -1,6 +1,6 @@
 use super::catalog::{TOKEN_CJK, TRANSLATIONS, register_font};
 use crate::core::i18n::{I18n, Locale};
-use crate::gallery::sample_style::{centered_label, centered_sample, primary_action};
+use crate::gallery::sample_style::{CENTERED_LABEL, CENTERED_SAMPLE, PRIMARY_ACTION};
 use crate::prelude::*;
 use crate::render::font::FontManager;
 use crate::t;
@@ -16,13 +16,13 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            style: centered_sample(),
+            style: CENTERED_SAMPLE,
             gap: 8,
             bg_color: ColorToken::Surface
         ) {
             Text (
                 t!("welcome"),
-                style: centered_label(),
+                style: CENTERED_LABEL,
                 max_width: 300,
                 height: 48,
                 font: TOKEN_CJK,
@@ -31,7 +31,7 @@ pub fn build_widgets() {
             )
             Text (
                 t!("greeting"),
-                style: centered_label(),
+                style: CENTERED_LABEL,
                 max_width: 300,
                 height: 30,
                 font: TOKEN_CJK,
@@ -40,7 +40,7 @@ pub fn build_widgets() {
             )
             Text (
                 t!("goodbye"),
-                style: centered_label(),
+                style: CENTERED_LABEL,
                 max_width: 300,
                 height: 30,
                 font: TOKEN_CJK,
@@ -48,7 +48,7 @@ pub fn build_widgets() {
                 text_color: ColorToken::OnSurfaceVariant
             )
             Button (
-                style: primary_action(),
+                style: PRIMARY_ACTION,
                 width: Dimension::FULL,
                 max_width: 240,
                 font: TOKEN_CJK,

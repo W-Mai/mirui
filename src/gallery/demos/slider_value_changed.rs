@@ -1,6 +1,6 @@
 #[cfg(feature = "std")]
 use crate::app::plugins::StdInstantClockPlugin;
-use crate::gallery::sample_style::{centered_label, centered_sample};
+use crate::gallery::sample_style::{CENTERED_LABEL, CENTERED_SAMPLE};
 use crate::prelude::*;
 use crate::ui::widgets::{Slider, Text};
 
@@ -30,12 +30,12 @@ pub fn build_widgets() {
     //~focus-start
     ui! {
         Column (
-            style: centered_sample(),
+            style: CENTERED_SAMPLE,
             gap: 8
         ) {
             Text (
                 "Value",
-                style: centered_label(),
+                style: CENTERED_LABEL,
                 max_width: 480,
                 height: 16,
                 font_size: 12,
@@ -44,7 +44,7 @@ pub fn build_widgets() {
             Text (
                 text: ${ format_args!("{}", s_value_text.get().last_value) },
                 capacity: 11,
-                style: centered_label(),
+                style: CENTERED_LABEL,
                 max_width: 480,
                 height: 70,
                 font_size: 56,
@@ -84,7 +84,7 @@ pub fn build_widgets() {
                 },
                 capacity: " changes ·  drag edges".len() + 20,
                 id: "stats_label",
-                style: centered_label(),
+                style: CENTERED_LABEL,
                 max_width: 480,
                 height: 24,
                 font_size: 12,

@@ -26,7 +26,7 @@ pub fn build_widgets() {
                 paragraph: ParagraphStyle::label_start()
             )
             Gradient (
-                grow: 1.0,
+                grow: 1,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18
             )

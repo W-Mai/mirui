@@ -5,7 +5,7 @@ use crate::ui::widgets::{ParagraphStyle, Text};
 ui!(compose Card {
     Column (
         direction: FlexDirection::Column,
-        grow: 1.0,
+        grow: 1,
         border_radius: 18,
         bg_color: ColorToken::SurfaceVariant,
         padding: Padding::all(8),
@@ -20,7 +20,7 @@ ui!(compose Card {
             @@header {
                 Text (
                     "(untitled)",
-                    grow: 1.0,
+                    grow: 1,
                     text_color: ColorToken::OnPrimary,
                     paragraph: ParagraphStyle::label_start()
                 )
@@ -29,7 +29,7 @@ ui!(compose Card {
         View (
             padding: Padding::all(8),
             direction: FlexDirection::Column,
-            grow: 1.0
+            grow: 1
         ) {
             @@body {
                 Text (

@@ -151,17 +151,39 @@ mod damage_tests {
         let root = app.spawn_root().id();
         app.compose(root, |cx| {
             ui! {
-                Column (grow: 1.0) {
+                Column (grow: 1) {
                     Column (id: "scroller", width: 100, height: 80, clip_children: true) [
                         ScrollOffset::default(),
                     ] {
-                        Row (width: 300, height: 160, shrink: 0.0) {
-                            View (width: 100, height: 160, shrink: 0.0, bg_color: Color::rgb(180, 20, 40))
-                            View (width: 100, height: 160, shrink: 0.0, bg_color: Color::rgb(20, 160, 50))
-                            View (width: 100, height: 160, shrink: 0.0, bg_color: Color::rgb(40, 60, 200))
+                        Row (width: 300, height: 160, shrink: 0) {
+                            View (
+                                width: 100,
+                                height: 160,
+                                shrink: 0,
+                                bg_color: Color::rgb(180, 20, 40)
+                            )
+                            View (
+                                width: 100,
+                                height: 160,
+                                shrink: 0,
+                                bg_color: Color::rgb(20, 160, 50)
+                            )
+                            View (
+                                width: 100,
+                                height: 160,
+                                shrink: 0,
+                                bg_color: Color::rgb(40, 60, 200)
+                            )
                         }
                     }
-                    View (position: Position::Absolute, left: 48, top: 0, width: 4, height: 80, bg_color: Color::rgba(200, 220, 240, 100))
+                    View (
+                        position: Position::Absolute,
+                        left: 48,
+                        top: 0,
+                        width: 4,
+                        height: 80,
+                        bg_color: Color::rgba(200, 220, 240, 100)
+                    )
                 }
             }
         });
@@ -203,8 +225,8 @@ mod damage_tests {
         let scroller = app.compose(root, |cx| {
             ui! {
                 Column (width: 40, height: 30, clip_children: true) {
-                    View (height: 20, shrink: 0.0, bg_color: Color::rgb(180, 20, 40))
-                    View (height: 40, shrink: 0.0, bg_color: Color::rgb(20, 160, 50))
+                    View (height: 20, shrink: 0, bg_color: Color::rgb(180, 20, 40))
+                    View (height: 40, shrink: 0, bg_color: Color::rgb(20, 160, 50))
                 }
             }
         });

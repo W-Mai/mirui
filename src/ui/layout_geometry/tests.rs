@@ -22,16 +22,27 @@ fn geometry_reader(reader: component!(), outputs: res!(Outputs<LayoutGeometry>))
 #[crate::compose]
 fn scene() {
     ui! {
-        Column (grow: 1.0) {
-        View (id: "scroller", width: 96, height: 72, clip_children: true) [ScrollOffset::default()] {
-            View (
-                id: "source", position: Position::Absolute,
-                left: 10, top: 18, width: 60, height: 40, padding: Padding::all(4)
-            ) {
-                View (id: "content", grow: 1.0)
+        Column (grow: 1) {
+            View (id: "scroller", width: 96, height: 72, clip_children: true) [
+                ScrollOffset::default(),
+            ] {
+                View (
+                    id: "source",
+                    position: Position::Absolute,
+                    left: 10,
+                    top: 18,
+                    width: 60,
+                    height: 40,
+                    padding: Padding::all(4)
+                ) {
+                    View (id: "content", grow: 1)
+                }
             }
-        }
-        View (id: "reader", width: 1, height: 1) [GeometryReader { source: id("source") }]
+            View (id: "reader", width: 1, height: 1) [
+                GeometryReader {
+                    source: id("source"),
+                },
+            ]
         }
     };
 }

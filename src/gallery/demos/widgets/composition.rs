@@ -1,5 +1,5 @@
 use super::state::{ACCENT, FormProgress, FormSlider};
-use crate::gallery::sample_style::primary_action;
+use crate::gallery::sample_style::PRIMARY_ACTION;
 use crate::gallery::sample_widgets::{NUMBERED_ROW_HEIGHT, create_numbered_row};
 use crate::input::event::scroll::{ScrollAxis, ScrollConfig, ScrollOffset};
 use crate::prelude::*;
@@ -163,7 +163,7 @@ pub fn build_widgets() {
                         Image (frame: 28, src: "thumbs_up")
                         Button (
                             "Apply",
-                            style: primary_action(),
+                            style: PRIMARY_ACTION,
                             grow: 1,
                             height: 40,
                             border_radius: 20

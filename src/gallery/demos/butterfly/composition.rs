@@ -51,7 +51,7 @@ pub fn build_widgets() {
                     paragraph: ParagraphStyle::label()
                 )
             }
-            Butterfly (grow: 1.0) [
+            Butterfly (grow: 1) [
                 Flap(turn_every(760)),
                 DriftX(turn_every(6200)),
                 DriftY(turn_every(3800)),

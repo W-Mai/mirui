@@ -467,7 +467,7 @@ fn color_page(event: event!(CreatePage<Route>)) -> Entity {
         Color::rgb(0, 0, 255)
     };
     ui! {
-        View (grow: 1.0, bg_color: color) {
+        View (grow: 1, bg_color: color) {
             if *event.route() != Route::Home {
                 View (
                     position: crate::ui::layout::Position::Absolute,

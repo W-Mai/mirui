@@ -1,7 +1,7 @@
 extern crate alloc;
 
 use crate::core::reactive::{Signal, effect_with_widget};
-use crate::gallery::sample_style::{centered_label, centered_sample, primary_action};
+use crate::gallery::sample_style::{CENTERED_LABEL, CENTERED_SAMPLE, PRIMARY_ACTION};
 use crate::prelude::*;
 use crate::ui::widgets::{Button, Text};
 
@@ -14,11 +14,11 @@ pub fn build_widgets() {
     //~focus-start
     let panel = ui! {
         Column (
-            style: centered_sample(),
+            style: CENTERED_SAMPLE,
             gap: 10
         ) {
             Text (
-                style: centered_label(),
+                style: CENTERED_LABEL,
                 max_width: 260,
                 text: ${ format_args!("Value  {}", vlabel.get()) },
                 capacity: "Value  ".len() + 11,
@@ -27,7 +27,7 @@ pub fn build_widgets() {
                 text_color: ColorToken::OnSurface
             )
             Text (
-                style: centered_label(),
+                style: CENTERED_LABEL,
                 max_width: 260,
                 text: ${ format_args!("effect observed {} updates", clabel.get()) },
                 capacity: "effect observed  updates".len() + 11,
@@ -36,7 +36,7 @@ pub fn build_widgets() {
             )
             Button (
                 "Bump value",
-                style: primary_action(),
+                style: PRIMARY_ACTION,
                 font_size: 16,
                 width: Dimension::FULL,
                 max_width: 180

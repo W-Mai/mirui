@@ -9,7 +9,7 @@ pub fn build_widgets() {
         VectorMandala (
             start_ms: now_ms,
             petals: 10,
-            grow: 1.0
+            grow: 1
         )
     };
 }

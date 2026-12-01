@@ -17,15 +17,15 @@ pub(super) fn setup() -> (TestApp, Entity, Entity, Entity) {
                 ScrollOffset::default(),
                 ScrollConfig::default(),
             ] {
-                View (width: 80, height: 60, shrink: 0.0)
+                View (width: 80, height: 60, shrink: 0)
                 View (
                     id: "row",
                     width: 80,
                     height: 20,
-                    shrink: 0.0,
+                    shrink: 0,
                     bg_color: Color::rgb(0, 180, 120)
                 )
-                View (width: 80, height: 60, shrink: 0.0)
+                View (width: 80, height: 60, shrink: 0)
             }
         };
     });
@@ -179,13 +179,13 @@ fn nested_reveal_uses_resolved_inner_offsets_and_newly_changed_layout() {
             Column (id: "outer", width: 80, height: 40, clip_children: true) [
                 ScrollOffset::default(),
             ] {
-                View (height: 60, shrink: 0.0)
-                Column (id: "inner", width: 80, height: 40, shrink: 0.0, clip_children: true) [
+                View (height: 60, shrink: 0)
+                Column (id: "inner", width: 80, height: 40, shrink: 0, clip_children: true) [
                     ScrollOffset::default(),
                 ] {
-                    View (id: "spacer", height: 60, shrink: 0.0)
-                    View (id: "target", height: 20, shrink: 0.0)
-                    View (height: 60, shrink: 0.0)
+                    View (id: "spacer", height: 60, shrink: 0)
+                    View (id: "target", height: 20, shrink: 0)
+                    View (height: 60, shrink: 0)
                 }
             }
         };
