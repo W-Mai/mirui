@@ -117,6 +117,7 @@ impl ScopedAssets {
 
 pub(crate) struct LoadedModule {
     pub(crate) id: ModuleId,
+    pub(crate) namespace: String,
     pub(crate) mrvm_bytes: Rc<[u8]>,
     pub(crate) model_slots: Vec<ModelSlotId>,
     timer_entities: Vec<Entity>,
@@ -467,6 +468,14 @@ impl VmRuntime {
         self.get_module(id).map(|m| m.model_slots.as_slice())
     }
 
+    pub fn module_namespace(&self, id: ModuleId) -> Option<&str> {
+        self.get_module(id).map(|m| m.namespace.as_str())
+    }
+
+    pub fn active_mount_count(&self) -> usize {
+        self.mounts.len()
+    }
+
     /// Ensure a [`VmRuntime`] resource exists on `world`.
     pub fn ensure_installed(world: &mut World) {
         if world.resource::<VmRuntime>().is_none() {
@@ -474,13 +483,31 @@ impl VmRuntime {
         }
     }
 
-    /// Load a `.mirx` package (containing a `ChunkType::MODULE` and optional co-packaged
-    /// `FONT`/`META` assets) into `world`'s isolated [`VmRuntime`].
-    pub fn load_mirx(world: &mut World, mirx_bytes: Rc<[u8]>) -> Result<ModuleId, VmError> {
+    /// Instantiate a validated [`crate::resources::MirxModule`] into `world`'s
+    /// isolated [`VmRuntime`]. Does not assume the module contains UI.
+    pub fn instantiate_module(
+        world: &mut World,
+        module: &crate::resources::MirxModule,
+    ) -> Result<ModuleId, VmError> {
+        Self::instantiate_module_with_namespace(world, module, None)
+    }
+
+    /// Instantiate a validated [`crate::resources::MirxModule`] with an optional
+    /// explicit namespace override (used by `ModuleResourcesPlugin` token binding).
+    pub fn instantiate_module_with_namespace(
+        world: &mut World,
+        module: &crate::resources::MirxModule,
+        namespace_override: Option<&str>,
+    ) -> Result<ModuleId, VmError> {
+        if module.is_empty() {
+            return Err(VmError::MissingModuleChunk);
+        }
         Self::ensure_installed(world);
+        let mrvm_bytes = module.mrvm_rc();
+        let mirx_container = module.mirx_container_rc();
         world
             .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.load_mirx_inner(world, mirx_bytes)
+                rt.load_mrvm_inner(world, mrvm_bytes, mirx_container, namespace_override)
             })
             .expect("VmRuntime installed")
     }
@@ -490,9 +517,21 @@ impl VmRuntime {
         Self::ensure_installed(world);
         world
             .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.load_mrvm_inner(world, mrvm_bytes, None)
+                rt.load_mrvm_inner(world, mrvm_bytes, None, None)
             })
             .expect("VmRuntime installed")
+    }
+
+    /// Resolve a loaded module by optional namespace + exported compose name.
+    pub fn resolve_compose_module(
+        world: &World,
+        namespace: Option<&str>,
+        export_name: &str,
+    ) -> Result<Option<ModuleId>, VmError> {
+        let Some(rt) = world.resource::<VmRuntime>() else {
+            return Ok(None);
+        };
+        rt.registry.resolve_module_compose(namespace, export_name)
     }
 
     /// Mount an exported compose function under `parent`, returning a [`MountId`].
@@ -503,15 +542,47 @@ impl VmRuntime {
         compose_name: &str,
         args: &[Val],
     ) -> Result<MountId, VmError> {
+        Self::mount_module_at(world, parent, module_id, compose_name, args, None)
+    }
+
+    /// Mount an exported compose under `parent`, optionally inserting right before
+    /// `next_sibling`, returning `(MountId, first_root_entity)`.
+    pub(crate) fn mount_module_returning_root(
+        world: &mut World,
+        parent: Entity,
+        module_id: ModuleId,
+        compose_name: &str,
+        args: &[Val],
+        next_sibling: Option<Entity>,
+    ) -> Result<(MountId, Entity), VmError> {
         let res = world
             .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.mount_inner(world, parent, module_id, compose_name, args)
+                rt.mount_inner(world, parent, module_id, compose_name, args, next_sibling)
             })
             .ok_or(VmError::ModuleNotFound)?;
         if res.is_ok() {
             install_pending_effects(world);
         }
         res
+    }
+
+    pub(crate) fn mount_module_at(
+        world: &mut World,
+        parent: Entity,
+        module_id: ModuleId,
+        compose_name: &str,
+        args: &[Val],
+        next_sibling: Option<Entity>,
+    ) -> Result<MountId, VmError> {
+        Self::mount_module_returning_root(
+            world,
+            parent,
+            module_id,
+            compose_name,
+            args,
+            next_sibling,
+        )
+        .map(|(id, _)| id)
     }
 
     /// Invoke any function inside a loaded module (zero heap allocation on hot path).
@@ -537,20 +608,41 @@ impl VmRuntime {
         res
     }
 
-    /// Atomically hot-reload a loaded module from new `.mirx` bytes.
+    /// Atomically hot-reload a loaded module from a validated [`crate::resources::MirxModule`].
     ///
     /// Pre-verifies the new package BEFORE touching any mounted UI or model state:
     /// if verification fails, the existing UI and state remain untouched. On success,
-    /// preserves every [`ModelSlotId`] in place (migrating matching `(field_name, tag)`
-    /// values and `Signal` handles), remounts active roots, and releases old assets.
-    pub fn reload_mirx(
+    /// preserves every [`ModelSlotId`] in place, remounts active roots at their original
+    /// sibling indices inside each live parent, prunes dead-parent mounts, and releases
+    /// obsolete co-packaged assets.
+    pub fn reload_module(
         world: &mut World,
         module_id: ModuleId,
-        new_mirx_bytes: Rc<[u8]>,
+        new_module: &crate::resources::MirxModule,
     ) -> Result<(), VmError> {
+        Self::reload_module_with_namespace(world, module_id, new_module, None)
+    }
+
+    pub fn reload_module_with_namespace(
+        world: &mut World,
+        module_id: ModuleId,
+        new_module: &crate::resources::MirxModule,
+        namespace_override: Option<&str>,
+    ) -> Result<(), VmError> {
+        if new_module.is_empty() {
+            return Err(VmError::MissingModuleChunk);
+        }
+        let mrvm_rc = new_module.mrvm_rc();
+        let mirx_container = new_module.mirx_container_rc();
         let res = world
             .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.reload_mirx_inner(world, module_id, new_mirx_bytes)
+                rt.reload_module_inner(
+                    world,
+                    module_id,
+                    mrvm_rc,
+                    mirx_container,
+                    namespace_override,
+                )
             })
             .ok_or(VmError::ModuleNotFound)?;
         if res.is_ok() {
@@ -577,25 +669,22 @@ impl VmRuntime {
             .unwrap_or(false)
     }
 
-    fn load_mirx_inner(
-        &mut self,
-        world: &mut World,
-        mirx_bytes: Rc<[u8]>,
-    ) -> Result<ModuleId, VmError> {
-        let mrvm_slice = extract_mrvm_from_mirx(&mirx_bytes)?;
-        let mrvm_rc: Rc<[u8]> = Rc::from(mrvm_slice);
-        self.load_mrvm_inner(world, mrvm_rc, Some(mirx_bytes))
-    }
-
     fn load_mrvm_inner(
         &mut self,
         world: &mut World,
         mrvm_bytes: Rc<[u8]>,
         mirx_container: Option<Rc<[u8]>>,
+        namespace_override: Option<&str>,
     ) -> Result<ModuleId, VmError> {
         let view = verify_module(&mrvm_bytes, &self.limits)?;
         let id = ModuleId(self.next_module_id);
         self.next_module_id = self.next_module_id.saturating_add(1);
+        let namespace = String::from(
+            namespace_override
+                .filter(|s| !s.is_empty())
+                .or_else(|| view.module_name())
+                .unwrap_or(""),
+        );
 
         let mut model_slots = Vec::new();
         for model_opt in view.iter_models() {
@@ -622,7 +711,7 @@ impl VmRuntime {
                 && exp.kind == crate::format::ExportKind::Compose
                 && let Some(ename) = view.get_str(exp.name_str_idx)
             {
-                self.registry.register_module_compose(ename, id);
+                self.registry.register_module_compose(&namespace, ename, id);
             }
         }
 
@@ -631,6 +720,7 @@ impl VmRuntime {
 
         self.modules.push(LoadedModule {
             id,
+            namespace,
             mrvm_bytes,
             model_slots,
             timer_entities,
@@ -639,15 +729,15 @@ impl VmRuntime {
         Ok(id)
     }
 
-    fn reload_mirx_inner(
+    fn reload_module_inner(
         &mut self,
         world: &mut World,
         module_id: ModuleId,
-        new_mirx_bytes: Rc<[u8]>,
+        new_mrvm_rc: Rc<[u8]>,
+        new_mirx_container: Option<Rc<[u8]>>,
+        namespace_override: Option<&str>,
     ) -> Result<(), VmError> {
         // 1. Atomic pre-verification BEFORE touching any live state or UI.
-        let new_mrvm_slice = extract_mrvm_from_mirx(&new_mirx_bytes)?;
-        let new_mrvm_rc: Rc<[u8]> = Rc::from(new_mrvm_slice);
         let new_view = verify_module(&new_mrvm_rc, &self.limits)?;
 
         let mod_pos = self
@@ -658,7 +748,9 @@ impl VmRuntime {
 
         // 2. Load new bundle assets first; fail atomically if asset loading fails.
         let mut new_assets = ScopedAssets::new();
-        mount_bundle_assets(world, new_view, new_mirx_bytes, &mut new_assets)?;
+        if let Some(container) = new_mirx_container {
+            mount_bundle_assets(world, new_view, container, &mut new_assets)?;
+        }
 
         // 3. Migrate ModelSlotIds in place so host/Bevy handles stay connected!
         let existing_slots = self.modules[mod_pos].model_slots.clone();
@@ -687,33 +779,71 @@ impl VmRuntime {
             }
         }
 
-        // 4. Retire old mounted subtrees for this module.
-        let mut remounts: Vec<(MountId, Entity, String, Vec<Val>)> = Vec::new();
+        // 4. Prune dead-parent mounts, snapshot surviving next-sibling anchors
+        //    so in-place remounting preserves exact child ordering even for
+        //    mid-container mounts, and retire old subtrees.
+        self.mounts.retain(|m| world.is_alive(m.parent));
+        let mut all_retiring_roots: Vec<Entity> = Vec::new();
+        for mount in &self.mounts {
+            if mount.module_id == module_id {
+                all_retiring_roots.extend_from_slice(&mount.roots);
+            }
+        }
+
+        struct PendingRemount {
+            id: MountId,
+            parent: Entity,
+            next_sibling: Option<Entity>,
+            compose_name: String,
+            args: Vec<Val>,
+        }
+        let mut remounts: Vec<PendingRemount> = Vec::new();
         for mount in &mut self.mounts {
             if mount.module_id == module_id {
+                let next_sibling = mount.roots.last().and_then(|last_root| {
+                    world.get::<Children>(mount.parent).and_then(|children| {
+                        let pos = children.0.iter().position(|e| e == last_root)?;
+                        children.0[pos + 1..]
+                            .iter()
+                            .copied()
+                            .find(|e| !all_retiring_roots.contains(e))
+                    })
+                });
                 for root in mount.roots.drain(..) {
                     if world.is_alive(root) {
                         despawn_subtree(world, root);
                     }
                 }
-                remounts.push((
-                    mount.id,
-                    mount.parent,
-                    mount.compose_name.clone(),
-                    mount.args.clone(),
-                ));
+                remounts.push(PendingRemount {
+                    id: mount.id,
+                    parent: mount.parent,
+                    next_sibling,
+                    compose_name: mount.compose_name.clone(),
+                    args: mount.args.clone(),
+                });
             }
         }
         self.release_module_signals(module_id);
 
-        // 5. Refresh exported compose table, swap bytecode & assets (unloading obsolete assets).
+        // 5. Refresh exported compose table (preserving module namespace), swap bytecode & assets.
+        let new_namespace = String::from(
+            namespace_override
+                .filter(|s| !s.is_empty())
+                .or_else(|| new_view.module_name())
+                .or_else(|| {
+                    let prev = self.modules[mod_pos].namespace.as_str();
+                    (!prev.is_empty()).then_some(prev)
+                })
+                .unwrap_or(""),
+        );
         self.registry.unregister_module_exports(module_id);
         for i in 0..new_view.export_count() {
             if let Some(exp) = new_view.get_export(i)
                 && exp.kind == crate::format::ExportKind::Compose
                 && let Some(ename) = new_view.get_str(exp.name_str_idx)
             {
-                self.registry.register_module_compose(ename, module_id);
+                self.registry
+                    .register_module_compose(&new_namespace, ename, module_id);
             }
         }
         let old_timers = core::mem::take(&mut self.modules[mod_pos].timer_entities);
@@ -725,14 +855,22 @@ impl VmRuntime {
         let default_model_slot = updated_slots.first().copied();
         let new_timers = install_module_timers(world, new_view, module_id, default_model_slot);
         let old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
+        self.modules[mod_pos].namespace = new_namespace;
         self.modules[mod_pos].mrvm_bytes = new_mrvm_rc;
         self.modules[mod_pos].model_slots = updated_slots;
         self.modules[mod_pos].timer_entities = new_timers;
         let mut old_assets = old_assets;
         old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
 
-        // 6. Remount active mounts with the new bytecode.
-        for (mount_id, parent, compose_name, args) in remounts {
+        // 6. Remount active mounts in place (preserving original sibling position).
+        for PendingRemount {
+            id: mount_id,
+            parent,
+            next_sibling,
+            compose_name,
+            args,
+        } in remounts
+        {
             if !world.is_alive(parent) {
                 continue;
             }
@@ -742,6 +880,7 @@ impl VmRuntime {
                 .get::<Children>(parent)
                 .map(|c| c.0[before..].to_vec())
                 .unwrap_or_default();
+            reposition_spawned_before(world, parent, before, next_sibling);
             if let Some(m) = self.mounts.iter_mut().find(|m| m.id == mount_id) {
                 m.roots = spawned;
             }
@@ -757,13 +896,16 @@ impl VmRuntime {
         module_id: ModuleId,
         compose_name: &str,
         args: &[Val],
-    ) -> Result<MountId, VmError> {
+        next_sibling: Option<Entity>,
+    ) -> Result<(MountId, Entity), VmError> {
         let before = world.get::<Children>(parent).map_or(0, |c| c.0.len());
         self.run_compose_into(world, parent, module_id, compose_name, args)?;
         let roots: Vec<Entity> = world
             .get::<Children>(parent)
             .map(|c| c.0[before..].to_vec())
             .unwrap_or_default();
+        reposition_spawned_before(world, parent, before, next_sibling);
+        let first_root = roots.first().copied().unwrap_or(parent);
         let mount_id = MountId(self.next_mount_id);
         self.next_mount_id = self.next_mount_id.saturating_add(1);
         self.mounts.push(ActiveMount {
@@ -774,7 +916,7 @@ impl VmRuntime {
             args: args.to_vec(),
             roots,
         });
-        Ok(mount_id)
+        Ok((mount_id, first_root))
     }
 
     fn run_compose_into(
@@ -1129,6 +1271,7 @@ impl VmRuntime {
                     let imp = view
                         .get_import(import_idx)
                         .ok_or(VmError::ImportNotLinked { index: import_idx })?;
+                    let namespace = view.get_str(imp.namespace_str_idx);
                     let name = view
                         .get_str(imp.name_str_idx)
                         .ok_or(VmError::ImportNotLinked { index: import_idx })?;
@@ -1144,9 +1287,34 @@ impl VmRuntime {
                         };
                         *slot = self.call_inner(world, module_id, FnId(arg_fns[i]), &[], ctx)?;
                     }
-                    let entity = if let Some(host_bridge) = self.registry.find_host_compose(name) {
+                    let explicit_ns = namespace.filter(|s| !s.is_empty() && *s != "host");
+                    let entity = if imp.kind == crate::format::ImportKind::ModuleCompose {
+                        let Some(provider_mod) =
+                            self.registry.resolve_module_compose(explicit_ns, name)?
+                        else {
+                            return Err(VmError::ImportNotLinked { index: import_idx });
+                        };
+                        let name_owned = String::from(name);
+                        let val = self.run_compose_into(
+                            world,
+                            current,
+                            provider_mod,
+                            &name_owned,
+                            &eval_args[..count],
+                        )?;
+                        if val.tag == crate::val::ValTag::Entity as u8 {
+                            Entity {
+                                id: val.data,
+                                generation: u32::from(val.flags),
+                            }
+                        } else {
+                            current
+                        }
+                    } else if let Some(host_bridge) = self.registry.find_host_compose(name) {
                         host_bridge.mount(world, current, &eval_args[..count])?
-                    } else if let Some(provider_mod) = self.registry.find_module_compose(name) {
+                    } else if let Some(provider_mod) =
+                        self.registry.resolve_module_compose(explicit_ns, name)?
+                    {
                         let name_owned = String::from(name);
                         let val = self.run_compose_into(
                             world,
@@ -1398,17 +1566,25 @@ pub(crate) fn install_pending_effects(world: &mut World) {
     }
 }
 
-fn extract_mrvm_from_mirx(mirx_bytes: &[u8]) -> Result<&[u8], VmError> {
-    let reader = mirx::Reader::open(mirx_bytes).map_err(|_| VmError::Container)?;
-    for chunk in reader.chunks() {
-        if chunk.chunk_type() == mirx::ChunkType::MODULE {
-            let module = chunk.module().map_err(|_| VmError::Container)?;
-            if let Some(m) = module {
-                return Ok(m.bytes());
-            }
-        }
+fn reposition_spawned_before(
+    world: &mut World,
+    parent: Entity,
+    before: usize,
+    next_sibling: Option<Entity>,
+) {
+    let Some(sibling) = next_sibling else {
+        return;
+    };
+    let Some(children) = world.get_mut::<Children>(parent) else {
+        return;
+    };
+    let spawned_len = children.0.len().saturating_sub(before);
+    if spawned_len == 0 {
+        return;
     }
-    Err(VmError::MissingModuleChunk)
+    if let Some(target_idx) = children.0[..before].iter().position(|e| *e == sibling) {
+        children.0[target_idx..].rotate_right(spawned_len);
+    }
 }
 
 fn mount_bundle_assets(
@@ -1524,30 +1700,40 @@ fn mount_bundle_assets(
     Ok(())
 }
 
-/// High-level [`App`] extension methods for loading, mounting, and hot-reloading
-/// `.mirx` dynamic modules without touching `World` directly.
+/// High-level [`App`] extension methods for instantiating, mounting, calling,
+/// and hot-reloading validated [`crate::resources::MirxModule`] modules without
+/// touching `World` directly.
+///
+/// For declarative `ui!` mounting, use [`crate::compose`] / [`crate::compose_with`]
+/// (or `.bind.rs` typed bindings). For managed dynamic loading with caching,
+/// probing, and byte providers, install [`crate::ModuleResourcesPlugin`].
 pub trait MirvmAppExt {
-    fn load_mirx(&mut self, mirx_bytes: Rc<[u8]>) -> Result<ModuleId, VmError>;
-    fn mount_mirx(
+    fn instantiate_module(
+        &mut self,
+        module: &crate::resources::MirxModule,
+    ) -> Result<ModuleId, VmError>;
+    fn mount_module(
         &mut self,
         parent: Entity,
         module_id: ModuleId,
         compose_name: &str,
         args: &[Val],
     ) -> Result<MountId, VmError>;
-    fn mount_mirx_into_id(
+    fn reload_module(
         &mut self,
-        parent_id: &str,
         module_id: ModuleId,
-        compose_name: &str,
+        new_module: &crate::resources::MirxModule,
+    ) -> Result<(), VmError>;
+    fn call_module(
+        &mut self,
+        module_id: ModuleId,
+        fn_id: FnId,
         args: &[Val],
-    ) -> Result<MountId, VmError>;
-    fn reload_mirx(&mut self, module_id: ModuleId, new_mirx_bytes: Rc<[u8]>)
-    -> Result<(), VmError>;
-    fn call_mirx(&mut self, module_id: ModuleId, fn_id: FnId, args: &[Val])
-    -> Result<Val, VmError>;
-    fn unmount_mirx(&mut self, mount_id: MountId) -> bool;
-    fn unload_mirx(&mut self, module_id: ModuleId) -> bool;
+    ) -> Result<Val, VmError>;
+    fn unmount_module(&mut self, mount_id: MountId) -> bool;
+    fn unload_module(&mut self, module_id: ModuleId) -> bool;
+    fn module_id_for_token(&mut self, token: &str) -> Option<ModuleId>;
+    fn reload_module_token(&mut self, token: &str) -> Result<(), mirui::core::resource::LoadError>;
     fn module_model_slot(&self, module_id: ModuleId, slot_index: usize) -> Option<ModelSlotId>;
     fn read_model_field(&self, slot_id: ModelSlotId, field_index: u16) -> Result<Val, VmError>;
     fn register_mirx_widget(&mut self, widget_id: u16, spawner: WidgetSpawnerFn);
@@ -1556,11 +1742,14 @@ pub trait MirvmAppExt {
 }
 
 impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
-    fn load_mirx(&mut self, mirx_bytes: Rc<[u8]>) -> Result<ModuleId, VmError> {
-        VmRuntime::load_mirx(&mut self.world, mirx_bytes)
+    fn instantiate_module(
+        &mut self,
+        module: &crate::resources::MirxModule,
+    ) -> Result<ModuleId, VmError> {
+        VmRuntime::instantiate_module(&mut self.world, module)
     }
 
-    fn mount_mirx(
+    fn mount_module(
         &mut self,
         parent: Entity,
         module_id: ModuleId,
@@ -1570,30 +1759,15 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
         VmRuntime::mount(&mut self.world, parent, module_id, compose_name, args)
     }
 
-    fn mount_mirx_into_id(
-        &mut self,
-        parent_id: &str,
-        module_id: ModuleId,
-        compose_name: &str,
-        args: &[Val],
-    ) -> Result<MountId, VmError> {
-        let parent = self
-            .world
-            .resource::<mirui::ui::IdMap>()
-            .and_then(|map| map.get(parent_id))
-            .ok_or(VmError::InvalidEntity)?;
-        VmRuntime::mount(&mut self.world, parent, module_id, compose_name, args)
-    }
-
-    fn reload_mirx(
+    fn reload_module(
         &mut self,
         module_id: ModuleId,
-        new_mirx_bytes: Rc<[u8]>,
+        new_module: &crate::resources::MirxModule,
     ) -> Result<(), VmError> {
-        VmRuntime::reload_mirx(&mut self.world, module_id, new_mirx_bytes)
+        VmRuntime::reload_module(&mut self.world, module_id, new_module)
     }
 
-    fn call_mirx(
+    fn call_module(
         &mut self,
         module_id: ModuleId,
         fn_id: FnId,
@@ -1602,12 +1776,27 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
         VmRuntime::call(&mut self.world, module_id, fn_id, args)
     }
 
-    fn unmount_mirx(&mut self, mount_id: MountId) -> bool {
+    fn unmount_module(&mut self, mount_id: MountId) -> bool {
         VmRuntime::unmount(&mut self.world, mount_id)
     }
 
-    fn unload_mirx(&mut self, module_id: ModuleId) -> bool {
+    fn unload_module(&mut self, module_id: ModuleId) -> bool {
         VmRuntime::unload(&mut self.world, module_id)
+    }
+
+    fn module_id_for_token(&mut self, token: &str) -> Option<ModuleId> {
+        crate::resources::ModuleResourcesPlugin::resolve_module_id(&mut self.world, token)
+    }
+
+    fn reload_module_token(&mut self, token: &str) -> Result<(), mirui::core::resource::LoadError> {
+        let Some(manager) = self
+            .world
+            .resource::<ResourceManager<crate::resources::MirxModule>>()
+        else {
+            return Err(mirui::core::resource::LoadError::NotMine);
+        };
+        manager.clear_failed(token);
+        manager.reload(token)
     }
 
     fn module_model_slot(&self, module_id: ModuleId, slot_index: usize) -> Option<ModelSlotId> {

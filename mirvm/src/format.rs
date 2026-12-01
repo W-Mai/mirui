@@ -526,6 +526,7 @@ pub struct ModuleView<'a> {
     bytes: &'a [u8],
     pub capabilities: CapabilityMask,
     pub abi_fingerprint: u64,
+    module_name_str_idx: u16,
     strings: &'a [u8],
     const_pool: &'a [u8],
     models: &'a [u8],
@@ -566,6 +567,14 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
 impl<'a> ModuleView<'a> {
     pub const fn bytes(self) -> &'a [u8] {
         self.bytes
+    }
+
+    pub fn module_name(self) -> Option<&'a str> {
+        if self.module_name_str_idx == u16::MAX {
+            None
+        } else {
+            self.get_str(self.module_name_str_idx)
+        }
     }
 
     pub fn string_count(self) -> u16 {
@@ -1064,7 +1073,8 @@ impl Iterator for BlueprintIter<'_> {
 pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let abi_fingerprint = read_u64(bytes, 8).expect("verified MRVM header");
     let capabilities = CapabilityMask(read_u32(bytes, 16).expect("verified MRVM header"));
-    let section_count = read_u32(bytes, 20).expect("verified MRVM header");
+    let section_count = read_u16(bytes, 20).expect("verified MRVM header");
+    let module_name_str_idx = read_u16(bytes, 22).expect("verified MRVM header");
 
     let mut strings: &[u8] = &[];
     let mut const_pool: &[u8] = &[];
@@ -1102,6 +1112,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         bytes,
         capabilities,
         abi_fingerprint,
+        module_name_str_idx,
         strings,
         const_pool,
         models,
@@ -1155,10 +1166,10 @@ pub fn verify_module<'a>(
             allowed: limits.allowed_capabilities.0,
         });
     }
-    let section_count = read_u32(bytes, 20).ok_or(VerifyError::Truncated)?;
-    let dir_bytes = usize::try_from(section_count)
-        .ok()
-        .and_then(|c| c.checked_mul(SECTION_ENTRY_LEN))
+    let section_count = read_u16(bytes, 20).ok_or(VerifyError::Truncated)?;
+    let module_name_str_idx = read_u16(bytes, 22).ok_or(VerifyError::Truncated)?;
+    let dir_bytes = usize::from(section_count)
+        .checked_mul(SECTION_ENTRY_LEN)
         .ok_or(VerifyError::InvalidSectionTable)?;
     let dir_end = MRVM_HEADER_LEN
         .checked_add(dir_bytes)
@@ -1215,6 +1226,7 @@ pub fn verify_module<'a>(
         bytes,
         capabilities,
         abi_fingerprint,
+        module_name_str_idx,
         strings,
         const_pool,
         models,
@@ -1227,11 +1239,16 @@ pub fn verify_module<'a>(
         bundle_assets,
     };
 
-    // 1. Validate UTF-8 string pool.
+    // 1. Validate UTF-8 string pool and optional module name index.
     for i in 0..view.string_count() {
         if view.get_str(i).is_none() {
             return Err(VerifyError::InvalidUtf8 { string_index: i });
         }
+    }
+    if module_name_str_idx != u16::MAX && view.get_str(module_name_str_idx).is_none() {
+        return Err(VerifyError::InvalidUtf8 {
+            string_index: module_name_str_idx,
+        });
     }
 
     // 2. Validate model schemas.
@@ -1483,9 +1500,9 @@ pub fn verify_module<'a>(
 
 /// Builder that serializes a complete `MRVM` binary payload (and optionally wraps it
 /// in a `mirx` container with `ChunkType::MODULE`).
-#[derive(Default)]
 pub struct ModuleBuilder {
     capabilities: CapabilityMask,
+    module_name_str_idx: u16,
     strings: Vec<String>,
     consts: Vec<Val>,
     models: Vec<ModelSchema>,
@@ -1497,11 +1514,42 @@ pub struct ModuleBuilder {
     bundle_assets: Vec<BundleAssetEntry>,
 }
 
+impl Default for ModuleBuilder {
+    fn default() -> Self {
+        Self {
+            capabilities: CapabilityMask::default(),
+            module_name_str_idx: u16::MAX,
+            strings: Vec::new(),
+            consts: Vec::new(),
+            models: Vec::new(),
+            functions: Vec::new(),
+            imports: Vec::new(),
+            exports: Vec::new(),
+            format_specs: Vec::new(),
+            blueprints: Vec::new(),
+            bundle_assets: Vec::new(),
+        }
+    }
+}
+
 impl ModuleBuilder {
     pub fn new() -> Self {
         Self {
             capabilities: CapabilityMask::UI_TREE.union(CapabilityMask::MODELS),
             ..Self::default()
+        }
+    }
+
+    pub fn with_module_name(mut self, name: &str) -> Self {
+        self.set_module_name(name);
+        self
+    }
+
+    pub fn set_module_name(&mut self, name: &str) {
+        if name.is_empty() {
+            self.module_name_str_idx = u16::MAX;
+        } else {
+            self.module_name_str_idx = self.add_str(name);
         }
     }
 
@@ -1671,7 +1719,8 @@ impl ModuleBuilder {
         out.extend_from_slice(&MRVM_FORMAT_MINOR.to_le_bytes());
         out.extend_from_slice(&schema_abi_fingerprint().to_le_bytes());
         out.extend_from_slice(&self.capabilities.0.to_le_bytes());
-        out.extend_from_slice(&(sections.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(sections.len() as u16).to_le_bytes());
+        out.extend_from_slice(&self.module_name_str_idx.to_le_bytes());
 
         let mut cursor = dir_end;
         for (kind, data) in &sections {

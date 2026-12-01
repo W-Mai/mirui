@@ -295,8 +295,11 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
     let mut app_vm = App::headless(320, 160);
     app_vm.with_default_widgets();
     let root_vm = app_vm.spawn_root().id();
-    let module_id =
-        VmRuntime::load_mirx(&mut app_vm.world, Rc::from(compiled.mirx_bytes)).expect("load HUD");
+    let module_id = VmRuntime::instantiate_module(
+        &mut app_vm.world,
+        &load_mirx_mod(Rc::from(compiled.mirx_bytes)),
+    )
+    .expect("load HUD");
     VmRuntime::mount(&mut app_vm.world, root_vm, module_id, "hud", &[]).expect("mount HUD");
 
     // State 0: Initial frame (RPM 1200) -> 0 pixel diff across all 204,800 RGBA bytes!
@@ -351,8 +354,12 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
     let v2_src = TELEMETRY_HUD_SRC.replace("RPM {:04}", "SPD {:04}");
     let t0 = Instant::now();
     let v2 = mirc::compile_str(&v2_src, &Default::default()).expect("compile v2");
-    VmRuntime::reload_mirx(&mut app_vm.world, module_id, Rc::from(v2.mirx_bytes))
-        .expect("reload v2");
+    VmRuntime::reload_module(
+        &mut app_vm.world,
+        module_id,
+        &load_mirx_mod(Rc::from(v2.mirx_bytes)),
+    )
+    .expect("reload v2");
     let reload_elapsed = t0.elapsed();
     app_vm.step();
     let readout_entity = app_vm
@@ -402,8 +409,10 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
     let mut tampered = compiled.mirx_bytes.clone();
     let last = tampered.len() - 1;
     tampered[last] ^= 0x5a;
-    let mut app_bad = App::headless(160, 80);
-    assert!(VmRuntime::load_mirx(&mut app_bad.world, Rc::from(tampered)).is_err());
+    assert!(
+        mirvm::MirxModule::from_mirx_owned(Rc::from(tampered), &mirvm::VerifyLimits::default())
+            .is_err()
+    );
 
     // 2. Infinite loop compiled from Rust `while true {}` hits Fuel limit gracefully
     let spin_src = r#"
@@ -413,8 +422,11 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
     "#;
     let spin = mirc::compile_str(spin_src, &Default::default()).expect("compile spin");
     let mut app_fuel = App::headless(120, 80);
-    let spin_mod =
-        VmRuntime::load_mirx(&mut app_fuel.world, Rc::from(spin.mirx_bytes)).expect("load spin");
+    let spin_mod = VmRuntime::instantiate_module(
+        &mut app_fuel.world,
+        &load_mirx_mod(Rc::from(spin.mirx_bytes)),
+    )
+    .expect("load spin");
     app_fuel
         .world
         .resource_mut::<VmRuntime>()
@@ -431,8 +443,10 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
     let r1 = app_1.spawn_root().id();
     let r2 = app_2.spawn_root().id();
     let mirx_rc: Rc<[u8]> = Rc::from(compiled.mirx_bytes);
-    let m1 = VmRuntime::load_mirx(&mut app_1.world, Rc::clone(&mirx_rc)).expect("load 1");
-    let m2 = VmRuntime::load_mirx(&mut app_2.world, mirx_rc).expect("load 2");
+    let m1 = VmRuntime::instantiate_module(&mut app_1.world, &load_mirx_mod(Rc::clone(&mirx_rc)))
+        .expect("load 1");
+    let m2 =
+        VmRuntime::instantiate_module(&mut app_2.world, &load_mirx_mod(mirx_rc)).expect("load 2");
     VmRuntime::mount(&mut app_1.world, r1, m1, "hud", &[]).expect("mount 1");
     VmRuntime::mount(&mut app_2.world, r2, m2, "hud", &[]).expect("mount 2");
 
@@ -449,4 +463,9 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
     let px_1 = snap_rgba(&mut app_1);
     let px_2 = snap_rgba(&mut app_2);
     assert_ne!(px_1, px_2, "independent Apps must not share VM model state");
+}
+
+fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::MirxModule {
+    mirvm::MirxModule::from_mirx_owned(bytes, &mirvm::VerifyLimits::default())
+        .expect("valid mirx module")
 }

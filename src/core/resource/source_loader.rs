@@ -27,7 +27,7 @@ pub struct SourceBinding {
 }
 
 impl SourceBinding {
-    pub(crate) fn new(
+    pub fn new(
         name: &'static str,
         resolve: impl Fn(&str) -> Option<Cow<'static, str>> + 'static,
     ) -> Self {

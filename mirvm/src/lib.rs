@@ -19,6 +19,7 @@ pub mod format;
 pub mod hot_reload;
 pub mod linker;
 pub mod model;
+pub mod resources;
 pub mod runtime;
 pub mod val;
 
@@ -29,5 +30,9 @@ pub use format::{
 };
 pub use linker::{HostComposeBridge, HostModelBridge, ModuleRegistry};
 pub use model::{DynamicModelSlot, ModelSlotId};
-pub use runtime::{FnId, ModuleId, MountId, VmRuntime};
-pub use val::{ScratchBuf, TempArena, TempKind, TempValue, Val, ValTag};
+pub use resources::{
+    ComposeTarget, MirxModule, MirxModuleBytes, MirxModuleLoader, ModuleMeta,
+    ModuleResourcesPlugin, ModuleSyncEvent, MountSpec, SourceMirxModuleLoader, mount,
+};
+pub use runtime::{FnId, MirvmAppExt, ModuleId, MountId, VmRuntime};
+pub use val::{IntoVal, ScratchBuf, TempArena, TempKind, TempValue, Val, ValTag};

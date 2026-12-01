@@ -9,12 +9,13 @@
 //!   `cargo run -p gallery --no-default-features --features snapshot --example mirvm_hot_reload_demo -- --variant track --snapshot .local/screenshots/mirvm_hot_reload_track.png`
 //!   `cargo run -p gallery --no-default-features --features snapshot --example mirvm_hot_reload_demo -- --light --snapshot .local/screenshots/mirvm_hot_reload_light.png`
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Instant;
 
 use mirc::{BundleAssetSource, CompileOptions};
 use mirui::core::i18n::{I18n, Locale};
+use mirui::core::resource::ResourceManager;
 use mirui::gallery::showcase_theme;
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
@@ -24,8 +25,7 @@ use mirui::render::scene::{Paint, SceneOp};
 use mirui::types::{Color, Transform};
 use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
 use mirui::ui::widgets::{Button, Text};
-use mirvm::hot_reload::{HotReloadOutcome, HotReloadPlugin, HotReloadQueue, HotReloader};
-use mirvm::runtime::{MirvmAppExt, ModuleId};
+use mirvm::{MirxModule, ModuleResourcesPlugin, ModuleSyncEvent, mount};
 
 #[path = "mirvm_hot_reload/panel.rs"]
 mod panel;
@@ -342,15 +342,6 @@ enum BundleTheme {
     TrackHud,
 }
 
-fn decode_bundled_font() -> mirx::font::Font {
-    let reader = mirx::Reader::open(EMBEDDED_BUNDLE_MONO_MIRX).expect("open bundled mono mirx");
-    let font_chunk = reader
-        .chunks()
-        .find(|c| c.chunk_type() == mirx::ChunkType::FONT)
-        .expect("embedded font chunk");
-    mirx::font::Font::decode(font_chunk.payload()).expect("decode MIRX font")
-}
-
 /// Restrained 24x24 transparent geometric emblem matching mirui's palette on
 /// both `showcase-dark` and `showcase-light`.
 fn build_emblem_rgba(theme: BundleTheme) -> Vec<u8> {
@@ -390,35 +381,16 @@ fn build_emblem_rgba(theme: BundleTheme) -> Vec<u8> {
     pixels
 }
 
+static BOLT_PATH: VectorPath = path!("M 14 2 L 5 13 L 11 13 L 10 22 L 19 10 L 13 10 Z");
+static APEX_CREST_PATH: VectorPath = path!(
+    "M 12 3 L 21 12 L 17 12 L 12 7 L 7 12 L 3 12 Z M 12 11 L 21 20 L 17 20 L 12 15 L 7 20 L 3 20 Z"
+);
+
 fn build_vector_scene(theme: BundleTheme) -> mirx::scene::Scene {
-    let mut path = VectorPath::new();
-    match theme {
-        BundleTheme::Telemetry => {
-            path.move_to(Point::new(Fixed::from_int(14), Fixed::from_int(2)))
-                .line_to(Point::new(Fixed::from_int(5), Fixed::from_int(13)))
-                .line_to(Point::new(Fixed::from_int(11), Fixed::from_int(13)))
-                .line_to(Point::new(Fixed::from_int(10), Fixed::from_int(22)))
-                .line_to(Point::new(Fixed::from_int(19), Fixed::from_int(10)))
-                .line_to(Point::new(Fixed::from_int(13), Fixed::from_int(10)))
-                .close();
-        }
-        BundleTheme::TrackHud => {
-            path.move_to(Point::new(Fixed::from_int(12), Fixed::from_int(3)))
-                .line_to(Point::new(Fixed::from_int(21), Fixed::from_int(12)))
-                .line_to(Point::new(Fixed::from_int(17), Fixed::from_int(12)))
-                .line_to(Point::new(Fixed::from_int(12), Fixed::from_int(7)))
-                .line_to(Point::new(Fixed::from_int(7), Fixed::from_int(12)))
-                .line_to(Point::new(Fixed::from_int(3), Fixed::from_int(12)))
-                .close();
-            path.move_to(Point::new(Fixed::from_int(12), Fixed::from_int(11)))
-                .line_to(Point::new(Fixed::from_int(21), Fixed::from_int(20)))
-                .line_to(Point::new(Fixed::from_int(17), Fixed::from_int(20)))
-                .line_to(Point::new(Fixed::from_int(12), Fixed::from_int(15)))
-                .line_to(Point::new(Fixed::from_int(7), Fixed::from_int(20)))
-                .line_to(Point::new(Fixed::from_int(3), Fixed::from_int(20)))
-                .close();
-        }
-    }
+    let path = match theme {
+        BundleTheme::Telemetry => BOLT_PATH.clone(),
+        BundleTheme::TrackHud => APEX_CREST_PATH.clone(),
+    };
     let op = SceneOp::FillPath {
         path,
         transform: Transform::IDENTITY,
@@ -443,11 +415,7 @@ fn compile_options_for(theme: BundleTheme) -> CompileOptions {
         ),
     ];
     let mut bundle_assets = vec![
-        BundleAssetSource::Font {
-            name: String::from("hud_mono"),
-            size_hint: 8,
-            font: decode_bundled_font(),
-        },
+        BundleAssetSource::font_mirx("hud_mono", 8, EMBEDDED_BUNDLE_MONO_MIRX),
         BundleAssetSource::ImageRgba {
             name: String::from("emblem_img"),
             width: 24,
@@ -526,27 +494,29 @@ struct StudioStatus {
 
 #[model]
 impl StudioStatus {
-    fn new(mirx_bytes: usize, initial_us: u64) -> Self {
+    fn new() -> Self {
         Self {
             reloads: 0,
-            mirx_bytes: mirx_bytes as u32,
-            last_us: initial_us as u32,
+            mirx_bytes: 0,
+            last_us: 0,
             has_error: false,
             message: String::from("Live | 0 reloads"),
         }
     }
 
-    fn record_outcome(&mut self, outcome: &HotReloadOutcome) {
-        self.last_us = outcome.elapsed_us as u32;
-        if let Some(err) = &outcome.error {
+    fn record_sync(&mut self, event: &ModuleSyncEvent) {
+        self.last_us = event.elapsed_us as u32;
+        if let Some(err) = &event.error {
             self.has_error = true;
             self.message = format!("Blocked | {}", err.chars().take(24).collect::<String>());
-        } else {
+            return;
+        }
+        if event.mirx_len > 0 {
+            self.mirx_bytes = event.mirx_len as u32;
+        }
+        self.has_error = false;
+        if event.is_reload {
             self.reloads = self.reloads.saturating_add(1);
-            if outcome.mirx_len > 0 {
-                self.mirx_bytes = outcome.mirx_len as u32;
-            }
-            self.has_error = false;
             let ms_tenths = (self.last_us / 100).max(1);
             self.message = format!(
                 "Swapped #{} | {}.{} ms",
@@ -554,6 +524,8 @@ impl StudioStatus {
                 ms_tenths / 10,
                 ms_tenths % 10
             );
+        } else {
+            self.message = String::from("Live | 0 reloads");
         }
     }
 }
@@ -565,27 +537,50 @@ enum SwapAction {
     TestDenylistGuard,
 }
 
+#[derive(Clone)]
+struct ActiveSource(Rc<Cell<SwapAction>>);
+
+impl ActiveSource {
+    fn new(initial: SwapAction) -> Self {
+        Self(Rc::new(Cell::new(initial)))
+    }
+
+    fn set(&self, action: SwapAction) {
+        self.0.set(action);
+    }
+
+    fn compile(&self) -> Result<Vec<u8>, String> {
+        let source_path = panel_source_path();
+        match self.0.get() {
+            SwapAction::DefaultFromDisk => {
+                mirc::compile_file(&source_path, &compile_options_for(BundleTheme::Telemetry))
+                    .map(|out| out.mirx_bytes)
+                    .map_err(|err| err.to_string())
+            }
+            SwapAction::TrackHudVariant => mirc::compile_str(
+                TRACK_HUD_VARIANT_SRC,
+                &compile_options_for(BundleTheme::TrackHud),
+            )
+            .map(|out| out.mirx_bytes)
+            .map_err(|err| err.to_string()),
+            SwapAction::TestDenylistGuard => {
+                mirc::compile_str("pub fn forbidden() { unsafe { } }", &Default::default())
+                    .map(|out| out.mirx_bytes)
+                    .map_err(|err| err.to_string())
+            }
+        }
+    }
+}
+
 #[event]
-fn trigger_hot_swap(module_id: ModuleId, action: SwapAction, queue: res!(mut HotReloadQueue)) {
-    let source_path = panel_source_path();
-    queue.push(module_id, move || match action {
-        SwapAction::DefaultFromDisk => {
-            mirc::compile_file(&source_path, &compile_options_for(BundleTheme::Telemetry))
-                .map(|out| out.mirx_bytes)
-                .map_err(|err| err.to_string())
-        }
-        SwapAction::TrackHudVariant => mirc::compile_str(
-            TRACK_HUD_VARIANT_SRC,
-            &compile_options_for(BundleTheme::TrackHud),
-        )
-        .map(|out| out.mirx_bytes)
-        .map_err(|err| err.to_string()),
-        SwapAction::TestDenylistGuard => {
-            mirc::compile_str("pub fn forbidden() { unsafe { } }", &Default::default())
-                .map(|out| out.mirx_bytes)
-                .map_err(|err| err.to_string())
-        }
-    });
+fn trigger_hot_swap(
+    action: SwapAction,
+    source: res!(ActiveSource),
+    modules: res!(ResourceManager<MirxModule>),
+) {
+    source.set(action);
+    modules.clear_failed("telemetry_panel");
+    let _ = modules.reload("telemetry_panel");
 }
 
 #[event]
@@ -624,11 +619,7 @@ fn register_studio_fonts() {
 }
 
 #[compose]
-fn studio_shell(
-    status: model!(StudioStatus),
-    aot_telemetry: model!(panel::Telemetry),
-    vm_module_id: ModuleId,
-) -> Entity {
+fn studio_shell(status: model!(StudioStatus), aot_telemetry: model!(panel::Telemetry)) -> Entity {
     ui! {
         Column (style: ROOT_STYLE, frame: (760, 468)) {
             Row (width: 724, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
@@ -710,20 +701,20 @@ fn studio_shell(
                         Text (font_size: 12, text_color: ColorToken::OnSurface, "02 / mirvm Bytecode")
                         Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "mirc -> .mirx")
                     }
-                    Column (id: "vm_mount_slot", frame: (331, 204)) {}
+                    mount("telemetry_panel::panel")
                 }
             }
 
-            Column (id: "bundle_strip_slot", frame: (724, 48)) {}
+            mount("telemetry_panel::bundle_strip")
 
             Row (style: TOOLBAR_STYLE, frame: (724, 48)) {
                 Row (gap: 8, align: AlignItems::Center) {
-                    Button (style: DOCK_BTN_NEUTRAL, frame: (136, 30), "Telemetry (Disk)") on Tap(trigger_hot_swap::callback(vm_module_id, SwapAction::DefaultFromDisk))
-                    Button (style: DOCK_BTN_PRIMARY, frame: (136, 30), "Swap: Track HUD") on Tap(trigger_hot_swap::callback(vm_module_id, SwapAction::TrackHudVariant))
+                    Button (style: DOCK_BTN_NEUTRAL, frame: (136, 30), "Telemetry (Disk)") on Tap(trigger_hot_swap::callback(SwapAction::DefaultFromDisk))
+                    Button (style: DOCK_BTN_PRIMARY, frame: (136, 30), "Swap: Track HUD") on Tap(trigger_hot_swap::callback(SwapAction::TrackHudVariant))
                     Button (style: DOCK_BTN_NEUTRAL, frame: (96, 30), "EN / ZH") on Tap(toggle_locale::callback())
                     Button (style: DOCK_BTN_NEUTRAL, frame: (108, 30), "Dark / Light") on Tap(toggle_theme::callback())
                 }
-                Button (style: DOCK_BTN_SUBTLE, frame: (116, 30), "Test Denylist") on Tap(trigger_hot_swap::callback(vm_module_id, SwapAction::TestDenylistGuard))
+                Button (style: DOCK_BTN_SUBTLE, frame: (116, 30), "Test Denylist") on Tap(trigger_hot_swap::callback(SwapAction::TestDenylistGuard))
             }
         }
     }
@@ -733,49 +724,30 @@ fn panel_source_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mirvm_hot_reload/panel.rs")
 }
 
-fn setup_demo<B: Surface, F: RendererFactory<B>>(
-    app: &mut App<B, F>,
-) -> (Entity, ModuleId, StudioStatusHandle) {
+fn setup_demo<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> (Entity, ActiveSource) {
     showcase_theme::install(app);
 
-    let source_path = panel_source_path();
-    let t0 = Instant::now();
-    let compiled = mirc::compile_file(&source_path, &compile_options_for(BundleTheme::Telemetry))
-        .expect("compile mirvm_hot_reload/panel.rs");
-    let compile_us = t0.elapsed().as_micros() as u64;
-    let mirx_len = compiled.mirx_bytes.len();
+    let source = ActiveSource::new(SwapAction::DefaultFromDisk);
+    app.add_resource(source.clone());
 
-    let vm_module_id = app
-        .load_mirx(Rc::from(compiled.mirx_bytes))
-        .expect("load compiled .mirx module");
-
-    let status = app
-        .add_model(StudioStatus::new(mirx_len, compile_us))
-        .finish();
+    let status = app.add_model(StudioStatus::new()).finish();
     let aot_telemetry = app.add_model(panel::Telemetry::new()).finish();
 
-    let mut reloader = HotReloader::new();
-    reloader.watch_source(vm_module_id, &source_path, |path| {
-        mirc::compile_file(path, &compile_options_for(BundleTheme::Telemetry))
-            .map(|out| out.mirx_bytes)
-            .map_err(|err| err.to_string())
-    });
-    let status_for_plugin = status.clone();
-    app.add_plugin(HotReloadPlugin::new(reloader).on_outcome(move |outcome| {
-        status_for_plugin.record_outcome(outcome);
-    }));
+    let loader_source = source.clone();
+    let status_for_sync = status.clone();
+    app.add_plugin(
+        ModuleResourcesPlugin::new()
+            .with_fallible_loader(move |token| {
+                (token == "telemetry_panel").then(|| loader_source.compile())
+            })
+            .watch_file("telemetry_panel", panel_source_path())
+            .on_sync(move |event| status_for_sync.record_sync(event)),
+    );
 
     let root = app.spawn_root().id();
     app.compose(root, register_studio_fonts());
-    app.compose(
-        root,
-        studio_shell(status.clone(), aot_telemetry, vm_module_id),
-    );
-    app.mount_mirx_into_id("vm_mount_slot", vm_module_id, "panel", &[])
-        .expect("mount mirvm panel");
-    app.mount_mirx_into_id("bundle_strip_slot", vm_module_id, "bundle_strip", &[])
-        .expect("mount mirvm bundle strip");
-    (root, vm_module_id, status)
+    app.compose(root, studio_shell(status, aot_telemetry));
+    (root, source)
 }
 
 fn main() {
@@ -802,10 +774,12 @@ fn main() {
 
 #[cfg(feature = "snapshot")]
 fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
+    use mirvm::runtime::MirvmAppExt;
+
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
     app.with_default_widgets();
     app.with_default_systems();
-    let (_root, vm_module_id, status) = setup_demo(&mut app);
+    let (_root, source) = setup_demo(&mut app);
     if light_theme {
         app.set_theme(showcase_theme::LIGHT_ID)
             .expect("switch to showcase-light");
@@ -813,38 +787,37 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
     app.step();
     app.step();
     if track_variant {
-        let t0 = Instant::now();
-        let compiled = mirc::compile_str(
+        // Exercise the exact same ResourceManager<MirxModule>::reload path as clicking "Swap: Track HUD".
+        source.set(SwapAction::TrackHudVariant);
+        app.reload_module_token("telemetry_panel")
+            .expect("schedule Track HUD reload");
+        app.step();
+
+        let vm_module_id = app
+            .module_id_for_token("telemetry_panel")
+            .expect("telemetry_panel module");
+        let rev_fn = mirc::compile_str(
             TRACK_HUD_VARIANT_SRC,
             &compile_options_for(BundleTheme::TrackHud),
         )
-        .expect("compile track variant");
-        let rev_fn = compiled.summary.models[0]
+        .expect("inspect rev fn index")
+        .summary
+        .models[0]
             .methods
             .iter()
             .find(|m| m.name == "rev")
             .unwrap()
             .fn_idx;
-        let mirx_len = compiled.mirx_bytes.len();
-        app.reload_mirx(vm_module_id, Rc::from(compiled.mirx_bytes))
-            .expect("reload track variant");
-        let elapsed_us = t0.elapsed().as_micros() as u64;
-        let _ = app.call_mirx(
+        let _ = app.call_module(
             vm_module_id,
             mirvm::runtime::FnId(rev_fn),
             &[mirvm::val::Val::i32(600)],
         );
-        let _ = app.call_mirx(
+        let _ = app.call_module(
             vm_module_id,
             mirvm::runtime::FnId(rev_fn),
             &[mirvm::val::Val::i32(600)],
         );
-        status.record_outcome(&HotReloadOutcome {
-            module_id: vm_module_id,
-            elapsed_us,
-            mirx_len,
-            error: None,
-        });
         app.step();
         app.step();
     }

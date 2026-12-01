@@ -41,6 +41,7 @@ pub enum VmError {
     FunctionNotFound,
     ModelSlotNotFound,
     ImportNotLinked { index: u16 },
+    AmbiguousImport,
     OutOfFuel,
     StackOverflow,
     StackUnderflow,

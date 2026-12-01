@@ -108,7 +108,8 @@ pub struct ModuleRegistry {
     host_models: Vec<(String, Box<dyn HostModelBridge>)>,
     host_composes: Vec<(String, Box<dyn HostComposeBridge>)>,
     host_fns: Vec<(String, Box<dyn HostFnBridge>)>,
-    module_composes: Vec<(String, ModuleId)>,
+    /// Exported `.mirx` compose entries indexed by `(module_namespace, export_name, provider)`.
+    module_composes: Vec<(String, String, ModuleId)>,
     extensions: Vec<&'static ExtensionSchema>,
 }
 
@@ -227,24 +228,60 @@ impl ModuleRegistry {
             .map(|(_, b)| b.as_ref())
     }
 
-    pub fn register_module_compose(&mut self, export_name: &str, provider: ModuleId) {
-        let key = String::from(export_name);
-        if let Some(existing) = self.module_composes.iter_mut().find(|(k, _)| *k == key) {
-            existing.1 = provider;
-        } else {
-            self.module_composes.push((key, provider));
+    /// Register an exported `.mirx` compose under `(module_namespace, export_name)`
+    /// without ever silently overwriting another module's export.
+    pub fn register_module_compose(
+        &mut self,
+        module_namespace: &str,
+        export_name: &str,
+        provider: ModuleId,
+    ) {
+        if !self
+            .module_composes
+            .iter()
+            .any(|(m, e, id)| *id == provider && m == module_namespace && e == export_name)
+        {
+            self.module_composes.push((
+                String::from(module_namespace),
+                String::from(export_name),
+                provider,
+            ));
         }
     }
 
     pub fn unregister_module_exports(&mut self, provider: ModuleId) {
-        self.module_composes.retain(|(_, id)| *id != provider);
+        self.module_composes.retain(|(_, _, id)| *id != provider);
     }
 
-    pub fn find_module_compose(&self, export_name: &str) -> Option<ModuleId> {
-        self.module_composes
-            .iter()
-            .find(|(k, _)| k == export_name)
-            .map(|(_, id)| *id)
+    /// Resolve a `.mirx` exported compose by optional module namespace + export name.
+    ///
+    /// - When `namespace` is `Some(ns)`: matches `(m == ns && e == export_name)`.
+    /// - When `namespace` is `None`: matches bare `e == export_name` only if unique.
+    /// - Returns `Err(VmError::AmbiguousImport)` whenever 2+ loaded modules match.
+    pub fn resolve_module_compose(
+        &self,
+        namespace: Option<&str>,
+        export_name: &str,
+    ) -> Result<Option<ModuleId>, VmError> {
+        let mut found: Option<ModuleId> = None;
+        for (m, e, id) in &self.module_composes {
+            if e != export_name {
+                continue;
+            }
+            if let Some(ns) = namespace
+                && m != ns
+            {
+                continue;
+            }
+            if let Some(prev) = found {
+                if prev != *id {
+                    return Err(VmError::AmbiguousImport);
+                }
+            } else {
+                found = Some(*id);
+            }
+        }
+        Ok(found)
     }
 
     pub fn extensions(&self) -> &[&'static ExtensionSchema] {

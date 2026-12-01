@@ -109,6 +109,167 @@ impl Default for Val {
     }
 }
 
+/// Conversion into an 8-byte VM scalar [`Val`] for passing native Rust arguments
+/// directly to [`crate::mount`] without manual `Val::*` constructors.
+pub trait IntoVal {
+    fn into_val(self) -> Val;
+}
+
+impl IntoVal for Val {
+    #[inline]
+    fn into_val(self) -> Val {
+        self
+    }
+}
+
+impl IntoVal for () {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::UNIT
+    }
+}
+
+impl IntoVal for bool {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::bool(self)
+    }
+}
+
+impl IntoVal for i8 {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::i32(i32::from(self))
+    }
+}
+
+impl IntoVal for i16 {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::i32(i32::from(self))
+    }
+}
+
+impl IntoVal for i32 {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::i32(self)
+    }
+}
+
+impl IntoVal for u8 {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::u32(u32::from(self))
+    }
+}
+
+impl IntoVal for u16 {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::u32(u32::from(self))
+    }
+}
+
+impl IntoVal for u32 {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::u32(self)
+    }
+}
+
+impl IntoVal for Fixed {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::fixed(self)
+    }
+}
+
+impl IntoVal for Color {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::color(self)
+    }
+}
+
+impl IntoVal for ColorTokenId {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::builtin_color_token(self)
+    }
+}
+
+impl IntoVal for Dimension {
+    #[inline]
+    fn into_val(self) -> Val {
+        Val::from_dimension(self)
+    }
+}
+
+impl<T: IntoVal> IntoVal for Option<T> {
+    #[inline]
+    fn into_val(self) -> Val {
+        match self {
+            Some(v) => v.into_val(),
+            None => Val::NONE,
+        }
+    }
+}
+
+impl From<()> for Val {
+    fn from(_: ()) -> Self {
+        Self::UNIT
+    }
+}
+
+impl From<bool> for Val {
+    fn from(v: bool) -> Self {
+        Self::bool(v)
+    }
+}
+
+impl From<i32> for Val {
+    fn from(v: i32) -> Self {
+        Self::i32(v)
+    }
+}
+
+impl From<u32> for Val {
+    fn from(v: u32) -> Self {
+        Self::u32(v)
+    }
+}
+
+impl From<Fixed> for Val {
+    fn from(v: Fixed) -> Self {
+        Self::fixed(v)
+    }
+}
+
+impl From<Color> for Val {
+    fn from(v: Color) -> Self {
+        Self::color(v)
+    }
+}
+
+impl From<ColorTokenId> for Val {
+    fn from(v: ColorTokenId) -> Self {
+        Self::builtin_color_token(v)
+    }
+}
+
+impl From<Dimension> for Val {
+    fn from(v: Dimension) -> Self {
+        Self::from_dimension(v)
+    }
+}
+
+impl<T: IntoVal> From<Option<T>> for Val {
+    fn from(v: Option<T>) -> Self {
+        v.into_val()
+    }
+}
+
 impl Val {
     pub const UNIT: Self = Self {
         tag: ValTag::Unit as u8,
@@ -255,6 +416,15 @@ impl Val {
             aux: DimKind::Percent as u8,
             flags: 0,
             data: pct.to_bits() as u32,
+        }
+    }
+
+    pub const fn from_dimension(dim: Dimension) -> Self {
+        match dim {
+            Dimension::Auto => Self::dimension_auto(),
+            Dimension::Content => Self::dimension_content(),
+            Dimension::Px(px) => Self::dimension_px_fixed(px),
+            Dimension::Percent(pct) => Self::dimension_percent(pct),
         }
     }
 

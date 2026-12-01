@@ -16,6 +16,8 @@ use mirui::app::{App, RendererFactory};
 use mirui::ecs::World;
 use mirui::surface::Surface;
 
+use crate::format::VerifyLimits;
+use crate::resources::MirxModule;
 use crate::runtime::{ModuleId, VmRuntime};
 
 pub type SourceCompiler = Box<dyn FnMut(&Path) -> Result<Vec<u8>, String>>;
@@ -105,7 +107,12 @@ impl HotReloader {
             };
             match mirx_res {
                 Ok(bytes) => {
-                    match VmRuntime::reload_mirx(world, entry.module_id, Rc::from(bytes)) {
+                    let limits = world
+                        .resource::<VmRuntime>()
+                        .map_or_else(VerifyLimits::default, |rt| rt.limits);
+                    match MirxModule::from_mirx_owned(Rc::from(bytes), &limits)
+                        .and_then(|m| VmRuntime::reload_module(world, entry.module_id, &m))
+                    {
                         Ok(()) => report.reloaded.push(entry.module_id),
                         Err(err) => report
                             .errors
@@ -213,7 +220,12 @@ impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for HotReloadPlugin {
             let outcome = match (req.compile)() {
                 Ok(bytes) => {
                     let len = bytes.len();
-                    match VmRuntime::reload_mirx(world, req.module_id, Rc::from(bytes)) {
+                    let limits = world
+                        .resource::<VmRuntime>()
+                        .map_or_else(VerifyLimits::default, |rt| rt.limits);
+                    match MirxModule::from_mirx_owned(Rc::from(bytes), &limits)
+                        .and_then(|m| VmRuntime::reload_module(world, req.module_id, &m))
+                    {
                         Ok(()) => HotReloadOutcome {
                             module_id: req.module_id,
                             mirx_len: len,

@@ -1,5 +1,10 @@
 use crate::app::{App, RendererFactory, plugin::Plugin};
-use crate::core::resource::{AssetCacheConfig, AssetError, AssetProvider, AssetSources};
+use crate::core::cache::HasSize;
+use crate::core::resource::{
+    AssetCacheConfig, AssetError, AssetProvider, AssetSources, HasProbe, ResourceManager,
+    SourceBinding,
+};
+use crate::ecs::World;
 use crate::surface::Surface;
 use alloc::{boxed::Box, rc::Rc, vec::Vec};
 use core::task::{Context, Waker};
@@ -38,6 +43,50 @@ impl ResourcePlugin {
         self.providers
             .push(Box::new(move |sources| sources.register(name, provider)));
         self
+    }
+
+    /// Bind named byte-provider sources installed by [`ResourcePlugin`] to a
+    /// [`ResourceManager<T>`] resource inside `world` during `Plugin::on_start`.
+    ///
+    /// External resource-domain plugins (such as `mirvm::ModuleResourcesPlugin`)
+    /// call this helper so they participate in the exact same `AssetProvider`
+    /// pipeline as `ImageResourcesPlugin` without exposing internal registries.
+    pub fn bind_manager_sources<T: HasSize + HasProbe + 'static>(
+        world: &World,
+        bindings: Vec<SourceBinding>,
+    ) -> Result<(), AssetError> {
+        let Some(manager) = world.resource::<ResourceManager<T>>() else {
+            return Ok(());
+        };
+        if bindings.is_empty() && !manager.has_source_bindings() {
+            return Ok(());
+        }
+        let sources = world
+            .resource::<Rc<AssetSources>>()
+            .expect("source-backed resource plugin requires ResourcePlugin")
+            .clone();
+        manager.bind_sources(sources, bindings)
+    }
+
+    /// Advance pending owner-thread loads on `ResourceManager<T>` using the
+    /// host event loop's installed waker when present.
+    pub fn poll_manager<T: HasSize + 'static>(world: &World) {
+        let Some(manager) = world.resource::<ResourceManager<T>>() else {
+            return;
+        };
+        let parent = world
+            .resource::<ResourceHostWake>()
+            .map_or(Waker::noop(), |host| &host.0);
+        manager.poll_pending(&mut Context::from_waker(parent));
+    }
+
+    /// Construct an owner-thread resource polling/sync system that runs on
+    /// every `App::step()` / `tick()`, including apps with no UI root.
+    pub fn manager_system(
+        name: &'static str,
+        run: fn(&mut World) -> Result<(), crate::ecs::commands::CommandError>,
+    ) -> crate::ecs::System {
+        crate::ecs::System::new(name, 0, run)
     }
 }
 impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for ResourcePlugin {

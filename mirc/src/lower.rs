@@ -142,6 +142,8 @@ struct Lowerer {
     models: BTreeMap<String, ModelMeta>,
     host_model_imports: BTreeMap<String, u16>,
     host_compose_imports: BTreeMap<String, u16>,
+    module_compose_imports: BTreeMap<(String, String), u16>,
+    use_compose_aliases: BTreeMap<String, (String, String)>,
     fns: BTreeMap<String, FnMeta>,
     composes_by_name: BTreeMap<String, ComposeFnIr>,
     compiled_models: Vec<CompiledModelInfo>,
@@ -162,6 +164,8 @@ impl Lowerer {
             models: BTreeMap::new(),
             host_model_imports: BTreeMap::new(),
             host_compose_imports: BTreeMap::new(),
+            module_compose_imports: BTreeMap::new(),
+            use_compose_aliases: BTreeMap::new(),
             fns: BTreeMap::new(),
             composes_by_name: BTreeMap::new(),
             compiled_models: Vec::new(),
@@ -210,6 +214,9 @@ impl Lowerer {
     }
 
     fn lower_program(mut self, program: &ProgramIr) -> Result<LowerResult, CompileError> {
+        self.builder.set_module_name(&program.root_name);
+        collect_use_compose_aliases(&program.uses, &mut self.use_compose_aliases);
+
         // 1. Register enums (unit enums AND single-scalar-payload enums)
         // First pass: register enum type names so self-referential/cross-enum payload types resolve.
         for (idx, (prefix, item_enum)) in program.enums.iter().enumerate() {
@@ -911,6 +918,23 @@ impl Lowerer {
         idx
     }
 
+    fn ensure_module_compose_import(&mut self, namespace: &str, compose_name: &str) -> u16 {
+        let key = (namespace.to_string(), compose_name.to_string());
+        if let Some(&idx) = self.module_compose_imports.get(&key) {
+            return idx;
+        }
+        self.capabilities = self.capabilities.union(CapabilityMask::HOST_READ);
+        let sig_input = format!("{namespace}::{compose_name}");
+        let idx = self.builder.add_import(
+            ImportKind::ModuleCompose,
+            namespace,
+            compose_name,
+            fnv1a64(sig_input.as_bytes()),
+        );
+        self.module_compose_imports.insert(key, idx);
+        idx
+    }
+
     fn compile_plain_fn(
         &mut self,
         full_name: &str,
@@ -1214,7 +1238,13 @@ impl Lowerer {
                                 ),
                             });
                         }
-                        let imp_idx = self.ensure_host_compose_import(&fname);
+                        let imp_idx = if let Some((ns, export_name)) =
+                            self.use_compose_aliases.get(&fname).cloned()
+                        {
+                            self.ensure_module_compose_import(&ns, &export_name)
+                        } else {
+                            self.ensure_host_compose_import(&fname)
+                        };
                         let mut arg_fns = [0u16; 4];
                         for (i, arg_expr) in call.args.iter().enumerate() {
                             arg_fns[i] = self.compile_expr_fn(
@@ -4845,6 +4875,67 @@ fn unwrap_expr_wrappers(mut expr: &Expr) -> &Expr {
         }
     }
     expr
+}
+
+fn collect_use_compose_aliases(
+    uses: &[syn::ItemUse],
+    out: &mut BTreeMap<String, (String, String)>,
+) {
+    fn walk(
+        tree: &syn::UseTree,
+        prefix: &mut Vec<String>,
+        out: &mut BTreeMap<String, (String, String)>,
+    ) {
+        match tree {
+            syn::UseTree::Path(p) => {
+                prefix.push(p.ident.to_string());
+                walk(&p.tree, prefix, out);
+                prefix.pop();
+            }
+            syn::UseTree::Name(n) => {
+                let item = n.ident.to_string();
+                record_alias(prefix, &item, &item, out);
+            }
+            syn::UseTree::Rename(r) => {
+                let item = r.ident.to_string();
+                let alias = r.rename.to_string();
+                record_alias(prefix, &item, &alias, out);
+            }
+            syn::UseTree::Group(g) => {
+                for item in &g.items {
+                    walk(item, prefix, out);
+                }
+            }
+            syn::UseTree::Glob(_) => {}
+        }
+    }
+
+    fn record_alias(
+        prefix: &[String],
+        item: &str,
+        alias: &str,
+        out: &mut BTreeMap<String, (String, String)>,
+    ) {
+        let Some(first) = prefix.first() else {
+            return;
+        };
+        if matches!(
+            first.as_str(),
+            "mirui" | "mirvm" | "mirx" | "core" | "alloc" | "std" | "self" | "super" | "crate"
+        ) {
+            return;
+        }
+        if !item.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
+            return;
+        }
+        let ns = prefix.join("::");
+        out.insert(alias.to_string(), (ns, item.to_string()));
+    }
+
+    let mut prefix = Vec::new();
+    for item_use in uses {
+        walk(&item_use.tree, &mut prefix, out);
+    }
 }
 
 fn fnv1a64(bytes: &[u8]) -> u64 {

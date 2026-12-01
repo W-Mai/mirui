@@ -156,11 +156,15 @@ pub mod __macro_support {
 
     pub trait ScopeWorldAccess {
         fn __mirui_world(&mut self) -> &mut crate::ecs::World;
+        fn __mirui_parent(&self) -> crate::ecs::Entity;
     }
 
     impl ScopeWorldAccess for crate::ui::UiScope<'_> {
         fn __mirui_world(&mut self) -> &mut crate::ecs::World {
             self.world_mut()
+        }
+        fn __mirui_parent(&self) -> crate::ecs::Entity {
+            self.parent()
         }
     }
 

@@ -32,6 +32,12 @@ pub enum BundleAssetSource {
         size_hint: u16,
         font: mirx::font::Font,
     },
+    /// Existing `.mirx` font container bytes whose `ChunkType::FONT` chunk is bundled directly.
+    FontMirx {
+        name: String,
+        size_hint: u16,
+        mirx_bytes: Vec<u8>,
+    },
     /// Packed RGBA8888 image pixels bundled as `ChunkType::IMAGE`.
     ImageRgba {
         name: String,
@@ -44,6 +50,17 @@ pub enum BundleAssetSource {
         name: String,
         scene: mirx::scene::Scene,
     },
+}
+
+impl BundleAssetSource {
+    /// Bundle a font directly from `.mirx` font bytes (no manual chunk lookup required).
+    pub fn font_mirx(name: impl Into<String>, size_hint: u16, mirx_bytes: &[u8]) -> Self {
+        Self::FontMirx {
+            name: name.into(),
+            size_hint,
+            mirx_bytes: mirx_bytes.to_vec(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -96,13 +113,19 @@ pub fn compile_virtual(
     submodules: &BTreeMap<String, String>,
     opts: &CompileOptions,
 ) -> Result<CompileOutput, CompileError> {
-    let program = graph::load_program_virtual(root_name, root_source, submodules)?;
+    let mut program = graph::load_program_virtual(root_name, root_source, submodules)?;
+    if let Some(name) = &opts.module_name {
+        program.root_name = name.clone();
+    }
     finish_compile(&program, opts)
 }
 
 /// Compile a root `.rs` file (resolving `mod sub;` files on disk) into `.mirx` + `.bind.rs`.
 pub fn compile_file(path: &Path, opts: &CompileOptions) -> Result<CompileOutput, CompileError> {
-    let program = graph::load_program_file(path)?;
+    let mut program = graph::load_program_file(path)?;
+    if let Some(name) = &opts.module_name {
+        program.root_name = name.clone();
+    }
     finish_compile(&program, opts)
 }
 
@@ -202,6 +225,9 @@ fn finish_compile(
             match asset {
                 BundleAssetSource::Font {
                     name, size_hint, ..
+                }
+                | BundleAssetSource::FontMirx {
+                    name, size_hint, ..
                 } => {
                     lowered.builder.add_bundle_asset(
                         BundleAssetKind::Font,
@@ -253,6 +279,26 @@ fn finish_compile(
             match asset {
                 BundleAssetSource::Font { font, .. } => {
                     doc.push_font(font)
+                        .map_err(|e| CompileError::Encode(format!("{e:?}")))?;
+                }
+                BundleAssetSource::FontMirx { mirx_bytes, .. } => {
+                    let reader = mirx::Reader::open(mirx_bytes)
+                        .map_err(|e| CompileError::Encode(format!("invalid font mirx: {e:?}")))?;
+                    let chunk = reader
+                        .primary()
+                        .map_err(|e| CompileError::Encode(format!("invalid font mirx: {e:?}")))?
+                        .filter(|c| c.chunk_type() == mirx::ChunkType::FONT)
+                        .or_else(|| {
+                            reader
+                                .chunks()
+                                .find(|c| c.chunk_type() == mirx::ChunkType::FONT)
+                        })
+                        .ok_or_else(|| {
+                            CompileError::Encode("font mirx contains no FONT chunk".into())
+                        })?;
+                    let font = mirx::font::Font::decode(chunk.payload())
+                        .map_err(|e| CompileError::Encode(format!("decode font mirx: {e:?}")))?;
+                    doc.push_font(&font)
                         .map_err(|e| CompileError::Encode(format!("{e:?}")))?;
                 }
                 BundleAssetSource::ImageRgba {

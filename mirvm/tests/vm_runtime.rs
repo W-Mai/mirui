@@ -315,7 +315,8 @@ fn end_to_end_counter_mirx_reactive_and_zero_hot_alloc() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
 
-    let module_id = VmRuntime::load_mirx(&mut app.world, mirx_bytes).expect("load mirx");
+    let module_id = VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(mirx_bytes))
+        .expect("load mirx");
     VmRuntime::mount(&mut app.world, root, module_id, "mount_counter", &[]).expect("mount");
     app.step();
 
@@ -425,7 +426,8 @@ fn responsive_layout_binding_updates_from_mirvm() {
     let mirx_bytes: Rc<[u8]> = Rc::from(b.encode_mirx().expect("encode"));
     let mut app = App::headless(320, 200);
     let root = app.spawn_root().id();
-    let module_id = VmRuntime::load_mirx(&mut app.world, mirx_bytes).expect("load");
+    let module_id =
+        VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(mirx_bytes)).expect("load");
     VmRuntime::mount(&mut app.world, root, module_id, "mount_responsive", &[]).expect("mount");
     app.step();
     app.step();
@@ -538,7 +540,8 @@ fn lazy_list_create_cell_spawns_via_mirvm() {
     let mut app = App::headless(240, 160);
     app.with_default_widgets();
     let root = app.spawn_root().id();
-    let module_id = VmRuntime::load_mirx(&mut app.world, mirx_bytes).expect("load");
+    let module_id =
+        VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(mirx_bytes)).expect("load");
     VmRuntime::mount(&mut app.world, root, module_id, "mount_list", &[]).expect("mount");
     app.step();
     app.step();
@@ -571,7 +574,8 @@ fn atomic_hot_reload_preserves_state_and_rolls_back_on_error() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
 
-    let module_id = VmRuntime::load_mirx(&mut app.world, v1).expect("load v1");
+    let module_id =
+        VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(v1)).expect("load v1");
     VmRuntime::mount(&mut app.world, root, module_id, "mount_counter", &[]).expect("mount v1");
     app.step();
 
@@ -600,7 +604,11 @@ fn atomic_hot_reload_preserves_state_and_rolls_back_on_error() {
 
     // 1. Corrupted reload MUST fail atomically without touching UI or state.
     let bad_bytes: Rc<[u8]> = Rc::from(b"NOT_A_MIRX_FILE".as_slice());
-    assert!(VmRuntime::reload_mirx(&mut app.world, module_id, bad_bytes).is_err());
+    assert!(
+        mirvm::MirxModule::from_mirx_owned(bad_bytes, &mirvm::VerifyLimits::default())
+            .and_then(|m| VmRuntime::reload_module(&mut app.world, module_id, &m))
+            .is_err()
+    );
     assert!(app.world.is_alive(label_v1));
     assert_eq!(
         text_of(&app.world, label_v1).as_deref(),
@@ -609,7 +617,7 @@ fn atomic_hot_reload_preserves_state_and_rolls_back_on_error() {
 
     // 2. Valid v2 reload preserves ModelSlotId + count=42, adds new `step` field, updates UI prefix.
     let v2 = build_counter_mirx("Total: ", true);
-    VmRuntime::reload_mirx(&mut app.world, module_id, v2).expect("reload v2");
+    VmRuntime::reload_module(&mut app.world, module_id, &load_mirx_mod(v2)).expect("reload v2");
     app.step();
 
     let slot_id_after = app
@@ -652,8 +660,10 @@ fn multi_app_isolation_zero_shared_state() {
     let root_a = app_a.spawn_root().id();
     let root_b = app_b.spawn_root().id();
 
-    let mod_a = VmRuntime::load_mirx(&mut app_a.world, Rc::clone(&bytes)).expect("load A");
-    let mod_b = VmRuntime::load_mirx(&mut app_b.world, bytes).expect("load B");
+    let mod_a = VmRuntime::instantiate_module(&mut app_a.world, &load_mirx_mod(Rc::clone(&bytes)))
+        .expect("load A");
+    let mod_b =
+        VmRuntime::instantiate_module(&mut app_b.world, &load_mirx_mod(bytes)).expect("load B");
     VmRuntime::mount(&mut app_a.world, root_a, mod_a, "mount_counter", &[]).expect("mount A");
     VmRuntime::mount(&mut app_b.world, root_b, mod_b, "mount_counter", &[]).expect("mount B");
     app_a.step();
@@ -703,7 +713,8 @@ fn copackaged_i18n_overlay_scoped_to_module_lifecycle() {
     let mut app = App::headless(160, 80);
     app.world.insert_resource(I18n::new(Locale::EnUs));
 
-    let module_id = VmRuntime::load_mirx(&mut app.world, mirx_bytes).expect("load");
+    let module_id =
+        VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(mirx_bytes)).expect("load");
     assert_eq!(
         app.world
             .resource::<I18n>()
@@ -856,8 +867,11 @@ fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
     app.world.insert_resource(rt);
 
     // Built-in Button MUST be rejected when builtins are not registered.
-    let mod_btn =
-        VmRuntime::load_mirx(&mut app.world, Rc::from(b_builtin.encode_mirx().unwrap())).unwrap();
+    let mod_btn = VmRuntime::instantiate_module(
+        &mut app.world,
+        &load_mirx_mod(Rc::from(b_builtin.encode_mirx().unwrap())),
+    )
+    .unwrap();
     let err = VmRuntime::mount(&mut app.world, root, mod_btn, "mount_btn", &[]).unwrap_err();
     assert_eq!(
         err,
@@ -867,8 +881,11 @@ fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
     );
 
     // Custom extension widget + prop + event work end-to-end with zero builtins!
-    let mod_ext =
-        VmRuntime::load_mirx(&mut app.world, Rc::from(b_ext.encode_mirx().unwrap())).unwrap();
+    let mod_ext = VmRuntime::instantiate_module(
+        &mut app.world,
+        &load_mirx_mod(Rc::from(b_ext.encode_mirx().unwrap())),
+    )
+    .unwrap();
     VmRuntime::mount(&mut app.world, root, mod_ext, "mount_ext", &[]).expect("mount custom ext");
 
     let gauge = app
@@ -1028,4 +1045,9 @@ fn result_enum_payload_and_string_slot_opcodes_have_zero_steady_state_allocs() {
         allocs, 0,
         "steady-state StringSlot + Result + EnumPayload execution must do 0 heap allocations"
     );
+}
+
+fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::MirxModule {
+    mirvm::MirxModule::from_mirx_owned(bytes, &mirvm::VerifyLimits::default())
+        .expect("valid mirx module")
 }
