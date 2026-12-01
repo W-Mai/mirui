@@ -1,6 +1,16 @@
 # 2.5D Sprite Stack extension {#sprite-stack}
 
-`mirui-sprite-stack` (`extensions/sprite-stack`) is a `no_std + alloc` extension crate for layered 2.5D rendering inside any mirui `ui!` tree. It drives both MIRX atlas assets (`SpriteStackAsset`) and zero-asset procedural voxel stacks (`SolidStack`), powering gallery applications such as `Pixel Flight`, `Flux Run`, and `Continuum` from desktop windows down to `128×128` embedded panels.
+`mirui-sprite-stack` (`extensions/sprite-stack`) is a `no_std + alloc` extension crate for layered 2.5D rendering inside any mirui `ui!` tree. It drives both MIRX atlas assets (`SpriteStackAsset`) and zero-asset procedural voxel stacks (`SolidStack`), powering gallery applications such as [Pixel Flight](https://mirui.rs/#pixel_flight), [Flux Run](https://mirui.rs/#flux_run), and [Continuum](https://mirui.rs/#continuum) from desktop windows down to `128×128` embedded panels.
+
+<MiruiSnippet recipe="sprite-stack-demo" label="Layered 2.5D Stack & Post-Pass" file="recipes.rs" height="230px">
+
+<template #exercise>
+
+Rotate the 8-layer voxel stack with `-30°` / `+30°` and toggle `Pass` across `Normal`, `Ink Outline`, and `Woodblock` to see slice projection and post-pass stylization inside a standard mirui `ui!` tree. Open [Pixel Flight](https://mirui.rs/#pixel_flight), [Flux Run](https://mirui.rs/#flux_run), or [Continuum](https://mirui.rs/#continuum) in the live gallery for full `mirui-sprite-stack` scenes.
+
+</template>
+
+</MiruiSnippet>
 
 <ArchFlow kind="sprite-stack-layers" />
 

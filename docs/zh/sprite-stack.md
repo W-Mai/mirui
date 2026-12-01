@@ -1,6 +1,16 @@
 # 2.5D 堆叠精灵扩展（Sprite Stack） {#sprite-stack}
 
-`mirui-sprite-stack`（`extensions/sprite-stack`）是一个面向 `no_std + alloc` 的 2.5D 分层渲染扩展，可直接嵌入任意 `ui!` 树中。它同时支持 MIRX 图集资产（`SpriteStackAsset`）与零外部资源的程序化体素堆叠（`SolidStack`），支撑了 `Pixel Flight`、`Flux Run` 与 `Continuum` 等示例从桌面窗口到 `128×128` 嵌入式小屏的同构渲染。
+`mirui-sprite-stack`（`extensions/sprite-stack`）是一个面向 `no_std + alloc` 的 2.5D 分层渲染扩展，可直接嵌入任意 `ui!` 树中。它同时支持 MIRX 图集资产（`SpriteStackAsset`）与零外部资源的程序化体素堆叠（`SolidStack`），支撑了 [Pixel Flight](https://mirui.rs/#pixel_flight)、[Flux Run](https://mirui.rs/#flux_run) 与 [Continuum](https://mirui.rs/#continuum) 等示例从桌面窗口到 `128×128` 嵌入式小屏的同构渲染。
+
+<MiruiSnippet recipe="sprite-stack-demo" label="2.5D 体素切片堆叠与后处理" file="recipes.rs" height="230px">
+
+<template #exercise>
+
+点击 `-30°` / `+30°` 旋转 8 层体素堆叠，并切换 `Pass`（`Normal` / `Ink Outline` / `Woodblock`）观察分层投影与风格化后处理在普通 `ui!` 树中的组合方式。完整的 `mirui-sprite-stack` 应用可在主站在线画廊打开 [Pixel Flight](https://mirui.rs/#pixel_flight)、[Flux Run](https://mirui.rs/#flux_run) 与 [Continuum](https://mirui.rs/#continuum)。
+
+</template>
+
+</MiruiSnippet>
 
 <ArchFlow kind="sprite-stack-layers" />
 

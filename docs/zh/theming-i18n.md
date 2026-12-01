@@ -2,6 +2,16 @@
 
 内置与自定义控件将语义颜色角色（`ColorToken`）与交互状态叠加（`WidgetState`）分离，并通过静态翻译表（`I18n` + `Locale`）管理多语言文本。运行期切换主题或语言时仅标记受影响节点重绘，无需重建组件树。
 
+<MiruiSnippet recipe="theme-i18n" label="主题与多语言实时切换" file="recipes.rs" height="220px">
+
+<template #exercise>
+
+点击 `Switch theme` 通过 `commands.set_theme(...)` 在 `Light`、`Dark` 与 `Warm` 色板间切换；点击右侧主按钮通过 `t!(...)` 在 `en-US`、`fr-FR` 与 `de-DE` 间实时切换文本。
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="theming-i18n-layers" />
 
 ## 语义色板与 `ColorToken` {#color-tokens}

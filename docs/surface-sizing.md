@@ -2,6 +2,16 @@
 
 `Surface::size_control()` optionally provides logical content-size requests. Fixed displays return `None`. Requesting size control must not change the current content dimensions.
 
+<MiruiSnippet recipe="surface-scale" label="Logical Scale & Safe Area Insets" file="recipes.rs" height="220px">
+
+<template #exercise>
+
+Cycle `Scale 1× / 2× / 3×` to inspect logical-to-physical pixel resolution, and toggle `SafeArea` to observe how content layout reacts to edge-to-edge versus inset bounds.
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="surface-sizing" />
 
 ## Requesting and observing surface size {#requesting-and-observing-surface-size}

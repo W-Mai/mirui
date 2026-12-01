@@ -13,6 +13,16 @@ This guide is the long-form companion to the README and the docs.rs crate-level 
 | Enable GPU rendering or build Android / iOS | [WGPU](#wgpu-configuration) · [Android and iOS](#android-and-ios) |
 | Generate a ready-to-run project template | [Skip the boilerplate](#skip-the-boilerplate) |
 
+<MiruiSnippet recipe="template-preview" label="Shared Starter UI Card" file="recipes.rs" height="210px">
+
+<template #exercise>
+
+Drag the slider and tap `Switch mode` to interact with the same `no_std` starter UI card materialized across all `mirui-templates` targets (desktop, WebAssembly, Android, iOS, and ESP32-C3).
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="target-quickstart" />
 
 ## Toolchain prerequisites {#toolchain-prerequisites}

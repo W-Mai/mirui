@@ -2,6 +2,16 @@
 
 `mirx` 是 mirui 用于 `IMAGE`、`FONT` 与 `FRAMES` 时间线的受检二进制资产容器。资产在构建期由 `cargo xtask gen-mirx` 编码并预检，在运行期通过统一的 `DecodeRequest` 显式约束几何尺寸、地址对齐、内存域与缓存一致性动作。
 
+<MiruiSnippet recipe="mirx-preview" label="索引调色板与区域解码预览" file="recipes.rs" height="190px">
+
+<template #exercise>
+
+点击 `Swap Palette` 在三套调色板间切换索引采样结果，点击 `Crop / Full` 对比 `16×16` 整帧绘制与 `8×8` 中心区域裁剪。
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="mirx-container" />
 
 | 块类型 / API | 存储与编码方式 | 运行期内存模型 |

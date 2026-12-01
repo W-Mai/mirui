@@ -14,6 +14,16 @@ app.add_plugin(FpsSummaryPlugin::new(120).with_sink(|report| {
 }));
 ```
 
+<MiruiSnippet recipe="timing-probe" label="脏区占比与帧预算探针" file="recipes.rs" height="190px">
+
+<template #exercise>
+
+在 `Idle (0%)`、`Partial` 与 `Burst 3×` 之间切换，对比零脏区自动休眠、单块局部重绘与多次脏区合并刷新的耗时压力。
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="frame-diagnostics" />
 
 `FpsSummaryPlugin::new(120)` 每完结 120 次 `App` 操作输出一份汇总报告。`Tick` 涵盖输入、系统、绘制与平台维护；将更新与重绘分开投递的宿主会分别产出 `Update` 与 `Draw` 样本；直接调用 `render`、`render_dirty` 或 `snapshot` 则产出 `Draw` 样本（`Tick` 内部嵌套的绘制归入该次 `Tick`，不会重复生成样本）。

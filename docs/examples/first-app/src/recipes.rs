@@ -1,4 +1,10 @@
 use super::motion::indicator_transition;
+use mirui::app::plugins::AudioPlugin;
+use mirui::audio::{
+    AudioBank, AudioCue, AudioHandle, AudioStateSignal, AudioTone, CueId, NoteEvent, Score,
+    Waveform,
+};
+use mirui::core::i18n::{I18n, Locale, Translation};
 use mirui::core::model::{ModelHandle, ModelItemId, ModelList};
 use mirui::core::persistence::PersistencePlugin;
 use mirui::core::reactive::Signal;
@@ -8,17 +14,24 @@ use mirui::prelude::draw::*;
 use mirui::prelude::*;
 use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::path::{PathCmd, PathStore};
-use mirui::render::scene::{LineCap, LineJoin, Paint};
+use mirui::render::raster::FillRule;
+use mirui::render::scene::{
+    GradientStop, GradientUnits, LineCap, LineJoin, LinearGradient, MirxColor, MirxFixed, Paint,
+    SpreadMode,
+};
+use mirui::render::texture::{ColorFormat, Texture};
+use mirui::t;
 use mirui::text::{PathCaretGeometry, PathDirection, TextGeometry, TextPath};
-use mirui::types::Transform;
+use mirui::types::{Transform, Transform3D};
 use mirui::ui::clipboard::ClipboardFinished;
 use mirui::ui::widgets::navigation::{
     self, CreatePage as StackCreatePage, NavigationPath, NavigationStack, PageTransition,
 };
 use mirui::ui::widgets::page_view::{self, CreatePage as ViewCreatePage, PageView};
 use mirui::ui::widgets::{
-    Button, Checkbox, FollowBounds, ParagraphStyle, Placeholder, ProgressBar, Slider, Switch, Text,
-    TextDocument, TextEditing, TextInput, TextOverflow, TextWrap,
+    BackgroundBlur, Button, Checkbox, DropShadow, FollowBounds, Icon, ParagraphStyle, Placeholder,
+    ProgressBar, Slider, Switch, Text, TextAlign, TextDocument, TextEditing, TextInput,
+    TextOverflow, TextWrap, WidgetTransform3D,
 };
 use mirui::ui::{Outputs, WidgetTexture};
 
@@ -54,6 +67,15 @@ pub enum Recipe {
     ControlsGallery,
     ClipboardLab,
     OffscreenPreview,
+    AudioSynth,
+    SpriteStackDemo,
+    ThemeI18n,
+    MirxPreview,
+    SurfaceScale,
+    TimingProbe,
+    TemplatePreview,
+    EffectsGlass,
+    VectorPaint,
 }
 
 impl Recipe {
@@ -89,6 +111,15 @@ impl Recipe {
             "controls-gallery" => Some(Self::ControlsGallery),
             "clipboard-lab" => Some(Self::ClipboardLab),
             "offscreen-preview" => Some(Self::OffscreenPreview),
+            "audio-synth" => Some(Self::AudioSynth),
+            "sprite-stack-demo" => Some(Self::SpriteStackDemo),
+            "theme-i18n" => Some(Self::ThemeI18n),
+            "mirx-preview" => Some(Self::MirxPreview),
+            "surface-scale" => Some(Self::SurfaceScale),
+            "timing-probe" => Some(Self::TimingProbe),
+            "template-preview" => Some(Self::TemplatePreview),
+            "effects-glass" => Some(Self::EffectsGlass),
+            "vector-paint" => Some(Self::VectorPaint),
             _ => None,
         }
     }
@@ -274,6 +305,58 @@ pub fn install_recipe<B: Surface, F: RendererFactory<B>>(
                 .with_offscreen_pool_budget(128 * 1024);
             let state = app.add_model(MirrorCardState::default()).finish();
             app.compose(root, offscreen_preview_scene(state));
+        }
+        Recipe::AudioSynth => {
+            #[cfg(target_arch = "wasm32")]
+            app.add_plugin(AudioPlugin::new(
+                mirui::audio::WebAudioSink::new(),
+                &AUDIO_DEMO_BANK,
+            ));
+            #[cfg(not(target_arch = "wasm32"))]
+            app.add_plugin(AudioPlugin::new(
+                mirui::audio::SilentAudioSink::default(),
+                &AUDIO_DEMO_BANK,
+            ));
+            let state = app.add_model(AudioDeckState::default()).finish();
+            app.compose(root, audio_synth_scene(state));
+        }
+        Recipe::SpriteStackDemo => {
+            app.with_widget(voxel_stack_view::view());
+            let state = app.add_model(VoxelStackState::default()).finish();
+            app.compose(root, sprite_stack_scene(state));
+        }
+        Recipe::ThemeI18n => {
+            let i18n = I18n::new(Locale::EnUs).with_translations(DEMO_TRANSLATIONS);
+            let locale = i18n.locale_signal();
+            app.add_resource(i18n);
+            let state = app.add_model(ThemeI18nState::default()).finish();
+            app.compose(root, theme_i18n_scene(state, locale));
+        }
+        Recipe::MirxPreview => {
+            app.with_widget(mirx_swatch_view::view());
+            let state = app.add_model(MirxSwatchState::default()).finish();
+            app.compose(root, mirx_preview_scene(state));
+        }
+        Recipe::SurfaceScale => {
+            let state = app.add_model(ScaleDemoState::default()).finish();
+            app.compose(root, surface_scale_scene(state));
+        }
+        Recipe::TimingProbe => {
+            let state = app.add_model(TimingProbeState::default()).finish();
+            app.compose(root, timing_probe_scene(state));
+        }
+        Recipe::TemplatePreview => {
+            app.compose(root, template_preview_scene());
+        }
+        Recipe::EffectsGlass => {
+            app.with_offscreen_pool_budget(256 * 1024);
+            let state = app.add_model(EffectsGlassState::default()).finish();
+            app.compose(root, effects_glass_scene(state));
+        }
+        Recipe::VectorPaint => {
+            app.with_widget(vector_canvas_view::view());
+            let state = app.add_model(VectorPaintState::default()).finish();
+            app.compose(root, vector_paint_scene(state));
         }
     }
 }
@@ -2840,3 +2923,1171 @@ fn offscreen_preview_scene(state: model!(MirrorCardState)) {
     };
 }
 //~focus-end:offscreen-preview
+
+// ── Audio Synth (docs/audio.md) ──────────────────────────────────────────────
+//~focus-start:audio-synth
+const CUE_CHIME: CueId = CueId::new(1);
+const CUE_PULSE: CueId = CueId::new(2);
+const CUE_CADENCE: CueId = CueId::new(3);
+
+static AUDIO_DEMO_CUES: &[AudioCue] = &[
+    AudioCue::new(
+        CUE_CHIME,
+        Score::new(
+            1000,
+            260,
+            false,
+            &[
+                NoteEvent::new(0, 90, 64, 180, Waveform::Triangle),
+                NoteEvent::new(80, 140, 71, 200, Waveform::Triangle),
+            ],
+        ),
+    ),
+    AudioCue::new(
+        CUE_PULSE,
+        Score::new(
+            1000,
+            220,
+            false,
+            &[
+                NoteEvent::new(0, 70, 57, 150, Waveform::Square),
+                NoteEvent::new(75, 110, 62, 165, Waveform::Square),
+            ],
+        ),
+    ),
+    AudioCue::new(
+        CUE_CADENCE,
+        Score::new(
+            1000,
+            340,
+            false,
+            &[
+                NoteEvent::new(0, 80, 60, 170, Waveform::Triangle),
+                NoteEvent::new(90, 80, 64, 175, Waveform::Triangle),
+                NoteEvent::new(180, 140, 67, 195, Waveform::Triangle),
+            ],
+        ),
+    ),
+];
+
+static AUDIO_DEMO_BANK: AudioBank = AudioBank::new(AUDIO_DEMO_CUES);
+
+#[derive(Default)]
+#[model]
+struct AudioDeckState {
+    #[observe]
+    last_label: u8,
+    #[observe]
+    muted: bool,
+    #[observe]
+    gain_step: u8,
+}
+
+#[model]
+impl AudioDeckState {
+    fn trigger(&mut self, id: u8) {
+        self.last_label = id;
+    }
+
+    fn toggle_mute(&mut self) {
+        self.muted = !self.muted;
+    }
+
+    fn cycle_gain(&mut self) {
+        self.gain_step = (self.gain_step + 1) % 3;
+    }
+}
+
+fn audio_gain_u8(step: u8) -> u8 {
+    match step {
+        0 => 220,
+        1 => 140,
+        _ => 80,
+    }
+}
+
+fn audio_gain_pct(step: u8) -> u8 {
+    match step {
+        0 => 100,
+        1 => 65,
+        _ => 35,
+    }
+}
+
+fn audio_status_label(muted: bool, id: u8) -> &'static str {
+    if muted {
+        return "Muted";
+    }
+    match id {
+        1 => "Playing: Chime (Triangle)",
+        2 => "Playing: Pulse (Square)",
+        3 => "Playing: Cadence (3-note)",
+        4 => "Playing: Tone 523 Hz",
+        _ => "Tap a pad to play PCM audio",
+    }
+}
+
+const AUDIO_PAD: StylePreset<Button> = style!(
+    grow: 1,
+    height: 36,
+    border_radius: 9,
+    font_size: 12,
+    normal_color: ColorToken::Primary,
+    pressed_color: ColorToken::Secondary,
+    text_color: ColorToken::OnPrimary
+);
+
+const AUDIO_CTRL: StylePreset<Button> = style!(
+    grow: 1,
+    height: 32,
+    border_radius: 8,
+    font_size: 12,
+    normal_color: ColorToken::SurfaceVariant,
+    pressed_color: ColorToken::Outline,
+    text_color: ColorToken::OnSurface
+);
+
+#[compose]
+fn audio_synth_scene(state: model!(AudioDeckState)) {
+    let audio_status = res!(optional AudioStateSignal).with(|s| s.map(|r| (*r).clone()));
+    ui! {
+        Column (
+            padding: 16,
+            gap: 10,
+            justify: JustifyContent::Center,
+            text_color: ColorToken::OnSurface
+        ) {
+            Row (align: AlignItems::Center, justify: JustifyContent::SpaceBetween, gap: 8) {
+                Text (
+                    text: ${ format_args!("{}", audio_status_label(state.muted(), state.last_label())) },
+                    capacity: 36,
+                    font_size: 13,
+                    overflow: TextOverflow::Ellipsis,
+                    max_lines: 1
+                )
+                Text (
+                    text: ${
+                        let muted = audio_status.as_ref().map_or(state.muted(), |s| s.get().muted);
+                        format_args!(
+                            "{} · {}%", if muted { "OFF" } else { "LIVE" }, audio_gain_pct(state
+                            .gain_step())
+                        )
+                    },
+                    capacity: 16,
+                    font_size: 11,
+                    text_color: ColorToken::OnSurfaceVariant
+                )
+            }
+            Row (gap: 8) {
+                Button ("Chime", style: AUDIO_PAD) on Tap(|audio: res!(optional AudioHandle)| {
+                    if let Some(a) = audio {
+                        a.play(CUE_CHIME);
+                    }
+                    state.trigger(1);
+                })
+                Button ("Pulse", style: AUDIO_PAD) on Tap(|audio: res!(optional AudioHandle)| {
+                    if let Some(a) = audio {
+                        a.play(CUE_PULSE);
+                    }
+                    state.trigger(2);
+                })
+                Button ("Cadence", style: AUDIO_PAD) on Tap(|audio: res!(optional AudioHandle)| {
+                    if let Some(a) = audio {
+                        a.play(CUE_CADENCE);
+                    }
+                    state.trigger(3);
+                })
+            }
+            Row (gap: 8) {
+                Button ("Tone", style: AUDIO_CTRL) on Tap(|audio: res!(optional AudioHandle)| {
+                    if let Some(a) = audio {
+                        a.tone(AudioTone::new(72, Waveform::Triangle, 140, 190));
+                    }
+                    state.trigger(4);
+                })
+                Button (
+                    text: ${ if state.muted() { "Unmute" } else { "Mute" } },
+                    capacity: 8,
+                    style: AUDIO_CTRL
+                ) on Tap(|audio: res!(optional AudioHandle)| {
+                    state.toggle_mute();
+                    if let Some(a) = audio {
+                        a.set_muted(state.muted());
+                    }
+                })
+                Button (
+                    text: ${ format_args!("Gain {}%", audio_gain_pct(state.gain_step())) },
+                    capacity: 12,
+                    style: AUDIO_CTRL
+                ) on Tap(|audio: res!(optional AudioHandle)| {
+                    state.cycle_gain();
+                    if let Some(a) = audio {
+                        a.set_master_gain(audio_gain_u8(state.gain_step()));
+                    }
+                })
+            }
+        }
+    };
+}
+//~focus-end:audio-synth
+
+// ── 2.5D Sprite Stack (docs/sprite-stack.md) ─────────────────────────────────
+//~focus-start:sprite-stack-demo
+#[model]
+struct VoxelStackState {
+    #[observe]
+    yaw_deg: i32,
+    #[observe]
+    post_style: u8,
+}
+
+impl Default for VoxelStackState {
+    fn default() -> Self {
+        Self {
+            yaw_deg: 28,
+            post_style: 0,
+        }
+    }
+}
+
+#[model]
+impl VoxelStackState {
+    fn rotate(&mut self, delta: i32) {
+        self.yaw_deg = (self.yaw_deg + delta).rem_euclid(360);
+    }
+
+    fn cycle_style(&mut self) {
+        self.post_style = (self.post_style + 1) % 3;
+    }
+}
+
+fn voxel_style_name(post_style: u8) -> &'static str {
+    match post_style {
+        0 => "Normal",
+        1 => "Ink Outline",
+        _ => "Woodblock",
+    }
+}
+
+#[component]
+struct VoxelStackCanvas {
+    state: model!(VoxelStackState),
+}
+
+#[view(component = VoxelStackCanvas)]
+fn voxel_stack_view(canvas: component!(), paint: paint!()) {
+    let rect = paint.rect();
+    let yaw_deg = canvas.state.yaw_deg();
+    let style_mode = canvas.state.post_style();
+    let bg = match style_mode {
+        0 => Color::rgb(20, 24, 34),
+        1 => Color::rgb(244, 242, 236),
+        _ => Color::rgb(30, 26, 22),
+    };
+    paint.draw(&DrawCommand::Fill {
+        area: rect,
+        transform: paint.transform(),
+        quad: paint.quad(),
+        color: bg,
+        radius: Fixed::from_int(10),
+        opa: 255,
+    });
+
+    // Procedural 8-layer 2.5D voxel hover-craft with yaw rotation & post-pass stylizer.
+    let cx = rect.x + rect.w / 2;
+    let cy = rect.y + rect.h / 2 + Fixed::from_int(10);
+    let rad = (yaw_deg as f32).to_radians();
+    let (sin_a, cos_a) = (rad.sin(), rad.cos());
+
+    for layer in 0..8_i32 {
+        let lift = Fixed::from_int(layer * 4);
+        let (hw, hd, base_col) = match layer {
+            0 => (28.0_f32, 16.0_f32, Color::rgb(46, 54, 72)),
+            1..=2 => (26.0, 14.0, Color::rgb(52, 82, 255)),
+            3 => (22.0, 12.0, Color::rgb(88, 114, 255)),
+            4..=5 => (14.0, 10.0, Color::rgb(207, 67, 43)),
+            6 => (10.0, 8.0, Color::rgb(236, 240, 248)),
+            _ => (6.0, 5.0, Color::rgb(138, 178, 255)),
+        };
+        let col = match style_mode {
+            0 => base_col,
+            1 => {
+                if layer == 0 || layer == 3 || layer == 6 {
+                    Color::rgb(24, 26, 32)
+                } else {
+                    base_col
+                }
+            }
+            _ => {
+                let luma = (u16::from(base_col.r) * 3
+                    + u16::from(base_col.g) * 5
+                    + u16::from(base_col.b) * 2)
+                    / 10;
+                if luma > 130 {
+                    Color::rgb(232, 214, 178)
+                } else if luma > 75 {
+                    Color::rgb(196, 86, 56)
+                } else {
+                    Color::rgb(48, 56, 72)
+                }
+            }
+        };
+
+        let rx = (hw * cos_a.abs() + hd * sin_a.abs()).max(8.0);
+        let ry = ((hw * sin_a.abs() + hd * cos_a.abs()) * 0.52).max(5.0);
+        let w = Fixed::from_int((rx * 2.0) as i32);
+        let h = Fixed::from_int((ry * 2.0) as i32);
+        let area = Rect::new(cx - w / 2, cy - lift - h / 2, w, h);
+        if style_mode == 1 {
+            let outline = Rect::new(
+                area.x - Fixed::ONE,
+                area.y - Fixed::ONE,
+                area.w + Fixed::from_int(2),
+                area.h + Fixed::from_int(2),
+            );
+            paint.draw(&DrawCommand::Fill {
+                area: outline,
+                transform: paint.transform(),
+                quad: paint.quad(),
+                color: Color::rgb(20, 22, 26),
+                radius: Fixed::from_int(5),
+                opa: 255,
+            });
+        }
+        paint.draw(&DrawCommand::Fill {
+            area,
+            transform: paint.transform(),
+            quad: paint.quad(),
+            color: col,
+            radius: Fixed::from_int(4),
+            opa: 255,
+        });
+    }
+}
+
+#[compose]
+fn sprite_stack_scene(state: model!(VoxelStackState)) {
+    let view_state = state.clone();
+    ui! {
+        Column (padding: 14, gap: 10, text_color: ColorToken::OnSurface) {
+            View (grow: 1, width: Dimension::FULL) [
+                VoxelStackCanvas {
+                    state: view_state,
+                },
+            ]
+            Row (gap: 6, align: AlignItems::Center) {
+                Button ("-30°", style: AUDIO_CTRL) on Tap { state.rotate(-30); }
+                Button ("+30°", style: AUDIO_CTRL) on Tap { state.rotate(30); }
+                Button (
+                    text: ${ format_args!("Pass: {}", voxel_style_name(state.post_style())) },
+                    capacity: 20,
+                    grow: 2,
+                    height: 32,
+                    border_radius: 8,
+                    font_size: 12,
+                    normal_color: ColorToken::Primary,
+                    pressed_color: ColorToken::Secondary,
+                    text_color: ColorToken::OnPrimary
+                ) on Tap { state.cycle_style(); }
+            }
+        }
+    };
+}
+//~focus-end:sprite-stack-demo
+
+// ── Theming & i18n (docs/theming-i18n.md) ────────────────────────────────────
+//~focus-start:theme-i18n
+const LOCALE_FR: Locale = Locale::Custom("fr-FR");
+const LOCALE_DE: Locale = Locale::Custom("de-DE");
+
+const DEMO_TRANSLATIONS: &[Translation] = &[
+    (Locale::EnUs, "ti.title", "Semantic tokens & locales"),
+    (
+        Locale::EnUs,
+        "ti.body",
+        "Theme and text update in place without rebuilding the tree.",
+    ),
+    (Locale::EnUs, "ti.cta", "Next locale"),
+    (LOCALE_FR, "ti.title", "Jetons semantiques et langues"),
+    (
+        LOCALE_FR,
+        "ti.body",
+        "Le theme et le texte changent sur place sans reconstruire.",
+    ),
+    (LOCALE_FR, "ti.cta", "Langue suivante"),
+    (LOCALE_DE, "ti.title", "Semantische Tokens & Sprache"),
+    (
+        LOCALE_DE,
+        "ti.body",
+        "Theme und Text aktualisieren ohne Baum-Neuaufbau.",
+    ),
+    (LOCALE_DE, "ti.cta", "Naechste Sprache"),
+];
+
+#[derive(Default)]
+#[model]
+struct ThemeI18nState {
+    #[observe]
+    palette_idx: u8,
+    #[observe]
+    locale_idx: u8,
+}
+
+#[model]
+impl ThemeI18nState {
+    fn next_palette(&mut self) {
+        self.palette_idx = (self.palette_idx + 1) % 3;
+    }
+
+    fn next_locale(&mut self) {
+        self.locale_idx = (self.locale_idx + 1) % 3;
+    }
+}
+
+fn theme_locale_value(idx: u8) -> Locale {
+    match idx {
+        0 => Locale::EnUs,
+        1 => LOCALE_FR,
+        _ => LOCALE_DE,
+    }
+}
+
+fn theme_palette_label(idx: u8) -> &'static str {
+    match idx {
+        0 => "Light",
+        1 => "Dark",
+        _ => "Warm",
+    }
+}
+
+fn theme_locale_code(idx: u8) -> &'static str {
+    match idx {
+        0 => "en-US",
+        1 => "fr-FR",
+        _ => "de-DE",
+    }
+}
+
+fn demo_theme(idx: u8) -> Theme {
+    match idx {
+        0 => super::palette::book(false),
+        1 => super::palette::book(true),
+        _ => Theme::light().with_many([
+            (ColorToken::Surface, Color::rgb(250, 244, 234)),
+            (ColorToken::SurfaceVariant, Color::rgb(239, 229, 212)),
+            (ColorToken::Primary, Color::rgb(207, 67, 43)),
+            (ColorToken::Secondary, Color::rgb(174, 52, 32)),
+            (ColorToken::OnSurface, Color::rgb(36, 28, 22)),
+            (ColorToken::OnSurfaceVariant, Color::rgb(112, 96, 82)),
+            (ColorToken::OnPrimary, Color::rgb(255, 250, 245)),
+            (ColorToken::OnSecondary, Color::rgb(255, 250, 245)),
+            (ColorToken::Outline, Color::rgb(212, 198, 178)),
+        ]),
+    }
+}
+
+#[compose]
+fn theme_i18n_scene(state: model!(ThemeI18nState), locale: Signal<Locale>) {
+    ui! {
+        Column (
+            padding: 16,
+            gap: 10,
+            justify: JustifyContent::Center,
+            bg_color: ColorToken::Surface,
+            text_color: ColorToken::OnSurface
+        ) {
+            Column (
+                padding: 12,
+                gap: 6,
+                bg_color: ColorToken::SurfaceVariant,
+                border: (ColorToken::Outline, 1),
+                border_radius: 10
+            ) {
+                Row (align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+                    Text (t!("ti.title"), font_size: 14)
+                    Text (
+                        text: ${
+                            format_args!(
+                                "{} · {}", theme_palette_label(state.palette_idx()), theme_locale_code(state
+                                .locale_idx())
+                            )
+                        },
+                        capacity: 18,
+                        font_size: 11,
+                        text_color: ColorToken::OnSurfaceVariant
+                    )
+                }
+                Text (
+                    t!("ti.body"),
+                    font_size: 12,
+                    text_color: ColorToken::OnSurfaceVariant
+                )
+            }
+            Row (gap: 8) {
+                Button ("Switch theme", style: AUDIO_CTRL) on Tap(|commands: commands!()| {
+                    state.next_palette();
+                    commands.set_theme(demo_theme(state.palette_idx()));
+                })
+                Button (style: AUDIO_PAD) [
+                    Text::label(t!("ti.cta")),
+                ] on Tap {
+                    state.next_locale();
+                    locale.set(theme_locale_value(state.locale_idx()));
+                }
+            }
+        }
+    };
+}
+//~focus-end:theme-i18n
+
+// ── MIRX Indexed Media Preview (docs/mirx-media.md) ──────────────────────────
+//~focus-start:mirx-preview
+#[derive(Default)]
+#[model]
+struct MirxSwatchState {
+    #[observe]
+    palette: u8,
+    #[observe]
+    cropped: bool,
+}
+
+#[model]
+impl MirxSwatchState {
+    fn next_palette(&mut self) {
+        self.palette = (self.palette + 1) % 3;
+    }
+
+    fn toggle_crop(&mut self) {
+        self.cropped = !self.cropped;
+    }
+}
+
+fn mirx_palette_name(palette: u8) -> &'static str {
+    match palette {
+        0 => "Cobalt I8",
+        1 => "Vermilion I8",
+        _ => "Graphite I8",
+    }
+}
+
+#[component]
+struct MirxSwatchCanvas {
+    state: model!(MirxSwatchState),
+}
+
+#[view(component = MirxSwatchCanvas)]
+fn mirx_swatch_view(item: component!(), paint: paint!()) {
+    let rect = paint.rect();
+    let palette_idx = item.state.palette();
+    let cropped = item.state.cropped();
+    let palette: [[u8; 4]; 4] = match palette_idx {
+        0 => [
+            [18, 22, 34, 255],
+            [52, 82, 255, 255],
+            [132, 156, 255, 255],
+            [236, 240, 250, 255],
+        ],
+        1 => [
+            [28, 18, 18, 255],
+            [207, 67, 43, 255],
+            [244, 148, 114, 255],
+            [255, 241, 232, 255],
+        ],
+        _ => [
+            [18, 20, 24, 255],
+            [72, 78, 90, 255],
+            [156, 162, 174, 255],
+            [238, 240, 244, 255],
+        ],
+    };
+
+    let dim: u16 = if cropped { 8 } else { 16 };
+    let origin: u16 = if cropped { 4 } else { 0 };
+    let mut pixels = vec![0u8; usize::from(dim) * usize::from(dim) * 4];
+    for y in 0..dim {
+        for x in 0..dim {
+            let sx = x + origin;
+            let sy = y + origin;
+            let ring = (i32::from(sx) - 8).abs().max((i32::from(sy) - 8).abs());
+            let idx = if ring <= 2 {
+                3
+            } else if ring <= 4 {
+                2
+            } else if (sx + sy) % 2 == 0 {
+                1
+            } else {
+                0
+            };
+            let off = (usize::from(y) * usize::from(dim) + usize::from(x)) * 4;
+            pixels[off..off + 4].copy_from_slice(&palette[idx]);
+        }
+    }
+    let Ok(tex) = Texture::from_vec(pixels, dim, dim, ColorFormat::RGBA8888) else {
+        return;
+    };
+    paint.draw(&DrawCommand::Blit {
+        pos: Point::new(rect.x, rect.y),
+        size: Point::new(rect.w, rect.h),
+        transform: paint.transform(),
+        quad: paint.quad(),
+        texture: &tex,
+        opa: 255,
+        radius: Fixed::from_int(10),
+        composite: CompositeMode::SourceOver,
+    });
+}
+
+#[compose]
+fn mirx_preview_scene(state: model!(MirxSwatchState)) {
+    let view_state = state.clone();
+    ui! {
+        Row (padding: 16, gap: 14, align: AlignItems::Center, text_color: ColorToken::OnSurface) {
+            View (frame: 96) [
+                MirxSwatchCanvas {
+                    state: view_state,
+                },
+            ]
+            Column (grow: 1, gap: 8) {
+                Text (
+                    text: ${ format_args!("Palette: {}", mirx_palette_name(state.palette())) },
+                    capacity: 24,
+                    font_size: 13
+                )
+                Text (
+                    text: ${
+                        if state.cropped() {
+                            "Region: 8×8 center crop"
+                        } else {
+                            "Region: 16×16 full frame"
+                        }
+                    },
+                    capacity: 28,
+                    font_size: 11,
+                    text_color: ColorToken::OnSurfaceVariant
+                )
+                Row (gap: 6) {
+                    Button ("Swap Palette", style: AUDIO_PAD) on Tap { state.next_palette(); }
+                    Button (
+                        text: ${ if state.cropped() { "Full" } else { "Crop" } },
+                        capacity: 8,
+                        style: AUDIO_CTRL
+                    ) on Tap { state.toggle_crop(); }
+                }
+            }
+        }
+    };
+}
+//~focus-end:mirx-preview
+
+// ── Surface Sizing & Safe Area (docs/surface-sizing.md) ──────────────────────
+//~focus-start:surface-scale
+#[derive(Default)]
+#[model]
+struct ScaleDemoState {
+    #[observe]
+    scale_idx: u8,
+    #[observe]
+    safe_area: bool,
+}
+
+#[model]
+impl ScaleDemoState {
+    fn next_scale(&mut self) {
+        self.scale_idx = (self.scale_idx + 1) % 3;
+    }
+
+    fn toggle_safe(&mut self) {
+        self.safe_area = !self.safe_area;
+    }
+
+    fn scale_factor(&self) -> u16 {
+        u16::from(self.scale_idx) + 1
+    }
+}
+
+#[compose]
+fn surface_scale_scene(state: model!(ScaleDemoState)) {
+    ui! {
+        Column (padding: 14, gap: 10, text_color: ColorToken::OnSurface) {
+            Stack (
+                grow: 1,
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                bg_color: ColorToken::SurfaceVariant,
+                border: (ColorToken::Outline, 1),
+                border_radius: 10
+            ) {
+                Column (
+                    width: ${ if state.safe_area() { Dimension::percent(82) } else { Dimension::FULL } },
+                    height: ${ if state.safe_area() { Dimension::percent(76) } else { Dimension::FULL } },
+                    padding: 10,
+                    gap: 4,
+                    justify: JustifyContent::Center,
+                    bg_color: ColorToken::Surface,
+                    border: (ColorToken::Primary, 1),
+                    border_radius: 7
+                ) {
+                    Text (
+                        text: ${
+                            let s = state.scale_factor();
+                            format_args!("Logical 360×240 @ {}× -> {}×{} px", s, 360 * s, 240 * s)
+                        },
+                        capacity: 40,
+                        font_size: 12,
+                        text_align: TextAlign::Center
+                    )
+                    Text (
+                        text: ${
+                            if state.safe_area() {
+                                "SafeArea insets active (82% × 76%)"
+                            } else {
+                                "SafeArea insets: 0 (edge-to-edge)"
+                            }
+                        },
+                        capacity: 40,
+                        font_size: 11,
+                        text_align: TextAlign::Center,
+                        text_color: ColorToken::OnSurfaceVariant
+                    )
+                }
+            }
+            Row (gap: 8) {
+                Button (
+                    text: ${ format_args!("Scale {}×", state.scale_factor()) },
+                    capacity: 12,
+                    style: AUDIO_PAD
+                ) on Tap { state.next_scale(); }
+                Button (
+                    text: ${ if state.safe_area() { "Disable SafeArea" } else { "Enable SafeArea" } },
+                    capacity: 18,
+                    style: AUDIO_CTRL
+                ) on Tap { state.toggle_safe(); }
+            }
+        }
+    };
+}
+//~focus-end:surface-scale
+
+// ── Timing & Frame Budget Probe (docs/timing-diagnostics.md) ─────────────────
+//~focus-start:timing-probe
+#[derive(Default)]
+#[model]
+struct TimingProbeState {
+    #[observe]
+    mode: u8,
+    #[observe]
+    frame_no: u32,
+}
+
+#[model]
+impl TimingProbeState {
+    fn select(&mut self, mode: u8) {
+        self.mode = mode;
+        self.frame_no += 1;
+    }
+
+    fn dirty_pct(&self) -> u8 {
+        match self.mode {
+            0 => 0,
+            1 => 9,
+            _ => 34,
+        }
+    }
+
+    fn wall_us(&self) -> u16 {
+        match self.mode {
+            0 => 0,
+            1 => 420,
+            _ => 1380,
+        }
+    }
+}
+
+fn timing_probe_label(mode: u8) -> &'static str {
+    match mode {
+        0 => "Idle -> AutoSuspend eligible",
+        1 => "Partial redraw (1 dirty tile)",
+        _ => "Coalesced 3× burst (single flush)",
+    }
+}
+
+#[compose]
+fn timing_probe_scene(state: model!(TimingProbeState)) {
+    ui! {
+        Column (
+            padding: 14,
+            gap: 10,
+            justify: JustifyContent::Center,
+            text_color: ColorToken::OnSurface
+        ) {
+            Row (justify: JustifyContent::SpaceBetween, align: AlignItems::Center) {
+                Text (
+                    text: ${ format_args!("{}", timing_probe_label(state.mode())) },
+                    capacity: 36,
+                    font_size: 12
+                )
+                Text (
+                    text: ${ format_args!("{} us · {}%", state.wall_us(), state.dirty_pct()) },
+                    capacity: 20,
+                    font_size: 11,
+                    text_color: ColorToken::OnSurfaceVariant
+                )
+            }
+            ProgressBar (
+                frame: (Dimension::FULL, 10),
+                border_radius: 5,
+                value: ${ f32::from(state.dirty_pct()) / 100.0 }
+            )
+            Row (gap: 6) {
+                Button ("Idle (0%)", style: AUDIO_CTRL) on Tap { state.select(0); }
+                Button ("Partial", style: AUDIO_PAD) on Tap { state.select(1); }
+                Button ("Burst 3×", style: AUDIO_CTRL) on Tap { state.select(2); }
+            }
+        }
+    };
+}
+//~focus-end:timing-probe
+
+// ── Template Responsive Card (docs/quickstart.md) ────────────────────────────
+//~focus-start:template-preview
+#[compose]
+fn template_preview_scene() {
+    let flowing = Signal::new(true);
+    let energy = Signal::new(Fixed::from_int(72));
+    let (mode_dot, mode_text, mode_write, energy_read, energy_write) = (
+        flowing.clone(),
+        flowing.clone(),
+        flowing.clone(),
+        energy.clone(),
+        energy.clone(),
+    );
+
+    ui! {
+        Column (
+            padding: 14,
+            justify: JustifyContent::Center,
+            align: AlignItems::Center,
+            text_color: ColorToken::OnSurface
+        ) {
+            Column (
+                width: Dimension::FULL,
+                max_width: 340,
+                padding: 12,
+                gap: 8,
+                bg_color: ColorToken::SurfaceVariant,
+                border: (ColorToken::Outline, 1),
+                border_radius: 12
+            ) {
+                Row (align: AlignItems::Center, gap: 8) {
+                    View (
+                        frame: 8,
+                        border_radius: 4,
+                        bg_color: ${ if mode_dot.get() { ColorToken::Primary } else { ColorToken::Secondary } }
+                    )
+                    Text (
+                        text: ${ if mode_text.get() { "MODE: FLOW" } else { "MODE: FOCUS" } },
+                        capacity: 14,
+                        grow: 1,
+                        font_size: 12
+                    )
+                    Text (
+                        text: ${ if energy_read.get().to_int() >= 30 { "READY" } else { "IDLE" } },
+                        capacity: 8,
+                        font_size: 11,
+                        text_color: ColorToken::OnSurfaceVariant
+                    )
+                }
+                Slider (
+                    frame: (Dimension::FULL, 24),
+                    min: Fixed::ZERO,
+                    max: Fixed::from_int(100),
+                    value: Fixed::from_int(72)
+                ) on ValueChanged { energy_write.set(event.new); }
+                Button ("Switch mode", style: AUDIO_PAD) on Tap { mode_write.update(|v| *v = !*v); }
+            }
+        }
+    };
+}
+//~focus-end:template-preview
+
+// ── Effects, Blur & 3D Transform (docs/effects-3d.md) ────────────────────────
+//~focus-start:effects-glass
+#[model]
+struct EffectsGlassState {
+    #[observe]
+    preset: u8,
+}
+
+impl Default for EffectsGlassState {
+    fn default() -> Self {
+        Self { preset: 0 }
+    }
+}
+
+#[model]
+impl EffectsGlassState {
+    fn cycle(&mut self) {
+        self.preset = (self.preset + 1) % 3;
+    }
+}
+
+fn effects_preset_label(preset: u8) -> &'static str {
+    match preset {
+        0 => "Blur 6px · Tilt +18°",
+        1 => "Blur 10px · Flat 0°",
+        _ => "Blur 4px · Tilt -18°",
+    }
+}
+
+#[compose]
+fn effects_glass_scene(state: model!(EffectsGlassState)) {
+    ui! {
+        Column (padding: 14, gap: 10, text_color: ColorToken::OnSurface) {
+            Stack (
+                grow: 1,
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                bg_color: ColorToken::SurfaceVariant,
+                border_radius: 12,
+                clip_children: true
+            ) {
+                Row (gap: 14, align: AlignItems::Center, justify: JustifyContent::Center) {
+                    View (frame: (52, 52), border_radius: 26, bg_color: ColorToken::Primary)
+                    View (frame: (46, 46), border_radius: 12, bg_color: Color::rgb(207, 67, 43))
+                }
+                match ${ state.preset() } {
+                    0 => {
+                        Stack (align: AlignItems::Center, justify: JustifyContent::Center) {
+                            View (frame: (176, 66)) [
+                                DropShadow::new(id("glass_p0"))
+                                    .with_blur_radius(8)
+                                    .with_offset(0, 5)
+                                    .with_color(ColorToken::Shadow)
+                                    .with_opacity(90),
+                            ]
+                            View (
+                                id: "glass_p0",
+                                frame: (176, 66),
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                bg_color: Color::rgba(255, 255, 255, 42),
+                                border: (ColorToken::Outline, 1),
+                                border_radius: 12
+                            ) [
+                                BackgroundBlur::new(6),
+                                WidgetTransform3D(
+                                    Transform3D::rotate_y_perspective(Fixed::from_int(18), Fixed::from_int(320)),
+                                ),
+                            ] {
+                                Text (
+                                    "Blur 6px · +18°",
+                                    font_size: 13,
+                                    text_align: TextAlign::Center
+                                )
+                            }
+                        }
+                    }
+                    1 => {
+                        Stack (align: AlignItems::Center, justify: JustifyContent::Center) {
+                            View (frame: (176, 66)) [
+                                DropShadow::new(id("glass_p1"))
+                                    .with_blur_radius(10)
+                                    .with_offset(0, 6)
+                                    .with_color(ColorToken::Shadow)
+                                    .with_opacity(105),
+                            ]
+                            View (
+                                id: "glass_p1",
+                                frame: (176, 66),
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                bg_color: Color::rgba(255, 255, 255, 48),
+                                border: (ColorToken::Outline, 1),
+                                border_radius: 12
+                            ) [
+                                BackgroundBlur::new(10),
+                            ] {
+                                Text (
+                                    "Blur 10px · Flat",
+                                    font_size: 13,
+                                    text_align: TextAlign::Center
+                                )
+                            }
+                        }
+                    }
+                    _ => {
+                        Stack (align: AlignItems::Center, justify: JustifyContent::Center) {
+                            View (frame: (176, 66)) [
+                                DropShadow::new(id("glass_p2"))
+                                    .with_blur_radius(8)
+                                    .with_offset(0, 5)
+                                    .with_color(ColorToken::Shadow)
+                                    .with_opacity(90),
+                            ]
+                            View (
+                                id: "glass_p2",
+                                frame: (176, 66),
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                bg_color: Color::rgba(255, 255, 255, 36),
+                                border: (ColorToken::Outline, 1),
+                                border_radius: 12
+                            ) [
+                                BackgroundBlur::new(4),
+                                WidgetTransform3D(
+                                    Transform3D::rotate_y_perspective(Fixed::from_int(-18), Fixed::from_int(320)),
+                                ),
+                            ] {
+                                Text (
+                                    "Blur 4px · -18°",
+                                    font_size: 13,
+                                    text_align: TextAlign::Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Row (gap: 8, align: AlignItems::Center) {
+                Text (
+                    text: ${ format_args!("{}", effects_preset_label(state.preset())) },
+                    capacity: 24,
+                    grow: 1,
+                    font_size: 12,
+                    text_color: ColorToken::OnSurfaceVariant
+                )
+                Button ("Next Preset", style: AUDIO_PAD) on Tap { state.cycle(); }
+            }
+        }
+    };
+}
+//~focus-end:effects-glass
+
+// ── Vector Drawing & Paint Primitives (docs/vector-drawing.md) ───────────────
+//~focus-start:vector-paint
+static STAR_PATH: Path =
+    path!("M 44 6 L 54 32 L 82 32 L 60 48 L 68 76 L 44 58 L 20 76 L 28 48 L 6 32 L 34 32 Z");
+static BOLT_ICON: Path = path!("M 13 2 L 4 14 H 11 L 10 22 L 20 10 H 13 Z");
+
+static GRADIENT_STOPS: &[GradientStop] = &[
+    GradientStop {
+        offset: MirxFixed::ZERO,
+        color: MirxColor::rgb(52, 82, 255),
+    },
+    GradientStop {
+        offset: MirxFixed::ONE,
+        color: MirxColor::rgb(207, 67, 43),
+    },
+];
+
+#[derive(Default)]
+#[model]
+struct VectorPaintState {
+    #[observe]
+    even_odd: bool,
+    #[observe]
+    gradient: bool,
+}
+
+#[model]
+impl VectorPaintState {
+    fn toggle_rule(&mut self) {
+        self.even_odd = !self.even_odd;
+    }
+
+    fn toggle_paint(&mut self) {
+        self.gradient = !self.gradient;
+    }
+}
+
+#[component]
+struct VectorCanvas {
+    state: model!(VectorPaintState),
+}
+
+#[view(component = VectorCanvas)]
+fn vector_canvas_view(item: component!(), paint: paint!()) {
+    let rect = paint.rect();
+    paint.draw(&DrawCommand::Fill {
+        area: rect,
+        transform: paint.transform(),
+        quad: paint.quad(),
+        color: Color::rgb(20, 23, 30),
+        radius: Fixed::from_int(10),
+        opa: 255,
+    });
+    let tx = rect.x + (rect.w - Fixed::from_int(88)) / 2;
+    let ty = rect.y + (rect.h - Fixed::from_int(84)) / 2;
+    let xform = paint.transform().compose(&Transform::translate(tx, ty));
+    let fill_paint = if item.state.gradient() {
+        Paint::LinearGradient(LinearGradient {
+            start: Point::new(0, 0).into(),
+            end: Point::new(88, 84).into(),
+            stops: std::borrow::Cow::Borrowed(GRADIENT_STOPS),
+            spread: SpreadMode::Pad,
+            units: GradientUnits::UserSpaceOnUse,
+            transform: Transform::IDENTITY.into(),
+        })
+    } else {
+        Paint::Color(MirxColor::rgb(82, 112, 255))
+    };
+    let rule = if item.state.even_odd() {
+        FillRule::EvenOdd
+    } else {
+        FillRule::NonZero
+    };
+    paint.draw(&DrawCommand::FillPath {
+        path: &STAR_PATH,
+        transform: xform,
+        paint: &fill_paint,
+        opa: 255,
+        fill_rule: rule,
+    });
+    let stroke = Paint::Color(MirxColor::rgb(240, 244, 252));
+    paint.draw(&DrawCommand::StrokePath {
+        path: &STAR_PATH,
+        transform: xform,
+        paint: &stroke,
+        width: Fixed::from_int(2),
+        opa: 220,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        miter_limit: Fixed::from_int(4),
+        dash: &[],
+    });
+}
+
+#[compose]
+fn vector_paint_scene(state: model!(VectorPaintState)) {
+    let view_state = state.clone();
+    ui! {
+        Row (padding: 14, gap: 12, align: AlignItems::Center, text_color: ColorToken::OnSurface) {
+            View (frame: (116, 108)) [
+                VectorCanvas { state: view_state },
+            ]
+            Column (grow: 1, gap: 8) {
+                Row (gap: 6, align: AlignItems::Center) {
+                    Icon (path: BOLT_ICON.clone(), frame: 18, color: ColorToken::Primary)
+                    Text (
+                        text: ${ if state.even_odd() { "FillRule::EvenOdd" } else { "FillRule::NonZero" } },
+                        capacity: 22,
+                        font_size: 12
+                    )
+                }
+                Text (
+                    text: ${ if state.gradient() { "Paint::LinearGradient" } else { "Paint::Color" } },
+                    capacity: 24,
+                    font_size: 11,
+                    text_color: ColorToken::OnSurfaceVariant
+                )
+                Row (gap: 6) {
+                    Button ("FillRule", style: AUDIO_CTRL) on Tap { state.toggle_rule(); }
+                    Button ("Gradient", style: AUDIO_PAD) on Tap { state.toggle_paint(); }
+                }
+            }
+        }
+    };
+}
+//~focus-end:vector-paint

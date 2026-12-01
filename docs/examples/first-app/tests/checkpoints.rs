@@ -35,6 +35,15 @@ fn every_recipe_mounts_and_draws() {
         ("controls-gallery", 220),
         ("clipboard-lab", 220),
         ("offscreen-preview", 210),
+        ("audio-synth", 210),
+        ("sprite-stack-demo", 230),
+        ("theme-i18n", 210),
+        ("mirx-preview", 200),
+        ("surface-scale", 210),
+        ("timing-probe", 200),
+        ("template-preview", 210),
+        ("effects-glass", 220),
+        ("vector-paint", 200),
     ] {
         let w = 290_u16;
         let mut app = App::headless(w, h);

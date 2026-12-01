@@ -2,6 +2,16 @@
 
 `Surface::size_control()` 按需提供逻辑内容尺寸请求能力。固定分辨率显示屏返回 `None`。获取尺寸控制器本身绝不能改变当前的内容尺寸。
 
+<MiruiSnippet recipe="surface-scale" label="逻辑缩放倍率与安全区内边距" file="recipes.rs" height="220px">
+
+<template #exercise>
+
+切换 `Scale 1× / 2× / 3×` 查看逻辑分辨率到物理像素的换算，并开关 `SafeArea` 对比全面屏铺满与安全区内缩的布局区域变化。
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="surface-sizing" />
 
 ## 请求与观察视口尺寸 {#requesting-and-observing-surface-size}

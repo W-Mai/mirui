@@ -2,6 +2,16 @@
 
 可选的 `audio` 特性提供定容音频命令总线、静态乐谱、参数化单音以及纯整数 PCM 合成混音器（`AudioMixer<V>`），全程零浮点运算、零运行期堆分配。平台输出支持桌面 SDL2（`sdl-audio`）、WebAssembly Web Audio（`web-audio`），以及通过 `AudioSink` 对接嵌入式 MCU 的 I2S/DAC 调用方缓冲。
 
+<MiruiSnippet recipe="audio-synth" label="AudioPlugin 与 Web Audio 合成器" file="recipes.rs" height="210px">
+
+<template #exercise>
+
+点击 `Chime`、`Pulse`、`Cadence` 或 `Tone` 向 `AudioMixer` 派发静态 `AudioBank` 音效与单次 `AudioTone`（浏览器中由 Web Audio 实时发声），再切换 `Mute` 或循环 `Gain` 观察 `AudioStateSignal` 状态更新。
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="audio-pipeline" />
 
 ## 定义静态 `AudioBank` {#audio-bank}

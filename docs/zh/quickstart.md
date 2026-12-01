@@ -13,6 +13,16 @@
 | 开启 WGPU 或打包 Android / iOS | [WGPU 渲染配置](#wgpu-configuration) · [Android 与 iOS](#android-and-ios) |
 | 用脚手架一键生成工程 | [使用 `cargo-generate`](#skip-the-boilerplate) |
 
+<MiruiSnippet recipe="template-preview" label="多端模板共享起始卡片" file="recipes.rs" height="210px">
+
+<template #exercise>
+
+拖动滑块并点击 `Switch mode` 体验 `mirui-templates` 全部目标（桌面、WebAssembly、Android、iOS、ESP32-C3）共享的同一份 `no_std` 起始 UI 卡片。
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="target-quickstart" />
 
 ## 工具链准备 {#toolchain-prerequisites}

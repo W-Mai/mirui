@@ -2,6 +2,16 @@
 
 Built-in and custom widgets separate semantic color roles (`ColorToken`) from interaction overlays (`WidgetState`) and localize strings through a static translation table (`I18n` + `Locale`). Switching either the active theme or locale repaints affected widgets without rebuilding the component tree.
 
+<MiruiSnippet recipe="theme-i18n" label="Live Theme & Locale Switch" file="recipes.rs" height="220px">
+
+<template #exercise>
+
+Click `Switch theme` to cycle `Light`, `Dark`, and `Warm` palettes via `commands.set_theme(...)`, and click the primary button to cycle `en-US`, `fr-FR`, and `de-DE` translations resolved through `t!(...)`.
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="theming-i18n-layers" />
 
 ## Semantic palettes and `ColorToken` {#color-tokens}

@@ -14,6 +14,16 @@ app.add_plugin(FpsSummaryPlugin::new(120).with_sink(|report| {
 }));
 ```
 
+<MiruiSnippet recipe="timing-probe" label="Dirty-Area & Frame Budget Probe" file="recipes.rs" height="190px">
+
+<template #exercise>
+
+Switch between `Idle (0%)`, `Partial`, and `Burst 3×` to compare zero-work suspend eligibility, single-tile partial redraw cost, and coalesced multi-dirty flush pressure.
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="frame-diagnostics" />
 
 `new(120)` reports every 120 closed App operations. `Tick` covers input, systems, drawing and platform maintenance. Hosts that deliver update and redraw separately produce separate `Update` and `Draw` samples. Direct `render`, `render_dirty` and `snapshot` calls produce `Draw` samples. Nested drawing inside a tick belongs to that tick and does not produce another operation sample.

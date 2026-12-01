@@ -11,10 +11,10 @@ crate-type = ["rlib", "cdylib"]
 desktop = ["mirui/sdl"]
 
 [dependencies]
-mirui = { path = "../../..", features = ["std", "persistence"] }
+mirui = { path = "../../..", features = ["std", "persistence", "audio"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-mirui = { path = "../../..", features = ["web-canvas"] }
+mirui = { path = "../../..", features = ["web-canvas", "web-audio"] }
 wasm-bindgen = "0.2.122"
 web-sys = { version = "0.3.99", features = ["HtmlCanvasElement"] }
 

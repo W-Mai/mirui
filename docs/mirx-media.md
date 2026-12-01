@@ -2,6 +2,16 @@
 
 `mirx` is mirui's checked binary container for `IMAGE`, `FONT`, and `FRAMES` timelines. Assets are encoded and preflighted at build time with `cargo xtask gen-mirx`, then decoded at runtime under explicit `DecodeRequest` geometry, alignment, memory-placement, and cache-coherency contracts.
 
+<MiruiSnippet recipe="mirx-preview" label="Indexed Palette & Region Decode" file="recipes.rs" height="190px">
+
+<template #exercise>
+
+Click `Swap Palette` to remap the indexed swatch across three palettes and toggle `Crop / Full` to compare full-frame blitting (`16×16`) against an `8×8` center region crop.
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="mirx-container" />
 
 | Chunk / API | Storage & Coding | Runtime Memory Model |

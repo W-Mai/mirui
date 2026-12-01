@@ -2,6 +2,16 @@
 
 The optional `audio` feature provides fixed-capacity command dispatch, static chiptune scores, parameterized tones, and an integer-only PCM synthesizer (`AudioMixer<V>`) with no floating-point math and no runtime heap allocations. Platform sinks cover desktop SDL2 (`sdl-audio`), WebAssembly Web Audio (`web-audio`), and caller-owned embedded DAC/I2S buffers via the `AudioSink` trait.
 
+<MiruiSnippet recipe="audio-synth" label="AudioPlugin & Web Audio Synth" file="recipes.rs" height="210px">
+
+<template #exercise>
+
+Tap `Chime`, `Pulse`, `Cadence`, or `Tone` to enqueue static `AudioBank` cues and one-shot `AudioTone` commands into `AudioMixer` (rendered through Web Audio in the browser), then toggle `Mute` or cycle `Gain` to observe live `AudioStateSignal` updates.
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="audio-pipeline" />
 
 ## Defining a static `AudioBank` {#audio-bank}
