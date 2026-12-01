@@ -1168,3 +1168,420 @@ fn class_attribute_and_runtime_compose_plain_params_work_end_to_end() {
         Some("C=07")
     );
 }
+
+#[test]
+fn bare_signal_in_compose_prologue_is_reactive_and_cleans_up() {
+    use mirui::input::event::gesture::GestureEvent;
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[compose(export)]
+        pub fn sig_counter(start: i32) {
+            let count = Signal::new(start);
+            ui! {
+                Column {
+                    Text (id: "s_txt", capacity: 16, ${ format_args!("S={}", count.get()) })
+                    Button (id: "s_inc", "+1") on Tap {
+                        count.update(|v| v + 1);
+                    }
+                    Button (id: "s_set", "=9") on Tap {
+                        count.set(9);
+                    }
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile Signal::new compose");
+    let mirx_bytes: Rc<[u8]> = Rc::from(out.mirx_bytes);
+
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::clone(&mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "sig_counter", &[Val::i32(5)])
+        .expect("mount");
+    app.step();
+
+    assert_eq!(text_of(&app.world, "s_txt").as_deref(), Some("S=5"));
+
+    let inc_btn = app.world.resource::<IdMap>().unwrap().get("s_inc").unwrap();
+    mirui::__macro_support::dispatch_entity_gesture(
+        &mut app.world,
+        &GestureEvent::Tap {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            target: inc_btn,
+        },
+        10,
+    )
+    .unwrap();
+    mirui::__macro_support::flush_entity_events(&mut app.world).unwrap();
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "s_txt").as_deref(), Some("S=6"));
+
+    let set_btn = app.world.resource::<IdMap>().unwrap().get("s_set").unwrap();
+    mirui::__macro_support::dispatch_entity_gesture(
+        &mut app.world,
+        &GestureEvent::Tap {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            target: set_btn,
+        },
+        20,
+    )
+    .unwrap();
+    mirui::__macro_support::flush_entity_events(&mut app.world).unwrap();
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "s_txt").as_deref(), Some("S=9"));
+
+    // Reloading releases old compose-local signals before remounting fresh ones.
+    app.reload_mirx(mod_id, Rc::clone(&mirx_bytes))
+        .expect("reload");
+    app.step();
+    assert_eq!(text_of(&app.world, "s_txt").as_deref(), Some("S=5"));
+
+    assert!(app.unload_mirx(mod_id));
+}
+
+#[test]
+fn option_type_in_models_methods_and_reactive_ui() {
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[model(export)]
+        pub struct Selector {
+            #[observe]
+            pub selected: Option<i32>,
+            #[observe]
+            pub summary: i32,
+        }
+
+        #[model]
+        impl Selector {
+            pub fn new() -> Self {
+                Self { selected: None, summary: 0 }
+            }
+
+            pub fn pick(&mut self, id: i32) {
+                self.selected = Some(id);
+                let base = if self.selected.is_some() {
+                    self.selected.unwrap_or(-1)
+                } else {
+                    -99
+                };
+                let bonus = if let Some(v) = self.selected {
+                    v * 2
+                } else {
+                    0
+                };
+                self.summary = base + bonus;
+            }
+
+            pub fn clear(&mut self) {
+                self.selected = None;
+                self.summary = if self.selected.is_none() {
+                    self.selected.unwrap_or(-7)
+                } else {
+                    99
+                };
+            }
+        }
+
+        #[compose(export)]
+        pub fn selector_view(state: model!(Selector)) {
+            ui! {
+                Column {
+                    Text (
+                        id: "opt_txt",
+                        capacity: 32,
+                        ${ format_args!("V={}", match state.selected() { Some(v) => v, None => -1 }) }
+                    )
+                    Text (
+                        id: "sum_txt",
+                        capacity: 32,
+                        ${ format_args!("SUM={}", state.summary()) }
+                    )
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile Option<i32>");
+    let pick_fn = out.summary.models[0]
+        .methods
+        .iter()
+        .find(|m| m.name == "pick")
+        .unwrap()
+        .fn_idx;
+    let clear_fn = out.summary.models[0]
+        .methods
+        .iter()
+        .find(|m| m.name == "clear")
+        .unwrap()
+        .fn_idx;
+
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "selector_view", &[])
+        .expect("mount");
+    app.step();
+
+    assert_eq!(text_of(&app.world, "opt_txt").as_deref(), Some("V=-1"));
+    assert_eq!(text_of(&app.world, "sum_txt").as_deref(), Some("SUM=0"));
+
+    app.call_mirx(mod_id, FnId(pick_fn), &[Val::i32(10)])
+        .expect("pick(10)");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "opt_txt").as_deref(), Some("V=10"));
+    assert_eq!(text_of(&app.world, "sum_txt").as_deref(), Some("SUM=30"));
+
+    app.call_mirx(mod_id, FnId(clear_fn), &[]).expect("clear");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "opt_txt").as_deref(), Some("V=-1"));
+    assert_eq!(text_of(&app.world, "sum_txt").as_deref(), Some("SUM=-7"));
+}
+
+#[test]
+fn dynamic_reactive_walk_grows_and_shrinks_children_in_place() {
+    use mirui::ui::Children;
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[model(export)]
+        pub struct ListState {
+            #[observe]
+            pub count: i32,
+        }
+
+        #[model]
+        impl ListState {
+            pub fn new() -> Self {
+                Self { count: 2 }
+            }
+
+            pub fn set_count(&mut self, n: i32) {
+                self.count = n;
+            }
+        }
+
+        #[compose(export)]
+        pub fn dyn_list(state: model!(ListState)) {
+            ui! {
+                Column (id: "list_box") {
+                    walk ${ 0..state.count() } with i {
+                        Text (capacity: 16, ${ format_args!("I={}", i) })
+                    }
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile reactive walk");
+    let set_count_fn = out.summary.models[0].methods[0].fn_idx;
+
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "dyn_list", &[])
+        .expect("mount");
+    app.step();
+
+    let read_items = |world: &mirui::ecs::World| -> Vec<String> {
+        let list_box = world.resource::<IdMap>().unwrap().get("list_box").unwrap();
+        let children = &world.get::<Children>(list_box).unwrap().0;
+        children
+            .iter()
+            .filter_map(|&e| world.get::<Text>(e).map(|t| t.resolve(None).into_owned()))
+            .collect()
+    };
+
+    assert_eq!(read_items(&app.world), vec!["I=0", "I=1"]);
+
+    // Grow 2 -> 4
+    app.call_mirx(mod_id, FnId(set_count_fn), &[Val::i32(4)])
+        .expect("grow");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(read_items(&app.world), vec!["I=0", "I=1", "I=2", "I=3"]);
+
+    // Shrink 4 -> 1
+    app.call_mirx(mod_id, FnId(set_count_fn), &[Val::i32(1)])
+        .expect("shrink");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(read_items(&app.world), vec!["I=0"]);
+
+    // Shrink 1 -> 0
+    app.call_mirx(mod_id, FnId(set_count_fn), &[Val::i32(0)])
+        .expect("clear");
+    flush_signal_dirty(&mut app.world);
+    assert!(read_items(&app.world).is_empty());
+}
+
+#[test]
+fn page_view_create_page_event_and_paragraph_style_work_end_to_end() {
+    use mirui::ui::Children;
+    use mirui::ui::widgets::ParagraphStyle;
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[model(export)]
+        pub struct PagerState {
+            #[observe]
+            pub tab: u32,
+        }
+
+        #[model]
+        impl PagerState {
+            pub fn new() -> Self {
+                Self { tab: 0 }
+            }
+
+            pub fn go(&mut self, next: u32) {
+                self.tab = next;
+            }
+        }
+
+        #[compose(export)]
+        pub fn pager_view(state: model!(PagerState)) {
+            ui! {
+                Column (width: 240, height: 120) {
+                    PageView (id: "pv", width: 240, height: 120, page: ${ state.tab() }) on CreatePage(|ev| {
+                        ui! {
+                            Text (
+                                capacity: 16,
+                                paragraph: ParagraphStyle::label(),
+                                ${ format_args!("PG={}", ev.route()) }
+                            )
+                        }
+                    })
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile PageView + CreatePage");
+    let go_fn = out.summary.models[0].methods[0].fn_idx;
+
+    let mut app = App::headless(240, 120);
+    app.with_widget(mirui::ui::widgets::page_view::view::<u32>());
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "pager_view", &[])
+        .expect("mount");
+    app.step();
+    app.step();
+
+    fn collect_texts(
+        world: &mirui::ecs::World,
+        entity: mirui::ecs::Entity,
+        out: &mut Vec<(String, ParagraphStyle)>,
+    ) {
+        if let Some(t) = world.get::<Text>(entity) {
+            out.push((t.resolve(None).into_owned(), t.paragraph().clone()));
+        }
+        if let Some(children) = world.get::<Children>(entity) {
+            for &child in &children.0 {
+                collect_texts(world, child, out);
+            }
+        }
+    }
+
+    let page_texts = |world: &mirui::ecs::World| -> Vec<(String, ParagraphStyle)> {
+        let pv = world.resource::<IdMap>().unwrap().get("pv").unwrap();
+        let mut out = Vec::new();
+        collect_texts(world, pv, &mut out);
+        out
+    };
+
+    let pages0 = page_texts(&app.world);
+    assert_eq!(pages0, vec![("PG=0".to_string(), ParagraphStyle::label())]);
+
+    // Switch active page 0 -> 1 -> PageView creates route 1 via CreatePage callback!
+    app.call_mirx(mod_id, FnId(go_fn), &[Val::u32(1)])
+        .expect("go(1)");
+    app.step();
+    app.step();
+    let pages1 = page_texts(&app.world);
+    assert!(
+        pages1
+            .iter()
+            .any(|(s, p)| s == "PG=1" && p == &ParagraphStyle::label()),
+        "expected PG=1 with ParagraphStyle::label(), got {pages1:?}"
+    );
+}
+
+#[test]
+fn niche_slot_declaration_and_override_in_local_compose() {
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[compose]
+        fn card_shell() {
+            ui! {
+                Column {
+                    @@header {
+                        Text (id: "hdr", "DEFAULT_HDR")
+                    }
+                    @@body {
+                        Text (id: "bdy", "DEFAULT_BODY")
+                    }
+                }
+            }
+        }
+
+        #[compose(export)]
+        pub fn niche_demo() {
+            ui! {
+                Column {
+                    card_shell() {
+                        @header {
+                            Text (id: "hdr", "CUSTOM_HDR")
+                        }
+                    }
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile Niche slots");
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "niche_demo", &[])
+        .expect("mount");
+    app.step();
+
+    assert_eq!(text_of(&app.world, "hdr").as_deref(), Some("CUSTOM_HDR"));
+    assert_eq!(text_of(&app.world, "bdy").as_deref(), Some("DEFAULT_BODY"));
+}
+
+#[test]
+fn unsupported_constructs_fail_fast_with_compile_error() {
+    // 1. Unsupported non-scalar #[model] field type (String)
+    let bad_model = r#"
+        #[model(export)]
+        pub struct BadModel {
+            pub name: String,
+        }
+    "#;
+    let err = compile_str(bad_model, &CompileOptions::default()).unwrap_err();
+    assert!(
+        matches!(err, CompileError::Unsupported { .. }),
+        "expected Unsupported for String model field, got {err:?}"
+    );
+
+    // 2. Unknown widget attribute must NOT be silently dropped
+    let bad_attr = r#"
+        #[compose(export)]
+        pub fn bad_ui() {
+            ui! {
+                Button (bogus_attr: 123, "OK")
+            }
+        }
+    "#;
+    let err = compile_str(bad_attr, &CompileOptions::default()).unwrap_err();
+    assert!(
+        matches!(err, CompileError::Unsupported { .. }),
+        "expected Unsupported for unknown widget attribute, got {err:?}"
+    );
+}

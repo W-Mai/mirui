@@ -967,11 +967,23 @@ pub mod schema_dispatch {
         unsupported(PropId::TextPath)
     }
     fn apply_page(
-        _: &mut World,
-        _: Entity,
-        _: DynamicPropValue<'_>,
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        unsupported(PropId::Page)
+        let DynamicPropValue::U32(route) = value else {
+            return Err(PropDispatchError::TypeMismatch { prop: PropId::Page });
+        };
+        let Some(page_view) = world.get_mut::<crate::ui::widgets::page_view::PageView<u32>>(entity)
+        else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        if page_view.page == Some(route) {
+            return Ok(PropertyChange::Unchanged);
+        }
+        page_view.page = Some(route);
+        super::invalidate_for_change(world, entity, PropertyChange::Layout);
+        Ok(PropertyChange::Layout)
     }
     fn apply_page_transition(
         _: &mut World,
@@ -981,11 +993,25 @@ pub mod schema_dispatch {
         unsupported(PropId::PageTransition)
     }
     fn apply_paragraph(
-        _: &mut World,
-        _: Entity,
-        _: DynamicPropValue<'_>,
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        unsupported(PropId::Paragraph)
+        let DynamicPropValue::Str(kind) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::Paragraph,
+            });
+        };
+        let style = match kind {
+            "label" => crate::ui::widgets::ParagraphStyle::label(),
+            "body" | "default" => crate::ui::widgets::ParagraphStyle::default(),
+            _ => {
+                return Err(PropDispatchError::TypeMismatch {
+                    prop: PropId::Paragraph,
+                });
+            }
+        };
+        Ok(apply_to_world::<prop::Paragraph>(world, entity, style))
     }
 
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [

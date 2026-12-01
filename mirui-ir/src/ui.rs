@@ -126,6 +126,7 @@ pub struct WidgetNodeIr {
 pub struct ComposeCallIr {
     pub function: Ident,
     pub args: Vec<Expr>,
+    pub children: Vec<UiNodeIr>,
 }
 
 #[derive(Clone)]
@@ -421,12 +422,14 @@ impl DsRune for UiLowerer {
                 }
                 args.push(attr.value.clone());
             }
+            let call_children = self.collect_children(children);
             self.stack
                 .last_mut()
                 .unwrap()
                 .push(UiNodeIr::Compose(ComposeCallIr {
                     function: name.clone(),
                     args,
+                    children: call_children,
                 }));
             return;
         }

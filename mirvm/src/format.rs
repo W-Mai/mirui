@@ -132,8 +132,14 @@ pub enum Op {
     ApplyTextScratch = 55,    // pops entity, scratch_or_const_str -> ()
     LoadLayoutValue = 56,     // aux: dep_idx -> Fixed
     LoadEventField = 57,      // aux: field_idx -> Val
-    MountBlueprint = 58,      // imm: blueprint_idx (pops parent_entity -> spawned_entity)
-    LoadComposeArg = 59,      // aux: arg_idx (0..4) -> Val
+    MountBlueprint = 58, // imm: blueprint_idx, aux: forwarded local count (pops parent_entity -> spawned_entity)
+    LoadComposeArg = 59, // aux: arg_idx (0..8) -> Val
+    PushNone = 60,       // -> Val::NONE
+    IsNone = 61,         // pops Val -> Bool
+    IsSome = 62,         // pops Val -> Bool
+    SignalNew = 63,      // pops init: Val -> Val::signal(slot_id)
+    SignalGet = 64,      // pops sig: Val -> Val (observed)
+    SignalSet = 65,      // pops val: Val, pops sig: Val -> ()
 }
 
 impl Op {
@@ -199,6 +205,12 @@ impl Op {
             57 => Some(Self::LoadEventField),
             58 => Some(Self::MountBlueprint),
             59 => Some(Self::LoadComposeArg),
+            60 => Some(Self::PushNone),
+            61 => Some(Self::IsNone),
+            62 => Some(Self::IsSome),
+            63 => Some(Self::SignalNew),
+            64 => Some(Self::SignalGet),
+            65 => Some(Self::SignalSet),
             _ => None,
         }
     }
@@ -378,10 +390,23 @@ pub enum BlueprintOp {
     BindEvent { event_id: u16, fn_idx: u16 },
     /// Bind a `WidgetConstruction` callback (`LazyList::CreateCell`) returning `Entity`.
     BindCreateCell { fn_idx: u16 },
-    /// Invoke a host-exported compose function (`import_idx`) under the current parent.
-    MountHostCompose { import_idx: u16 },
+    /// Invoke a host- or sibling-module-exported compose function (`import_idx`)
+    /// under the current parent, optionally evaluating `arg_count` (`0..=4`) argument
+    /// expression functions (`arg_fns`) before mounting.
+    MountHostCompose {
+        import_idx: u16,
+        arg_count: u8,
+        arg_fns: [u16; 4],
+    },
     /// Set localized i18n text (`Localized::dynamic(key)`) on the current `Text` widget.
     SetLocalizedText { str_idx: u16 },
+    /// Bind a reactive dynamic `walk ${ 0..count }` loop reconciling child subtrees under
+    /// the current widget whenever `count_fn_idx` changes.
+    BindReactiveWalk {
+        count_fn_idx: u16,
+        item_bp_idx: u16,
+        var_arg_idx: u8,
+    },
     /// End of blueprint stream.
     End,
 }
@@ -402,6 +427,7 @@ const BP_TAG_BIND_EVENT: u8 = 13;
 const BP_TAG_BIND_CREATE_CELL: u8 = 14;
 const BP_TAG_MOUNT_HOST_COMPOSE: u8 = 15;
 const BP_TAG_SET_LOCALIZED_TEXT: u8 = 16;
+const BP_TAG_BIND_REACTIVE_WALK: u8 = 17;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -889,11 +915,29 @@ impl Iterator for BlueprintIter<'_> {
                 BlueprintOp::BindCreateCell { fn_idx }
             }
             BP_TAG_MOUNT_HOST_COMPOSE => {
-                let Some(import_idx) = read_u16(self.bytes, self.pos) else {
+                let (Some(import_idx), Some(arg_count)) = (
+                    read_u16(self.bytes, self.pos),
+                    self.bytes.get(self.pos + 2).copied(),
+                ) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
-                self.pos += 2;
-                BlueprintOp::MountHostCompose { import_idx }
+                if arg_count > 4 {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                }
+                self.pos += 3;
+                let mut arg_fns = [0u16; 4];
+                for slot in arg_fns.iter_mut().take(usize::from(arg_count)) {
+                    let Some(fn_idx) = read_u16(self.bytes, self.pos) else {
+                        return Some(Err(VerifyError::InvalidBlueprint));
+                    };
+                    self.pos += 2;
+                    *slot = fn_idx;
+                }
+                BlueprintOp::MountHostCompose {
+                    import_idx,
+                    arg_count,
+                    arg_fns,
+                }
             }
             BP_TAG_SET_LOCALIZED_TEXT => {
                 let Some(str_idx) = read_u16(self.bytes, self.pos) else {
@@ -901,6 +945,21 @@ impl Iterator for BlueprintIter<'_> {
                 };
                 self.pos += 2;
                 BlueprintOp::SetLocalizedText { str_idx }
+            }
+            BP_TAG_BIND_REACTIVE_WALK => {
+                let (Some(count_fn_idx), Some(item_bp_idx), Some(var_arg_idx)) = (
+                    read_u16(self.bytes, self.pos),
+                    read_u16(self.bytes, self.pos + 2),
+                    self.bytes.get(self.pos + 4).copied(),
+                ) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 5;
+                BlueprintOp::BindReactiveWalk {
+                    count_fn_idx,
+                    item_bp_idx,
+                    var_arg_idx,
+                }
             }
             BP_TAG_END => BlueprintOp::End,
             _ => return Some(Err(VerifyError::InvalidBlueprint)),
@@ -1301,7 +1360,25 @@ pub fn verify_module<'a>(
                         }
                     }
                 }
-                BlueprintOp::MountHostCompose { import_idx } if import_idx >= import_count => {
+                BlueprintOp::MountHostCompose {
+                    import_idx,
+                    arg_count,
+                    arg_fns,
+                } => {
+                    if import_idx >= import_count || arg_count > 4 {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    for &fn_idx in arg_fns.iter().take(usize::from(arg_count)) {
+                        if fn_idx >= fn_count {
+                            return Err(VerifyError::InvalidBlueprint);
+                        }
+                    }
+                }
+                BlueprintOp::BindReactiveWalk {
+                    count_fn_idx,
+                    item_bp_idx,
+                    var_arg_idx,
+                } if count_fn_idx >= fn_count || item_bp_idx >= bp_count || var_arg_idx >= 8 => {
                     return Err(VerifyError::InvalidBlueprint);
                 }
                 _ => {}
@@ -1731,13 +1808,32 @@ impl ModuleBuilder {
                         data.push(BP_TAG_BIND_CREATE_CELL);
                         data.extend_from_slice(&fn_idx.to_le_bytes());
                     }
-                    BlueprintOp::MountHostCompose { import_idx } => {
+                    BlueprintOp::MountHostCompose {
+                        import_idx,
+                        arg_count,
+                        arg_fns,
+                    } => {
+                        let count = arg_count.min(4);
                         data.push(BP_TAG_MOUNT_HOST_COMPOSE);
                         data.extend_from_slice(&import_idx.to_le_bytes());
+                        data.push(count);
+                        for &fn_idx in arg_fns.iter().take(usize::from(count)) {
+                            data.extend_from_slice(&fn_idx.to_le_bytes());
+                        }
                     }
                     BlueprintOp::SetLocalizedText { str_idx } => {
                         data.push(BP_TAG_SET_LOCALIZED_TEXT);
                         data.extend_from_slice(&str_idx.to_le_bytes());
+                    }
+                    BlueprintOp::BindReactiveWalk {
+                        count_fn_idx,
+                        item_bp_idx,
+                        var_arg_idx,
+                    } => {
+                        data.push(BP_TAG_BIND_REACTIVE_WALK);
+                        data.extend_from_slice(&count_fn_idx.to_le_bytes());
+                        data.extend_from_slice(&item_bp_idx.to_le_bytes());
+                        data.push(var_arg_idx);
                     }
                     BlueprintOp::End => data.push(BP_TAG_END),
                 }

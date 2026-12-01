@@ -15,6 +15,9 @@ use mirui::input::event::hover::HoverChanged;
 use mirui::input::event::press::{PressCancelled, Pressed, Released};
 use mirui::input::event::scroll::ScrollConfig;
 use mirui::types::Fixed;
+use mirui::ui::widgets::mirror::MirrorOf;
+use mirui::ui::widgets::navigation::NavigationStack;
+use mirui::ui::widgets::page_view::PageView;
 use mirui::ui::widgets::{
     Button, Checkbox, Icon, Image, LazyList, ParagraphStyle, ProgressBar, Slider, Switch, Text,
     TextInput,
@@ -53,6 +56,9 @@ pub fn register_default_widgets(registry: &mut ModuleRegistry) {
     registry.register_widget(WidgetId::LazyList as u16, spawn_lazy_list);
     registry.register_widget(WidgetId::Image as u16, spawn_image);
     registry.register_widget(WidgetId::Icon as u16, spawn_icon);
+    registry.register_widget(WidgetId::PageView as u16, spawn_page_view);
+    registry.register_widget(WidgetId::NavigationStack as u16, spawn_navigation_stack);
+    registry.register_widget(WidgetId::MirrorOf as u16, spawn_mirror_of);
 }
 
 /// Register mirui's standard event binders via [`ModuleRegistry::register_event_binder`].
@@ -67,6 +73,7 @@ pub fn register_default_events(registry: &mut ModuleRegistry) {
     registry.register_event_binder(EventId::ValueChanged as u16, bind_value_changed);
     registry.register_event_binder(EventId::Toggled as u16, bind_toggled);
     registry.register_event_binder(EventId::CreateCell as u16, bind_create_cell);
+    registry.register_event_binder(EventId::CreatePage as u16, bind_create_page);
 }
 
 fn spawn_with_schema(
@@ -181,6 +188,30 @@ fn spawn_image(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
 fn spawn_icon(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
     spawn_with_schema(world, parent, WidgetId::Icon, |world, e| {
         world.insert(e, Icon::default());
+    })
+}
+
+fn spawn_page_view(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::PageView, |world, e| {
+        world.insert(e, PageView::<u32>::default());
+    })
+}
+
+fn spawn_navigation_stack(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::NavigationStack, |world, e| {
+        world.insert(e, NavigationStack::<u32>::default());
+    })
+}
+
+fn spawn_mirror_of(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::MirrorOf, |world, e| {
+        world.insert(
+            e,
+            MirrorOf::new(Entity {
+                id: 0,
+                generation: 0,
+            }),
+        );
     })
 }
 
@@ -454,4 +485,52 @@ fn bind_create_cell(
     );
     install_entity_event(world, entity, LazyList::CreateCell, cb);
     Ok(())
+}
+
+fn bind_create_page(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    let run_create = move |world: &mut World, route: u32, target: Entity| -> Option<Entity> {
+        let route_val = Val::u32(route);
+        let page = world
+            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
+                let ctx = ExecContext {
+                    layout_values: [Fixed::ZERO; 4],
+                    event_fields: [route_val, Val::UNIT, Val::UNIT, Val::UNIT],
+                    compose_args: bind.compose_args,
+                    self_entity: Some(target),
+                    default_model_slot: bind.default_model_slot,
+                };
+                let parent_val = Val::entity(target.id, target.generation as u16);
+                rt.call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
+                    .ok()
+                    .filter(|v| v.tag == ValTag::Entity as u8)
+                    .map(|v| Entity {
+                        id: v.data,
+                        generation: u32::from(v.flags),
+                    })
+            })
+            .flatten();
+        install_pending_effects(world);
+        page
+    };
+    if world.has::<PageView<u32>>(entity) {
+        let cb = PageView::<u32>::CreatePage.__bind_world_decision::<NodeContext>(
+            "mirvm::PageView::CreatePage",
+            move |world, event, target| run_create(world, *event.route(), target),
+        );
+        install_entity_event(world, entity, PageView::<u32>::CreatePage, cb);
+        return Ok(());
+    }
+    if world.has::<NavigationStack<u32>>(entity) {
+        let cb = NavigationStack::<u32>::CreatePage.__bind_world_decision::<NodeContext>(
+            "mirvm::NavigationStack::CreatePage",
+            move |world, event, target| run_create(world, *event.route(), target),
+        );
+        install_entity_event(world, entity, NavigationStack::<u32>::CreatePage, cb);
+        return Ok(());
+    }
+    Err(VmError::TypeMismatch)
 }

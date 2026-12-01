@@ -22,7 +22,7 @@ pub const MAX_CALL_DEPTH: usize = 16;
 pub struct ExecContext {
     pub layout_values: [Fixed; 4],
     pub event_fields: [Val; 4],
-    pub compose_args: [Val; 4],
+    pub compose_args: [Val; 8],
     pub self_entity: Option<Entity>,
     pub default_model_slot: Option<ModelSlotId>,
 }
@@ -492,8 +492,12 @@ pub(crate) fn exec_function(
                 let parent_val = frame.pop()?;
                 let parent = resolve_entity(parent_val, ctx)?;
                 let mut compose_args = ctx.compose_args;
-                let plain_argc = usize::from(hdr.arity).saturating_sub(1).min(4);
-                for (i, slot) in compose_args.iter_mut().take(plain_argc).enumerate() {
+                let fwd_count = if inst.aux > 0 {
+                    usize::from(inst.aux).min(8)
+                } else {
+                    usize::from(hdr.arity).saturating_sub(1).min(8)
+                };
+                for (i, slot) in compose_args.iter_mut().take(fwd_count).enumerate() {
                     *slot = frame.locals[1 + i];
                 }
                 let spawned =
@@ -508,6 +512,32 @@ pub(crate) fn exec_function(
                     .copied()
                     .ok_or(VmError::TypeMismatch)?;
                 frame.push(val)?;
+            }
+            Op::PushNone => frame.push(Val::NONE)?,
+            Op::IsNone => {
+                let val = frame.pop()?;
+                frame.push(Val::bool(val.is_none()))?;
+            }
+            Op::IsSome => {
+                let val = frame.pop()?;
+                frame.push(Val::bool(val.is_some()))?;
+            }
+            Op::SignalNew => {
+                let init = frame.pop()?;
+                let slot_id = rt.alloc_signal(module_id, init);
+                frame.push(Val::signal(slot_id))?;
+            }
+            Op::SignalGet => {
+                let sig_val = frame.pop()?;
+                let slot_id = sig_val.as_signal_slot()?;
+                let val = rt.signal_get(slot_id)?;
+                frame.push(val)?;
+            }
+            Op::SignalSet => {
+                let new_val = frame.pop()?;
+                let sig_val = frame.pop()?;
+                let slot_id = sig_val.as_signal_slot()?;
+                rt.signal_set(slot_id, new_val)?;
             }
         }
     }
@@ -644,8 +674,28 @@ pub(crate) fn apply_val_to_prop(
     scratch: &ScratchBuf,
 ) -> Result<(), VmError> {
     let dyn_val = match prop_id {
-        PropId::TextContent | PropId::ImageSource | PropId::Class | PropId::FontFamily => {
-            DynamicPropValue::Str(resolve_str_val(val, view, scratch)?)
+        PropId::TextContent
+        | PropId::ImageSource
+        | PropId::Class
+        | PropId::FontFamily
+        | PropId::Paragraph => DynamicPropValue::Str(resolve_str_val(val, view, scratch)?),
+        PropId::Page => {
+            if val.is_none() {
+                if let Some(pv) =
+                    world.get_mut::<mirui::ui::widgets::page_view::PageView<u32>>(entity)
+                    && pv.page.is_some()
+                {
+                    pv.page = None;
+                    world.invalidate(entity);
+                }
+                return Ok(());
+            }
+            let route = match val.tag_enum() {
+                Some(ValTag::U32 | ValTag::Enum) => val.data,
+                Some(ValTag::I32) => val.as_i32()?.max(0) as u32,
+                _ => return Err(VmError::TypeMismatch),
+            };
+            DynamicPropValue::U32(route)
         }
         PropId::Visible | PropId::SwitchOn | PropId::CheckboxChecked => {
             DynamicPropValue::Bool(val.as_bool()?)

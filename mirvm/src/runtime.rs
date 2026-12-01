@@ -5,12 +5,13 @@ use alloc::borrow::Cow;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use mirui::__macro_support::{LayoutBinding, with_world, with_world_scope};
 use mirui::app::{App, RendererFactory};
 use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale, Localized, TranslationLayerId};
-use mirui::core::reactive::effect_with_widget;
+use mirui::core::reactive::{Signal, effect_with_widget};
 use mirui::core::resource::ResourceManager;
 use mirui::ecs::{Entity, World};
 use mirui::render::font::{Font, FontManager, FontToken};
@@ -127,10 +128,26 @@ impl LoadedModule {
     }
 }
 
+struct DynamicSignalSlot {
+    value: Val,
+    signal: Signal<u32>,
+    owner_module: ModuleId,
+}
+
 #[derive(Clone, Copy)]
 enum PendingEffectKind {
-    Prop { prop_id: u16, fn_id: FnId },
-    Text { fn_id: FnId },
+    Prop {
+        prop_id: u16,
+        fn_id: FnId,
+    },
+    Text {
+        fn_id: FnId,
+    },
+    Walk {
+        count_fn_id: FnId,
+        item_bp_idx: u16,
+        var_arg_idx: u8,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -138,7 +155,7 @@ struct PendingEffect {
     entity: Entity,
     module_id: ModuleId,
     default_model_slot: Option<ModelSlotId>,
-    compose_args: [Val; 4],
+    compose_args: [Val; 8],
     kind: PendingEffectKind,
 }
 
@@ -151,6 +168,8 @@ pub struct VmRuntime {
     pub(crate) arena: TempArena,
     modules: Vec<LoadedModule>,
     model_slots: Vec<DynamicModelSlot>,
+    signal_slots: Vec<Option<DynamicSignalSlot>>,
+    free_signal_slots: Vec<u32>,
     mounts: Vec<ActiveMount>,
     pending_effects: Vec<PendingEffect>,
     next_module_id: u32,
@@ -178,10 +197,61 @@ impl VmRuntime {
             arena: TempArena::new(),
             modules: Vec::new(),
             model_slots: Vec::new(),
+            signal_slots: Vec::new(),
+            free_signal_slots: Vec::new(),
             mounts: Vec::new(),
             pending_effects: Vec::new(),
             next_module_id: 1,
             next_mount_id: 1,
+        }
+    }
+
+    pub(crate) fn alloc_signal(&mut self, owner_module: ModuleId, initial: Val) -> u32 {
+        let slot = DynamicSignalSlot {
+            value: initial,
+            signal: Signal::new(0),
+            owner_module,
+        };
+        if let Some(id) = self.free_signal_slots.pop() {
+            self.signal_slots[id as usize] = Some(slot);
+            id
+        } else {
+            let id = self.signal_slots.len() as u32;
+            self.signal_slots.push(Some(slot));
+            id
+        }
+    }
+
+    pub(crate) fn signal_get(&self, slot_id: u32) -> Result<Val, VmError> {
+        let slot = self
+            .signal_slots
+            .get(slot_id as usize)
+            .and_then(|s| s.as_ref())
+            .ok_or(VmError::ModelSlotNotFound)?;
+        let _ = slot.signal.get();
+        Ok(slot.value)
+    }
+
+    pub(crate) fn signal_set(&mut self, slot_id: u32, value: Val) -> Result<(), VmError> {
+        let slot = self
+            .signal_slots
+            .get_mut(slot_id as usize)
+            .and_then(|s| s.as_mut())
+            .ok_or(VmError::ModelSlotNotFound)?;
+        if slot.value != value {
+            slot.value = value;
+            let rev = slot.signal.get_untracked().wrapping_add(1);
+            slot.signal.set(rev);
+        }
+        Ok(())
+    }
+
+    fn release_module_signals(&mut self, module_id: ModuleId) {
+        for (idx, slot) in self.signal_slots.iter_mut().enumerate() {
+            if slot.as_ref().is_some_and(|s| s.owner_module == module_id) {
+                *slot = None;
+                self.free_signal_slots.push(idx as u32);
+            }
         }
     }
 
@@ -513,6 +583,7 @@ impl VmRuntime {
                 ));
             }
         }
+        self.release_module_signals(module_id);
 
         // 5. Refresh exported compose table, swap bytecode & assets (unloading obsolete assets).
         self.registry.unregister_module_exports(module_id);
@@ -597,7 +668,7 @@ impl VmRuntime {
         let ctx = ExecContext {
             layout_values: [Fixed::ZERO; 4],
             event_fields: [Val::UNIT; 4],
-            compose_args: [Val::UNIT; 4],
+            compose_args: [Val::UNIT; 8],
             self_entity: Some(parent),
             default_model_slot,
         };
@@ -653,6 +724,7 @@ impl VmRuntime {
                 slot.release();
             }
         }
+        self.release_module_signals(module_id);
         loaded.assets.unload(world);
         self.registry.unregister_module_exports(module_id);
         true
@@ -665,7 +737,7 @@ impl VmRuntime {
         module_id: ModuleId,
         parent: Entity,
         bp_idx: u16,
-        compose_args: [Val; 4],
+        compose_args: [Val; 8],
     ) -> Result<Entity, VmError> {
         let mrvm_rc = Rc::clone(
             &self
@@ -897,19 +969,40 @@ impl VmRuntime {
                         },
                     )?;
                 }
-                BlueprintOp::MountHostCompose { import_idx } => {
+                BlueprintOp::MountHostCompose {
+                    import_idx,
+                    arg_count,
+                    arg_fns,
+                } => {
                     let imp = view
                         .get_import(import_idx)
                         .ok_or(VmError::ImportNotLinked { index: import_idx })?;
                     let name = view
                         .get_str(imp.name_str_idx)
                         .ok_or(VmError::ImportNotLinked { index: import_idx })?;
+                    let count = usize::from(arg_count.min(4));
+                    let mut eval_args = [Val::UNIT; 4];
+                    for (i, slot) in eval_args.iter_mut().take(count).enumerate() {
+                        let ctx = ExecContext {
+                            layout_values: [Fixed::ZERO; 4],
+                            event_fields: [Val::UNIT; 4],
+                            compose_args,
+                            self_entity: Some(current),
+                            default_model_slot,
+                        };
+                        *slot = self.call_inner(world, module_id, FnId(arg_fns[i]), &[], ctx)?;
+                    }
                     let entity = if let Some(host_bridge) = self.registry.find_host_compose(name) {
-                        host_bridge.mount(world, current, &[])?
+                        host_bridge.mount(world, current, &eval_args[..count])?
                     } else if let Some(provider_mod) = self.registry.find_module_compose(name) {
                         let name_owned = String::from(name);
-                        let val =
-                            self.run_compose_into(world, current, provider_mod, &name_owned, &[])?;
+                        let val = self.run_compose_into(
+                            world,
+                            current,
+                            provider_mod,
+                            &name_owned,
+                            &eval_args[..count],
+                        )?;
                         if val.tag == crate::val::ValTag::Entity as u8 {
                             Entity {
                                 id: val.data,
@@ -934,6 +1027,23 @@ impl VmRuntime {
                         widget = widget.with_paragraph(paragraph);
                     }
                     world.insert(current, widget);
+                }
+                BlueprintOp::BindReactiveWalk {
+                    count_fn_idx,
+                    item_bp_idx,
+                    var_arg_idx,
+                } => {
+                    self.pending_effects.push(PendingEffect {
+                        entity: current,
+                        module_id,
+                        default_model_slot,
+                        compose_args,
+                        kind: PendingEffectKind::Walk {
+                            count_fn_id: FnId(count_fn_idx),
+                            item_bp_idx,
+                            var_arg_idx,
+                        },
+                    });
                 }
                 BlueprintOp::End => break,
             }
@@ -1017,6 +1127,79 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                         }
                                     }
                                 });
+                        });
+                    });
+                }
+                PendingEffectKind::Walk {
+                    count_fn_id,
+                    item_bp_idx,
+                    var_arg_idx,
+                } => {
+                    let mounted_items: RefCell<Vec<Vec<Entity>>> = RefCell::new(Vec::new());
+                    effect_with_widget(entity, move || {
+                        with_world(|world| {
+                            if !world.is_alive(entity) {
+                                return;
+                            }
+                            let mut spawned_any = false;
+                            let _ =
+                                world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
+                                    let ctx = ExecContext {
+                                        layout_values: [Fixed::ZERO; 4],
+                                        event_fields: [Val::UNIT; 4],
+                                        compose_args,
+                                        self_entity: Some(entity),
+                                        default_model_slot,
+                                    };
+                                    let Ok(val) =
+                                        rt.call_inner(world, module_id, count_fn_id, &[], ctx)
+                                    else {
+                                        return;
+                                    };
+                                    let target = val.as_i32().unwrap_or(0).clamp(0, 256) as usize;
+                                    let mut items = mounted_items.borrow_mut();
+                                    while items.len() > target {
+                                        if let Some(roots) = items.pop() {
+                                            for root in roots {
+                                                if world.is_alive(root) {
+                                                    despawn_subtree(world, root);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    while items.len() < target {
+                                        let idx = items.len();
+                                        let mut item_args = compose_args;
+                                        if usize::from(var_arg_idx) < item_args.len() {
+                                            item_args[usize::from(var_arg_idx)] =
+                                                Val::i32(idx as i32);
+                                        }
+                                        let before =
+                                            world.get::<Children>(entity).map_or(0, |c| c.0.len());
+                                        if rt
+                                            .mount_blueprint(
+                                                world,
+                                                module_id,
+                                                entity,
+                                                item_bp_idx,
+                                                item_args,
+                                            )
+                                            .is_ok()
+                                        {
+                                            let roots = world
+                                                .get::<Children>(entity)
+                                                .map(|c| c.0[before..].to_vec())
+                                                .unwrap_or_default();
+                                            items.push(roots);
+                                            spawned_any = true;
+                                        } else {
+                                            break;
+                                        }
+                                    }
+                                });
+                            if spawned_any {
+                                install_pending_effects(world);
+                            }
                         });
                     });
                 }

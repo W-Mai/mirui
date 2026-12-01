@@ -30,6 +30,7 @@ pub enum ValTag {
     Handle = 14,
     EventRef = 15,
     Entity = 16,
+    None = 17,
 }
 
 impl ValTag {
@@ -52,6 +53,7 @@ impl ValTag {
             14 => Some(Self::Handle),
             15 => Some(Self::EventRef),
             16 => Some(Self::Entity),
+            17 => Some(Self::None),
             _ => None,
         }
     }
@@ -80,6 +82,7 @@ pub enum HandleKind {
     HostModel = 1,
     HostResource = 2,
     Opaque = 3,
+    Signal = 4,
 }
 
 /// Strictly 8-byte, `Copy`, heap-free VM stack/field value.
@@ -110,6 +113,38 @@ impl Val {
         flags: 0,
         data: 0,
     };
+
+    pub const NONE: Self = Self {
+        tag: ValTag::None as u8,
+        aux: 0,
+        flags: 0,
+        data: 0,
+    };
+
+    pub const fn is_none(self) -> bool {
+        self.tag == ValTag::None as u8
+    }
+
+    pub const fn is_some(self) -> bool {
+        self.tag != ValTag::None as u8
+    }
+
+    pub const fn signal(slot_id: u32) -> Self {
+        Self {
+            tag: ValTag::Handle as u8,
+            aux: HandleKind::Signal as u8,
+            flags: 0,
+            data: slot_id,
+        }
+    }
+
+    pub fn as_signal_slot(self) -> Result<u32, VmError> {
+        if self.tag == ValTag::Handle as u8 && self.aux == HandleKind::Signal as u8 {
+            Ok(self.data)
+        } else {
+            Err(VmError::TypeMismatch)
+        }
+    }
 
     pub const fn bool(value: bool) -> Self {
         Self {

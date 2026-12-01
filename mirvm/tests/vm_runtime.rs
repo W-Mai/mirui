@@ -870,3 +870,74 @@ fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
         Some(&CustomEventBound(on_custom))
     );
 }
+
+#[test]
+fn signal_and_option_opcodes_have_zero_steady_state_allocs() {
+    assert_eq!(core::mem::size_of::<Val>(), 8);
+    assert!(Val::NONE.is_none());
+    assert!(!Val::NONE.is_some());
+    assert!(Val::i32(7).is_some());
+
+    let mut b = ModuleBuilder::new();
+    // fn 0: make_sig() -> Signal(None)
+    let make_fn = b.add_function(
+        "make_sig",
+        FunctionFlags::NONE,
+        0,
+        0,
+        4,
+        vec![
+            Inst::op(Op::PushNone),
+            Inst::op(Op::SignalNew),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    // fn 1: step(sig) -> i32 (if sig.get().is_none() { sig.set(10); 10 } else { sig.set(None); -1 })
+    let step_fn = b.add_function(
+        "step",
+        FunctionFlags::NONE,
+        1,
+        1,
+        4,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::SignalGet, 1, 0),
+            Inst::op(Op::IsNone),
+            Inst::new(Op::JumpIfFalse, 0, 9),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::PushSmallI32, 0, 10),
+            Inst::op(Op::SignalSet),
+            Inst::new(Op::PushSmallI32, 0, 10),
+            Inst::op(Op::ReturnVal),
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::op(Op::PushNone),
+            Inst::op(Op::SignalSet),
+            Inst::new(Op::PushSmallI32, 0, (-1i16) as u16),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+
+    let mut app = App::headless(120, 80);
+    let mod_id = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode())).expect("load");
+    let sig = VmRuntime::call(&mut app.world, mod_id, FnId(make_fn), &[]).expect("make_sig");
+    assert!(sig.as_signal_slot().is_ok());
+
+    // Warm up once
+    let r0 = VmRuntime::call(&mut app.world, mod_id, FnId(step_fn), &[sig]).expect("step 0");
+    assert_eq!(r0.as_i32().unwrap(), 10);
+
+    // Steady-state SignalGet/SignalSet + Option IsNone/PushNone MUST allocate 0 bytes!
+    let (r1, allocs1) = count_allocs(|| {
+        VmRuntime::call(&mut app.world, mod_id, FnId(step_fn), &[sig]).expect("step 1")
+    });
+    let (r2, allocs2) = count_allocs(|| {
+        VmRuntime::call(&mut app.world, mod_id, FnId(step_fn), &[sig]).expect("step 2")
+    });
+    assert_eq!(r1.as_i32().unwrap(), -1);
+    assert_eq!(r2.as_i32().unwrap(), 10);
+    assert_eq!(
+        (allocs1, allocs2),
+        (0, 0),
+        "steady-state Signal + Option VM execution must do 0 heap allocations"
+    );
+}

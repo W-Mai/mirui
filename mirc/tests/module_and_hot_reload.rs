@@ -387,3 +387,61 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
         Some("V2")
     );
 }
+
+#[test]
+fn cross_module_compose_call_forwards_runtime_arguments() {
+    use mirvm::runtime::MirvmAppExt;
+
+    let provider = mirc::compile_str(
+        r#"
+            #[compose(export)]
+            pub fn tag_badge(code: i32, delta: i32) {
+                ui! {
+                    Text (id: "tag_lbl", capacity: 16, ${ format_args!("TAG#{}", code + delta) })
+                }
+            }
+        "#,
+        &Default::default(),
+    )
+    .expect("compile provider with args");
+
+    let consumer = mirc::compile_str(
+        r#"
+            #[compose(export)]
+            pub fn consumer_root() {
+                ui! {
+                    Column {
+                        tag_badge(70, 7)
+                    }
+                }
+            }
+        "#,
+        &Default::default(),
+    )
+    .expect("compile consumer passing args");
+
+    let mut app = App::headless(200, 80);
+    let root = app.spawn_root().id();
+    let _provider_id = app
+        .load_mirx(Rc::from(provider.mirx_bytes))
+        .expect("load provider");
+    let consumer_id = app
+        .load_mirx(Rc::from(consumer.mirx_bytes))
+        .expect("load consumer");
+    app.mount_mirx(root, consumer_id, "consumer_root", &[])
+        .expect("mount consumer");
+    app.step();
+
+    let tag_e = app
+        .world
+        .resource::<IdMap>()
+        .and_then(|m| m.get("tag_lbl"))
+        .expect("tag_lbl");
+    assert_eq!(
+        app.world
+            .get::<Text>(tag_e)
+            .map(|t| t.resolve(None).into_owned())
+            .as_deref(),
+        Some("TAG#77")
+    );
+}
