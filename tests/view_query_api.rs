@@ -1,7 +1,7 @@
 use mirui::app::App;
 use mirui::ecs::Entity;
 use mirui::types::Dimension;
-use mirui::ui::layout::LayoutStyle;
+use mirui::ui::layout::{FlexDirection, LayoutStyle};
 use mirui::ui::property::{apply_to_world, prop};
 use mirui::ui::{ComputedRect, Style};
 use mirui::{component, view};
@@ -238,7 +238,7 @@ fn dirty_plan_outputs_remain_pending_for_the_next_frame_without_replaying_the_wa
     let mut app = App::headless(64, 64);
     app.add_resource(Trace::default());
     app.with_widget(paint_generation::view());
-    let root = app.spawn_root().id();
+    let root = app.spawn_root().direction(FlexDirection::Column).id();
     let children = app.compose(root, |tree| {
         let source = tree.spawn((
             Style {
