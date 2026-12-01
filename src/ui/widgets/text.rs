@@ -406,6 +406,48 @@ impl<const N: usize> fmt::Write for BoundedTextBuffer<N> {
     }
 }
 
+/// Formats text into a caller-provided byte slice without heap allocation.
+pub struct BoundedSliceWriter<'a> {
+    bytes: &'a mut [u8],
+    len: usize,
+    required: usize,
+}
+
+impl<'a> BoundedSliceWriter<'a> {
+    pub fn new(bytes: &'a mut [u8]) -> Self {
+        Self {
+            bytes,
+            len: 0,
+            required: 0,
+        }
+    }
+
+    pub fn format(bytes: &'a mut [u8], args: fmt::Arguments<'_>) -> Result<Self, fmt::Error> {
+        let mut writer = Self::new(bytes);
+        fmt::write(&mut writer, args)?;
+        Ok(writer)
+    }
+
+    pub fn required(&self) -> usize {
+        self.required
+    }
+
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.len]).expect("formatter wrote UTF-8")
+    }
+}
+
+impl fmt::Write for BoundedSliceWriter<'_> {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        self.required = self.required.saturating_add(value.len());
+        if self.required <= self.bytes.len() {
+            self.bytes[self.len..self.required].copy_from_slice(value.as_bytes());
+            self.len = self.required;
+        }
+        Ok(())
+    }
+}
+
 #[crate::component]
 #[derive(Debug)]
 pub struct Text {
@@ -562,6 +604,53 @@ impl Text {
         self.last_content_error = None;
         self.has_valid_content = true;
         Ok(changed)
+    }
+
+    /// Update text content from a borrowed `&str`, writing directly into preallocated
+    /// bounded storage without heap allocation when a capacity is declared.
+    pub fn try_set_str(&mut self, value: &str) -> Result<bool, TextContentError> {
+        if let Some(capacity) = self.capacity {
+            if value.len() > capacity {
+                return self.content_failure(TextContentError::Capacity {
+                    required: value.len(),
+                    capacity,
+                });
+            }
+            return Ok(self.commit_bounded_content(value));
+        }
+        if let TextContent::Plain(current) = &self.content
+            && current.as_ref() == value
+        {
+            self.last_content_error = None;
+            self.has_valid_content = true;
+            return Ok(false);
+        }
+        self.try_set_content(alloc::string::String::from(value))
+    }
+
+    pub fn try_set_bounded_slice(
+        &mut self,
+        formatted: Result<BoundedSliceWriter<'_>, fmt::Error>,
+    ) -> Result<bool, TextContentError> {
+        let Some(capacity) = self.capacity else {
+            return self.content_failure(TextContentError::Unbounded);
+        };
+        let Ok(writer) = formatted else {
+            return self.content_failure(TextContentError::Format);
+        };
+        if writer.required() > capacity {
+            return self.content_failure(TextContentError::Capacity {
+                required: writer.required(),
+                capacity,
+            });
+        }
+        if writer.required() > writer.bytes.len() {
+            return self.content_failure(TextContentError::Capacity {
+                required: writer.required(),
+                capacity: writer.bytes.len(),
+            });
+        }
+        Ok(self.commit_bounded_content(writer.as_str()))
     }
 
     pub fn try_set_bounded<const N: usize>(

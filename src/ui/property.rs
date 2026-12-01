@@ -137,6 +137,50 @@ pub fn apply_bounded_text<const N: usize>(entity: Entity, value: core::fmt::Argu
     });
 }
 
+/// Apply a borrowed text slice directly to an entity's `Text` component without
+/// allocating when writing into bounded storage.
+pub fn apply_text_str(world: &mut World, entity: Entity, value: &str) -> PropertyChange {
+    if !world.is_alive(entity) || !world.has::<crate::ui::Widget>(entity) {
+        return PropertyChange::Unchanged;
+    }
+    let Some(text) = world.get_mut::<crate::ui::widgets::Text>(entity) else {
+        return PropertyChange::Unchanged;
+    };
+    let change = match text.try_set_str(value) {
+        Ok(true) => PropertyChange::Layout,
+        Ok(false) => PropertyChange::Unchanged,
+        Err(error) => {
+            crate::warn!("text update of {:?} rejected: {}", entity, error);
+            PropertyChange::Unchanged
+        }
+    };
+    invalidate_for_change(world, entity, change);
+    change
+}
+
+/// Format into a caller-provided scratch buffer before borrowing the World, then
+/// commit directly into a bounded `Text` component without heap allocation.
+pub fn apply_bounded_text_into(
+    entity: Entity,
+    scratch: &mut [u8],
+    value: core::fmt::Arguments<'_>,
+) {
+    let formatted = crate::ui::widgets::text::BoundedSliceWriter::format(scratch, value);
+    crate::core::reactive::with_world(|world| {
+        if !world.is_alive(entity) || !world.has::<crate::ui::Widget>(entity) {
+            return;
+        }
+        let Some(text) = world.get_mut::<crate::ui::widgets::Text>(entity) else {
+            return;
+        };
+        match text.try_set_bounded_slice(formatted) {
+            Ok(true) => invalidate_for_change(world, entity, PropertyChange::Layout),
+            Ok(false) => {}
+            Err(error) => crate::warn!("bounded text update of {:?} rejected: {}", entity, error),
+        }
+    });
+}
+
 #[doc(hidden)]
 pub fn apply_to_world<P: Property>(
     world: &mut World,
@@ -1368,5 +1412,57 @@ mod tests {
         for (entity, paragraph) in children.into_iter().zip(expected) {
             assert_eq!(world.get::<Text>(entity).unwrap().paragraph(), &paragraph);
         }
+    }
+
+    #[test]
+    fn dynamic_bounded_text_writes_in_place_without_allocations() {
+        let mut world = World::new();
+        let entity = crate::ui::builder::WidgetBuilder::new(&mut world).id();
+        world.insert(entity, Text::new_bounded(12).unwrap());
+
+        let mut scratch = [0u8; 32];
+        // Prime lazy dirty storage and reactive world scope before measuring steady-state allocations.
+        assert_eq!(
+            apply_text_str(&mut world, entity, "Count: 0"),
+            PropertyChange::Layout
+        );
+        crate::core::reactive::with_world_scope(&mut world, || {
+            apply_bounded_text_into(entity, &mut scratch, format_args!("IMG_{:04}", 0));
+        });
+
+        let allocs = crate::test_support::tracked_allocations(|| {
+            assert_eq!(
+                apply_text_str(&mut world, entity, "Count: 1"),
+                PropertyChange::Layout
+            );
+            assert_eq!(
+                apply_text_str(&mut world, entity, "Count: 1"),
+                PropertyChange::Unchanged
+            );
+            crate::core::reactive::with_world_scope(&mut world, || {
+                apply_bounded_text_into(entity, &mut scratch, format_args!("IMG_{:04}", 42));
+            });
+        });
+        assert_eq!(allocs, 0);
+        assert_eq!(
+            world.get::<Text>(entity).unwrap().resolve(None).as_ref(),
+            "IMG_0042"
+        );
+
+        // Overflow keeps previous text and records capacity error.
+        crate::core::reactive::with_world_scope(&mut world, || {
+            apply_bounded_text_into(entity, &mut scratch, format_args!("too_long_for_12_bytes"));
+        });
+        assert_eq!(
+            world.get::<Text>(entity).unwrap().resolve(None).as_ref(),
+            "IMG_0042"
+        );
+        assert_eq!(
+            world.get::<Text>(entity).unwrap().last_content_error(),
+            Some(crate::ui::widgets::text::TextContentError::Capacity {
+                required: 21,
+                capacity: 12,
+            })
+        );
     }
 }
