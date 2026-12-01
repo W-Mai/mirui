@@ -1,4 +1,4 @@
-//! `mirc`: dual-mode Rust subset compiler and typed `.bind.rs` generator for MirUI.
+//! `mirc`: dual-mode Rust subset compiler and typed `.bind.rs` generator for mirui.
 //!
 //! Consumes `mirui-ir` + `mirui-schema`, enforces the V1 subset denylist,
 //! compiles single-file or multi-file (`rs <-> rs`) Rust modules into verified

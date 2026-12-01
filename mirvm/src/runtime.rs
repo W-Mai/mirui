@@ -9,12 +9,14 @@ use alloc::vec::Vec;
 use mirui::__macro_support::{
     LayoutBinding, NodeContext, install_entity_event, with_world, with_world_scope,
 };
+use mirui::app::{App, RendererFactory};
 use mirui::core::i18n::{I18n, Locale, TranslationLayerId};
 use mirui::core::reactive::effect_with_widget;
 use mirui::ecs::{Entity, World};
 use mirui::input::event::contract::Event;
 use mirui::input::event::gesture::Tap;
 use mirui::render::font::{Font, FontManager, FontToken};
+use mirui::surface::Surface;
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::layout::{FlexDirection, Padding};
 use mirui::ui::widgets::{
@@ -1189,4 +1191,86 @@ fn mount_bundle_assets(
         }
     }
     Ok(())
+}
+
+/// High-level [`App`] extension methods for loading, mounting, and hot-reloading
+/// `.mirx` dynamic modules without touching `World` directly.
+pub trait MirvmAppExt {
+    fn load_mirx(&mut self, mirx_bytes: Rc<[u8]>) -> Result<ModuleId, VmError>;
+    fn mount_mirx(
+        &mut self,
+        parent: Entity,
+        module_id: ModuleId,
+        compose_name: &str,
+        args: &[Val],
+    ) -> Result<MountId, VmError>;
+    fn mount_mirx_into_id(
+        &mut self,
+        parent_id: &str,
+        module_id: ModuleId,
+        compose_name: &str,
+        args: &[Val],
+    ) -> Result<MountId, VmError>;
+    fn reload_mirx(&mut self, module_id: ModuleId, new_mirx_bytes: Rc<[u8]>)
+    -> Result<(), VmError>;
+    fn call_mirx(&mut self, module_id: ModuleId, fn_id: FnId, args: &[Val])
+    -> Result<Val, VmError>;
+    fn unmount_mirx(&mut self, mount_id: MountId) -> bool;
+    fn unload_mirx(&mut self, module_id: ModuleId) -> bool;
+}
+
+impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
+    fn load_mirx(&mut self, mirx_bytes: Rc<[u8]>) -> Result<ModuleId, VmError> {
+        VmRuntime::load_mirx(&mut self.world, mirx_bytes)
+    }
+
+    fn mount_mirx(
+        &mut self,
+        parent: Entity,
+        module_id: ModuleId,
+        compose_name: &str,
+        args: &[Val],
+    ) -> Result<MountId, VmError> {
+        VmRuntime::mount(&mut self.world, parent, module_id, compose_name, args)
+    }
+
+    fn mount_mirx_into_id(
+        &mut self,
+        parent_id: &str,
+        module_id: ModuleId,
+        compose_name: &str,
+        args: &[Val],
+    ) -> Result<MountId, VmError> {
+        let parent = self
+            .world
+            .resource::<mirui::ui::IdMap>()
+            .and_then(|map| map.get(parent_id))
+            .ok_or(VmError::InvalidEntity)?;
+        VmRuntime::mount(&mut self.world, parent, module_id, compose_name, args)
+    }
+
+    fn reload_mirx(
+        &mut self,
+        module_id: ModuleId,
+        new_mirx_bytes: Rc<[u8]>,
+    ) -> Result<(), VmError> {
+        VmRuntime::reload_mirx(&mut self.world, module_id, new_mirx_bytes)
+    }
+
+    fn call_mirx(
+        &mut self,
+        module_id: ModuleId,
+        fn_id: FnId,
+        args: &[Val],
+    ) -> Result<Val, VmError> {
+        VmRuntime::call(&mut self.world, module_id, fn_id, args)
+    }
+
+    fn unmount_mirx(&mut self, mount_id: MountId) -> bool {
+        VmRuntime::unmount(&mut self.world, mount_id)
+    }
+
+    fn unload_mirx(&mut self, module_id: ModuleId) -> bool {
+        VmRuntime::unload(&mut self.world, module_id)
+    }
 }

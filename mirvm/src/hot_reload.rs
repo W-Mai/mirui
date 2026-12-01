@@ -8,10 +8,13 @@ use std::boxed::Box;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::string::String;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 use std::vec::Vec;
 
+use mirui::app::plugin::Plugin;
+use mirui::app::{App, RendererFactory};
 use mirui::ecs::World;
+use mirui::surface::Surface;
 
 use crate::runtime::{ModuleId, VmRuntime};
 
@@ -120,5 +123,147 @@ fn file_stamp(path: &Path) -> (Option<SystemTime>, Option<u64>) {
     match std::fs::metadata(path) {
         Ok(meta) => (meta.modified().ok(), Some(meta.len())),
         Err(_) => (None, None),
+    }
+}
+
+/// Outcome of one hot-reload attempt delivered to [`HotReloadPlugin`] observers.
+#[derive(Clone, Debug)]
+pub struct HotReloadOutcome {
+    pub module_id: ModuleId,
+    pub mirx_len: usize,
+    pub elapsed_us: u64,
+    pub error: Option<String>,
+}
+
+/// Pending programmatic hot-swap request queued from UI event handlers (`res!(mut HotReloadQueue)`).
+pub struct PendingHotSwap {
+    pub module_id: ModuleId,
+    pub compile: Box<dyn FnOnce() -> Result<Vec<u8>, String>>,
+}
+
+/// Resource enabling UI callbacks to request an atomic hot-swap without touching `World`.
+#[derive(Default)]
+pub struct HotReloadQueue {
+    pending: Vec<PendingHotSwap>,
+}
+
+impl HotReloadQueue {
+    pub fn push(
+        &mut self,
+        module_id: ModuleId,
+        compile: impl FnOnce() -> Result<Vec<u8>, String> + 'static,
+    ) {
+        self.pending.push(PendingHotSwap {
+            module_id,
+            compile: Box::new(compile),
+        });
+    }
+}
+
+pub type OutcomeCallback = Box<dyn FnMut(&HotReloadOutcome)>;
+
+/// Desktop [`Plugin`] that polls watched `.rs`/`.mirx` files and drains [`HotReloadQueue`]
+/// requests in `pre_render`.
+///
+/// **Inserts**
+/// - resource: `HotReloadQueue`
+/// - hooks: `pre_render`
+pub struct HotReloadPlugin {
+    reloader: HotReloader,
+    poll_interval: Duration,
+    last_poll: Instant,
+    on_outcome: Option<OutcomeCallback>,
+}
+
+impl HotReloadPlugin {
+    pub fn new(reloader: HotReloader) -> Self {
+        Self {
+            reloader,
+            poll_interval: Duration::from_millis(120),
+            last_poll: Instant::now(),
+            on_outcome: None,
+        }
+    }
+
+    pub fn with_poll_interval(mut self, interval: Duration) -> Self {
+        self.poll_interval = interval;
+        self
+    }
+
+    pub fn on_outcome(mut self, f: impl FnMut(&HotReloadOutcome) + 'static) -> Self {
+        self.on_outcome = Some(Box::new(f));
+        self
+    }
+}
+
+impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for HotReloadPlugin {
+    fn build(&mut self, app: &mut App<B, F>) {
+        if app.world.resource::<HotReloadQueue>().is_none() {
+            app.world.insert_resource(HotReloadQueue::default());
+        }
+    }
+
+    fn pre_render(&mut self, world: &mut World) {
+        let queued = world
+            .resource_mut::<HotReloadQueue>()
+            .map(|q| core::mem::take(&mut q.pending))
+            .unwrap_or_default();
+        for req in queued {
+            let t0 = Instant::now();
+            let outcome = match (req.compile)() {
+                Ok(bytes) => {
+                    let len = bytes.len();
+                    match VmRuntime::reload_mirx(world, req.module_id, Rc::from(bytes)) {
+                        Ok(()) => HotReloadOutcome {
+                            module_id: req.module_id,
+                            mirx_len: len,
+                            elapsed_us: t0.elapsed().as_micros() as u64,
+                            error: None,
+                        },
+                        Err(err) => HotReloadOutcome {
+                            module_id: req.module_id,
+                            mirx_len: len,
+                            elapsed_us: t0.elapsed().as_micros() as u64,
+                            error: Some(std::format!("verify/reload failed: {err:?}")),
+                        },
+                    }
+                }
+                Err(err) => HotReloadOutcome {
+                    module_id: req.module_id,
+                    mirx_len: 0,
+                    elapsed_us: t0.elapsed().as_micros() as u64,
+                    error: Some(err),
+                },
+            };
+            if let Some(cb) = self.on_outcome.as_mut() {
+                cb(&outcome);
+            }
+        }
+
+        if self.last_poll.elapsed() < self.poll_interval {
+            return;
+        }
+        self.last_poll = Instant::now();
+        let t0 = Instant::now();
+        let report = self.reloader.poll(world);
+        let elapsed_us = t0.elapsed().as_micros() as u64;
+        if let Some(cb) = self.on_outcome.as_mut() {
+            for module_id in report.reloaded {
+                cb(&HotReloadOutcome {
+                    module_id,
+                    mirx_len: 0,
+                    elapsed_us,
+                    error: None,
+                });
+            }
+            for (module_id, err) in report.errors {
+                cb(&HotReloadOutcome {
+                    module_id,
+                    mirx_len: 0,
+                    elapsed_us,
+                    error: Some(err),
+                });
+            }
+        }
     }
 }

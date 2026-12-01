@@ -1651,6 +1651,19 @@ impl<'a> FnCompiler<'a> {
             other => (other, None),
         };
         match pat {
+            Pat::Wild(_) => {
+                // Skip synthetic `let _ = event;` emitted by block-form `on Event { ... }` handlers.
+                if let Expr::Path(p) = init.expr.as_ref()
+                    && self.event_param.as_deref() == Some(path_to_string(&p.path).as_str())
+                {
+                    return Ok(());
+                }
+                let ty = self.compile_expr(&init.expr)?;
+                if ty != ExprTy::Unit {
+                    self.emit(Inst::op(Op::Pop));
+                }
+                Ok(())
+            }
             Pat::Ident(pi) => {
                 let expr_ty = self.compile_expr(&init.expr)?;
                 let ty = annotated_ty

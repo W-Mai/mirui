@@ -6,9 +6,9 @@ publish = false
 
 [features]
 default = ["sdl"]
-sdl = ["mirui/sdl", "mirui/sdl-audio", "dep:sdl2"]
-sdl-gpu = ["mirui/sdl-gpu", "mirui/sdl-audio", "dep:sdl2"]
-wgpu = ["mirui/wgpu"]
+sdl = ["mirui/sdl", "mirui/sdl-audio", "dep:sdl2", "mirvm"]
+sdl-gpu = ["mirui/sdl-gpu", "mirui/sdl-audio", "dep:sdl2", "mirvm"]
+wgpu = ["mirui/wgpu", "mirvm"]
 web-canvas = [
     "pixel-flight",
     "flux-run",
@@ -22,7 +22,8 @@ linux-fb = ["mirui/linux-fb"]
 linux-drm = ["mirui/linux-drm"]
 perf = ["mirui/perf"]
 persistence = ["mirui/persistence"]
-snapshot = ["mirui/std", "persistence", "pixel-flight", "flux-run", "continuum"]
+snapshot = ["mirui/std", "persistence", "pixel-flight", "flux-run", "continuum", "mirvm"]
+mirvm = ["dep:mirvm", "dep:mirc"]
 pixel-flight = ["dep:mirui-pixel-flight"]
 flux-run = ["dep:mirui-flux-run"]
 continuum = ["dep:mirui-continuum"]
@@ -34,6 +35,8 @@ mirui-continuum = { path = "continuum", optional = true }
 mirui = { path = "..", default-features = false, features = ["quad-aa", "gallery"] }
 mirui-macros = { path = "../mirui-macros" }
 mirx = { path = "../mirx" }
+mirvm = { path = "../mirvm", features = ["std"], optional = true }
+mirc = { path = "../mirc", optional = true }
 sdl2 = { version = "0.37", optional = true }
 
 [dev-dependencies]
@@ -68,6 +71,10 @@ required-features = ["flux-run"]
 [[example]]
 name = "continuum_demo"
 required-features = ["continuum"]
+
+[[example]]
+name = "mirvm_hot_reload_demo"
+required-features = ["mirvm"]
 
 [[example]]
 name = "pixel_flight_snapshot"

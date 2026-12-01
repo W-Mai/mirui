@@ -1,4 +1,4 @@
-//! Zero-allocation `#![no_std]` bytecode virtual machine for MirUI dynamic modules.
+//! Zero-allocation `#![no_std]` bytecode virtual machine for mirui dynamic modules.
 //!
 //! All runtime state lives inside a per-[`mirui::ecs::World`] [`VmRuntime`] resource
 //! with zero global static state, supporting multiple isolated [`mirui::app::App`]
