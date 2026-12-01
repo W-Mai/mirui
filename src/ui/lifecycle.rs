@@ -243,7 +243,7 @@ fn apply_input_attach_plan(world: &mut World, entity: Entity, plan: &[InputAttac
     }
 }
 
-pub(crate) fn attach_handlers_for(world: &mut World, entity: Entity) {
+pub fn attach_handlers_for(world: &mut World, entity: Entity) {
     if !world.is_alive(entity) {
         return;
     }

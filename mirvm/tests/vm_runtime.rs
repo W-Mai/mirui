@@ -1,0 +1,708 @@
+#![cfg(feature = "std")]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use mirui::app::App;
+use mirui::core::i18n::{I18n, Locale};
+use mirui::core::reactive::flush_signal_dirty;
+use mirui::ecs::Entity;
+use mirui::types::{Dimension, Fixed};
+use mirui::ui::widgets::Text;
+use mirui::ui::{Children, ComputedRect, IdMap, Style};
+use mirui_schema::event::EventId;
+use mirui_schema::prop::PropId;
+use mirui_schema::widget::WidgetId;
+use mirvm::error::{VerifyError, VmError};
+use mirvm::format::{
+    BlueprintOp, BundleAssetKind, CapabilityMask, ExportKind, FormatPart, FunctionFlags, Inst,
+    ModelFieldSchema, ModuleBuilder, Op, VerifyLimits, verify_module,
+};
+use mirvm::runtime::{FnId, VmRuntime};
+use mirvm::val::{ScratchBuf, TempArena, Val};
+
+struct CountingAlloc;
+
+static TRACK_ALLOCS: AtomicBool = AtomicBool::new(false);
+static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if TRACK_ALLOCS.load(Ordering::Relaxed) {
+            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if TRACK_ALLOCS.load(Ordering::Relaxed) {
+            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
+        }
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL_ALLOC: CountingAlloc = CountingAlloc;
+
+fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
+    ALLOC_COUNT.store(0, Ordering::SeqCst);
+    TRACK_ALLOCS.store(true, Ordering::SeqCst);
+    let result = f();
+    TRACK_ALLOCS.store(false, Ordering::SeqCst);
+    (result, ALLOC_COUNT.load(Ordering::SeqCst))
+}
+
+fn text_of(world: &mirui::ecs::World, entity: Entity) -> Option<String> {
+    world
+        .get::<Text>(entity)
+        .map(|t| t.resolve(None).into_owned())
+}
+
+fn build_counter_mirx(prefix: &str, extra_step_field: bool) -> Rc<[u8]> {
+    let mut b = ModuleBuilder::new()
+        .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::MODELS));
+    let mut fields = vec![("count", ModelFieldSchema::FLAG_OBSERVED, Val::i32(0))];
+    if extra_step_field {
+        fields.push(("step", ModelFieldSchema::FLAG_OBSERVED, Val::i32(5)));
+    }
+    b.add_model("Counter", false, &fields);
+
+    let prefix_str = b.add_str(prefix);
+    let label_id_str = b.add_str("counter_label");
+    let btn_id_str = b.add_str("inc_btn");
+    let btn_text_str = b.add_str("+1");
+    let fmt_idx = b.add_format_spec(vec![
+        FormatPart::Literal {
+            str_idx: prefix_str,
+        },
+        FormatPart::Arg {
+            arg_idx: 0,
+            zero_pad_width: 4,
+        },
+    ]);
+
+    // fn 0: render_label() -> ScratchStr("Count: {:04}")
+    let render_fn = b.add_function(
+        "render_label",
+        FunctionFlags::NONE,
+        0,
+        0,
+        4,
+        vec![
+            Inst::new(Op::ModelLoadField, 0xff, 0),
+            Inst::new(Op::FormatToScratch, 1, fmt_idx),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+
+    // fn 1: on_tap() -> () (count += 1; commit)
+    let tap_fn = b.add_function(
+        "on_tap",
+        FunctionFlags::NONE,
+        0,
+        0,
+        4,
+        vec![
+            Inst::new(Op::ModelLoadFieldUntracked, 0xff, 0),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            Inst::op(Op::Add),
+            Inst::new(Op::ModelStoreField, 0xff, 0),
+            Inst::new(Op::ModelCommit, 0xff, 0),
+            Inst::op(Op::Return),
+        ],
+    );
+
+    let bp_idx = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Column as u16,
+        },
+        BlueprintOp::SetGapPx { gap_px: 4 },
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Text as u16,
+        },
+        BlueprintOp::SetNamedId {
+            str_idx: label_id_str,
+        },
+        BlueprintOp::BindReactiveText {
+            fn_idx: render_fn,
+            capacity: 32,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Button as u16,
+        },
+        BlueprintOp::SetNamedId {
+            str_idx: btn_id_str,
+        },
+        BlueprintOp::SetStaticText {
+            str_idx: btn_text_str,
+            capacity: 8,
+        },
+        BlueprintOp::BindEvent {
+            event_id: EventId::Tap as u16,
+            fn_idx: tap_fn,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+
+    // fn 2: mount_counter(parent: Entity) -> Entity
+    let compose_fn = b.add_function(
+        "mount_counter",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        4,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, bp_idx),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    b.add_export(ExportKind::Compose, "mount_counter", compose_fn, 0);
+
+    Rc::from(b.encode_mirx().expect("encode counter mirx"))
+}
+
+#[test]
+fn verifier_rejects_malformed_and_disallowed_modules() {
+    // 1. Bad magic
+    let mut bad_magic = ModuleBuilder::new().encode();
+    bad_magic[0] = b'X';
+    assert_eq!(
+        verify_module(&bad_magic, &VerifyLimits::default()).unwrap_err(),
+        VerifyError::BadMagic
+    );
+
+    // 2. Schema ABI fingerprint mismatch
+    let mut bad_abi = ModuleBuilder::new().encode();
+    bad_abi[8] ^= 0xff;
+    assert!(matches!(
+        verify_module(&bad_abi, &VerifyLimits::default()).unwrap_err(),
+        VerifyError::AbiFingerprintMismatch { .. }
+    ));
+
+    // 3. Disallowed capability
+    let cap_mod = ModuleBuilder::new()
+        .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::MODELS))
+        .encode();
+    let strict_limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::UI_TREE,
+        ..VerifyLimits::default()
+    };
+    assert!(matches!(
+        verify_module(&cap_mod, &strict_limits).unwrap_err(),
+        VerifyError::CapabilityDenied { .. }
+    ));
+
+    // 4. Out-of-bounds jump
+    let mut bad_jmp = ModuleBuilder::new();
+    bad_jmp.add_function(
+        "bad",
+        FunctionFlags::NONE,
+        0,
+        0,
+        2,
+        vec![Inst::new(Op::Jump, 0, 99), Inst::op(Op::Return)],
+    );
+    assert!(matches!(
+        verify_module(&bad_jmp.encode(), &VerifyLimits::default()).unwrap_err(),
+        VerifyError::JumpOutOfBounds { .. }
+    ));
+
+    // 5. Out-of-bounds local
+    let mut bad_local = ModuleBuilder::new();
+    bad_local.add_function(
+        "bad",
+        FunctionFlags::NONE,
+        0,
+        1,
+        2,
+        vec![Inst::new(Op::LoadLocal, 4, 0), Inst::op(Op::ReturnVal)],
+    );
+    assert!(matches!(
+        verify_module(&bad_local.encode(), &VerifyLimits::default()).unwrap_err(),
+        VerifyError::LocalOutOfBounds { .. }
+    ));
+
+    // 6. Stack overflow (> 64)
+    let mut bad_stack = ModuleBuilder::new();
+    bad_stack.add_function(
+        "bad",
+        FunctionFlags::NONE,
+        0,
+        0,
+        80,
+        vec![Inst::op(Op::Return)],
+    );
+    assert!(matches!(
+        verify_module(&bad_stack.encode(), &VerifyLimits::default()).unwrap_err(),
+        VerifyError::StackOverflow { .. }
+    ));
+}
+
+#[test]
+fn val_layout_temp_arena_and_scratch_formatting() {
+    assert_eq!(core::mem::size_of::<Val>(), 8);
+
+    let mut arena = TempArena::new();
+    let h = arena
+        .alloc_transform(mirui::types::Transform::translate(
+            Fixed::from_int(12),
+            Fixed::from_int(-4),
+        ))
+        .expect("alloc transform");
+    let tr = arena.get_transform(h).expect("get transform");
+    assert_eq!(
+        tr,
+        mirui::types::Transform::translate(Fixed::from_int(12), Fixed::from_int(-4))
+    );
+
+    let mut scratch = ScratchBuf::with_capacity(64);
+    let (_, allocs) = count_allocs(|| {
+        scratch.clear();
+        scratch.push_str_bounded("v=").unwrap();
+        scratch.write_i32_padded(42, 4).unwrap();
+        assert_eq!(scratch.slice(0, scratch.len() as u16), Some("v=0042"));
+    });
+    assert_eq!(allocs, 0, "scratch formatting must not heap-allocate");
+}
+
+#[test]
+fn fuel_exhaustion_halts_infinite_loop() {
+    let mut b = ModuleBuilder::new();
+    let f = b.add_function(
+        "spin",
+        FunctionFlags::NONE,
+        0,
+        0,
+        2,
+        vec![Inst::new(Op::Jump, 0, 0)],
+    );
+    let bytes: Rc<[u8]> = Rc::from(b.encode());
+    let mut app = App::headless(120, 80);
+    let module_id = VmRuntime::load_mrvm(&mut app.world, bytes).expect("load");
+    app.world.resource_mut::<VmRuntime>().unwrap().fuel_budget = 64;
+    let err = VmRuntime::call(&mut app.world, module_id, FnId(f), &[]).unwrap_err();
+    assert_eq!(err, VmError::OutOfFuel);
+}
+
+#[test]
+fn end_to_end_counter_mirx_reactive_and_zero_hot_alloc() {
+    let mirx_bytes = build_counter_mirx("Count: ", false);
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+
+    let module_id = VmRuntime::load_mirx(&mut app.world, mirx_bytes).expect("load mirx");
+    VmRuntime::mount(&mut app.world, root, module_id, "mount_counter", &[]).expect("mount");
+    app.step();
+
+    let label = app
+        .world
+        .resource::<IdMap>()
+        .and_then(|m| m.get("counter_label"))
+        .expect("counter_label mounted");
+    assert_eq!(text_of(&app.world, label).as_deref(), Some("Count: 0000"));
+
+    // Warm up one tap cycle so reactive queues have pre-reserved buffers.
+    VmRuntime::call(&mut app.world, module_id, FnId(1), &[]).expect("tap 1");
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, label).as_deref(), Some("Count: 0001"));
+
+    // Steady-state hot path: VM tap handler + ModelCommit + flush_signal_dirty +
+    // reactive Effect re-eval + {:04} formatting + bounded Text write MUST be 0 allocs!
+    let (_, allocs_call) = count_allocs(|| {
+        VmRuntime::call(&mut app.world, module_id, FnId(1), &[]).expect("tap 2");
+    });
+    let (_, allocs_flush) = count_allocs(|| {
+        flush_signal_dirty(&mut app.world);
+    });
+    assert_eq!(text_of(&app.world, label).as_deref(), Some("Count: 0002"));
+    assert_eq!(
+        (allocs_call, allocs_flush),
+        (0, 0),
+        "steady-state VM tap -> ModelCommit -> reactive Text update must do 0 heap allocations"
+    );
+}
+
+#[test]
+fn responsive_layout_binding_updates_from_mirvm() {
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+    let panel_name = b.add_str("panel");
+    let bar_name = b.add_str("half_bar");
+    let w200 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(200)));
+    let h100 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(100)));
+    let h20 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(20)));
+    let half = b.add_const(Val::fixed(Fixed::from_int(2)));
+
+    // fn 0: half_width() -> Dimension::Px(panel.width / 2)
+    let calc_fn = b.add_function(
+        "half_width",
+        FunctionFlags::NONE,
+        0,
+        0,
+        4,
+        vec![
+            Inst::new(Op::LoadLayoutValue, 0, 0),
+            Inst::new(Op::PushConst, 0, half),
+            Inst::op(Op::FixedDiv),
+            Inst::op(Op::MakeDimensionPx),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+
+    let bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Column as u16,
+        },
+        BlueprintOp::SetNamedId {
+            str_idx: panel_name,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Width as u16,
+            const_idx: w200,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h100,
+        },
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Column as u16,
+        },
+        BlueprintOp::SetNamedId { str_idx: bar_name },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h20,
+        },
+        BlueprintOp::BindResponsiveProp {
+            prop_id: PropId::Width as u16,
+            fn_idx: calc_fn,
+            dep_axis: 0,
+            dep_named_str: panel_name,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+
+    let compose_fn = b.add_function(
+        "mount_responsive",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        4,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, bp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    b.add_export(ExportKind::Compose, "mount_responsive", compose_fn, 0);
+
+    let mirx_bytes: Rc<[u8]> = Rc::from(b.encode_mirx().expect("encode"));
+    let mut app = App::headless(320, 200);
+    let root = app.spawn_root().id();
+    let module_id = VmRuntime::load_mirx(&mut app.world, mirx_bytes).expect("load");
+    VmRuntime::mount(&mut app.world, root, module_id, "mount_responsive", &[]).expect("mount");
+    app.step();
+    app.step();
+
+    let bar = app
+        .world
+        .resource::<IdMap>()
+        .and_then(|m| m.get("half_bar"))
+        .expect("half_bar entity");
+    let width = app.world.get::<Style>(bar).map(|s| s.layout.width);
+    assert_eq!(width, Some(Dimension::px(100)));
+    let computed_w = app.world.get::<ComputedRect>(bar).map(|r| r.0.w);
+    assert_eq!(computed_w, Some(Fixed::from_int(100)));
+}
+
+#[test]
+fn lazy_list_create_cell_spawns_via_mirvm() {
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+    let list_name = b.add_str("vm_list");
+    let cell_prefix = b.add_str("Row ");
+    let items_const = b.add_const(Val::u32(3));
+    let extent_const = b.add_const(Val::fixed(Fixed::from_int(24)));
+    let w200 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(200)));
+    let h120 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(120)));
+    let h24 = b.add_const(Val::dimension_px_fixed(Fixed::from_int(24)));
+    let fmt_idx = b.add_format_spec(vec![
+        FormatPart::Literal {
+            str_idx: cell_prefix,
+        },
+        FormatPart::Arg {
+            arg_idx: 0,
+            zero_pad_width: 0,
+        },
+    ]);
+
+    // Blueprint 0: a single cell (Text with height 24)
+    let cell_bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Text as u16,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h24,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+
+    // fn 0: create_cell(parent: Entity) -> Entity
+    let create_cell_fn = b.add_function(
+        "create_cell",
+        FunctionFlags::NONE,
+        1,
+        2,
+        6,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, cell_bp),
+            Inst::op(Op::Dup),
+            Inst::new(Op::StoreLocal, 1, 0),
+            Inst::new(Op::LoadEventField, 0, 0),
+            Inst::new(Op::FormatToScratch, 1, fmt_idx),
+            Inst::op(Op::ApplyTextScratch),
+            Inst::new(Op::LoadLocal, 1, 0),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+
+    // Blueprint 1: LazyList with 3 items and CreateCell bound
+    let list_bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::LazyList as u16,
+        },
+        BlueprintOp::SetNamedId { str_idx: list_name },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Width as u16,
+            const_idx: w200,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: h120,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::LazyListItems as u16,
+            const_idx: items_const,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::LazyListExtent as u16,
+            const_idx: extent_const,
+        },
+        BlueprintOp::BindCreateCell {
+            fn_idx: create_cell_fn,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+
+    let compose_fn = b.add_function(
+        "mount_list",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        4,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, list_bp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    b.add_export(ExportKind::Compose, "mount_list", compose_fn, 0);
+
+    let mirx_bytes: Rc<[u8]> = Rc::from(b.encode_mirx().expect("encode"));
+    let mut app = App::headless(240, 160);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    let module_id = VmRuntime::load_mirx(&mut app.world, mirx_bytes).expect("load");
+    VmRuntime::mount(&mut app.world, root, module_id, "mount_list", &[]).expect("mount");
+    app.step();
+    app.step();
+
+    let list_entity = app
+        .world
+        .resource::<IdMap>()
+        .and_then(|m| m.get("vm_list"))
+        .expect("vm_list entity");
+    let children: Vec<Entity> = app
+        .world
+        .get::<Children>(list_entity)
+        .map(|c| c.0.clone())
+        .unwrap_or_default();
+    assert_eq!(
+        children.len(),
+        3,
+        "LazyList must materialize 3 cells via mirvm"
+    );
+    let texts: Vec<String> = children
+        .iter()
+        .filter_map(|&e| text_of(&app.world, e))
+        .collect();
+    assert_eq!(texts, vec!["Row 0", "Row 1", "Row 2"]);
+}
+
+#[test]
+fn atomic_hot_reload_preserves_state_and_rolls_back_on_error() {
+    let v1 = build_counter_mirx("Count: ", false);
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+
+    let module_id = VmRuntime::load_mirx(&mut app.world, v1).expect("load v1");
+    VmRuntime::mount(&mut app.world, root, module_id, "mount_counter", &[]).expect("mount v1");
+    app.step();
+
+    // Advance counter to 42.
+    for _ in 0..42 {
+        VmRuntime::call(&mut app.world, module_id, FnId(1), &[]).expect("inc");
+    }
+    flush_signal_dirty(&mut app.world);
+
+    let slot_id_before = app
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .module_model_slots(module_id)
+        .unwrap()[0];
+
+    let label_v1 = app
+        .world
+        .resource::<IdMap>()
+        .and_then(|m| m.get("counter_label"))
+        .expect("label v1");
+    assert_eq!(
+        text_of(&app.world, label_v1).as_deref(),
+        Some("Count: 0042")
+    );
+
+    // 1. Corrupted reload MUST fail atomically without touching UI or state.
+    let bad_bytes: Rc<[u8]> = Rc::from(b"NOT_A_MIRX_FILE".as_slice());
+    assert!(VmRuntime::reload_mirx(&mut app.world, module_id, bad_bytes).is_err());
+    assert!(app.world.is_alive(label_v1));
+    assert_eq!(
+        text_of(&app.world, label_v1).as_deref(),
+        Some("Count: 0042")
+    );
+
+    // 2. Valid v2 reload preserves ModelSlotId + count=42, adds new `step` field, updates UI prefix.
+    let v2 = build_counter_mirx("Total: ", true);
+    VmRuntime::reload_mirx(&mut app.world, module_id, v2).expect("reload v2");
+    app.step();
+
+    let slot_id_after = app
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .module_model_slots(module_id)
+        .unwrap()[0];
+    assert_eq!(
+        slot_id_before, slot_id_after,
+        "ModelSlotId must remain stable across hot reload"
+    );
+
+    let step_val = app
+        .world
+        .resource::<VmRuntime>()
+        .unwrap()
+        .get_model_slot(slot_id_after)
+        .unwrap()
+        .load_untracked(1)
+        .expect("new field `step`");
+    assert_eq!(step_val, Val::i32(5));
+
+    let label_v2 = app
+        .world
+        .resource::<IdMap>()
+        .and_then(|m| m.get("counter_label"))
+        .expect("label v2");
+    assert_eq!(
+        text_of(&app.world, label_v2).as_deref(),
+        Some("Total: 0042")
+    );
+}
+
+#[test]
+fn multi_app_isolation_zero_shared_state() {
+    let bytes = build_counter_mirx("N=", false);
+    let mut app_a = App::headless(160, 80);
+    let mut app_b = App::headless(160, 80);
+    let root_a = app_a.spawn_root().id();
+    let root_b = app_b.spawn_root().id();
+
+    let mod_a = VmRuntime::load_mirx(&mut app_a.world, Rc::clone(&bytes)).expect("load A");
+    let mod_b = VmRuntime::load_mirx(&mut app_b.world, bytes).expect("load B");
+    VmRuntime::mount(&mut app_a.world, root_a, mod_a, "mount_counter", &[]).expect("mount A");
+    VmRuntime::mount(&mut app_b.world, root_b, mod_b, "mount_counter", &[]).expect("mount B");
+    app_a.step();
+    app_b.step();
+
+    for _ in 0..7 {
+        VmRuntime::call(&mut app_a.world, mod_a, FnId(1), &[]).expect("inc A");
+    }
+    flush_signal_dirty(&mut app_a.world);
+    flush_signal_dirty(&mut app_b.world);
+
+    let label_a = app_a
+        .world
+        .resource::<IdMap>()
+        .unwrap()
+        .get("counter_label")
+        .unwrap();
+    let label_b = app_b
+        .world
+        .resource::<IdMap>()
+        .unwrap()
+        .get("counter_label")
+        .unwrap();
+    assert_eq!(text_of(&app_a.world, label_a).as_deref(), Some("N=0007"));
+    assert_eq!(text_of(&app_b.world, label_b).as_deref(), Some("N=0000"));
+}
+
+#[test]
+fn copackaged_i18n_overlay_scoped_to_module_lifecycle() {
+    let mut b = ModuleBuilder::new().with_capabilities(CapabilityMask::BUNDLE_ASSETS);
+    // Chunk 0 = MODULE, Chunk 1 = META (i18n overlay)
+    b.add_bundle_asset(BundleAssetKind::I18n, "overlay_en", 1, 0);
+    let mrvm = b.encode();
+
+    let mut doc = mirx::Document::new();
+    doc.push_module(mrvm).expect("push module");
+    let meta = mirx::meta::Meta::from_entries(vec![mirx::meta::MetaEntry::text(
+        "en-US:vm.hello",
+        "Hello from MIRX",
+    )]);
+    doc.push_meta(&meta).expect("push meta");
+    let mirx_bytes: Rc<[u8]> = Rc::from(
+        doc.encode(&mirx::document::EncodeOptions::default())
+            .expect("encode mirx"),
+    );
+
+    let mut app = App::headless(160, 80);
+    app.world.insert_resource(I18n::new(Locale::EnUs));
+
+    let module_id = VmRuntime::load_mirx(&mut app.world, mirx_bytes).expect("load");
+    assert_eq!(
+        app.world
+            .resource::<I18n>()
+            .and_then(|i| i.translate("vm.hello")),
+        Some("Hello from MIRX")
+    );
+
+    assert!(VmRuntime::unload(&mut app.world, module_id));
+    assert_eq!(
+        app.world
+            .resource::<I18n>()
+            .and_then(|i| i.translate("vm.hello")),
+        None
+    );
+}

@@ -15,15 +15,16 @@ pub enum EventId {
     HoverChanged = 9,
     FocusChanged = 10,
     ValueChanged = 11,
-    Submitted = 12,
-    CreateCell = 13,
-    CreatePage = 14,
-    ScrollChanged = 15,
-    PageChanged = 16,
-    Started = 17,
-    Resumed = 18,
-    Suspended = 19,
-    Quitting = 20,
+    Toggled = 12,
+    Submitted = 13,
+    CreateCell = 14,
+    CreatePage = 15,
+    ScrollChanged = 16,
+    PageChanged = 17,
+    Started = 18,
+    Resumed = 19,
+    Suspended = 20,
+    Quitting = 21,
 }
 
 #[repr(u8)]
@@ -101,6 +102,11 @@ pub const BUILTIN_EVENTS: &[EventDescriptor] = &[
     EventDescriptor {
         id: EventId::ValueChanged,
         name: "ValueChanged",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Toggled,
+        name: "Toggled",
         route: EventRouteKind::Notification,
     },
     EventDescriptor {

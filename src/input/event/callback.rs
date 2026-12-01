@@ -286,6 +286,51 @@ impl<E: Event> EventKey<E> {
         value.into_callback(name)
     }
 
+    /// Bind a runtime callback with direct `&mut World` access (used by `mirvm` event routing).
+    #[doc(hidden)]
+    pub fn __bind_world<C, R>(
+        self,
+        name: &'static str,
+        body: impl Fn(&mut World, &E, C::Target) -> R + 'static,
+    ) -> EventCallback<E, C>
+    where
+        C: CallbackContext<E>,
+        R: EventResult<E::Route>,
+    {
+        fn reserve_noop(_: &mut World) {}
+        EventCallback {
+            name,
+            metadata: &[],
+            owner: BindingOwner::unbound(),
+            reserve_params: reserve_noop,
+            run: CallbackRun::Plain(Rc::new(move |world, event, target| {
+                Some(body(world, event, target).into_decision())
+            })),
+        }
+    }
+
+    /// Bind a runtime callback that returns the route [`Decision`] directly (used by `mirvm`).
+    #[doc(hidden)]
+    pub fn __bind_world_decision<C>(
+        self,
+        name: &'static str,
+        body: impl Fn(&mut World, &E, C::Target) -> Decision<E> + 'static,
+    ) -> EventCallback<E, C>
+    where
+        C: CallbackContext<E>,
+    {
+        fn reserve_noop(_: &mut World) {}
+        EventCallback {
+            name,
+            metadata: &[],
+            owner: BindingOwner::unbound(),
+            reserve_params: reserve_noop,
+            run: CallbackRun::Plain(Rc::new(move |world, event, target| {
+                Some(body(world, event, target))
+            })),
+        }
+    }
+
     /// Anchor a generated payload closure to this selector's event type.
     ///
     /// # Safety

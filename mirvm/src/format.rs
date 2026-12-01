@@ -1,0 +1,1693 @@
+//! Formal `MRVM` binary bytecode format, zero-copy reader, single-pass Verifier, and builder.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use mirui_schema::prop::PropId;
+use mirui_schema::schema_abi_fingerprint;
+use mirx::module::{MODULE_FORMAT_MAJOR, MODULE_MAGIC};
+
+use crate::error::VerifyError;
+use crate::val::Val;
+
+pub const MRVM_FORMAT_MINOR: u16 = 0;
+pub const MRVM_HEADER_LEN: usize = 24;
+pub const SECTION_ENTRY_LEN: usize = 12;
+pub const MAX_STACK_DEPTH: usize = 64;
+pub const MAX_LOCALS: usize = 32;
+
+/// Capability permission bitflags verified before module load.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CapabilityMask(pub u32);
+
+impl CapabilityMask {
+    pub const NONE: Self = Self(0);
+    pub const UI_TREE: Self = Self(1 << 0);
+    pub const MODELS: Self = Self(1 << 1);
+    pub const HOST_READ: Self = Self(1 << 2);
+    pub const HOST_WRITE: Self = Self(1 << 3);
+    pub const BUNDLE_ASSETS: Self = Self(1 << 4);
+    pub const ALL: Self = Self(0x1f);
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn allows(self, required: Self) -> bool {
+        (self.0 & required.0) == required.0
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct VerifyLimits {
+    pub allowed_capabilities: CapabilityMask,
+    pub max_stack: u16,
+    pub max_functions: u16,
+}
+
+impl Default for VerifyLimits {
+    fn default() -> Self {
+        Self {
+            allowed_capabilities: CapabilityMask::ALL,
+            max_stack: MAX_STACK_DEPTH as u16,
+            max_functions: 1024,
+        }
+    }
+}
+
+#[repr(u16)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionKind {
+    Strings = 1,
+    ConstPool = 2,
+    Models = 3,
+    Functions = 4,
+    Code = 5,
+    Imports = 6,
+    Exports = 7,
+    FormatSpecs = 8,
+    Blueprints = 9,
+    BundleAssets = 10,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Nop = 0,
+    PushConst = 1, // imm: const_idx
+    PushUnit = 2,
+    PushTrue = 3,
+    PushFalse = 4,
+    PushSmallI32 = 5, // imm: i16 sign-extended
+    Pop = 6,
+    Dup = 7,
+    LoadLocal = 8,  // aux: local_idx
+    StoreLocal = 9, // aux: local_idx
+    Add = 10,
+    Sub = 11,
+    Mul = 12,
+    Div = 13,
+    Mod = 14,
+    Neg = 15,
+    BitAnd = 16,
+    BitOr = 17,
+    BitXor = 18,
+    Shl = 19,
+    Shr = 20,
+    FixedAdd = 21,
+    FixedSub = 22,
+    FixedMul = 23,
+    FixedDiv = 24,
+    FixedFromInt = 25,
+    FixedToInt = 26,
+    Eq = 27,
+    Ne = 28,
+    Lt = 29,
+    Le = 30,
+    Gt = 31,
+    Ge = 32,
+    Not = 33,
+    Jump = 34,        // imm: target_pc
+    JumpIfFalse = 35, // imm: target_pc
+    JumpIfTrue = 36,  // imm: target_pc
+    Call = 37,        // imm: fn_idx, aux: argc
+    CallImport = 38,  // imm: import_idx, aux: argc
+    Return = 39,
+    ReturnVal = 40,
+    ModelLoadField = 41,          // aux: model_local_or_slot, imm: field_idx
+    ModelLoadFieldUntracked = 42, // aux: model_local_or_slot, imm: field_idx
+    ModelStoreField = 43,         // aux: model_local_or_slot, imm: field_idx
+    ModelCommit = 44,             // aux: model_local_or_slot
+    HostModelGetField = 45,       // aux: import_idx, imm: field_idx
+    HostModelCallMethod = 46, // aux: import_idx, imm: method_idx (pops argc from aux? fixed: imm=method_idx, argc in next or 0; use CallImport for args)
+    MakeColorRgba = 47,       // pops r,g,b,a i32
+    MakeTransformTranslate = 48, // pops tx, ty Fixed -> TempArena
+    MakeTransformScale = 49,  // pops sx, sy Fixed -> TempArena
+    MakePaddingAll = 50,      // pops Fixed -> TempArena
+    MakePaddingHv = 51,       // pops h, v Fixed -> TempArena
+    MakeDimensionPx = 52,     // pops Fixed/i32 -> Dimension::Px
+    FormatToScratch = 53,     // imm: fmt_spec_idx, aux: argc
+    ApplyProp = 54,           // imm: PropId (pops entity, val -> ())
+    ApplyTextScratch = 55,    // pops entity, scratch_or_const_str -> ()
+    LoadLayoutValue = 56,     // aux: dep_idx -> Fixed
+    LoadEventField = 57,      // aux: field_idx -> Val
+    MountBlueprint = 58,      // imm: blueprint_idx (pops parent_entity -> spawned_entity)
+}
+
+impl Op {
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Nop),
+            1 => Some(Self::PushConst),
+            2 => Some(Self::PushUnit),
+            3 => Some(Self::PushTrue),
+            4 => Some(Self::PushFalse),
+            5 => Some(Self::PushSmallI32),
+            6 => Some(Self::Pop),
+            7 => Some(Self::Dup),
+            8 => Some(Self::LoadLocal),
+            9 => Some(Self::StoreLocal),
+            10 => Some(Self::Add),
+            11 => Some(Self::Sub),
+            12 => Some(Self::Mul),
+            13 => Some(Self::Div),
+            14 => Some(Self::Mod),
+            15 => Some(Self::Neg),
+            16 => Some(Self::BitAnd),
+            17 => Some(Self::BitOr),
+            18 => Some(Self::BitXor),
+            19 => Some(Self::Shl),
+            20 => Some(Self::Shr),
+            21 => Some(Self::FixedAdd),
+            22 => Some(Self::FixedSub),
+            23 => Some(Self::FixedMul),
+            24 => Some(Self::FixedDiv),
+            25 => Some(Self::FixedFromInt),
+            26 => Some(Self::FixedToInt),
+            27 => Some(Self::Eq),
+            28 => Some(Self::Ne),
+            29 => Some(Self::Lt),
+            30 => Some(Self::Le),
+            31 => Some(Self::Gt),
+            32 => Some(Self::Ge),
+            33 => Some(Self::Not),
+            34 => Some(Self::Jump),
+            35 => Some(Self::JumpIfFalse),
+            36 => Some(Self::JumpIfTrue),
+            37 => Some(Self::Call),
+            38 => Some(Self::CallImport),
+            39 => Some(Self::Return),
+            40 => Some(Self::ReturnVal),
+            41 => Some(Self::ModelLoadField),
+            42 => Some(Self::ModelLoadFieldUntracked),
+            43 => Some(Self::ModelStoreField),
+            44 => Some(Self::ModelCommit),
+            45 => Some(Self::HostModelGetField),
+            46 => Some(Self::HostModelCallMethod),
+            47 => Some(Self::MakeColorRgba),
+            48 => Some(Self::MakeTransformTranslate),
+            49 => Some(Self::MakeTransformScale),
+            50 => Some(Self::MakePaddingAll),
+            51 => Some(Self::MakePaddingHv),
+            52 => Some(Self::MakeDimensionPx),
+            53 => Some(Self::FormatToScratch),
+            54 => Some(Self::ApplyProp),
+            55 => Some(Self::ApplyTextScratch),
+            56 => Some(Self::LoadLayoutValue),
+            57 => Some(Self::LoadEventField),
+            58 => Some(Self::MountBlueprint),
+            _ => None,
+        }
+    }
+}
+
+/// Fixed 4-byte aligned instruction word: `[op: u8, aux: u8, imm_lo: u8, imm_hi: u8]`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inst {
+    pub op: Op,
+    pub aux: u8,
+    pub imm: u16,
+}
+
+impl Inst {
+    pub const fn new(op: Op, aux: u8, imm: u16) -> Self {
+        Self { op, aux, imm }
+    }
+
+    pub const fn op(op: Op) -> Self {
+        Self::new(op, 0, 0)
+    }
+
+    pub const fn to_bytes(self) -> [u8; 4] {
+        let imm = self.imm.to_le_bytes();
+        [self.op as u8, self.aux, imm[0], imm[1]]
+    }
+
+    pub fn from_bytes(bytes: [u8; 4]) -> Option<Self> {
+        Some(Self {
+            op: Op::from_u8(bytes[0])?,
+            aux: bytes[1],
+            imm: u16::from_le_bytes([bytes[2], bytes[3]]),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FunctionFlags(pub u16);
+
+impl FunctionFlags {
+    pub const NONE: Self = Self(0);
+    pub const EXPORTED: Self = Self(1 << 0);
+    pub const COMPOSE: Self = Self(1 << 1);
+    pub const EVENT: Self = Self(1 << 2);
+    pub const EFFECT: Self = Self(1 << 3);
+    pub const LAYOUT: Self = Self(1 << 4);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FunctionHeader {
+    pub name_str_idx: u16,
+    pub flags: FunctionFlags,
+    pub arity: u8,
+    pub locals: u8,
+    pub max_stack: u8,
+    pub code_offset: u32,
+    pub code_len: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelFieldSchema {
+    pub name_str_idx: u16,
+    pub flags: u16, // bit 0: observed, bit 1: persisted, bit 2: export_skipped
+    pub default_val: Val,
+}
+
+impl ModelFieldSchema {
+    pub const FLAG_OBSERVED: u16 = 1 << 0;
+    pub const FLAG_PERSISTED: u16 = 1 << 1;
+    pub const FLAG_EXPORT_SKIPPED: u16 = 1 << 2;
+
+    pub const fn is_observed(self) -> bool {
+        (self.flags & Self::FLAG_OBSERVED) != 0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelSchema {
+    pub name_str_idx: u16,
+    pub exported: bool,
+    pub fields: Vec<ModelFieldSchema>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormatPart {
+    Literal { str_idx: u16 },
+    Arg { arg_idx: u8, zero_pad_width: u8 },
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportKind {
+    HostModel = 0,
+    HostResource = 1,
+    HostCompose = 2,
+    ModuleCompose = 3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ImportEntry {
+    pub kind: ImportKind,
+    pub namespace_str_idx: u16,
+    pub name_str_idx: u16,
+    pub sig_hash: u64,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportKind {
+    Model = 0,
+    Compose = 1,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExportEntry {
+    pub kind: ExportKind,
+    pub name_str_idx: u16,
+    pub target_idx: u16,
+    pub sig_hash: u64,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundleAssetKind {
+    Font = 0,
+    Image = 1,
+    Vector = 2,
+    I18n = 3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BundleAssetEntry {
+    pub kind: BundleAssetKind,
+    pub name_str_idx: u16,
+    pub mirx_chunk_index: u16,
+    pub size_hint: u16,
+}
+
+/// Compact UI tree blueprint operation encoded flat in the `Blueprints` section
+/// so `mirvm` mounts widgets directly from `&[u8]` with zero intermediate AST allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlueprintOp {
+    /// Spawn a built-in widget (`mirui_schema::widget::WidgetId as u16`) under the
+    /// current parent and push it onto the blueprint parent stack.
+    SpawnWidget { widget_id: u16 },
+    /// Pop the current widget off the blueprint parent stack.
+    PopWidget,
+    /// Set a static built-in property (`PropId as u16`) using a `ConstPool` value.
+    SetConstProp { prop_id: u16, const_idx: u16 },
+    /// Set static text (or bounded text capacity) on the current widget.
+    SetStaticText { str_idx: u16, capacity: u16 },
+    /// Assign a `NamedId` string from the string pool to the current widget.
+    SetNamedId { str_idx: u16 },
+    /// Set uniform padding (in integer pixels) on the current widget.
+    SetPaddingPx { all_px: i16 },
+    /// Set horizontal/vertical padding in integer pixels.
+    SetPaddingHvPx { h_px: i16, v_px: i16 },
+    /// Set `row_gap` and `column_gap` in integer pixels.
+    SetGapPx { gap_px: i16 },
+    /// Set `grow` (Fixed raw) on the current widget.
+    SetGrow { fixed_raw: i32 },
+    /// Bind a reactive property (`PropId`) driven by function `fn_idx` (0 args -> Val).
+    BindReactiveProp { prop_id: u16, fn_idx: u16 },
+    /// Bind a reactive formatted text effect (`fn_idx` writes scratch/const str -> bounded Text).
+    BindReactiveText { fn_idx: u16, capacity: u16 },
+    /// Bind a dynamic `LayoutBinding` (`dep_count <= 4`, `dep_axis_bits`, `dep_name_str_idx` or `u16::MAX` for container) driven by `fn_idx`.
+    BindResponsiveProp {
+        prop_id: u16,
+        fn_idx: u16,
+        dep_axis: u8,       // 0 = Width, 1 = Height
+        dep_named_str: u16, // u16::MAX = nearest container
+    },
+    /// Bind a notification/gesture event (`mirui_schema::event::EventId as u16`) to `fn_idx`.
+    BindEvent { event_id: u16, fn_idx: u16 },
+    /// Bind a `WidgetConstruction` callback (`LazyList::CreateCell`) returning `Entity`.
+    BindCreateCell { fn_idx: u16 },
+    /// Invoke a host-exported compose function (`import_idx`) under the current parent.
+    MountHostCompose { import_idx: u16 },
+    /// End of blueprint stream.
+    End,
+}
+
+const BP_TAG_SPAWN_WIDGET: u8 = 1;
+const BP_TAG_POP_WIDGET: u8 = 2;
+const BP_TAG_SET_CONST_PROP: u8 = 3;
+const BP_TAG_SET_STATIC_TEXT: u8 = 4;
+const BP_TAG_SET_NAMED_ID: u8 = 5;
+const BP_TAG_SET_PADDING_PX: u8 = 6;
+const BP_TAG_SET_PADDING_HV_PX: u8 = 7;
+const BP_TAG_SET_GAP_PX: u8 = 8;
+const BP_TAG_SET_GROW: u8 = 9;
+const BP_TAG_BIND_REACTIVE_PROP: u8 = 10;
+const BP_TAG_BIND_REACTIVE_TEXT: u8 = 11;
+const BP_TAG_BIND_RESPONSIVE_PROP: u8 = 12;
+const BP_TAG_BIND_EVENT: u8 = 13;
+const BP_TAG_BIND_CREATE_CELL: u8 = 14;
+const BP_TAG_MOUNT_HOST_COMPOSE: u8 = 15;
+const BP_TAG_END: u8 = 255;
+
+/// Zero-copy borrowed view of a verified `MRVM` binary module.
+#[derive(Clone, Copy, Debug)]
+pub struct ModuleView<'a> {
+    bytes: &'a [u8],
+    pub capabilities: CapabilityMask,
+    pub abi_fingerprint: u64,
+    strings: &'a [u8],
+    const_pool: &'a [u8],
+    models: &'a [u8],
+    functions: &'a [u8],
+    code: &'a [u8],
+    imports: &'a [u8],
+    exports: &'a [u8],
+    format_specs: &'a [u8],
+    blueprints: &'a [u8],
+    bundle_assets: &'a [u8],
+}
+
+fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice = bytes.get(offset..offset + 2)?;
+    Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn read_i16(bytes: &[u8], offset: usize) -> Option<i16> {
+    read_u16(bytes, offset).map(|v| v as i16)
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice = bytes.get(offset..offset + 4)?;
+    Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn read_i32(bytes: &[u8], offset: usize) -> Option<i32> {
+    read_u32(bytes, offset).map(|v| v as i32)
+}
+
+fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
+    let slice = bytes.get(offset..offset + 8)?;
+    Some(u64::from_le_bytes([
+        slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
+    ]))
+}
+
+impl<'a> ModuleView<'a> {
+    pub const fn bytes(self) -> &'a [u8] {
+        self.bytes
+    }
+
+    pub fn string_count(self) -> u16 {
+        if self.strings.len() < 2 {
+            return 0;
+        }
+        read_u16(self.strings, 0).unwrap_or(0)
+    }
+
+    pub fn get_str(self, index: u16) -> Option<&'a str> {
+        let count = self.string_count();
+        if index >= count {
+            return None;
+        }
+        let table_entry = 2 + usize::from(index) * 6;
+        let off = usize::try_from(read_u32(self.strings, table_entry)?).ok()?;
+        let len = usize::from(read_u16(self.strings, table_entry + 4)?);
+        let data_base = 2 + usize::from(count) * 6;
+        let slice = self.strings.get(data_base + off..data_base + off + len)?;
+        core::str::from_utf8(slice).ok()
+    }
+
+    pub fn const_count(self) -> u16 {
+        (self.const_pool.len() / 8) as u16
+    }
+
+    pub fn get_const(self, index: u16) -> Option<Val> {
+        let off = usize::from(index) * 8;
+        let slice = self.const_pool.get(off..off + 8)?;
+        Some(Val::from_le_bytes(slice.try_into().ok()?))
+    }
+
+    pub fn function_count(self) -> u16 {
+        (self.functions.len() / 16) as u16
+    }
+
+    pub fn get_function(self, index: u16) -> Option<FunctionHeader> {
+        let off = usize::from(index) * 16;
+        let slice = self.functions.get(off..off + 16)?;
+        Some(FunctionHeader {
+            name_str_idx: read_u16(slice, 0)?,
+            flags: FunctionFlags(read_u16(slice, 2)?),
+            arity: slice[4],
+            locals: slice[5],
+            max_stack: slice[6],
+            code_offset: read_u32(slice, 8)?,
+            code_len: read_u32(slice, 12)?,
+        })
+    }
+
+    pub fn find_function(self, name: &str) -> Option<u16> {
+        for idx in 0..self.function_count() {
+            let hdr = self.get_function(idx)?;
+            if self.get_str(hdr.name_str_idx) == Some(name) {
+                return Some(idx);
+            }
+        }
+        None
+    }
+
+    pub fn function_code(self, hdr: FunctionHeader) -> Option<&'a [u8]> {
+        let start = usize::try_from(hdr.code_offset).ok()?;
+        let len = usize::try_from(hdr.code_len).ok()?;
+        self.code.get(start..start + len)
+    }
+
+    pub fn import_count(self) -> u16 {
+        (self.imports.len() / 16) as u16
+    }
+
+    pub fn get_import(self, index: u16) -> Option<ImportEntry> {
+        let off = usize::from(index) * 16;
+        let slice = self.imports.get(off..off + 16)?;
+        let kind = match slice[0] {
+            0 => ImportKind::HostModel,
+            1 => ImportKind::HostResource,
+            2 => ImportKind::HostCompose,
+            3 => ImportKind::ModuleCompose,
+            _ => return None,
+        };
+        Some(ImportEntry {
+            kind,
+            namespace_str_idx: read_u16(slice, 2)?,
+            name_str_idx: read_u16(slice, 4)?,
+            sig_hash: read_u64(slice, 8)?,
+        })
+    }
+
+    pub fn export_count(self) -> u16 {
+        (self.exports.len() / 16) as u16
+    }
+
+    pub fn get_export(self, index: u16) -> Option<ExportEntry> {
+        let off = usize::from(index) * 16;
+        let slice = self.exports.get(off..off + 16)?;
+        let kind = match slice[0] {
+            0 => ExportKind::Model,
+            1 => ExportKind::Compose,
+            _ => return None,
+        };
+        Some(ExportEntry {
+            kind,
+            name_str_idx: read_u16(slice, 2)?,
+            target_idx: read_u16(slice, 4)?,
+            sig_hash: read_u64(slice, 8)?,
+        })
+    }
+
+    pub fn model_count(self) -> u16 {
+        if self.models.len() < 2 {
+            return 0;
+        }
+        read_u16(self.models, 0).unwrap_or(0)
+    }
+
+    /// Iterate over model schemas in the `Models` section without allocating per field.
+    pub fn iter_models(self) -> ModelIter<'a> {
+        let count = self.model_count();
+        ModelIter {
+            bytes: self.models,
+            offset: if self.models.len() >= 2 {
+                2
+            } else {
+                self.models.len()
+            },
+            remaining: count,
+        }
+    }
+
+    pub fn format_spec_count(self) -> u16 {
+        if self.format_specs.len() < 2 {
+            return 0;
+        }
+        read_u16(self.format_specs, 0).unwrap_or(0)
+    }
+
+    pub fn format_spec_parts(self, index: u16) -> Option<FormatPartIter<'a>> {
+        let count = self.format_spec_count();
+        if index >= count {
+            return None;
+        }
+        let table_entry = 2 + usize::from(index) * 6;
+        let off = usize::try_from(read_u32(self.format_specs, table_entry)?).ok()?;
+        let part_count = read_u16(self.format_specs, table_entry + 4)?;
+        let data_base = 2 + usize::from(count) * 6;
+        let byte_len = usize::from(part_count) * 4;
+        let slice = self
+            .format_specs
+            .get(data_base + off..data_base + off + byte_len)?;
+        Some(FormatPartIter {
+            bytes: slice,
+            pos: 0,
+        })
+    }
+
+    pub fn blueprint_count(self) -> u16 {
+        if self.blueprints.len() < 2 {
+            return 0;
+        }
+        read_u16(self.blueprints, 0).unwrap_or(0)
+    }
+
+    pub fn blueprint_stream(self, index: u16) -> Option<BlueprintIter<'a>> {
+        let count = self.blueprint_count();
+        if index >= count {
+            return None;
+        }
+        let table_entry = 2 + usize::from(index) * 8;
+        let off = usize::try_from(read_u32(self.blueprints, table_entry)?).ok()?;
+        let len = usize::try_from(read_u32(self.blueprints, table_entry + 4)?).ok()?;
+        let data_base = 2 + usize::from(count) * 8;
+        let slice = self
+            .blueprints
+            .get(data_base + off..data_base + off + len)?;
+        Some(BlueprintIter {
+            bytes: slice,
+            pos: 0,
+        })
+    }
+
+    pub fn bundle_asset_count(self) -> u16 {
+        (self.bundle_assets.len() / 8) as u16
+    }
+
+    pub fn get_bundle_asset(self, index: u16) -> Option<BundleAssetEntry> {
+        let off = usize::from(index) * 8;
+        let slice = self.bundle_assets.get(off..off + 8)?;
+        let kind = match slice[0] {
+            0 => BundleAssetKind::Font,
+            1 => BundleAssetKind::Image,
+            2 => BundleAssetKind::Vector,
+            3 => BundleAssetKind::I18n,
+            _ => return None,
+        };
+        Some(BundleAssetEntry {
+            kind,
+            name_str_idx: read_u16(slice, 2)?,
+            mirx_chunk_index: read_u16(slice, 4)?,
+            size_hint: read_u16(slice, 6)?,
+        })
+    }
+}
+
+pub struct ModelIter<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+    remaining: u16,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ModelView<'a> {
+    pub name_str_idx: u16,
+    pub exported: bool,
+    pub field_count: u16,
+    fields_bytes: &'a [u8],
+}
+
+impl<'a> ModelView<'a> {
+    pub fn get_field(self, index: u16) -> Option<ModelFieldSchema> {
+        if index >= self.field_count {
+            return None;
+        }
+        let off = usize::from(index) * 12;
+        let slice = self.fields_bytes.get(off..off + 12)?;
+        Some(ModelFieldSchema {
+            name_str_idx: read_u16(slice, 0)?,
+            flags: read_u16(slice, 2)?,
+            default_val: Val::from_le_bytes(slice[4..12].try_into().ok()?),
+        })
+    }
+}
+
+impl<'a> Iterator for ModelIter<'a> {
+    type Item = Option<ModelView<'a>>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        self.remaining -= 1;
+        let hdr = match self.bytes.get(self.offset..self.offset + 6) {
+            Some(h) => h,
+            None => return Some(None),
+        };
+        let name_str_idx = read_u16(hdr, 0)?;
+        let flags = read_u16(hdr, 2)?;
+        let field_count = read_u16(hdr, 4)?;
+        let fields_len = usize::from(field_count) * 12;
+        let start = self.offset + 6;
+        let fields_bytes = match self.bytes.get(start..start + fields_len) {
+            Some(b) => b,
+            None => return Some(None),
+        };
+        self.offset = start + fields_len;
+        Some(Some(ModelView {
+            name_str_idx,
+            exported: (flags & 1) != 0,
+            field_count,
+            fields_bytes,
+        }))
+    }
+}
+
+pub struct FormatPartIter<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl Iterator for FormatPartIter<'_> {
+    type Item = FormatPart;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let slice = self.bytes.get(self.pos..self.pos + 4)?;
+        self.pos += 4;
+        match slice[0] {
+            0 => Some(FormatPart::Literal {
+                str_idx: u16::from_le_bytes([slice[2], slice[3]]),
+            }),
+            1 => Some(FormatPart::Arg {
+                arg_idx: slice[1],
+                zero_pad_width: slice[2],
+            }),
+            _ => None,
+        }
+    }
+}
+
+pub struct BlueprintIter<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl Iterator for BlueprintIter<'_> {
+    type Item = Result<BlueprintOp, VerifyError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.pos >= self.bytes.len() {
+            return None;
+        }
+        let tag = self.bytes[self.pos];
+        self.pos += 1;
+        let op = match tag {
+            BP_TAG_SPAWN_WIDGET => {
+                let Some(widget_id) = read_u16(self.bytes, self.pos) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 2;
+                BlueprintOp::SpawnWidget { widget_id }
+            }
+            BP_TAG_POP_WIDGET => BlueprintOp::PopWidget,
+            BP_TAG_SET_CONST_PROP => {
+                let (Some(prop_id), Some(const_idx)) = (
+                    read_u16(self.bytes, self.pos),
+                    read_u16(self.bytes, self.pos + 2),
+                ) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 4;
+                BlueprintOp::SetConstProp { prop_id, const_idx }
+            }
+            BP_TAG_SET_STATIC_TEXT => {
+                let (Some(str_idx), Some(capacity)) = (
+                    read_u16(self.bytes, self.pos),
+                    read_u16(self.bytes, self.pos + 2),
+                ) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 4;
+                BlueprintOp::SetStaticText { str_idx, capacity }
+            }
+            BP_TAG_SET_NAMED_ID => {
+                let Some(str_idx) = read_u16(self.bytes, self.pos) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 2;
+                BlueprintOp::SetNamedId { str_idx }
+            }
+            BP_TAG_SET_PADDING_PX => {
+                let Some(all_px) = read_i16(self.bytes, self.pos) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 2;
+                BlueprintOp::SetPaddingPx { all_px }
+            }
+            BP_TAG_SET_PADDING_HV_PX => {
+                let (Some(h_px), Some(v_px)) = (
+                    read_i16(self.bytes, self.pos),
+                    read_i16(self.bytes, self.pos + 2),
+                ) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 4;
+                BlueprintOp::SetPaddingHvPx { h_px, v_px }
+            }
+            BP_TAG_SET_GAP_PX => {
+                let Some(gap_px) = read_i16(self.bytes, self.pos) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 2;
+                BlueprintOp::SetGapPx { gap_px }
+            }
+            BP_TAG_SET_GROW => {
+                let Some(fixed_raw) = read_i32(self.bytes, self.pos) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 4;
+                BlueprintOp::SetGrow { fixed_raw }
+            }
+            BP_TAG_BIND_REACTIVE_PROP => {
+                let (Some(prop_id), Some(fn_idx)) = (
+                    read_u16(self.bytes, self.pos),
+                    read_u16(self.bytes, self.pos + 2),
+                ) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 4;
+                BlueprintOp::BindReactiveProp { prop_id, fn_idx }
+            }
+            BP_TAG_BIND_REACTIVE_TEXT => {
+                let (Some(fn_idx), Some(capacity)) = (
+                    read_u16(self.bytes, self.pos),
+                    read_u16(self.bytes, self.pos + 2),
+                ) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 4;
+                BlueprintOp::BindReactiveText { fn_idx, capacity }
+            }
+            BP_TAG_BIND_RESPONSIVE_PROP => {
+                let (Some(prop_id), Some(fn_idx), Some(dep_axis), Some(dep_named_str)) = (
+                    read_u16(self.bytes, self.pos),
+                    read_u16(self.bytes, self.pos + 2),
+                    self.bytes.get(self.pos + 4).copied(),
+                    read_u16(self.bytes, self.pos + 5),
+                ) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 7;
+                BlueprintOp::BindResponsiveProp {
+                    prop_id,
+                    fn_idx,
+                    dep_axis,
+                    dep_named_str,
+                }
+            }
+            BP_TAG_BIND_EVENT => {
+                let (Some(event_id), Some(fn_idx)) = (
+                    read_u16(self.bytes, self.pos),
+                    read_u16(self.bytes, self.pos + 2),
+                ) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 4;
+                BlueprintOp::BindEvent { event_id, fn_idx }
+            }
+            BP_TAG_BIND_CREATE_CELL => {
+                let Some(fn_idx) = read_u16(self.bytes, self.pos) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 2;
+                BlueprintOp::BindCreateCell { fn_idx }
+            }
+            BP_TAG_MOUNT_HOST_COMPOSE => {
+                let Some(import_idx) = read_u16(self.bytes, self.pos) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 2;
+                BlueprintOp::MountHostCompose { import_idx }
+            }
+            BP_TAG_END => BlueprintOp::End,
+            _ => return Some(Err(VerifyError::InvalidBlueprint)),
+        };
+        Some(Ok(op))
+    }
+}
+
+/// Re-open a `ModuleView` from bytes already validated by [`verify_module`] (0 alloc, 0 scan).
+pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
+    let abi_fingerprint = read_u64(bytes, 8).expect("verified MRVM header");
+    let capabilities = CapabilityMask(read_u32(bytes, 16).expect("verified MRVM header"));
+    let section_count = read_u32(bytes, 20).expect("verified MRVM header");
+
+    let mut strings: &[u8] = &[];
+    let mut const_pool: &[u8] = &[];
+    let mut models: &[u8] = &[];
+    let mut functions: &[u8] = &[];
+    let mut code: &[u8] = &[];
+    let mut imports: &[u8] = &[];
+    let mut exports: &[u8] = &[];
+    let mut format_specs: &[u8] = &[];
+    let mut blueprints: &[u8] = &[];
+    let mut bundle_assets: &[u8] = &[];
+
+    for idx in 0..section_count {
+        let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
+        let kind = read_u16(bytes, entry_off).expect("verified section entry");
+        let off = read_u32(bytes, entry_off + 4).expect("verified section entry") as usize;
+        let len = read_u32(bytes, entry_off + 8).expect("verified section entry") as usize;
+        let slice = &bytes[off..off + len];
+        match kind {
+            1 => strings = slice,
+            2 => const_pool = slice,
+            3 => models = slice,
+            4 => functions = slice,
+            5 => code = slice,
+            6 => imports = slice,
+            7 => exports = slice,
+            8 => format_specs = slice,
+            9 => blueprints = slice,
+            10 => bundle_assets = slice,
+            _ => {}
+        }
+    }
+
+    ModuleView {
+        bytes,
+        capabilities,
+        abi_fingerprint,
+        strings,
+        const_pool,
+        models,
+        functions,
+        code,
+        imports,
+        exports,
+        format_specs,
+        blueprints,
+        bundle_assets,
+    }
+}
+
+/// Zero-allocation single-pass verifier for `MRVM` bytecode modules.
+pub fn verify_module<'a>(
+    bytes: &'a [u8],
+    limits: &VerifyLimits,
+) -> Result<ModuleView<'a>, VerifyError> {
+    if bytes.len() < MRVM_HEADER_LEN {
+        return Err(VerifyError::Truncated);
+    }
+    if bytes[..4] != MODULE_MAGIC {
+        return Err(VerifyError::BadMagic);
+    }
+    let major = read_u16(bytes, 4).ok_or(VerifyError::Truncated)?;
+    let minor = read_u16(bytes, 6).ok_or(VerifyError::Truncated)?;
+    if major != MODULE_FORMAT_MAJOR {
+        return Err(VerifyError::UnsupportedVersion { major, minor });
+    }
+    let abi_fingerprint = read_u64(bytes, 8).ok_or(VerifyError::Truncated)?;
+    let expected_abi = schema_abi_fingerprint();
+    if abi_fingerprint != expected_abi {
+        return Err(VerifyError::AbiFingerprintMismatch {
+            expected: expected_abi,
+            found: abi_fingerprint,
+        });
+    }
+    let capabilities = CapabilityMask(read_u32(bytes, 16).ok_or(VerifyError::Truncated)?);
+    if !limits.allowed_capabilities.allows(capabilities) {
+        return Err(VerifyError::CapabilityDenied {
+            required: capabilities.0,
+            allowed: limits.allowed_capabilities.0,
+        });
+    }
+    let section_count = read_u32(bytes, 20).ok_or(VerifyError::Truncated)?;
+    let dir_bytes = usize::try_from(section_count)
+        .ok()
+        .and_then(|c| c.checked_mul(SECTION_ENTRY_LEN))
+        .ok_or(VerifyError::InvalidSectionTable)?;
+    let dir_end = MRVM_HEADER_LEN
+        .checked_add(dir_bytes)
+        .ok_or(VerifyError::InvalidSectionTable)?;
+    if bytes.len() < dir_end {
+        return Err(VerifyError::Truncated);
+    }
+
+    let mut strings: &'a [u8] = &[];
+    let mut const_pool: &'a [u8] = &[];
+    let mut models: &'a [u8] = &[];
+    let mut functions: &'a [u8] = &[];
+    let mut code: &'a [u8] = &[];
+    let mut imports: &'a [u8] = &[];
+    let mut exports: &'a [u8] = &[];
+    let mut format_specs: &'a [u8] = &[];
+    let mut blueprints: &'a [u8] = &[];
+    let mut bundle_assets: &'a [u8] = &[];
+
+    for idx in 0..section_count {
+        let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
+        let kind = read_u16(bytes, entry_off).ok_or(VerifyError::InvalidSectionTable)?;
+        let off = usize::try_from(
+            read_u32(bytes, entry_off + 4).ok_or(VerifyError::InvalidSectionTable)?,
+        )
+        .map_err(|_| VerifyError::SectionOutOfBounds { section: kind })?;
+        let len = usize::try_from(
+            read_u32(bytes, entry_off + 8).ok_or(VerifyError::InvalidSectionTable)?,
+        )
+        .map_err(|_| VerifyError::SectionOutOfBounds { section: kind })?;
+        let end = off
+            .checked_add(len)
+            .ok_or(VerifyError::SectionOutOfBounds { section: kind })?;
+        if off < dir_end || end > bytes.len() {
+            return Err(VerifyError::SectionOutOfBounds { section: kind });
+        }
+        let slice = &bytes[off..end];
+        match kind {
+            1 => strings = slice,
+            2 => const_pool = slice,
+            3 => models = slice,
+            4 => functions = slice,
+            5 => code = slice,
+            6 => imports = slice,
+            7 => exports = slice,
+            8 => format_specs = slice,
+            9 => blueprints = slice,
+            10 => bundle_assets = slice,
+            _ => {}
+        }
+    }
+
+    let view = ModuleView {
+        bytes,
+        capabilities,
+        abi_fingerprint,
+        strings,
+        const_pool,
+        models,
+        functions,
+        code,
+        imports,
+        exports,
+        format_specs,
+        blueprints,
+        bundle_assets,
+    };
+
+    // 1. Validate UTF-8 string pool.
+    for i in 0..view.string_count() {
+        if view.get_str(i).is_none() {
+            return Err(VerifyError::InvalidUtf8 { string_index: i });
+        }
+    }
+
+    // 2. Validate model schemas.
+    for (model_idx, model_opt) in view.iter_models().enumerate() {
+        let Some(model) = model_opt else {
+            return Err(VerifyError::InvalidModelField {
+                model_index: model_idx as u16,
+                field_index: 0,
+            });
+        };
+        if view.get_str(model.name_str_idx).is_none() {
+            return Err(VerifyError::InvalidUtf8 {
+                string_index: model.name_str_idx,
+            });
+        }
+        for field_idx in 0..model.field_count {
+            let field = model
+                .get_field(field_idx)
+                .ok_or(VerifyError::InvalidModelField {
+                    model_index: model_idx as u16,
+                    field_index: field_idx,
+                })?;
+            if view.get_str(field.name_str_idx).is_none() {
+                return Err(VerifyError::InvalidUtf8 {
+                    string_index: field.name_str_idx,
+                });
+            }
+        }
+    }
+
+    // 3. Validate functions & bytecode instructions (alignment, bounds, opcodes, stack cap).
+    let fn_count = view.function_count();
+    if fn_count > limits.max_functions {
+        return Err(VerifyError::FunctionOutOfBounds {
+            fn_index: fn_count,
+            target: limits.max_functions,
+        });
+    }
+    let const_count = view.const_count();
+    let import_count = view.import_count();
+    let fmt_count = view.format_spec_count();
+    let bp_count = view.blueprint_count();
+
+    for fn_idx in 0..fn_count {
+        let hdr = view.get_function(fn_idx).ok_or(VerifyError::Truncated)?;
+        if usize::from(hdr.max_stack) > usize::from(limits.max_stack)
+            || usize::from(hdr.max_stack) > MAX_STACK_DEPTH
+        {
+            return Err(VerifyError::StackOverflow {
+                fn_index: fn_idx,
+                depth: u16::from(hdr.max_stack),
+            });
+        }
+        if usize::from(hdr.locals) > MAX_LOCALS {
+            return Err(VerifyError::LocalOutOfBounds {
+                fn_index: fn_idx,
+                local: hdr.locals,
+            });
+        }
+        if hdr.code_offset % 4 != 0 || hdr.code_len % 4 != 0 {
+            return Err(VerifyError::UnalignedCode { fn_index: fn_idx });
+        }
+        let fn_code = view
+            .function_code(hdr)
+            .ok_or(VerifyError::UnalignedCode { fn_index: fn_idx })?;
+        let inst_count = (fn_code.len() / 4) as u32;
+        for pc in 0..inst_count {
+            let off = (pc as usize) * 4;
+            let raw = [
+                fn_code[off],
+                fn_code[off + 1],
+                fn_code[off + 2],
+                fn_code[off + 3],
+            ];
+            let inst = Inst::from_bytes(raw).ok_or(VerifyError::InvalidOpcode {
+                fn_index: fn_idx,
+                pc,
+                opcode: raw[0],
+            })?;
+            match inst.op {
+                Op::PushConst => {
+                    if inst.imm >= const_count {
+                        return Err(VerifyError::ConstOutOfBounds {
+                            fn_index: fn_idx,
+                            index: inst.imm,
+                        });
+                    }
+                }
+                Op::LoadLocal | Op::StoreLocal => {
+                    if inst.aux >= hdr.locals {
+                        return Err(VerifyError::LocalOutOfBounds {
+                            fn_index: fn_idx,
+                            local: inst.aux,
+                        });
+                    }
+                }
+                Op::Jump | Op::JumpIfFalse | Op::JumpIfTrue => {
+                    if u32::from(inst.imm) >= inst_count {
+                        return Err(VerifyError::JumpOutOfBounds {
+                            fn_index: fn_idx,
+                            pc,
+                            target: inst.imm,
+                        });
+                    }
+                }
+                Op::Call => {
+                    if inst.imm >= fn_count {
+                        return Err(VerifyError::FunctionOutOfBounds {
+                            fn_index: fn_idx,
+                            target: inst.imm,
+                        });
+                    }
+                }
+                Op::CallImport | Op::HostModelGetField | Op::HostModelCallMethod => {
+                    let imp = match inst.op {
+                        Op::CallImport => inst.imm,
+                        _ => u16::from(inst.aux),
+                    };
+                    if imp >= import_count {
+                        return Err(VerifyError::ImportOutOfBounds {
+                            fn_index: fn_idx,
+                            index: imp,
+                        });
+                    }
+                }
+                Op::FormatToScratch => {
+                    if inst.imm >= fmt_count {
+                        return Err(VerifyError::FormatSpecOutOfBounds {
+                            fn_index: fn_idx,
+                            index: inst.imm,
+                        });
+                    }
+                }
+                Op::ApplyProp => {
+                    if PropId::from_u16(inst.imm).is_none() {
+                        return Err(VerifyError::InvalidPropId {
+                            fn_index: fn_idx,
+                            prop_id: inst.imm,
+                        });
+                    }
+                }
+                Op::MountBlueprint if inst.imm >= bp_count => {
+                    return Err(VerifyError::BlueprintOutOfBounds {
+                        fn_index: fn_idx,
+                        index: inst.imm,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // 4. Validate blueprints syntax & indices.
+    for bp_idx in 0..bp_count {
+        let iter = view
+            .blueprint_stream(bp_idx)
+            .ok_or(VerifyError::InvalidBlueprint)?;
+        let mut depth: usize = 0;
+        for item in iter {
+            let op = item?;
+            match op {
+                BlueprintOp::SpawnWidget { .. } => {
+                    depth = depth.saturating_add(1);
+                }
+                BlueprintOp::PopWidget => {
+                    depth = depth.checked_sub(1).ok_or(VerifyError::InvalidBlueprint)?;
+                }
+                BlueprintOp::SetConstProp { prop_id, const_idx } => {
+                    if PropId::from_u16(prop_id).is_none() || const_idx >= const_count {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
+                BlueprintOp::SetStaticText { str_idx, .. }
+                | BlueprintOp::SetNamedId { str_idx } => {
+                    if view.get_str(str_idx).is_none() {
+                        return Err(VerifyError::InvalidUtf8 {
+                            string_index: str_idx,
+                        });
+                    }
+                }
+                BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
+                    if PropId::from_u16(prop_id).is_none() || fn_idx >= fn_count {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
+                BlueprintOp::BindReactiveText { fn_idx, .. }
+                | BlueprintOp::BindEvent { fn_idx, .. }
+                | BlueprintOp::BindCreateCell { fn_idx } => {
+                    if fn_idx >= fn_count {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
+                BlueprintOp::BindResponsiveProp {
+                    prop_id,
+                    fn_idx,
+                    dep_named_str,
+                    ..
+                } => {
+                    if PropId::from_u16(prop_id).is_none() || fn_idx >= fn_count {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    if dep_named_str != u16::MAX && view.get_str(dep_named_str).is_none() {
+                        return Err(VerifyError::InvalidUtf8 {
+                            string_index: dep_named_str,
+                        });
+                    }
+                }
+                BlueprintOp::MountHostCompose { import_idx } if import_idx >= import_count => {
+                    return Err(VerifyError::InvalidBlueprint);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    Ok(view)
+}
+
+/// Builder that serializes a complete `MRVM` binary payload (and optionally wraps it
+/// in a `mirx` container with `ChunkType::MODULE`).
+#[derive(Default)]
+pub struct ModuleBuilder {
+    capabilities: CapabilityMask,
+    strings: Vec<String>,
+    consts: Vec<Val>,
+    models: Vec<ModelSchema>,
+    functions: Vec<(FunctionHeader, Vec<Inst>)>,
+    imports: Vec<ImportEntry>,
+    exports: Vec<ExportEntry>,
+    format_specs: Vec<Vec<FormatPart>>,
+    blueprints: Vec<Vec<BlueprintOp>>,
+    bundle_assets: Vec<BundleAssetEntry>,
+}
+
+impl ModuleBuilder {
+    pub fn new() -> Self {
+        Self {
+            capabilities: CapabilityMask::UI_TREE.union(CapabilityMask::MODELS),
+            ..Self::default()
+        }
+    }
+
+    pub fn with_capabilities(mut self, capabilities: CapabilityMask) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    pub fn add_str(&mut self, value: &str) -> u16 {
+        if let Some(idx) = self.strings.iter().position(|s| s == value) {
+            return idx as u16;
+        }
+        let idx = self.strings.len() as u16;
+        self.strings.push(String::from(value));
+        idx
+    }
+
+    pub fn add_const(&mut self, val: Val) -> u16 {
+        if let Some(idx) = self.consts.iter().position(|v| *v == val) {
+            return idx as u16;
+        }
+        let idx = self.consts.len() as u16;
+        self.consts.push(val);
+        idx
+    }
+
+    pub fn add_model(&mut self, name: &str, exported: bool, fields: &[(&str, u16, Val)]) -> u16 {
+        let name_str_idx = self.add_str(name);
+        let fields = fields
+            .iter()
+            .map(|(fname, flags, default_val)| ModelFieldSchema {
+                name_str_idx: self.add_str(fname),
+                flags: *flags,
+                default_val: *default_val,
+            })
+            .collect();
+        let idx = self.models.len() as u16;
+        self.models.push(ModelSchema {
+            name_str_idx,
+            exported,
+            fields,
+        });
+        idx
+    }
+
+    pub fn add_function(
+        &mut self,
+        name: &str,
+        flags: FunctionFlags,
+        arity: u8,
+        locals: u8,
+        max_stack: u8,
+        code: Vec<Inst>,
+    ) -> u16 {
+        let name_str_idx = self.add_str(name);
+        let idx = self.functions.len() as u16;
+        self.functions.push((
+            FunctionHeader {
+                name_str_idx,
+                flags,
+                arity,
+                locals,
+                max_stack,
+                code_offset: 0,
+                code_len: (code.len() * 4) as u32,
+            },
+            code,
+        ));
+        idx
+    }
+
+    pub fn add_import(
+        &mut self,
+        kind: ImportKind,
+        namespace: &str,
+        name: &str,
+        sig_hash: u64,
+    ) -> u16 {
+        let namespace_str_idx = self.add_str(namespace);
+        let name_str_idx = self.add_str(name);
+        let idx = self.imports.len() as u16;
+        self.imports.push(ImportEntry {
+            kind,
+            namespace_str_idx,
+            name_str_idx,
+            sig_hash,
+        });
+        idx
+    }
+
+    pub fn add_export(&mut self, kind: ExportKind, name: &str, target_idx: u16, sig_hash: u64) {
+        let name_str_idx = self.add_str(name);
+        self.exports.push(ExportEntry {
+            kind,
+            name_str_idx,
+            target_idx,
+            sig_hash,
+        });
+    }
+
+    pub fn add_format_spec(&mut self, parts: Vec<FormatPart>) -> u16 {
+        let idx = self.format_specs.len() as u16;
+        self.format_specs.push(parts);
+        idx
+    }
+
+    pub fn add_blueprint(&mut self, ops: Vec<BlueprintOp>) -> u16 {
+        let idx = self.blueprints.len() as u16;
+        self.blueprints.push(ops);
+        idx
+    }
+
+    pub fn add_bundle_asset(
+        &mut self,
+        kind: BundleAssetKind,
+        name: &str,
+        mirx_chunk_index: u16,
+        size_hint: u16,
+    ) -> u16 {
+        let name_str_idx = self.add_str(name);
+        let idx = self.bundle_assets.len() as u16;
+        self.bundle_assets.push(BundleAssetEntry {
+            kind,
+            name_str_idx,
+            mirx_chunk_index,
+            size_hint,
+        });
+        idx
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let strings_sec = self.encode_strings();
+        let const_sec = self.encode_consts();
+        let models_sec = self.encode_models();
+        let (funcs_sec, code_sec) = self.encode_functions_and_code();
+        let imports_sec = self.encode_imports();
+        let exports_sec = self.encode_exports();
+        let fmt_sec = self.encode_format_specs();
+        let bp_sec = self.encode_blueprints();
+        let assets_sec = self.encode_bundle_assets();
+
+        let sections: [(SectionKind, &[u8]); 10] = [
+            (SectionKind::Strings, &strings_sec),
+            (SectionKind::ConstPool, &const_sec),
+            (SectionKind::Models, &models_sec),
+            (SectionKind::Functions, &funcs_sec),
+            (SectionKind::Code, &code_sec),
+            (SectionKind::Imports, &imports_sec),
+            (SectionKind::Exports, &exports_sec),
+            (SectionKind::FormatSpecs, &fmt_sec),
+            (SectionKind::Blueprints, &bp_sec),
+            (SectionKind::BundleAssets, &assets_sec),
+        ];
+
+        let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
+        let mut out = Vec::new();
+        out.extend_from_slice(&MODULE_MAGIC);
+        out.extend_from_slice(&MODULE_FORMAT_MAJOR.to_le_bytes());
+        out.extend_from_slice(&MRVM_FORMAT_MINOR.to_le_bytes());
+        out.extend_from_slice(&schema_abi_fingerprint().to_le_bytes());
+        out.extend_from_slice(&self.capabilities.0.to_le_bytes());
+        out.extend_from_slice(&(sections.len() as u32).to_le_bytes());
+
+        let mut cursor = dir_end;
+        for (kind, data) in &sections {
+            // 4-byte align each section offset
+            let aligned = (cursor + 3) & !3;
+            out.extend_from_slice(&(*kind as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&(aligned as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            cursor = aligned + data.len();
+        }
+
+        for (_, data) in &sections {
+            while out.len() % 4 != 0 {
+                out.push(0);
+            }
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    /// Encode this module into a complete `.mirx` file containing a primary `ChunkType::MODULE`.
+    pub fn encode_mirx(&self) -> Result<Vec<u8>, mirx::document::EncodeError> {
+        let mut doc = mirx::Document::new();
+        let id = doc
+            .push_module(self.encode())
+            .expect("ModuleBuilder produces valid MRVM header");
+        doc.set_primary(id).expect("primary MODULE chunk");
+        doc.encode(&mirx::document::EncodeOptions::default())
+    }
+
+    fn encode_strings(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(self.strings.len() as u16).to_le_bytes());
+        let mut data = Vec::new();
+        for s in &self.strings {
+            let off = data.len() as u32;
+            let len = s.len() as u16;
+            out.extend_from_slice(&off.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+            data.extend_from_slice(s.as_bytes());
+        }
+        out.extend_from_slice(&data);
+        out
+    }
+
+    fn encode_consts(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.consts.len() * 8);
+        for val in &self.consts {
+            out.extend_from_slice(&val.to_le_bytes());
+        }
+        out
+    }
+
+    fn encode_models(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(self.models.len() as u16).to_le_bytes());
+        for model in &self.models {
+            out.extend_from_slice(&model.name_str_idx.to_le_bytes());
+            out.extend_from_slice(&(u16::from(model.exported)).to_le_bytes());
+            out.extend_from_slice(&(model.fields.len() as u16).to_le_bytes());
+            for field in &model.fields {
+                out.extend_from_slice(&field.name_str_idx.to_le_bytes());
+                out.extend_from_slice(&field.flags.to_le_bytes());
+                out.extend_from_slice(&field.default_val.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    fn encode_functions_and_code(&self) -> (Vec<u8>, Vec<u8>) {
+        let mut funcs = Vec::with_capacity(self.functions.len() * 16);
+        let mut code = Vec::new();
+        for (hdr, insts) in &self.functions {
+            let offset = code.len() as u32;
+            let len = (insts.len() * 4) as u32;
+            funcs.extend_from_slice(&hdr.name_str_idx.to_le_bytes());
+            funcs.extend_from_slice(&hdr.flags.0.to_le_bytes());
+            funcs.push(hdr.arity);
+            funcs.push(hdr.locals);
+            funcs.push(hdr.max_stack);
+            funcs.push(0);
+            funcs.extend_from_slice(&offset.to_le_bytes());
+            funcs.extend_from_slice(&len.to_le_bytes());
+            for inst in insts {
+                code.extend_from_slice(&inst.to_bytes());
+            }
+        }
+        (funcs, code)
+    }
+
+    fn encode_imports(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.imports.len() * 16);
+        for imp in &self.imports {
+            out.push(imp.kind as u8);
+            out.push(0);
+            out.extend_from_slice(&imp.namespace_str_idx.to_le_bytes());
+            out.extend_from_slice(&imp.name_str_idx.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&imp.sig_hash.to_le_bytes());
+        }
+        out
+    }
+
+    fn encode_exports(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.exports.len() * 16);
+        for exp in &self.exports {
+            out.push(exp.kind as u8);
+            out.push(0);
+            out.extend_from_slice(&exp.name_str_idx.to_le_bytes());
+            out.extend_from_slice(&exp.target_idx.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&exp.sig_hash.to_le_bytes());
+        }
+        out
+    }
+
+    fn encode_format_specs(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(self.format_specs.len() as u16).to_le_bytes());
+        let mut data = Vec::new();
+        for spec in &self.format_specs {
+            let off = data.len() as u32;
+            let count = spec.len() as u16;
+            out.extend_from_slice(&off.to_le_bytes());
+            out.extend_from_slice(&count.to_le_bytes());
+            for part in spec {
+                match *part {
+                    FormatPart::Literal { str_idx } => {
+                        let [lo, hi] = str_idx.to_le_bytes();
+                        data.extend_from_slice(&[0, 0, lo, hi]);
+                    }
+                    FormatPart::Arg {
+                        arg_idx,
+                        zero_pad_width,
+                    } => {
+                        data.extend_from_slice(&[1, arg_idx, zero_pad_width, 0]);
+                    }
+                }
+            }
+        }
+        out.extend_from_slice(&data);
+        out
+    }
+
+    fn encode_blueprints(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(self.blueprints.len() as u16).to_le_bytes());
+        let mut data = Vec::new();
+        for bp in &self.blueprints {
+            let off = data.len() as u32;
+            let start = data.len();
+            for op in bp {
+                match *op {
+                    BlueprintOp::SpawnWidget { widget_id } => {
+                        data.push(BP_TAG_SPAWN_WIDGET);
+                        data.extend_from_slice(&widget_id.to_le_bytes());
+                    }
+                    BlueprintOp::PopWidget => data.push(BP_TAG_POP_WIDGET),
+                    BlueprintOp::SetConstProp { prop_id, const_idx } => {
+                        data.push(BP_TAG_SET_CONST_PROP);
+                        data.extend_from_slice(&prop_id.to_le_bytes());
+                        data.extend_from_slice(&const_idx.to_le_bytes());
+                    }
+                    BlueprintOp::SetStaticText { str_idx, capacity } => {
+                        data.push(BP_TAG_SET_STATIC_TEXT);
+                        data.extend_from_slice(&str_idx.to_le_bytes());
+                        data.extend_from_slice(&capacity.to_le_bytes());
+                    }
+                    BlueprintOp::SetNamedId { str_idx } => {
+                        data.push(BP_TAG_SET_NAMED_ID);
+                        data.extend_from_slice(&str_idx.to_le_bytes());
+                    }
+                    BlueprintOp::SetPaddingPx { all_px } => {
+                        data.push(BP_TAG_SET_PADDING_PX);
+                        data.extend_from_slice(&all_px.to_le_bytes());
+                    }
+                    BlueprintOp::SetPaddingHvPx { h_px, v_px } => {
+                        data.push(BP_TAG_SET_PADDING_HV_PX);
+                        data.extend_from_slice(&h_px.to_le_bytes());
+                        data.extend_from_slice(&v_px.to_le_bytes());
+                    }
+                    BlueprintOp::SetGapPx { gap_px } => {
+                        data.push(BP_TAG_SET_GAP_PX);
+                        data.extend_from_slice(&gap_px.to_le_bytes());
+                    }
+                    BlueprintOp::SetGrow { fixed_raw } => {
+                        data.push(BP_TAG_SET_GROW);
+                        data.extend_from_slice(&fixed_raw.to_le_bytes());
+                    }
+                    BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
+                        data.push(BP_TAG_BIND_REACTIVE_PROP);
+                        data.extend_from_slice(&prop_id.to_le_bytes());
+                        data.extend_from_slice(&fn_idx.to_le_bytes());
+                    }
+                    BlueprintOp::BindReactiveText { fn_idx, capacity } => {
+                        data.push(BP_TAG_BIND_REACTIVE_TEXT);
+                        data.extend_from_slice(&fn_idx.to_le_bytes());
+                        data.extend_from_slice(&capacity.to_le_bytes());
+                    }
+                    BlueprintOp::BindResponsiveProp {
+                        prop_id,
+                        fn_idx,
+                        dep_axis,
+                        dep_named_str,
+                    } => {
+                        data.push(BP_TAG_BIND_RESPONSIVE_PROP);
+                        data.extend_from_slice(&prop_id.to_le_bytes());
+                        data.extend_from_slice(&fn_idx.to_le_bytes());
+                        data.push(dep_axis);
+                        data.extend_from_slice(&dep_named_str.to_le_bytes());
+                    }
+                    BlueprintOp::BindEvent { event_id, fn_idx } => {
+                        data.push(BP_TAG_BIND_EVENT);
+                        data.extend_from_slice(&event_id.to_le_bytes());
+                        data.extend_from_slice(&fn_idx.to_le_bytes());
+                    }
+                    BlueprintOp::BindCreateCell { fn_idx } => {
+                        data.push(BP_TAG_BIND_CREATE_CELL);
+                        data.extend_from_slice(&fn_idx.to_le_bytes());
+                    }
+                    BlueprintOp::MountHostCompose { import_idx } => {
+                        data.push(BP_TAG_MOUNT_HOST_COMPOSE);
+                        data.extend_from_slice(&import_idx.to_le_bytes());
+                    }
+                    BlueprintOp::End => data.push(BP_TAG_END),
+                }
+            }
+            let len = (data.len() - start) as u32;
+            out.extend_from_slice(&off.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+        }
+        out.extend_from_slice(&data);
+        out
+    }
+
+    fn encode_bundle_assets(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.bundle_assets.len() * 8);
+        for asset in &self.bundle_assets {
+            out.push(asset.kind as u8);
+            out.push(0);
+            out.extend_from_slice(&asset.name_str_idx.to_le_bytes());
+            out.extend_from_slice(&asset.mirx_chunk_index.to_le_bytes());
+            out.extend_from_slice(&asset.size_hint.to_le_bytes());
+        }
+        out
+    }
+}

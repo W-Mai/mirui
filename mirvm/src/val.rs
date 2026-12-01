@@ -1,0 +1,612 @@
+//! Strict 8-byte `Copy` VM value representation, stack `TempArena`, and reusable `ScratchBuf`.
+
+use alloc::vec::Vec;
+use core::fmt::{self, Write};
+
+use mirui::types::{Color, Dimension, Fixed, Transform};
+use mirui::ui::layout::Padding;
+use mirui::ui::theme::{ColorToken, ColorTokenKey, ThemedColor};
+use mirui_schema::color::ColorTokenId;
+
+use crate::error::VmError;
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ValTag {
+    Unit = 0,
+    Bool = 1,
+    I32 = 2,
+    U32 = 3,
+    Fixed = 4,
+    Color = 5,
+    BuiltinColorToken = 6,
+    CustomColorToken = 7,
+    Dimension = 8,
+    Enum = 9,
+    ConstStr = 10,
+    ScratchStr = 11,
+    ConstBlob = 12,
+    TempArena = 13,
+    Handle = 14,
+    EventRef = 15,
+    Entity = 16,
+}
+
+impl ValTag {
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Unit),
+            1 => Some(Self::Bool),
+            2 => Some(Self::I32),
+            3 => Some(Self::U32),
+            4 => Some(Self::Fixed),
+            5 => Some(Self::Color),
+            6 => Some(Self::BuiltinColorToken),
+            7 => Some(Self::CustomColorToken),
+            8 => Some(Self::Dimension),
+            9 => Some(Self::Enum),
+            10 => Some(Self::ConstStr),
+            11 => Some(Self::ScratchStr),
+            12 => Some(Self::ConstBlob),
+            13 => Some(Self::TempArena),
+            14 => Some(Self::Handle),
+            15 => Some(Self::EventRef),
+            16 => Some(Self::Entity),
+            _ => None,
+        }
+    }
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DimKind {
+    Auto = 0,
+    Content = 1,
+    Px = 2,
+    Percent = 3,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TempKind {
+    Transform = 0,
+    Padding = 1,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HandleKind {
+    ModelSlot = 0,
+    HostModel = 1,
+    HostResource = 2,
+    Opaque = 3,
+}
+
+/// Strictly 8-byte, `Copy`, heap-free VM stack/field value.
+///
+/// A 64-slot VM execution stack (`[Val; 64]`) occupies exactly 512 bytes on
+/// the native Rust stack with zero heap allocations.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Val {
+    pub tag: u8,
+    pub aux: u8,
+    pub flags: u16,
+    pub data: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<Val>() == 8);
+
+impl Default for Val {
+    fn default() -> Self {
+        Self::UNIT
+    }
+}
+
+impl Val {
+    pub const UNIT: Self = Self {
+        tag: ValTag::Unit as u8,
+        aux: 0,
+        flags: 0,
+        data: 0,
+    };
+
+    pub const fn bool(value: bool) -> Self {
+        Self {
+            tag: ValTag::Bool as u8,
+            aux: 0,
+            flags: 0,
+            data: value as u32,
+        }
+    }
+
+    pub const fn i32(value: i32) -> Self {
+        Self {
+            tag: ValTag::I32 as u8,
+            aux: 0,
+            flags: 0,
+            data: value as u32,
+        }
+    }
+
+    pub const fn u32(value: u32) -> Self {
+        Self {
+            tag: ValTag::U32 as u8,
+            aux: 0,
+            flags: 0,
+            data: value,
+        }
+    }
+
+    pub const fn fixed(value: Fixed) -> Self {
+        Self {
+            tag: ValTag::Fixed as u8,
+            aux: 0,
+            flags: 0,
+            data: value.to_bits() as u32,
+        }
+    }
+
+    pub const fn color(color: Color) -> Self {
+        Self {
+            tag: ValTag::Color as u8,
+            aux: 0,
+            flags: 0,
+            data: u32::from_le_bytes([color.r, color.g, color.b, color.a]),
+        }
+    }
+
+    pub const fn builtin_color_token(token: ColorTokenId) -> Self {
+        Self {
+            tag: ValTag::BuiltinColorToken as u8,
+            aux: token as u8,
+            flags: 0,
+            data: 0,
+        }
+    }
+
+    /// Reference a custom colour token by string pool index (hashed via `ColorTokenKey`).
+    pub const fn custom_color_token(str_idx: u16) -> Self {
+        Self {
+            tag: ValTag::CustomColorToken as u8,
+            aux: 0,
+            flags: str_idx,
+            data: 0,
+        }
+    }
+
+    pub const fn dimension_auto() -> Self {
+        Self {
+            tag: ValTag::Dimension as u8,
+            aux: DimKind::Auto as u8,
+            flags: 0,
+            data: 0,
+        }
+    }
+
+    pub const fn dimension_content() -> Self {
+        Self {
+            tag: ValTag::Dimension as u8,
+            aux: DimKind::Content as u8,
+            flags: 0,
+            data: 0,
+        }
+    }
+
+    pub const fn dimension_px(px: i32) -> Self {
+        Self {
+            tag: ValTag::Dimension as u8,
+            aux: DimKind::Px as u8,
+            flags: 0,
+            data: Fixed::from_int(px).to_bits() as u32,
+        }
+    }
+
+    pub const fn dimension_px_fixed(px: Fixed) -> Self {
+        Self {
+            tag: ValTag::Dimension as u8,
+            aux: DimKind::Px as u8,
+            flags: 0,
+            data: px.to_bits() as u32,
+        }
+    }
+
+    pub const fn dimension_percent(pct: Fixed) -> Self {
+        Self {
+            tag: ValTag::Dimension as u8,
+            aux: DimKind::Percent as u8,
+            flags: 0,
+            data: pct.to_bits() as u32,
+        }
+    }
+
+    pub const fn enum_val(type_id: u16, discriminant: u32) -> Self {
+        Self {
+            tag: ValTag::Enum as u8,
+            aux: 0,
+            flags: type_id,
+            data: discriminant,
+        }
+    }
+
+    pub const fn const_str(str_idx: u16) -> Self {
+        Self {
+            tag: ValTag::ConstStr as u8,
+            aux: 0,
+            flags: str_idx,
+            data: 0,
+        }
+    }
+
+    pub const fn scratch_str(offset: u16, len: u16) -> Self {
+        Self {
+            tag: ValTag::ScratchStr as u8,
+            aux: 0,
+            flags: len,
+            data: offset as u32,
+        }
+    }
+
+    pub const fn const_blob(blob_idx: u16) -> Self {
+        Self {
+            tag: ValTag::ConstBlob as u8,
+            aux: 0,
+            flags: blob_idx,
+            data: 0,
+        }
+    }
+
+    pub const fn temp_arena(slot: u8, kind: TempKind) -> Self {
+        Self {
+            tag: ValTag::TempArena as u8,
+            aux: slot,
+            flags: kind as u16,
+            data: 0,
+        }
+    }
+
+    pub const fn handle(kind: HandleKind, id: u32) -> Self {
+        Self {
+            tag: ValTag::Handle as u8,
+            aux: kind as u8,
+            flags: 0,
+            data: id,
+        }
+    }
+
+    pub const fn entity(entity_id: u32, generation: u16) -> Self {
+        Self {
+            tag: ValTag::Entity as u8,
+            aux: 0,
+            flags: generation,
+            data: entity_id,
+        }
+    }
+
+    pub const fn tag_enum(self) -> Option<ValTag> {
+        ValTag::from_u8(self.tag)
+    }
+
+    pub const fn as_bool(self) -> Result<bool, VmError> {
+        if self.tag == ValTag::Bool as u8 {
+            Ok(self.data != 0)
+        } else {
+            Err(VmError::TypeMismatch)
+        }
+    }
+
+    pub const fn as_i32(self) -> Result<i32, VmError> {
+        if self.tag == ValTag::I32 as u8 {
+            Ok(self.data as i32)
+        } else {
+            Err(VmError::TypeMismatch)
+        }
+    }
+
+    pub const fn as_u32(self) -> Result<u32, VmError> {
+        if self.tag == ValTag::U32 as u8
+            || (self.tag == ValTag::I32 as u8 && (self.data as i32) >= 0)
+        {
+            Ok(self.data)
+        } else {
+            Err(VmError::TypeMismatch)
+        }
+    }
+
+    pub const fn as_fixed(self) -> Result<Fixed, VmError> {
+        if self.tag == ValTag::Fixed as u8 {
+            Ok(Fixed::from_bits(self.data as i32))
+        } else if self.tag == ValTag::I32 as u8 {
+            Ok(Fixed::from_int(self.data as i32))
+        } else {
+            Err(VmError::TypeMismatch)
+        }
+    }
+
+    pub const fn as_color(self) -> Result<Color, VmError> {
+        if self.tag == ValTag::Color as u8 {
+            let [r, g, b, a] = self.data.to_le_bytes();
+            Ok(Color::rgba(r, g, b, a))
+        } else {
+            Err(VmError::TypeMismatch)
+        }
+    }
+
+    pub fn as_themed_color(
+        self,
+        resolve_str: impl FnOnce(u16) -> Option<&'static str>,
+    ) -> Result<ThemedColor, VmError> {
+        match self.tag_enum() {
+            Some(ValTag::Color) => Ok(ThemedColor::Raw(self.as_color()?)),
+            Some(ValTag::BuiltinColorToken) => {
+                Ok(ThemedColor::Token(builtin_token_from_u8(self.aux)?))
+            }
+            Some(ValTag::CustomColorToken) => {
+                let name = resolve_str(self.flags).ok_or(VmError::TypeMismatch)?;
+                Ok(ThemedColor::Token(ColorToken::from_key(
+                    ColorTokenKey::from_str(name),
+                )))
+            }
+            _ => Err(VmError::TypeMismatch),
+        }
+    }
+
+    pub fn as_themed_color_with<'a>(
+        self,
+        resolve_str: impl FnOnce(u16) -> Option<&'a str>,
+    ) -> Result<ThemedColor, VmError> {
+        match self.tag_enum() {
+            Some(ValTag::Color) => Ok(ThemedColor::Raw(self.as_color()?)),
+            Some(ValTag::BuiltinColorToken) => {
+                Ok(ThemedColor::Token(builtin_token_from_u8(self.aux)?))
+            }
+            Some(ValTag::CustomColorToken) => {
+                let name = resolve_str(self.flags).ok_or(VmError::TypeMismatch)?;
+                Ok(ThemedColor::Token(ColorToken::from_key(
+                    ColorTokenKey::from_str(name),
+                )))
+            }
+            _ => Err(VmError::TypeMismatch),
+        }
+    }
+
+    pub const fn as_dimension(self) -> Result<Dimension, VmError> {
+        if self.tag == ValTag::Dimension as u8 {
+            match self.aux {
+                0 => Ok(Dimension::Auto),
+                1 => Ok(Dimension::Content),
+                2 => Ok(Dimension::Px(Fixed::from_bits(self.data as i32))),
+                3 => Ok(Dimension::Percent(Fixed::from_bits(self.data as i32))),
+                _ => Err(VmError::TypeMismatch),
+            }
+        } else if self.tag == ValTag::I32 as u8 {
+            Ok(Dimension::px(self.data as i32))
+        } else if self.tag == ValTag::Fixed as u8 {
+            Ok(Dimension::Px(Fixed::from_bits(self.data as i32)))
+        } else {
+            Err(VmError::TypeMismatch)
+        }
+    }
+
+    pub const fn to_le_bytes(self) -> [u8; 8] {
+        let flags = self.flags.to_le_bytes();
+        let data = self.data.to_le_bytes();
+        [
+            self.tag, self.aux, flags[0], flags[1], data[0], data[1], data[2], data[3],
+        ]
+    }
+
+    pub const fn from_le_bytes(bytes: [u8; 8]) -> Self {
+        Self {
+            tag: bytes[0],
+            aux: bytes[1],
+            flags: u16::from_le_bytes([bytes[2], bytes[3]]),
+            data: u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+        }
+    }
+}
+
+pub const fn builtin_token_from_u8(raw: u8) -> Result<ColorToken, VmError> {
+    match raw {
+        0 => Ok(ColorToken::Surface),
+        1 => Ok(ColorToken::SurfaceVariant),
+        2 => Ok(ColorToken::OnSurface),
+        3 => Ok(ColorToken::OnSurfaceVariant),
+        4 => Ok(ColorToken::Primary),
+        5 => Ok(ColorToken::OnPrimary),
+        6 => Ok(ColorToken::Secondary),
+        7 => Ok(ColorToken::OnSecondary),
+        8 => Ok(ColorToken::Tertiary),
+        9 => Ok(ColorToken::OnTertiary),
+        10 => Ok(ColorToken::Success),
+        11 => Ok(ColorToken::Error),
+        12 => Ok(ColorToken::Outline),
+        13 => Ok(ColorToken::Shadow),
+        _ => Err(VmError::TypeMismatch),
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum TempValue {
+    Empty,
+    Transform(Transform),
+    Padding(Padding),
+}
+
+/// Fixed 8-slot stack arena for dynamic compound values (`Transform`, `Padding`)
+/// constructed during a single VM frame without heap allocation.
+#[derive(Clone, Copy, Debug)]
+pub struct TempArena {
+    slots: [TempValue; 8],
+    len: u8,
+}
+
+impl Default for TempArena {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TempArena {
+    pub const fn new() -> Self {
+        Self {
+            slots: [TempValue::Empty; 8],
+            len: 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.len = 0;
+    }
+
+    pub fn get_transform(&self, val: Val) -> Option<Transform> {
+        if val.tag != ValTag::TempArena as u8 || val.flags != TempKind::Transform as u16 {
+            return None;
+        }
+        match self.slots.get(usize::from(val.aux))? {
+            TempValue::Transform(t) => Some(*t),
+            _ => None,
+        }
+    }
+
+    pub fn alloc_transform(&mut self, value: Transform) -> Result<Val, VmError> {
+        let slot = self.len;
+        if usize::from(slot) >= self.slots.len() {
+            return Err(VmError::TempArenaExhausted);
+        }
+        self.slots[usize::from(slot)] = TempValue::Transform(value);
+        self.len += 1;
+        Ok(Val::temp_arena(slot, TempKind::Transform))
+    }
+
+    pub fn alloc_padding(&mut self, value: Padding) -> Result<Val, VmError> {
+        let slot = self.len;
+        if usize::from(slot) >= self.slots.len() {
+            return Err(VmError::TempArenaExhausted);
+        }
+        self.slots[usize::from(slot)] = TempValue::Padding(value);
+        self.len += 1;
+        Ok(Val::temp_arena(slot, TempKind::Padding))
+    }
+
+    pub fn get(&self, slot: u8) -> Option<&TempValue> {
+        self.slots.get(usize::from(slot))
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+}
+
+/// Reused byte buffer owned by [`crate::VmRuntime`] for zero-allocation string formatting.
+pub struct ScratchBuf {
+    bytes: Vec<u8>,
+}
+
+impl ScratchBuf {
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(capacity),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.bytes.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    pub fn slice(&self, offset: u16, len: u16) -> Option<&str> {
+        let start = usize::from(offset);
+        let end = start.checked_add(usize::from(len))?;
+        let slice = self.bytes.get(start..end)?;
+        core::str::from_utf8(slice).ok()
+    }
+
+    pub fn push_str_bounded(&mut self, s: &str) -> Result<(), VmError> {
+        let cap = self.bytes.capacity();
+        if self.bytes.len().saturating_add(s.len()) > cap {
+            return Err(VmError::ScratchBufferOverflow);
+        }
+        self.bytes.extend_from_slice(s.as_bytes());
+        Ok(())
+    }
+
+    /// Format one integer with optional zero-padding width (e.g. `{:04}` -> `width = 4`),
+    /// never exceeding pre-allocated capacity (0 heap allocations).
+    pub fn write_i32_padded(&mut self, value: i32, zero_pad_width: u8) -> Result<(), VmError> {
+        let mut writer = BoundedBufWriter {
+            buf: &mut self.bytes,
+            overflowed: false,
+        };
+        let res = if zero_pad_width > 0 {
+            write!(
+                writer,
+                "{:0width$}",
+                value,
+                width = usize::from(zero_pad_width)
+            )
+        } else {
+            write!(writer, "{value}")
+        };
+        if res.is_err() || writer.overflowed {
+            return Err(VmError::ScratchBufferOverflow);
+        }
+        Ok(())
+    }
+
+    pub fn write_u32_padded(&mut self, value: u32, zero_pad_width: u8) -> Result<(), VmError> {
+        let mut writer = BoundedBufWriter {
+            buf: &mut self.bytes,
+            overflowed: false,
+        };
+        let res = if zero_pad_width > 0 {
+            write!(
+                writer,
+                "{:0width$}",
+                value,
+                width = usize::from(zero_pad_width)
+            )
+        } else {
+            write!(writer, "{value}")
+        };
+        if res.is_err() || writer.overflowed {
+            return Err(VmError::ScratchBufferOverflow);
+        }
+        Ok(())
+    }
+
+    pub fn write_fixed(&mut self, value: Fixed) -> Result<(), VmError> {
+        let mut writer = BoundedBufWriter {
+            buf: &mut self.bytes,
+            overflowed: false,
+        };
+        let res = write!(writer, "{value}");
+        if res.is_err() || writer.overflowed {
+            return Err(VmError::ScratchBufferOverflow);
+        }
+        Ok(())
+    }
+}
+
+struct BoundedBufWriter<'a> {
+    buf: &'a mut Vec<u8>,
+    overflowed: bool,
+}
+
+impl Write for BoundedBufWriter<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        if self.buf.len().saturating_add(s.len()) > self.buf.capacity() {
+            self.overflowed = true;
+            return Err(fmt::Error);
+        }
+        self.buf.extend_from_slice(s.as_bytes());
+        Ok(())
+    }
+}

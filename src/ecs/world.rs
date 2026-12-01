@@ -936,7 +936,7 @@ impl World {
 
     /// Temporarily separate a resource from the World while its callback also
     /// needs World access. The original allocation is restored on unwind.
-    pub(crate) fn with_resource_box<T: 'static, R>(
+    pub fn with_resource_box<T: 'static, R>(
         &mut self,
         run: impl FnOnce(&mut T, &mut Self) -> R,
     ) -> Option<R> {

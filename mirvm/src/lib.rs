@@ -1,0 +1,27 @@
+//! Zero-allocation `#![no_std]` bytecode virtual machine for MirUI dynamic modules.
+//!
+//! All runtime state lives inside a per-[`mirui::ecs::World`] [`VmRuntime`] resource
+//! with zero global static state, supporting multiple isolated [`mirui::app::App`]
+//! instances in parallel.
+
+#![no_std]
+
+extern crate alloc;
+
+pub mod error;
+pub mod exec;
+pub mod format;
+pub mod linker;
+pub mod model;
+pub mod runtime;
+pub mod val;
+
+pub use error::{VerifyError, VmError};
+pub use format::{
+    BlueprintOp, CapabilityMask, FormatPart, FunctionFlags, Inst, ModelFieldSchema, ModelSchema,
+    ModuleBuilder, ModuleView, Op, VerifyLimits, verify_module,
+};
+pub use linker::{HostComposeBridge, HostModelBridge, ModuleRegistry};
+pub use model::{DynamicModelSlot, ModelSlotId};
+pub use runtime::{FnId, ModuleId, MountId, VmRuntime};
+pub use val::{ScratchBuf, TempArena, TempKind, TempValue, Val, ValTag};

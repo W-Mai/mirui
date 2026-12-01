@@ -43,7 +43,7 @@ fn contains_active_root(world: &World, target: Entity) -> bool {
     false
 }
 
-pub(crate) fn despawn_subtree(world: &mut World, entity: Entity) {
+pub fn despawn_subtree(world: &mut World, entity: Entity) {
     if !world.is_alive(entity) {
         return;
     }

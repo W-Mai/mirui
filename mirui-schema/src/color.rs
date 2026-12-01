@@ -14,10 +14,9 @@ pub enum ColorTokenId {
     Tertiary = 8,
     OnTertiary = 9,
     Success = 10,
-    Warning = 11,
-    Error = 12,
-    Outline = 13,
-    Shadow = 14,
+    Error = 11,
+    Outline = 12,
+    Shadow = 13,
 }
 
 pub const BUILTIN_COLOR_TOKENS: &[(ColorTokenId, &str)] = &[
@@ -32,7 +31,6 @@ pub const BUILTIN_COLOR_TOKENS: &[(ColorTokenId, &str)] = &[
     (ColorTokenId::Tertiary, "Tertiary"),
     (ColorTokenId::OnTertiary, "OnTertiary"),
     (ColorTokenId::Success, "Success"),
-    (ColorTokenId::Warning, "Warning"),
     (ColorTokenId::Error, "Error"),
     (ColorTokenId::Outline, "Outline"),
     (ColorTokenId::Shadow, "Shadow"),

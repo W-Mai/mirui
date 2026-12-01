@@ -42,6 +42,16 @@ impl Fixed {
     pub const PI: Self = Self(804); // round(π * 256) = 804, error ≈ 0.001
 
     #[inline]
+    pub const fn from_bits(bits: i32) -> Self {
+        Self(bits)
+    }
+
+    #[inline]
+    pub const fn to_bits(self) -> i32 {
+        self.0
+    }
+
+    #[inline]
     pub const fn from_int(v: i32) -> Self {
         Self(v << FRAC_BITS)
     }

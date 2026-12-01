@@ -53,6 +53,7 @@ pub use layout_binding::{
     LayoutValues,
 };
 pub use layout_geometry::{LayoutGeometry, LayoutGeometryRead};
+pub use lifecycle::attach_handlers_for;
 pub use niche::NicheMap;
 pub use offscreen::{
     OffscreenGeneration, OffscreenRender, WidgetTexture, WidgetTextureOwned, WidgetTextureRead,
@@ -60,7 +61,7 @@ pub use offscreen::{
 pub use outputs::{Output, Outputs};
 pub use prop::Prop;
 pub use property::WidgetMut;
-pub(crate) use retirement::despawn_subtree;
+pub use retirement::despawn_subtree;
 pub use scope::UiScope;
 pub use state::{InteractionState, UserState};
 pub use style::{ClassList, FontSize, StylePreset, StyleSheet, StyleSheetPlugin, Typography};
