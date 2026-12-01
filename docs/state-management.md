@@ -48,8 +48,8 @@ counter.increment();
 ```
 
 - **Field getters (`#[observe]`)**: `#[observe]` creates a handle getter for a `Clone + Eq` field (including `String` and `Vec<T>`). Reading `counter.count()` inside `${...}` subscribes the widget to that field. Unchanged values and changes restored within the same transaction do not notify subscribers. Field getters return owned clones rather than references into the Model.
-- **Derived getters (`#[observe] fn`)**: An `#[observe]` method taking `&self` with no arguments and a `Clone + Eq` return value publishes only when its computed result changes.
-- **Fallible transactions (`Result<Change, E>`)**: Mutating methods return the model's change type (`()` by default) or `Result<Change, E>`. Returning `Err` skips publishing observations or revisions and discards pending effects. Validate before modifying the model—rejected commands are not a rollback mechanism.
+- **Derived getters (`#[observe] fn`)**: An `#[observe]` method taking `&self` with no arguments and a `Clone + Eq` return value publishes only when its computed result changes. Plain `impl` methods without `#[observe]` perform untracked reads and do not subscribe `${...}` bindings; either annotate the derived method with `#[observe]` or derive the value inside `${...}` from `#[observe]` field getters.
+- **Fallible transactions (`Result<Change, E>`)**: Mutating methods return the model's change type (`()` by default) or `Result<Change, E>`; callers read updated state through observed getters after the mutation completes. Returning `Err` skips publishing observations or revisions and discards pending effects. Validate before modifying the model—rejected commands are not a rollback mechanism.
 - **Named change masks**: For changes that cannot be observed as a small value, declare `#[model(change = ChangeSet, watch(visual = ChangeSet::VISUAL))]`. A mutating method returning a `ChangeSet` containing `VISUAL` increments `model.visual_revision()` and notifies its readers.
 - **Business effect extractors (`#[effects]`)**: Declare an effect extractor returning `Option<E>` or `[Option<E>; N]` in the marked `impl`:
 

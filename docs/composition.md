@@ -302,7 +302,8 @@ fn paint_counter(
 app.with_widget(paint_counter::view());
 ```
 
-- `model!(component.field, watch(selector))` borrows that component's model during paint and subscribes to an `#[observe]` field, getter, or named revision.
+- `model!(component.field, watch(selector, ...))` borrows that component's model during paint and subscribes the view to one or more comma-separated `#[observe]` fields, derived getters, or named revisions so partial redraws (`render_dirty`) invalidate and repaint the entity automatically. Reading a model handle through `component!()` alone does not register dirty-region invalidation.
+- Component structs storing `model!(...)` fields use named fields (for example `struct Canvas { state: model!(MyState) }`).
 - `invalidation = Layout` promotes watched changes from visual to layout invalidation; `Visual` is the default.
 - `attach = initialize::callback()`, `input = (tap::callback(), key::callback())`, and `systems = [...]` declare widget lifecycle and input capabilities.
 - A custom widget can also expose a reactive attribute on a component field with `#[property(P)]` where `P: Property`.

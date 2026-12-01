@@ -302,7 +302,8 @@ fn paint_counter(
 app.with_widget(paint_counter::view());
 ```
 
-- `model!(component.field, watch(selector))` 在绘制期间借用组件中持有的模型，并自动订阅指定的 `#[observe]` 字段、派生方法或具名修订号。
+- `model!(component.field, watch(selector, ...))` 在绘制期间借用组件中持有的模型，并订阅一个或多个以逗号分隔的 `#[observe]` 字段、派生方法或具名修订号，使局部脏区刷新（`render_dirty`）在状态变化时自动标脏并重绘该节点。仅通过 `component!()` 读取模型句柄不会建立脏区重绘订阅。
+- 持有 `model!(...)` 字段的 `#[component]` 结构体使用具名字段声明（例如 `struct Canvas { state: model!(MyState) }`）。
 - `invalidation = Layout` 将所观察的变更提升为布局级失效（默认 `Visual` 仅触发视觉重绘）。
 - `attach = initialize::callback()`、`input = (tap::callback(), key::callback())` 与 `systems = [...]` 用于声明控件挂载钩子、输入处理能力与伴随系统。
 - 自定义控件还可以在组件字段上标注 `#[property(P)]`（其中 `P: Property`），使其在 `ui!` 中直接支持 `$` 响应式属性绑定。

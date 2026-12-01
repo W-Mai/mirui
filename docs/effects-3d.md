@@ -6,7 +6,7 @@ Attach visual effects directly as components on `ui!` nodes: frosted backdrop bl
 
 <template #exercise>
 
-Click `Next Preset` to cycle blur radius (`6px`, `10px`, `4px`) and perspective Y-rotation (`+18°`, `0°`, `-18°`) on a frosted card with a paired `DropShadow` layer.
+Click `Next Preset` to cycle backdrop blur radius (`6px`, `12px`, `3px`) on the left frosted panel and perspective Y-rotation (`+20°`, `0°`, `-20°`) with a paired `DropShadow` on the right card.
 
 </template>
 
@@ -28,31 +28,49 @@ Click `Next Preset` to cycle blur radius (`6px`, `10px`, `4px`) and perspective 
 
 ## Frosted glass and drop shadows {#backdrop-and-shadows}
 
-`DropShadow` and `DropGlow` reference a sibling source entity through `id("...")`. Place the shadow `View` before the source `View` inside a `Stack` so it paints underneath, then attach `BackgroundBlur` directly to the foreground glass panel:
+`BackgroundBlur` samples pixels already painted onto the active render target beneath the overlay `View`. Attach `BackgroundBlur` directly to an overlay `View` above its backdrop rather than to a node isolated into an offscreen buffer (such as an `OffscreenRender`, `DropShadow` source, or `WidgetTransform3D` node). `DropShadow` and `DropGlow` reference a sibling source entity through `id("...")`; place the shadow `View` before the source `View` inside a `Stack` so it paints underneath:
 
 ```rust,ignore
 use mirui::prelude::*;
 use mirui::ui::widgets::{BackgroundBlur, DropShadow};
 
 ui! {
-    Stack (align: AlignItems::Center, justify: JustifyContent::Center) {
-        View (frame: (180, 72)) [
-            DropShadow::new(id("glass_card"))
-                .with_blur_radius(8)
-                .with_offset(0, 5)
-                .with_color(ColorToken::Shadow)
-                .with_opacity(96),
-        ]
-        View (
-            id: "glass_card",
-            frame: (180, 72),
-            bg_color: Color::rgba(255, 255, 255, 44),
-            border: (ColorToken::Outline, 1),
-            border_radius: 12
-        ) [
-            BackgroundBlur::new(8),
-        ] {
-            Text ("Frosted surface", font_size: 13)
+    Row (gap: 12) {
+        // Direct backdrop blur over painted content
+        Stack (grow: 1, align: AlignItems::Center, justify: JustifyContent::Center, clip_children: true) {
+            View (width: Dimension::FULL, height: Dimension::FULL, bg_color: ColorToken::Primary)
+            View (
+                frame: (140, 56),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                bg_color: Color::rgba(255, 255, 255, 52),
+                border: (Color::rgba(255, 255, 255, 140), 1),
+                border_radius: 10
+            ) [
+                BackgroundBlur::new(8),
+            ] {
+                Text ("Frosted surface", font_size: 13)
+            }
+        }
+        // DropShadow behind a sibling source entity
+        Stack (grow: 1, align: AlignItems::Center, justify: JustifyContent::Center) {
+            View (frame: (140, 56)) [
+                DropShadow::new(id("elevated_card"))
+                    .with_blur_radius(8)
+                    .with_offset(0, 5)
+                    .with_color(ColorToken::Shadow)
+                    .with_opacity(110),
+            ]
+            View (
+                id: "elevated_card",
+                frame: (140, 56),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                bg_color: ColorToken::Primary,
+                border_radius: 10
+            ) {
+                Text ("Cast shadow", font_size: 13, text_color: ColorToken::OnPrimary)
+            }
         }
     }
 };

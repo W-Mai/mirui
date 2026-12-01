@@ -6,7 +6,7 @@
 
 <template #exercise>
 
-点击 `Next Preset` 在不同模糊半径（`6px`、`10px`、`4px`）与透视 Y 轴倾角（`+18°`、`0°`、`-18°`）之间切换，观察毛玻璃面板与配套 `DropShadow` 阴影层的实时合成效果。
+点击 `Next Preset` 同步切换左侧毛玻璃面板的背景模糊半径（`6px`、`12px`、`3px`）以及右侧 `DropShadow` + 3D 卡片的透视 Y 轴倾角（`+20°`、`0°`、`-20°`）。
 
 </template>
 
@@ -28,31 +28,49 @@
 
 ## 毛玻璃与投影阴影 {#backdrop-and-shadows}
 
-`DropShadow` 与 `DropGlow` 通过 `id("...")` 引用兄弟源节点。在 `Stack` 中把阴影 `View` 放在源 `View` 之前使其绘制在下层，再将 `BackgroundBlur` 直接挂在前景卡片上：
+`BackgroundBlur` 从当前渲染目标上已经绘制好的背景像素进行采样模糊。因此 `BackgroundBlur` 应直接挂载在背景之上的前景叠层 `View` 上，而不与会触发独立离屏缓冲的节点（如 `OffscreenRender`、`DropShadow` 源节点或 `WidgetTransform3D`）合挂在同一节点上。`DropShadow` 与 `DropGlow` 通过 `id("...")` 引用兄弟源节点；在 `Stack` 中将阴影 `View` 置于源 `View` 之前即可绘制在其下方：
 
 ```rust,ignore
 use mirui::prelude::*;
 use mirui::ui::widgets::{BackgroundBlur, DropShadow};
 
 ui! {
-    Stack (align: AlignItems::Center, justify: JustifyContent::Center) {
-        View (frame: (180, 72)) [
-            DropShadow::new(id("glass_card"))
-                .with_blur_radius(8)
-                .with_offset(0, 5)
-                .with_color(ColorToken::Shadow)
-                .with_opacity(96),
-        ]
-        View (
-            id: "glass_card",
-            frame: (180, 72),
-            bg_color: Color::rgba(255, 255, 255, 44),
-            border: (ColorToken::Outline, 1),
-            border_radius: 12
-        ) [
-            BackgroundBlur::new(8),
-        ] {
-            Text ("Frosted surface", font_size: 13)
+    Row (gap: 12) {
+        // 在已绘制背景之上直接叠加毛玻璃
+        Stack (grow: 1, align: AlignItems::Center, justify: JustifyContent::Center, clip_children: true) {
+            View (width: Dimension::FULL, height: Dimension::FULL, bg_color: ColorToken::Primary)
+            View (
+                frame: (140, 56),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                bg_color: Color::rgba(255, 255, 255, 52),
+                border: (Color::rgba(255, 255, 255, 140), 1),
+                border_radius: 10
+            ) [
+                BackgroundBlur::new(8),
+            ] {
+                Text ("Frosted surface", font_size: 13)
+            }
+        }
+        // 在兄弟源节点下方绘制 DropShadow
+        Stack (grow: 1, align: AlignItems::Center, justify: JustifyContent::Center) {
+            View (frame: (140, 56)) [
+                DropShadow::new(id("elevated_card"))
+                    .with_blur_radius(8)
+                    .with_offset(0, 5)
+                    .with_color(ColorToken::Shadow)
+                    .with_opacity(110),
+            ]
+            View (
+                id: "elevated_card",
+                frame: (140, 56),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                bg_color: ColorToken::Primary,
+                border_radius: 10
+            ) {
+                Text ("Cast shadow", font_size: 13, text_color: ColorToken::OnPrimary)
+            }
         }
     }
 };
