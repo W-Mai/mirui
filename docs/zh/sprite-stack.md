@@ -2,38 +2,7 @@
 
 `mirui-sprite-stack`（`extensions/sprite-stack`）是一个面向 `no_std + alloc` 的 2.5D 分层渲染扩展，可直接嵌入任意 `ui!` 树中。它同时支持 MIRX 图集资产（`SpriteStackAsset`）与零外部资源的程序化体素堆叠（`SolidStack`），支撑了 `Pixel Flight`、`Flux Run` 与 `Continuum` 等示例从桌面窗口到 `128×128` 嵌入式小屏的同构渲染。
 
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 260" role="img" aria-label="Sprite Stack 渲染管线">
-  <defs>
-    <linearGradient id="ss-in" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ef8a68"/><stop offset="1" stop-color="#ce422b"/></linearGradient>
-    <linearGradient id="ss-out" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2479c4"/><stop offset="1" stop-color="#00a38c"/></linearGradient>
-  </defs>
-  <rect x="1" y="1" width="1118" height="258" rx="22" fill="var(--vp-c-bg-soft)" stroke="var(--vp-c-divider)"/>
-  <text x="32" y="38" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600" letter-spacing="1.2">MIRUI-SPRITE-STACK 渲染管线</text>
-  <text x="32" y="64" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="20" font-weight="700">图集切片与程序化 SolidStack 共享同一受界深度场景</text>
-  <rect x="32" y="92" width="196" height="132" rx="14" fill="url(#ss-in)"/>
-  <text x="48" y="122" fill="#fff1ec" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">MODELS</text>
-  <text x="48" y="148" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">堆叠模型源</text>
-  <text x="48" y="172" fill="#fff1ec" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">MIRX 分层图集</text>
-  <text x="48" y="192" fill="#fff1ec" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">程序化 SolidStack</text>
-  <path d="M228 158H264" stroke="var(--vp-c-text-3)" stroke-width="2"/>
-  <rect x="266" y="92" width="218" height="132" rx="14" fill="var(--vp-c-bg)" stroke="var(--vp-c-divider)"/>
-  <text x="282" y="122" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">STAGE + CAMERA</text>
-  <text x="282" y="148" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">StackViewport</text>
-  <text x="282" y="172" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">FrameContent · Pose</text>
-  <text x="282" y="192" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">HeightField · RollMapping</text>
-  <path d="M484 158H520" stroke="var(--vp-c-text-3)" stroke-width="2"/>
-  <rect x="522" y="92" width="240" height="132" rx="14" fill="var(--vp-c-bg)" stroke="var(--vp-c-divider)"/>
-  <text x="538" y="122" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">TILE RASTER + PASS</text>
-  <text x="538" y="148" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">SceneLayers</text>
-  <text x="538" y="172" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">色彩 + Fixed 深度缓冲</text>
-  <text x="538" y="192" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">post_tile 深度后处理钩子</text>
-  <path d="M762 158H798" stroke="var(--vp-c-text-3)" stroke-width="2"/>
-  <rect x="800" y="92" width="288" height="132" rx="14" fill="url(#ss-out)"/>
-  <text x="816" y="122" fill="#d9fff6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">OUTPUT</text>
-  <text x="816" y="148" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">桌面与 Compact 输出</text>
-  <text x="816" y="172" fill="#e5fbff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">2× 整数倍率像素风渲染</text>
-  <text x="816" y="192" fill="#e5fbff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">32×32 分块扫描 · 零帧分配</text>
-</svg>
+<ArchFlow kind="sprite-stack-layers" />
 
 ## 插件注册与视口挂载 {#plugin-registration}
 

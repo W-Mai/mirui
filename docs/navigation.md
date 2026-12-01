@@ -1,32 +1,6 @@
 # Navigation paths {#navigation-paths}
 
-<div class="arch-diagram" role="img" aria-label="Comparison of mirui's three navigation and motion primitives: FollowBounds, NavigationStack, and PageView">
-  <svg viewBox="0 0 880 168" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <marker id="nav-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-        <path d="M0 0L8 4L0 8Z" fill="var(--site-blue-ink)" />
-      </marker>
-    </defs>
-    <rect x="16" y="20" width="268" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="32" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="11" font-weight="600">01 · FOLLOWBOUNDS</text>
-    <text x="32" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="14" font-weight="620">Layout-Delta Spring &amp; Tween</text>
-    <text x="32" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">FollowBounds::new(target)</text>
-    <text x="32" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">with_outset · with_transition</text>
-    <text x="32" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="11">Velocity-preserving mid-flight retarget</text>
-    <rect x="306" y="20" width="268" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="322" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="11" font-weight="600">02 · NAVIGATIONSTACK&lt;R&gt;</text>
-    <text x="322" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="14" font-weight="620">Retained Push / Pop Lifecycle</text>
-    <text x="322" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">NavigationPath::with_capacity</text>
-    <text x="322" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">push · pop · clear · CreatePage</text>
-    <text x="322" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="11">Restores hidden subtrees &amp; scroll state</text>
-    <rect x="596" y="20" width="268" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="612" y="46" fill="var(--logo-see)" font-family="var(--font-mono)" font-size="11" font-weight="600">03 · PAGEVIEW&lt;P&gt;</text>
-    <text x="612" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="14" font-weight="620">State-Driven Active Page</text>
-    <text x="612" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">PageView(page: ${state.page()})</text>
-    <text x="612" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">PageTransition::slide / fade</text>
-    <text x="612" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="11">Reversible &amp; zero-copy slide</text>
-  </svg>
-</div>
+<ArchFlow kind="navigation-motion" />
 
 ## Following widget bounds {#following-widget-bounds}
 

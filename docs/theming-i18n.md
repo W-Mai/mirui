@@ -2,25 +2,7 @@
 
 Built-in and custom widgets separate semantic color roles (`ColorToken`) from interaction overlays (`WidgetState`) and localize strings through a static translation table (`I18n` + `Locale`). Switching either the active theme or locale repaints affected widgets without rebuilding the component tree.
 
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 250" role="img" aria-label="Theme and I18n resolution flow">
-  <defs>
-    <linearGradient id="ti-left" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ef8a68"/><stop offset="1" stop-color="#ce422b"/></linearGradient>
-    <linearGradient id="ti-right" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2479c4"/><stop offset="1" stop-color="#00a38c"/></linearGradient>
-  </defs>
-  <rect x="1" y="1" width="1118" height="248" rx="22" fill="var(--vp-c-bg-soft)" stroke="var(--vp-c-divider)"/>
-  <text x="32" y="38" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600" letter-spacing="1.2">THEMING &amp; LOCALIZATION</text>
-  <text x="32" y="64" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="20" font-weight="700">Live palette swaps and static translation tables without tree rebuilds</text>
-  <rect x="32" y="90" width="504" height="126" rx="14" fill="url(#ti-left)"/>
-  <text x="50" y="120" fill="#fff1ec" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">THEME CHANNEL</text>
-  <text x="50" y="146" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">Theme · ColorToken · WidgetState</text>
-  <text x="50" y="170" fill="#fff1ec" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">ThemedColor resolves semantic tokens + Hovered / Pressed / Error / Disabled</text>
-  <text x="50" y="192" fill="#fff1ec" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">app.set_theme("ocean") · app.edit_theme(|t| ...) · commands.set_theme(...)</text>
-  <rect x="564" y="90" width="524" height="126" rx="14" fill="url(#ti-right)"/>
-  <text x="582" y="120" fill="#d9fff6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">I18N CHANNEL</text>
-  <text x="582" y="146" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">I18n · Locale · i18n_dirty_system</text>
-  <text x="582" y="170" fill="#e5fbff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Static (Locale, key, value) slice with EnUs fallback and tracked Signal</text>
-  <text x="582" y="192" fill="#e5fbff" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">i18n.set_locale(Locale::ZhCn) → marks Localized Text dirty</text>
-</svg>
+<ArchFlow kind="theming-i18n-layers" />
 
 ## Semantic palettes and `ColorToken` {#color-tokens}
 

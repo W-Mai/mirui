@@ -2,7 +2,7 @@
 
 `mirx` 是 mirui 用于 `IMAGE`、`FONT` 与 `FRAMES` 时间线的受检二进制资产容器。资产在构建期由 `cargo xtask gen-mirx` 编码并预检，在运行期通过统一的 `DecodeRequest` 显式约束几何尺寸、地址对齐、内存域与缓存一致性动作。
 
-![MIRX 受检媒体管线](../assets/readme-mirx.svg)
+<ArchFlow kind="mirx-container" />
 
 | 块类型 / API | 存储与编码方式 | 运行期内存模型 |
 | --- | --- | --- |

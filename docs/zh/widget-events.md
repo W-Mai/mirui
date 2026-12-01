@@ -2,38 +2,7 @@
 
 关于回调语法、自定义事件载荷、路由规则及容量配置，请参阅[事件与回调](events.md)。
 
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 246" role="img" aria-label="自定义控件 #[view] 生命周期与事件流">
-  <defs>
-    <linearGradient id="we-in" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ef8a68"/><stop offset="1" stop-color="#ce422b"/></linearGradient>
-    <linearGradient id="we-out" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2479c4"/><stop offset="1" stop-color="#00a38c"/></linearGradient>
-  </defs>
-  <rect x="1" y="1" width="1118" height="244" rx="22" fill="var(--vp-c-bg-soft)" stroke="var(--vp-c-divider)"/>
-  <text x="32" y="38" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600" letter-spacing="1.2">WIDGET #[view] 生命周期</text>
-  <text x="32" y="64" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="20" font-weight="700">挂载初始化、输入派发、订阅观察与自定义绘制</text>
-  <rect x="32" y="90" width="212" height="122" rx="14" fill="url(#we-in)"/>
-  <text x="48" y="118" fill="#fff1ec" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">1 · ATTACH</text>
-  <text x="48" y="144" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">attach = cb()</text>
-  <text x="48" y="168" fill="#fff1ec" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">安装焦点与命中测试组件</text>
-  <text x="48" y="188" fill="#fff1ec" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">绑定 TextDocument / Model</text>
-  <path d="M244 151H280" stroke="var(--vp-c-text-3)" stroke-width="2"/>
-  <rect x="282" y="90" width="244" height="122" rx="14" fill="var(--vp-c-bg)" stroke="var(--vp-c-divider)"/>
-  <text x="298" y="118" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">2 · INPUT &amp; GESTURES</text>
-  <text x="298" y="144" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">input = (tap, key)</text>
-  <text x="298" y="168" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">派发前先刷新过期命中几何</text>
-  <text x="298" y="188" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">按批次顺序执行 Tap → Key</text>
-  <path d="M526 151H562" stroke="var(--vp-c-text-3)" stroke-width="2"/>
-  <rect x="564" y="90" width="242" height="122" rx="14" fill="var(--vp-c-bg)" stroke="var(--vp-c-divider)"/>
-  <text x="580" y="118" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">3 · NOTIFY &amp; WATCH</text>
-  <text x="580" y="144" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">watch(...) · emit()</text>
-  <text x="580" y="168" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">发送强类型业务通知事件</text>
-  <text x="580" y="188" fill="var(--vp-c-text-2)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">view().with_systems([...])</text>
-  <path d="M806 151H842" stroke="var(--vp-c-text-3)" stroke-width="2"/>
-  <rect x="844" y="90" width="244" height="122" rx="14" fill="url(#we-out)"/>
-  <text x="860" y="118" fill="#d9fff6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">4 · PAINT</text>
-  <text x="860" y="144" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">PaintCtx 绘制</text>
-  <text x="860" y="168" fill="#e5fbff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">Q24.8 路径、文本与四边形</text>
-  <text x="860" y="188" fill="#e5fbff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">空体 #[view] 声明纯行为控件</text>
-</svg>
+<ArchFlow kind="widget-lifecycle" />
 
 <MiruiSnippet recipe="vector" label="#[view]" file="recipes.rs" height="240px">
 

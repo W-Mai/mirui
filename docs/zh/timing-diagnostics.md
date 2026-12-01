@@ -14,42 +14,7 @@ app.add_plugin(FpsSummaryPlugin::new(120).with_sink(|report| {
 }));
 ```
 
-<div class="arch-diagram" role="img" aria-label="从 App 操作入口经由 FrameTimings 六阶段测量到 256 样本环形窗口与有界 Capture 追踪流的诊断流水线">
-  <svg viewBox="0 0 940 184" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <marker id="td-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-        <path d="M0 0L8 4L0 8Z" fill="var(--site-blue-ink)" />
-      </marker>
-    </defs>
-    <rect x="16" y="20" width="208" height="144" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="30" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">01 · OPERATION TICK</text>
-    <text x="30" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">按需开启采样</text>
-    <text x="30" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">Tick · Update · Draw</text>
-    <text x="30" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">request_timings(true)</text>
-    <text x="30" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">无订阅时完全跳过时钟读取</text>
-    <path d="M224 92H244" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#td-arrow)" />
-    <rect x="250" y="20" width="208" height="144" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="264" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">02 · FRAMETIMINGS (6 PHASES)</text>
-    <text x="264" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">六阶段墙钟耗时测量</text>
-    <text x="264" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">input · systems · layout</text>
-    <text x="264" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">render · flush · seed</text>
-    <text x="264" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">phase_wall_nanos() -> u64</text>
-    <path d="M458 92H478" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#td-arrow)" />
-    <rect x="484" y="20" width="208" height="144" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="498" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">03 · FRAMESTATS RING</text>
-    <text x="498" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">256 样本环形统计</text>
-    <text x="498" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">avg · min · max · P99</text>
-    <text x="498" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">FpsSummaryPlugin</text>
-    <text x="498" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">回调频率与接受提交率</text>
-    <path d="M692 92H712" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#td-arrow)" />
-    <rect x="718" y="20" width="206" height="144" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="732" y="46" fill="var(--logo-see)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">04 · CAPTURE</text>
-    <text x="732" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">有界追踪事件流</text>
-    <text x="732" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">128 KiB / 8 KiB</text>
-    <text x="732" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">Chrome JSON</text>
-    <text x="732" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">满载时丢弃并记数，绝不扩容</text>
-  </svg>
-</div>
+<ArchFlow kind="frame-diagnostics" />
 
 `FpsSummaryPlugin::new(120)` 每完结 120 次 `App` 操作输出一份汇总报告。`Tick` 涵盖输入、系统、绘制与平台维护；将更新与重绘分开投递的宿主会分别产出 `Update` 与 `Draw` 样本；直接调用 `render`、`render_dirty` 或 `snapshot` 则产出 `Draw` 样本（`Tick` 内部嵌套的绘制归入该次 `Tick`，不会重复生成样本）。
 

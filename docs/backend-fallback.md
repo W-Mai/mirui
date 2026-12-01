@@ -90,42 +90,7 @@ Planning rounds the minimum RGBA row size up to the requested stride alignment. 
 
 ### Backend fallback and dirty-region rendering {#backend-fallback-and-dirty-region-rendering}
 
-<div class="arch-diagram" role="img" aria-label="Dirty-region planning, redraw strategies, flush lifecycle, and multi-buffer mirroring">
-  <svg viewBox="0 0 940 176" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <marker id="bf-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-        <path d="M0 0L8 4L0 8Z" fill="var(--site-blue-ink)" />
-      </marker>
-    </defs>
-    <rect x="16" y="20" width="208" height="136" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="30" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">01 · DAMAGE QUERY</text>
-    <text x="30" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">Invalidation &amp; Shifts</text>
-    <text x="30" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">app.dirty_regions()?</text>
-    <text x="30" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">Surface::persistence()</text>
-    <text x="30" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">Logical rects + scroll shifts</text>
-    <path d="M224 88H244" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#bf-arrow)" />
-    <rect x="250" y="20" width="208" height="136" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="264" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">02 · REDRAW PLAN</text>
-    <text x="264" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">Physical Strategy</text>
-    <text x="264" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">Adaptive (sparse / coalesce)</text>
-    <text x="264" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">BoundingBox (single rect)</text>
-    <text x="264" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">Clipped PhysicalRect&lt;u16&gt;</text>
-    <path d="M458 88H478" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#bf-arrow)" />
-    <rect x="484" y="20" width="208" height="136" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="498" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">03 · FLUSH LIFECYCLE</text>
-    <text x="498" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">Scoped Surface Transfer</text>
-    <text x="498" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">begin_flush() → flush(area)</text>
-    <text x="498" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">end_flush() / abort_flush()</text>
-    <text x="498" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">Renderer::flush() precedes end</text>
-    <path d="M692 88H712" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#bf-arrow)" />
-    <rect x="718" y="20" width="206" height="136" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="732" y="46" fill="var(--logo-see)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">04 · MIRROR</text>
-    <text x="732" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">Buffer Sync</text>
-    <text x="732" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">mirror_buffers</text>
-    <text x="732" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">shifts + redraw</text>
-    <text x="732" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">Rotating scanout</text>
-  </svg>
-</div>
+<ArchFlow kind="dirty-fallback-layers" />
 
 `Canvas::clear(&PhysicalRect, &Color)` replaces target pixels without blending, antialiasing, or logical scaling. The region is clipped to the current target; pixels outside it remain unchanged. Colors use straight RGBA at the API boundary and are encoded according to the target's alpha representation. Call it outside balanced `push_clip`/`pop_clip` scopes. Drawing state is preserved, and backend errors are reported by `flush()`. `Painter::clear` and composed backends use the same physical-coordinate contract.
 

@@ -1,32 +1,6 @@
 # 页面导航与物理动效 {#navigation-paths}
 
-<div class="arch-diagram" role="img" aria-label="mirui 三大导航与动效原语对比：FollowBounds、NavigationStack 与 PageView">
-  <svg viewBox="0 0 880 168" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <marker id="nav-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-        <path d="M0 0L8 4L0 8Z" fill="var(--site-blue-ink)" />
-      </marker>
-    </defs>
-    <rect x="16" y="20" width="268" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="32" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="11" font-weight="600">01 · FOLLOWBOUNDS</text>
-    <text x="32" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="14" font-weight="620">几何边界弹簧与补间跟随</text>
-    <text x="32" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">FollowBounds::new(target)</text>
-    <text x="32" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">with_outset · with_transition</text>
-    <text x="32" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="11">半途重定向保留当前速度</text>
-    <rect x="306" y="20" width="268" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="322" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="11" font-weight="600">02 · NAVIGATIONSTACK&lt;R&gt;</text>
-    <text x="322" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="14" font-weight="620">保留状态的压栈 / 弹栈导航</text>
-    <text x="322" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">NavigationPath::with_capacity</text>
-    <text x="322" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">push · pop · clear · CreatePage</text>
-    <text x="322" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="11">弹栈自动恢复后台子树与滚动位置</text>
-    <rect x="596" y="20" width="268" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="612" y="46" fill="var(--logo-see)" font-family="var(--font-mono)" font-size="11" font-weight="600">03 · PAGEVIEW&lt;P&gt;</text>
-    <text x="612" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="14" font-weight="620">状态驱动的活动单页容器</text>
-    <text x="612" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">PageView(page: ${state.page()})</text>
-    <text x="612" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="11.5">PageTransition::slide / fade</text>
-    <text x="612" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="11">可逆过渡与纯位移零拷贝滑动</text>
-  </svg>
-</div>
+<ArchFlow kind="navigation-motion" />
 
 ## 跟随控件几何边界 (`FollowBounds`) {#following-widget-bounds}
 

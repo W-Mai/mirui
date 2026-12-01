@@ -4,43 +4,6 @@
 
 `TextDocument` 负责存储 UTF-8 文本内容及其字节容量。`TextEditing` 将该文档绑定到单个编辑器的选区、焦点及输入处理流程上。`TextInput` 则负责绘制编辑器外观。自定义组件只需在同一实体上组合这几项能力，即可直接获得完整的编辑体验，而无需直接访问 `World` 或自行编写键盘处理逻辑。
 
-<div class="arch-diagram" role="img" aria-label="从共享 TextDocument 经由 TextEditing 与 TextInput 到原生或软件输入法会话的文本编辑器组合架构">
-  <svg viewBox="0 0 940 168" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <marker id="edit-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-        <path d="M0 0L8 4L0 8Z" fill="var(--site-blue-ink)" />
-      </marker>
-    </defs>
-    <rect x="16" y="20" width="208" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="30" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">01 · DOCUMENT MODEL</text>
-    <text x="30" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">共享 UTF-8 存储</text>
-    <text x="30" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">TextDocument · revision()</text>
-    <text x="30" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">set_capacity · replace</text>
-    <text x="30" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">独立于编辑器视图外观</text>
-    <path d="M224 84H244" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#edit-arrow)" />
-    <rect x="250" y="20" width="208" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="264" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">02 · EDITING STATE</text>
-    <text x="264" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">选区与输入处理</text>
-    <text x="264" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">TextEditing · TextSelection</text>
-    <text x="264" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">Changed · Submitted</text>
-    <text x="264" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">各编辑器独立光标与预编辑</text>
-    <path d="M458 84H478" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#edit-arrow)" />
-    <rect x="484" y="20" width="208" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="498" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">03 · APPEARANCE</text>
-    <text x="498" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">视觉字形段与光标</text>
-    <text x="498" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">TextInput · Placeholder</text>
-    <text x="498" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">attach = callback()</text>
-    <text x="498" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">零冗余文本副本</text>
-    <path d="M692 84H712" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#edit-arrow)" />
-    <rect x="718" y="20" width="206" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="732" y="46" fill="var(--logo-see)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">04 · IME BRIDGE</text>
-    <text x="732" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">会话与按键</text>
-    <text x="732" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">TextInputSession</text>
-    <text x="732" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">preedit · commit</text>
-    <text x="732" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">原生 / 软件输入法</text>
-  </svg>
-</div>
-
 在编辑器内按下并拖拽会将选区锚点（anchor）固定在起始光标位置，并随指针移动扩展另一端点。松开指针或取消手势都会保留已选中的范围。若拖拽途中编辑器失去焦点，或其文本内容、选区被外部修改，拖拽选区会立即中止。除非节点上已显式指定触摸策略，否则编辑器默认挂载 `TouchAction::PanY`，从而将水平拖拽留给文本选区，同时把垂直拖拽交还给外层可滚动祖先容器。
 
 调用 `commands.selection().select_all(editor)` 即可全选目标编辑器的整篇文档，且不会改变当前的键盘焦点。其中 `editor` 是目标节点实体；`TextEditing` 为自身（包括挂载了 `TextEditing` 的自定义编辑器）提供全选实现。共享同一文档的其他编辑器仍保留各自独立的选区。工具栏容器可以挂载 `PointerFocus::Preserve`，以免点击工具栏按钮时夺走编辑器的焦点。选区变更依然通过现有的 `SelectionChanged` 通知对外广播。

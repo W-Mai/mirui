@@ -12,43 +12,6 @@ Tap `Select All` then `Copy`, `Cut`, or `Paste` (each button carries `PointerFoc
 
 </MiruiSnippet>
 
-<div class="arch-diagram" role="img" aria-label="Clipboard lifecycle across command dispatch, selection inspection and export, host bridge, and commit notification">
-  <svg viewBox="0 0 940 168" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <marker id="clip-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-        <path d="M0 0L8 4L0 8Z" fill="var(--site-blue-ink)" />
-      </marker>
-    </defs>
-    <rect x="16" y="20" width="208" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="30" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">01 · COMMAND / SHORTCUT</text>
-    <text x="30" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">Explicit Target &amp; Order</text>
-    <text x="30" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">copy · cut · paste(editor)</text>
-    <text x="30" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">Ctrl/Cmd + A / C / X / V</text>
-    <text x="30" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">Fixes entity &amp; row binding</text>
-    <path d="M224 84H244" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#clip-arrow)" />
-    <rect x="250" y="20" width="208" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="264" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">02 · INSPECT &amp; EXPORT</text>
-    <text x="264" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">Context &amp; Snapshot</text>
-    <text x="264" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">InspectSelection</text>
-    <text x="264" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">CopySelection</text>
-    <text x="264" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">Revision-guarded export</text>
-    <path d="M458 84H478" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#clip-arrow)" />
-    <rect x="484" y="20" width="208" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="498" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">03 · HOST BRIDGE</text>
-    <text x="498" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">Sync or Async I/O</text>
-    <text x="498" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">Surface::write_clipboard</text>
-    <text x="498" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">Surface::read_clipboard</text>
-    <text x="498" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">Multi-MIME &amp; format checks</text>
-    <path d="M692 84H712" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#clip-arrow)" />
-    <rect x="718" y="20" width="206" height="128" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="732" y="46" fill="var(--logo-see)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">04 · COMMIT &amp; NOTIFY</text>
-    <text x="732" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">Apply &amp; Receipt</text>
-    <text x="732" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">Cut / PasteSelection</text>
-    <text x="732" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">ClipboardFinished</text>
-    <text x="732" y="134" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">Atomic edit after receipt</text>
-  </svg>
-</div>
-
 ```rust,ignore
 Button () [PointerFocus::Preserve, Text::label("Copy")]
 on Tap {

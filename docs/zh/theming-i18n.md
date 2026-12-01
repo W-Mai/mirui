@@ -2,25 +2,7 @@
 
 内置与自定义控件将语义颜色角色（`ColorToken`）与交互状态叠加（`WidgetState`）分离，并通过静态翻译表（`I18n` + `Locale`）管理多语言文本。运行期切换主题或语言时仅标记受影响节点重绘，无需重建组件树。
 
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 250" role="img" aria-label="主题与国际化解析流程">
-  <defs>
-    <linearGradient id="ti-left" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ef8a68"/><stop offset="1" stop-color="#ce422b"/></linearGradient>
-    <linearGradient id="ti-right" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2479c4"/><stop offset="1" stop-color="#00a38c"/></linearGradient>
-  </defs>
-  <rect x="1" y="1" width="1118" height="248" rx="22" fill="var(--vp-c-bg-soft)" stroke="var(--vp-c-divider)"/>
-  <text x="32" y="38" fill="var(--vp-c-text-2)" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600" letter-spacing="1.2">THEMING &amp; LOCALIZATION</text>
-  <text x="32" y="64" fill="var(--vp-c-text-1)" font-family="ui-sans-serif,system-ui,sans-serif" font-size="20" font-weight="700">运行期实时换肤与零堆分配多语言切换</text>
-  <rect x="32" y="90" width="504" height="126" rx="14" fill="url(#ti-left)"/>
-  <text x="50" y="120" fill="#fff1ec" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">THEME CHANNEL</text>
-  <text x="50" y="146" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">Theme · ColorToken · WidgetState</text>
-  <text x="50" y="170" fill="#fff1ec" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">ThemedColor 解析语义令牌并自动叠加 Hovered / Pressed / Error / Disabled</text>
-  <text x="50" y="192" fill="#fff1ec" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">app.set_theme("ocean") · app.edit_theme(|t| ...) · commands.set_theme(...)</text>
-  <rect x="564" y="90" width="524" height="126" rx="14" fill="url(#ti-right)"/>
-  <text x="582" y="120" fill="#d9fff6" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11" font-weight="600">I18N CHANNEL</text>
-  <text x="582" y="146" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" font-weight="700">I18n · Locale · i18n_dirty_system</text>
-  <text x="582" y="170" fill="#e5fbff" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12">静态 (Locale, key, value) 切片，缺键回退 EnUs 并由 Signal 驱动更新</text>
-  <text x="582" y="192" fill="#e5fbff" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11">i18n.set_locale(Locale::ZhCn) → 标记全部 Localized Text 为 Dirty</text>
-</svg>
+<ArchFlow kind="theming-i18n-layers" />
 
 ## 语义色板与 `ColorToken` {#color-tokens}
 

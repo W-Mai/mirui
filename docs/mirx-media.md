@@ -2,7 +2,7 @@
 
 `mirx` is mirui's checked binary container for `IMAGE`, `FONT`, and `FRAMES` timelines. Assets are encoded and preflighted at build time with `cargo xtask gen-mirx`, then decoded at runtime under explicit `DecodeRequest` geometry, alignment, memory-placement, and cache-coherency contracts.
 
-![MIRX checked media pipeline](./assets/readme-mirx.svg)
+<ArchFlow kind="mirx-container" />
 
 | Chunk / API | Storage & Coding | Runtime Memory Model |
 | --- | --- | --- |

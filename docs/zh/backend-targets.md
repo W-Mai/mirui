@@ -2,43 +2,6 @@
 
 `mirui::render::BackendTarget` 描述原生离屏输出存储（native output storage）与数据源持有的 CPU 回读（readback）能力。它是面向渲染后端开发者的扩展接口；上层应用与自定义控件则统一通过 `Texture` 与 `Outputs` 消费离屏输出。
 
-<div class="arch-diagram" role="img" aria-label="从 TargetPlan 经由工作集预算准入与 BackendTarget 存储到 ThreadOwner::collect() 退役回收的渲染目标管线">
-  <svg viewBox="0 0 940 184" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <marker id="bt-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
-        <path d="M0 0L8 4L0 8Z" fill="var(--site-blue-ink)" />
-      </marker>
-    </defs>
-    <rect x="16" y="20" width="208" height="144" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="30" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">01 · TARGETPLAN</text>
-    <text x="30" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">存储与回读规划</text>
-    <text x="30" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">PlaneLayout · TargetAlpha</text>
-    <text x="30" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">storage + readback_bytes</text>
-    <text x="30" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">界定工作区与中转缓冲上限</text>
-    <path d="M224 92H244" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#bt-arrow)" />
-    <rect x="250" y="20" width="208" height="144" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="264" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">02 · BUDGET ADMISSION</text>
-    <text x="264" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">工作集预算准入</text>
-    <text x="264" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">保护待决输出保守工作集</text>
-    <text x="264" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">retain_storage(receipt)</text>
-    <text x="264" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">CPU 与原生目标择优准入</text>
-    <path d="M458 92H478" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#bt-arrow)" />
-    <rect x="484" y="20" width="208" height="144" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="498" y="46" fill="var(--site-blue-ink)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">03 · BACKENDTARGET</text>
-    <text x="498" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">Software / SDL-GPU / WGPU</text>
-    <text x="498" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">Rebuild / Incremental</text>
-    <text x="498" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">同设备直采或按需回读</text>
-    <text x="498" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">校验设备身份与资源代数</text>
-    <path d="M692 92H712" stroke="var(--site-blue-ink)" stroke-width="1.5" marker-end="url(#bt-arrow)" />
-    <rect x="718" y="20" width="206" height="144" rx="12" fill="var(--site-panel)" stroke="var(--site-rule-strong)" />
-    <text x="732" y="46" fill="var(--logo-see)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">04 · RETIREMENT</text>
-    <text x="732" y="70" fill="var(--site-ink)" font-family="var(--font-ui)" font-size="13.2" font-weight="620">ThreadOwner 回收</text>
-    <text x="732" y="94" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">ThreadOwner::collect()</text>
-    <text x="732" y="114" fill="var(--site-muted)" font-family="var(--font-mono)" font-size="10.5">安全所属线程边界销毁</text>
-    <text x="732" y="138" fill="var(--site-faint)" font-family="var(--font-ui)" font-size="10.5">释放底层资源与回执配额</text>
-  </svg>
-</div>
-
 | 渲染后端 | 底层存储 (`Backing Storage`) | 线程归属 (`Thread Ownership`) | 回读支持 (`Readback Support`) | 目标预算范围 (`Target Budget Scope`) |
 | --- | --- | --- | --- | --- |
 | `Software (CPU)` | 经校验的 CPU 字节平面（直通 RGBA 或指定格式） | 跨线程可移交（启用 `sync` 时实现 `Send + Sync`） | 零拷贝常驻像素借用（`Texture::pixels`） | 共享 `Outputs` 离屏池账本（含像素与绘制工作区） |
