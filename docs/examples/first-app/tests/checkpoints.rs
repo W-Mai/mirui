@@ -440,3 +440,71 @@ fn sim_testing_replays_three_anchored_taps() {
         "SimTimeline should deliver anchored taps to +1 Target button"
     );
 }
+
+#[test]
+fn effects_glass_renders_on_odd_fractional_viewports_across_all_presets() {
+    for (w, h) in [(471_u16, 230_u16), (287, 230), (452, 313)] {
+        let mut app = App::headless(w, h);
+        install_named_recipe(&mut app, Recipe::EffectsGlass, false, None);
+        app.add_system(sim_input_system::system());
+        assert!(!app.tick(), "{w}x{h} tick");
+        app.render().unwrap();
+
+        let btn_rect = app
+            .world
+            .query::<Button>()
+            .iter()
+            .next()
+            .map(|(e, _)| app.world.get::<ComputedRect>(e).unwrap().0)
+            .expect("Next Preset button");
+        let cx = btn_rect.x + btn_rect.w / Fixed::from_int(2);
+        let cy = btn_rect.y + btn_rect.h / Fixed::from_int(2);
+
+        for preset in 0..3 {
+            let before = app
+                .snapshot()
+                .unwrap()
+                .unwrap()
+                .pixels()
+                .unwrap()
+                .unwrap()
+                .bytes()
+                .to_vec();
+            app.add_resource(SimulatedInput::new(vec![
+                SimCommand::at(
+                    0,
+                    InputEvent::PointerDown {
+                        id: 0,
+                        kind: PointerKind::Mouse,
+                        x: cx,
+                        y: cy,
+                    },
+                ),
+                SimCommand::at(
+                    0,
+                    InputEvent::PointerUp {
+                        id: 0,
+                        kind: PointerKind::Mouse,
+                        x: cx,
+                        y: cy,
+                    },
+                ),
+            ]));
+            assert!(!app.tick(), "{w}x{h} preset {preset} tick");
+            app.render_dirty().unwrap();
+            let after = app
+                .snapshot()
+                .unwrap()
+                .unwrap()
+                .pixels()
+                .unwrap()
+                .unwrap()
+                .bytes()
+                .to_vec();
+            assert_ne!(
+                before, after,
+                "effects-glass@{w}x{h} preset {preset} must update via render_dirty()"
+            );
+        }
+    }
+}

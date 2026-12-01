@@ -462,6 +462,7 @@ fn draw_tree_content(
                 off,
                 entity,
                 &tf,
+                true,
                 preparation,
                 output_plan,
             )?
@@ -476,6 +477,7 @@ fn draw_tree_content(
                 off,
                 entity,
                 &tf,
+                false,
                 preparation,
                 output_plan,
             )?
@@ -849,6 +851,7 @@ fn draw_prepared_output(
     off: ui::OffscreenRender,
     entity: Entity,
     outer_tf: &Transform,
+    projective: bool,
     preparation: Option<&PreparedPaint>,
     output_plan: Option<&output_plan::TexturePlan>,
 ) -> Result<bool, RenderError> {
@@ -879,11 +882,16 @@ fn draw_prepared_output(
             x == crate::types::Fixed64::from_int(x.to_int())
                 && y == crate::types::Fixed64::from_int(y.to_int())
         });
-        let quad = if integral
-            && matches!(
-                outer_tf.classify(),
-                crate::types::TransformClass::Identity | crate::types::TransformClass::Translate
-            ) {
+        // Projective requests carry `tf_3d` on `DrawRequest::projective` and must
+        // keep `quad: None` so backends compose `projective * outer_tf` over `(pos, size)`
+        // rather than failing `DrawRequest::validate_projection()`.
+        let quad = if projective
+            || (integral
+                && matches!(
+                    outer_tf.classify(),
+                    crate::types::TransformClass::Identity
+                        | crate::types::TransformClass::Translate
+                )) {
             None
         } else {
             Some(corners)
