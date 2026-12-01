@@ -48,6 +48,7 @@ pub fn build_widgets(path: PathId) {
             View (
                 id: "compact_curve_text_footer",
                 frame: (Dimension::FULL, 18),
+                align: AlignItems::Center,
                 padding: (10, 3),
                 bg_color: PANEL,
                 border: (BORDER, 1),

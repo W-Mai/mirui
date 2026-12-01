@@ -148,6 +148,24 @@ fn embedded_layout_uses_bitmap_text_and_constant_path_window() {
             .bytes()
             .is_empty()
     );
+
+    let footer = app.world.find_by_id("compact_curve_text_footer").unwrap();
+    let footer_label = app
+        .world
+        .find_by_id("compact_curve_text_footer_label")
+        .unwrap();
+    let footer_rect = app.world.get::<crate::ui::ComputedRect>(footer).unwrap().0;
+    let label_rect = app
+        .world
+        .get::<crate::ui::ComputedRect>(footer_label)
+        .unwrap()
+        .0;
+    let top_margin = label_rect.y - footer_rect.y;
+    let bottom_margin = (footer_rect.y + footer_rect.h) - (label_rect.y + label_rect.h);
+    assert!(
+        (top_margin - bottom_margin).abs() <= Fixed::ONE,
+        "footer label should be vertically centered: footer={footer_rect:?}, label={label_rect:?}"
+    );
 }
 
 #[test]
