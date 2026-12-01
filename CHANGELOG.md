@@ -7,12 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-12-01
+
 ### Added
 
-- Declare reusable widget styles with `style!` and apply them through `ui!` or the Button and Text builders.
+- Declare reusable widget styles with `style!` (including `const style!()`), compose presets with tuple syntax, and apply built-in `StylePreset` constants (`FILL`, `FILL_W`, `FILL_H`, `CENTER`, `EXPAND`, `OVERLAY`) through `ui!` or the Button and Text builders.
 - Inherit font stacks, font sizes, and text colours through UI parents for layout and painting.
 - Bind reusable styles to reactive values and restore defaults for fields withdrawn by a binding.
 - Register stylesheet classes at startup or runtime and select them with static or reactive class lists.
+- Add `FlexDirection::Stack`, `Stack`, `Spacer`, `Dimension::FULL`, `const` `Padding` constructors (`Padding::all`, `Padding::hv`), `StyleBuilder::border_color`, and `Fixed` comparisons with `i32`.
+- Add `frame:`, `padding:`, `border:`, `text_align:`, `text_wrap:`, `overflow:`, and `max_lines:` shorthands plus implicit `Position::Absolute` for `left:` / `top:` in `ui!` and `style!`, and add `const` `ParagraphStyle` builders (`label_start`, `label_end`, `with_*`).
+- Hug container content bottom-up with per-axis upward flex propagation, and default `App::spawn_root()`, `NavigationStack`, and `PageView` page hosts to `FlexDirection::Stack` with `AlignItems::Stretch`.
+- Expose face axis and side in `SolidStack::draw_faces` and add a `post_tile` color-pass hook to `SceneLayers` in `mirui-sprite-stack`.
+- Add Continuum, a fixed-point 12-world SpriteStack highway demo with desktop and Compact modes, 8 depth styles, camera and settings drawers, and audio cues; overhaul Flux Run harbors, districts, and gameplay.
+- Add the versioned interactive manual with runnable chapter previews and bilingual English/Chinese reference guides covering porting, layout, MIRX, SpriteStack, audio, theming, and i18n.
 
 ### Performance
 
@@ -30,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Flux Run autoplay approaches ramp-side cores through a route wide enough for towing.
+- Preserve `scroll_claimed` across `PointerUp` so fast scroll drags do not trigger a `Tap` gesture.
+- Fix `AlignItems::Stretch` cross-axis sizing and allow style presets on generic components in `ui!`.
+- Render closed voxel surfaces and make near-plane edge clipping direction-independent in `mirui-sprite-stack`.
+- Vertically center the footer label in `curve_text_compact`.
 
 ## [0.57.0] - 2026-11-23
 
