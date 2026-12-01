@@ -6,11 +6,13 @@ title: Common patterns
 
 # Common patterns
 
-Self-contained examples covering reactive thresholds, flex sizing, spring-driven selection rings, custom vector views, curve text, and scrollable viewports.
+Twelve self-contained interactive patterns organized into four groups: state and layout, interaction and controls, visual effects and vector graphics, and typography, 2.5D media, and audio.
 
 ---
 
-## Reactive state & threshold styling {#reactive}
+## State & layout {#group-state-layout}
+
+### Reactive state & threshold styling {#reactive}
 
 Drive a numeric readout, a percentage bar width, and a threshold color from one observed integer field without manual callbacks.
 
@@ -30,9 +32,9 @@ Marking `level` with `#[observe]` generates the `gauge.level()` getter. Both `wi
 
 ---
 
-## Flex sizing & space distribution {#layout}
+### Flex sizing & space distribution {#layout}
 
-Toggle a primary card between compact and expanded widths while its sibling claims the remaining row space with `grow: 1.0`.
+Toggle a primary card between compact and expanded widths while its sibling claims the remaining row space with `grow: 1`.
 
 <MiruiSnippet recipe="layout" label="Flexbox" file="recipes.rs" height="240px">
 
@@ -40,17 +42,55 @@ Toggle a primary card between compact and expanded widths while its sibling clai
 
 <template #exercise>
 
-Tap `Toggle width`, or drag the circular grip at the bottom-right corner to resize the viewport and see `grow: 1.0` in action.
+Tap `Toggle width`, or drag the circular grip at the bottom-right corner to resize the viewport and see `grow: 1` in action.
 
 </template>
 
 </MiruiSnippet>
 
-Explicit dimensions (`Dimension::px`) coexist with flex distribution (`grow: 1.0`). When the reactive width changes, layout invalidates only the affected row.
+Explicit dimensions (`Dimension::px`) coexist with flex distribution (`grow: 1`). When the reactive width changes, layout invalidates only the affected row.
 
 ---
 
-## Spring selection rings (`FollowBounds`) {#spring}
+### Theme palette & live locale switching {#theme-i18n}
+
+Swap `Theme` semantic roles (`ColorToken`) and active `Locale` strings at runtime without rebuilding the UI tree.
+
+<MiruiSnippet recipe="theme-i18n" label="Theme & I18n" file="recipes.rs" height="220px">
+
+<template #exercise>
+
+Click `Cycle Theme` to switch between Light, Dark, and Warm themes, or `Toggle Locale` to switch live copy between English and Chinese via `t!()`.
+
+</template>
+
+</MiruiSnippet>
+
+`ColorToken` resolves against the active `Theme` during paint, while `i18n.locale_signal()` propagates locale changes to every `Text` reading `t!()` inside `${ ... }`.
+
+---
+
+## Interaction & controls {#group-interaction-controls}
+
+### Interactive form controls {#controls}
+
+Combine `Switch`, `Checkbox`, `Slider`, `ProgressBar`, and a reset `Button` bound to one shared `#[model]`.
+
+<MiruiSnippet recipe="controls-gallery" label="Built-in Controls" file="recipes.rs" height="230px">
+
+<template #exercise>
+
+Toggle the `Switch` and `Checkbox`, drag the `Slider` to update the `ProgressBar`, or click `Reset` to restore defaults.
+
+</template>
+
+</MiruiSnippet>
+
+Built-in controls emit typed `Changed` / `ValueChanged` events that mutate observed model fields; sibling indicators subscribe automatically with zero manual invalidation.
+
+---
+
+### Spring selection rings (`FollowBounds`) {#spring}
 
 Float a selection frame above a row of variable-width buttons so rapid taps retarget mid-flight while preserving velocity.
 
@@ -70,7 +110,47 @@ Tap quickly across `MCU`, `Desktop`, and `Web`—the outline reverses and resize
 
 ---
 
-## Custom vector widgets (`#[view]`) {#vector}
+### Animated scroll containers (`ScrollOffset`) {#scroll}
+
+Drive a clipped scroll container with `commands.scroll_to` and `ScrollConfig::with_transition` while keeping direct pointer and wheel scrolling active.
+
+<MiruiSnippet recipe="scroll" label="ScrollOffset" file="recipes.rs" height="240px">
+
+<<< @/examples/first-app/src/recipes.rs#recipe-scroll{rust}
+
+<template #exercise>
+
+Tap `Top (#1)`, `Middle (#4)`, or `Bottom (#7)` to smoothly scroll the container to that offset, or drag/wheel inside the list directly.
+
+</template>
+
+</MiruiSnippet>
+
+Attaching `ScrollOffset::default()` and `ScrollConfig::default().with_transition(...)` turns a `Column(clip_children: true)` into a scrollable viewport; `commands.scroll_to(list, offset)` animates the container along that transition and redirects mid-flight if tapped again.
+
+---
+
+## Effects & vector graphics {#group-effects-vector}
+
+### Frosted glass, shadows & 3D perspective (`WidgetTransform3D`) {#effects-glass}
+
+Combine backdrop blur (`BackgroundBlur`), cast shadows (`DropShadow`), and Q48.16 perspective rotation (`WidgetTransform3D`) inside a single layout.
+
+<MiruiSnippet recipe="effects-glass" label="Effects & 3D Tilt" file="recipes.rs" height="230px">
+
+<template #exercise>
+
+Click `Next Preset` to cycle backdrop blur radius (`6px`, `12px`, `3px`) and Y-axis perspective tilt (`+20°`, `0°`, `-20°`) with live `DropShadow` updates.
+
+</template>
+
+</MiruiSnippet>
+
+Keep `BackgroundBlur` on a sibling overlay above the backdrop content rather than on an offscreen-isolated `DropShadow` or `WidgetTransform3D` node, and reserve a `ProjectiveFallback` workspace on `WebCanvasRendererFactory` / `SdlGpuFactory`.
+
+---
+
+### Custom vector widgets (`#[view]`) {#vector}
 
 Author a custom widget tag for `ui!` that strokes static vector paths scaled to the widget's layout box.
 
@@ -90,7 +170,27 @@ Tap any of the three tiles to cycle its stroke width (`2 px → 3 px → 4 px`) 
 
 ---
 
-## Text along Bézier curves (`TextPath`) {#curve}
+### Fill rules, gradients & icons (`FillPath`) {#vector-paint}
+
+Switch between `FillRule::NonZero` and `FillRule::EvenOdd` winding rules and toggle solid vs `Paint::LinearGradient` fills alongside a compile-time `Icon`.
+
+<MiruiSnippet recipe="vector-paint" label="FillRule & Gradient" file="recipes.rs" height="200px">
+
+<template #exercise>
+
+Click `FillRule` to open or fill the star's center pentagon, and `Gradient` to swap between `Paint::Color` and `Paint::LinearGradient`.
+
+</template>
+
+</MiruiSnippet>
+
+A custom `#[view]` reading model fields inside paint must list every observed field in `model!(component.state, watch(even_odd, gradient))` so `render_dirty()` repaints only the affected canvas rectangle.
+
+---
+
+## Typography, 2.5D media & audio {#group-media-audio}
+
+### Text along Bézier curves (`TextPath`) {#curve}
 
 Place shaped text along a static or reactive vector curve and slide its leading offset without copying path commands.
 
@@ -110,20 +210,36 @@ Tap `Slide +18` to advance the text along the wave, or tap `Flip wave` to switch
 
 ---
 
-## Animated scroll containers (`ScrollOffset`) {#scroll}
+### 2.5D voxel sprite stack with spring yaw {#sprite-stack}
 
-Drive a clipped scroll container with `commands.scroll_to` and `ScrollConfig::with_transition` while keeping direct pointer and wheel scrolling active.
+Render a 12-layer pixel-art starfighter in a fixed `96 × 54` offscreen buffer, rotate its yaw smoothly with `#[animate]` + `SNAPPY` `Spring`, and apply crisp post-pass pixel outlines.
 
-<MiruiSnippet recipe="scroll" label="ScrollOffset" file="recipes.rs" height="240px">
-
-<<< @/examples/first-app/src/recipes.rs#recipe-scroll{rust}
+<MiruiSnippet recipe="sprite-stack-demo" label="Sprite Stack + Spring" file="recipes.rs" height="230px">
 
 <template #exercise>
 
-Tap `Top (#1)`, `Middle (#4)`, or `Bottom (#7)` to smoothly scroll the container to that offset, or drag/wheel inside the list directly.
+Click `Yaw -45°` or `Yaw +45°` rapidly to see the `SNAPPY` spring retarget mid-flight, or click `Post Pass` to cycle `None`, `Ink Outline`, and `Woodblock`.
 
 </template>
 
 </MiruiSnippet>
 
-Attaching `ScrollOffset::default()` and `ScrollConfig::default().with_transition(...)` turns a `Column(clip_children: true)` into a scrollable viewport; `commands.scroll_to(list, offset)` animates the container along that transition and redirects mid-flight if tapped again.
+`#[animate(component = AnimateVoxelYaw)]` interpolates the yaw angle inside Mirui's `Animation` stage and marks the widget visually dirty automatically, keeping pixel rasterization decoupled from input handlers.
+
+---
+
+### Polyphonic integer PCM synth & soundtrack {#audio-synth}
+
+Trigger low-latency static SFX cues (`AudioBank`) and loop a multi-track chiptune `Score` through the `no_std` integer `AudioMixer`.
+
+<MiruiSnippet recipe="audio-synth" label="AudioPlugin" file="recipes.rs" height="210px">
+
+<template #exercise>
+
+Tap `Tap`, `Chime`, or `Bass` to fire polyphonic synth cues, toggle `Play BGM` for a looping chiptune score, or mute and adjust master gain.
+
+</template>
+
+</MiruiSnippet>
+
+`AudioPlugin` owns the audio sink and mixer on the application thread while `AudioHandle` exposes non-blocking `play()`, `play_score()`, `set_volume()`, and `set_muted()` calls inside `#[event]` handlers.
