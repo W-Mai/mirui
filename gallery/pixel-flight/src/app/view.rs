@@ -11,7 +11,7 @@ use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign};
 use mirui_sprite_stack::StackViewport;
 
-pub(super) const FLIGHT_FONT: FontToken = FontToken::Custom("pixel-flight-ui");
+pub(super) const FLIGHT_FONT: FontToken = FontToken::custom("pixel-flight-ui");
 
 #[mirui::compose]
 pub(super) fn build_widgets(model: model!(FlightModel), profile: Profile) {
@@ -23,7 +23,7 @@ pub(super) fn build_widgets(model: model!(FlightModel), profile: Profile) {
             &mirx::reader::PayloadLimits::HOST,
         )
         .expect("bundled pixel UI font");
-        res!(FontManager).with(|fonts| fonts.add_static(FLIGHT_FONT.cache_key(), font));
+        res!(FontManager).with(|fonts| fonts.add_static(FLIGHT_FONT, font));
     }
     if !res!(optional MonoClock).with(|clock| clock.is_some()) {
         res!().insert(MonoClock::from_time_source());

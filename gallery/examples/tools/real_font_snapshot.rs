@@ -18,12 +18,12 @@ use mirui::ui::render_system;
 use mirui::ui::widgets::Text;
 
 const FONT_BYTES: &[u8] = include_bytes!("../../../src/gallery/demos/assets/misans_ui.mirx");
-const FONT: FontToken = FontToken::Custom("real_font_snapshot");
+const FONT: FontToken = FontToken::custom("real_font_snapshot");
 const SIZES: [u16; 8] = [10, 12, 14, 18, 24, 36, 48, 96];
 
 #[compose]
 fn font_panel(font: Font) {
-    res!(FontManager).with(|manager| manager.add_static(FONT.cache_key(), font));
+    res!(FontManager).with(|manager| manager.add_static(FONT, font));
     ui! {
         walk SIZES.iter() with size {
             Row (

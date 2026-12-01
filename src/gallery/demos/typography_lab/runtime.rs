@@ -4,13 +4,13 @@ use crate::render::font::FontStack;
 use crate::render::font::{Font, FontManager};
 use crate::ui::widgets::text::FontFeature;
 
-pub(super) const UI: FontToken = FontToken::Custom("typography_ui");
-pub(super) const CJK: FontToken = FontToken::Custom("typography_cjk");
-pub(super) const ARABIC: FontToken = FontToken::Custom("typography_arabic");
-pub(super) const DEVANAGARI: FontToken = FontToken::Custom("typography_devanagari");
-pub(super) const THAI: FontToken = FontToken::Custom("typography_thai");
-pub(super) const ELLIPSIS: FontToken = FontToken::Custom("typography_ellipsis");
-pub(super) const FALLBACKS: [FontToken; 5] = [CJK, ARABIC, DEVANAGARI, THAI, ELLIPSIS];
+pub(super) const UI: FontToken = FontToken::custom("typography_ui");
+pub(super) const CJK: FontToken = FontToken::custom("typography_cjk");
+pub(super) const ARABIC: FontToken = FontToken::custom("typography_arabic");
+pub(super) const DEVANAGARI: FontToken = FontToken::custom("typography_devanagari");
+pub(super) const THAI: FontToken = FontToken::custom("typography_thai");
+pub(super) const ELLIPSIS: FontToken = FontToken::custom("typography_ellipsis");
+pub(super) static FALLBACKS: [FontToken; 5] = [CJK, ARABIC, DEVANAGARI, THAI, ELLIPSIS];
 pub(super) const FEATURES_OFF: [FontFeature; 2] =
     [FontFeature::new(*b"liga", 0), FontFeature::new(*b"kern", 0)];
 pub(super) const LIVE_SAMPLE: &str = "office AVATAR · 中文字体排版 · مرحبا · किरण · ภาษาไทย";
@@ -25,15 +25,12 @@ fn font(bytes: &'static [u8], family: &'static str) -> Font {
 #[compose]
 pub(crate) fn register_fonts() {
     res!(FontManager).with(|manager| {
-        manager.add_static(UI.cache_key(), font(UI_FONT, "MiSans UI"));
-        manager.add_static(CJK.cache_key(), font(CJK_FONT, "MiSans CJK"));
-        manager.add_static(ARABIC.cache_key(), font(ARABIC_FONT, "MiSans Arabic"));
-        manager.add_static(
-            DEVANAGARI.cache_key(),
-            font(DEVANAGARI_FONT, "Noto Sans Devanagari"),
-        );
-        manager.add_static(THAI.cache_key(), font(THAI_FONT, "Noto Sans Thai"));
-        manager.add_static(ELLIPSIS.cache_key(), font(ELLIPSIS_FONT, "Noto Sans"));
+        manager.add_static(UI, font(UI_FONT, "MiSans UI"));
+        manager.add_static(CJK, font(CJK_FONT, "MiSans CJK"));
+        manager.add_static(ARABIC, font(ARABIC_FONT, "MiSans Arabic"));
+        manager.add_static(DEVANAGARI, font(DEVANAGARI_FONT, "Noto Sans Devanagari"));
+        manager.add_static(THAI, font(THAI_FONT, "Noto Sans Thai"));
+        manager.add_static(ELLIPSIS, font(ELLIPSIS_FONT, "Noto Sans"));
     });
 }
 

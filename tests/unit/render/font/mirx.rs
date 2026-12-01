@@ -236,3 +236,90 @@ fn encoded_surface_admission_precedes_persistent_writes() {
     assert!(output.iter().all(|byte| *byte == 0xa5));
     assert_eq!(surfaces, &[None]);
 }
+
+#[test]
+fn owned_mirx_font_opens_runtime_bytes_without_static_leak() {
+    let bytes = include_bytes!("../../../../src/render/font/assets/default.mirx").to_vec();
+    let font = Font::from_mirx_owned(
+        alloc::string::String::from("runtime-default"),
+        8,
+        bytes,
+        PayloadLimits::EMBEDDED,
+    )
+    .expect("owned MIRX font should load from Vec<u8>");
+
+    assert_eq!(font.family, "runtime-default");
+    assert_eq!(font.size, 8);
+    let glyph_id = font.map_char('A').expect("ASCII 'A' present");
+    assert!(font.glyph_advance(glyph_id, 8).is_some());
+    let raster = font.raster(glyph_id, 8).expect("raster glyph present");
+    assert!(raster.region.is_some());
+    assert_eq!(font.metrics(8), Font::default().metrics(8));
+}
+
+#[test]
+fn owned_mirx_payload_matches_static_provider_metrics_and_raster() {
+    let cmap = [
+        CmapEntry::new(' ', GlyphId::new(0)),
+        CmapEntry::new('A', GlyphId::new(1)),
+    ];
+    let regions = [
+        Region::new(0, 0, 0, 0).unwrap(),
+        Region::new(3, 1, 3, 2).unwrap(),
+    ];
+    let atlas = AtlasMap::new(8, 4, &regions).unwrap();
+    let map = GlyphMap::atlas(atlas);
+    let surface = SurfaceDescriptor::new(8, 4, SampleLayout::A1, ColorDescription::NONE).unwrap();
+    let memory = PlaneMemoryLayout::builder(surface.plane(0).unwrap())
+        .with_stride(64)
+        .with_alignment(mirx::types::ByteAlignment::new(64).unwrap())
+        .build()
+        .unwrap();
+    let samples = [0xa5; 256];
+    let glyphs = RawGlyphs::builder(map, SampleLayout::A1)
+        .with_memory_layout(memory)
+        .build(&samples)
+        .unwrap();
+    let advances = [Fixed::from_int(250), Fixed::from_ratio(1_375, 4)];
+    let face = FontFace::new(
+        1_000,
+        GlyphId::NOTDEF,
+        2,
+        Fixed::from_int(750),
+        Fixed::from_int(-250),
+        Fixed::ZERO,
+    )
+    .unwrap();
+    let representation = RepresentationAsset::new(
+        mirx::font::FontRepresentation::coverage(1, 16, 4).unwrap(),
+        0,
+    )
+    .with_atlas_map(0);
+    let raster_metrics = [
+        RasterMetrics::new(Fixed::ZERO, Fixed::from_int(12)),
+        RasterMetrics::new(Fixed::from_ratio(-1, 2), Fixed::from_ratio(45, 4)),
+    ];
+    let payload = FontAsset::new(face, &cmap, FontAdvanceSource::Advances(&advances))
+        .with_rasters(
+            &[representation],
+            &raster_metrics,
+            &[GlyphSurfaceAsset::raw(glyphs)],
+        )
+        .with_atlas_maps(&[atlas])
+        .encode()
+        .unwrap();
+
+    let font = Font::from_mirx_payload_owned("owned-atlas", 16, payload, PayloadLimits::HOST)
+        .expect("owned MIRX payload should open");
+    let glyph_id = font.map_char('A').unwrap();
+    assert_eq!(
+        font.glyph_advance(glyph_id, 16),
+        Some(crate::types::Fixed::from_ratio(11, 2))
+    );
+    let raster = font.raster(glyph_id, 16).unwrap();
+    let region = raster.region.unwrap();
+    assert_eq!(
+        (region.x(), region.y(), region.width(), region.height()),
+        (3, 1, 3, 2)
+    );
+}

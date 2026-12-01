@@ -10,7 +10,7 @@ pub const HEIGHT: u16 = 390;
 pub const STABLE_TEXT_BOTTOM: u16 = 130;
 
 const FONT_BYTES: &[u8] = include_bytes!("../../src/gallery/demos/assets/misans_ui.mirx");
-const FONT: FontToken = FontToken::Custom("text_backend_parity");
+const FONT: FontToken = FontToken::custom("text_backend_parity");
 const RGBA: [u8; 24] = [
     255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255, 0, 255, 255, 255, 255, 0,
     255, 255,
@@ -96,7 +96,7 @@ fn parity_content() {
             &mirx::reader::PayloadLimits::HOST,
         )
         .expect("parse production UI font");
-        manager.add_static(FONT.cache_key(), font);
+        manager.add_static(FONT, font);
     });
     ui! {
         Column (grow: 1, gap: 10) {

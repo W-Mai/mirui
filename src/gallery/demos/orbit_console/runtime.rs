@@ -30,9 +30,9 @@ pub(super) fn register_fonts() {
         heading.size = 24;
         let mut mono = base;
         mono.size = 11;
-        manager.add_static(FontToken::Default.cache_key(), body);
-        manager.add_static(FontToken::Heading.cache_key(), heading);
-        manager.add_static(FontToken::Mono.cache_key(), mono);
+        manager.add_static(FontToken::Default, body);
+        manager.add_static(FontToken::Heading, heading);
+        manager.add_static(FontToken::Mono, mono);
     });
 }
 

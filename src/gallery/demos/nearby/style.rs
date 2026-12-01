@@ -1,9 +1,9 @@
 use crate::prelude::*;
 
 pub(super) const FONT: crate::render::font::FontToken =
-    crate::render::font::FontToken::Custom("nearby_menu");
+    crate::render::font::FontToken::custom("nearby_menu");
 pub(super) const TITLE_FONT: crate::render::font::FontToken =
-    crate::render::font::FontToken::Custom("nearby_title");
+    crate::render::font::FontToken::custom("nearby_title");
 
 pub(super) fn font(size: u16) -> crate::render::font::FontToken {
     if size == 24 { TITLE_FONT } else { FONT }

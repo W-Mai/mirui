@@ -19,9 +19,9 @@ pub(super) fn register_fonts() {
             &mirx::reader::PayloadLimits::HOST,
         )
         .expect("product instrument font");
-        manager.add_static(FontToken::Default.cache_key(), base.clone());
-        manager.add_static(FontToken::Heading.cache_key(), base.clone());
-        manager.add_static(FontToken::Mono.cache_key(), base);
+        manager.add_static(FontToken::Default, base.clone());
+        manager.add_static(FontToken::Heading, base.clone());
+        manager.add_static(FontToken::Mono, base);
     });
 }
 

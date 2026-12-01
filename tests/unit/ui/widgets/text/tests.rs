@@ -159,7 +159,7 @@ fn static_run_typed_roles_refetch_resources_and_borrow_glyphs_without_allocating
             );
             assert_eq!(glyphs.as_ptr(), GLYPHS.as_ptr());
             assert_eq!(glyphs.len(), GLYPHS.len());
-            assert_eq!((font.family, font.size), (self.family, self.size));
+            assert_eq!((font.family.as_ref(), font.size), (self.family, self.size));
             assert_eq!(*color, self.expected_color);
             assert_eq!(*opa, 255);
             self.calls += 1;
@@ -226,9 +226,9 @@ fn static_run_typed_roles_refetch_resources_and_borrow_glyphs_without_allocating
     ] {
         let fonts = default_font_manager();
         fonts.add_static(
-            FontToken::Heading.cache_key(),
+            FontToken::Heading,
             Font {
-                family,
+                family: family.into(),
                 size,
                 provider: Font::default().provider,
             },

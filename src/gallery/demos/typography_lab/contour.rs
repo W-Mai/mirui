@@ -148,7 +148,7 @@ mod paint_contract_tests {
                 &mirx::reader::PayloadLimits::HOST,
             )
             .unwrap();
-            manager.add_static(UI.cache_key(), font);
+            manager.add_static(UI, font);
         }
         manager.prefetch(UI.cache_key());
         manager

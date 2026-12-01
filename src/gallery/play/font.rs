@@ -41,7 +41,7 @@ where
             .expect("MIRUI Play CJK font must decode");
         register_every_role(app, geist);
         if let Some(manager) = app.world.resource::<FontManager>() {
-            manager.add_static(FontToken::FALLBACK.cache_key(), misans);
+            manager.add_static(FontToken::FALLBACK, misans);
         }
     }
 }
@@ -80,9 +80,9 @@ where
     let Some(manager) = app.world.resource::<FontManager>() else {
         return;
     };
-    manager.add_static(FontToken::Default.cache_key(), font.clone());
-    manager.add_static(FontToken::Heading.cache_key(), font.clone());
-    manager.add_static(FontToken::Mono.cache_key(), font);
+    manager.add_static(FontToken::Default, font.clone());
+    manager.add_static(FontToken::Heading, font.clone());
+    manager.add_static(FontToken::Mono, font);
 }
 
 #[cfg(test)]

@@ -550,7 +550,7 @@ impl<P: FontProvider + ?Sized> textflow::shaping::GlyphSource for ProviderGlyphS
 /// A font resource with shared provider storage and logical pixel size.
 #[derive(Clone)]
 pub struct Font {
-    pub family: &'static str,
+    pub family: Cow<'static, str>,
     pub size: u16,
     pub provider: Rc<dyn FontProvider>,
 }
@@ -1058,7 +1058,7 @@ pub enum FontToken {
     Default,
     Heading,
     Mono,
-    Custom(&'static str),
+    Custom(Cow<'static, str>),
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -1110,14 +1110,46 @@ impl FontToken {
     /// font registered under this token, each resolved stack draws glyphs
     /// its own faces lack from it. A Latin UI face can lean on a CJK face
     /// this way without every style listing the fallback.
-    pub const FALLBACK: FontToken = FontToken::Custom("\0mirui-font-fallback");
+    pub const FALLBACK: FontToken = FontToken::Custom(Cow::Borrowed("\0mirui-font-fallback"));
 
-    pub const fn cache_key(&self) -> &'static str {
+    /// Build a custom font token from a static key without allocating.
+    pub const fn custom(name: &'static str) -> Self {
+        Self::Custom(Cow::Borrowed(name))
+    }
+
+    /// Build a custom font token from a runtime string or static key.
+    pub fn dynamic(name: impl Into<Cow<'static, str>>) -> Self {
+        Self::Custom(name.into())
+    }
+
+    pub fn cache_key(&self) -> &str {
         match self {
             FontToken::Default => "\0mirui-font-default",
             FontToken::Heading => "\0mirui-font-heading",
             FontToken::Mono => "\0mirui-font-mono",
+            FontToken::Custom(value) => value.as_ref(),
+        }
+    }
+}
+
+impl From<FontToken> for Cow<'static, str> {
+    fn from(token: FontToken) -> Self {
+        match token {
+            FontToken::Default => Cow::Borrowed("\0mirui-font-default"),
+            FontToken::Heading => Cow::Borrowed("\0mirui-font-heading"),
+            FontToken::Mono => Cow::Borrowed("\0mirui-font-mono"),
             FontToken::Custom(value) => value,
+        }
+    }
+}
+
+impl From<&FontToken> for Cow<'static, str> {
+    fn from(token: &FontToken) -> Self {
+        match token {
+            FontToken::Default => Cow::Borrowed("\0mirui-font-default"),
+            FontToken::Heading => Cow::Borrowed("\0mirui-font-heading"),
+            FontToken::Mono => Cow::Borrowed("\0mirui-font-mono"),
+            FontToken::Custom(value) => value.clone(),
         }
     }
 }

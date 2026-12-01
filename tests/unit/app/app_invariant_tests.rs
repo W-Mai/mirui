@@ -1249,7 +1249,7 @@ fn font_manager_replacement_refreshes_input_layout_in_a_dirty_frame() {
         fonts.add_static(
             FontToken::Default.cache_key(),
             Font {
-                family: "input-metrics",
+                family: "input-metrics".into(),
                 size,
                 provider: provider.clone(),
             },

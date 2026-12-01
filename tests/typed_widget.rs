@@ -121,10 +121,10 @@ mod tests {
         use mirui::ui::Style;
         use mirui::ui::widgets::{ParagraphStyle, Text, TextDirection, TextWrap};
 
-        const PRIMARY: FontToken = FontToken::Custom("primary");
+        const PRIMARY: FontToken = FontToken::custom("primary");
         static FALLBACKS: [FontToken; 2] = [
-            FontToken::Custom("fallback-cjk"),
-            FontToken::Custom("fallback-arabic"),
+            FontToken::custom("fallback-cjk"),
+            FontToken::custom("fallback-arabic"),
         ];
 
         let mut app = App::headless(128, 128);

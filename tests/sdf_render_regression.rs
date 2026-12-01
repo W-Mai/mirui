@@ -40,7 +40,7 @@ fn render_text(text: &str, font_token: FontToken, size: Option<u16>) -> Vec<u8> 
         app.world
             .resource::<FontManager>()
             .expect("FontManager")
-            .add_static(FontToken::Heading.cache_key(), font);
+            .add_static(FontToken::Heading, font);
     }
 
     let root = app

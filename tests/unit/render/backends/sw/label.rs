@@ -245,7 +245,7 @@ fn posed_glyph_run_uses_each_glyph_tangent() {
 #[test]
 fn posed_native_atlas_bitmap_uses_the_coverage_path() {
     let font = Font {
-        family: "atlas-bitmap",
+        family: "atlas-bitmap".into(),
         size: 8,
         provider: Rc::new(AtlasBitmapProvider),
     };
@@ -565,7 +565,7 @@ fn viewport_scale_changes_only_output_representation_selection() {
         metric_size: metric_size.clone(),
     };
     let font = Font {
-        family: "recording",
+        family: "recording".into(),
         size: 16,
         provider: Rc::new(provider),
     };
@@ -646,7 +646,7 @@ impl FontProvider for SizedRasterProvider {
 #[test]
 fn target_size_advance_is_not_scaled_by_the_raster_representation() {
     let font = Font {
-        family: "sized-raster",
+        family: "sized-raster".into(),
         size: 8,
         provider: Rc::new(SizedRasterProvider),
     };

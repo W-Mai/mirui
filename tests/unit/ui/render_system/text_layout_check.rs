@@ -600,13 +600,13 @@ impl FontProvider for CjkFace {
 
 #[test]
 fn font_stack_falls_back_at_cluster_boundaries() {
-    static FALLBACKS: [FontToken; 1] = [FontToken::Custom("cjk")];
+    static FALLBACKS: [FontToken; 1] = [FontToken::custom("cjk")];
 
     let mut world = world();
     world.resource::<FontManager>().unwrap().add_static(
         "cjk",
         Font {
-            family: "cjk",
+            family: "cjk".into(),
             size: 10,
             provider: Rc::new(CjkFace),
         },
@@ -701,7 +701,7 @@ fn inherited_font_size_drives_intrinsic_measurement() {
     world.resource::<FontManager>().unwrap().add_static(
         "scalable",
         Font {
-            family: "scalable",
+            family: "scalable".into(),
             size: 8,
             provider: Rc::new(PpemFace {
                 id: 10,
@@ -713,7 +713,7 @@ fn inherited_font_size_drives_intrinsic_measurement() {
         &mut world,
         None,
         Style {
-            font_stack: Some(FontStack::new(FontToken::Custom("scalable"))),
+            font_stack: Some(FontStack::new(FontToken::custom("scalable"))),
             font_size: 20.into(),
             layout: LayoutStyle {
                 direction: FlexDirection::Column,
@@ -747,7 +747,7 @@ fn inherited_font_size_drives_intrinsic_measurement() {
 
 #[test]
 fn fallback_faces_share_the_paragraph_ppem() {
-    static FALLBACKS: [FontToken; 1] = [FontToken::Custom("fallback-scalable")];
+    static FALLBACKS: [FontToken; 1] = [FontToken::custom("fallback-scalable")];
 
     let mut world = world();
     for (token, family, size, id, character) in [
@@ -757,7 +757,7 @@ fn fallback_faces_share_the_paragraph_ppem() {
         world.resource::<FontManager>().unwrap().add_static(
             token,
             Font {
-                family,
+                family: family.into(),
                 size,
                 provider: Rc::new(PpemFace { id, character }),
             },
@@ -781,7 +781,7 @@ fn fallback_faces_share_the_paragraph_ppem() {
         Some(root),
         Style {
             font_stack: Some(
-                FontStack::new(FontToken::Custom("primary-scalable"))
+                FontStack::new(FontToken::custom("primary-scalable"))
                     .with_fallbacks(&FALLBACKS[..]),
             ),
             font_size: 20.into(),

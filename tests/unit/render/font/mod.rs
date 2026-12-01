@@ -271,9 +271,9 @@ fn registered_fallback_face_closes_every_stack() {
     assert_eq!(plain.len, 1);
 
     manager.add_static(
-        FontToken::FALLBACK.cache_key(),
+        FontToken::FALLBACK,
         Font {
-            family: "backing",
+            family: "backing".into(),
             size: 20,
             provider: Font::default().provider,
         },
@@ -283,7 +283,7 @@ fn registered_fallback_face_closes_every_stack() {
         .unwrap();
     assert_eq!(backed.len, 2);
     let last = backed.fonts[1].as_ref().unwrap();
-    assert_eq!((last.family, last.size), ("backing", 14));
+    assert_eq!((last.family.as_ref(), last.size), ("backing", 14));
 
     let named = FontStack::default().with_fallbacks(&[FontToken::FALLBACK][..]);
     let named = ResolvedFontStack::resolve(Some(&manager), &named, None, 4)
@@ -307,9 +307,9 @@ fn unbound_token_falls_back_to_mirx() {
 fn registered_token_overrides_fallback() {
     let mgr = default_font_manager();
     mgr.add_static(
-        FontToken::Heading.cache_key(),
+        FontToken::Heading,
         Font {
-            family: "fake-heading",
+            family: "fake-heading".into(),
             size: 16,
             provider: Font::default().provider,
         },
@@ -323,9 +323,9 @@ fn registered_token_overrides_fallback() {
 fn registering_default_key_overrides_bundled_font() {
     let mgr = default_font_manager();
     mgr.add_static(
-        FontToken::Default.cache_key(),
+        FontToken::Default,
         Font {
-            family: "user-default",
+            family: "user-default".into(),
             size: 12,
             provider: Font::default().provider,
         },
@@ -339,11 +339,11 @@ fn registering_default_key_overrides_bundled_font() {
 #[test]
 fn custom_token_resolves_when_registered() {
     let mgr = default_font_manager();
-    let token = FontToken::Custom("brand");
+    let token = FontToken::custom("brand");
     mgr.add_static(
-        token.cache_key(),
+        &token,
         Font {
-            family: "brand-face",
+            family: "brand-face".into(),
             size: 10,
             provider: Font::default().provider,
         },
@@ -352,30 +352,45 @@ fn custom_token_resolves_when_registered() {
 }
 
 #[test]
+fn dynamic_custom_token_resolves_without_static_str() {
+    let mgr = default_font_manager();
+    let token = FontToken::dynamic(alloc::string::String::from("module.display"));
+    mgr.add_static(
+        &token,
+        Font {
+            family: alloc::string::String::from("Module Display").into(),
+            size: 14,
+            provider: Font::default().provider,
+        },
+    );
+    assert_eq!(mgr.resolve(token.cache_key()).family, "Module Display");
+}
+
+#[test]
 fn cache_key_is_stable_per_token() {
     assert_eq!(FontToken::Default.cache_key(), "\0mirui-font-default");
     assert_eq!(FontToken::Heading.cache_key(), "\0mirui-font-heading");
-    assert_eq!(FontToken::Custom("brand").cache_key(), "brand");
+    assert_eq!(FontToken::custom("brand").cache_key(), "brand");
 }
 
 #[test]
 fn cache_key_never_allocates() {
     assert_eq!(
-        FontToken::Custom("brand").cache_key().as_ptr(),
+        FontToken::custom("brand").cache_key().as_ptr(),
         "brand".as_ptr()
     );
 }
 
 #[test]
 fn font_stack_keeps_borrowed_fallback_order() {
-    static FALLBACKS: [FontToken; 2] = [FontToken::Mono, FontToken::Custom("symbols")];
+    static FALLBACKS: [FontToken; 2] = [FontToken::Mono, FontToken::custom("symbols")];
     let stack = FontStack::new(FontToken::Heading).with_fallbacks(&FALLBACKS[..]);
     assert_eq!(
         stack.iter().collect::<alloc::vec::Vec<_>>(),
         alloc::vec![
             &FontToken::Heading,
             &FontToken::Mono,
-            &FontToken::Custom("symbols")
+            &FontToken::custom("symbols")
         ]
     );
     assert!(matches!(stack.fallbacks, Cow::Borrowed(_)));
@@ -578,7 +593,7 @@ fn custom_provider_routes_through_backend() {
         }
     }
     let font = Font {
-        family: "all-x",
+        family: "all-x".into(),
         size: 6,
         provider: Rc::new(AllX),
     };
@@ -653,7 +668,7 @@ fn paragraph_language_reaches_the_font_adapter() {
     }
 
     let font = Font {
-        family: "language-probe",
+        family: "language-probe".into(),
         size: 8,
         provider: Rc::new(LanguageProbe),
     };
@@ -747,7 +762,7 @@ fn simple_policy_bypasses_complex_shaping() {
     }
 
     let font = Font {
-        family: "complex-probe",
+        family: "complex-probe".into(),
         size: 8,
         provider: Rc::new(ComplexProbe),
     };

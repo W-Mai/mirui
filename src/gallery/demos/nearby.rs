@@ -63,9 +63,9 @@ pub fn setup_app<B: Surface, F: RendererFactory<B>>(
     )
     .expect("bundled Nearby font");
     let fonts = FontManager::new(crate::core::cache::MaxSize::Unbound, font.clone());
-    fonts.add_static(style::FONT.cache_key(), font);
+    fonts.add_static(style::FONT, font);
     fonts.add_static(
-        style::TITLE_FONT.cache_key(),
+        style::TITLE_FONT,
         Font::from_mirx(
             "Nearby Pixel Title",
             24,

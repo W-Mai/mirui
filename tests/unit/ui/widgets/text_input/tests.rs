@@ -115,7 +115,7 @@ fn input_fixture(
     fonts.add_static(
         FontToken::Default.cache_key(),
         Font {
-            family: "proportional",
+            family: "proportional".into(),
             size: 12,
             provider: Rc::new(ProportionalFace),
         },

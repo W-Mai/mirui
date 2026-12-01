@@ -2,11 +2,11 @@ use crate::prelude::ColorToken;
 use crate::render::font::{FontStack, FontToken};
 use crate::ui::widgets::{ParagraphStyle, ShapingPolicy, TextDirection, TextOverflow, TextWrap};
 
-pub(super) const UI: FontToken = FontToken::Custom("typography_ui");
-const CJK: FontToken = FontToken::Custom("typography_cjk");
-const ARABIC: FontToken = FontToken::Custom("typography_arabic");
-const THAI: FontToken = FontToken::Custom("typography_thai");
-const FALLBACKS: [FontToken; 3] = [CJK, ARABIC, THAI];
+pub(super) const UI: FontToken = FontToken::custom("typography_ui");
+const CJK: FontToken = FontToken::custom("typography_cjk");
+const ARABIC: FontToken = FontToken::custom("typography_arabic");
+const THAI: FontToken = FontToken::custom("typography_thai");
+static FALLBACKS: [FontToken; 3] = [CJK, ARABIC, THAI];
 
 pub(super) const BACKGROUND: ColorToken = ColorToken::Surface;
 pub(super) const PANEL: ColorToken = ColorToken::SurfaceVariant;

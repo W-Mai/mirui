@@ -3,7 +3,7 @@ use crate::prelude::*;
 use crate::render::font::{Font, FontManager};
 
 const UI_FONT: &[u8] = include_bytes!("../assets/misans_ui.mirx");
-pub(super) const TOKEN_CJK: FontToken = FontToken::Custom("misans24");
+pub(super) const TOKEN_CJK: FontToken = FontToken::custom("misans24");
 
 pub(super) const TRANSLATIONS: &[Translation] = &[
     (Locale::EnUs, "welcome", "Welcome to mirui"),
@@ -19,5 +19,5 @@ pub(super) const TRANSLATIONS: &[Translation] = &[
 pub(super) fn register_font(manager: &FontManager) {
     let font = Font::from_mirx("MiSans UI", 14, UI_FONT, &mirx::reader::PayloadLimits::HOST)
         .expect("UI font");
-    manager.add_static(TOKEN_CJK.cache_key(), font);
+    manager.add_static(TOKEN_CJK, font);
 }

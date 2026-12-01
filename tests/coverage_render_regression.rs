@@ -45,7 +45,7 @@ fn render_coverage_text(text: &str) -> Vec<u8> {
     app.world
         .resource::<FontManager>()
         .expect("FontManager")
-        .add_static(FontToken::Heading.cache_key(), font);
+        .add_static(FontToken::Heading, font);
 
     let root = app
         .spawn_root()

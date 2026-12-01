@@ -1,6 +1,6 @@
 //! One-face MIRX font provider with shared placement and representation-specific geometry.
 
-use alloc::rc::Rc;
+use alloc::{borrow::Cow, rc::Rc};
 use core::cell::Cell;
 
 use super::{
@@ -163,11 +163,7 @@ impl MirxFontProvider {
     }
 
     fn from_raw_view(face: FontView<'static>, id: FontFaceId) -> Result<Self, MirxFontError> {
-        for index in 0..face.representations().len() {
-            if matches!(face.glyphs(index), Some(FontGlyphs::Encoded(_))) {
-                return Err(MirxFontError::EncodedStorage);
-            }
-        }
+        ensure_raw_glyphs(face)?;
         Ok(Self::from_view(face, id, &[]))
     }
 
@@ -313,37 +309,15 @@ impl FontProvider for MirxFontProvider {
     }
 
     fn map_char(&self, ch: char) -> Option<GlyphId> {
-        self.face
-            .map_char(ch)
-            .map(|glyph| GlyphId::new(glyph.get()))
+        face_map_char(self.face, ch)
     }
 
     fn glyph_advance(&self, glyph: GlyphId, ppem: u16) -> Option<crate::types::Fixed> {
-        use textflow::shaping::GlyphSource;
-
-        let source = crate::text::mirx::MirxGlyphSource::new(self.id, self.face);
-        let advance = source.glyph_advance(glyph).ok()?.x;
-        crate::types::fixed::checked_scale_mirx(
-            mirx::types::Fixed::from_ratio(advance, 256),
-            ppem,
-            self.face.face().units_per_em(),
-        )
+        face_glyph_advance(self.id, self.face, glyph, ppem)
     }
 
     fn pair_kerning(&self, left: GlyphId, right: GlyphId, ppem: u16) -> crate::types::Fixed {
-        use textflow::shaping::GlyphSource;
-
-        let source = crate::text::mirx::MirxGlyphSource::new(self.id, self.face);
-        let Some(value) = source.kerning(left, right).ok().and_then(|value| {
-            crate::types::fixed::checked_scale_mirx(
-                mirx::types::Fixed::from_ratio(value, 256),
-                ppem,
-                self.face.face().units_per_em(),
-            )
-        }) else {
-            return crate::types::Fixed::ZERO;
-        };
-        value
+        face_pair_kerning(self.id, self.face, left, right, ppem)
     }
 
     fn raster(
@@ -353,58 +327,18 @@ impl FontProvider for MirxFontProvider {
         output_ppem: u16,
     ) -> Option<RasterGlyph<'_>> {
         let selected = self.selected(output_ppem)?;
-        let mirx_glyph = mirx::font::GlyphId::new(glyph.value());
-        let ordinal = self.face.raster_ordinal(mirx_glyph)?;
-        let metric = selected.raster_metrics(mirx_glyph)?;
-        let (plane, region) = match selected.glyphs() {
-            FontGlyphs::Raw(storage) => {
-                let raster = storage.get(ordinal)?;
-                (raster.storage().plane(0)?, raster.region())
-            }
-            FontGlyphs::Encoded(_) => {
-                let surface = usize::from(selected.record().surface_index());
-                let decoded = self.decoded.get(surface).copied().flatten()?;
-                (decoded.plane(0)?, selected.map().get(ordinal)?)
-            }
-        };
-        let geometry = plane.geometry();
-        let surface_index = selected.record().surface_index();
-        let surface = GlyphSurface::new(
-            plane.bytes(),
-            geometry.width(),
-            geometry.height(),
-            plane.memory().stride(),
-            selected.surface().sample_layout(),
-            plane.memory().required_alignment(),
-            surface_id(self.id, surface_index),
+        face_raster(
+            self.id,
+            self.face,
+            selected,
+            self.decoded,
+            glyph,
+            layout_ppem,
         )
-        .ok()?;
-        Some(RasterGlyph {
-            surface,
-            region: (region.width() != 0 && region.height() != 0).then_some(region),
-            representation: selected.record().representation(),
-            offset_x: scale(
-                metric.offset_x(),
-                layout_ppem,
-                selected.record().representation().design_ppem(),
-            ),
-            offset_y: scale(
-                metric.offset_y(),
-                layout_ppem,
-                selected.record().representation().design_ppem(),
-            ),
-        })
     }
 
     fn metrics(&self, requested_size: u16) -> FontMetrics {
-        let face = self.face.face();
-        FontMetrics {
-            ascender: scale(face.ascender(), requested_size, face.units_per_em()),
-            descender: scale(face.descender(), requested_size, face.units_per_em()),
-            line_height: scale(face.ascender(), requested_size, face.units_per_em())
-                - scale(face.descender(), requested_size, face.units_per_em())
-                + scale(face.line_gap(), requested_size, face.units_per_em()),
-        }
+        face_metrics(self.face, requested_size)
     }
 
     fn notdef_glyph(&self) -> Option<GlyphId> {
@@ -421,12 +355,277 @@ impl FontProvider for MirxFontProvider {
         request: &textflow::shaping::ShapeRequest<'_>,
         output: &mut [textflow::shaping::ShapedGlyph],
     ) -> Result<usize, textflow::shaping::ShapeError> {
-        use textflow::shaping::Typeface;
-
-        crate::text::mirx::MirxGlyphSource::new(self.id, self.face)
-            .typeface(ppem)
-            .shape_into(request, output)
+        face_shape_into(self.id, self.face, ppem, request, output)
     }
+}
+
+/// Owned MIRX font provider backed by reference-counted runtime bytes.
+///
+/// Opens borrowed [`FontView`] slices on demand without requiring `'static`
+/// storage, so dynamic modules can register and unload MIRX faces at runtime.
+#[derive(Clone, Debug)]
+pub struct OwnedMirxFontProvider {
+    id: FontFaceId,
+    bytes: Rc<[u8]>,
+    payload_offset: usize,
+    payload_len: usize,
+    file_offset: Option<u32>,
+    limits: PayloadLimits,
+}
+
+impl OwnedMirxFontProvider {
+    /// Opens exactly one raw FONT face from owned MIRX container bytes.
+    pub fn from_mirx(
+        bytes: impl Into<Rc<[u8]>>,
+        limits: PayloadLimits,
+    ) -> Result<Self, MirxFontError> {
+        let bytes: Rc<[u8]> = bytes.into();
+        let (payload_offset, payload_len, file_offset) = {
+            let reader = mirx::Reader::open(&bytes).map_err(|_| MirxFontError::Container)?;
+            let mut faces = reader
+                .chunks()
+                .filter(|chunk| chunk.chunk_type() == mirx::ChunkType::FONT);
+            let chunk = faces.next().ok_or(MirxFontError::MissingFace)?;
+            if faces.next().is_some() {
+                return Err(MirxFontError::MultipleFaces);
+            }
+            let face = chunk
+                .font(&limits)
+                .map_err(MirxFontError::InvalidFace)?
+                .expect("FONT filter");
+            face.preflight(&limits)
+                .map_err(MirxFontError::InvalidFace)?;
+            ensure_raw_glyphs(face)?;
+            let payload = chunk.payload();
+            let payload_offset = payload.as_ptr() as usize - bytes.as_ptr() as usize;
+            (payload_offset, payload.len(), Some(chunk.payload_offset()))
+        };
+        let id = face_id(&bytes);
+        Ok(Self {
+            id,
+            bytes,
+            payload_offset,
+            payload_len,
+            file_offset,
+            limits,
+        })
+    }
+
+    /// Opens one standalone raw FONT payload from owned bytes.
+    pub fn from_payload(
+        payload: impl Into<Rc<[u8]>>,
+        limits: PayloadLimits,
+    ) -> Result<Self, MirxFontError> {
+        let bytes: Rc<[u8]> = payload.into();
+        {
+            let face = FontView::open(&bytes, &limits).map_err(MirxFontError::InvalidFace)?;
+            face.preflight(&limits)
+                .map_err(MirxFontError::InvalidFace)?;
+            ensure_raw_glyphs(face)?;
+        }
+        let id = face_id(&bytes);
+        let payload_len = bytes.len();
+        Ok(Self {
+            id,
+            bytes,
+            payload_offset: 0,
+            payload_len,
+            file_offset: None,
+            limits,
+        })
+    }
+
+    pub fn view(&self) -> FontView<'_> {
+        let payload = &self.bytes[self.payload_offset..self.payload_offset + self.payload_len];
+        match self.file_offset {
+            Some(offset) => FontView::open_at(payload, offset, &self.limits),
+            None => FontView::open(payload, &self.limits),
+        }
+        .expect("owned MIRX font payload is validated on construction")
+    }
+}
+
+impl FontProvider for OwnedMirxFontProvider {
+    fn face_id(&self) -> FontFaceId {
+        self.id
+    }
+
+    fn map_char(&self, ch: char) -> Option<GlyphId> {
+        face_map_char(self.view(), ch)
+    }
+
+    fn glyph_advance(&self, glyph: GlyphId, ppem: u16) -> Option<crate::types::Fixed> {
+        face_glyph_advance(self.id, self.view(), glyph, ppem)
+    }
+
+    fn pair_kerning(&self, left: GlyphId, right: GlyphId, ppem: u16) -> crate::types::Fixed {
+        face_pair_kerning(self.id, self.view(), left, right, ppem)
+    }
+
+    fn raster(
+        &self,
+        glyph: GlyphId,
+        layout_ppem: u16,
+        output_ppem: u16,
+    ) -> Option<RasterGlyph<'_>> {
+        let face = self.view();
+        let selected = face
+            .select(
+                FontRepresentationRequest::new(output_ppem)
+                    .with_fallback(FontRepresentationFallback::Nearest),
+            )
+            .ok()?;
+        face_raster(self.id, face, selected, &[], glyph, layout_ppem)
+    }
+
+    fn metrics(&self, requested_size: u16) -> FontMetrics {
+        face_metrics(self.view(), requested_size)
+    }
+
+    fn notdef_glyph(&self) -> Option<GlyphId> {
+        Some(GlyphId::new(self.view().face().default_glyph().get()))
+    }
+
+    fn shaping_data(&self) -> Option<&[u8]> {
+        self.view().shaping_data().map(|data| data.as_bytes())
+    }
+
+    fn shape_into(
+        &self,
+        ppem: u16,
+        request: &textflow::shaping::ShapeRequest<'_>,
+        output: &mut [textflow::shaping::ShapedGlyph],
+    ) -> Result<usize, textflow::shaping::ShapeError> {
+        face_shape_into(self.id, self.view(), ppem, request, output)
+    }
+}
+
+fn ensure_raw_glyphs(face: FontView<'_>) -> Result<(), MirxFontError> {
+    for index in 0..face.representations().len() {
+        if matches!(face.glyphs(index), Some(FontGlyphs::Encoded(_))) {
+            return Err(MirxFontError::EncodedStorage);
+        }
+    }
+    Ok(())
+}
+
+fn face_map_char(face: FontView<'_>, ch: char) -> Option<GlyphId> {
+    face.map_char(ch).map(|glyph| GlyphId::new(glyph.get()))
+}
+
+fn face_glyph_advance(
+    id: FontFaceId,
+    face: FontView<'_>,
+    glyph: GlyphId,
+    ppem: u16,
+) -> Option<crate::types::Fixed> {
+    use textflow::shaping::GlyphSource;
+
+    let source = crate::text::mirx::MirxGlyphSource::new(id, face);
+    let advance = source.glyph_advance(glyph).ok()?.x;
+    crate::types::fixed::checked_scale_mirx(
+        mirx::types::Fixed::from_ratio(advance, 256),
+        ppem,
+        face.face().units_per_em(),
+    )
+}
+
+fn face_pair_kerning(
+    id: FontFaceId,
+    face: FontView<'_>,
+    left: GlyphId,
+    right: GlyphId,
+    ppem: u16,
+) -> crate::types::Fixed {
+    use textflow::shaping::GlyphSource;
+
+    let source = crate::text::mirx::MirxGlyphSource::new(id, face);
+    let Some(value) = source.kerning(left, right).ok().and_then(|value| {
+        crate::types::fixed::checked_scale_mirx(
+            mirx::types::Fixed::from_ratio(value, 256),
+            ppem,
+            face.face().units_per_em(),
+        )
+    }) else {
+        return crate::types::Fixed::ZERO;
+    };
+    value
+}
+
+fn face_raster<'a>(
+    id: FontFaceId,
+    face: FontView<'a>,
+    selected: mirx::font::FontRepresentationView<'a>,
+    decoded: &'a [Option<SurfaceView<'a>>],
+    glyph: GlyphId,
+    layout_ppem: u16,
+) -> Option<RasterGlyph<'a>> {
+    let mirx_glyph = mirx::font::GlyphId::new(glyph.value());
+    let ordinal = face.raster_ordinal(mirx_glyph)?;
+    let metric = selected.raster_metrics(mirx_glyph)?;
+    let (plane, region) = match selected.glyphs() {
+        FontGlyphs::Raw(storage) => {
+            let raster = storage.get(ordinal)?;
+            (raster.storage().plane(0)?, raster.region())
+        }
+        FontGlyphs::Encoded(_) => {
+            let surface = usize::from(selected.record().surface_index());
+            let decoded = decoded.get(surface).copied().flatten()?;
+            (decoded.plane(0)?, selected.map().get(ordinal)?)
+        }
+    };
+    let geometry = plane.geometry();
+    let surface_index = selected.record().surface_index();
+    let surface = GlyphSurface::new(
+        plane.bytes(),
+        geometry.width(),
+        geometry.height(),
+        plane.memory().stride(),
+        selected.surface().sample_layout(),
+        plane.memory().required_alignment(),
+        surface_id(id, surface_index),
+    )
+    .ok()?;
+    Some(RasterGlyph {
+        surface,
+        region: (region.width() != 0 && region.height() != 0).then_some(region),
+        representation: selected.record().representation(),
+        offset_x: scale(
+            metric.offset_x(),
+            layout_ppem,
+            selected.record().representation().design_ppem(),
+        ),
+        offset_y: scale(
+            metric.offset_y(),
+            layout_ppem,
+            selected.record().representation().design_ppem(),
+        ),
+    })
+}
+
+fn face_metrics(face: FontView<'_>, requested_size: u16) -> FontMetrics {
+    let face = face.face();
+    FontMetrics {
+        ascender: scale(face.ascender(), requested_size, face.units_per_em()),
+        descender: scale(face.descender(), requested_size, face.units_per_em()),
+        line_height: scale(face.ascender(), requested_size, face.units_per_em())
+            - scale(face.descender(), requested_size, face.units_per_em())
+            + scale(face.line_gap(), requested_size, face.units_per_em()),
+    }
+}
+
+fn face_shape_into(
+    id: FontFaceId,
+    face: FontView<'_>,
+    ppem: u16,
+    request: &textflow::shaping::ShapeRequest<'_>,
+    output: &mut [textflow::shaping::ShapedGlyph],
+) -> Result<usize, textflow::shaping::ShapeError> {
+    use textflow::shaping::Typeface;
+
+    crate::text::mirx::MirxGlyphSource::new(id, face)
+        .typeface(ppem)
+        .shape_into(request, output)
 }
 
 fn face_id(bytes: &[u8]) -> FontFaceId {
@@ -445,7 +644,7 @@ fn surface_id(face: FontFaceId, surface: u16) -> FontSurfaceId {
 impl Font {
     /// Opens a MIRX font at an explicit logical layout size.
     pub fn from_mirx(
-        family: &'static str,
+        family: impl Into<Cow<'static, str>>,
         size: u16,
         bytes: &'static [u8],
         limits: &PayloadLimits,
@@ -455,7 +654,43 @@ impl Font {
         }
         let provider = MirxFontProvider::from_mirx(bytes, limits)?;
         Ok(Self {
-            family,
+            family: family.into(),
+            size,
+            provider: Rc::new(provider),
+        })
+    }
+
+    /// Opens a MIRX font from owned runtime bytes at an explicit logical layout size.
+    pub fn from_mirx_owned(
+        family: impl Into<Cow<'static, str>>,
+        size: u16,
+        bytes: impl Into<Rc<[u8]>>,
+        limits: PayloadLimits,
+    ) -> Result<Self, MirxFontError> {
+        if size == 0 {
+            return Err(MirxFontError::InvalidSize);
+        }
+        let provider = OwnedMirxFontProvider::from_mirx(bytes, limits)?;
+        Ok(Self {
+            family: family.into(),
+            size,
+            provider: Rc::new(provider),
+        })
+    }
+
+    /// Opens one standalone MIRX font payload from owned runtime bytes.
+    pub fn from_mirx_payload_owned(
+        family: impl Into<Cow<'static, str>>,
+        size: u16,
+        payload: impl Into<Rc<[u8]>>,
+        limits: PayloadLimits,
+    ) -> Result<Self, MirxFontError> {
+        if size == 0 {
+            return Err(MirxFontError::InvalidSize);
+        }
+        let provider = OwnedMirxFontProvider::from_payload(payload, limits)?;
+        Ok(Self {
+            family: family.into(),
             size,
             provider: Rc::new(provider),
         })
@@ -463,7 +698,7 @@ impl Font {
 
     /// Reconstructs encoded MIRX surfaces into caller-owned storage.
     pub fn from_mirx_with_storage(
-        family: &'static str,
+        family: impl Into<Cow<'static, str>>,
         size: u16,
         bytes: &'static [u8],
         limits: &PayloadLimits,
@@ -474,7 +709,7 @@ impl Font {
         }
         let provider = MirxFontProvider::from_mirx_with_storage(bytes, limits, storage)?;
         Ok(Self {
-            family,
+            family: family.into(),
             size,
             provider: Rc::new(provider),
         })

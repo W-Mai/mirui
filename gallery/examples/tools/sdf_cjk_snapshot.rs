@@ -35,7 +35,7 @@ fn load_misans_font() -> Font {
 
 #[compose]
 fn font_panel(text: String, font: Font) {
-    res!(FontManager).with(|manager| manager.add_static(FontToken::Heading.cache_key(), font));
+    res!(FontManager).with(|manager| manager.add_static(FontToken::Heading, font));
     ui! {
         Text (
             text,
