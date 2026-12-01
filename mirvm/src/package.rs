@@ -1,0 +1,374 @@
+//! Standalone `.mirx` packager and inspector for compiled `MRVM` modules.
+//!
+//! Decouples `.mirx` container packaging from the `mirc` Rust compiler: any verified
+//! `MRVM` bytecode buffer (from `mirc`, disk, or [`crate::ModuleBuilder`]) can be
+//! packaged alone or alongside co-packaged `mirx` assets (`Font`, `Image`, `Scene`,
+//! i18n overlay) into a self-contained `.mirx` file whose `BundleAssets` table stays
+//! aligned with container chunk indices.
+
+use alloc::borrow::Cow;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt;
+
+use mirx::document::{EditError, EncodeError, EncodeOptions};
+use mirx::meta::{Meta, MetaEntry};
+
+use crate::error::VerifyError;
+use crate::format::{
+    BundleAssetKind, CapabilityMask, MRVM_FORMAT_MINOR, VerifyLimits, append_bundle_assets,
+    verify_module,
+};
+
+/// Errors produced while packaging or inspecting a `.mirx` module bundle.
+#[derive(Debug)]
+pub enum PackageError {
+    Verify(VerifyError),
+    Container(mirx::reader::ReadError),
+    ModuleChunk(mirx::module::ModuleReadError),
+    MissingModuleChunk,
+    Edit(EditError),
+    Encode(EncodeError),
+    InvalidImage(&'static str),
+}
+
+impl fmt::Display for PackageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Verify(err) => write!(f, "MRVM verification failed: {err:?}"),
+            Self::Container(err) => write!(f, "invalid MIRX container: {err:?}"),
+            Self::ModuleChunk(err) => write!(f, "invalid MODULE chunk: {err:?}"),
+            Self::MissingModuleChunk => write!(f, "MIRX file does not contain a MODULE chunk"),
+            Self::Edit(err) => write!(f, "MIRX document edit failed: {err:?}"),
+            Self::Encode(err) => write!(f, "MIRX encode failed: {err:?}"),
+            Self::InvalidImage(msg) => write!(f, "invalid bundled image: {msg}"),
+        }
+    }
+}
+
+impl core::error::Error for PackageError {}
+
+impl From<VerifyError> for PackageError {
+    fn from(value: VerifyError) -> Self {
+        Self::Verify(value)
+    }
+}
+
+impl From<mirx::reader::ReadError> for PackageError {
+    fn from(value: mirx::reader::ReadError) -> Self {
+        Self::Container(value)
+    }
+}
+
+impl From<mirx::module::ModuleReadError> for PackageError {
+    fn from(value: mirx::module::ModuleReadError) -> Self {
+        Self::ModuleChunk(value)
+    }
+}
+
+impl From<EditError> for PackageError {
+    fn from(value: EditError) -> Self {
+        Self::Edit(value)
+    }
+}
+
+impl From<EncodeError> for PackageError {
+    fn from(value: EncodeError) -> Self {
+        Self::Encode(value)
+    }
+}
+
+/// Summary report produced by inspecting an `MRVM` binary or `.mirx` module package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InspectReport {
+    pub module_name: Option<String>,
+    pub format_major: u16,
+    pub format_minor: u16,
+    pub abi_fingerprint: u64,
+    pub capabilities: CapabilityMask,
+    pub string_count: u16,
+    pub const_count: u16,
+    pub function_count: u16,
+    pub model_count: u16,
+    pub import_count: u16,
+    pub export_count: u16,
+    pub blueprint_count: u16,
+    pub bundle_asset_count: u16,
+    pub exports: Vec<String>,
+}
+
+/// Verify and inspect raw `MRVM` bytecode.
+pub fn inspect_mrvm(mrvm_bytes: &[u8]) -> Result<InspectReport, PackageError> {
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    let view = verify_module(mrvm_bytes, &limits)?;
+    let mut exports = Vec::new();
+    for i in 0..view.export_count() {
+        if let Some(exp) = view.get_export(i)
+            && let Some(name) = view.get_str(exp.name_str_idx)
+        {
+            exports.push(name.to_string());
+        }
+    }
+    Ok(InspectReport {
+        module_name: view.module_name().map(str::to_string),
+        format_major: mirx::module::MODULE_FORMAT_MAJOR,
+        format_minor: MRVM_FORMAT_MINOR,
+        abi_fingerprint: view.abi_fingerprint,
+        capabilities: view.capabilities,
+        string_count: view.string_count(),
+        const_count: view.const_count(),
+        function_count: view.function_count(),
+        model_count: view.model_count(),
+        import_count: view.import_count(),
+        export_count: view.export_count(),
+        blueprint_count: view.blueprint_count(),
+        bundle_asset_count: view.bundle_asset_count(),
+        exports,
+    })
+}
+
+/// Verify and inspect a `.mirx` package containing a `ChunkType::MODULE` chunk.
+pub fn inspect_mirx(mirx_bytes: &[u8]) -> Result<InspectReport, PackageError> {
+    let reader = mirx::Reader::open(mirx_bytes)?;
+    let chunk = reader
+        .primary()?
+        .filter(|c| c.chunk_type() == mirx::ChunkType::MODULE)
+        .or_else(|| {
+            reader
+                .chunks()
+                .find(|c| c.chunk_type() == mirx::ChunkType::MODULE)
+        })
+        .ok_or(PackageError::MissingModuleChunk)?;
+    let module = chunk.module()?.ok_or(PackageError::MissingModuleChunk)?;
+    inspect_mrvm(module.bytes())
+}
+
+#[derive(Clone, Debug)]
+enum PackagedAsset {
+    Font {
+        name: String,
+        size_hint: u16,
+        font: mirx::font::Font,
+    },
+    Image {
+        name: String,
+        width: u32,
+        height: u32,
+        format: mirx::image::ColorFormat,
+        pixels: Vec<u8>,
+    },
+    Vector {
+        name: String,
+        scene: mirx::scene::Scene,
+    },
+}
+
+/// Builder that packages compiled `MRVM` bytecode and optional co-packaged `mirx`
+/// assets (`Font`, `Image`, `Scene`, i18n overlay) into a single `.mirx` container.
+#[derive(Clone, Debug)]
+pub struct ModulePackage {
+    mrvm_bytes: Vec<u8>,
+    i18n_overlay: Vec<(String, String, String)>,
+    assets: Vec<PackagedAsset>,
+}
+
+impl ModulePackage {
+    /// Start packaging a verified `MRVM` bytecode buffer.
+    pub fn new(mrvm_bytes: Vec<u8>) -> Self {
+        Self {
+            mrvm_bytes,
+            i18n_overlay: Vec::new(),
+            assets: Vec::new(),
+        }
+    }
+
+    /// Add one co-packaged i18n overlay entry `(locale_tag, key, value)`.
+    pub fn add_i18n(
+        mut self,
+        locale: impl Into<String>,
+        key: impl Into<String>,
+        value: impl Into<String>,
+    ) -> Self {
+        self.i18n_overlay
+            .push((locale.into(), key.into(), value.into()));
+        self
+    }
+
+    /// Extend the co-packaged i18n overlay with `(locale_tag, key, value)` entries.
+    pub fn with_i18n_overlay<I, L, K, V>(mut self, entries: I) -> Self
+    where
+        I: IntoIterator<Item = (L, K, V)>,
+        L: Into<String>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        self.i18n_overlay.extend(
+            entries
+                .into_iter()
+                .map(|(l, k, v)| (l.into(), k.into(), v.into())),
+        );
+        self
+    }
+
+    /// Co-package a [`mirx::font::Font`] as `ChunkType::FONT` with nominal pixel `size_hint`.
+    pub fn add_font(
+        mut self,
+        name: impl Into<String>,
+        size_hint: u16,
+        font: mirx::font::Font,
+    ) -> Self {
+        self.assets.push(PackagedAsset::Font {
+            name: name.into(),
+            size_hint,
+            font,
+        });
+        self
+    }
+
+    /// Co-package packed RGBA8888 image pixels as `ChunkType::IMAGE`.
+    pub fn add_image_rgba(
+        self,
+        name: impl Into<String>,
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+    ) -> Self {
+        self.add_image(
+            name,
+            width,
+            height,
+            mirx::image::ColorFormat::RGBA8888,
+            pixels,
+        )
+    }
+
+    /// Co-package packed image pixels of the given [`mirx::image::ColorFormat`] as `ChunkType::IMAGE`.
+    pub fn add_image(
+        mut self,
+        name: impl Into<String>,
+        width: u32,
+        height: u32,
+        format: mirx::image::ColorFormat,
+        pixels: Vec<u8>,
+    ) -> Self {
+        self.assets.push(PackagedAsset::Image {
+            name: name.into(),
+            width,
+            height,
+            format,
+            pixels,
+        });
+        self
+    }
+
+    /// Co-package a [`mirx::scene::Scene`] as `ChunkType::VECTOR`.
+    pub fn add_vector(mut self, name: impl Into<String>, scene: mirx::scene::Scene) -> Self {
+        self.assets.push(PackagedAsset::Vector {
+            name: name.into(),
+            scene,
+        });
+        self
+    }
+
+    /// Encode this module and all attached assets into a complete `.mirx` file
+    /// with `ChunkType::MODULE` as its primary chunk.
+    pub fn encode_mirx(self) -> Result<Vec<u8>, PackageError> {
+        let limits = VerifyLimits {
+            allowed_capabilities: CapabilityMask::ALL,
+            ..VerifyLimits::default()
+        };
+        verify_module(&self.mrvm_bytes, &limits)?;
+
+        let has_assets = !self.i18n_overlay.is_empty() || !self.assets.is_empty();
+        if !has_assets {
+            let mut doc = mirx::Document::new();
+            let mod_id = doc.push_module(self.mrvm_bytes)?;
+            doc.set_primary(mod_id)?;
+            return Ok(doc.encode(&EncodeOptions::default())?);
+        }
+
+        // Chunk 0 is MODULE; subsequent chunks are numbered 1, 2, ... in push order.
+        let mut entries: Vec<(BundleAssetKind, &str, u16, u16)> = Vec::new();
+        let mut next_chunk_idx: u16 = 1;
+        if !self.i18n_overlay.is_empty() {
+            entries.push((BundleAssetKind::I18n, "i18n_overlay", next_chunk_idx, 0));
+            next_chunk_idx = next_chunk_idx
+                .checked_add(1)
+                .ok_or(PackageError::Verify(VerifyError::InvalidSectionTable))?;
+        }
+        for asset in &self.assets {
+            match asset {
+                PackagedAsset::Font {
+                    name, size_hint, ..
+                } => {
+                    entries.push((
+                        BundleAssetKind::Font,
+                        name.as_str(),
+                        next_chunk_idx,
+                        *size_hint,
+                    ));
+                }
+                PackagedAsset::Image { name, .. } => {
+                    entries.push((BundleAssetKind::Image, name.as_str(), next_chunk_idx, 0));
+                }
+                PackagedAsset::Vector { name, .. } => {
+                    entries.push((BundleAssetKind::Vector, name.as_str(), next_chunk_idx, 0));
+                }
+            }
+            next_chunk_idx = next_chunk_idx
+                .checked_add(1)
+                .ok_or(PackageError::Verify(VerifyError::InvalidSectionTable))?;
+        }
+
+        let patched_mrvm = append_bundle_assets(&self.mrvm_bytes, &entries)?;
+
+        let mut doc = mirx::Document::new();
+        let mod_id = doc.push_module(patched_mrvm)?;
+        doc.set_primary(mod_id)?;
+
+        if !self.i18n_overlay.is_empty() {
+            let meta_entries = self
+                .i18n_overlay
+                .iter()
+                .map(|(loc, k, v)| MetaEntry::text(format!("{loc}:{k}"), v.clone()))
+                .collect();
+            doc.push_meta(&Meta::from_entries(meta_entries))?;
+        }
+
+        for asset in &self.assets {
+            match asset {
+                PackagedAsset::Font { font, .. } => {
+                    doc.push_font(font)?;
+                }
+                PackagedAsset::Image {
+                    width,
+                    height,
+                    format,
+                    pixels,
+                    ..
+                } => {
+                    let stride = format
+                        .minimum_stride(*width)
+                        .ok_or(PackageError::InvalidImage("image stride overflow"))?;
+                    let img = mirx::image::ImageAsset::new(
+                        *width,
+                        *height,
+                        *format,
+                        stride,
+                        Cow::Borrowed(pixels.as_slice()),
+                    );
+                    doc.push_image(&img)?;
+                }
+                PackagedAsset::Vector { scene, .. } => {
+                    doc.push_vector(scene)?;
+                }
+            }
+        }
+
+        Ok(doc.encode(&EncodeOptions::default())?)
+    }
+}

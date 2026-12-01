@@ -1,11 +1,37 @@
 use super::*;
 use crate::{
-    font::{CmapEntry, FontError, FontGlyphs, FontView, GlyphId, RasterMetrics},
+    ChunkType, ReadOptions, Reader,
+    font::{CmapEntry, FontError, FontGlyphs, FontLoadError, FontView, GlyphId, RasterMetrics},
     image::{ATLAS_REGION_LEN, RasterPreflight, UNIT_GROUP_RECORD_LEN},
     media::{IntegrityRanges, MediaPayload, MediaSectionKind},
 };
 
 impl Font {
+    /// Opens a complete MIRX container and decodes its primary (or first) FONT chunk
+    /// using the host resource profile.
+    pub fn from_mirx(bytes: &[u8]) -> Result<Self, FontLoadError> {
+        Self::from_mirx_with_limits(bytes, &PayloadLimits::HOST)
+    }
+
+    /// Opens a complete MIRX container and decodes its primary (or first) FONT chunk
+    /// under explicit resource limits.
+    pub fn from_mirx_with_limits(
+        bytes: &[u8],
+        limits: &PayloadLimits,
+    ) -> Result<Self, FontLoadError> {
+        let reader = Reader::open_with(bytes, &ReadOptions::new().with_payload_limits(*limits))?;
+        let chunk = reader
+            .primary()?
+            .filter(|chunk| chunk.chunk_type() == ChunkType::FONT)
+            .or_else(|| {
+                reader
+                    .chunks()
+                    .find(|chunk| chunk.chunk_type() == ChunkType::FONT)
+            })
+            .ok_or(FontLoadError::MissingFont)?;
+        Self::decode_with_limits(chunk.payload(), limits).map_err(FontLoadError::InvalidFont)
+    }
+
     /// Decodes stored components using the host resource profile.
     pub fn decode(bytes: &[u8]) -> Result<Self, FontError> {
         Self::decode_with_limits(bytes, &PayloadLimits::HOST)

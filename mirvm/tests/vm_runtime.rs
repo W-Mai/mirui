@@ -1047,6 +1047,72 @@ fn result_enum_payload_and_string_slot_opcodes_have_zero_steady_state_allocs() {
     );
 }
 
+#[test]
+fn module_package_bundles_mrvm_and_mirx_assets_independently_of_mirc() {
+    use mirvm::{ModulePackage, inspect_mirx, inspect_mrvm};
+
+    let mut b = ModuleBuilder::new()
+        .with_module_name("pkg_standalone")
+        .with_capabilities(CapabilityMask::MODELS);
+    let c42 = b.add_const(Val::i32(42));
+    let f = b.add_function(
+        "answer",
+        FunctionFlags::NONE,
+        0,
+        0,
+        2,
+        vec![Inst::new(Op::PushConst, 0, c42), Inst::op(Op::ReturnVal)],
+    );
+    let raw_mrvm = b.encode();
+
+    // 1. Inspect raw MRVM directly
+    let raw_report = inspect_mrvm(&raw_mrvm).expect("inspect raw mrvm");
+    assert_eq!(raw_report.module_name.as_deref(), Some("pkg_standalone"));
+    assert_eq!(raw_report.bundle_asset_count, 0);
+
+    // 2. Package raw MRVM alone -> primary MODULE chunk
+    let plain_mirx = ModulePackage::new(raw_mrvm.clone())
+        .encode_mirx()
+        .expect("package plain mirx");
+    let plain_reader = mirx::Reader::open(&plain_mirx).expect("open plain mirx");
+    assert_eq!(
+        plain_reader
+            .primary()
+            .expect("primary")
+            .map(|c| c.chunk_type()),
+        Some(mirx::ChunkType::MODULE)
+    );
+
+    // 3. Package raw MRVM + Font (decoded via mirx::font::Font::from_mirx) + Image + i18n
+    let font_bytes = include_bytes!("../../src/render/font/assets/default.mirx");
+    let font = mirx::font::Font::from_mirx(font_bytes).expect("Font::from_mirx");
+    let bundled_mirx = ModulePackage::new(raw_mrvm)
+        .add_i18n("en-US", "pkg.title", "Standalone Bundle")
+        .add_font("pkg_font", 8, font)
+        .add_image_rgba("pkg_img", 2, 2, vec![0xee; 2 * 2 * 4])
+        .encode_mirx()
+        .expect("package bundled mirx");
+
+    let bundled_report = inspect_mirx(&bundled_mirx).expect("inspect bundled mirx");
+    assert_eq!(
+        bundled_report.module_name.as_deref(),
+        Some("pkg_standalone")
+    );
+    assert_eq!(bundled_report.bundle_asset_count, 3);
+    assert_ne!(
+        bundled_report.capabilities.0 & CapabilityMask::BUNDLE_ASSETS.0,
+        0
+    );
+
+    // 4. Load and execute bundled .mirx in VmRuntime — bytecode & assets both intact!
+    let mut app = App::headless(120, 80);
+    let mod_id =
+        VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(Rc::from(bundled_mirx)))
+            .expect("instantiate bundled mirx");
+    let res = VmRuntime::call(&mut app.world, mod_id, FnId(f), &[]).expect("call answer");
+    assert_eq!(res.as_i32(), Ok(42));
+}
+
 fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::MirxModule {
     mirvm::MirxModule::from_mirx_owned(bytes, &mirvm::VerifyLimits::default())
         .expect("valid mirx module")

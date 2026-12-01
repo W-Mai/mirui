@@ -13,7 +13,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use mirc::{BundleAssetSource, CompileOptions};
+use mirc::CompileOptions;
 use mirui::core::i18n::{I18n, Locale};
 use mirui::core::resource::ResourceManager;
 use mirui::gallery::showcase_theme;
@@ -25,7 +25,7 @@ use mirui::render::scene::{Paint, SceneOp};
 use mirui::types::{Color, Transform};
 use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
 use mirui::ui::widgets::{Button, Text};
-use mirvm::{MirxModule, ModuleResourcesPlugin, ModuleSyncEvent, mount};
+use mirvm::{MirxModule, ModulePackage, ModuleResourcesPlugin, ModuleSyncEvent, mount};
 
 #[path = "mirvm_hot_reload/panel.rs"]
 mod panel;
@@ -401,81 +401,40 @@ fn build_vector_scene(theme: BundleTheme) -> mirx::scene::Scene {
     mirx::scene::Scene::from_ops(vec![op.into()])
 }
 
-fn compile_options_for(theme: BundleTheme) -> CompileOptions {
-    let mut i18n_overlay = vec![
-        (
-            String::from("en-US"),
-            String::from("hud.banner"),
-            String::from("Telemetry Unit"),
-        ),
-        (
-            String::from("zh-CN"),
-            String::from("hud.banner"),
-            String::from("动力遥测"),
-        ),
-    ];
-    let mut bundle_assets = vec![
-        BundleAssetSource::font_mirx("hud_mono", 8, EMBEDDED_BUNDLE_MONO_MIRX),
-        BundleAssetSource::ImageRgba {
-            name: String::from("emblem_img"),
-            width: 24,
-            height: 24,
-            pixels: build_emblem_rgba(BundleTheme::Telemetry),
-        },
-        BundleAssetSource::Vector {
-            name: String::from("bolt_vec"),
-            scene: build_vector_scene(theme),
-        },
-    ];
-    match theme {
-        BundleTheme::Telemetry => {
-            i18n_overlay.push((
-                String::from("en-US"),
-                String::from("bundle.tag"),
-                String::from("I18N Telemetry EN"),
-            ));
-            i18n_overlay.push((
-                String::from("zh-CN"),
-                String::from("bundle.tag"),
-                String::from("I18N 遥测 中文"),
-            ));
-        }
-        BundleTheme::TrackHud => {
-            i18n_overlay.push((
-                String::from("en-US"),
-                String::from("track.banner"),
-                String::from("Track Attack"),
-            ));
-            i18n_overlay.push((
-                String::from("zh-CN"),
-                String::from("track.banner"),
-                String::from("高速模式"),
-            ));
-            i18n_overlay.push((
-                String::from("en-US"),
-                String::from("bundle.tag"),
-                String::from("I18N Track EN"),
-            ));
-            i18n_overlay.push((
-                String::from("zh-CN"),
-                String::from("bundle.tag"),
-                String::from("I18N 高速 中文"),
-            ));
-            bundle_assets.push(BundleAssetSource::ImageRgba {
-                name: String::from("track_emblem"),
-                width: 24,
-                height: 24,
-                pixels: build_emblem_rgba(BundleTheme::TrackHud),
-            });
-        }
-    }
+fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, String> {
+    let font = mirx::font::Font::from_mirx(EMBEDDED_BUNDLE_MONO_MIRX)
+        .map_err(|err| format!("decode bundled font mirx: {err:?}"))?;
 
-    CompileOptions {
-        module_name: Some(String::from("telemetry_panel")),
-        i18n_overlay,
-        bundle_assets,
-        extensions: Vec::new(),
-    }
+    let mut pkg = ModulePackage::new(mrvm_bytes)
+        .add_i18n("en-US", "hud.banner", "Telemetry Unit")
+        .add_i18n("zh-CN", "hud.banner", "动力遥测")
+        .add_font("hud_mono", 8, font)
+        .add_image_rgba(
+            "emblem_img",
+            24,
+            24,
+            build_emblem_rgba(BundleTheme::Telemetry),
+        )
+        .add_vector("bolt_vec", build_vector_scene(theme));
+
+    pkg = match theme {
+        BundleTheme::Telemetry => pkg
+            .add_i18n("en-US", "bundle.tag", "I18N Telemetry EN")
+            .add_i18n("zh-CN", "bundle.tag", "I18N 遥测 中文"),
+        BundleTheme::TrackHud => pkg
+            .add_i18n("en-US", "track.banner", "Track Attack")
+            .add_i18n("zh-CN", "track.banner", "高速模式")
+            .add_i18n("en-US", "bundle.tag", "I18N Track EN")
+            .add_i18n("zh-CN", "bundle.tag", "I18N 高速 中文")
+            .add_image_rgba(
+                "track_emblem",
+                24,
+                24,
+                build_emblem_rgba(BundleTheme::TrackHud),
+            ),
+    };
+
+    pkg.encode_mirx().map_err(|err| err.to_string())
 }
 
 #[model]
@@ -551,21 +510,25 @@ impl ActiveSource {
 
     fn compile(&self) -> Result<Vec<u8>, String> {
         let source_path = panel_source_path();
+        let opts = CompileOptions {
+            module_name: Some(String::from("telemetry_panel")),
+            ..CompileOptions::default()
+        };
         match self.0.get() {
             SwapAction::DefaultFromDisk => {
-                mirc::compile_file(&source_path, &compile_options_for(BundleTheme::Telemetry))
-                    .map(|out| out.mirx_bytes)
-                    .map_err(|err| err.to_string())
+                let out = mirc::compile_file(&source_path, &opts).map_err(|err| err.to_string())?;
+                package_bundle(out.mrvm_bytes, BundleTheme::Telemetry)
             }
-            SwapAction::TrackHudVariant => mirc::compile_str(
-                TRACK_HUD_VARIANT_SRC,
-                &compile_options_for(BundleTheme::TrackHud),
-            )
-            .map(|out| out.mirx_bytes)
-            .map_err(|err| err.to_string()),
+            SwapAction::TrackHudVariant => {
+                let out = mirc::compile_str(TRACK_HUD_VARIANT_SRC, &opts)
+                    .map_err(|err| err.to_string())?;
+                package_bundle(out.mrvm_bytes, BundleTheme::TrackHud)
+            }
             SwapAction::TestDenylistGuard => {
-                mirc::compile_str("pub fn forbidden() { unsafe { } }", &Default::default())
-                    .map(|out| out.mirx_bytes)
+                let out = mirc::compile_str("pub fn forbidden() { unsafe { } }", &opts)
+                    .map_err(|err| err.to_string())?;
+                ModulePackage::new(out.mrvm_bytes)
+                    .encode_mirx()
                     .map_err(|err| err.to_string())
             }
         }
@@ -796,13 +759,10 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
         let vm_module_id = app
             .module_id_for_token("telemetry_panel")
             .expect("telemetry_panel module");
-        let rev_fn = mirc::compile_str(
-            TRACK_HUD_VARIANT_SRC,
-            &compile_options_for(BundleTheme::TrackHud),
-        )
-        .expect("inspect rev fn index")
-        .summary
-        .models[0]
+        let rev_fn = mirc::compile_str(TRACK_HUD_VARIANT_SRC, &CompileOptions::default())
+            .expect("inspect rev fn index")
+            .summary
+            .models[0]
             .methods
             .iter()
             .find(|m| m.name == "rev")

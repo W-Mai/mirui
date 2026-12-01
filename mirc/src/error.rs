@@ -29,7 +29,6 @@ pub enum CompileError {
         detail: String,
     },
     Verify(VerifyError),
-    Encode(String),
 }
 
 impl fmt::Display for CompileError {
@@ -49,7 +48,6 @@ impl fmt::Display for CompileError {
             Self::UndefinedSymbol { name } => write!(f, "undefined symbol `{name}`"),
             Self::TypeMismatch { detail } => write!(f, "type mismatch: {detail}"),
             Self::Verify(err) => write!(f, "bytecode self-verification failed: {err:?}"),
-            Self::Encode(msg) => write!(f, "MIRX encode failed: {msg}"),
         }
     }
 }

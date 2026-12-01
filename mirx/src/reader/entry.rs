@@ -217,6 +217,18 @@ impl<'a> ChunkRef<'a> {
         crate::font::FontView::open_at(self.payload, self.payload_offset, limits).map(Some)
     }
 
+    /// Decodes an owned FONT value when this record has the FONT type.
+    /// Other chunk types return `Ok(None)` without interpreting their payload.
+    pub fn decode_font(
+        &self,
+        limits: &PayloadLimits,
+    ) -> Result<Option<crate::font::Font>, crate::font::FontError> {
+        if self.chunk_type != ChunkType::FONT {
+            return Ok(None);
+        }
+        crate::font::Font::decode_with_limits(self.payload, limits).map(Some)
+    }
+
     /// Returns a zero-copy `MODULE` view when this record has the MODULE type.
     /// Other chunk types return `Ok(None)` without interpreting their payload.
     pub fn module(

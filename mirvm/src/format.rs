@@ -2001,6 +2001,114 @@ impl ModuleBuilder {
     }
 }
 
+/// Append bundle asset directory entries to an existing verified `MRVM` binary,
+/// preserving all existing string indices, bytecode, models, imports, exports,
+/// format specs, and blueprints byte-for-byte.
+pub fn append_bundle_assets(
+    mrvm_bytes: &[u8],
+    additions: &[(BundleAssetKind, &str, u16, u16)],
+) -> Result<Vec<u8>, VerifyError> {
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    let view = verify_module(mrvm_bytes, &limits)?;
+    if additions.is_empty() {
+        return Ok(mrvm_bytes.to_vec());
+    }
+
+    let mut strings: Vec<&str> =
+        Vec::with_capacity(usize::from(view.string_count()) + additions.len());
+    for i in 0..view.string_count() {
+        let s = view
+            .get_str(i)
+            .ok_or(VerifyError::InvalidUtf8 { string_index: i })?;
+        strings.push(s);
+    }
+
+    let mut bundle_assets = Vec::with_capacity(view.bundle_assets.len() + additions.len() * 8);
+    bundle_assets.extend_from_slice(view.bundle_assets);
+
+    for &(kind, name, mirx_chunk_index, size_hint) in additions {
+        let name_str_idx = if let Some(pos) = strings.iter().position(|existing| *existing == name)
+        {
+            u16::try_from(pos).map_err(|_| VerifyError::InvalidSectionTable)?
+        } else {
+            // Reserve u16::MAX as the anonymous module_name sentinel.
+            if strings.len() >= usize::from(u16::MAX) {
+                return Err(VerifyError::InvalidSectionTable);
+            }
+            let idx = strings.len() as u16;
+            strings.push(name);
+            idx
+        };
+        bundle_assets.push(kind as u8);
+        bundle_assets.push(0);
+        bundle_assets.extend_from_slice(&name_str_idx.to_le_bytes());
+        bundle_assets.extend_from_slice(&mirx_chunk_index.to_le_bytes());
+        bundle_assets.extend_from_slice(&size_hint.to_le_bytes());
+    }
+
+    // Encode updated Strings section preserving indices 0..old_count.
+    let mut strings_sec = Vec::new();
+    strings_sec.extend_from_slice(&(strings.len() as u16).to_le_bytes());
+    let mut string_data = Vec::new();
+    for s in &strings {
+        let off = u32::try_from(string_data.len()).map_err(|_| VerifyError::InvalidSectionTable)?;
+        let len = u16::try_from(s.len()).map_err(|_| VerifyError::InvalidSectionTable)?;
+        strings_sec.extend_from_slice(&off.to_le_bytes());
+        strings_sec.extend_from_slice(&len.to_le_bytes());
+        string_data.extend_from_slice(s.as_bytes());
+    }
+    strings_sec.extend_from_slice(&string_data);
+
+    let sections: [(SectionKind, &[u8]); 10] = [
+        (SectionKind::Strings, &strings_sec),
+        (SectionKind::ConstPool, view.const_pool),
+        (SectionKind::Models, view.models),
+        (SectionKind::Functions, view.functions),
+        (SectionKind::Code, view.code),
+        (SectionKind::Imports, view.imports),
+        (SectionKind::Exports, view.exports),
+        (SectionKind::FormatSpecs, view.format_specs),
+        (SectionKind::Blueprints, view.blueprints),
+        (SectionKind::BundleAssets, &bundle_assets),
+    ];
+
+    let capabilities = view.capabilities.union(CapabilityMask::BUNDLE_ASSETS);
+    let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
+    let mut out = Vec::new();
+    out.extend_from_slice(&MODULE_MAGIC);
+    out.extend_from_slice(&MODULE_FORMAT_MAJOR.to_le_bytes());
+    out.extend_from_slice(&MRVM_FORMAT_MINOR.to_le_bytes());
+    out.extend_from_slice(&view.abi_fingerprint.to_le_bytes());
+    out.extend_from_slice(&capabilities.0.to_le_bytes());
+    out.extend_from_slice(&(sections.len() as u16).to_le_bytes());
+    out.extend_from_slice(&view.module_name_str_idx.to_le_bytes());
+
+    let mut cursor = dir_end;
+    for (kind, data) in &sections {
+        let aligned = (cursor + 3) & !3;
+        out.extend_from_slice(&(*kind as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(aligned as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        cursor = aligned + data.len();
+    }
+
+    for (_, data) in &sections {
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+        out.extend_from_slice(data);
+    }
+    let crc = crc32_ieee(&out);
+    out.extend_from_slice(&crc.to_le_bytes());
+
+    verify_module(&out, &limits)?;
+    Ok(out)
+}
+
 fn is_valid_prop_id(raw: u16) -> bool {
     raw >= mirui_schema::extension::EXTENSION_ID_BASE || PropId::from_u16(raw).is_some()
 }

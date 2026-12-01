@@ -19,6 +19,7 @@ pub mod format;
 pub mod hot_reload;
 pub mod linker;
 pub mod model;
+pub mod package;
 pub mod resources;
 pub mod runtime;
 pub mod val;
@@ -26,10 +27,11 @@ pub mod val;
 pub use error::{VerifyError, VmError};
 pub use format::{
     BlueprintOp, CapabilityMask, FormatPart, FunctionFlags, Inst, ModelFieldSchema, ModelSchema,
-    ModuleBuilder, ModuleView, Op, VerifyLimits, verify_module,
+    ModuleBuilder, ModuleView, Op, VerifyLimits, append_bundle_assets, verify_module,
 };
 pub use linker::{HostComposeBridge, HostModelBridge, ModuleRegistry};
 pub use model::{DynamicModelSlot, ModelSlotId};
+pub use package::{InspectReport, ModulePackage, PackageError, inspect_mirx, inspect_mrvm};
 pub use resources::{
     ComposeTarget, MirxModule, MirxModuleBytes, MirxModuleLoader, ModuleMeta,
     ModuleResourcesPlugin, ModuleSyncEvent, MountSpec, SourceMirxModuleLoader, mount,

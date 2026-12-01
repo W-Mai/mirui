@@ -72,6 +72,35 @@ impl Scene {
         decode_payload(payload, limits)
     }
 
+    /// Opens a complete MIRX container and decodes its primary (or first) VECTOR chunk
+    /// using the host resource profile.
+    pub fn from_mirx(bytes: &[u8]) -> Result<Self, crate::scene::VectorLoadError> {
+        Self::from_mirx_with_limits(bytes, &PayloadLimits::HOST)
+    }
+
+    /// Opens a complete MIRX container and decodes its primary (or first) VECTOR chunk
+    /// under explicit resource limits.
+    pub fn from_mirx_with_limits(
+        bytes: &[u8],
+        limits: &PayloadLimits,
+    ) -> Result<Self, crate::scene::VectorLoadError> {
+        let reader = crate::Reader::open_with(
+            bytes,
+            &crate::ReadOptions::new().with_payload_limits(*limits),
+        )?;
+        let chunk = reader
+            .primary()?
+            .filter(|chunk| chunk.chunk_type() == crate::ChunkType::VECTOR)
+            .or_else(|| {
+                reader
+                    .chunks()
+                    .find(|chunk| chunk.chunk_type() == crate::ChunkType::VECTOR)
+            })
+            .ok_or(crate::scene::VectorLoadError::MissingVector)?;
+        Self::decode_with_limits(chunk.payload(), limits)
+            .map_err(crate::scene::VectorLoadError::InvalidVector)
+    }
+
     pub(crate) fn validate_limits(&self, limits: &PayloadLimits) -> Result<(), VectorReadError> {
         validate_scene_limits(self, limits)
     }

@@ -185,6 +185,54 @@ impl From<FontError> for FontAccessError {
     }
 }
 
+/// Failures while opening a MIRX container and decoding its FONT chunk.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum FontLoadError {
+    /// Opening or structurally validating the MIRX container failed.
+    Container(ReadError),
+    /// The MIRX container contains no FONT chunk.
+    MissingFont,
+    /// Decoding the selected FONT payload failed.
+    InvalidFont(FontError),
+}
+
+impl From<ReadError> for FontLoadError {
+    fn from(value: ReadError) -> Self {
+        Self::Container(value)
+    }
+}
+
+impl From<FontError> for FontLoadError {
+    fn from(value: FontError) -> Self {
+        Self::InvalidFont(value)
+    }
+}
+
+/// Failures while opening a MIRX container and decoding its VECTOR chunk.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum VectorLoadError {
+    /// Opening or structurally validating the MIRX container failed.
+    Container(ReadError),
+    /// The MIRX container contains no VECTOR chunk.
+    MissingVector,
+    /// Decoding the selected VECTOR payload failed.
+    InvalidVector(VectorReadError),
+}
+
+impl From<ReadError> for VectorLoadError {
+    fn from(value: ReadError) -> Self {
+        Self::Container(value)
+    }
+}
+
+impl From<VectorReadError> for VectorLoadError {
+    fn from(value: VectorReadError) -> Self {
+        Self::InvalidVector(value)
+    }
+}
+
 /// Failures while resolving and decoding a VECTOR node from a document.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]

@@ -297,7 +297,7 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
     let root_vm = app_vm.spawn_root().id();
     let module_id = VmRuntime::instantiate_module(
         &mut app_vm.world,
-        &load_mirx_mod(Rc::from(compiled.mirx_bytes)),
+        &load_mirx_mod(Rc::from(pack_mirx(compiled.mrvm_bytes))),
     )
     .expect("load HUD");
     VmRuntime::mount(&mut app_vm.world, root_vm, module_id, "hud", &[]).expect("mount HUD");
@@ -357,7 +357,7 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
     VmRuntime::reload_module(
         &mut app_vm.world,
         module_id,
-        &load_mirx_mod(Rc::from(v2.mirx_bytes)),
+        &load_mirx_mod(Rc::from(pack_mirx(v2.mrvm_bytes))),
     )
     .expect("reload v2");
     let reload_elapsed = t0.elapsed();
@@ -406,7 +406,8 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
 fn diff_security_tamper_fuel_and_dual_app_isolation() {
     // 1. Tampered `.mirx` rejected by CRC32/Verifier
     let compiled = mirc::compile_str(TELEMETRY_HUD_SRC, &Default::default()).expect("compile");
-    let mut tampered = compiled.mirx_bytes.clone();
+    let compiled_mirx = pack_mirx(compiled.mrvm_bytes);
+    let mut tampered = compiled_mirx.clone();
     let last = tampered.len() - 1;
     tampered[last] ^= 0x5a;
     assert!(
@@ -424,7 +425,7 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
     let mut app_fuel = App::headless(120, 80);
     let spin_mod = VmRuntime::instantiate_module(
         &mut app_fuel.world,
-        &load_mirx_mod(Rc::from(spin.mirx_bytes)),
+        &load_mirx_mod(Rc::from(pack_mirx(spin.mrvm_bytes))),
     )
     .expect("load spin");
     app_fuel
@@ -442,7 +443,7 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
     app_2.with_default_widgets();
     let r1 = app_1.spawn_root().id();
     let r2 = app_2.spawn_root().id();
-    let mirx_rc: Rc<[u8]> = Rc::from(compiled.mirx_bytes);
+    let mirx_rc: Rc<[u8]> = Rc::from(compiled_mirx);
     let m1 = VmRuntime::instantiate_module(&mut app_1.world, &load_mirx_mod(Rc::clone(&mirx_rc)))
         .expect("load 1");
     let m2 =
@@ -463,6 +464,12 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
     let px_1 = snap_rgba(&mut app_1);
     let px_2 = snap_rgba(&mut app_2);
     assert_ne!(px_1, px_2, "independent Apps must not share VM model state");
+}
+
+fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {
+    mirvm::ModulePackage::new(mrvm)
+        .encode_mirx()
+        .expect("package mirx")
 }
 
 fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::MirxModule {

@@ -1,14 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use mirc::{CompileOptions, check_file, compile_file, inspect_mirx};
+use mirc::{CompileOptions, check_file, compile_file};
+use mirvm::{ModulePackage, inspect_mirx, inspect_mrvm};
 
 fn print_usage() {
     eprintln!(
         "Usage:\n  \
-         mirc compile <input.rs> [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--name <module>]\n  \
+         mirc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--name <module>]\n  \
          mirc check <input.rs>\n  \
-         mirc inspect <input.mirx>"
+         mirc inspect <input.mirx|input.mrvm>"
     );
 }
 
@@ -42,6 +43,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     };
     let input_path = Path::new(input);
     let mut out_mirx: Option<PathBuf> = None;
+    let mut out_mrvm: Option<PathBuf> = None;
     let mut out_bind: Option<PathBuf> = None;
     let mut module_name: Option<String> = None;
 
@@ -51,6 +53,10 @@ fn run_compile(args: &[String]) -> ExitCode {
             "--out-mirx" => {
                 i += 1;
                 out_mirx = args.get(i).map(PathBuf::from);
+            }
+            "--out-mrvm" => {
+                i += 1;
+                out_mrvm = args.get(i).map(PathBuf::from);
             }
             "--out-bind" => {
                 i += 1;
@@ -85,12 +91,30 @@ fn run_compile(args: &[String]) -> ExitCode {
     };
     match compile_file(input_path, &opts) {
         Ok(output) => {
+            if let Some(mrvm_path) = &out_mrvm {
+                if let Some(parent) = mrvm_path.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if let Err(err) = std::fs::write(mrvm_path, &output.mrvm_bytes) {
+                    eprintln!("failed to write {}: {err}", mrvm_path.display());
+                    return ExitCode::FAILURE;
+                }
+            }
+            let mirx_bytes = match ModulePackage::new(output.mrvm_bytes).encode_mirx() {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    eprintln!("failed to package MIRX: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
             if let Some(parent) = mirx_path.parent()
                 && !parent.as_os_str().is_empty()
             {
                 let _ = std::fs::create_dir_all(parent);
             }
-            if let Err(err) = std::fs::write(&mirx_path, &output.mirx_bytes) {
+            if let Err(err) = std::fs::write(&mirx_path, &mirx_bytes) {
                 eprintln!("failed to write {}: {err}", mirx_path.display());
                 return ExitCode::FAILURE;
             }
@@ -107,7 +131,7 @@ fn run_compile(args: &[String]) -> ExitCode {
                 "compiled {} -> {} ({} B) + {} ({} fns, {} blueprints)",
                 input_path.display(),
                 mirx_path.display(),
-                output.mirx_bytes.len(),
+                mirx_bytes.len(),
                 bind_path.display(),
                 output.summary.function_count,
                 output.summary.blueprint_count,
@@ -148,7 +172,7 @@ fn run_check(args: &[String]) -> ExitCode {
 
 fn run_inspect(args: &[String]) -> ExitCode {
     let Some(input) = args.first() else {
-        eprintln!("mirc inspect requires <input.mirx>");
+        eprintln!("mirc inspect requires <input.mirx|input.mrvm>");
         return ExitCode::FAILURE;
     };
     let bytes = match std::fs::read(input) {
@@ -158,8 +182,16 @@ fn run_inspect(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match inspect_mirx(&bytes) {
+    let report = if bytes.starts_with(b"MRVM") {
+        inspect_mrvm(&bytes)
+    } else {
+        inspect_mirx(&bytes)
+    };
+    match report {
         Ok(report) => {
+            if let Some(name) = &report.module_name {
+                println!("Module          : {name}");
+            }
             println!("MRVM v{}.{}", report.format_major, report.format_minor);
             println!("ABI fingerprint : 0x{:016x}", report.abi_fingerprint);
             println!("Capabilities    : 0x{:08x}", report.capabilities.0);
@@ -180,7 +212,7 @@ fn run_inspect(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("error: {err}");
+            eprintln!("inspect failed: {err}");
             ExitCode::FAILURE
         }
     }

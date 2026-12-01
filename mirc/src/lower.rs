@@ -83,7 +83,6 @@ pub struct CompiledSummary {
 
 pub struct LowerResult {
     pub mrvm_bytes: Vec<u8>,
-    pub builder: ModuleBuilder,
     pub summary: CompiledSummary,
 }
 
@@ -527,7 +526,6 @@ impl Lowerer {
 
         Ok(LowerResult {
             mrvm_bytes,
-            builder: self.builder,
             summary,
         })
     }

@@ -185,12 +185,10 @@ fn cross_module_linking_mirx_to_mirx_and_mirx_to_host() {
         .register_host_compose(HostBannerBridge);
 
     // Load Package B first (registers `shared_badge` export), then Package A!
-    let _mod_b =
-        VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(Rc::from(pkg_b.mirx_bytes)))
-            .expect("load B");
-    let mod_a =
-        VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(Rc::from(pkg_a.mirx_bytes)))
-            .expect("load A");
+    let _mod_b = VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(pkg_b.mrvm_bytes))
+        .expect("load B");
+    let mod_a = VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(pkg_a.mrvm_bytes))
+        .expect("load A");
     VmRuntime::mount(&mut app.world, root, mod_a, "main_view", &[]).expect("mount A");
     app.step();
 
@@ -236,7 +234,7 @@ fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
     let mut app = App::headless(200, 80);
     let root = app.spawn_root().id();
     let module_id =
-        VmRuntime::instantiate_module(&mut app.world, &load_mirx_mod(Rc::from(out_v1.mirx_bytes)))
+        VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(out_v1.mrvm_bytes))
             .expect("load v1");
     VmRuntime::mount(&mut app.world, root, module_id, "view", &[]).expect("mount v1");
     app.step();
@@ -255,8 +253,9 @@ fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
 
     let mut reloader = HotReloader::new();
     reloader.watch_source(module_id, &src_path, |p| {
-        mirc::compile_file(p, &Default::default())
-            .map(|o| o.mirx_bytes)
+        let out = mirc::compile_file(p, &Default::default()).map_err(|e| e.to_string())?;
+        mirvm::ModulePackage::new(out.mrvm_bytes)
+            .encode_mirx()
             .map_err(|e| e.to_string())
     });
 
@@ -347,11 +346,9 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
 
     let mut app = App::headless(200, 80);
     let root = app.spawn_root().id();
-    let provider_id = VmRuntime::instantiate_module(
-        &mut app.world,
-        &load_mirx_mod(Rc::from(provider_v1.mirx_bytes)),
-    )
-    .expect("load v1");
+    let provider_id =
+        VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(provider_v1.mrvm_bytes))
+            .expect("load v1");
     {
         let rt = app.world.resource::<VmRuntime>().unwrap();
         assert_eq!(
@@ -367,7 +364,7 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
     VmRuntime::reload_module(
         &mut app.world,
         provider_id,
-        &load_mirx_mod(Rc::from(provider_v2.mirx_bytes)),
+        &load_mrvm_mod(provider_v2.mrvm_bytes),
     )
     .expect("reload provider to v2");
     {
@@ -382,11 +379,9 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
         );
     }
 
-    let consumer_id = VmRuntime::instantiate_module(
-        &mut app.world,
-        &load_mirx_mod(Rc::from(consumer.mirx_bytes)),
-    )
-    .expect("load consumer");
+    let consumer_id =
+        VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(consumer.mrvm_bytes))
+            .expect("load consumer");
     VmRuntime::mount(&mut app.world, root, consumer_id, "host_slot", &[])
         .expect("consumer mounts newly exported badge_v2");
     app.step();
@@ -440,10 +435,10 @@ fn cross_module_compose_call_forwards_runtime_arguments() {
     let mut app = App::headless(200, 80);
     let root = app.spawn_root().id();
     let _provider_id = app
-        .instantiate_module(&load_mirx_mod(Rc::from(provider.mirx_bytes)))
+        .instantiate_module(&load_mrvm_mod(provider.mrvm_bytes))
         .expect("load provider");
     let consumer_id = app
-        .instantiate_module(&load_mirx_mod(Rc::from(consumer.mirx_bytes)))
+        .instantiate_module(&load_mrvm_mod(consumer.mrvm_bytes))
         .expect("load consumer");
     app.mount_module(root, consumer_id, "consumer_root", &[])
         .expect("mount consumer");
@@ -463,8 +458,14 @@ fn cross_module_compose_call_forwards_runtime_arguments() {
     );
 }
 
-fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::MirxModule {
-    mirvm::MirxModule::from_mirx_owned(bytes, &mirvm::VerifyLimits::default())
+fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {
+    mirvm::ModulePackage::new(mrvm)
+        .encode_mirx()
+        .expect("package mirx")
+}
+
+fn load_mrvm_mod(mrvm: Vec<u8>) -> mirvm::MirxModule {
+    mirvm::MirxModule::from_mirx_owned(Rc::from(pack_mirx(mrvm)), &mirvm::VerifyLimits::default())
         .expect("valid mirx module")
 }
 
@@ -517,7 +518,8 @@ fn mirx_module_probe_and_non_ui_model_module_lifecycle() {
     .expect("compile pure-model v2");
 
     // Probe without instantiating: confirms non-UI module is valid & introspectable!
-    let probed = MirxModule::probe_mirx(&v1.mirx_bytes).expect("probe pure-model mirx");
+    let v1_mirx = pack_mirx(v1.mrvm_bytes);
+    let probed = MirxModule::probe_mirx(&v1_mirx).expect("probe pure-model mirx");
     assert_eq!(probed.module_name.as_deref(), Some("engine_logic"));
     assert!(
         !probed.has_ui(),
@@ -527,8 +529,8 @@ fn mirx_module_probe_and_non_ui_model_module_lifecycle() {
 
     let rev = Rc::new(Cell::new(0u8));
     let rev_loader = Rc::clone(&rev);
-    let b1: Rc<[u8]> = Rc::from(v1.mirx_bytes);
-    let b2: Rc<[u8]> = Rc::from(v2.mirx_bytes);
+    let b1: Rc<[u8]> = Rc::from(v1_mirx);
+    let b2: Rc<[u8]> = Rc::from(pack_mirx(v2.mrvm_bytes));
 
     let mut app = App::headless(120, 80);
     app.add_plugin(ModuleResourcesPlugin::new().with_loader(move |modules| {
@@ -629,9 +631,9 @@ fn module_resources_plugin_declarative_compose_and_failed_reload_preserves_state
 
     let phase = Rc::new(Cell::new(0u8));
     let phase_loader = Rc::clone(&phase);
-    let b1: Rc<[u8]> = Rc::from(v1.mirx_bytes);
+    let b1: Rc<[u8]> = Rc::from(pack_mirx(v1.mrvm_bytes));
     let bad: Rc<[u8]> = Rc::from(b"NOT_A_MIRX_PAYLOAD".as_slice());
-    let b2: Rc<[u8]> = Rc::from(v2.mirx_bytes);
+    let b2: Rc<[u8]> = Rc::from(pack_mirx(v2.mrvm_bytes));
 
     let mut app = App::headless(200, 80);
     app.add_plugin(ModuleResourcesPlugin::new().with_loader(move |modules| {
@@ -776,10 +778,10 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let alpha_id = app
-        .instantiate_module(&load_mirx_mod(Rc::from(alpha.mirx_bytes)))
+        .instantiate_module(&load_mrvm_mod(alpha.mrvm_bytes))
         .expect("load alpha");
     let beta_id = app
-        .instantiate_module(&load_mirx_mod(Rc::from(beta.mirx_bytes)))
+        .instantiate_module(&load_mrvm_mod(beta.mrvm_bytes))
         .expect("load beta");
 
     // Namespace lookups succeed independently; bare lookup reports AmbiguousImport!
@@ -798,7 +800,7 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
 
     // Qualified cross-module .mirx mounts both without collision!
     let consumer_id = app
-        .instantiate_module(&load_mirx_mod(Rc::from(consumer_qualified.mirx_bytes)))
+        .instantiate_module(&load_mrvm_mod(consumer_qualified.mrvm_bytes))
         .expect("load consumer");
     app.mount_module(root, consumer_id, "combined", &[])
         .expect("mount qualified consumer");
@@ -815,7 +817,7 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
 
     // Bare ambiguous cross-module .mirx explicitly returns Err(VmError::AmbiguousImport).
     let bad_id = app
-        .instantiate_module(&load_mirx_mod(Rc::from(consumer_ambiguous.mirx_bytes)))
+        .instantiate_module(&load_mrvm_mod(consumer_ambiguous.mrvm_bytes))
         .expect("load bad consumer");
     assert_eq!(
         app.mount_module(root, bad_id, "bad_combined", &[]),
@@ -876,7 +878,7 @@ fn same_module_multi_instance_isolation_via_instance_target() {
     )
     .expect("compile counter");
     let add_fn = FnId(compiled.summary.models[0].methods[0].fn_idx);
-    let mirx_mod = load_mirx_mod(Rc::from(compiled.mirx_bytes));
+    let mirx_mod = load_mrvm_mod(compiled.mrvm_bytes);
 
     let mut app = App::headless(200, 80);
     let root = app.spawn_root().id();
@@ -948,7 +950,7 @@ fn mid_sibling_in_place_hot_reload_and_dead_parent_cleanup() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mirx_mod(Rc::from(v1.mirx_bytes)))
+        .instantiate_module(&load_mrvm_mod(v1.mrvm_bytes))
         .expect("load v1");
 
     #[compose]
@@ -1008,7 +1010,7 @@ fn mid_sibling_in_place_hot_reload_and_dead_parent_cleanup() {
     // 1. Mid-sibling must stay strictly between HEADER and FOOTER.
     // 2. Dead-parent mount must be pruned cleanly (active_mount_count == 1).
     despawn_subtree(&mut app.world, transient);
-    app.reload_module(mod_id, &load_mirx_mod(Rc::from(v2.mirx_bytes)))
+    app.reload_module(mod_id, &load_mrvm_mod(v2.mrvm_bytes))
         .expect("reload v2");
     app.step();
 
@@ -1087,7 +1089,7 @@ fn declarative_mount_accepts_direct_native_rust_arguments_without_val() {
     let mut app = App::headless(200, 80);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mirx_mod(Rc::from(compiled.mirx_bytes)))
+        .instantiate_module(&load_mrvm_mod(compiled.mrvm_bytes))
         .expect("load metrics");
 
     // Pass native Rust values (`i32`, `Fixed`, `bool`) directly — ZERO `Val::*` constructors!

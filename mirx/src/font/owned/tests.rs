@@ -277,3 +277,72 @@ fn wire_owned_round_trip_preserves_raw_and_encoded_integrity_partitions() {
     ));
     assert_eq!(output, [0xcc; 512]);
 }
+
+#[test]
+fn font_from_mirx_and_chunk_ref_decode_font() {
+    use crate::document::{Document, EncodeOptions};
+    use crate::font::FontLoadError;
+    use crate::meta::{Meta, MetaEntry};
+    use crate::scene::{Scene, VectorLoadError};
+    use crate::{ChunkType, Reader};
+
+    asset(|asset| {
+        let source_font = Font::from_asset(asset, &PayloadLimits::HOST).unwrap();
+        let expected_payload = source_font.encode().unwrap();
+        let expected = Font::decode(&expected_payload).unwrap();
+
+        let mut doc = Document::new();
+        doc.push_meta(&Meta::from_entries(alloc::vec![MetaEntry::text(
+            "name", "demo"
+        )]))
+        .unwrap();
+        let font_id = doc.push_font(&source_font).unwrap();
+        doc.set_primary(font_id).unwrap();
+        let bytes = doc.encode(&EncodeOptions::default()).unwrap();
+
+        // One-line container decode matches exact wire round-trip font.
+        let decoded = Font::from_mirx(&bytes).unwrap();
+        assert_eq!(decoded, expected);
+        assert_eq!(decoded.encode().unwrap(), expected_payload);
+
+        // Reader::chunks().decode_font() works symmetrically with decode_vector().
+        let reader = Reader::open(&bytes).unwrap();
+        let meta_chunk = reader
+            .chunks()
+            .find(|c| c.chunk_type() == ChunkType::META)
+            .unwrap();
+        assert_eq!(meta_chunk.decode_font(&PayloadLimits::HOST).unwrap(), None);
+        let font_chunk = reader.primary().unwrap().unwrap();
+        assert_eq!(
+            font_chunk.decode_font(&PayloadLimits::HOST).unwrap(),
+            Some(expected.clone())
+        );
+
+        // Limits are enforced.
+        let tight = PayloadLimits::EMBEDDED.with_max_decoded_bytes(4);
+        assert!(matches!(
+            Font::from_mirx_with_limits(&bytes, &tight),
+            Err(FontLoadError::InvalidFont(_))
+        ));
+
+        // Missing chunk & invalid container errors.
+        assert!(matches!(
+            Scene::from_mirx(&bytes),
+            Err(VectorLoadError::MissingVector)
+        ));
+        assert!(matches!(
+            Font::from_mirx(b"not mirx"),
+            Err(FontLoadError::Container(_))
+        ));
+
+        let mut no_font_doc = Document::new();
+        no_font_doc
+            .push_meta(&Meta::from_entries(alloc::vec![MetaEntry::text("k", "v")]))
+            .unwrap();
+        let no_font_bytes = no_font_doc.encode(&EncodeOptions::default()).unwrap();
+        assert_eq!(
+            Font::from_mirx(&no_font_bytes),
+            Err(FontLoadError::MissingFont)
+        );
+    });
+}
