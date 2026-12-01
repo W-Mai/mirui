@@ -1,3 +1,6 @@
+use alloc::borrow::Cow;
+use alloc::boxed::Box;
+
 use crate::ecs::{Entity, World};
 use crate::types::Fixed;
 
@@ -11,14 +14,14 @@ pub enum LayoutAxis {
     Height,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutSource {
     Entity(Entity),
-    Named(&'static str),
+    Named(Cow<'static, str>),
     NearestContainer,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayoutDependency {
     source: LayoutSource,
     axis: LayoutAxis,
@@ -38,7 +41,11 @@ impl LayoutDependency {
     }
 
     pub const fn named(name: &'static str, axis: LayoutAxis) -> Self {
-        Self::new(LayoutSource::Named(name), axis)
+        Self::new(LayoutSource::Named(Cow::Borrowed(name)), axis)
+    }
+
+    pub fn named_dynamic(name: impl Into<Cow<'static, str>>, axis: LayoutAxis) -> Self {
+        Self::new(LayoutSource::Named(name.into()), axis)
     }
 }
 
@@ -69,6 +76,21 @@ impl LayoutValues {
 }
 
 type LayoutApplyFn = fn(&mut World, Entity, &LayoutValues) -> bool;
+type DynamicLayoutApplyFn = Box<dyn FnMut(&mut World, Entity, &LayoutValues) -> bool>;
+
+struct DynamicBinding {
+    dependencies: Box<[LayoutDependency]>,
+    apply: DynamicLayoutApplyFn,
+}
+
+enum BindingKind {
+    Static {
+        dependencies: &'static [LayoutDependency],
+        apply: LayoutApplyFn,
+    },
+    Dynamic(Box<DynamicBinding>),
+    Running,
+}
 
 const INVALID_ENTITY: Entity = Entity {
     id: u32::MAX,
@@ -76,11 +98,10 @@ const INVALID_ENTITY: Entity = Entity {
 };
 
 pub struct LayoutBinding {
-    dependencies: &'static [LayoutDependency],
+    kind: BindingKind,
     resolved: [Entity; LAYOUT_DEPENDENCY_CAPACITY],
     values: LayoutValues,
     initialized: bool,
-    apply: LayoutApplyFn,
 }
 
 impl crate::ecs::Component for LayoutBinding {}
@@ -96,14 +117,52 @@ impl LayoutBinding {
             "layout binding supports at most {LAYOUT_DEPENDENCY_CAPACITY} dependencies"
         );
         Self {
-            dependencies,
+            kind: BindingKind::Static {
+                dependencies,
+                apply,
+            },
             resolved: [INVALID_ENTITY; LAYOUT_DEPENDENCY_CAPACITY],
             values: LayoutValues {
                 len: dependencies.len() as u8,
                 ..LayoutValues::EMPTY
             },
             initialized: false,
-            apply,
+        }
+    }
+
+    pub fn dynamic(
+        dependencies: impl Into<Box<[LayoutDependency]>>,
+        apply: impl FnMut(&mut World, Entity, &LayoutValues) -> bool + 'static,
+    ) -> Self {
+        let dependencies = dependencies.into();
+        assert!(
+            !dependencies.is_empty(),
+            "layout binding requires at least one dependency"
+        );
+        assert!(
+            dependencies.len() <= LAYOUT_DEPENDENCY_CAPACITY,
+            "layout binding supports at most {LAYOUT_DEPENDENCY_CAPACITY} dependencies"
+        );
+        let len = dependencies.len() as u8;
+        Self {
+            kind: BindingKind::Dynamic(Box::new(DynamicBinding {
+                dependencies,
+                apply: Box::new(apply),
+            })),
+            resolved: [INVALID_ENTITY; LAYOUT_DEPENDENCY_CAPACITY],
+            values: LayoutValues {
+                len,
+                ..LayoutValues::EMPTY
+            },
+            initialized: false,
+        }
+    }
+
+    fn dependencies(&self) -> &[LayoutDependency] {
+        match &self.kind {
+            BindingKind::Static { dependencies, .. } => dependencies,
+            BindingKind::Dynamic(dynamic) => &dynamic.dependencies,
+            BindingKind::Running => &[],
         }
     }
 
@@ -131,54 +190,63 @@ fn nearest_container(world: &World, entity: Entity) -> Option<Entity> {
 fn resolve_cached_source(
     world: &World,
     owner: Entity,
-    source: LayoutSource,
+    source: &LayoutSource,
     cached: Entity,
 ) -> Option<Entity> {
     match source {
-        LayoutSource::Entity(entity) => (entity == cached && world.is_alive(cached))
+        LayoutSource::Entity(entity) => (*entity == cached && world.is_alive(cached))
             .then_some(cached)
-            .or_else(|| world.is_alive(entity).then_some(entity)),
+            .or_else(|| world.is_alive(*entity).then_some(*entity)),
         LayoutSource::Named(name) => {
-            let current = world.resource::<IdMap>()?.get(name)?;
+            let current = world.resource::<IdMap>()?.get(name.as_ref())?;
             world.is_alive(current).then_some(current)
         }
         LayoutSource::NearestContainer => nearest_container(world, owner),
     }
 }
 
+enum PendingApply {
+    Static(LayoutApplyFn),
+    Dynamic(Box<DynamicBinding>),
+}
+
 pub(crate) fn apply_layout_bindings(world: &mut World, invoke: bool) -> bool {
     let mut any_changed = false;
     world.for_each_stable::<LayoutBinding>(|world, owner| {
-        let (dependencies, mut resolved, count) = {
+        let (resolved, next, ready) = {
             let binding = world
                 .get::<LayoutBinding>(owner)
                 .expect("stable layout binding disappeared");
-            (
-                binding.dependencies,
-                binding.resolved,
-                binding.dependency_count(),
-            )
+            let dependencies = binding.dependencies();
+            let count = binding.dependency_count();
+            let mut resolved = binding.resolved;
+            let mut next = LayoutValues {
+                len: count as u8,
+                ..LayoutValues::EMPTY
+            };
+            let mut ready = !dependencies.is_empty();
+            for (index, dependency) in dependencies.iter().enumerate() {
+                let Some(entity) =
+                    resolve_cached_source(world, owner, &dependency.source, resolved[index])
+                else {
+                    ready = false;
+                    break;
+                };
+                resolved[index] = entity;
+                let Some(rect) = world.get::<ComputedRect>(entity).map(|computed| computed.0)
+                else {
+                    ready = false;
+                    break;
+                };
+                next.values[index] = match dependency.axis {
+                    LayoutAxis::Width => rect.w,
+                    LayoutAxis::Height => rect.h,
+                };
+            }
+            (resolved, next, ready)
         };
-
-        let mut next = LayoutValues {
-            len: count as u8,
-            ..LayoutValues::EMPTY
-        };
-        for index in 0..count {
-            let dependency = dependencies[index];
-            let Some(entity) =
-                resolve_cached_source(world, owner, dependency.source, resolved[index])
-            else {
-                return;
-            };
-            resolved[index] = entity;
-            let Some(rect) = world.get::<ComputedRect>(entity).map(|computed| computed.0) else {
-                return;
-            };
-            next.values[index] = match dependency.axis {
-                LayoutAxis::Width => rect.w,
-                LayoutAxis::Height => rect.h,
-            };
+        if !ready {
+            return;
         }
 
         let apply = {
@@ -194,11 +262,34 @@ pub(crate) fn apply_layout_bindings(world: &mut World, invoke: bool) -> bool {
             } else {
                 binding.values = next;
                 binding.initialized = true;
-                Some(binding.apply)
+                match &binding.kind {
+                    BindingKind::Static { apply, .. } => Some(PendingApply::Static(*apply)),
+                    BindingKind::Dynamic(_) => {
+                        let BindingKind::Dynamic(dynamic) =
+                            core::mem::replace(&mut binding.kind, BindingKind::Running)
+                        else {
+                            unreachable!();
+                        };
+                        Some(PendingApply::Dynamic(dynamic))
+                    }
+                    BindingKind::Running => None,
+                }
             }
         };
-        if let Some(apply) = apply {
-            any_changed |= apply(world, owner, &next);
+
+        match apply {
+            Some(PendingApply::Static(apply)) => {
+                any_changed |= apply(world, owner, &next);
+            }
+            Some(PendingApply::Dynamic(mut dynamic)) => {
+                any_changed |= (dynamic.apply)(world, owner, &next);
+                if let Some(binding) = world.get_mut::<LayoutBinding>(owner)
+                    && matches!(binding.kind, BindingKind::Running)
+                {
+                    binding.kind = BindingKind::Dynamic(dynamic);
+                }
+            }
+            None => {}
         }
     });
     any_changed
@@ -573,5 +664,65 @@ mod tests {
     #[test]
     fn static_binding_keeps_the_common_component_compact() {
         assert!(core::mem::size_of::<LayoutBinding>() <= 96);
+    }
+
+    #[test]
+    fn dynamic_binding_supports_captured_closure_and_owned_named_id_without_hot_allocs() {
+        let mut world = World::new();
+        let root = widget(&mut world, 240, 120);
+        let child = widget(&mut world, 20, 20);
+        world.insert(root, Children(alloc::vec![child]));
+        world.insert(child, Parent(root));
+
+        let mut ids = IdMap::new();
+        let stage_id = alloc::string::String::from("dynamic_stage");
+        ids.insert(stage_id.clone(), root);
+        world.insert_resource(ids);
+
+        let calls = alloc::rc::Rc::new(core::cell::Cell::new(0usize));
+        let calls_ref = alloc::rc::Rc::clone(&calls);
+        let threshold = Fixed::from_int(200);
+        world.insert(
+            child,
+            LayoutBinding::dynamic(
+                alloc::vec![LayoutDependency::named_dynamic(stage_id, LayoutAxis::Width)],
+                move |world, entity, values| {
+                    calls_ref.set(calls_ref.get() + 1);
+                    let target_w = if values.get(0) < threshold {
+                        Dimension::px(40)
+                    } else {
+                        Dimension::px(90)
+                    };
+                    if let Some(style) = world.get_mut::<Style>(entity)
+                        && style.layout.width != target_w
+                    {
+                        style.layout.width = target_w;
+                        return true;
+                    }
+                    false
+                },
+            ),
+        );
+
+        let wide = Viewport::new(240, 120, Fixed::ONE);
+        crate::ui::render_system::try_update_layout(&mut world, root, &wide).unwrap();
+        assert_eq!(
+            world.get::<Style>(child).unwrap().layout.width,
+            Dimension::px(90)
+        );
+        assert_eq!(calls.get(), 1);
+
+        // Shrink root and verify dynamic closure runs with zero heap allocations.
+        world.get_mut::<Style>(root).unwrap().layout.width = Dimension::px(150);
+        let narrow = Viewport::new(150, 120, Fixed::ONE);
+        let allocs = crate::test_support::tracked_allocations(|| {
+            crate::ui::render_system::try_update_layout(&mut world, root, &narrow).unwrap();
+        });
+        assert_eq!(allocs, 0);
+        assert_eq!(
+            world.get::<Style>(child).unwrap().layout.width,
+            Dimension::px(40)
+        );
+        assert_eq!(calls.get(), 2);
     }
 }
