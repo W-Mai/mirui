@@ -706,3 +706,166 @@ fn copackaged_i18n_overlay_scoped_to_module_lifecycle() {
         None
     );
 }
+
+#[test]
+fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
+    use mirui_schema::extension::EXTENSION_ID_BASE;
+    use mirui_schema::widget::DefaultDirection;
+    use mirvm::linker::{EventBindTarget, spawn_widget_entity};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct CustomGauge(i32);
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct CustomEventBound(u16);
+
+    const CUSTOM_WIDGET_ID: u16 = EXTENSION_ID_BASE + 1;
+    const CUSTOM_PROP_ID: u16 = EXTENSION_ID_BASE + 1;
+    const CUSTOM_EVENT_ID: u16 = EXTENSION_ID_BASE + 1;
+
+    fn spawn_custom_gauge(
+        world: &mut mirui::ecs::World,
+        parent: Entity,
+    ) -> Result<Entity, VmError> {
+        Ok(spawn_widget_entity(
+            world,
+            parent,
+            DefaultDirection::Column,
+            false,
+            false,
+            |world, e| {
+                world.insert(e, CustomGauge(0));
+            },
+        ))
+    }
+
+    fn apply_custom_prop(
+        world: &mut mirui::ecs::World,
+        entity: Entity,
+        val: Val,
+        _view: mirvm::format::ModuleView<'_>,
+        _arena: &TempArena,
+        _scratch: &ScratchBuf,
+    ) -> Result<(), VmError> {
+        let v = val.as_i32()?;
+        if let Some(g) = world.get_mut::<CustomGauge>(entity) {
+            g.0 = v;
+        }
+        Ok(())
+    }
+
+    fn bind_custom_event(
+        world: &mut mirui::ecs::World,
+        entity: Entity,
+        target: EventBindTarget,
+    ) -> Result<(), VmError> {
+        world.insert(entity, CustomEventBound(target.fn_id.0));
+        Ok(())
+    }
+
+    // Build a module that spawns a built-in Button (must fail on VmRuntime::empty()).
+    let mut b_builtin = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+    let bp_btn = b_builtin.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Button as u16,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+    let fn_btn = b_builtin.add_function(
+        "mount_btn",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        4,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, bp_btn),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    b_builtin.add_export(ExportKind::Compose, "mount_btn", fn_btn, 0);
+
+    // Build a module using ONLY extension widget + extension prop + extension event!
+    let mut b_ext = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+    let gauge_id_str = b_ext.add_str("ext_gauge");
+    let c42 = b_ext.add_const(Val::i32(42));
+    let on_custom = b_ext.add_function(
+        "on_custom",
+        FunctionFlags::NONE,
+        0,
+        0,
+        2,
+        vec![Inst::op(Op::Return)],
+    );
+    let bp_ext = b_ext.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: CUSTOM_WIDGET_ID,
+        },
+        BlueprintOp::SetNamedId {
+            str_idx: gauge_id_str,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: CUSTOM_PROP_ID,
+            const_idx: c42,
+        },
+        BlueprintOp::BindEvent {
+            event_id: CUSTOM_EVENT_ID,
+            fn_idx: on_custom,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+    let fn_ext = b_ext.add_function(
+        "mount_ext",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        4,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, bp_ext),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    b_ext.add_export(ExportKind::Compose, "mount_ext", fn_ext, 0);
+
+    // Install VmRuntime::empty() (ZERO built-in widgets or events!) and register only the custom plugin.
+    let mut app = App::headless(160, 80);
+    let root = app.spawn_root().id();
+    let mut rt = VmRuntime::empty();
+    rt.registry
+        .register_widget(CUSTOM_WIDGET_ID, spawn_custom_gauge);
+    rt.registry
+        .register_prop_applier(CUSTOM_PROP_ID, apply_custom_prop);
+    rt.registry
+        .register_event_binder(CUSTOM_EVENT_ID, bind_custom_event);
+    app.world.insert_resource(rt);
+
+    // Built-in Button MUST be rejected when builtins are not registered.
+    let mod_btn =
+        VmRuntime::load_mirx(&mut app.world, Rc::from(b_builtin.encode_mirx().unwrap())).unwrap();
+    let err = VmRuntime::mount(&mut app.world, root, mod_btn, "mount_btn", &[]).unwrap_err();
+    assert_eq!(
+        err,
+        VmError::UnsupportedWidget {
+            widget_id: WidgetId::Button as u16
+        }
+    );
+
+    // Custom extension widget + prop + event work end-to-end with zero builtins!
+    let mod_ext =
+        VmRuntime::load_mirx(&mut app.world, Rc::from(b_ext.encode_mirx().unwrap())).unwrap();
+    VmRuntime::mount(&mut app.world, root, mod_ext, "mount_ext", &[]).expect("mount custom ext");
+
+    let gauge = app
+        .world
+        .resource::<IdMap>()
+        .and_then(|m| m.get("ext_gauge"))
+        .expect("ext_gauge entity");
+    assert_eq!(app.world.get::<CustomGauge>(gauge), Some(&CustomGauge(42)));
+    assert_eq!(
+        app.world.get::<CustomEventBound>(gauge),
+        Some(&CustomEventBound(on_custom))
+    );
+}

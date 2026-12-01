@@ -6,34 +6,26 @@ use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use mirui::__macro_support::{
-    LayoutBinding, NodeContext, install_entity_event, with_world, with_world_scope,
-};
+use mirui::__macro_support::{LayoutBinding, with_world, with_world_scope};
 use mirui::app::{App, RendererFactory};
 use mirui::core::i18n::{I18n, Locale, TranslationLayerId};
 use mirui::core::reactive::effect_with_widget;
 use mirui::ecs::{Entity, World};
-use mirui::input::event::contract::Event;
-use mirui::input::event::gesture::Tap;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::surface::Surface;
 use mirui::types::{Dimension, Fixed};
-use mirui::ui::layout::{FlexDirection, Padding};
-use mirui::ui::widgets::{
-    Button, Checkbox, LazyList, ProgressBar, Slider, Switch, Text, TextInput,
-};
-use mirui::ui::{
-    Children, HitTarget, IgnoreHitTest, LayoutAxis, LayoutDependency, NamedId, Parent, Style,
-    Widget, despawn_subtree,
-};
+use mirui::ui::layout::Padding;
+use mirui::ui::widgets::Text;
+use mirui::ui::{Children, LayoutAxis, LayoutDependency, NamedId, Style, despawn_subtree};
 use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
-use mirui_schema::widget::{DefaultDirection, WidgetId, widget_by_id};
 
 use crate::error::VmError;
 use crate::exec::{DEFAULT_FUEL, ExecContext, apply_val_to_prop, exec_function, resolve_str_val};
 use crate::format::{BlueprintOp, BundleAssetKind, ModuleView, VerifyLimits, verify_module};
-use crate::linker::ModuleRegistry;
+use crate::linker::{
+    EventBindTarget, EventBinderFn, ModuleRegistry, PropApplierFn, WidgetSpawnerFn,
+};
 use crate::model::{DynamicModelSlot, ModelSlotId};
 use crate::val::{ScratchBuf, TempArena, Val};
 
@@ -93,7 +85,7 @@ impl LoadedModule {
 
 #[derive(Clone, Copy)]
 enum PendingEffectKind {
-    Prop { prop: PropId, fn_id: FnId },
+    Prop { prop_id: u16, fn_id: FnId },
     Text { fn_id: FnId },
 }
 
@@ -127,7 +119,12 @@ impl Default for VmRuntime {
 }
 
 impl VmRuntime {
-    pub fn new() -> Self {
+    /// Create a widget-agnostic runtime with an empty [`ModuleRegistry`].
+    ///
+    /// Register only the widgets, events, and extension properties needed via
+    /// `rt.registry.register_widget(...)` / `register_event_binder(...)`, or
+    /// call [`crate::builtins::register_defaults`] to install mirui's catalog.
+    pub fn empty() -> Self {
         Self {
             registry: ModuleRegistry::new(),
             limits: VerifyLimits::default(),
@@ -141,6 +138,29 @@ impl VmRuntime {
             next_module_id: 1,
             next_mount_id: 1,
         }
+    }
+
+    /// Create a runtime pre-populated with mirui's default widget and event registrations.
+    pub fn new() -> Self {
+        let mut rt = Self::empty();
+        crate::builtins::register_defaults(&mut rt.registry);
+        rt
+    }
+
+    pub(crate) fn apply_prop_by_id(
+        &self,
+        world: &mut World,
+        entity: Entity,
+        prop_id: u16,
+        val: Val,
+        view: ModuleView<'_>,
+        arena: &TempArena,
+    ) -> Result<(), VmError> {
+        if let Some(applier) = self.registry.find_prop_applier(prop_id) {
+            return applier(world, entity, val, view, arena, &self.scratch);
+        }
+        let prop = PropId::from_u16(prop_id).ok_or(VmError::TypeMismatch)?;
+        apply_val_to_prop(world, entity, prop, val, view, arena, &self.scratch)
     }
 
     pub fn with_fuel(mut self, fuel: u32) -> Self {
@@ -567,7 +587,11 @@ impl VmRuntime {
                     if depth >= parent_stack.len() {
                         return Err(VmError::StackOverflow);
                     }
-                    let entity = spawn_builtin_widget(world, current, widget_id)?;
+                    let spawner = self
+                        .registry
+                        .find_widget_spawner(widget_id)
+                        .ok_or(VmError::UnsupportedWidget { widget_id })?;
+                    let entity = spawner(world, current)?;
                     if first_spawned.is_none() {
                         first_spawned = Some(entity);
                     }
@@ -581,34 +605,25 @@ impl VmRuntime {
                     depth -= 1;
                 }
                 BlueprintOp::SetConstProp { prop_id, const_idx } => {
-                    let prop = PropId::from_u16(prop_id).ok_or(VmError::TypeMismatch)?;
                     let val = view.get_const(const_idx).ok_or(VmError::TypeMismatch)?;
-                    apply_val_to_prop(
-                        world,
-                        current,
-                        prop,
-                        val,
-                        view,
-                        &empty_arena,
-                        &self.scratch,
-                    )?;
+                    self.apply_prop_by_id(world, current, prop_id, val, view, &empty_arena)?;
                 }
                 BlueprintOp::SetStaticText { str_idx, capacity } => {
                     let text = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
-                    if capacity > 0 {
-                        let mut widget = Text::new_bounded(usize::from(capacity))
+                    let existing_paragraph =
+                        world.get::<Text>(current).map(|t| t.paragraph().clone());
+                    let mut widget = if capacity > 0 {
+                        let mut bounded = Text::new_bounded(usize::from(capacity))
                             .map_err(|_| VmError::ScratchBufferOverflow)?;
-                        let _ = widget.try_set_str(text);
-                        if world.has::<Button>(current) {
-                            widget =
-                                widget.with_paragraph(mirui::ui::widgets::ParagraphStyle::label());
-                        }
-                        world.insert(current, widget);
-                    } else if world.has::<Button>(current) {
-                        world.insert(current, Text::label(String::from(text)));
+                        let _ = bounded.try_set_str(text);
+                        bounded
                     } else {
-                        world.insert(current, Text::new(String::from(text)));
+                        Text::new(String::from(text))
+                    };
+                    if let Some(paragraph) = existing_paragraph {
+                        widget = widget.with_paragraph(paragraph);
                     }
+                    world.insert(current, widget);
                 }
                 BlueprintOp::SetNamedId { str_idx } => {
                     let name = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
@@ -644,13 +659,12 @@ impl VmRuntime {
                     }
                 }
                 BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
-                    let prop = PropId::from_u16(prop_id).ok_or(VmError::TypeMismatch)?;
                     self.pending_effects.push(PendingEffect {
                         entity: current,
                         module_id,
                         default_model_slot,
                         kind: PendingEffectKind::Prop {
-                            prop,
+                            prop_id,
                             fn_id: FnId(fn_idx),
                         },
                     });
@@ -660,11 +674,12 @@ impl VmRuntime {
                         && world.get::<Text>(current).and_then(Text::capacity)
                             != Some(usize::from(capacity))
                     {
+                        let existing_paragraph =
+                            world.get::<Text>(current).map(|t| t.paragraph().clone());
                         let mut widget = Text::new_bounded(usize::from(capacity))
                             .map_err(|_| VmError::ScratchBufferOverflow)?;
-                        if world.has::<Button>(current) {
-                            widget =
-                                widget.with_paragraph(mirui::ui::widgets::ParagraphStyle::label());
+                        if let Some(paragraph) = existing_paragraph {
+                            widget = widget.with_paragraph(paragraph);
                         }
                         world.insert(current, widget);
                     }
@@ -683,7 +698,6 @@ impl VmRuntime {
                     dep_axis,
                     dep_named_str,
                 } => {
-                    let prop = PropId::from_u16(prop_id).ok_or(VmError::TypeMismatch)?;
                     let axis = if dep_axis == 0 {
                         LayoutAxis::Width
                     } else {
@@ -715,16 +729,11 @@ impl VmRuntime {
                                         && let Some(loaded) = rt.get_module(module_id)
                                     {
                                         let view = loaded.view();
-                                        if apply_val_to_prop(
-                                            world,
-                                            entity,
-                                            prop,
-                                            val,
-                                            view,
-                                            &rt.arena,
-                                            &rt.scratch,
-                                        )
-                                        .is_ok()
+                                        if rt
+                                            .apply_prop_by_id(
+                                                world, entity, prop_id, val, view, &rt.arena,
+                                            )
+                                            .is_ok()
                                         {
                                             changed = true;
                                         }
@@ -735,46 +744,34 @@ impl VmRuntime {
                     world.insert(current, binding);
                 }
                 BlueprintOp::BindEvent { event_id, fn_idx } => {
-                    let fn_id = FnId(fn_idx);
-                    bind_notification_event(
+                    let binder = self
+                        .registry
+                        .find_event_binder(event_id)
+                        .ok_or(VmError::TypeMismatch)?;
+                    binder(
                         world,
                         current,
-                        event_id,
-                        module_id,
-                        fn_id,
-                        default_model_slot,
+                        EventBindTarget {
+                            module_id,
+                            fn_id: FnId(fn_idx),
+                            default_model_slot,
+                        },
                     )?;
                 }
                 BlueprintOp::BindCreateCell { fn_idx } => {
-                    let fn_id = FnId(fn_idx);
-                    let cb = LazyList::CreateCell.__bind_world_decision::<NodeContext>(
-                        "mirvm::CreateCell",
-                        move |world, event, target| {
-                            let idx_val = Val::u32(event.item.index());
-                            let cell = world
-                                .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                                    let ctx = ExecContext {
-                                        layout_values: [Fixed::ZERO; 4],
-                                        event_fields: [idx_val, Val::UNIT, Val::UNIT, Val::UNIT],
-                                        self_entity: Some(target),
-                                        default_model_slot,
-                                    };
-                                    let parent_val =
-                                        Val::entity(target.id, target.generation as u16);
-                                    rt.call_inner(world, module_id, fn_id, &[parent_val], ctx)
-                                        .ok()
-                                        .filter(|v| v.tag == crate::val::ValTag::Entity as u8)
-                                        .map(|v| Entity {
-                                            id: v.data,
-                                            generation: u32::from(v.flags),
-                                        })
-                                })
-                                .flatten();
-                            install_pending_effects(world);
-                            cell
+                    let binder = self
+                        .registry
+                        .find_event_binder(EventId::CreateCell as u16)
+                        .ok_or(VmError::TypeMismatch)?;
+                    binder(
+                        world,
+                        current,
+                        EventBindTarget {
+                            module_id,
+                            fn_id: FnId(fn_idx),
+                            default_model_slot,
                         },
-                    );
-                    install_entity_event(world, current, LazyList::CreateCell, cb);
+                    )?;
                 }
                 BlueprintOp::MountHostCompose { import_idx } => {
                     let imp = view
@@ -814,7 +811,7 @@ impl VmRuntime {
 
 /// Install reactive effects queued during blueprint mounting while [`VmRuntime`] is
 /// back inside `world`. Fast-paths with zero allocations when no effects are pending.
-fn install_pending_effects(world: &mut World) {
+pub(crate) fn install_pending_effects(world: &mut World) {
     let pending = {
         let Some(rt) = world.resource_mut::<VmRuntime>() else {
             return;
@@ -830,7 +827,7 @@ fn install_pending_effects(world: &mut World) {
             let module_id = pe.module_id;
             let default_model_slot = pe.default_model_slot;
             match pe.kind {
-                PendingEffectKind::Prop { prop, fn_id } => {
+                PendingEffectKind::Prop { prop_id, fn_id } => {
                     effect_with_widget(entity, move || {
                         with_world(|world| {
                             if !world.is_alive(entity) {
@@ -849,14 +846,8 @@ fn install_pending_effects(world: &mut World) {
                                         && let Some(loaded) = rt.get_module(module_id)
                                     {
                                         let view = loaded.view();
-                                        let _ = apply_val_to_prop(
-                                            world,
-                                            entity,
-                                            prop,
-                                            val,
-                                            view,
-                                            &rt.arena,
-                                            &rt.scratch,
+                                        let _ = rt.apply_prop_by_id(
+                                            world, entity, prop_id, val, view, &rt.arena,
                                         );
                                     }
                                 });
@@ -902,211 +893,6 @@ fn install_pending_effects(world: &mut World) {
         reused.clear();
         rt.pending_effects = reused;
     }
-}
-
-fn spawn_builtin_widget(
-    world: &mut World,
-    parent: Entity,
-    widget_id: u16,
-) -> Result<Entity, VmError> {
-    let wid = WidgetId::from_u16(widget_id).ok_or(VmError::UnsupportedWidget { widget_id })?;
-    let desc = widget_by_id(wid).ok_or(VmError::UnsupportedWidget { widget_id })?;
-    let entity = world.spawn_empty();
-    world.insert(entity, Widget);
-    world.insert(entity, Children(Vec::new()));
-    let mut style = Style::default();
-    match desc.default_direction {
-        DefaultDirection::Row => style.layout.direction = FlexDirection::Row,
-        DefaultDirection::Column => style.layout.direction = FlexDirection::Column,
-        DefaultDirection::Stack => style.layout.direction = FlexDirection::Stack,
-    }
-    if desc.greedy_viewport {
-        style.layout.grow = Fixed::ONE;
-        style.layout.min_width = Dimension::ZERO;
-        style.layout.min_height = Dimension::ZERO;
-    }
-    if desc.clips_children {
-        style.clip_children = true;
-    }
-    world.insert(entity, style);
-
-    match wid {
-        WidgetId::View | WidgetId::Row | WidgetId::Column | WidgetId::Stack => {}
-        WidgetId::Scroll => {
-            world.insert(entity, mirui::input::event::scroll::ScrollConfig::default());
-        }
-        WidgetId::Spacer => {
-            world.insert(entity, IgnoreHitTest);
-        }
-        WidgetId::Text => {
-            world.insert(entity, Text::new(""));
-        }
-        WidgetId::Button => {
-            world.insert(entity, HitTarget);
-            world.insert(entity, Button::default());
-        }
-        WidgetId::Switch => {
-            world.insert(entity, HitTarget);
-            world.insert(entity, Switch::default());
-        }
-        WidgetId::Checkbox => {
-            world.insert(entity, HitTarget);
-            world.insert(entity, Checkbox::default());
-        }
-        WidgetId::Slider => {
-            world.insert(entity, HitTarget);
-            world.insert(entity, Slider::default());
-        }
-        WidgetId::ProgressBar => {
-            world.insert(entity, ProgressBar::default());
-        }
-        WidgetId::TextInput => {
-            world.insert(entity, HitTarget);
-            world.insert(entity, TextInput::new());
-        }
-        WidgetId::LazyList => {
-            world.insert(entity, mirui::input::event::scroll::ScrollConfig::default());
-            world.insert(entity, LazyList::default());
-        }
-        _ => return Err(VmError::UnsupportedWidget { widget_id }),
-    }
-
-    world.insert(entity, Parent(parent));
-    if let Some(children) = world.get_mut::<Children>(parent) {
-        children.0.push(entity);
-    } else {
-        world.insert(parent, Children(alloc::vec![entity]));
-    }
-    mirui::ui::attach_handlers_for(world, entity);
-    Ok(entity)
-}
-
-fn bind_notification_event(
-    world: &mut World,
-    entity: Entity,
-    event_id: u16,
-    module_id: ModuleId,
-    fn_id: FnId,
-    default_model_slot: Option<ModelSlotId>,
-) -> Result<(), VmError> {
-    world.remove::<IgnoreHitTest>(entity);
-    world.insert(entity, HitTarget);
-    if event_id == EventId::Tap as u16 {
-        let cb =
-            Tap::EVENT.__bind_world::<NodeContext, _>("mirvm::Tap", move |world, event, target| {
-                let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                    let ctx = ExecContext {
-                        layout_values: [Fixed::ZERO; 4],
-                        event_fields: [
-                            Val::fixed(event.x),
-                            Val::fixed(event.y),
-                            Val::UNIT,
-                            Val::UNIT,
-                        ],
-                        self_entity: Some(target),
-                        default_model_slot,
-                    };
-                    let _ = rt.call_inner(world, module_id, fn_id, &[], ctx);
-                });
-                install_pending_effects(world);
-            });
-        install_entity_event(world, entity, Tap::EVENT, cb);
-        return Ok(());
-    }
-    if event_id == EventId::Pressed as u16 {
-        let cb = mirui::input::event::press::Pressed::EVENT.__bind_world::<NodeContext, _>(
-            "mirvm::Pressed",
-            move |world, event, target| {
-                let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                    let ctx = ExecContext {
-                        layout_values: [Fixed::ZERO; 4],
-                        event_fields: [
-                            Val::fixed(event.x),
-                            Val::fixed(event.y),
-                            Val::UNIT,
-                            Val::UNIT,
-                        ],
-                        self_entity: Some(target),
-                        default_model_slot,
-                    };
-                    let _ = rt.call_inner(world, module_id, fn_id, &[], ctx);
-                });
-                install_pending_effects(world);
-            },
-        );
-        install_entity_event(
-            world,
-            entity,
-            mirui::input::event::press::Pressed::EVENT,
-            cb,
-        );
-        return Ok(());
-    }
-    if event_id == EventId::ValueChanged as u16 && world.has::<Slider>(entity) {
-        let cb = Slider::ValueChanged.__bind_world::<NodeContext, _>(
-            "mirvm::Slider::ValueChanged",
-            move |world, event, target| {
-                let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                    let ctx = ExecContext {
-                        layout_values: [Fixed::ZERO; 4],
-                        event_fields: [
-                            Val::fixed(event.new),
-                            Val::fixed(event.old),
-                            Val::UNIT,
-                            Val::UNIT,
-                        ],
-                        self_entity: Some(target),
-                        default_model_slot,
-                    };
-                    let _ = rt.call_inner(world, module_id, fn_id, &[], ctx);
-                });
-                install_pending_effects(world);
-            },
-        );
-        install_entity_event(world, entity, Slider::ValueChanged, cb);
-        return Ok(());
-    }
-    if event_id == EventId::Toggled as u16 {
-        if world.has::<Switch>(entity) {
-            let cb = Switch::Toggled.__bind_world::<NodeContext, _>(
-                "mirvm::Switch::Toggled",
-                move |world, event, target| {
-                    let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                        let ctx = ExecContext {
-                            layout_values: [Fixed::ZERO; 4],
-                            event_fields: [Val::bool(event.now), Val::UNIT, Val::UNIT, Val::UNIT],
-                            self_entity: Some(target),
-                            default_model_slot,
-                        };
-                        let _ = rt.call_inner(world, module_id, fn_id, &[], ctx);
-                    });
-                    install_pending_effects(world);
-                },
-            );
-            install_entity_event(world, entity, Switch::Toggled, cb);
-            return Ok(());
-        }
-        if world.has::<Checkbox>(entity) {
-            let cb = Checkbox::Toggled.__bind_world::<NodeContext, _>(
-                "mirvm::Checkbox::Toggled",
-                move |world, event, target| {
-                    let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                        let ctx = ExecContext {
-                            layout_values: [Fixed::ZERO; 4],
-                            event_fields: [Val::bool(event.now), Val::UNIT, Val::UNIT, Val::UNIT],
-                            self_entity: Some(target),
-                            default_model_slot,
-                        };
-                        let _ = rt.call_inner(world, module_id, fn_id, &[], ctx);
-                    });
-                    install_pending_effects(world);
-                },
-            );
-            install_entity_event(world, entity, Checkbox::Toggled, cb);
-            return Ok(());
-        }
-    }
-    Err(VmError::TypeMismatch)
 }
 
 fn extract_mrvm_from_mirx(mirx_bytes: &[u8]) -> Result<&[u8], VmError> {
@@ -1217,6 +1003,9 @@ pub trait MirvmAppExt {
     -> Result<Val, VmError>;
     fn unmount_mirx(&mut self, mount_id: MountId) -> bool;
     fn unload_mirx(&mut self, module_id: ModuleId) -> bool;
+    fn register_mirx_widget(&mut self, widget_id: u16, spawner: WidgetSpawnerFn);
+    fn register_mirx_event_binder(&mut self, event_id: u16, binder: EventBinderFn);
+    fn register_mirx_prop_applier(&mut self, prop_id: u16, applier: PropApplierFn);
 }
 
 impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
@@ -1272,5 +1061,26 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
 
     fn unload_mirx(&mut self, module_id: ModuleId) -> bool {
         VmRuntime::unload(&mut self.world, module_id)
+    }
+
+    fn register_mirx_widget(&mut self, widget_id: u16, spawner: WidgetSpawnerFn) {
+        VmRuntime::ensure_installed(&mut self.world);
+        if let Some(rt) = self.world.resource_mut::<VmRuntime>() {
+            rt.registry.register_widget(widget_id, spawner);
+        }
+    }
+
+    fn register_mirx_event_binder(&mut self, event_id: u16, binder: EventBinderFn) {
+        VmRuntime::ensure_installed(&mut self.world);
+        if let Some(rt) = self.world.resource_mut::<VmRuntime>() {
+            rt.registry.register_event_binder(event_id, binder);
+        }
+    }
+
+    fn register_mirx_prop_applier(&mut self, prop_id: u16, applier: PropApplierFn) {
+        VmRuntime::ensure_installed(&mut self.world);
+        if let Some(rt) = self.world.resource_mut::<VmRuntime>() {
+            rt.registry.register_prop_applier(prop_id, applier);
+        }
     }
 }

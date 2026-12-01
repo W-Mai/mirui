@@ -447,8 +447,12 @@ pub(crate) fn exec_function(
                 let val = frame.pop()?;
                 let target_val = frame.pop()?;
                 let entity = resolve_entity(target_val, ctx)?;
-                let prop_id = PropId::from_u16(inst.imm).ok_or(VmError::TypeMismatch)?;
-                apply_val_to_prop(world, entity, prop_id, val, view, &rt.arena, &rt.scratch)?;
+                if let Some(applier) = rt.registry.find_prop_applier(inst.imm) {
+                    applier(world, entity, val, view, &rt.arena, &rt.scratch)?;
+                } else {
+                    let prop_id = PropId::from_u16(inst.imm).ok_or(VmError::TypeMismatch)?;
+                    apply_val_to_prop(world, entity, prop_id, val, view, &rt.arena, &rt.scratch)?;
+                }
             }
             Op::ApplyTextScratch => {
                 let text_val = frame.pop()?;

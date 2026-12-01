@@ -1,0 +1,440 @@
+//! Composable default widget and event registrations for mirui's built-in catalog.
+//!
+//! Registered through the same [`ModuleRegistry::register_widget`] and
+//! [`ModuleRegistry::register_event_binder`] APIs used by external plugins, keeping
+//! [`crate::runtime::VmRuntime`] free of hardcoded widget or event match tables.
+//! Embedded builds with tight flash budgets can start from [`crate::runtime::VmRuntime::empty`]
+//! and register only the subset of widgets and events they actually use.
+
+use mirui::__macro_support::{NodeContext, install_entity_event};
+use mirui::ecs::{Entity, World};
+use mirui::input::event::contract::Event;
+use mirui::input::event::focus::FocusChanged;
+use mirui::input::event::gesture::{LongPress, Tap};
+use mirui::input::event::hover::HoverChanged;
+use mirui::input::event::press::{PressCancelled, Pressed, Released};
+use mirui::input::event::scroll::ScrollConfig;
+use mirui::types::Fixed;
+use mirui::ui::widgets::{
+    Button, Checkbox, LazyList, ParagraphStyle, ProgressBar, Slider, Switch, Text, TextInput,
+};
+use mirui::ui::{HitTarget, IgnoreHitTest};
+use mirui_schema::event::EventId;
+use mirui_schema::widget::{WidgetId, widget_by_id};
+
+use crate::error::VmError;
+use crate::exec::ExecContext;
+use crate::linker::{EventBindTarget, ModuleRegistry, spawn_widget_entity};
+use crate::runtime::{VmRuntime, install_pending_effects};
+use crate::val::{Val, ValTag};
+
+/// Register all default mirui built-in widgets and events into `registry`.
+pub fn register_defaults(registry: &mut ModuleRegistry) {
+    register_default_widgets(registry);
+    register_default_events(registry);
+}
+
+/// Register mirui's standard widget spawners via [`ModuleRegistry::register_widget`].
+pub fn register_default_widgets(registry: &mut ModuleRegistry) {
+    registry.register_widget(WidgetId::View as u16, spawn_view);
+    registry.register_widget(WidgetId::Row as u16, spawn_row);
+    registry.register_widget(WidgetId::Column as u16, spawn_column);
+    registry.register_widget(WidgetId::Stack as u16, spawn_stack);
+    registry.register_widget(WidgetId::Scroll as u16, spawn_scroll);
+    registry.register_widget(WidgetId::Spacer as u16, spawn_spacer);
+    registry.register_widget(WidgetId::Text as u16, spawn_text);
+    registry.register_widget(WidgetId::Button as u16, spawn_button);
+    registry.register_widget(WidgetId::Switch as u16, spawn_switch);
+    registry.register_widget(WidgetId::Checkbox as u16, spawn_checkbox);
+    registry.register_widget(WidgetId::Slider as u16, spawn_slider);
+    registry.register_widget(WidgetId::ProgressBar as u16, spawn_progress_bar);
+    registry.register_widget(WidgetId::TextInput as u16, spawn_text_input);
+    registry.register_widget(WidgetId::LazyList as u16, spawn_lazy_list);
+}
+
+/// Register mirui's standard event binders via [`ModuleRegistry::register_event_binder`].
+pub fn register_default_events(registry: &mut ModuleRegistry) {
+    registry.register_event_binder(EventId::Tap as u16, bind_tap);
+    registry.register_event_binder(EventId::LongPress as u16, bind_long_press);
+    registry.register_event_binder(EventId::Pressed as u16, bind_pressed);
+    registry.register_event_binder(EventId::Released as u16, bind_released);
+    registry.register_event_binder(EventId::PressCancelled as u16, bind_press_cancelled);
+    registry.register_event_binder(EventId::HoverChanged as u16, bind_hover_changed);
+    registry.register_event_binder(EventId::FocusChanged as u16, bind_focus_changed);
+    registry.register_event_binder(EventId::ValueChanged as u16, bind_value_changed);
+    registry.register_event_binder(EventId::Toggled as u16, bind_toggled);
+    registry.register_event_binder(EventId::CreateCell as u16, bind_create_cell);
+}
+
+fn spawn_with_schema(
+    world: &mut World,
+    parent: Entity,
+    wid: WidgetId,
+    init: impl FnOnce(&mut World, Entity),
+) -> Result<Entity, VmError> {
+    let desc = widget_by_id(wid).ok_or(VmError::UnsupportedWidget {
+        widget_id: wid as u16,
+    })?;
+    Ok(spawn_widget_entity(
+        world,
+        parent,
+        desc.default_direction,
+        desc.greedy_viewport,
+        desc.clips_children,
+        init,
+    ))
+}
+
+fn spawn_view(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::View, |_, _| {})
+}
+
+fn spawn_row(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Row, |_, _| {})
+}
+
+fn spawn_column(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Column, |_, _| {})
+}
+
+fn spawn_stack(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Stack, |_, _| {})
+}
+
+fn spawn_scroll(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Scroll, |world, e| {
+        world.insert(e, ScrollConfig::default());
+    })
+}
+
+fn spawn_spacer(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Spacer, |world, e| {
+        world.insert(e, IgnoreHitTest);
+    })
+}
+
+fn spawn_text(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Text, |world, e| {
+        world.insert(e, Text::new(""));
+    })
+}
+
+fn spawn_button(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Button, |world, e| {
+        world.insert(e, HitTarget);
+        world.insert(e, Button::default());
+        // Pre-seed label paragraph style so text binding stays widget-agnostic.
+        world.insert(e, Text::new("").with_paragraph(ParagraphStyle::label()));
+    })
+}
+
+fn spawn_switch(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Switch, |world, e| {
+        world.insert(e, HitTarget);
+        world.insert(e, Switch::default());
+    })
+}
+
+fn spawn_checkbox(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Checkbox, |world, e| {
+        world.insert(e, HitTarget);
+        world.insert(e, Checkbox::default());
+    })
+}
+
+fn spawn_slider(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Slider, |world, e| {
+        world.insert(e, HitTarget);
+        world.insert(e, Slider::default());
+    })
+}
+
+fn spawn_progress_bar(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::ProgressBar, |world, e| {
+        world.insert(e, ProgressBar::default());
+    })
+}
+
+fn spawn_text_input(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::TextInput, |world, e| {
+        world.insert(e, HitTarget);
+        world.insert(e, TextInput::new());
+    })
+}
+
+fn spawn_lazy_list(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::LazyList, |world, e| {
+        world.insert(e, ScrollConfig::default());
+        world.insert(e, LazyList::default());
+    })
+}
+
+fn mark_interactive(world: &mut World, entity: Entity) {
+    world.remove::<IgnoreHitTest>(entity);
+    world.insert(entity, HitTarget);
+}
+
+fn invoke_event_fn(
+    world: &mut World,
+    target_entity: Entity,
+    bind: EventBindTarget,
+    event_fields: [Val; 4],
+) {
+    let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
+        let ctx = ExecContext {
+            layout_values: [Fixed::ZERO; 4],
+            event_fields,
+            self_entity: Some(target_entity),
+            default_model_slot: bind.default_model_slot,
+        };
+        let _ = rt.call_inner(world, bind.module_id, bind.fn_id, &[], ctx);
+    });
+    install_pending_effects(world);
+}
+
+fn bind_tap(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb =
+        Tap::EVENT.__bind_world::<NodeContext, _>("mirvm::Tap", move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+            );
+        });
+    install_entity_event(world, entity, Tap::EVENT, cb);
+    Ok(())
+}
+
+fn bind_long_press(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = LongPress::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::LongPress",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, LongPress::EVENT, cb);
+    Ok(())
+}
+
+fn bind_pressed(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = Pressed::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::Pressed",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, Pressed::EVENT, cb);
+    Ok(())
+}
+
+fn bind_released(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = Released::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::Released",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, Released::EVENT, cb);
+    Ok(())
+}
+
+fn bind_press_cancelled(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = PressCancelled::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::PressCancelled",
+        move |world, _event, target| {
+            invoke_event_fn(world, target, bind, [Val::UNIT; 4]);
+        },
+    );
+    install_entity_event(world, entity, PressCancelled::EVENT, cb);
+    Ok(())
+}
+
+fn bind_hover_changed(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = HoverChanged::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::HoverChanged",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [Val::bool(event.hovered), Val::UNIT, Val::UNIT, Val::UNIT],
+            );
+        },
+    );
+    install_entity_event(world, entity, HoverChanged::EVENT, cb);
+    Ok(())
+}
+
+fn bind_focus_changed(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = FocusChanged::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::FocusChanged",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [Val::bool(event.focused), Val::UNIT, Val::UNIT, Val::UNIT],
+            );
+        },
+    );
+    install_entity_event(world, entity, FocusChanged::EVENT, cb);
+    Ok(())
+}
+
+fn bind_value_changed(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    if !world.has::<Slider>(entity) {
+        return Err(VmError::TypeMismatch);
+    }
+    let cb = Slider::ValueChanged.__bind_world::<NodeContext, _>(
+        "mirvm::Slider::ValueChanged",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.new),
+                    Val::fixed(event.old),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, Slider::ValueChanged, cb);
+    Ok(())
+}
+
+fn bind_toggled(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    if world.has::<Switch>(entity) {
+        let cb = Switch::Toggled.__bind_world::<NodeContext, _>(
+            "mirvm::Switch::Toggled",
+            move |world, event, target| {
+                invoke_event_fn(
+                    world,
+                    target,
+                    bind,
+                    [Val::bool(event.now), Val::UNIT, Val::UNIT, Val::UNIT],
+                );
+            },
+        );
+        install_entity_event(world, entity, Switch::Toggled, cb);
+        return Ok(());
+    }
+    if world.has::<Checkbox>(entity) {
+        let cb = Checkbox::Toggled.__bind_world::<NodeContext, _>(
+            "mirvm::Checkbox::Toggled",
+            move |world, event, target| {
+                invoke_event_fn(
+                    world,
+                    target,
+                    bind,
+                    [Val::bool(event.now), Val::UNIT, Val::UNIT, Val::UNIT],
+                );
+            },
+        );
+        install_entity_event(world, entity, Checkbox::Toggled, cb);
+        return Ok(());
+    }
+    Err(VmError::TypeMismatch)
+}
+
+fn bind_create_cell(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    let cb = LazyList::CreateCell.__bind_world_decision::<NodeContext>(
+        "mirvm::CreateCell",
+        move |world, event, target| {
+            let idx_val = Val::u32(event.item.index());
+            let cell = world
+                .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
+                    let ctx = ExecContext {
+                        layout_values: [Fixed::ZERO; 4],
+                        event_fields: [idx_val, Val::UNIT, Val::UNIT, Val::UNIT],
+                        self_entity: Some(target),
+                        default_model_slot: bind.default_model_slot,
+                    };
+                    let parent_val = Val::entity(target.id, target.generation as u16);
+                    rt.call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
+                        .ok()
+                        .filter(|v| v.tag == ValTag::Entity as u8)
+                        .map(|v| Entity {
+                            id: v.data,
+                            generation: u32::from(v.flags),
+                        })
+                })
+                .flatten();
+            install_pending_effects(world);
+            cell
+        },
+    );
+    install_entity_event(world, entity, LazyList::CreateCell, cb);
+    Ok(())
+}

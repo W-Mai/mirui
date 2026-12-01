@@ -1185,7 +1185,7 @@ pub fn verify_module<'a>(
                     }
                 }
                 Op::ApplyProp => {
-                    if PropId::from_u16(inst.imm).is_none() {
+                    if !is_valid_prop_id(inst.imm) {
                         return Err(VerifyError::InvalidPropId {
                             fn_index: fn_idx,
                             prop_id: inst.imm,
@@ -1219,7 +1219,7 @@ pub fn verify_module<'a>(
                     depth = depth.checked_sub(1).ok_or(VerifyError::InvalidBlueprint)?;
                 }
                 BlueprintOp::SetConstProp { prop_id, const_idx } => {
-                    if PropId::from_u16(prop_id).is_none() || const_idx >= const_count {
+                    if !is_valid_prop_id(prop_id) || const_idx >= const_count {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
@@ -1232,7 +1232,7 @@ pub fn verify_module<'a>(
                     }
                 }
                 BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
-                    if PropId::from_u16(prop_id).is_none() || fn_idx >= fn_count {
+                    if !is_valid_prop_id(prop_id) || fn_idx >= fn_count {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
@@ -1249,7 +1249,7 @@ pub fn verify_module<'a>(
                     dep_named_str,
                     ..
                 } => {
-                    if PropId::from_u16(prop_id).is_none() || fn_idx >= fn_count {
+                    if !is_valid_prop_id(prop_id) || fn_idx >= fn_count {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                     if dep_named_str != u16::MAX && view.get_str(dep_named_str).is_none() {
@@ -1709,6 +1709,10 @@ impl ModuleBuilder {
         }
         out
     }
+}
+
+fn is_valid_prop_id(raw: u16) -> bool {
+    raw >= mirui_schema::extension::EXTENSION_ID_BASE || PropId::from_u16(raw).is_some()
 }
 
 fn crc32_ieee(bytes: &[u8]) -> u32 {

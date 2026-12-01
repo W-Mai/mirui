@@ -8,6 +8,10 @@ use crate::event::EventRouteKind;
 use crate::prop::PropValueKind;
 use crate::widget::DefaultDirection;
 
+/// Base numeric ID reserved for external plugin widgets, properties, and events
+/// so extension IDs never collide with built-in schema IDs (`0..0x7FFF`).
+pub const EXTENSION_ID_BASE: u16 = 0x8000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExtensionPropDesc {
     pub local_id: u16,
