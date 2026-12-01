@@ -936,3 +936,23 @@ fn language_tags_reject_ambiguous_separators() {
     );
     assert_eq!(LanguageTag::parse("ar-EG").unwrap().as_str(), "ar-EG");
 }
+
+#[test]
+fn paragraph_style_const_builders_and_label_presets() {
+    const START: ParagraphStyle = ParagraphStyle::label_start();
+    const END: ParagraphStyle = ParagraphStyle::label_end();
+    const ELLIPSIS: ParagraphStyle = ParagraphStyle::new()
+        .with_wrap(TextWrap::NoWrap)
+        .with_align(TextAlign::Center)
+        .with_overflow(TextOverflow::Ellipsis)
+        .with_max_lines(2)
+        .with_direction(TextDirection::RightToLeft);
+
+    assert_eq!(START, ParagraphStyle::label().with_align(TextAlign::Start));
+    assert_eq!(END, ParagraphStyle::label().with_align(TextAlign::End));
+    assert_eq!(ELLIPSIS.wrap, TextWrap::NoWrap);
+    assert_eq!(ELLIPSIS.align, TextAlign::Center);
+    assert_eq!(ELLIPSIS.overflow, TextOverflow::Ellipsis);
+    assert_eq!(ELLIPSIS.max_lines, Some(2));
+    assert_eq!(ELLIPSIS.direction, TextDirection::RightToLeft);
+}

@@ -169,6 +169,13 @@ pub struct ParagraphStyle {
 
 impl Default for ParagraphStyle {
     fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ParagraphStyle {
+    /// Default multi-line paragraph style (`Word` wrap, start-aligned, `const`-evaluable).
+    pub const fn new() -> Self {
         Self {
             wrap: TextWrap::Word,
             align: TextAlign::Start,
@@ -184,29 +191,47 @@ impl Default for ParagraphStyle {
             features: FontFeatures::new(),
         }
     }
-}
 
-impl ParagraphStyle {
     /// A single-line paragraph centered within a control.
     pub const fn label() -> Self {
-        Self {
-            wrap: TextWrap::NoWrap,
-            align: TextAlign::Center,
-            vertical_align: TextVerticalAlign::Center,
-            overflow: TextOverflow::Clip,
-            max_lines: None,
-            line_height: None,
-            letter_spacing: Fixed::ZERO,
-            word_spacing: Fixed::ZERO,
-            direction: TextDirection::Auto,
-            language: None,
-            shaping: ShapingPolicy::Auto,
-            features: FontFeatures::new(),
-        }
+        Self::new()
+            .with_wrap(TextWrap::NoWrap)
+            .with_align(TextAlign::Center)
+            .with_vertical_align(TextVerticalAlign::Center)
+    }
+
+    /// A single-line vertically centered label aligned to the start edge.
+    pub const fn label_start() -> Self {
+        Self::label().with_align(TextAlign::Start)
+    }
+
+    /// A single-line vertically centered label aligned to the end edge.
+    pub const fn label_end() -> Self {
+        Self::label().with_align(TextAlign::End)
+    }
+
+    pub const fn with_wrap(mut self, wrap: TextWrap) -> Self {
+        self.wrap = wrap;
+        self
     }
 
     pub const fn with_align(mut self, align: TextAlign) -> Self {
         self.align = align;
+        self
+    }
+
+    pub const fn with_overflow(mut self, overflow: TextOverflow) -> Self {
+        self.overflow = overflow;
+        self
+    }
+
+    pub const fn with_max_lines(mut self, max_lines: u16) -> Self {
+        self.max_lines = Some(max_lines);
+        self
+    }
+
+    pub const fn with_direction(mut self, direction: TextDirection) -> Self {
+        self.direction = direction;
         self
     }
 
