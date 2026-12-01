@@ -2,6 +2,16 @@
 
 The optional `sync` feature enables cross-thread ownership of `Texture`, its pixel and region guards, byte sources, and `cache::Handle<T>` when `T: Send + Sync`. It is disabled by default and does not enable `std`. Targets need pointer-width atomics; bare-metal applications provide their platform's `critical-section` implementation. Local builds retain `Rc`, local state and callbacks.
 
+<MiruiSnippet recipe="shared-texture-swap" label="Shared ImageSource Handle Hot-Swap" file="recipes.rs" height="170px">
+
+<template #exercise>
+
+Both `Image` views subscribe to the same `#[observe] source: ImageSource` handle without copying pixels. Click `Swap Handle` to switch between retained handles at zero allocation cost, or `Publish Fresh` to construct a new owned `Texture::from_vec` and publish its handle reactively.
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="thread-sync" />
 
 ```toml

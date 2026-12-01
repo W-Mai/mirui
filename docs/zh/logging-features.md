@@ -1,0 +1,107 @@
+# 日志系统、输出后端与 Feature 裁剪 {#logging-and-features}
+
+Mirui 内置零第三方依赖的 `no_std` 日志与耗时分发器（`mirui::core::log`），结合编译期死代码消除（DCE）级别上限和细粒度 Cargo Feature 开关，让嵌入式固件不会为未启用的日志或渲染后端付出任何 Flash 与 RAM 代价。
+
+<FeatureConfigurator />
+
+<ArchFlow kind="logging-pipeline" />
+
+## 日志宏与编译期 DCE 裁剪 {#logging-macros}
+
+五个日志宏（`mirui::error!`、`mirui::warn!`、`mirui::info!`、`mirui::debug!`、`mirui::trace!`）支持标准 `core::format_args!` 格式化与可选的 `target: "..."` 前缀。每个调用点在格式化之前都会经过两级过滤：
+
+1. **编译期常量 `STATIC_MAX_LEVEL`**：由互斥的 `log-max-level-*` Cargo 特性控制。当日志级别高于 `STATIC_MAX_LEVEL` 时，宏展开为编译期 `if false`，LLVM 会将整个格式化分支及字面量字符串彻底从二进制中剔除。
+2. **运行期原子开关 `set_max_level(Level)`**：默认值为 `Level::Info`。高于当前运行期阈值的调用会直接跳过 `format_args!` 求值与输出分发。
+
+| Feature 开关 | `STATIC_MAX_LEVEL` | 编译期裁剪效果 |
+| --- | --- | --- |
+| *（未开启）* | `u8::MAX` | 完全由运行期 `set_max_level()` 控制；所有级别均保留在二进制中 |
+| `log-max-level-off` | `0` | 彻底裁剪全部日志调用与格式字符串（MCU 最小 Flash 占用） |
+| `log-max-level-error` | `1`（`Error`） | 仅保留 `error!` |
+| `log-max-level-warn` | `2`（`Warn`） | 仅保留 `error!`、`warn!` |
+| `log-max-level-info` | `3`（`Info`） | 保留 `error!`、`warn!`、`info!` |
+| `log-max-level-debug` | `4`（`Debug`） | 保留至 `debug!` |
+| `log-max-level-trace` | `5`（`Trace`） | 保留全部级别含 `trace!` |
+
+```rust,ignore
+use mirui::core::log::{self, Level};
+
+log::set_max_level(Level::Debug);
+mirui::info!(target: "app::boot", "viewport {}x{}", 320, 240);
+mirui::debug!("dirty rects: {}", 2);
+```
+
+## 内置 Sink 与自定义输出 {#sinks}
+
+日志事件 `Event` 与耗时段 `SpanRecord` 会广播到所有通过 `mirui::core::log::install_sink(Box::new(sink))` 注册的观察者。在 `std` 目标上注册表基于 `OnceLock<RwLock<Vec<Box<dyn Sink>>>>` 实现；在 `no_std` 目标上则通过 `critical_section::with` 完成并发保护。
+
+| Sink 类型 | 所需 Feature 与平台 | 输出去向 |
+| --- | --- | --- |
+| `StderrSink` | `std`（默认 `log-stderr` 自动开启） | 格式化输出到 `std::io::stderr` |
+| `WebConsoleSink` | `wasm32` 上的 `log-web-console`（由 `web-canvas` 启用） | 按级别分发到 `console.error` / `warn` / `info` / `debug` |
+| `NuttxSyslogSink` | `target_os = "nuttx"` 上的 `log-nuttx-syslog`（由 `nuttx` 启用） | 写入 NuttX 内核 `syslog` 环形缓冲 |
+| `RingBufferSink` | `std` | 固定容量内存环形队列 `VecDeque<LoggedRecord>`，通过 `RingBufferHandle` 读取 |
+| `LogBridge` | `log-bridge`（`std` + `log` crate） | 桥接转发至 Rust 标准 `log` 门面 |
+| `TracingBridge` | `tracing-bridge`（`std` + `tracing` crate） | 桥接转发至 `tracing` 订阅器 |
+
+嵌入式自定义传输通道（串口 UART、RTT、SWO 或 Flash 日志环）可直接实现 `Sink` trait，无需依赖 `std`：
+
+```rust,ignore
+use mirui::core::log::{Event, Level, Sink, SpanRecord, install_sink};
+
+struct UartSink;
+
+impl Sink for UartSink {
+    fn enabled(&self, level: Level, _target: &'static str) -> bool {
+        level <= Level::Warn
+    }
+
+    fn emit(&self, event: &Event<'_>) {
+        // 直接将 `event.meta.level.as_str()`、`event.meta.target` 与 `event.args`
+        // 写入开发板串口，全程零堆分配。
+        let _ = (event.time_ns, event.meta.target, event.args);
+    }
+
+    fn emit_span(&self, _span: &SpanRecord) {}
+}
+
+install_sink(alloc::boxed::Box::new(UartSink));
+```
+
+## Cargo Feature 矩阵与体积影响 {#feature-matrix}
+
+Mirui 的默认特性为 `default = ["quad-aa", "log-stderr"]`（会自动引入 `std`）。在裸机 MCU 上必须显式设置 `default-features = false`，再按需叠加能力：
+
+| Feature | 隐含依赖 | 作用与体积/运行时影响 |
+| --- | --- | --- |
+| `std` | `critical-section/std`、`web-time`、`libc`/`windows-sys` | 宿主单调时钟、`RwLock` 日志注册表、本地文件存储 |
+| `quad-aa` | *（无）* | 3D 变换四边形抗锯齿（`std` 下为 `Fixed64` SDF，`no_std` 下为 2×2 超采样）；紧缺 Flash 时关闭可回退硬边填充 |
+| `perf` | *（无）* | 分阶段帧耗时统计（`FrameTiming`、`PerfReportPlugin`、`trace_span!`）；关闭时零开销 |
+| `sync` | *（无）* | 为 `Texture`、`cache::Handle<T>`、`ImageSource` 与 `AssetSource` 启用 `Send + Sync`（需目标支持指针宽度原子指令） |
+| `persistence` | `serde`、`postcard` | `#[persist]` 持久化字段与 `PersistencePlugin` 自动二进制落盘 |
+| `audio` | *（无）* | `no_std` 纯整数 PCM 混音器（`AudioMixer<V>`、`AudioBank`、`AudioPlugin`） |
+| `sdl` / `sdl-gpu` / `sdl-audio` | `std`（`sdl-gpu` 另含 `sdl2`、`lyon`） | 桌面 SDL2 软渲/GPU 显示、输入、剪贴板与音频输出 |
+| `wgpu` / `wgpu-android` | `std`、`wgpu`、`winit`、`lyon` | 桌面、iOS 与 Android 硬件加速 GPU 后端 |
+| `web-canvas` / `web-audio` | `std`、`web-sys`、`wasm-bindgen`、`log-web-console` | 浏览器 Canvas 2D 显示与 Web Audio API 音频输出 |
+| `linux-fb` / `linux-drm` | `std`、`evdev`、`memmap2` / `drm` | 嵌入式 Linux `fbdev` 帧缓冲或 DRM/KMS 显示输出 |
+| `nuttx` | `std`、`libc`、`log-nuttx-syslog` | Apache NuttX 帧缓冲与输入驱动集成 |
+
+不同目标平台的典型 `Cargo.toml` 依赖配置：
+
+```toml
+# 1. 裸机 MCU（ESP32-C3 / Cortex-M，最小 Flash 且零日志字符串）
+mirui = { version = "0.58", default-features = false, features = ["log-max-level-off"] }
+
+# 2. 桌面开发（GPU 加速、性能剖析、持久化与音频）
+mirui = { version = "0.58", features = ["wgpu", "perf", "persistence", "audio", "sdl-audio"] }
+
+# 3. 浏览器 WASM 构建（Canvas 2D + Web Audio + 控制台日志）
+mirui = { version = "0.58", default-features = false, features = ["web-canvas", "web-audio", "quad-aa", "persistence"] }
+```
+
+## 嵌入式体积与内存预算守则 {#embedded-budgets}
+
+- **`no_std` 必须关闭 `default-features`**：默认特性包含 `log-stderr` 并传递开启 `std`。从 `default-features = false` 出发才能确保无硬件原子扩展的芯片（如 `riscv32imc-unknown-none-elf`）干净编过。
+- **最多开启一个 `log-max-level-*`**：多个级别上限同时启用时会按固定优先级（`off` → `error` → `warn` → `info` → `debug` → `trace`）取最严项；建议只在最终二进制 crate 中指定，而不在共享 UI 组件库中写死。
+- **按需保留 `quad-aa`**：若嵌入式界面从未使用 `WidgetTransform3D`，关闭 `quad-aa` 可直接省去 SDF / 超采样光栅化路径的代码体积。
+- **显式声明缓存与离屏上限**：`OffscreenRender` 默认离屏池预算为 `0` 字节（通过 `with_offscreen_pool_budget` 显式配置），`ResourceManager` 与 `AssetCacheConfig` 均要求显式字节或条目上限，避免在 100–200 KiB 堆空间上产生隐式增长。

@@ -2,6 +2,16 @@
 
 可选的 `sync` 特性使 `Texture`、其像素与区域守卫、字节源，以及当 `T: Send + Sync` 时的 `cache::Handle<T>` 具备跨线程所有权。该特性默认关闭，且不会启用 `std`。目标平台需要指针宽度的原子操作；裸机应用需提供各自平台的 `critical-section` 实现。本地构建仍保留 `Rc`、局部状态与回调。
 
+<MiruiSnippet recipe="shared-texture-swap" label="共享 ImageSource 句柄热切换" file="recipes.rs" height="170px">
+
+<template #exercise>
+
+左侧大小两枚 `Image` 共同订阅同一个 `#[observe] source: ImageSource` 句柄且零像素拷贝。点击 `Swap Handle` 在已保留的共享句柄之间零分配切换，或点击 `Publish Fresh` 构造新的自有 `Texture::from_vec` 并响应式发布更新。
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="thread-sync" />
 
 ```toml

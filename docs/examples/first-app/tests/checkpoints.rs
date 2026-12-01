@@ -48,6 +48,9 @@ fn every_recipe_mounts_and_draws() {
         ("template-preview", 210),
         ("effects-glass", 220),
         ("vector-paint", 200),
+        ("sim-testing", 160),
+        ("resource-pool", 170),
+        ("shared-texture-swap", 170),
     ] {
         let w = 290_u16;
         let mut app = App::headless(w, h);
@@ -107,6 +110,9 @@ fn new_recipes_buttons_are_visible_and_responsive() {
         ("effects-glass", 230, 1),
         ("vector-paint", 200, 2),
         ("controls-gallery", 230, 1),
+        ("sim-testing", 160, 3),
+        ("resource-pool", 170, 3),
+        ("shared-texture-swap", 170, 2),
     ];
 
     let mut failures = Vec::new();
@@ -351,5 +357,86 @@ fn sprite_stack_spring_animates_and_retargets_mid_flight() {
     assert_ne!(
         f_mid, f_end,
         "spring should retarget and settle starfighter canvas at +90°"
+    );
+}
+
+#[test]
+fn sim_testing_replays_three_anchored_taps() {
+    use mirui::ecs::MonoClock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static CLOCK_NS: AtomicU64 = AtomicU64::new(0);
+    CLOCK_NS.store(1_000_000, Ordering::Relaxed);
+
+    let mut app = App::headless(470, 160);
+    install_named_recipe(&mut app, Recipe::SimTesting, false, None);
+    app.world
+        .insert_resource(MonoClock::new(|| CLOCK_NS.load(Ordering::Relaxed)));
+    app.add_system(sim_input_system::system());
+    assert!(!app.tick());
+    app.render().unwrap();
+
+    let buttons: Vec<_> = app
+        .world
+        .query::<Button>()
+        .iter()
+        .map(|(e, _)| app.world.get::<ComputedRect>(e).unwrap().0)
+        .collect();
+    assert_eq!(buttons.len(), 3);
+    let replay_btn = buttons[1];
+    let cx = replay_btn.x + replay_btn.w / Fixed::from_int(2);
+    let cy = replay_btn.y + replay_btn.h / Fixed::from_int(2);
+    app.add_resource(SimulatedInput::new(vec![
+        SimCommand::at(
+            0,
+            InputEvent::PointerDown {
+                id: 0,
+                kind: PointerKind::Mouse,
+                x: cx,
+                y: cy,
+            },
+        ),
+        SimCommand::at(
+            0,
+            InputEvent::PointerUp {
+                id: 0,
+                kind: PointerKind::Mouse,
+                x: cx,
+                y: cy,
+            },
+        ),
+    ]));
+
+    let grab = |app: &mut App<_>| {
+        app.snapshot()
+            .unwrap()
+            .unwrap()
+            .pixels()
+            .unwrap()
+            .unwrap()
+            .bytes()
+            .to_vec()
+    };
+
+    let before = grab(&mut app);
+    CLOCK_NS.fetch_add(16_000_000, Ordering::Relaxed);
+    assert!(!app.tick());
+    app.render_dirty().unwrap();
+    let after_trigger = grab(&mut app);
+    assert_ne!(
+        before, after_trigger,
+        "Replay button should update Scripts count"
+    );
+
+    // Advance 900ms so all 3 SimAction::tap + waits execute
+    for _ in 0..60 {
+        CLOCK_NS.fetch_add(16_000_000, Ordering::Relaxed);
+        assert!(!app.tick());
+        app.render_dirty().unwrap();
+    }
+    let after_timeline = grab(&mut app);
+    assert_ne!(
+        after_trigger, after_timeline,
+        "SimTimeline should deliver anchored taps to +1 Target button"
     );
 }

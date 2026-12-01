@@ -2,6 +2,16 @@
 
 `ResourceManager<T>` 在既有缓存预算下将资源令牌（token）解析为共享值。`ResourceHandle::get()` 与 `ResourceManager::resolve()` 返回已完成值或管理器回退值（fallback）的 `cache::Handle<T>`，直接共享同一缓存条目而不拷贝底层内容。已获取的值句柄在条目被替换、驱逐乃至管理器被销毁后依然可读；而通过需求句柄（`ResourceHandle`）发起的下一次读取则会自动跟随管理器的当前最新值。静态注册项与已完成句柄的读取不会触发加载器（loader）。
 
+<MiruiSnippet recipe="resource-pool" label="有界 ResourceManager 缓存（2 槽 LRU）" file="recipes.rs" height="170px">
+
+<template #exercise>
+
+依次点击 `Amber` → `Cobalt` → `Emerald` → `Amber`。在 `MaxSize::Count(2)` 预算下，来回切换已驻留的两个令牌会触发 `CACHE HIT · zero decode` 零解码复用，而加载第三个令牌时会按 LRU 淘汰最久未使用的条目并在下次访问时重新解码。
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="resource-pipeline" />
 
 `Image(src: ${expression})` 通过现有的响应式属性机制绑定资源令牌、矢量路径或已驻留纹理，并可通过 `prop!(ImageSource)` 在多层组合函数之间转发。切换图像源会保留控件原有的绘制配置、释放上一个资源的需求订阅并转而订阅新资源；相等的值不会触发无谓更新。强类型构建器使用 `bind_property::<prop::ImageSource>(getter)`，回调中则可使用 `commands.set::<prop::ImageSource>(entity, source.into())`。

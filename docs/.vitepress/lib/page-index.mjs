@@ -71,6 +71,8 @@ function buildLlmsTxt(base, context) {
 - [Backend Targets](${origin}backend-targets.html) / [各平台后端实现](${origin}zh/backend-targets.html): Software rasterizer, SDL2, SDL-GPU, WGPU, Web Canvas, Linux DRM/fbdev, and NuttX.
 - [Backend Fallback](${origin}backend-fallback.html) / [混合后端与软件回退](${origin}zh/backend-fallback.html): \`compose_backend!\`, partial damage redraws, and offscreen composition.
 - [Timing Diagnostics](${origin}timing-diagnostics.html) / [帧耗时剖析与追踪](${origin}zh/timing-diagnostics.html): Frame-phase profiling with the \`perf\` feature.
+- [Headless Testing & Simulation](${origin}testing.html) / [无头测试与输入仿真](${origin}zh/testing.html): \`App::headless\`, \`SimulatedInput\`, \`SimTimeline\`, \`App::snapshot\`, and \`App::snapshot_widget\`.
+- [Logging & Feature Flags](${origin}logging-features.html) / [日志系统与 Feature 裁剪](${origin}zh/logging-features.html): \`no_std\` logging sinks, compile-time \`log-max-level-*\` DCE, and Cargo feature footprint matrix.
 - [CI Checks](${origin}ci.html) / [编译期契约与门禁](${origin}zh/ci.html): Compile-fail and architectural contract tests.
 `;
 }

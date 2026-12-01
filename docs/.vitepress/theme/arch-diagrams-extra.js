@@ -718,4 +718,100 @@ export const EXTRA_SPECS = {
       },
     ],
   },
+
+  'headless-testing': {
+    mode: 'pipeline',
+    eyebrow: { en: 'TESTING · DETERMINISTIC', zh: '无头测试 · 确定性' },
+    title: { en: 'Headless App, Input Simulation & Snapshots', zh: '无头 App、输入仿真与像素快照' },
+    nodes: [
+      { id: 'headless', tag: '01', chip: 'APP', en: 'App::headless(w, h)', zh: 'App::headless(w, h)', sub: 'FramebufSurface · no GPU' },
+      { id: 'sim', tag: '02', chip: 'INPUT', en: 'SimulatedInput / Timeline', zh: 'SimulatedInput / 时间轴', sub: 'SimCommand · SimAction' },
+      { id: 'tick', tag: '03', chip: 'LOOP', en: 'tick() + render_dirty()', zh: 'tick() + render_dirty()', sub: 'MonoClock · dirty diff' },
+      { id: 'assert', tag: '04', chip: 'VERIFY', en: 'Model & Snapshot Assert', zh: '模型与像素快照断言', sub: 'ComputedRect · snapshot()' },
+    ],
+    scenarios: [
+      {
+        en: 'End-to-end UI regression test',
+        zh: '端到端界面回归测试',
+        steps: [
+          {
+            node: 0,
+            en: 'Boot the exact `no_std` UI tree on `App::headless(w, h)` inside ordinary `cargo test` with no display server or GPU.',
+            zh: '在普通 `cargo test` 中用 `App::headless(w, h)` 直接挂载完整的 `no_std` UI 树，无需窗口系统或 GPU。',
+            code: 'let mut app = App::headless(320, 240);',
+            metric: 'Zero display deps',
+          },
+          {
+            node: 1,
+            en: 'Inject synthetic pointer, drag, wheel, rotary, or key events using `SimulatedInput` or `SimTimeline` and `sim_input_system`.',
+            zh: '通过 `SimulatedInput` 或 `SimTimeline` 配合 `sim_input_system` 注入点击、拖拽、滚轮、旋钮与按键序列。',
+            code: 'SimCommand::at(0, InputEvent::PointerDown { ... })',
+            metric: 'Deterministic timing',
+          },
+          {
+            node: 2,
+            en: 'Step `MonoClock`, call `app.tick()` and `app.render_dirty()` to exercise the exact incremental dirty-rect path used on devices.',
+            zh: '推进 `MonoClock`，调用 `app.tick()` 与 `app.render_dirty()`，直接覆盖真机与浏览器的增量脏区渲染路径。',
+            code: 'app.tick(); app.render_dirty()?;',
+            metric: 'Matches device path',
+          },
+          {
+            node: 3,
+            en: 'Assert `#[model]` state, `ComputedRect` bounds, or raw RGBA pixels from `app.snapshot()` and `app.snapshot_widget(entity)`.',
+            zh: '同时校验 `#[model]` 状态、`ComputedRect` 布局边界，或读取 `app.snapshot()` / `app.snapshot_widget()` 像素缓冲。',
+            code: 'let rgba = app.snapshot()?.unwrap().pixels()?;',
+            metric: 'Pixel-exact CI',
+          },
+        ],
+      },
+    ],
+  },
+
+  'logging-pipeline': {
+    mode: 'pipeline',
+    eyebrow: { en: 'LOGGING · COMPILE-TIME DCE', zh: '日志系统 · 编译期裁剪' },
+    title: { en: 'Log Level Gates, Bridges & Sinks', zh: '编译期日志门控、桥接与输出槽' },
+    nodes: [
+      { id: 'macro', tag: '01', chip: 'EMIT', en: 'Compile-Time Level Gate', zh: '编译期等级门控', sub: 'log-max-level-* DCE' },
+      { id: 'runtime', tag: '02', chip: 'FILTER', en: 'Runtime Atomic Gate', zh: '运行期原子等级过滤', sub: 'set_max_level(Level)' },
+      { id: 'registry', tag: '03', chip: 'DISPATCH', en: 'Sink Registry', zh: '多路 Sink 注册表', sub: 'RwLock (std) · CS (no_std)' },
+      { id: 'sinks', tag: '04', chip: 'OUTPUT', en: 'Platform Sinks & Bridges', zh: '平台输出槽与生态桥接', sub: 'Stderr · Web · RingBuf · log/tracing' },
+    ],
+    scenarios: [
+      {
+        en: 'Zero-cost stripped MCU logging vs desktop tracing',
+        zh: 'MCU 编译期零开销裁剪与桌面生态桥接',
+        steps: [
+          {
+            node: 0,
+            en: 'Enable one `log-max-level-*` Cargo feature (`off`, `error`, `warn`, `info`, `debug`, `trace`) so stripped log calls expand to `if false` and vanish via DCE.',
+            zh: '启用单个 `log-max-level-*` 特性（`off`/`error`/`warn` 等），超限日志宏在编译期展开为 `if false` 并被死代码消除，零 Flash 占用。',
+            code: 'mirui = { default-features = false, features = ["log-max-level-warn"] }',
+            metric: '0 B stripped calls',
+          },
+          {
+            node: 1,
+            en: 'When no static cap is selected, `set_max_level(Level::Info)` adjusts verbosity dynamically via a single relaxed `AtomicU8` load.',
+            zh: '未设编译期上限时，可通过 `set_max_level(Level::Info)` 在运行期经单次 `AtomicU8` 原子读取动态调整日志等级。',
+            code: 'mirui::core::log::set_max_level(Level::Debug);',
+            metric: '1 relaxed load',
+          },
+          {
+            node: 2,
+            en: 'Enabled events fan out to installed `Sink` objects via `RwLock` on `std` or `critical_section` on `no_std`.',
+            zh: '通过过滤的事件经注册表分发给所有已安装 `Sink`（`std` 使用 `RwLock`，`no_std` 使用 `critical_section`）。',
+            code: 'mirui::core::log::install_sink(Box::new(sink));',
+            metric: 'no_std safe',
+          },
+          {
+            node: 3,
+            en: 'Route output to `StderrSink`, `WebConsoleSink`, `log-nuttx-syslog`, `RingBufferSink` (for tests/UI consoles), or bridge into `log` / `tracing`.',
+            zh: '内置支持 `StderrSink`、`WebConsoleSink`、`log-nuttx-syslog`、测试用 `RingBufferSink`，以及 `log-bridge` / `tracing-bridge` 生态桥接。',
+            code: 'let sink = RingBufferSink::new(64);',
+            metric: '6 built-in targets',
+          },
+        ],
+      },
+    ],
+  },
 };

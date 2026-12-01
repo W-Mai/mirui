@@ -1,16 +1,19 @@
 use super::motion::indicator_transition;
 use mirui::anim::{SNAPPY, Transition, TweenConfig, ease};
-use mirui::app::plugins::AudioPlugin;
+use mirui::app::plugins::{AudioPlugin, ImageResourcesPlugin};
 use mirui::audio::{
     AudioBank, AudioCue, AudioHandle, AudioStateSignal, AudioTone, CueId, NoteEvent, Score,
     Waveform,
 };
+use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale, Translation};
 use mirui::core::model::{ModelHandle, ModelItemId, ModelList};
 use mirui::core::persistence::PersistencePlugin;
 use mirui::core::reactive::Signal;
+use mirui::core::resource::{LoadError, ResourceManager};
 use mirui::core::storage::StorageHandle;
 use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
+use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use mirui::prelude::draw::*;
 use mirui::prelude::*;
 use mirui::render::command::{CompositeMode, DrawCommand};
@@ -25,16 +28,19 @@ use mirui::t;
 use mirui::text::{PathCaretGeometry, PathDirection, TextGeometry, TextPath};
 use mirui::types::{Transform, Transform3D};
 use mirui::ui::clipboard::ClipboardFinished;
+use mirui::ui::widgets::image::ImageSource;
 use mirui::ui::widgets::navigation::{
     self, CreatePage as StackCreatePage, NavigationPath, NavigationStack, PageTransition,
 };
 use mirui::ui::widgets::page_view::{self, CreatePage as ViewCreatePage, PageView};
 use mirui::ui::widgets::{
-    BackgroundBlur, Button, Checkbox, DropShadow, FollowBounds, Icon, ParagraphStyle, Placeholder,
-    ProgressBar, Slider, Switch, Text, TextAlign, TextDocument, TextEditing, TextInput,
-    TextOverflow, TextWrap, WidgetTransform3D,
+    BackgroundBlur, Button, Checkbox, DropShadow, FollowBounds, Icon, Image, ParagraphStyle,
+    Placeholder, ProgressBar, Slider, Switch, Text, TextAlign, TextDocument, TextEditing,
+    TextInput, TextOverflow, TextWrap, WidgetTransform3D,
 };
 use mirui::ui::{Outputs, WidgetTexture};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Recipe {
@@ -77,6 +83,9 @@ pub enum Recipe {
     TemplatePreview,
     EffectsGlass,
     VectorPaint,
+    SimTesting,
+    ResourcePool,
+    SharedTextureSwap,
 }
 
 impl Recipe {
@@ -121,6 +130,9 @@ impl Recipe {
             "template-preview" => Some(Self::TemplatePreview),
             "effects-glass" => Some(Self::EffectsGlass),
             "vector-paint" => Some(Self::VectorPaint),
+            "sim-testing" => Some(Self::SimTesting),
+            "resource-pool" => Some(Self::ResourcePool),
+            "shared-texture-swap" => Some(Self::SharedTextureSwap),
             _ => None,
         }
     }
@@ -371,6 +383,39 @@ pub fn install_recipe<B: Surface, F: RendererFactory<B>>(
             app.with_widget(vector_canvas_view::view());
             let state = app.add_model(VectorPaintState::default()).finish();
             app.compose(root, vector_paint_scene(state));
+        }
+        Recipe::SimTesting => {
+            app.add_system(sim_timeline_system::system());
+            let state = app.add_model(SimTestState::default()).finish();
+            app.compose(root, sim_testing_scene(state));
+        }
+        Recipe::ResourcePool => {
+            let counter = Arc::new(AtomicU32::new(0));
+            let loader_counter = Arc::clone(&counter);
+            app.add_resource(ResourceLoadCounter(counter));
+            app.add_plugin(
+                ImageResourcesPlugin::empty()
+                    .with_values_budget(MaxSize::Count(2))
+                    .with_loader(move |images| {
+                        images.add_loader(move |token: &str| {
+                            let tex = synthesize_badge_texture(token).ok_or(LoadError::NotMine)?;
+                            loader_counter.fetch_add(1, Ordering::Relaxed);
+                            Ok(tex)
+                        });
+                    }),
+            );
+            let state = app
+                .add_model(ResourcePoolState {
+                    active: 0,
+                    total_loads: 1,
+                    status_kind: 0,
+                })
+                .finish();
+            app.compose(root, resource_pool_scene(state));
+        }
+        Recipe::SharedTextureSwap => {
+            let state = app.add_model(SharedTextureState::new()).finish();
+            app.compose(root, shared_texture_swap_scene(state));
         }
     }
 }
@@ -4370,3 +4415,343 @@ fn vector_paint_scene(state: model!(VectorPaintState)) {
     };
 }
 //~focus-end:vector-paint
+
+// ── Headless Testing & Input Simulation (docs/testing.md) ────────────────────
+//~focus-start:sim-testing
+#[derive(Default)]
+#[model]
+struct SimTestState {
+    #[observe]
+    hits: u32,
+    #[observe]
+    scripts_run: u32,
+}
+
+#[model]
+impl SimTestState {
+    fn hit(&mut self) {
+        self.hits += 1;
+    }
+
+    fn record_script(&mut self) {
+        self.scripts_run += 1;
+    }
+
+    fn reset(&mut self) {
+        self.hits = 0;
+        self.scripts_run = 0;
+    }
+}
+
+#[component]
+struct SimTarget;
+
+#[event]
+fn replay_sim_timeline(
+    state: model!(SimTestState),
+    targets: query!(Entity; with SimTarget;),
+    commands: commands!(),
+) {
+    let Some(btn) = targets.into_iter().next() else {
+        return;
+    };
+    state.record_script();
+    let center = (Dimension::percent(50), Dimension::percent(50));
+    commands.insert_resource(SimTimeline::new(vec![
+        SimAction::tap(center).on(btn),
+        SimAction::wait(220),
+        SimAction::tap(center).on(btn),
+        SimAction::wait(220),
+        SimAction::tap(center).on(btn),
+    ]));
+}
+
+#[compose]
+fn sim_testing_scene(state: model!(SimTestState)) {
+    let replay_state = state.clone();
+    ui! {
+        Column (
+            padding: 14,
+            gap: 10,
+            justify: JustifyContent::Center,
+            text_color: ColorToken::OnSurface
+        ) {
+            Row (
+                padding: Padding::hv(12, 10),
+                gap: 10,
+                align: AlignItems::Center,
+                bg_color: ColorToken::SurfaceVariant,
+                border: (ColorToken::Outline, 1),
+                border_radius: 10
+            ) {
+                Text (
+                    text: ${ format_args!("Simulated Hits: {}", state.hits()) },
+                    capacity: 28,
+                    grow: 1,
+                    font_size: 13
+                )
+                Text (
+                    text: ${ format_args!("Scripts: {}", state.scripts_run()) },
+                    capacity: 18,
+                    font_size: 12,
+                    text_color: ColorToken::Primary
+                )
+            }
+            Row (gap: 8) {
+                Button ("+1 Target", style: AUDIO_CTRL) [
+                    SimTarget,
+                ] on Tap { state.hit(); }
+                Button ("Replay 3× Tap", style: AUDIO_PAD) on Tap(replay_sim_timeline::callback(replay_state))
+                Button ("Reset", style: AUDIO_CTRL) on Tap { state.reset(); }
+            }
+        }
+    };
+}
+//~focus-end:sim-testing
+
+// ── Resource Pool Cache Hit & Eviction (docs/resources.md) ───────────────────
+//~focus-start:resource-pool
+struct ResourceLoadCounter(Arc<AtomicU32>);
+
+fn badge_token(idx: u8) -> &'static str {
+    match idx {
+        0 => "badge/cobalt",
+        1 => "badge/amber",
+        _ => "badge/emerald",
+    }
+}
+
+fn badge_status_label(kind: u8) -> &'static str {
+    match kind {
+        0 => "Cold boot · 2-slot LRU budget",
+        1 => "CACHE HIT · zero decode",
+        _ => "CACHE MISS · loader ran (LRU)",
+    }
+}
+
+fn synthesize_badge_texture(token: &str) -> Option<Texture<'static>> {
+    let (primary, accent) = match token {
+        "badge/cobalt" => ([52u8, 82, 255], [164u8, 196, 255]),
+        "badge/amber" => ([224u8, 146, 36], [255u8, 228, 160]),
+        "badge/emerald" => ([28u8, 168, 114], [168u8, 244, 210]),
+        _ => return None,
+    };
+    let size = 32usize;
+    let mut pixels = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let i = (y * size + x) * 4;
+            let dx = x as i32 - 15;
+            let dy = y as i32 - 15;
+            let r2 = dx * dx + dy * dy;
+            let rgb = if r2 <= 42 {
+                accent
+            } else if r2 <= 160 {
+                primary
+            } else if ((x / 4) ^ (y / 4)) & 1 == 0 {
+                [24, 28, 38]
+            } else {
+                [34, 40, 54]
+            };
+            pixels[i] = rgb[0];
+            pixels[i + 1] = rgb[1];
+            pixels[i + 2] = rgb[2];
+            pixels[i + 3] = 255;
+        }
+    }
+    Texture::from_vec(pixels, size as u16, size as u16, ColorFormat::RGBA8888).ok()
+}
+
+#[model]
+struct ResourcePoolState {
+    #[observe]
+    active: u8,
+    #[observe]
+    total_loads: u32,
+    #[observe]
+    status_kind: u8,
+}
+
+#[model]
+impl ResourcePoolState {
+    fn select(&mut self, idx: u8, total_loads: u32, hit: bool) {
+        self.active = idx;
+        self.total_loads = total_loads;
+        self.status_kind = if hit { 1 } else { 2 };
+    }
+}
+
+#[event]
+fn select_badge_token(
+    idx: u8,
+    state: model!(ResourcePoolState),
+    images: res!(ResourceManager<Texture<'static>>),
+    counter: res!(ResourceLoadCounter),
+) {
+    let before = counter.0.load(Ordering::Relaxed);
+    let _ = images.resolve(badge_token(idx));
+    let after = counter.0.load(Ordering::Relaxed);
+    state.select(idx, after, after == before);
+}
+
+#[compose]
+fn resource_pool_scene(state: model!(ResourcePoolState)) {
+    let s0 = state.clone();
+    let s1 = state.clone();
+    let s2 = state.clone();
+    ui! {
+        Row (
+            padding: 14,
+            gap: 12,
+            align: AlignItems::Center,
+            text_color: ColorToken::OnSurface
+        ) {
+            Image (
+                src: ${ badge_token(state.active()) },
+                frame: 76,
+                border_radius: 10
+            )
+            Column (grow: 1, gap: 6) {
+                Text (
+                    text: ${ format_args!("{} · decodes: {}", badge_token(state.active()), state.total_loads()) },
+                    capacity: 36,
+                    font_size: 13
+                )
+                Text (
+                    text: ${ format_args!("{}", badge_status_label(state.status_kind())) },
+                    capacity: 34,
+                    font_size: 11,
+                    text_color: ColorToken::Primary
+                )
+                Row (gap: 6) {
+                    Button ("Cobalt", style: AUDIO_CTRL) on Tap(select_badge_token::callback(0, s0))
+                    Button ("Amber", style: AUDIO_CTRL) on Tap(select_badge_token::callback(1, s1))
+                    Button ("Emerald", style: AUDIO_PAD) on Tap(select_badge_token::callback(2, s2))
+                }
+            }
+        }
+    };
+}
+//~focus-end:resource-pool
+
+// ── Shared Texture Handle Hot-Swap (docs/shared-textures.md) ─────────────────
+//~focus-start:shared-texture-swap
+fn build_shared_texture(phase: u32, grid_mode: bool) -> ImageSource {
+    let size = 32usize;
+    let mut pixels = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let i = (y * size + x) * 4;
+            let shift = (phase as usize * 5) & 31;
+            let rgb = if grid_mode {
+                let gx = (x + shift).is_multiple_of(8);
+                let gy = (y + shift).is_multiple_of(8);
+                if gx || gy {
+                    [78u8, 214, 186]
+                } else {
+                    [20u8, 28, 36]
+                }
+            } else {
+                let r = (((x + shift) * 8) & 255) as u8;
+                let g = (((y + shift) * 6) & 255) as u8;
+                let b = (210u8).saturating_sub(((x ^ y) * 4) as u8);
+                [r, g, b]
+            };
+            pixels[i] = rgb[0];
+            pixels[i + 1] = rgb[1];
+            pixels[i + 2] = rgb[2];
+            pixels[i + 3] = 255;
+        }
+    }
+    let texture = Texture::from_vec(pixels, size as u16, size as u16, ColorFormat::RGBA8888)
+        .expect("RGBA8888 buffer matches dimensions");
+    ImageSource::from(texture)
+}
+
+#[model]
+struct SharedTextureState {
+    #[observe]
+    source: ImageSource,
+    #[observe]
+    grid_mode: bool,
+    #[observe]
+    generation: u32,
+    retained_plasma: ImageSource,
+    retained_grid: ImageSource,
+}
+
+impl SharedTextureState {
+    fn new() -> Self {
+        let retained_plasma = build_shared_texture(0, false);
+        let retained_grid = build_shared_texture(0, true);
+        Self {
+            source: retained_plasma.clone(),
+            grid_mode: false,
+            generation: 1,
+            retained_plasma,
+            retained_grid,
+        }
+    }
+}
+
+#[model]
+impl SharedTextureState {
+    fn swap_retained(&mut self) {
+        self.grid_mode = !self.grid_mode;
+        self.source = if self.grid_mode {
+            self.retained_grid.clone()
+        } else {
+            self.retained_plasma.clone()
+        };
+    }
+
+    fn publish_fresh(&mut self) {
+        self.generation += 1;
+        let fresh = build_shared_texture(self.generation, self.grid_mode);
+        if self.grid_mode {
+            self.retained_grid = fresh.clone();
+        } else {
+            self.retained_plasma = fresh.clone();
+        }
+        self.source = fresh;
+    }
+}
+
+#[compose]
+fn shared_texture_swap_scene(state: model!(SharedTextureState)) {
+    ui! {
+        Row (
+            padding: 14,
+            gap: 12,
+            align: AlignItems::Center,
+            text_color: ColorToken::OnSurface
+        ) {
+            Row (gap: 8, align: AlignItems::FlexEnd) {
+                Image (src: ${ state.source() }, frame: 74, border_radius: 10)
+                Image (src: ${ state.source() }, frame: 36, border_radius: 6)
+            }
+            Column (grow: 1, gap: 6) {
+                Text (
+                    text: ${
+                        format_args!(
+                            "{} · gen #{}", if state.grid_mode() { "Grid Handle" } else { "Plasma Handle" },
+                            state.generation()
+                        )
+                    },
+                    capacity: 30,
+                    font_size: 13
+                )
+                Text (
+                    "Two Image views clone one Handle<Texture>",
+                    font_size: 11,
+                    text_color: ColorToken::OnSurfaceVariant
+                )
+                Row (gap: 6) {
+                    Button ("Swap Handle", style: AUDIO_CTRL) on Tap { state.swap_retained(); }
+                    Button ("Publish Fresh", style: AUDIO_PAD) on Tap { state.publish_fresh(); }
+                }
+            }
+        }
+    };
+}
+//~focus-end:shared-texture-swap

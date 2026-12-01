@@ -2,6 +2,16 @@
 
 `ResourceManager<T>` resolves tokens into shared values under its existing cache budget. `ResourceHandle::get()` and `ResourceManager::resolve()` return `cache::Handle<T>` for the completed value or the manager's fallback, retaining the same cache entry without copying its contents. A retained value remains readable after replacement, eviction or manager destruction; a subsequent demand-handle read follows the manager's current value. Static registrations and completed handle reads do not run loaders.
 
+<MiruiSnippet recipe="resource-pool" label="Bounded ResourceManager Cache (2-Slot LRU)" file="recipes.rs" height="170px">
+
+<template #exercise>
+
+Click `Amber`, then `Cobalt`, then `Emerald`, then `Amber`. With `MaxSize::Count(2)`, switching between two cached tokens reports `CACHE HIT · zero decode`, while loading the third token evicts the coldest entry and forces a reload on the next visit.
+
+</template>
+
+</MiruiSnippet>
+
 <ArchFlow kind="resource-pipeline" />
 
 `Image(src: ${expression})` binds a resource token, vector path or retained texture through the existing reactive property mechanism. A `prop!(ImageSource)` input can forward the source across compositions. Source changes preserve the image's paint configuration, release the previous resource demand and subscribe to the current resource; equal values leave the component unchanged. Typed builders use `bind_property::<prop::ImageSource>(getter)`, and callbacks can use `commands.set::<prop::ImageSource>(entity, source.into())`.
