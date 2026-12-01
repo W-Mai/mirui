@@ -1,9 +1,10 @@
 use crate::capture::{FreeCaptureUse, capture_output, strip_bound_captures};
 use crate::{compose_input, mold, style};
+pub(super) use mirui_ir::ui::{UiWidgetKind as WidgetKind, classify_widget_name};
 use mirui_schema::prop::{effect_role_for_property, reactive_prop};
 use mirui_schema::widget::{
-    DefaultDirection, RESERVED_LAYOUT_NAMES, is_component_style_field, is_reserved_layout_name,
-    primary_attr_for, widget_by_name,
+    DefaultDirection, RESERVED_LAYOUT_NAMES, is_component_style_field, primary_attr_for,
+    widget_by_name,
 };
 use quote::quote;
 
@@ -15,25 +16,6 @@ use xrune::ds_node::ds_attr::DsAttr;
 use xrune::ds_node::{DsTree, DsTreeRef};
 use xrune::ds_rune::DsRune;
 use xrune::ds_rune::decipher::decipher;
-
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub(super) enum WidgetKind {
-    IllegalLowercase,
-    Layout,
-    Component,
-}
-
-pub(super) fn classify_widget_name(name: &syn::Ident) -> WidgetKind {
-    let s = name.to_string();
-    let first = s.chars().next().unwrap_or('_');
-    if first.is_ascii_lowercase() {
-        WidgetKind::IllegalLowercase
-    } else if is_reserved_layout_name(&s) {
-        WidgetKind::Layout
-    } else {
-        WidgetKind::Component
-    }
-}
 
 #[allow(clippy::large_enum_variant)]
 enum Cmd {

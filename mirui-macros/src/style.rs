@@ -1,3 +1,4 @@
+use mirui_ir::style::{StyleEntryIr, parse_style};
 use mirui_schema::style::{
     STYLE_FIELDS as FIELDS, StyleBinding as Binding, StyleChange as Change,
     StyleConvert as Convert, StyleFieldSpec,
@@ -9,7 +10,6 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::spanned::Spanned;
 use syn::{Expr, ExprLit, Lit};
-use xrune::ds_node::ds_attr::DsAttrs;
 
 pub(crate) fn emit_schema() -> TokenStream {
     let mut common = Vec::new();
@@ -95,153 +95,87 @@ impl StyleFieldCodegen for StyleFieldSpec {
 }
 
 pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
-    let attrs = syn::parse2::<DsAttrs>(quote! { (#input) })?;
+    let ir = parse_style(input)?;
     let mut common = Vec::new();
     let mut button = Vec::new();
-    let mut paragraph = None;
-    let mut text_align = None;
-    let mut text_wrap = None;
-    let mut overflow = None;
-    let mut max_lines = None;
-    let mut line_height = None;
     let mut locals: Vec<(syn::Ident, TokenStream)> = Vec::new();
-    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    for attr in attrs.attrs {
-        let value = attr.value;
-        let name = attr
-            .name
-            .ok_or_else(|| syn::Error::new(value.span(), "expected a named style field"))?;
-        if attr.reactive {
-            return Err(syn::Error::new(
-                name.span(),
-                "use a Rust expression for the style field",
-            ));
-        }
-        let key = name.to_string();
-        if key == "frame" {
-            if !seen.insert("width".to_string()) || !seen.insert("height".to_string()) {
-                return Err(syn::Error::new(name.span(), "duplicate style field"));
+
+    for entry in ir.common {
+        match entry {
+            StyleEntryIr::FramePair { width, height } => {
+                let width = dimension(&width);
+                let height = dimension(&height);
+                common.push(quote! { width: Some(#width) });
+                common.push(quote! { height: Some(#height) });
             }
-            match &value {
-                Expr::Tuple(tuple) => {
-                    if tuple.elems.len() != 2 {
-                        return Err(syn::Error::new(
-                            tuple.span(),
-                            "`frame` tuple must have exactly two elements: (width, height)",
-                        ));
-                    }
-                    let width = dimension(&tuple.elems[0]);
-                    let height = dimension(&tuple.elems[1]);
-                    common.push(quote! { width: Some(#width) });
-                    common.push(quote! { height: Some(#height) });
-                }
-                other => {
-                    let local =
-                        syn::Ident::new("__mirui_style_frame", proc_macro2::Span::mixed_site());
-                    locals.push((local.clone(), dimension(other)));
-                    common.push(quote! { width: Some(#local) });
-                    common.push(quote! { height: Some(#local) });
-                }
+            StyleEntryIr::FrameSingle { value } => {
+                let local = syn::Ident::new("__mirui_style_frame", proc_macro2::Span::mixed_site());
+                locals.push((local.clone(), dimension(&value)));
+                common.push(quote! { width: Some(#local) });
+                common.push(quote! { height: Some(#local) });
             }
-            continue;
-        }
-        if key == "border" {
-            if !seen.insert("border_color".to_string()) || !seen.insert("border_width".to_string())
-            {
-                return Err(syn::Error::new(name.span(), "duplicate style field"));
+            StyleEntryIr::Border { color, width } => {
+                let color = optional_color(&color);
+                let width = fixed(&width);
+                common.push(quote! { border_color: Some(#color) });
+                common.push(quote! { border_width: Some(#width) });
             }
-            match &value {
-                Expr::Tuple(tuple) if tuple.elems.len() == 2 => {
-                    let color = optional_color(&tuple.elems[0]);
-                    let width = fixed(&tuple.elems[1]);
-                    common.push(quote! { border_color: Some(#color) });
-                    common.push(quote! { border_width: Some(#width) });
-                }
-                other => {
-                    return Err(syn::Error::new(
-                        other.span(),
-                        "`border` must be a two-element tuple: (color, width)",
-                    ));
-                }
+            StyleEntryIr::Gap { value } => {
+                let local = syn::Ident::new("__mirui_style_gap", proc_macro2::Span::mixed_site());
+                locals.push((local.clone(), dimension(&value)));
+                common.push(quote! { row_gap: Some(#local) });
+                common.push(quote! { column_gap: Some(#local) });
             }
-            continue;
-        }
-        let mut resolved = fields(&key).peekable();
-        if resolved.peek().is_none() {
-            return Err(syn::Error::new(name.span(), "unknown style field"));
-        }
-        for field in resolved {
-            let key_for_duplicates = if matches!(
-                key.as_str(),
-                "line_height" | "text_align" | "text_wrap" | "overflow" | "max_lines"
-            ) {
-                key.clone()
-            } else {
-                field.key.to_string()
-            };
-            if !seen.insert(key_for_duplicates) {
-                return Err(syn::Error::new(name.span(), "duplicate style field"));
-            }
-            let field_name = format_ident!("{}", field.key);
-            let converted = if key == "padding" {
-                padding(&value)?
-            } else {
-                field.preset_value(&key, &value)
-            };
-            match field.target {
-                Target::Text if key == "text_align" => text_align = Some(value.clone()),
-                Target::Text if key == "text_wrap" => text_wrap = Some(value.clone()),
-                Target::Text if key == "overflow" => overflow = Some(value.clone()),
-                Target::Text if key == "max_lines" => max_lines = Some(value.clone()),
-                Target::Text if key == "line_height" => line_height = Some(value.clone()),
-                Target::Text => paragraph = Some(converted),
-                Target::Button => button.push(quote! { #field_name: Some(#converted) }),
-                Target::Layout if key == "gap" => {
-                    let local = if let Some((existing, _)) = locals
-                        .iter()
-                        .find(|(ident, _)| ident == "__mirui_style_gap")
-                    {
-                        existing.clone()
-                    } else {
-                        let local =
-                            syn::Ident::new("__mirui_style_gap", proc_macro2::Span::mixed_site());
-                        locals.push((local.clone(), converted.clone()));
-                        local
-                    };
-                    common.push(quote! { #field_name: Some(#local) });
-                }
-                _ => common.push(quote! { #field_name: Some(#converted) }),
+            StyleEntryIr::Field {
+                spec,
+                attr_name,
+                value,
+            } => {
+                let field_name = format_ident!("{}", spec.key);
+                let converted = if attr_name == "padding" {
+                    padding(&value)?
+                } else {
+                    spec.preset_value(&attr_name, &value)
+                };
+                common.push(quote! { #field_name: Some(#converted) });
             }
         }
     }
-    if (seen.contains("left") || seen.contains("top")) && !seen.contains("position") {
+    if ir.implies_absolute_position {
         common.push(quote! { position: Some(::mirui::ui::layout::Position::Absolute) });
     }
-    if text_align.is_some()
-        || text_wrap.is_some()
-        || overflow.is_some()
-        || max_lines.is_some()
-        || line_height.is_some()
-    {
-        let mut paragraph_value =
-            paragraph.unwrap_or_else(|| quote! { ::mirui::ui::widgets::ParagraphStyle::new() });
-        if let Some(align) = text_align {
+
+    for (spec, attr_name, value) in ir.button {
+        let field_name = format_ident!("{}", spec.key);
+        let converted = spec.preset_value(&attr_name, &value);
+        button.push(quote! { #field_name: Some(#converted) });
+    }
+
+    let paragraph = if ir.paragraph.is_present() {
+        let mut paragraph_value = ir
+            .paragraph
+            .base
+            .map(|base| quote! { #base })
+            .unwrap_or_else(|| quote! { ::mirui::ui::widgets::ParagraphStyle::new() });
+        if let Some(align) = ir.paragraph.text_align {
             paragraph_value = quote! { (#paragraph_value).with_align(#align) };
         }
-        if let Some(wrap) = text_wrap {
+        if let Some(wrap) = ir.paragraph.text_wrap {
             paragraph_value = quote! { (#paragraph_value).with_wrap(#wrap) };
         }
-        if let Some(overflow) = overflow {
+        if let Some(overflow) = ir.paragraph.overflow {
             paragraph_value = quote! { (#paragraph_value).with_overflow(#overflow) };
         }
-        if let Some(max_lines) = max_lines {
+        if let Some(max_lines) = ir.paragraph.max_lines {
             paragraph_value = quote! { (#paragraph_value).with_max_lines(#max_lines) };
         }
-        if let Some(line_height) = line_height {
+        if let Some(line_height) = ir.paragraph.line_height {
             paragraph_value = quote! { (#paragraph_value).with_line_height(#line_height) };
         }
-        paragraph = Some(paragraph_value);
-    }
+        Some(paragraph_value)
+    } else {
+        None
+    };
 
     let common = quote! {
         ::mirui::ui::style::StyleFields { #(#common,)* ..::mirui::ui::style::StyleFields::EMPTY }
@@ -256,12 +190,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 #(#button,)* ..::mirui::ui::style::ButtonStyleFields::EMPTY
             })
         },
-        (Some(paragraph), false) => {
-            return Err(syn::Error::new(
-                paragraph.span(),
-                "a preset's widget-specific fields must belong to the same widget type",
-            ));
-        }
+        (Some(_), false) => unreachable!("mirui-ir already rejects mixed text/button fields"),
     };
     Ok(if locals.is_empty() {
         preset

@@ -1,0 +1,14 @@
+//! Shared `syn` + `xrune` DSL frontend and normalized intermediate representation
+//! for `mirui-macros` (AOT Rust code generation) and `mirc` (bytecode compilation).
+//!
+//! Deliberately depends only on `proc_macro2`, `syn`, `quote`, `xrune`, and
+//! `mirui-schema` — never on `proc_macro` — so compilers, linters, and build
+//! tools can invoke the exact same parser outside procedural macros.
+
+pub mod compose;
+pub mod layout;
+pub mod model;
+pub mod module;
+pub mod style;
+pub mod ui;
+pub mod visit_id;

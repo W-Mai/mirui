@@ -1,5 +1,6 @@
 use super::*;
 use crate::event_attr;
+use crate::layout_reactive::{DependencyCodegen as _, LayoutValueCodegen as _};
 
 impl MiruiRune {
     fn emit_on_dispatch(
