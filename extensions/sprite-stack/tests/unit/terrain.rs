@@ -21,9 +21,9 @@ fn shared_height_bounds_follow_successful_plane_changes() {
     let copy = handle.clone();
     let bounds = || copy.read(HeightField::height_bounds);
     let cell = |level| TerrainCell { level, material: 0 };
-    assert_eq!(bounds(), [(-1).into(), Fixed::ZERO]);
+    assert_eq!(bounds(), [-1, 0]);
     handle.set_cell([0, 0], cell(8)).unwrap();
-    assert_eq!(bounds(), [(-1).into(), 3.into()]);
+    assert_eq!(bounds(), [-1, 3]);
     assert_eq!(
         handle.set_cell(
             [0, 0],
@@ -38,15 +38,15 @@ fn shared_height_bounds_follow_successful_plane_changes() {
         handle.set_cell([2, 0], cell(255)),
         Err(TerrainError::OutsideGrid)
     );
-    assert_eq!(bounds(), [(-1).into(), 3.into()]);
+    assert_eq!(bounds(), [-1, 3]);
     handle.set_cell([0, 0], cell(0)).unwrap();
-    assert_eq!(bounds(), [(-1).into(), Fixed::ZERO]);
+    assert_eq!(bounds(), [-1, 0]);
     handle.set_cell([1, 0], cell(0)).unwrap();
-    assert_eq!(bounds(), [(-1).into(); 2]);
+    assert_eq!(bounds(), [-1; 2]);
     let mut flash = HeightField::from_planes(grid, &[4, 4][..], &[0, 0][..]).unwrap();
     assert_eq!(
         flash.set_cell([0, 0], cell(255)),
         Err(TerrainError::ReadOnly)
     );
-    assert_eq!(flash.height_bounds(), [(-1).into(), Fixed::ONE]);
+    assert_eq!(flash.height_bounds(), [-1, 1]);
 }
