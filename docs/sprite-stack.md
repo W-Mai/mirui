@@ -6,7 +6,7 @@
 
 <template #exercise>
 
-Rotate the 8-layer voxel stack with `-30°` / `+30°` and toggle `Pass` across `Normal`, `Ink Outline`, and `Woodblock` to see slice projection and post-pass stylization inside a standard mirui `ui!` tree. Open [Pixel Flight](https://mirui.rs/#pixel_flight), [Flux Run](https://mirui.rs/#flux_run), or [Continuum](https://mirui.rs/#continuum) in the live gallery for full `mirui-sprite-stack` scenes.
+Rotate the 12-layer 2.5D voxel starfighter with `-45°` / `+45°` and toggle the post-pass across `Normal`, `Ink Outline`, and `Woodblock` to see rotated slice stacking and screen-space silhouette stylization inside a standard mirui `ui!` tree. Open [Pixel Flight](https://mirui.rs/#pixel_flight), [Flux Run](https://mirui.rs/#flux_run), or [Continuum](https://mirui.rs/#continuum) in the live gallery for full `mirui-sprite-stack` scenes.
 
 </template>
 

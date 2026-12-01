@@ -3173,7 +3173,7 @@ struct VoxelStackState {
 impl Default for VoxelStackState {
     fn default() -> Self {
         Self {
-            yaw_deg: 28,
+            yaw_deg: 35,
             post_style: 0,
         }
     }
@@ -3198,6 +3198,73 @@ fn voxel_style_name(post_style: u8) -> &'static str {
     }
 }
 
+/// Procedural 12-layer 2.5D voxel starfighter (local coords x in -8..=8, y in -9..=9).
+/// +y points toward the nose so yaw rotation clearly turns the craft in 360°.
+fn voxel_craft_color(x: i32, y: i32, z: i32) -> Option<[u8; 3]> {
+    let ax = x.abs();
+    // Main delta wings (layers 2..=4)
+    if (2..=4).contains(&z) {
+        let wing_span = if (-6..=3).contains(&y) {
+            (4 - y).clamp(2, 8)
+        } else {
+            0
+        };
+        if ax <= wing_span && (-6..=3).contains(&y) {
+            if ax >= wing_span - 1 && y <= -2 {
+                return Some([207, 67, 43]); // Vermilion wingtips
+            }
+            let shade = if z == 4 { 18 } else { 0 };
+            return Some([
+                (52 + shade) as u8,
+                (82 + shade) as u8,
+                (235 + shade).min(255) as u8,
+            ]);
+        }
+    }
+    // Engine nozzles at rear (layers 1..=5, y == -7)
+    if (1..=5).contains(&z) && y == -7 && (ax == 2 || ax == 3) {
+        return Some(if z == 3 {
+            [255, 210, 96]
+        } else {
+            [240, 120, 48]
+        });
+    }
+    // Central fuselage body (layers 1..=6)
+    if (1..=6).contains(&z) && (-6..=8).contains(&y) {
+        let half_w = if y >= 6 {
+            1
+        } else if y >= 3 {
+            2
+        } else {
+            3
+        };
+        if ax <= half_w {
+            if y >= 5 && z >= 4 {
+                return Some([207, 67, 43]); // Nose accent
+            }
+            let lift = (z * 8) as u8;
+            return Some([
+                64u8.saturating_add(lift),
+                94u8.saturating_add(lift),
+                215u8.saturating_add(lift / 2),
+            ]);
+        }
+    }
+    // Cockpit canopy (layers 7..=9, front-center)
+    if (7..=9).contains(&z) && (-1..=4).contains(&y) && ax <= 2 - (z - 7).min(1) {
+        return Some(if z == 9 {
+            [236, 246, 255]
+        } else {
+            [120, 198, 255]
+        });
+    }
+    // Dorsal tail fin (layers 6..=11, rear centerline)
+    if (6..=11).contains(&z) && ax == 0 && (-6..=-2).contains(&y) && y < -(z - 6) {
+        return Some([207, 67, 43]);
+    }
+    None
+}
+
 #[component]
 struct VoxelStackCanvas {
     state: model!(VoxelStackState),
@@ -3208,90 +3275,141 @@ fn voxel_stack_view(state: model!(component.state, watch(yaw_deg, post_style)), 
     let rect = paint.rect();
     let yaw_deg = state.yaw_deg;
     let style_mode = state.post_style;
-    let bg = match style_mode {
-        0 => Color::rgb(20, 24, 34),
-        1 => Color::rgb(244, 242, 236),
-        _ => Color::rgb(30, 26, 22),
-    };
-    paint.draw(&DrawCommand::Fill {
-        area: rect,
-        transform: paint.transform(),
-        quad: paint.quad(),
-        color: bg,
-        radius: Fixed::from_int(10),
-        opa: 255,
-    });
 
-    // Procedural 8-layer 2.5D voxel hover-craft with yaw rotation & post-pass stylizer.
-    let cx = rect.x + rect.w / 2;
-    let cy = rect.y + rect.h / 2 + Fixed::from_int(10);
+    // Integer low-res sprite-stack viewport (96×54) upscaled crisply via Blit.
+    const W: usize = 96;
+    const H: usize = 54;
+    let bg_rgb: [u8; 3] = match style_mode {
+        0 => [18, 22, 32],
+        1 => [244, 241, 234],
+        _ => [240, 229, 206],
+    };
+    let mut rgb = vec![[0u8; 3]; W * H];
+    let mut mask = vec![0u8; W * H]; // 0 = bg, 1 = shadow, 2 = solid voxel
+    for y in 0..H {
+        for x in 0..W {
+            let grid = style_mode == 0 && (x % 8 == 0 || y % 8 == 0);
+            rgb[y * W + x] = if grid { [26, 32, 46] } else { bg_rgb };
+        }
+    }
+
     let rad = (yaw_deg as f32).to_radians();
     let (sin_a, cos_a) = (rad.sin(), rad.cos());
+    let cx = (W as f32) * 0.5;
+    let cy = (H as f32) * 0.64;
 
-    for layer in 0..8_i32 {
-        let lift = Fixed::from_int(layer * 4);
-        let (hw, hd, base_col) = match layer {
-            0 => (28.0_f32, 16.0_f32, Color::rgb(46, 54, 72)),
-            1..=2 => (26.0, 14.0, Color::rgb(52, 82, 255)),
-            3 => (22.0, 12.0, Color::rgb(88, 114, 255)),
-            4..=5 => (14.0, 10.0, Color::rgb(207, 67, 43)),
-            6 => (10.0, 8.0, Color::rgb(236, 240, 248)),
-            _ => (6.0, 5.0, Color::rgb(138, 178, 255)),
-        };
-        let col = match style_mode {
-            0 => base_col,
-            1 => {
-                if layer == 0 || layer == 3 || layer == 6 {
-                    Color::rgb(24, 26, 32)
-                } else {
-                    base_col
+    // Pass 1: ground contact shadow + bottom-to-top 12-layer rotated slice stacking.
+    for z in 0..12_i32 {
+        for vy in -9..=9_i32 {
+            for vx in -8..=8_i32 {
+                let Some(base_col) = voxel_craft_color(vx, vy, z) else {
+                    continue;
+                };
+                let fx = vx as f32;
+                let fy = vy as f32;
+                // Rotate (fx, fy) in ground plane, then project with isometric pitch 0.58.
+                let rx = fx * cos_a - fy * sin_a;
+                let ry = (fx * sin_a + fy * cos_a) * 0.58;
+
+                // Cast soft ground shadow from lower slices onto z=0 plane
+                if z <= 4 {
+                    let sx = (cx + rx * 1.65) as i32;
+                    let sy = (cy + ry * 1.65 + 4.0) as i32;
+                    for oy in 0..2 {
+                        for ox in 0..2 {
+                            let px = sx + ox;
+                            let py = sy + oy;
+                            if px >= 0 && px < W as i32 && py >= 0 && py < H as i32 {
+                                let i = py as usize * W + px as usize;
+                                if mask[i] == 0 {
+                                    mask[i] = 1;
+                                    rgb[i] = [
+                                        bg_rgb[0].saturating_sub(14),
+                                        bg_rgb[1].saturating_sub(14),
+                                        bg_rgb[2].saturating_sub(14),
+                                    ];
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Draw rotated slice voxel lifted by -z * 1.75 px
+                let sx = (cx + rx * 1.65) as i32;
+                let sy = (cy + ry * 1.65 - (z as f32) * 1.75) as i32;
+                for oy in 0..2 {
+                    for ox in 0..2 {
+                        let px = sx + ox;
+                        let py = sy + oy;
+                        if px >= 0 && px < W as i32 && py >= 0 && py < H as i32 {
+                            let i = py as usize * W + px as usize;
+                            mask[i] = 2;
+                            rgb[i] = base_col;
+                        }
+                    }
                 }
             }
-            _ => {
-                let luma = (u16::from(base_col.r) * 3
-                    + u16::from(base_col.g) * 5
-                    + u16::from(base_col.b) * 2)
-                    / 10;
-                if luma > 130 {
-                    Color::rgb(232, 214, 178)
-                } else if luma > 75 {
-                    Color::rgb(196, 86, 56)
-                } else {
-                    Color::rgb(48, 56, 72)
-                }
-            }
-        };
-
-        let rx = (hw * cos_a.abs() + hd * sin_a.abs()).max(8.0);
-        let ry = ((hw * sin_a.abs() + hd * cos_a.abs()) * 0.52).max(5.0);
-        let w = Fixed::from_int((rx * 2.0) as i32);
-        let h = Fixed::from_int((ry * 2.0) as i32);
-        let area = Rect::new(cx - w / 2, cy - lift - h / 2, w, h);
-        if style_mode == 1 {
-            let outline = Rect::new(
-                area.x - Fixed::ONE,
-                area.y - Fixed::ONE,
-                area.w + Fixed::from_int(2),
-                area.h + Fixed::from_int(2),
-            );
-            paint.draw(&DrawCommand::Fill {
-                area: outline,
-                transform: paint.transform(),
-                quad: paint.quad(),
-                color: Color::rgb(20, 22, 26),
-                radius: Fixed::from_int(5),
-                opa: 255,
-            });
         }
-        paint.draw(&DrawCommand::Fill {
-            area,
-            transform: paint.transform(),
-            quad: paint.quad(),
-            color: col,
-            radius: Fixed::from_int(4),
-            opa: 255,
-        });
     }
+
+    // Pass 2: real screen-space post-pass (mirrors SceneLayers::post_tile).
+    let mut pixels = vec![0u8; W * H * 4];
+    for y in 0..H {
+        for x in 0..W {
+            let i = y * W + x;
+            let mut c = rgb[i];
+            if style_mode == 1 {
+                // Ink Outline: 4-neighbor silhouette detection around solid voxels
+                let has_solid_neighbor = mask[i] != 2
+                    && ((x > 0 && mask[i - 1] == 2)
+                        || (x + 1 < W && mask[i + 1] == 2)
+                        || (y > 0 && mask[i - W] == 2)
+                        || (y + 1 < H && mask[i + W] == 2));
+                if has_solid_neighbor {
+                    c = [22, 24, 30];
+                }
+            } else if style_mode == 2 {
+                // Woodblock: 3-tone luma quantization + ink contour
+                let has_solid_neighbor = mask[i] != 2
+                    && ((x > 0 && mask[i - 1] == 2)
+                        || (x + 1 < W && mask[i + 1] == 2)
+                        || (y > 0 && mask[i - W] == 2)
+                        || (y + 1 < H && mask[i + W] == 2));
+                if has_solid_neighbor {
+                    c = [36, 30, 26];
+                } else if mask[i] == 2 {
+                    let luma =
+                        (u16::from(c[0]) * 3 + u16::from(c[1]) * 5 + u16::from(c[2]) * 2) / 10;
+                    c = if luma > 165 {
+                        [244, 232, 206]
+                    } else if luma > 105 {
+                        [196, 76, 48]
+                    } else {
+                        [46, 62, 84]
+                    };
+                }
+            }
+            let off = i * 4;
+            pixels[off] = c[0];
+            pixels[off + 1] = c[1];
+            pixels[off + 2] = c[2];
+            pixels[off + 3] = 255;
+        }
+    }
+
+    let Ok(tex) = Texture::from_vec(pixels, W as u16, H as u16, ColorFormat::RGBA8888) else {
+        return;
+    };
+    paint.draw(&DrawCommand::Blit {
+        pos: Point::new(rect.x, rect.y),
+        size: Point::new(rect.w, rect.h),
+        transform: paint.transform(),
+        quad: paint.quad(),
+        texture: &tex,
+        opa: 255,
+        radius: Fixed::from_int(10),
+        composite: CompositeMode::SourceOver,
+    });
 }
 
 #[compose]
@@ -3305,11 +3423,11 @@ fn sprite_stack_scene(state: model!(VoxelStackState)) {
                 },
             ]
             Row (gap: 6, align: AlignItems::Center) {
-                Button ("-30°", style: AUDIO_CTRL) on Tap { state.rotate(-30); }
-                Button ("+30°", style: AUDIO_CTRL) on Tap { state.rotate(30); }
+                Button ("-45°", style: AUDIO_CTRL) on Tap { state.rotate(-45); }
+                Button ("+45°", style: AUDIO_CTRL) on Tap { state.rotate(45); }
                 Button (
-                    text: ${ format_args!("Pass: {}", voxel_style_name(state.post_style())) },
-                    capacity: 20,
+                    text: ${ format_args!("{}° · {}", state.yaw_deg(), voxel_style_name(state.post_style())) },
+                    capacity: 24,
                     grow: 2,
                     height: 34,
                     border_radius: 8,

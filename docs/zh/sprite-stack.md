@@ -6,7 +6,7 @@
 
 <template #exercise>
 
-点击 `-30°` / `+30°` 旋转 8 层体素堆叠，并切换 `Pass`（`Normal` / `Ink Outline` / `Woodblock`）观察分层投影与风格化后处理在普通 `ui!` 树中的组合方式。完整的 `mirui-sprite-stack` 应用可在主站在线画廊打开 [Pixel Flight](https://mirui.rs/#pixel_flight)、[Flux Run](https://mirui.rs/#flux_run) 与 [Continuum](https://mirui.rs/#continuum)。
+点击 `-45°` / `+45°` 旋转 12 层 2.5D 体素飞船，并切换后处理通道（`Normal` / `Ink Outline` / `Woodblock`）观察分层切片旋转与屏幕空间轮廓风格化在普通 `ui!` 树中的组合方式。完整的 `mirui-sprite-stack` 应用可在主站在线画廊打开 [Pixel Flight](https://mirui.rs/#pixel_flight)、[Flux Run](https://mirui.rs/#flux_run) 与 [Continuum](https://mirui.rs/#continuum)。
 
 </template>
 
