@@ -1,0 +1,82 @@
+# 内置控件总览 {#widgets}
+
+在应用初始化时调用一次 `app.with_default_widgets()` 即可注册全部标准控件（在 Flash 极度紧张的嵌入式设备上也可按需调用 `app.register_widget(...)` 单独注册）。所有内置控件默认使用 `ColorToken` 语义配色，支持在 `ui!` 中直接绑定 `${ ... }` 响应式属性，并无缝嵌套于 Flexbox 布局容器内。
+
+<MiruiSnippet recipe="controls-gallery" label="Button、Switch、Checkbox、Slider 与 ProgressBar" file="recipes.rs" height="230px">
+
+<template #exercise>
+
+切换 `Switch` 与 `Checkbox`、拖动 `Slider` 并点击 `Button`，观察内置交互控件如何发出强类型事件（`Toggled`、`ValueChanged`、`Tap`）并实时驱动 `ProgressBar` 与 `Text`。
+
+</template>
+
+</MiruiSnippet>
+
+<ArchFlow kind="widget-catalog" />
+
+## 布局容器 {#layout-containers}
+
+| 控件 | 默认布局行为 | 常见用途 |
+| --- | --- | --- |
+| **`View`** | `FlexDirection::Stack`、`AlignItems::Stretch` | 通用容器、卡片背景、自定义 `#[view]` 宿主或叠层节点。 |
+| **`Column`** | `FlexDirection::Column`、`AlignItems::Stretch` | 纵向列表、表单与页面主体，支持 `gap`、`padding`、`justify`、`align`。 |
+| **`Row`** | `FlexDirection::Row`、`AlignItems::Stretch` | 工具栏、水平操作条与状态栏。 |
+| **`Stack`** | `FlexDirection::Stack`，子节点按声明顺序层叠 | 角标、叠层卡片、`DropShadow` + 前景面板与悬浮 HUD 覆盖层。 |
+| **`Spacer`** | `grow: 1.0`，零绘制开销 | 在 `Row` 或 `Column` 中撑开相邻控件间距。 |
+| **`Scroll`** | `clip_children: true` + `ScrollConfig` / `ScrollOffset` | 带惯性回弹与自动隐藏滚动条的可滚视口（详见 [滚动容器与惯性控制](scrolling.md)）。 |
+
+注：`App::spawn_root()` 默认采用 `FlexDirection::Stack` + `AlignItems::Stretch`，便于顶层页面与弹窗层共用完整视口；若需根节点直接纵排子控件，可调用 `app.spawn_root().direction(FlexDirection::Column).id()`。
+
+## 展示类控件 {#display-widgets}
+
+| 控件 | 常用属性 / 组件 | 说明 |
+| --- | --- | --- |
+| **`Text`** | `text`、`capacity`、`font_size`、`text_color`、`text_align`、`overflow`、`max_lines`、`paragraph` | 双向段落整形、省略号截断、CJK 字体回退以及 `TextPath` 曲线排字（详见 [字体栈与曲线排字](typography.md)）。 |
+| **`Icon`** | `path`、`frame` / `size`、`color`、`viewbox`、`scale` | 绘制期直接通过变换矩阵缩放编译期 `path!` 图标，零逐帧分配（详见 [矢量绘制、渐变着色与图标](vector-drawing.md)）。 |
+| **`Image`** | `ImageSource`（静态 MIRX `Texture` 或托管 `Handle<Texture>`） | 支持等比缩放与圆角裁剪（详见 [MIRX 媒体资产与编解码](mirx-media.md)）。 |
+| **`ProgressBar`** | `value`（`0.0..=1.0`）、`border_radius`、`frame`、主题配色 | 线性进度指示条，支持绑定状态或补间动画驱动。 |
+
+## 交互类控件 {#interactive-controls}
+
+| 控件 | 核心事件 | 常用属性 |
+| --- | --- | --- |
+| **`Button`** | `on Tap` | 文本或子节点内容、`normal_color`、`pressed_color`、`text_color`、`ButtonSize`、`StylePreset<Button>`。 |
+| **`Switch`** | `on Toggled`（`event.checked`） | 带滑动动画的二态拨动开关，接受 `checked: bool`。 |
+| **`Checkbox`** | `on Toggled`（`event.checked`） | 方形复选框，接受 `checked: bool`。 |
+| **`Slider`** | `on ValueChanged`（`event.new`） | 连续 `Fixed` 区间（`min`、`max`、`value`），同时响应指针拖拽、旋钮与方向键步进。 |
+| **`TextInput`** | `TextEditing`、`on Key`、剪贴板请求 | 由 `TextDocument` 与 `Placeholder` 驱动的单行/多行文本输入框（详见 [文本编辑与输入法](text-editing.md)）。 |
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::ui::widgets::{Button, Checkbox, ProgressBar, Slider, Switch};
+
+ui! {
+    Column (padding: 14, gap: 10) {
+        Row (gap: 10, align: AlignItems::Center) {
+            Switch (checked: ${ state.enabled() }) on Toggled { state.set_enabled(event.checked); }
+            Checkbox (checked: ${ state.agree() }) on Toggled { state.set_agree(event.checked); }
+        }
+        Slider (
+            frame: (Dimension::FULL, 24),
+            min: Fixed::ZERO,
+            max: Fixed::from_int(100),
+            value: ${ state.level() }
+        ) on ValueChanged {
+            state.set_level(event.new);
+        }
+        ProgressBar (frame: (Dimension::FULL, 8), value: ${ state.level().to_f32() / 100.0 })
+        Button ("Reset") on Tap { state.reset(); }
+    }
+};
+```
+
+## 集合与导航控件 {#collections-and-navigation}
+
+| 控件 | 适用场景 | 专题指南 |
+| --- | --- | --- |
+| **`TabBar` 与 `TabContent`** | 分段标签栏与索引切换面板，可配合 `FollowBounds` 实现滑块指示条。 | [页面导航与物理动效](navigation.md) |
+| **`NavigationStack`** | 由 `NavigationPath` 驱动的入栈/出栈式页面导航与 `PageTransition` 转场动画。 | [页面导航与物理动效](navigation.md) |
+| **`PageView`** | 支持横向滑动吸附物理效果的分页视口。 | [页面导航与物理动效](navigation.md) |
+| **`LazyList`** | 基于 `ListItems` / `ListItem` 的窗口化虚拟列表，仅实例化当前可见行。 | [有界列表与键值复用](model-collections.md) |
+
+如需从零封装带强类型事件与自定义 `#[view]` 绘制逻辑的新控件，请参考 [自定义控件与绘制](widget-events.md)。

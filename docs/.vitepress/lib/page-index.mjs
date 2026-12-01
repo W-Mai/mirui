@@ -43,6 +43,7 @@ function buildLlmsTxt(base, context) {
 
 - [Common Patterns (EN)](${origin}learn/recipes.html) / [常用界面写法 (ZH)](${origin}zh/learn/recipes.html): Live examples for reactive thresholds, flex sizing, spring FollowBounds, custom vector views, curve text, and scrolling.
 - [Quickstart & Targets](${origin}quickstart.html) / [环境搭建与多端工程](${origin}zh/quickstart.html): Toolchain setup for desktop SDL, ESP32-C3, Android, iOS, and multi-target workspaces.
+- [Built-in Widgets](${origin}widgets.html) / [内置控件总览](${origin}zh/widgets.html): Layout containers, \`Text\`, \`Icon\`, \`Image\`, \`ProgressBar\`, \`Button\`, \`Switch\`, \`Checkbox\`, \`Slider\`, \`TextInput\`, \`TabBar\`, and \`LazyList\`.
 - [Reactive State & Styles](${origin}state-management.html) / [响应式状态与样式](${origin}zh/state-management.html): Models, \`Signal<T>\`, \`Computed<T>\`, \`StyleSheetPlugin\`, and flush boundaries.
 - [Composition, Roles & Views](${origin}composition.html) / [组合、角色与自定义视图](${origin}zh/composition.html): \`#[compose]\`, \`prop!(T)\`, \`res!(T)\`, \`#[system]\`, \`#[view]\`, and \`ui!(compose Name)\` niches.
 - [Model Collections](${origin}model-collections.html) / [有界列表与键值复用](${origin}zh/model-collections.html): Bounded \`ModelList\`, \`ModelMap\`, \`ModelSet\`, and stable \`ModelItemId\` keys.
@@ -54,6 +55,8 @@ function buildLlmsTxt(base, context) {
 ## Views, Typography, Assets & Backends
 
 - [Building Custom Widgets](${origin}widget-events.html) / [自定义控件与绘制](${origin}zh/widget-events.html): Custom \`#[view]\` descriptors, input delivery, and \`TextDocument\` / \`TextEditing\` internals.
+- [Effects, Blur & 3D](${origin}effects-3d.html) / [视觉特效与 3D 变换](${origin}zh/effects-3d.html): \`BackgroundBlur\`, \`DropShadow\`, \`DropGlow\`, \`OffscreenRender\`, \`MirrorOf\`, \`TemporalMix\`, and \`WidgetTransform3D\`.
+- [Vector Drawing & Icons](${origin}vector-drawing.html) / [矢量绘制与图标](${origin}zh/vector-drawing.html): Compile-time \`path!\`, \`Paint\` gradients, \`FillRule\`, \`StrokePath\`, clip stacks, and \`Icon\`.
 - [Typography](${origin}typography.html) / [字体栈与曲线排字](${origin}zh/typography.html): Shaped text, \`FontToken::FALLBACK\`, bidirectional scripts, and text along Bézier paths (\`TextPath\`).
 - [Text Editing](${origin}text-editing.html) / [文本编辑与输入法](${origin}zh/text-editing.html): Custom text editors, selection geometry, and IME commit handling.
 - [Clipboard](${origin}clipboard.html) / [跨平台剪贴板](${origin}zh/clipboard.html): Cross-platform clipboard integration.

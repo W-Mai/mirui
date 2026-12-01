@@ -57,6 +57,7 @@ const catalog = computed(() => [
     items: [
       { en: 'Common patterns', zh: '常用界面写法', href: zh.value ? '/zh/learn/recipes.html' : '/learn/recipes.html', code: 'ui!' },
       { en: 'Quickstart and targets', zh: '环境搭建与多端工程', href: '/quickstart.html', code: 'cargo' },
+      { en: 'Built-in widgets', zh: '内置控件总览', href: '/widgets.html', code: 'Button' },
       { en: 'Reactive UI and styles', zh: '响应式状态与样式', href: '/state-management.html', code: 'Model' },
       { en: 'Composition, roles & views', zh: '组合、角色与自定义视图', href: '/composition.html', code: '#[compose]' },
       { en: 'Model collections', zh: '有界列表与键值复用', href: '/model-collections.html', code: 'ModelList' },
@@ -72,6 +73,8 @@ const catalog = computed(() => [
     titleZh: '控件、排版与资产',
     items: [
       { en: 'Building custom widgets', zh: '自定义控件与绘制', href: '/widget-events.html', code: '#[view]' },
+      { en: 'Effects, blur, and 3D', zh: '视觉特效与 3D 变换', href: '/effects-3d.html', code: 'Transform3D' },
+      { en: 'Vector drawing and icons', zh: '矢量绘制与图标', href: '/vector-drawing.html', code: 'path!' },
       { en: 'Typography', zh: '字体栈与曲线排字', href: '/typography.html', code: 'FontToken' },
       { en: 'Text editing', zh: '文本编辑与输入法', href: '/text-editing.html', code: 'TextEditing' },
       { en: 'Clipboard', zh: '跨平台剪贴板', href: '/clipboard.html', code: 'Clipboard' },
