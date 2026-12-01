@@ -1,4 +1,5 @@
 use super::motion::indicator_transition;
+use mirui::anim::{SNAPPY, Transition, TweenConfig, ease};
 use mirui::app::plugins::AudioPlugin;
 use mirui::audio::{
     AudioBank, AudioCue, AudioHandle, AudioStateSignal, AudioTone, CueId, NoteEvent, Score,
@@ -321,9 +322,12 @@ pub fn install_recipe<B: Surface, F: RendererFactory<B>>(
             app.compose(root, audio_synth_scene(state));
         }
         Recipe::SpriteStackDemo => {
-            app.with_widget(voxel_stack_view::view());
+            app.with_widget(
+                voxel_stack_view::view()
+                    .with_systems([aim_voxel_yaw::system(), AnimateVoxelYaw::system()]),
+            );
             let state = app.add_model(VoxelStackState::default()).finish();
-            app.compose(root, sprite_stack_scene(state));
+            app.compose(root, sprite_stack_scene(state, reduced));
         }
         Recipe::ThemeI18n => {
             let i18n = I18n::new(Locale::EnUs).with_translations(DEMO_TRANSLATIONS);
@@ -3182,7 +3186,7 @@ impl Default for VoxelStackState {
 #[model]
 impl VoxelStackState {
     fn rotate(&mut self, delta: i32) {
-        self.yaw_deg = (self.yaw_deg + delta).rem_euclid(360);
+        self.yaw_deg += delta;
     }
 
     fn cycle_style(&mut self) {
@@ -3268,12 +3272,47 @@ fn voxel_craft_color(x: i32, y: i32, z: i32) -> Option<[u8; 3]> {
 #[component]
 struct VoxelStackCanvas {
     state: model!(VoxelStackState),
+    yaw: Fixed,
+    target_yaw: i32,
+    transition: Transition,
 }
 
-#[view(component = VoxelStackCanvas)]
-fn voxel_stack_view(state: model!(component.state, watch(yaw_deg, post_style)), paint: paint!()) {
+#[system(order = Animation)]
+fn aim_voxel_yaw(
+    canvases: query!(Entity, mut VoxelStackCanvas),
+    motions: query!(mut AnimateVoxelYaw),
+    commands: commands!(),
+) {
+    for (entity, canvas) in canvases {
+        let target = canvas.state.yaw_deg();
+        if canvas.target_yaw != target {
+            canvas.target_yaw = target;
+            let goal = Fixed::from_int(target);
+            if let Some(motion) = motions.get(entity) {
+                canvas.transition.retarget(&mut motion.0, goal);
+            } else {
+                commands.insert(
+                    entity,
+                    AnimateVoxelYaw(canvas.transition.motion(canvas.yaw, goal)),
+                );
+            }
+        }
+    }
+}
+
+#[animate(component = AnimateVoxelYaw)]
+fn apply_voxel_yaw(value: motion!(), canvas: component!(mut VoxelStackCanvas)) {
+    canvas.yaw = value;
+}
+
+#[view(component = VoxelStackCanvas, invalidation = Visual)]
+fn voxel_stack_view(
+    canvas: component!(),
+    state: model!(component.state, watch(post_style)),
+    paint: paint!(),
+) {
     let rect = paint.rect();
-    let yaw_deg = state.yaw_deg;
+    let yaw_deg = canvas.yaw.to_f32();
     let style_mode = state.post_style;
 
     // Integer low-res sprite-stack viewport (96×54) upscaled crisply via Blit.
@@ -3293,7 +3332,7 @@ fn voxel_stack_view(state: model!(component.state, watch(yaw_deg, post_style)), 
         }
     }
 
-    let rad = (yaw_deg as f32).to_radians();
+    let rad = yaw_deg.to_radians();
     let (sin_a, cos_a) = (rad.sin(), rad.cos());
     let cx = (W as f32) * 0.5;
     let cy = (H as f32) * 0.64;
@@ -3413,20 +3452,33 @@ fn voxel_stack_view(state: model!(component.state, watch(yaw_deg, post_style)), 
 }
 
 #[compose]
-fn sprite_stack_scene(state: model!(VoxelStackState)) {
+fn sprite_stack_scene(state: model!(VoxelStackState), reduced: bool) {
     let view_state = state.clone();
+    let transition: Transition = if reduced {
+        TweenConfig::new(0, &ease::LINEAR).into()
+    } else {
+        SNAPPY.into()
+    };
     ui! {
         Column (padding: 14, gap: 10, text_color: ColorToken::OnSurface) {
             View (grow: 1, width: Dimension::FULL) [
                 VoxelStackCanvas {
                     state: view_state,
+                    yaw: Fixed::from_int(35),
+                    target_yaw: 35,
+                    transition,
                 },
             ]
             Row (gap: 6, align: AlignItems::Center) {
                 Button ("-45°", style: AUDIO_CTRL) on Tap { state.rotate(-45); }
                 Button ("+45°", style: AUDIO_CTRL) on Tap { state.rotate(45); }
                 Button (
-                    text: ${ format_args!("{}° · {}", state.yaw_deg(), voxel_style_name(state.post_style())) },
+                    text: ${
+                        format_args!(
+                            "{}° · {}", state.yaw_deg().rem_euclid(360), voxel_style_name(state
+                            .post_style())
+                        )
+                    },
                     capacity: 24,
                     grow: 2,
                     height: 34,

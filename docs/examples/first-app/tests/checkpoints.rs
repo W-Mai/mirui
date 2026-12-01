@@ -262,3 +262,94 @@ fn new_recipes_buttons_are_visible_and_responsive() {
         panic!("Recipe audit failures:\n{}", failures.join("\n"));
     }
 }
+
+#[test]
+fn sprite_stack_spring_animates_and_retargets_mid_flight() {
+    use mirui::ecs::MonoClock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static CLOCK_NS: AtomicU64 = AtomicU64::new(0);
+    CLOCK_NS.store(1_000_000, Ordering::Relaxed);
+
+    let mut app = App::headless(470, 230);
+    install_named_recipe(&mut app, Recipe::SpriteStackDemo, false, None);
+    app.world
+        .insert_resource(MonoClock::new(|| CLOCK_NS.load(Ordering::Relaxed)));
+    app.add_system(sim_input_system::system());
+    assert!(!app.tick());
+    app.render().unwrap();
+
+    let buttons: Vec<_> = app
+        .world
+        .query::<Button>()
+        .iter()
+        .map(|(e, _)| app.world.get::<ComputedRect>(e).unwrap().0)
+        .collect();
+    let plus_btn = buttons[1];
+    let tap_plus = |app: &mut App<_>| {
+        let cx = plus_btn.x + plus_btn.w / Fixed::from_int(2);
+        let cy = plus_btn.y + plus_btn.h / Fixed::from_int(2);
+        app.add_resource(SimulatedInput::new(vec![
+            SimCommand::at(
+                0,
+                InputEvent::PointerDown {
+                    id: 0,
+                    kind: PointerKind::Mouse,
+                    x: cx,
+                    y: cy,
+                },
+            ),
+            SimCommand::at(
+                0,
+                InputEvent::PointerUp {
+                    id: 0,
+                    kind: PointerKind::Mouse,
+                    x: cx,
+                    y: cy,
+                },
+            ),
+        ]));
+    };
+
+    let grab_canvas = |app: &mut App<_>| {
+        app.snapshot()
+            .unwrap()
+            .unwrap()
+            .pixels()
+            .unwrap()
+            .unwrap()
+            .bytes()[..(165 * 470 * 4)]
+            .to_vec()
+    };
+
+    let f0 = grab_canvas(&mut app);
+    tap_plus(&mut app);
+    CLOCK_NS.fetch_add(16_000_000, Ordering::Relaxed);
+    assert!(!app.tick());
+    app.render_dirty().unwrap();
+
+    // Advance 3 animation frames (48ms) — starfighter canvas must be mid-flight
+    for _ in 0..3 {
+        CLOCK_NS.fetch_add(16_000_000, Ordering::Relaxed);
+        assert!(!app.tick());
+        app.render_dirty().unwrap();
+    }
+    let f_mid = grab_canvas(&mut app);
+    assert_ne!(
+        f0, f_mid,
+        "spring should advance starfighter canvas mid-flight"
+    );
+
+    // Retarget +45° again mid-flight, then advance until settled
+    tap_plus(&mut app);
+    for _ in 0..45 {
+        CLOCK_NS.fetch_add(16_000_000, Ordering::Relaxed);
+        assert!(!app.tick());
+        app.render_dirty().unwrap();
+    }
+    let f_end = grab_canvas(&mut app);
+    assert_ne!(
+        f_mid, f_end,
+        "spring should retarget and settle starfighter canvas at +90°"
+    );
+}
