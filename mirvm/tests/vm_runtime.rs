@@ -81,10 +81,7 @@ fn build_counter_mirx(prefix: &str, extra_step_field: bool) -> Rc<[u8]> {
         FormatPart::Literal {
             str_idx: prefix_str,
         },
-        FormatPart::Arg {
-            arg_idx: 0,
-            zero_pad_width: 4,
-        },
+        FormatPart::arg_padded(0, 4),
     ]);
 
     // fn 0: render_label() -> ScratchStr("Count: {:04}")
@@ -271,6 +268,24 @@ fn val_layout_temp_arena_and_scratch_formatting() {
         scratch.push_str_bounded("v=").unwrap();
         scratch.write_i32_padded(42, 4).unwrap();
         assert_eq!(scratch.slice(0, scratch.len() as u16), Some("v=0042"));
+
+        scratch.clear();
+        scratch
+            .write_fixed_formatted(
+                Fixed::from_bits(65536 + 32768),
+                0,
+                FormatPart::encode_precision(Some(2)) | FormatPart::FMT_SIGN_PLUS,
+            )
+            .unwrap();
+        scratch.push_str_bounded(" ").unwrap();
+        scratch
+            .write_u32_formatted(
+                0x2a,
+                4,
+                FormatPart::FMT_ZERO_PAD | FormatPart::FMT_KIND_UPPER_HEX,
+            )
+            .unwrap();
+        assert_eq!(scratch.slice(0, scratch.len() as u16), Some("+1.50 002A"));
     });
     assert_eq!(allocs, 0, "scratch formatting must not heap-allocate");
 }
@@ -440,10 +455,7 @@ fn lazy_list_create_cell_spawns_via_mirvm() {
         FormatPart::Literal {
             str_idx: cell_prefix,
         },
-        FormatPart::Arg {
-            arg_idx: 0,
-            zero_pad_width: 0,
-        },
+        FormatPart::arg_padded(0, 0),
     ]);
 
     // Blueprint 0: a single cell (Text with height 24)

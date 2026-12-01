@@ -6,18 +6,24 @@
 //! Embedded builds with tight flash budgets can start from [`crate::runtime::VmRuntime::empty`]
 //! and register only the subset of widgets and events they actually use.
 
-use mirui::__macro_support::{NodeContext, install_entity_event};
+use mirui::__macro_support::{AppContext, NodeContext, install_app_event, install_entity_event};
 use mirui::ecs::{Entity, World};
 use mirui::input::event::contract::Event;
 use mirui::input::event::focus::FocusChanged;
-use mirui::input::event::gesture::{LongPress, Tap};
+use mirui::input::event::gesture::{
+    DragCancel, DragEnd, DragMove, DragStart, LongPress, Pinch, Rotate, Tap,
+};
 use mirui::input::event::hover::HoverChanged;
+use mirui::input::event::lifecycle::{Quit, Resumed, Started, Suspended};
 use mirui::input::event::press::{PressCancelled, Pressed, Released};
-use mirui::input::event::scroll::ScrollConfig;
+use mirui::input::event::scroll::{
+    ScrollChanged, ScrollConfig, ScrollEndReason, ScrollEnded, ScrollOffset, ScrollStarted,
+};
 use mirui::types::Fixed;
 use mirui::ui::widgets::mirror::MirrorOf;
 use mirui::ui::widgets::navigation::NavigationStack;
 use mirui::ui::widgets::page_view::PageView;
+use mirui::ui::widgets::text_editing::TextEditing;
 use mirui::ui::widgets::{
     Button, Checkbox, Icon, Image, LazyList, ParagraphStyle, ProgressBar, Slider, Switch, Text,
     TextInput,
@@ -64,7 +70,14 @@ pub fn register_default_widgets(registry: &mut ModuleRegistry) {
 /// Register mirui's standard event binders via [`ModuleRegistry::register_event_binder`].
 pub fn register_default_events(registry: &mut ModuleRegistry) {
     registry.register_event_binder(EventId::Tap as u16, bind_tap);
+    registry.register_event_binder(EventId::DoubleTap as u16, bind_double_tap);
     registry.register_event_binder(EventId::LongPress as u16, bind_long_press);
+    registry.register_event_binder(EventId::Pinch as u16, bind_pinch);
+    registry.register_event_binder(EventId::Rotate as u16, bind_rotate);
+    registry.register_event_binder(EventId::DragStart as u16, bind_drag_start);
+    registry.register_event_binder(EventId::DragMove as u16, bind_drag_move);
+    registry.register_event_binder(EventId::DragEnd as u16, bind_drag_end);
+    registry.register_event_binder(EventId::DragCancel as u16, bind_drag_cancel);
     registry.register_event_binder(EventId::Pressed as u16, bind_pressed);
     registry.register_event_binder(EventId::Released as u16, bind_released);
     registry.register_event_binder(EventId::PressCancelled as u16, bind_press_cancelled);
@@ -72,8 +85,16 @@ pub fn register_default_events(registry: &mut ModuleRegistry) {
     registry.register_event_binder(EventId::FocusChanged as u16, bind_focus_changed);
     registry.register_event_binder(EventId::ValueChanged as u16, bind_value_changed);
     registry.register_event_binder(EventId::Toggled as u16, bind_toggled);
+    registry.register_event_binder(EventId::Submitted as u16, bind_submitted);
     registry.register_event_binder(EventId::CreateCell as u16, bind_create_cell);
     registry.register_event_binder(EventId::CreatePage as u16, bind_create_page);
+    registry.register_event_binder(EventId::ScrollStarted as u16, bind_scroll_started);
+    registry.register_event_binder(EventId::ScrollChanged as u16, bind_scroll_changed);
+    registry.register_event_binder(EventId::ScrollEnded as u16, bind_scroll_ended);
+    registry.register_event_binder(EventId::Started as u16, bind_app_started);
+    registry.register_event_binder(EventId::Resumed as u16, bind_app_resumed);
+    registry.register_event_binder(EventId::Suspended as u16, bind_app_suspended);
+    registry.register_event_binder(EventId::Quitting as u16, bind_app_quitting);
 }
 
 fn spawn_with_schema(
@@ -114,6 +135,7 @@ fn spawn_stack(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
 fn spawn_scroll(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
     spawn_with_schema(world, parent, WidgetId::Scroll, |world, e| {
         world.insert(e, ScrollConfig::default());
+        world.insert(e, ScrollOffset::default());
     })
 }
 
@@ -169,12 +191,14 @@ fn spawn_text_input(world: &mut World, parent: Entity) -> Result<Entity, VmError
     spawn_with_schema(world, parent, WidgetId::TextInput, |world, e| {
         world.insert(e, HitTarget);
         world.insert(e, TextInput::new());
+        world.insert(e, TextEditing::default());
     })
 }
 
 fn spawn_lazy_list(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
     spawn_with_schema(world, parent, WidgetId::LazyList, |world, e| {
         world.insert(e, ScrollConfig::default());
+        world.insert(e, ScrollOffset::default());
         world.insert(e, LazyList::default());
     })
 }
@@ -533,4 +557,336 @@ fn bind_create_page(
         return Ok(());
     }
     Err(VmError::TypeMismatch)
+}
+
+fn bind_double_tap(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let key = Tap::EVENT
+        .configure((2,))
+        .map_err(|_| VmError::TypeMismatch)?;
+    let cb = key.__bind_world::<NodeContext, _>("mirvm::DoubleTap", move |world, event, target| {
+        invoke_event_fn(
+            world,
+            target,
+            bind,
+            [
+                Val::fixed(event.x),
+                Val::fixed(event.y),
+                Val::UNIT,
+                Val::UNIT,
+            ],
+        );
+    });
+    install_entity_event(world, entity, key, cb);
+    Ok(())
+}
+
+fn bind_pinch(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb =
+        Pinch::EVENT.__bind_world::<NodeContext, _>("mirvm::Pinch", move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::fixed(event.scale_delta.to_fixed()),
+                    Val::UNIT,
+                ],
+            );
+        });
+    install_entity_event(world, entity, Pinch::EVENT, cb);
+    Ok(())
+}
+
+fn bind_rotate(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = Rotate::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::Rotate",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::fixed(event.angle),
+                    Val::UNIT,
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, Rotate::EVENT, cb);
+    Ok(())
+}
+
+fn bind_drag_start(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = DragStart::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::DragStart",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, DragStart::EVENT, cb);
+    Ok(())
+}
+
+fn bind_drag_move(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = DragMove::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::DragMove",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::fixed(event.dx),
+                    Val::fixed(event.dy),
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, DragMove::EVENT, cb);
+    Ok(())
+}
+
+fn bind_drag_end(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = DragEnd::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::DragEnd",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::fixed(event.vx),
+                    Val::fixed(event.vy),
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, DragEnd::EVENT, cb);
+    Ok(())
+}
+
+fn bind_drag_cancel(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    mark_interactive(world, entity);
+    let cb = DragCancel::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::DragCancel",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, DragCancel::EVENT, cb);
+    Ok(())
+}
+
+fn bind_submitted(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
+    if !world.has::<TextEditing>(entity) {
+        return Err(VmError::TypeMismatch);
+    }
+    let cb = TextEditing::Submitted.__bind_world::<NodeContext, _>(
+        "mirvm::Submitted",
+        move |world, _event, target| {
+            invoke_event_fn(world, target, bind, [Val::UNIT; 4]);
+        },
+    );
+    install_entity_event(world, entity, TextEditing::Submitted, cb);
+    Ok(())
+}
+
+fn ensure_scroll_offset(world: &mut World, entity: Entity) {
+    if !world.has::<ScrollOffset>(entity) {
+        world.insert(entity, ScrollOffset::default());
+    }
+}
+
+fn bind_scroll_started(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    ensure_scroll_offset(world, entity);
+    let cb = ScrollStarted::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::ScrollStarted",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.offset.x),
+                    Val::fixed(event.offset.y),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, ScrollStarted::EVENT, cb);
+    Ok(())
+}
+
+fn bind_scroll_changed(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    ensure_scroll_offset(world, entity);
+    let cb = ScrollChanged::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::ScrollChanged",
+        move |world, event, target| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.new.x),
+                    Val::fixed(event.new.y),
+                    Val::fixed(event.old.x),
+                    Val::fixed(event.old.y),
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, ScrollChanged::EVENT, cb);
+    Ok(())
+}
+
+fn bind_scroll_ended(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    ensure_scroll_offset(world, entity);
+    let cb = ScrollEnded::EVENT.__bind_world::<NodeContext, _>(
+        "mirvm::ScrollEnded",
+        move |world, event, target| {
+            let reason = match event.reason {
+                ScrollEndReason::Settled => 0,
+                ScrollEndReason::Cancelled => 1,
+            };
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.offset.x),
+                    Val::fixed(event.offset.y),
+                    Val::enum_val(0, reason),
+                    Val::UNIT,
+                ],
+            );
+        },
+    );
+    install_entity_event(world, entity, ScrollEnded::EVENT, cb);
+    Ok(())
+}
+
+fn bind_app_started(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    let cb = Started::EVENT.__bind_world::<AppContext, _>(
+        "mirvm::Started",
+        move |world, _event, _target| {
+            if world.is_alive(entity) {
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4]);
+            }
+        },
+    );
+    install_app_event(world, Started::EVENT, cb);
+    Ok(())
+}
+
+fn bind_app_resumed(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    let cb = Resumed::EVENT.__bind_world::<AppContext, _>(
+        "mirvm::Resumed",
+        move |world, _event, _target| {
+            if world.is_alive(entity) {
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4]);
+            }
+        },
+    );
+    install_app_event(world, Resumed::EVENT, cb);
+    Ok(())
+}
+
+fn bind_app_suspended(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    let cb = Suspended::EVENT.__bind_world::<AppContext, _>(
+        "mirvm::Suspended",
+        move |world, _event, _target| {
+            if world.is_alive(entity) {
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4]);
+            }
+        },
+    );
+    install_app_event(world, Suspended::EVENT, cb);
+    Ok(())
+}
+
+fn bind_app_quitting(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    let cb =
+        Quit::EVENT.__bind_world::<AppContext, _>("mirvm::Quit", move |world, _event, _target| {
+            if world.is_alive(entity) {
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4]);
+            }
+        });
+    install_app_event(world, Quit::EVENT, cb);
+    Ok(())
 }

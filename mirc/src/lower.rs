@@ -1540,9 +1540,16 @@ impl Lowerer {
                             Some(PropId::LazyListExtent)
                         }
                         (Some(WidgetId::PageView), "page") => Some(PropId::Page),
+                        (Some(WidgetId::PageView | WidgetId::NavigationStack), "transition") => {
+                            Some(PropId::PageTransition)
+                        }
                         (Some(WidgetId::Text | WidgetId::Button), "paragraph") => {
                             Some(PropId::Paragraph)
                         }
+                        (Some(WidgetId::MirrorOf), "source" | "target") => {
+                            Some(PropId::MirrorSource)
+                        }
+                        (Some(WidgetId::MirrorOf), "fade") => Some(PropId::MirrorFade),
                         _ => None,
                     };
                     if let Some(pid) = prop_id {
@@ -1553,10 +1560,42 @@ impl Lowerer {
                                 prop_id: pid as u16,
                                 fn_idx,
                             });
-                        } else if (pid == PropId::ImageSource || pid == PropId::Paragraph)
-                            && let Some(token) = self
-                                .try_eval_str(expr, env)
-                                .or_else(|| extract_paragraph_style_name(expr))
+                        } else if pid == PropId::Paragraph {
+                            let token = if let Some(s) = self.try_eval_str(expr, env) {
+                                s
+                            } else if let Some(spec) = self.extract_paragraph_style_spec(expr)? {
+                                spec
+                            } else {
+                                return Err(CompileError::Unsupported {
+                                    detail: "unsupported `paragraph` expression in dynamic module"
+                                        .into(),
+                                });
+                            };
+                            let sidx = self.builder.add_str(&token);
+                            let c = self.builder.add_const(Val::const_str(sidx));
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: pid as u16,
+                                const_idx: c,
+                            });
+                        } else if pid == PropId::PageTransition {
+                            let token = if let Some(s) = self.try_eval_str(expr, env) {
+                                s
+                            } else if let Some(spec) = self.extract_page_transition_spec(expr)? {
+                                spec
+                            } else {
+                                return Err(CompileError::Unsupported {
+                                    detail: "unsupported `transition` expression in dynamic module"
+                                        .into(),
+                                });
+                            };
+                            let sidx = self.builder.add_str(&token);
+                            let c = self.builder.add_const(Val::const_str(sidx));
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: pid as u16,
+                                const_idx: c,
+                            });
+                        } else if (pid == PropId::ImageSource || pid == PropId::MirrorSource)
+                            && let Some(token) = self.try_eval_str(expr, env)
                         {
                             let sidx = self.builder.add_str(&token);
                             let c = self.builder.add_const(Val::const_str(sidx));
@@ -1681,12 +1720,40 @@ impl Lowerer {
             }
         }
 
-        // 5. Events (`on Tap`, `on ValueChanged`, `on Toggled`, `on CreateCell`, or extension events)
+        // 5. Enchants (`[IgnoreHitTest]`, `[HitTarget]`, etc.) — support built-in markers, fail-fast on others
+        for enchant in &node.enchants {
+            match path_tail(enchant).as_deref() {
+                Some("IgnoreHitTest") => {
+                    let c = self.builder.add_const(Val::bool(false));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Interactive as u16,
+                        const_idx: c,
+                    });
+                }
+                Some("HitTarget") => {
+                    let c = self.builder.add_const(Val::bool(true));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Interactive as u16,
+                        const_idx: c,
+                    });
+                }
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "unsupported component enchant on `{}` in dynamic module",
+                            node.name
+                        ),
+                    });
+                }
+            }
+        }
+
+        // 6. Events (`on Tap`, `on DoubleTap`, `on Pinch`, `on Submitted`, `on ScrollChanged`, etc.)
         for ev in &node.events {
             self.lower_event_handler(ev, ext_widget, env, ops)?;
         }
 
-        // 6. Children
+        // 7. Children
         self.lower_ui_nodes(&node.children, env, ops)?;
 
         ops.push(BlueprintOp::PopWidget);
@@ -1825,17 +1892,39 @@ impl Lowerer {
                 return Ok(());
             }
             "paragraph" => {
-                if let Some(token) = self
-                    .try_eval_str(expr, env)
-                    .or_else(|| extract_paragraph_style_name(expr))
-                {
-                    let sidx = self.builder.add_str(&token);
-                    let c = self.builder.add_const(Val::const_str(sidx));
-                    ops.push(BlueprintOp::SetConstProp {
-                        prop_id: PropId::Paragraph as u16,
-                        const_idx: c,
+                let token = if let Some(s) = self.try_eval_str(expr, env) {
+                    s
+                } else if let Some(spec) = self.extract_paragraph_style_spec(expr)? {
+                    spec
+                } else {
+                    return Err(CompileError::Unsupported {
+                        detail: "unsupported `paragraph` expression in dynamic module".into(),
                     });
-                }
+                };
+                let sidx = self.builder.add_str(&token);
+                let c = self.builder.add_const(Val::const_str(sidx));
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: PropId::Paragraph as u16,
+                    const_idx: c,
+                });
+                return Ok(());
+            }
+            "transition" => {
+                let token = if let Some(s) = self.try_eval_str(expr, env) {
+                    s
+                } else if let Some(spec) = self.extract_page_transition_spec(expr)? {
+                    spec
+                } else {
+                    return Err(CompileError::Unsupported {
+                        detail: "unsupported `transition` expression in dynamic module".into(),
+                    });
+                };
+                let sidx = self.builder.add_str(&token);
+                let c = self.builder.add_const(Val::const_str(sidx));
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: PropId::PageTransition as u16,
+                    const_idx: c,
+                });
                 return Ok(());
             }
             _ => {}
@@ -2026,6 +2115,268 @@ impl Lowerer {
         None
     }
 
+    fn extract_paragraph_style_spec(&self, expr: &Expr) -> Result<Option<String>, CompileError> {
+        let mut chain: Vec<(&str, Vec<&Expr>)> = Vec::new();
+        let mut cur = unwrap_expr_wrappers(expr);
+        loop {
+            match cur {
+                Expr::MethodCall(mc) => {
+                    let mname = mc.method.to_string();
+                    let static_mname = match mname.as_str() {
+                        "with_wrap" => "with_wrap",
+                        "with_align" => "with_align",
+                        "with_vertical_align" => "with_vertical_align",
+                        "with_overflow" => "with_overflow",
+                        "with_max_lines" => "with_max_lines",
+                        "with_line_height" => "with_line_height",
+                        "with_direction" => "with_direction",
+                        other => {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "unsupported `ParagraphStyle::{other}` modifier in dynamic module"
+                                ),
+                            });
+                        }
+                    };
+                    chain.push((static_mname, mc.args.iter().collect()));
+                    cur = unwrap_expr_wrappers(&mc.receiver);
+                }
+                Expr::Call(call) => {
+                    let Expr::Path(p) = call.func.as_ref() else {
+                        return Ok(None);
+                    };
+                    let name = path_to_string(&p.path);
+                    let base = if name.ends_with("ParagraphStyle::label") {
+                        "label"
+                    } else if name.ends_with("ParagraphStyle::label_start") {
+                        "label_start"
+                    } else if name.ends_with("ParagraphStyle::label_end") {
+                        "label_end"
+                    } else if name.ends_with("ParagraphStyle::default")
+                        || name.ends_with("ParagraphStyle::new")
+                    {
+                        "default"
+                    } else {
+                        return Ok(None);
+                    };
+                    let mut spec = String::from(base);
+                    for (method, args) in chain.into_iter().rev() {
+                        let Some(arg0) = args.first().copied() else {
+                            return Err(CompileError::Unsupported {
+                                detail: format!("`ParagraphStyle::{method}` requires 1 argument"),
+                            });
+                        };
+                        match method {
+                            "with_wrap" => {
+                                let v = match path_tail(arg0).as_deref() {
+                                    Some("NoWrap") => "nowrap",
+                                    Some("Word") => "word",
+                                    Some("Grapheme") => "grapheme",
+                                    _ => {
+                                        return Err(CompileError::Unsupported {
+                                            detail: "unsupported `TextWrap` variant in `with_wrap`"
+                                                .into(),
+                                        });
+                                    }
+                                };
+                                spec.push_str(";wrap=");
+                                spec.push_str(v);
+                            }
+                            "with_align" => {
+                                let v = match path_tail(arg0).as_deref() {
+                                    Some("Start") => "start",
+                                    Some("Center") => "center",
+                                    Some("End") => "end",
+                                    Some("Justify") => "justify",
+                                    _ => {
+                                        return Err(CompileError::Unsupported {
+                                            detail:
+                                                "unsupported `TextAlign` variant in `with_align`"
+                                                    .into(),
+                                        });
+                                    }
+                                };
+                                spec.push_str(";align=");
+                                spec.push_str(v);
+                            }
+                            "with_vertical_align" => {
+                                let v = match path_tail(arg0).as_deref() {
+                                    Some("Start") => "start",
+                                    Some("Center") => "center",
+                                    Some("End") => "end",
+                                    _ => {
+                                        return Err(CompileError::Unsupported {
+                                            detail: "unsupported `TextVerticalAlign` variant in `with_vertical_align`"
+                                                .into(),
+                                        });
+                                    }
+                                };
+                                spec.push_str(";valign=");
+                                spec.push_str(v);
+                            }
+                            "with_overflow" => {
+                                let v = match path_tail(arg0).as_deref() {
+                                    Some("Clip") => "clip",
+                                    Some("Ellipsis") => "ellipsis",
+                                    _ => {
+                                        return Err(CompileError::Unsupported {
+                                            detail: "unsupported `TextOverflow` variant in `with_overflow`"
+                                                .into(),
+                                        });
+                                    }
+                                };
+                                spec.push_str(";overflow=");
+                                spec.push_str(v);
+                            }
+                            "with_max_lines" => {
+                                let Ok(ConstValue::Scalar(val, _)) = self.eval_const_expr(arg0)
+                                else {
+                                    return Err(CompileError::Unsupported {
+                                        detail: "`with_max_lines` requires a constant integer"
+                                            .into(),
+                                    });
+                                };
+                                let lines = val.as_i32().unwrap_or(0).clamp(0, u16::MAX as i32);
+                                spec.push_str(&format!(";max_lines={lines}"));
+                            }
+                            "with_line_height" => {
+                                let Ok(ConstValue::Scalar(val, ty)) = self.eval_const_expr(arg0)
+                                else {
+                                    return Err(CompileError::Unsupported {
+                                        detail: "`with_line_height` requires a constant number"
+                                            .into(),
+                                    });
+                                };
+                                let fixed = match ty {
+                                    ExprTy::Fixed => val.as_fixed().unwrap_or(Fixed::ZERO),
+                                    _ => Fixed::from_int(val.as_i32().unwrap_or(0)),
+                                };
+                                spec.push_str(&format!(";line_height={}", fixed.to_bits()));
+                            }
+                            "with_direction" => {
+                                let v = match path_tail(arg0).as_deref() {
+                                    Some("Auto") => "auto",
+                                    Some("LeftToRight") => "ltr",
+                                    Some("RightToLeft") => "rtl",
+                                    _ => {
+                                        return Err(CompileError::Unsupported {
+                                            detail: "unsupported `TextDirection` variant in `with_direction`"
+                                                .into(),
+                                        });
+                                    }
+                                };
+                                spec.push_str(";dir=");
+                                spec.push_str(v);
+                            }
+                            _ => {}
+                        }
+                    }
+                    return Ok(Some(spec));
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+
+    fn extract_page_transition_spec(&self, expr: &Expr) -> Result<Option<String>, CompileError> {
+        let mut dir_override: Option<&str> = None;
+        let mut cur = unwrap_expr_wrappers(expr);
+        if let Expr::MethodCall(mc) = cur
+            && mc.method == "with_direction"
+            && let Some(arg0) = mc.args.first()
+        {
+            dir_override = Some(match path_tail(arg0).as_deref() {
+                Some("Forward") => "forward",
+                Some("Backward") => "backward",
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: "unsupported `PageDirection` variant in `with_direction`".into(),
+                    });
+                }
+            });
+            cur = unwrap_expr_wrappers(&mc.receiver);
+        }
+        match cur {
+            Expr::Path(p) if path_to_string(&p.path).ends_with("PageTransition::None") => {
+                Ok(Some(String::from("none")))
+            }
+            Expr::Call(call) => {
+                let Expr::Path(p) = call.func.as_ref() else {
+                    return Ok(None);
+                };
+                let name = path_to_string(&p.path);
+                let kind = if name.ends_with("PageTransition::slide") {
+                    "slide"
+                } else if name.ends_with("PageTransition::fade") {
+                    "fade"
+                } else {
+                    return Ok(None);
+                };
+                let (ms, ease) = if let Some(arg0) = call.args.first() {
+                    self.extract_tween_ms_and_ease(arg0)?
+                } else {
+                    (200, "out_cubic")
+                };
+                let mut spec = format!("{kind}:{ms}:{ease}");
+                if let Some(dir) = dir_override {
+                    spec.push(':');
+                    spec.push_str(dir);
+                }
+                Ok(Some(spec))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn extract_tween_ms_and_ease(&self, expr: &Expr) -> Result<(u16, &'static str), CompileError> {
+        let e = unwrap_expr_wrappers(expr);
+        if let Expr::Call(call) = e
+            && let Expr::Path(p) = call.func.as_ref()
+            && path_to_string(&p.path).ends_with("TweenConfig::new")
+            && call.args.len() == 2
+        {
+            let ms = match self.eval_const_expr(&call.args[0]) {
+                Ok(ConstValue::Scalar(v, _)) => {
+                    v.as_i32().unwrap_or(200).clamp(0, u16::MAX as i32) as u16
+                }
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: "`TweenConfig::new` duration must be a constant integer".into(),
+                    });
+                }
+            };
+            let ease_expr = match unwrap_expr_wrappers(&call.args[1]) {
+                Expr::Reference(r) => &r.expr,
+                other => other,
+            };
+            let ease = match path_tail(ease_expr).as_deref() {
+                Some("LINEAR") => "linear",
+                Some("IN_QUAD") => "in_quad",
+                Some("OUT_QUAD") => "out_quad",
+                Some("IN_OUT_QUAD") => "in_out_quad",
+                Some("IN_CUBIC") => "in_cubic",
+                Some("OUT_CUBIC") => "out_cubic",
+                Some("IN_OUT_CUBIC") => "in_out_cubic",
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: "unsupported easing constant in `TweenConfig::new`".into(),
+                    });
+                }
+            };
+            return Ok((ms, ease));
+        }
+        if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(e) {
+            return Ok((
+                v.as_i32().unwrap_or(200).clamp(0, u16::MAX as i32) as u16,
+                "out_cubic",
+            ));
+        }
+        Err(CompileError::Unsupported {
+            detail: "unsupported transition argument; expected `TweenConfig::new(ms, &ease::...)`"
+                .into(),
+        })
+    }
+
     fn lower_event_handler(
         &mut self,
         ev: &EventHandlerIr,
@@ -2033,13 +2384,55 @@ impl Lowerer {
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
+        if let Some(qual) = &ev.qualifier {
+            let q = qual.to_string();
+            let allowed = matches!(
+                q.as_str(),
+                "TextEditing"
+                    | "PageView"
+                    | "NavigationStack"
+                    | "LazyList"
+                    | "Slider"
+                    | "Switch"
+                    | "Checkbox"
+                    | "Button"
+                    | "Scroll"
+                    | "App"
+            );
+            if !allowed {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "unsupported event qualifier `{q}::{}` in dynamic modules",
+                        ev.name
+                    ),
+                });
+            }
+        }
         let event_id_raw = if let Some(eid) = ev.event_id {
+            if matches!(eid, EventId::Swipe | EventId::PageChanged) {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "event `{}` is not yet supported in dynamic modules",
+                        ev.name
+                    ),
+                });
+            }
             if eid == EventId::CreateCell {
+                if !ev.options.is_empty() {
+                    return Err(CompileError::Unsupported {
+                        detail: "`CreateCell` does not accept event options".into(),
+                    });
+                }
                 let fn_idx = self.compile_construction_handler("create_cell", &ev.callback, env)?;
                 ops.push(BlueprintOp::BindCreateCell { fn_idx });
                 return Ok(());
             }
             if eid == EventId::CreatePage {
+                if !ev.options.is_empty() {
+                    return Err(CompileError::Unsupported {
+                        detail: "`CreatePage` does not accept event options".into(),
+                    });
+                }
                 let fn_idx = self.compile_construction_handler("create_page", &ev.callback, env)?;
                 ops.push(BlueprintOp::BindEvent {
                     event_id: EventId::CreatePage as u16,
@@ -2047,10 +2440,46 @@ impl Lowerer {
                 });
                 return Ok(());
             }
-            eid as u16
+            if !ev.options.is_empty() {
+                if eid == EventId::Tap && ev.options.len() == 1 {
+                    let count = self
+                        .eval_const_expr(&ev.options[0])
+                        .ok()
+                        .and_then(|c| match c {
+                            ConstValue::Scalar(v, _) => v.as_i32().ok(),
+                            _ => None,
+                        });
+                    match count {
+                        Some(1) => EventId::Tap as u16,
+                        Some(2) => EventId::DoubleTap as u16,
+                        _ => {
+                            return Err(CompileError::Unsupported {
+                                detail: "only `Tap(1)` and `Tap(2)` options are supported in dynamic modules".into(),
+                            });
+                        }
+                    }
+                } else {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "event options on `{}` are not supported in dynamic modules",
+                            ev.name
+                        ),
+                    });
+                }
+            } else {
+                eid as u16
+            }
         } else if let Some(ext) = ext_widget
             && let Some((ext_ev_id, _)) = Self::find_ext_event(ext, &ev.name.to_string())
         {
+            if !ev.options.is_empty() {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "event options on extension event `{}` are not supported",
+                        ev.name
+                    ),
+                });
+            }
             ext_ev_id
         } else {
             return Err(CompileError::Unsupported {
@@ -2506,6 +2935,26 @@ impl<'a> FnCompiler<'a> {
         };
         let fname = field_ident.to_string();
 
+        // Nested scroll event fields: `ev.new.x`, `ev.new.y`, `ev.old.x`, `ev.old.y`, `ev.offset.x`, `ev.offset.y`
+        if let Expr::Field(inner) = f.base.as_ref()
+            && let Expr::Path(p) = inner.base.as_ref()
+            && self.event_param.as_deref() == Some(path_to_string(&p.path).as_str())
+            && let syn::Member::Named(mid_ident) = &inner.member
+        {
+            let mid = mid_ident.to_string();
+            let ev_idx = match (mid.as_str(), fname.as_str()) {
+                ("new" | "offset", "x") => Some(0u8),
+                ("new" | "offset", "y") => Some(1u8),
+                ("old", "x") => Some(2u8),
+                ("old", "y") => Some(3u8),
+                _ => None,
+            };
+            if let Some(ev_idx) = ev_idx {
+                self.emit(Inst::new(Op::LoadEventField, ev_idx, 0));
+                return Ok(ExprTy::Fixed);
+            }
+        }
+
         // `self.field` inside #[model] impl
         if let Expr::Path(p) = f.base.as_ref() {
             let base = path_to_string(&p.path);
@@ -2529,12 +2978,17 @@ impl<'a> FnCompiler<'a> {
                 return Ok(fty);
             }
 
-            // `event.x` / `event.y` / `event.new` / `event.old` / `event.now`
+            // Event payload fields: `event.x`, `event.y`, `event.dx`, `event.dy`,
+            // `event.vx`, `event.vy`, `event.scale_delta`, `event.angle`,
+            // `event.new`, `event.old`, `event.now`, `event.reason`
             if self.event_param.as_deref() == Some(base.as_str()) {
                 let (ev_idx, ev_ty) = match fname.as_str() {
                     "x" | "new" => (0u8, ExprTy::Fixed),
                     "y" | "old" => (1u8, ExprTy::Fixed),
+                    "dx" | "vx" | "scale_delta" | "scale" | "angle" => (2u8, ExprTy::Fixed),
+                    "dy" | "vy" => (3u8, ExprTy::Fixed),
                     "now" => (0u8, ExprTy::Bool),
+                    "reason" => (2u8, ExprTy::Enum(0)),
                     _ => {
                         return Err(CompileError::UndefinedSymbol {
                             name: format!("event.{fname}"),
@@ -3519,11 +3973,7 @@ impl<'a> FnCompiler<'a> {
                 i += close + 2;
 
                 let (name_part, fmt_part) = spec.split_once(':').unwrap_or((spec, ""));
-                let zero_pad_width = if let Some(rest) = fmt_part.strip_prefix('0') {
-                    rest.parse::<u8>().unwrap_or(0)
-                } else {
-                    0
-                };
+                let (width, flags) = parse_format_spec_flags(fmt_part)?;
                 let arg_idx = arg_exprs.len() as u8;
                 if name_part.is_empty() {
                     let expr = positional_args.get(next_pos).cloned().ok_or_else(|| {
@@ -3553,7 +4003,8 @@ impl<'a> FnCompiler<'a> {
                 }
                 parts.push(FormatPart::Arg {
                     arg_idx,
-                    zero_pad_width,
+                    width,
+                    flags,
                 });
             } else if bytes[i] == b'}' && i + 1 < bytes.len() && bytes[i + 1] == b'}' {
                 cur_lit.push('}');
@@ -3715,30 +4166,81 @@ fn expected_ty_for_prop(prop: PropId) -> ExprTy {
         | PropId::ProgressValue
         | PropId::LazyListExtent => ExprTy::Fixed,
         PropId::SwitchOn | PropId::CheckboxChecked | PropId::Visible => ExprTy::Bool,
-        PropId::LazyListItems | PropId::FontSize | PropId::Page => ExprTy::U32,
+        PropId::LazyListItems | PropId::FontSize | PropId::Page | PropId::MirrorFade => ExprTy::U32,
         PropId::BackgroundColor | PropId::BorderColor | PropId::TextColor => ExprTy::Color,
         PropId::TextContent
         | PropId::ImageSource
         | PropId::Class
         | PropId::FontFamily
-        | PropId::Paragraph => ExprTy::Str,
+        | PropId::Paragraph
+        | PropId::PageTransition
+        | PropId::MirrorSource => ExprTy::Str,
         _ => ExprTy::Unknown,
     }
 }
 
-fn extract_paragraph_style_name(expr: &Expr) -> Option<String> {
-    if let Expr::Call(call) = expr
-        && let Expr::Path(p) = call.func.as_ref()
-    {
-        let name = path_to_string(&p.path);
-        if name.ends_with("ParagraphStyle::label") {
-            return Some(String::from("label"));
-        }
-        if name.ends_with("ParagraphStyle::default") {
-            return Some(String::from("default"));
-        }
+fn parse_format_spec_flags(fmt_part: &str) -> Result<(u8, u8), CompileError> {
+    if fmt_part.is_empty() {
+        return Ok((0, 0));
     }
-    None
+    let mut rest = fmt_part;
+    let mut flags: u8 = 0;
+
+    if let Some(after) = rest.strip_prefix('+') {
+        flags |= FormatPart::FMT_SIGN_PLUS;
+        rest = after;
+    }
+
+    if let Some(before) = rest.strip_suffix('x') {
+        flags |= FormatPart::FMT_KIND_LOWER_HEX;
+        rest = before;
+    } else if let Some(before) = rest.strip_suffix('X') {
+        flags |= FormatPart::FMT_KIND_UPPER_HEX;
+        rest = before;
+    } else if let Some(before) = rest.strip_suffix('b') {
+        flags |= FormatPart::FMT_KIND_BIN;
+        rest = before;
+    }
+
+    let (width_part, prec_part) = match rest.split_once('.') {
+        Some((w, p)) => (w, Some(p)),
+        None => (rest, None),
+    };
+
+    if let Some(p_str) = prec_part {
+        let prec: u8 = p_str.parse().map_err(|_| CompileError::Unsupported {
+            detail: format!("unsupported format precision `:{fmt_part}`"),
+        })?;
+        if prec > 6 {
+            return Err(CompileError::Unsupported {
+                detail: format!("format precision `:.{prec}` exceeds maximum of 6 decimal places"),
+            });
+        }
+        flags |= FormatPart::encode_precision(Some(prec));
+    }
+
+    let width = if width_part.is_empty() {
+        0
+    } else if let Some(after_zero) = width_part.strip_prefix('0') {
+        flags |= FormatPart::FMT_ZERO_PAD;
+        if after_zero.is_empty() {
+            0
+        } else {
+            after_zero
+                .parse::<u8>()
+                .map_err(|_| CompileError::Unsupported {
+                    detail: format!("unsupported format specifier `:{fmt_part}`"),
+                })?
+        }
+    } else {
+        width_part
+            .parse::<u8>()
+            .map_err(|_| CompileError::Unsupported {
+                detail: format!("unsupported format specifier `:{fmt_part}`"),
+            })?
+    };
+
+    Ok((width, flags))
 }
 
 fn expected_ty_for_value_kind(kind: PropValueKind) -> ExprTy {
@@ -3831,6 +4333,14 @@ fn coerce_const_for_prop(prop: PropId, val: Val) -> Val {
 
 fn host_field_slot_hint(name: &str) -> u16 {
     (fnv1a64(name.as_bytes()) & 0xffff) as u16
+}
+
+fn path_tail(expr: &Expr) -> Option<String> {
+    if let Expr::Path(p) = unwrap_expr_wrappers(expr) {
+        p.path.segments.last().map(|s| s.ident.to_string())
+    } else {
+        None
+    }
 }
 
 fn unwrap_expr_wrappers(mut expr: &Expr) -> &Expr {

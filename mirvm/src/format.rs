@@ -297,8 +297,54 @@ pub struct ModelSchema {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormatPart {
-    Literal { str_idx: u16 },
-    Arg { arg_idx: u8, zero_pad_width: u8 },
+    Literal {
+        str_idx: u16,
+    },
+    Arg {
+        arg_idx: u8,
+        /// Minimum field width (0 = none).
+        width: u8,
+        /// Packed formatting flags:
+        /// - bits 0..=2: precision (`0` = none, `1..=7` = `precision = bits - 1`, i.e. `.0`..=`.6`)
+        /// - bit 3 (`FMT_ZERO_PAD`): zero-pad (`{:04}`)
+        /// - bit 4 (`FMT_SIGN_PLUS`): explicit `+` sign (`{:+}`)
+        /// - bits 5..=6: radix (`0` = dec, `1` = lower hex `x`, `2` = upper hex `X`, `3` = binary `b`)
+        flags: u8,
+    },
+}
+
+impl FormatPart {
+    pub const FMT_ZERO_PAD: u8 = 1 << 3;
+    pub const FMT_SIGN_PLUS: u8 = 1 << 4;
+    pub const FMT_KIND_DEC: u8 = 0 << 5;
+    pub const FMT_KIND_LOWER_HEX: u8 = 1 << 5;
+    pub const FMT_KIND_UPPER_HEX: u8 = 2 << 5;
+    pub const FMT_KIND_BIN: u8 = 3 << 5;
+    pub const FMT_KIND_MASK: u8 = 0b11 << 5;
+
+    pub const fn arg_padded(arg_idx: u8, zero_pad_width: u8) -> Self {
+        Self::Arg {
+            arg_idx,
+            width: zero_pad_width,
+            flags: if zero_pad_width > 0 {
+                Self::FMT_ZERO_PAD
+            } else {
+                0
+            },
+        }
+    }
+
+    pub const fn encode_precision(prec: Option<u8>) -> u8 {
+        match prec {
+            Some(p) if p <= 6 => p + 1,
+            _ => 0,
+        }
+    }
+
+    pub const fn decode_precision(flags: u8) -> Option<u8> {
+        let raw = flags & 0x07;
+        if raw == 0 { None } else { Some(raw - 1) }
+    }
 }
 
 #[repr(u8)]
@@ -756,7 +802,8 @@ impl Iterator for FormatPartIter<'_> {
             }),
             1 => Some(FormatPart::Arg {
                 arg_idx: slice[1],
-                zero_pad_width: slice[2],
+                width: slice[2],
+                flags: slice[3],
             }),
             _ => None,
         }
@@ -1716,9 +1763,10 @@ impl ModuleBuilder {
                     }
                     FormatPart::Arg {
                         arg_idx,
-                        zero_pad_width,
+                        width,
+                        flags,
                     } => {
-                        data.extend_from_slice(&[1, arg_idx, zero_pad_width, 0]);
+                        data.extend_from_slice(&[1, arg_idx, width, flags]);
                     }
                 }
             }

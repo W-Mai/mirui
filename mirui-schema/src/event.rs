@@ -25,6 +25,12 @@ pub enum EventId {
     Resumed = 19,
     Suspended = 20,
     Quitting = 21,
+    DragStart = 22,
+    DragMove = 23,
+    DragEnd = 24,
+    DragCancel = 25,
+    ScrollStarted = 26,
+    ScrollEnded = 27,
 }
 
 #[repr(u8)]
@@ -154,10 +160,41 @@ pub const BUILTIN_EVENTS: &[EventDescriptor] = &[
         name: "Quitting",
         route: EventRouteKind::Notification,
     },
+    EventDescriptor {
+        id: EventId::DragStart,
+        name: "DragStart",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::DragMove,
+        name: "DragMove",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::DragEnd,
+        name: "DragEnd",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::DragCancel,
+        name: "DragCancel",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::ScrollStarted,
+        name: "ScrollStarted",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::ScrollEnded,
+        name: "ScrollEnded",
+        route: EventRouteKind::Notification,
+    },
 ];
 
 pub fn event_by_name(name: &str) -> Option<&'static EventDescriptor> {
-    BUILTIN_EVENTS.iter().find(|desc| desc.name == name)
+    let canonical = if name == "Quit" { "Quitting" } else { name };
+    BUILTIN_EVENTS.iter().find(|desc| desc.name == canonical)
 }
 
 pub fn event_by_id(id: EventId) -> Option<&'static EventDescriptor> {

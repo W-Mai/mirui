@@ -625,15 +625,22 @@ pub(crate) fn format_into_scratch(
             }
             FormatPart::Arg {
                 arg_idx,
-                zero_pad_width,
+                width,
+                flags,
             } => {
                 let arg = *args
                     .get(usize::from(arg_idx))
                     .ok_or(VmError::TypeMismatch)?;
                 match arg.tag_enum() {
-                    Some(ValTag::I32) => scratch.write_i32_padded(arg.as_i32()?, zero_pad_width)?,
-                    Some(ValTag::U32) => scratch.write_u32_padded(arg.as_u32()?, zero_pad_width)?,
-                    Some(ValTag::Fixed) => scratch.write_fixed(arg.as_fixed()?)?,
+                    Some(ValTag::I32) => {
+                        scratch.write_i32_formatted(arg.as_i32()?, width, flags)?
+                    }
+                    Some(ValTag::U32) => {
+                        scratch.write_u32_formatted(arg.as_u32()?, width, flags)?
+                    }
+                    Some(ValTag::Fixed) => {
+                        scratch.write_fixed_formatted(arg.as_fixed()?, width, flags)?
+                    }
                     Some(ValTag::Bool) => {
                         scratch.push_str_bounded(if arg.as_bool()? { "true" } else { "false" })?
                     }
@@ -678,7 +685,17 @@ pub(crate) fn apply_val_to_prop(
         | PropId::ImageSource
         | PropId::Class
         | PropId::FontFamily
-        | PropId::Paragraph => DynamicPropValue::Str(resolve_str_val(val, view, scratch)?),
+        | PropId::Paragraph
+        | PropId::PageTransition
+        | PropId::MirrorSource => DynamicPropValue::Str(resolve_str_val(val, view, scratch)?),
+        PropId::MirrorFade => {
+            let v = match val.tag_enum() {
+                Some(ValTag::U32) => val.data,
+                Some(ValTag::I32) => val.as_i32()?.clamp(0, 255) as u32,
+                _ => return Err(VmError::TypeMismatch),
+            };
+            DynamicPropValue::U32(v)
+        }
         PropId::Page => {
             if val.is_none() {
                 if let Some(pv) =
@@ -697,7 +714,7 @@ pub(crate) fn apply_val_to_prop(
             };
             DynamicPropValue::U32(route)
         }
-        PropId::Visible | PropId::SwitchOn | PropId::CheckboxChecked => {
+        PropId::Visible | PropId::SwitchOn | PropId::CheckboxChecked | PropId::Interactive => {
             DynamicPropValue::Bool(val.as_bool()?)
         }
         PropId::RenderKey => DynamicPropValue::U64(u64::from(val.as_u32()?)),

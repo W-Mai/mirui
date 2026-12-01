@@ -187,7 +187,8 @@ pub mod __macro_support {
         OptionalRes, QueryParam, Res, ResMut, SystemParam, fetch_system_params,
     };
     pub use crate::input::event::binding::{
-        EntityEventBindings, EntityInstallRoute, EventBinding, install_entity_event,
+        EntityEventBindings, EntityInstallRoute, EventBinding, install_app_event,
+        install_entity_event,
     };
     pub use crate::input::event::callback::{
         AppContext, CallbackContext, CallbackInvocation, EntityContext, EventCallback, NodeContext,

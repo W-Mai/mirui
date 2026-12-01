@@ -148,6 +148,9 @@ enum PendingEffectKind {
         item_bp_idx: u16,
         var_arg_idx: u8,
     },
+    MirrorSource {
+        const_idx: u16,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -786,6 +789,15 @@ impl VmRuntime {
                 BlueprintOp::SetConstProp { prop_id, const_idx } => {
                     let val = view.get_const(const_idx).ok_or(VmError::TypeMismatch)?;
                     self.apply_prop_by_id(world, current, prop_id, val, view, &empty_arena)?;
+                    if prop_id == PropId::MirrorSource as u16 {
+                        self.pending_effects.push(PendingEffect {
+                            entity: current,
+                            module_id,
+                            default_model_slot,
+                            compose_args,
+                            kind: PendingEffectKind::MirrorSource { const_idx },
+                        });
+                    }
                 }
                 BlueprintOp::SetStaticText { str_idx, capacity } => {
                     let text = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
@@ -1201,6 +1213,32 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 install_pending_effects(world);
                             }
                         });
+                    });
+                }
+                PendingEffectKind::MirrorSource { const_idx } => {
+                    with_world(|world| {
+                        if world.is_alive(entity) {
+                            let _ =
+                                world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
+                                    if let Some(mrvm_rc) =
+                                        rt.get_module(module_id).map(|m| Rc::clone(&m.mrvm_bytes))
+                                    {
+                                        let view =
+                                            crate::format::verify_module_unchecked_slice(&mrvm_rc);
+                                        if let Some(val) = view.get_const(const_idx) {
+                                            let empty_arena = TempArena::new();
+                                            let _ = rt.apply_prop_by_id(
+                                                world,
+                                                entity,
+                                                PropId::MirrorSource as u16,
+                                                val,
+                                                view,
+                                                &empty_arena,
+                                            );
+                                        }
+                                    }
+                                });
+                        }
                     });
                 }
             }

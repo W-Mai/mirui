@@ -985,33 +985,278 @@ pub mod schema_dispatch {
         super::invalidate_for_change(world, entity, PropertyChange::Layout);
         Ok(PropertyChange::Layout)
     }
-    fn apply_page_transition(
-        _: &mut World,
-        _: Entity,
-        _: DynamicPropValue<'_>,
-    ) -> Result<PropertyChange, PropDispatchError> {
-        unsupported(PropId::PageTransition)
+    fn parse_ease(name: &str) -> Option<&'static crate::anim::Easing> {
+        use crate::anim::ease;
+        match name {
+            "linear" => Some(&ease::LINEAR),
+            "in_quad" => Some(&ease::IN_QUAD),
+            "out_quad" => Some(&ease::OUT_QUAD),
+            "in_out_quad" => Some(&ease::IN_OUT_QUAD),
+            "in_cubic" => Some(&ease::IN_CUBIC),
+            "out_cubic" => Some(&ease::OUT_CUBIC),
+            "in_out_cubic" => Some(&ease::IN_OUT_CUBIC),
+            _ => None,
+        }
     }
+
+    fn apply_page_transition(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        use crate::anim::{TweenConfig, ease};
+        use crate::ui::widgets::navigation::{NavigationStack, PageDirection, PageTransition};
+        use crate::ui::widgets::page_view::PageView;
+
+        let DynamicPropValue::Str(spec) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::PageTransition,
+            });
+        };
+        let mut parts = spec.split(':');
+        let kind = parts.next().unwrap_or("");
+        let transition = match kind {
+            "none" => PageTransition::None,
+            "slide" => {
+                let ms: u16 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(200);
+                let easing = parts
+                    .next()
+                    .and_then(parse_ease)
+                    .unwrap_or(&ease::OUT_CUBIC);
+                let mut tr = PageTransition::slide(TweenConfig::new(ms, easing));
+                if let Some(dir) = parts.next() {
+                    match dir {
+                        "forward" => tr = tr.with_direction(PageDirection::Forward),
+                        "backward" => tr = tr.with_direction(PageDirection::Backward),
+                        "" | "auto" => {}
+                        _ => {
+                            return Err(PropDispatchError::TypeMismatch {
+                                prop: PropId::PageTransition,
+                            });
+                        }
+                    }
+                }
+                tr
+            }
+            "fade" => {
+                let ms: u16 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(200);
+                let easing = parts
+                    .next()
+                    .and_then(parse_ease)
+                    .unwrap_or(&ease::OUT_CUBIC);
+                PageTransition::fade(TweenConfig::new(ms, easing))
+            }
+            _ => {
+                return Err(PropDispatchError::TypeMismatch {
+                    prop: PropId::PageTransition,
+                });
+            }
+        };
+        if let Some(pv) = world.get_mut::<PageView<u32>>(entity) {
+            if pv.transition == transition {
+                return Ok(PropertyChange::Unchanged);
+            }
+            pv.transition = transition;
+            super::invalidate_for_change(world, entity, PropertyChange::Visual);
+            return Ok(PropertyChange::Visual);
+        }
+        if let Some(stack) = world.get_mut::<NavigationStack<u32>>(entity) {
+            if stack.transition == transition {
+                return Ok(PropertyChange::Unchanged);
+            }
+            stack.transition = transition;
+            super::invalidate_for_change(world, entity, PropertyChange::Visual);
+            return Ok(PropertyChange::Visual);
+        }
+        Ok(PropertyChange::Unchanged)
+    }
+
     fn apply_paragraph(
         world: &mut World,
         entity: Entity,
         value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        let DynamicPropValue::Str(kind) = value else {
+        use crate::ui::widgets::{
+            ParagraphStyle, TextAlign, TextDirection, TextOverflow, TextVerticalAlign, TextWrap,
+        };
+
+        let DynamicPropValue::Str(spec) = value else {
             return Err(PropDispatchError::TypeMismatch {
                 prop: PropId::Paragraph,
             });
         };
-        let style = match kind {
-            "label" => crate::ui::widgets::ParagraphStyle::label(),
-            "body" | "default" => crate::ui::widgets::ParagraphStyle::default(),
+        let mut parts = spec.split(';');
+        let base = parts.next().unwrap_or("");
+        let mut style = match base {
+            "label" => ParagraphStyle::label(),
+            "label_start" => ParagraphStyle::label_start(),
+            "label_end" => ParagraphStyle::label_end(),
+            "body" | "default" | "new" => ParagraphStyle::default(),
             _ => {
                 return Err(PropDispatchError::TypeMismatch {
                     prop: PropId::Paragraph,
                 });
             }
         };
+        for kv in parts {
+            if kv.is_empty() {
+                continue;
+            }
+            let Some((k, v)) = kv.split_once('=') else {
+                return Err(PropDispatchError::TypeMismatch {
+                    prop: PropId::Paragraph,
+                });
+            };
+            match k {
+                "wrap" => {
+                    style = style.with_wrap(match v {
+                        "nowrap" => TextWrap::NoWrap,
+                        "word" => TextWrap::Word,
+                        "grapheme" => TextWrap::Grapheme,
+                        _ => {
+                            return Err(PropDispatchError::TypeMismatch {
+                                prop: PropId::Paragraph,
+                            });
+                        }
+                    });
+                }
+                "align" => {
+                    style = style.with_align(match v {
+                        "start" => TextAlign::Start,
+                        "center" => TextAlign::Center,
+                        "end" => TextAlign::End,
+                        "justify" => TextAlign::Justify,
+                        _ => {
+                            return Err(PropDispatchError::TypeMismatch {
+                                prop: PropId::Paragraph,
+                            });
+                        }
+                    });
+                }
+                "valign" => {
+                    style = style.with_vertical_align(match v {
+                        "start" => TextVerticalAlign::Start,
+                        "center" => TextVerticalAlign::Center,
+                        "end" => TextVerticalAlign::End,
+                        _ => {
+                            return Err(PropDispatchError::TypeMismatch {
+                                prop: PropId::Paragraph,
+                            });
+                        }
+                    });
+                }
+                "overflow" => {
+                    style = style.with_overflow(match v {
+                        "clip" => TextOverflow::Clip,
+                        "ellipsis" => TextOverflow::Ellipsis,
+                        _ => {
+                            return Err(PropDispatchError::TypeMismatch {
+                                prop: PropId::Paragraph,
+                            });
+                        }
+                    });
+                }
+                "max_lines" => {
+                    let lines: u16 = v.parse().map_err(|_| PropDispatchError::TypeMismatch {
+                        prop: PropId::Paragraph,
+                    })?;
+                    style = style.with_max_lines(lines);
+                }
+                "line_height" => {
+                    let bits: i32 = v.parse().map_err(|_| PropDispatchError::TypeMismatch {
+                        prop: PropId::Paragraph,
+                    })?;
+                    style = style.with_line_height(Fixed::from_bits(bits));
+                }
+                "dir" => {
+                    style = style.with_direction(match v {
+                        "auto" => TextDirection::Auto,
+                        "ltr" => TextDirection::LeftToRight,
+                        "rtl" => TextDirection::RightToLeft,
+                        _ => {
+                            return Err(PropDispatchError::TypeMismatch {
+                                prop: PropId::Paragraph,
+                            });
+                        }
+                    });
+                }
+                _ => {
+                    return Err(PropDispatchError::TypeMismatch {
+                        prop: PropId::Paragraph,
+                    });
+                }
+            }
+        }
         Ok(apply_to_world::<prop::Paragraph>(world, entity, style))
+    }
+
+    fn apply_mirror_source(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::Str(target_id) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::MirrorSource,
+            });
+        };
+        let Some(target) = world
+            .resource::<crate::ui::IdMap>()
+            .and_then(|map| map.get(target_id))
+        else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        let Some(mirror) = world.get_mut::<crate::ui::widgets::mirror::MirrorOf>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        if mirror.source == target {
+            return Ok(PropertyChange::Unchanged);
+        }
+        mirror.source = target;
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        Ok(PropertyChange::Visual)
+    }
+
+    fn apply_mirror_fade(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::MirrorFade,
+            });
+        };
+        let fade = raw.min(255) as u8;
+        let Some(mirror) = world.get_mut::<crate::ui::widgets::mirror::MirrorOf>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        if mirror.fade == fade {
+            return Ok(PropertyChange::Unchanged);
+        }
+        mirror.fade = fade;
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        Ok(PropertyChange::Visual)
+    }
+
+    fn apply_interactive(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::Bool(interactive) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::Interactive,
+            });
+        };
+        if interactive {
+            world.remove::<crate::ui::IgnoreHitTest>(entity);
+            world.insert(entity, crate::ui::HitTarget);
+        } else {
+            world.remove::<crate::ui::HitTarget>(entity);
+            world.insert(entity, crate::ui::IgnoreHitTest);
+        }
+        Ok(PropertyChange::Unchanged)
     }
 
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
@@ -1051,6 +1296,9 @@ pub mod schema_dispatch {
         apply_button_normal_color, // 33: ButtonNormalColor
         apply_class,               // 34: Class
         apply_font_family,         // 35: FontFamily
+        apply_mirror_source,       // 36: MirrorSource
+        apply_mirror_fade,         // 37: MirrorFade
+        apply_interactive,         // 38: Interactive
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

@@ -1584,4 +1584,374 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
         matches!(err, CompileError::Unsupported { .. }),
         "expected Unsupported for unknown widget attribute, got {err:?}"
     );
+
+    // 3. Unknown `[CustomComponent]` enchant must fail-fast instead of being silently dropped
+    let bad_enchant = r#"
+        #[compose(export)]
+        pub fn bad_enchant_ui() {
+            ui! {
+                View [CustomMarker]
+            }
+        }
+    "#;
+    let err = compile_str(bad_enchant, &CompileOptions::default()).unwrap_err();
+    assert!(
+        matches!(err, CompileError::Unsupported { .. }),
+        "expected Unsupported for unknown [enchant], got {err:?}"
+    );
+
+    // 4. Unsupported event option `Tap(3)` and unimplemented event `Swipe`
+    let bad_tap_opt = r#"
+        #[compose(export)]
+        pub fn bad_tap_ui() {
+            ui! {
+                Button ("Tap") on Tap(3) { }
+            }
+        }
+    "#;
+    let err = compile_str(bad_tap_opt, &CompileOptions::default()).unwrap_err();
+    assert!(
+        matches!(err, CompileError::Unsupported { .. }),
+        "expected Unsupported for Tap(3), got {err:?}"
+    );
+
+    let bad_event = r#"
+        #[compose(export)]
+        pub fn bad_swipe_ui() {
+            ui! {
+                View () on Swipe { }
+            }
+        }
+    "#;
+    let err = compile_str(bad_event, &CompileOptions::default()).unwrap_err();
+    assert!(
+        matches!(err, CompileError::Unsupported { .. }),
+        "expected Unsupported for Swipe, got {err:?}"
+    );
+
+    // 5. Unsupported format specifier `{:?}`
+    let bad_fmt = r#"
+        #[compose(export)]
+        pub fn bad_fmt_ui(x: i32) {
+            ui! {
+                Text (capacity: 16, ${ format_args!("{:?}", x) })
+            }
+        }
+    "#;
+    let err = compile_str(bad_fmt, &CompileOptions::default()).unwrap_err();
+    assert!(
+        matches!(err, CompileError::Unsupported { .. }),
+        "expected Unsupported for {{:?}}, got {err:?}"
+    );
+}
+
+#[test]
+fn extended_events_gestures_scroll_submitted_and_app_lifecycle() {
+    use mirui::input::event::gesture::GestureEvent;
+    use mirui::types::Fixed64;
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[model(export)]
+        pub struct EventLog {
+            #[observe]
+            pub pinch_scale: Fixed,
+            #[observe]
+            pub rot_angle: Fixed,
+            #[observe]
+            pub drag_dx: Fixed,
+            #[observe]
+            pub drag_dy: Fixed,
+            #[observe]
+            pub lifecycle_hits: i32,
+            #[observe]
+            pub submitted_hits: i32,
+            #[observe]
+            pub scroll_y: Fixed,
+        }
+
+        #[model]
+        impl EventLog {
+            pub fn new() -> Self {
+                Self {
+                    pinch_scale: Fixed::ZERO,
+                    rot_angle: Fixed::ZERO,
+                    drag_dx: Fixed::ZERO,
+                    drag_dy: Fixed::ZERO,
+                    lifecycle_hits: 0,
+                    submitted_hits: 0,
+                    scroll_y: Fixed::ZERO,
+                }
+            }
+
+            pub fn on_pinch(&mut self, s: Fixed) {
+                self.pinch_scale = s;
+            }
+
+            pub fn on_rotate(&mut self, a: Fixed) {
+                self.rot_angle = a;
+            }
+
+            pub fn on_drag(&mut self, dx: Fixed, dy: Fixed) {
+                self.drag_dx = dx;
+                self.drag_dy = dy;
+            }
+
+            pub fn on_lifecycle(&mut self, delta: i32) {
+                self.lifecycle_hits += delta;
+            }
+
+            pub fn on_submit(&mut self) {
+                self.submitted_hits += 1;
+            }
+
+            pub fn on_scroll(&mut self, y: Fixed) {
+                self.scroll_y = y;
+            }
+        }
+
+        #[compose(export)]
+        pub fn events_panel(log: model!(EventLog)) {
+            ui! {
+                Column (id: "host")
+                    on Suspended { log.on_lifecycle(1); }
+                    on Resumed { log.on_lifecycle(10); }
+                {
+                    View (id: "pad", width: 100, height: 100)
+                        on Tap(2) { log.on_lifecycle(100); }
+                        on Pinch(|ev| { log.on_pinch(ev.scale_delta); })
+                        on Rotate(|ev| { log.on_rotate(ev.angle); })
+                        on DragMove(|ev| { log.on_drag(ev.dx, ev.dy); })
+                    TextInput (id: "editor") on TextEditing::Submitted {
+                        log.on_submit();
+                    }
+                    Scroll (id: "scroller") on ScrollChanged(|ev| {
+                        log.on_scroll(ev.new.y);
+                    })
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile extended events");
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "events_panel", &[])
+        .expect("mount");
+    app.step();
+
+    let pad = app.world.resource::<IdMap>().unwrap().get("pad").unwrap();
+
+    // Dispatch Pinch, Rotate, and DragMove gestures on `pad`
+    mirui::__macro_support::dispatch_entity_gesture(
+        &mut app.world,
+        &GestureEvent::Pinch {
+            x: Fixed::from_int(10),
+            y: Fixed::from_int(20),
+            scale_delta: Fixed64::from(Fixed::from_bits(65536 + 32768)), // 1.5
+            target: pad,
+        },
+        10,
+    )
+    .unwrap();
+    mirui::__macro_support::dispatch_entity_gesture(
+        &mut app.world,
+        &GestureEvent::Rotate {
+            x: Fixed::from_int(10),
+            y: Fixed::from_int(20),
+            angle: Fixed::from_int(45),
+            target: pad,
+        },
+        20,
+    )
+    .unwrap();
+    mirui::__macro_support::dispatch_entity_gesture(
+        &mut app.world,
+        &GestureEvent::DragMove {
+            x: Fixed::from_int(15),
+            y: Fixed::from_int(25),
+            dx: Fixed::from_int(-6),
+            dy: Fixed::from_int(12),
+            target: pad,
+        },
+        30,
+    )
+    .unwrap();
+    mirui::__macro_support::flush_entity_events(&mut app.world).unwrap();
+
+    // Trigger App lifecycle events Suspended (+1) & Resumed (+10)
+    app.suspend();
+    app.resume();
+    app.step();
+
+    let slot_id = app.module_model_slot(mod_id, 0).expect("slot");
+    assert_eq!(
+        app.read_model_field(slot_id, 0)
+            .unwrap()
+            .as_fixed()
+            .unwrap(),
+        Fixed::from_bits(65536 + 32768)
+    );
+    assert_eq!(
+        app.read_model_field(slot_id, 1)
+            .unwrap()
+            .as_fixed()
+            .unwrap(),
+        Fixed::from_int(45)
+    );
+    assert_eq!(
+        app.read_model_field(slot_id, 2)
+            .unwrap()
+            .as_fixed()
+            .unwrap(),
+        Fixed::from_int(-6)
+    );
+    assert_eq!(
+        app.read_model_field(slot_id, 3)
+            .unwrap()
+            .as_fixed()
+            .unwrap(),
+        Fixed::from_int(12)
+    );
+    assert_eq!(
+        app.read_model_field(slot_id, 4).unwrap().as_i32().unwrap(),
+        11
+    );
+
+    // Unload module -> subsequent App lifecycle notifications must NOT crash or fire stale callbacks
+    assert!(app.unload_mirx(mod_id));
+    app.suspend();
+    app.resume();
+    app.step();
+}
+
+#[test]
+fn paragraph_style_chains_page_transition_and_mirror_of_forward_target() {
+    use mirui::anim::{TweenConfig, ease};
+    use mirui::ui::widgets::mirror::MirrorOf;
+    use mirui::ui::widgets::navigation::{PageDirection, PageTransition};
+    use mirui::ui::widgets::page_view::PageView;
+    use mirui::ui::widgets::{
+        ParagraphStyle, TextAlign, TextDirection, TextOverflow, TextVerticalAlign, TextWrap,
+    };
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[compose(export)]
+        pub fn rich_widgets() {
+            ui! {
+                Column {
+                    MirrorOf (id: "refl", source: "later_card", fade: 180)
+                    Column (id: "later_card", width: 80, height: 40) [
+                        IgnoreHitTest,
+                    ]
+                    Text (
+                        id: "rich_txt",
+                        paragraph: ParagraphStyle::label()
+                            .with_align(TextAlign::End)
+                            .with_vertical_align(TextVerticalAlign::Start)
+                            .with_wrap(TextWrap::Grapheme)
+                            .with_overflow(TextOverflow::Ellipsis)
+                            .with_max_lines(2)
+                            .with_line_height(14)
+                            .with_direction(TextDirection::RightToLeft),
+                        "Styled"
+                    )
+                    PageView (
+                        id: "pv_tr",
+                        transition: PageTransition::slide(TweenConfig::new(250, &ease::IN_OUT_CUBIC))
+                            .with_direction(PageDirection::Backward)
+                    )
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default())
+        .expect("compile ParagraphStyle chains + PageTransition + MirrorOf");
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "rich_widgets", &[])
+        .expect("mount");
+    app.step();
+
+    let id_map = app.world.resource::<IdMap>().unwrap();
+    let refl_e = id_map.get("refl").unwrap();
+    let card_e = id_map.get("later_card").unwrap();
+    let txt_e = id_map.get("rich_txt").unwrap();
+    let pv_e = id_map.get("pv_tr").unwrap();
+
+    // Forward-referenced MirrorOf target & fade + `[IgnoreHitTest]` enchant!
+    let mirror = app.world.get::<MirrorOf>(refl_e).expect("MirrorOf");
+    assert_eq!(mirror.source, card_e);
+    assert_eq!(mirror.fade, 180);
+    assert!(app.world.has::<mirui::ui::IgnoreHitTest>(card_e));
+
+    // Chained ParagraphStyle matches exact mirui struct!
+    let expected_para = ParagraphStyle::label()
+        .with_align(TextAlign::End)
+        .with_vertical_align(TextVerticalAlign::Start)
+        .with_wrap(TextWrap::Grapheme)
+        .with_overflow(TextOverflow::Ellipsis)
+        .with_max_lines(2)
+        .with_line_height(14)
+        .with_direction(TextDirection::RightToLeft);
+    assert_eq!(
+        app.world.get::<Text>(txt_e).unwrap().paragraph(),
+        &expected_para
+    );
+
+    // PageTransition matches exact mirui struct!
+    let expected_tr = PageTransition::slide(TweenConfig::new(250, &ease::IN_OUT_CUBIC))
+        .with_direction(PageDirection::Backward);
+    assert!(
+        app.world.get::<PageView<u32>>(pv_e).unwrap().transition == expected_tr,
+        "PageView transition mismatch"
+    );
+}
+
+#[test]
+fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[compose(export)]
+        pub fn fmt_panel(f_pos: Fixed, f_neg: Fixed, n: i32, hex_v: u32, bin_v: u32) {
+            ui! {
+                Column {
+                    Text (
+                        id: "fmt_out",
+                        capacity: 64,
+                        ${ format_args!("{:.2}|{:.1}|{:+05}|{:04x}|{:X}|{:08b}", f_pos, f_neg, n, hex_v, hex_v, bin_v) }
+                    )
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile extended format_args");
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(
+        root,
+        mod_id,
+        "fmt_panel",
+        &[
+            Val::fixed(Fixed::from_bits(65536 + 32768)),  // 1.5
+            Val::fixed(Fixed::from_bits(-65536 - 16384)), // -1.25 -> rounds to -1.3 at .1
+            Val::i32(7),
+            Val::u32(0x00ff),
+            Val::u32(0b1010),
+        ],
+    )
+    .expect("mount");
+    app.step();
+
+    assert_eq!(
+        text_of(&app.world, "fmt_out").as_deref(),
+        Some("1.50|-1.3|+0007|00ff|FF|00001010")
+    );
 }

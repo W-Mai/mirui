@@ -175,3 +175,20 @@ pub fn install_entity_event<E, C>(
         crate::warn!(target: "mirui::event::install", "entity event binding skipped: {:?}", error);
     }
 }
+
+/// Install a generated app-level notification binding (e.g. `Started`, `Resumed`, `Suspended`, `Quit`).
+#[doc(hidden)]
+pub fn install_app_event<E>(
+    world: &mut World,
+    key: EventKey<E>,
+    callback: EventCallback<E, super::callback::AppContext>,
+) where
+    E: Event<Options = ()>,
+    E::Route: super::contract::AppRoute,
+    E::Source: super::contract::AppEventSource,
+    <E::Route as super::contract::EventRoute>::Decision: super::listeners::ListenerDecision,
+{
+    if let Err(error) = super::runtime::install_app(world, key, callback) {
+        crate::warn!(target: "mirui::event::install", "app event binding skipped: {:?}", error);
+    }
+}

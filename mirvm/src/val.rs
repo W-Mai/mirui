@@ -576,19 +576,35 @@ impl ScratchBuf {
     /// Format one integer with optional zero-padding width (e.g. `{:04}` -> `width = 4`),
     /// never exceeding pre-allocated capacity (0 heap allocations).
     pub fn write_i32_padded(&mut self, value: i32, zero_pad_width: u8) -> Result<(), VmError> {
+        let flags = if zero_pad_width > 0 { 1 << 3 } else { 0 };
+        self.write_i32_formatted(value, zero_pad_width, flags)
+    }
+
+    pub fn write_i32_formatted(&mut self, value: i32, width: u8, flags: u8) -> Result<(), VmError> {
         let mut writer = BoundedBufWriter {
             buf: &mut self.bytes,
             overflowed: false,
         };
-        let res = if zero_pad_width > 0 {
-            write!(
-                writer,
-                "{:0width$}",
-                value,
-                width = usize::from(zero_pad_width)
-            )
-        } else {
-            write!(writer, "{value}")
+        let zero_pad = (flags & (1 << 3)) != 0;
+        let sign_plus = (flags & (1 << 4)) != 0;
+        let kind = (flags >> 5) & 0x03;
+        let w = usize::from(width);
+        let res = match (kind, zero_pad, sign_plus, w > 0) {
+            (1, true, _, true) => write!(writer, "{value:0w$x}"),
+            (1, false, _, true) => write!(writer, "{value:w$x}"),
+            (1, _, _, false) => write!(writer, "{value:x}"),
+            (2, true, _, true) => write!(writer, "{value:0w$X}"),
+            (2, false, _, true) => write!(writer, "{value:w$X}"),
+            (2, _, _, false) => write!(writer, "{value:X}"),
+            (3, true, _, true) => write!(writer, "{value:0w$b}"),
+            (3, false, _, true) => write!(writer, "{value:w$b}"),
+            (3, _, _, false) => write!(writer, "{value:b}"),
+            (_, true, true, true) => write!(writer, "{value:+0w$}"),
+            (_, true, false, true) => write!(writer, "{value:0w$}"),
+            (_, false, true, true) => write!(writer, "{value:+w$}"),
+            (_, false, false, true) => write!(writer, "{value:w$}"),
+            (_, _, true, false) => write!(writer, "{value:+}"),
+            (_, _, false, false) => write!(writer, "{value}"),
         };
         if res.is_err() || writer.overflowed {
             return Err(VmError::ScratchBufferOverflow);
@@ -597,19 +613,35 @@ impl ScratchBuf {
     }
 
     pub fn write_u32_padded(&mut self, value: u32, zero_pad_width: u8) -> Result<(), VmError> {
+        let flags = if zero_pad_width > 0 { 1 << 3 } else { 0 };
+        self.write_u32_formatted(value, zero_pad_width, flags)
+    }
+
+    pub fn write_u32_formatted(&mut self, value: u32, width: u8, flags: u8) -> Result<(), VmError> {
         let mut writer = BoundedBufWriter {
             buf: &mut self.bytes,
             overflowed: false,
         };
-        let res = if zero_pad_width > 0 {
-            write!(
-                writer,
-                "{:0width$}",
-                value,
-                width = usize::from(zero_pad_width)
-            )
-        } else {
-            write!(writer, "{value}")
+        let zero_pad = (flags & (1 << 3)) != 0;
+        let sign_plus = (flags & (1 << 4)) != 0;
+        let kind = (flags >> 5) & 0x03;
+        let w = usize::from(width);
+        let res = match (kind, zero_pad, sign_plus, w > 0) {
+            (1, true, _, true) => write!(writer, "{value:0w$x}"),
+            (1, false, _, true) => write!(writer, "{value:w$x}"),
+            (1, _, _, false) => write!(writer, "{value:x}"),
+            (2, true, _, true) => write!(writer, "{value:0w$X}"),
+            (2, false, _, true) => write!(writer, "{value:w$X}"),
+            (2, _, _, false) => write!(writer, "{value:X}"),
+            (3, true, _, true) => write!(writer, "{value:0w$b}"),
+            (3, false, _, true) => write!(writer, "{value:w$b}"),
+            (3, _, _, false) => write!(writer, "{value:b}"),
+            (_, true, true, true) => write!(writer, "{value:+0w$}"),
+            (_, true, false, true) => write!(writer, "{value:0w$}"),
+            (_, false, true, true) => write!(writer, "{value:+w$}"),
+            (_, false, false, true) => write!(writer, "{value:w$}"),
+            (_, _, true, false) => write!(writer, "{value:+}"),
+            (_, _, false, false) => write!(writer, "{value}"),
         };
         if res.is_err() || writer.overflowed {
             return Err(VmError::ScratchBufferOverflow);
@@ -618,11 +650,86 @@ impl ScratchBuf {
     }
 
     pub fn write_fixed(&mut self, value: Fixed) -> Result<(), VmError> {
+        self.write_fixed_formatted(value, 0, 0)
+    }
+
+    /// Format a Q16.16 `Fixed` with optional precision (`.0`..=`.6`), sign (`+`), and width
+    /// using pure integer arithmetic (zero float, zero heap allocations).
+    pub fn write_fixed_formatted(
+        &mut self,
+        value: Fixed,
+        width: u8,
+        flags: u8,
+    ) -> Result<(), VmError> {
+        let prec_raw = flags & 0x07;
+        let sign_plus = (flags & (1 << 4)) != 0;
+        let zero_pad = (flags & (1 << 3)) != 0;
         let mut writer = BoundedBufWriter {
             buf: &mut self.bytes,
             overflowed: false,
         };
-        let res = write!(writer, "{value}");
+        if prec_raw == 0 && !sign_plus && width == 0 {
+            let res = write!(writer, "{value}");
+            if res.is_err() || writer.overflowed {
+                return Err(VmError::ScratchBufferOverflow);
+            }
+            return Ok(());
+        }
+        let prec = if prec_raw == 0 { 2 } else { prec_raw - 1 };
+        let bits = value.to_bits();
+        let neg = bits < 0;
+        let abs = i64::from(bits).unsigned_abs();
+        let scale = 10u64.pow(u32::from(prec));
+        let scaled = (abs.saturating_mul(scale).saturating_add(32_768)) >> 16;
+        let int_part = scaled / scale;
+        let frac_part = scaled % scale;
+        let sign_str = if neg {
+            "-"
+        } else if sign_plus {
+            "+"
+        } else {
+            ""
+        };
+        let frac_digits = usize::from(prec);
+        let res = if width > 0 {
+            let int_digits = if int_part == 0 {
+                1
+            } else {
+                let mut n = int_part;
+                let mut d = 0usize;
+                while n > 0 {
+                    n /= 10;
+                    d += 1;
+                }
+                d
+            };
+            let total_len =
+                sign_str.len() + int_digits + if frac_digits > 0 { 1 + frac_digits } else { 0 };
+            let pad = usize::from(width).saturating_sub(total_len);
+            let mut ok = Ok(());
+            if zero_pad {
+                ok = ok.and_then(|_| writer.write_str(sign_str));
+                for _ in 0..pad {
+                    ok = ok.and_then(|_| writer.write_str("0"));
+                }
+            } else {
+                for _ in 0..pad {
+                    ok = ok.and_then(|_| writer.write_str(" "));
+                }
+                ok = ok.and_then(|_| writer.write_str(sign_str));
+            }
+            ok.and_then(|_| {
+                if frac_digits > 0 {
+                    write!(writer, "{int_part}.{frac_part:0frac_digits$}")
+                } else {
+                    write!(writer, "{int_part}")
+                }
+            })
+        } else if frac_digits > 0 {
+            write!(writer, "{sign_str}{int_part}.{frac_part:0frac_digits$}")
+        } else {
+            write!(writer, "{sign_str}{int_part}")
+        };
         if res.is_err() || writer.overflowed {
             return Err(VmError::ScratchBufferOverflow);
         }
