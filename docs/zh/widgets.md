@@ -41,8 +41,8 @@
 | 控件 | 核心事件 | 常用属性 |
 | --- | --- | --- |
 | **`Button`** | `on Tap` | 文本或子节点内容、`normal_color`、`pressed_color`、`text_color`、`ButtonSize`、`StylePreset<Button>`。 |
-| **`Switch`** | `on Toggled`（`event.checked`） | 带滑动动画的二态拨动开关，接受 `checked: bool`。 |
-| **`Checkbox`** | `on Toggled`（`event.checked`） | 方形复选框，接受 `checked: bool`。 |
+| **`Switch`** | `on Toggled`（`event.now`） | 带滑动动画的二态拨动开关，接受 `on: bool`。 |
+| **`Checkbox`** | `on Toggled`（`event.now`） | 方形复选框，接受 `checked: bool`。 |
 | **`Slider`** | `on ValueChanged`（`event.new`） | 连续 `Fixed` 区间（`min`、`max`、`value`），同时响应指针拖拽、旋钮与方向键步进。 |
 | **`TextInput`** | `TextEditing`、`on Key`、剪贴板请求 | 由 `TextDocument` 与 `Placeholder` 驱动的单行/多行文本输入框（详见 [文本编辑与输入法](text-editing.md)）。 |
 
@@ -53,8 +53,8 @@ use mirui::ui::widgets::{Button, Checkbox, ProgressBar, Slider, Switch};
 ui! {
     Column (padding: 14, gap: 10) {
         Row (gap: 10, align: AlignItems::Center) {
-            Switch (checked: ${ state.enabled() }) on Toggled { state.set_enabled(event.checked); }
-            Checkbox (checked: ${ state.agree() }) on Toggled { state.set_agree(event.checked); }
+            Switch (on: ${ state.enabled() }) on Toggled { state.set_enabled(event.now); }
+            Checkbox (checked: ${ state.agree() }) on Toggled { state.set_agree(event.now); }
         }
         Slider (
             frame: (Dimension::FULL, 24),

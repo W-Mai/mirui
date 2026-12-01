@@ -41,8 +41,8 @@ Note that `App::spawn_root()` uses `FlexDirection::Stack` + `AlignItems::Stretch
 | Widget | Primary Events | Key Props |
 | --- | --- | --- |
 | **`Button`** | `on Tap` | Label text or child content, `normal_color`, `pressed_color`, `text_color`, `ButtonSize`, `StylePreset<Button>`. |
-| **`Switch`** | `on Toggled` (`event.checked`) | Binary toggle pill with animated thumb; accepts `checked: bool`. |
-| **`Checkbox`** | `on Toggled` (`event.checked`) | Square checkmark toggle; accepts `checked: bool`. |
+| **`Switch`** | `on Toggled` (`event.now`) | Binary toggle pill with animated thumb; accepts `on: bool`. |
+| **`Checkbox`** | `on Toggled` (`event.now`) | Square checkmark toggle; accepts `checked: bool`. |
 | **`Slider`** | `on ValueChanged` (`event.new`) | Continuous `Fixed` range (`min`, `max`, `value`) supporting pointer drag and rotary/keyboard steps. |
 | **`TextInput`** | `TextEditing`, `on Key`, clipboard requests | Single-line or multi-line editable text backed by `TextDocument` and `Placeholder` (see [Text editing](text-editing.md)). |
 
@@ -53,8 +53,8 @@ use mirui::ui::widgets::{Button, Checkbox, ProgressBar, Slider, Switch};
 ui! {
     Column (padding: 14, gap: 10) {
         Row (gap: 10, align: AlignItems::Center) {
-            Switch (checked: ${ state.enabled() }) on Toggled { state.set_enabled(event.checked); }
-            Checkbox (checked: ${ state.agree() }) on Toggled { state.set_agree(event.checked); }
+            Switch (on: ${ state.enabled() }) on Toggled { state.set_enabled(event.now); }
+            Checkbox (checked: ${ state.agree() }) on Toggled { state.set_agree(event.now); }
         }
         Slider (
             frame: (Dimension::FULL, 24),

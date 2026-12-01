@@ -1,5 +1,9 @@
 use mirui::core::storage::{FileStorage, Storage};
-use mirui::prelude::App;
+use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+use mirui::prelude::{App, Fixed};
+use mirui::surface::{InputEvent, PointerKind};
+use mirui::ui::ComputedRect;
+use mirui::ui::widgets::Button;
 use mirui_first_app::{Chapter, Recipe, install, install_named_recipe};
 
 #[test]
@@ -88,4 +92,173 @@ fn collection_updates_keep_stable_identity_and_restore() {
     assert_eq!((tasks.completed(), tasks.total()), (2, 3));
     restored.render().unwrap();
     std::fs::remove_file(filename).unwrap();
+}
+
+#[test]
+fn new_recipes_buttons_are_visible_and_responsive() {
+    let cases = [
+        ("audio-synth", 210_u16, 6usize),
+        ("sprite-stack-demo", 230, 3),
+        ("theme-i18n", 220, 2),
+        ("mirx-preview", 190, 2),
+        ("surface-scale", 220, 2),
+        ("timing-probe", 190, 3),
+        ("template-preview", 210, 2),
+        ("effects-glass", 230, 1),
+        ("vector-paint", 200, 2),
+        ("controls-gallery", 230, 1),
+    ];
+
+    let mut failures = Vec::new();
+    for (name, h, expected_buttons) in cases {
+        for (dark, w) in [(false, 470_u16), (true, 290_u16)] {
+            let mut app = App::headless(w, h);
+            app.set_theme(if dark { "dark" } else { "light" }).unwrap();
+            install_named_recipe(&mut app, Recipe::parse(name).unwrap(), false, None);
+            app.add_system(sim_input_system::system());
+            assert!(!app.tick(), "{name}@{w}x{h} tick 1");
+            app.render().unwrap();
+
+            let buttons: Vec<_> = app
+                .world
+                .query::<Button>()
+                .iter()
+                .map(|(e, _)| {
+                    let r = app
+                        .world
+                        .get::<ComputedRect>(e)
+                        .map(|c| c.0)
+                        .unwrap_or(mirui::prelude::Rect::ZERO);
+                    (e, r)
+                })
+                .collect();
+            if buttons.len() != expected_buttons {
+                failures.push(format!(
+                    "{name}@{w}x{h}: button count {} != expected {expected_buttons}",
+                    buttons.len()
+                ));
+            }
+
+            for (idx, (_entity, rect)) in buttons.iter().enumerate() {
+                if rect.w < Fixed::from_int(24) || rect.h < Fixed::from_int(20) {
+                    failures.push(format!("{name}@{w}x{h} button #{idx} collapsed: {rect:?}"));
+                }
+                if rect.x < Fixed::ZERO
+                    || rect.y < Fixed::ZERO
+                    || rect.x + rect.w > Fixed::from_int(i32::from(w))
+                    || rect.y + rect.h > Fixed::from_int(i32::from(h))
+                {
+                    failures.push(format!(
+                        "{name}@{w}x{h} button #{idx} clipped out of viewport: {rect:?}"
+                    ));
+                }
+            }
+
+            // Use render_dirty() — exact same render path as WebCanvasSurface in browser!
+            let taps_per_button = if name == "effects-glass" { 3 } else { 1 };
+            for (idx, (_entity, rect)) in buttons.iter().enumerate() {
+                // Skip Reset on controls-gallery while already at default state
+                if name == "controls-gallery" {
+                    continue;
+                }
+                for step in 0..taps_per_button {
+                    let before = app
+                        .snapshot()
+                        .unwrap()
+                        .unwrap()
+                        .pixels()
+                        .unwrap()
+                        .unwrap()
+                        .bytes()
+                        .to_vec();
+                    let cx = rect.x + rect.w / Fixed::from_int(2);
+                    let cy = rect.y + rect.h / Fixed::from_int(2);
+                    app.add_resource(SimulatedInput::new(vec![
+                        SimCommand::at(
+                            0,
+                            InputEvent::PointerDown {
+                                id: 0,
+                                kind: PointerKind::Mouse,
+                                x: cx,
+                                y: cy,
+                            },
+                        ),
+                        SimCommand::at(
+                            0,
+                            InputEvent::PointerUp {
+                                id: 0,
+                                kind: PointerKind::Mouse,
+                                x: cx,
+                                y: cy,
+                            },
+                        ),
+                    ]));
+                    assert!(
+                        !app.tick(),
+                        "{name}@{w}x{h} after tap button #{idx} step {step}"
+                    );
+                    app.render_dirty().unwrap();
+                    let after = app
+                        .snapshot()
+                        .unwrap()
+                        .unwrap()
+                        .pixels()
+                        .unwrap()
+                        .unwrap()
+                        .bytes()
+                        .to_vec();
+
+                    // Check custom canvas rect specifically for watch()-backed #[view] recipes
+                    let check_region = match name {
+                        "mirx-preview" => Some((16usize, 40usize, 112usize, 145usize)),
+                        "vector-paint" => Some((14, 40, 130, 154)),
+                        "sprite-stack-demo" => Some((14, 14, usize::from(w) - 14, 165)),
+                        _ => None,
+                    };
+                    if let Some((rx0, ry0, rx1, ry1)) = check_region {
+                        let mut canvas_diff = 0usize;
+                        for y in ry0..ry1.min(usize::from(h)) {
+                            for x in rx0..rx1.min(usize::from(w)) {
+                                let off = (y * usize::from(w) + x) * 4;
+                                if before[off..off + 4] != after[off..off + 4] {
+                                    canvas_diff += 1;
+                                }
+                            }
+                        }
+                        if canvas_diff == 0 {
+                            failures.push(format!(
+                                "{name}@{w}x{h} (dark={dark}) tapping button #{idx} changed ZERO pixels inside custom #[view] canvas under render_dirty()!"
+                            ));
+                        }
+                    }
+
+                    let mut diff_outside_btn = 0usize;
+                    let bx0 = rect.x.to_int().max(0) as usize;
+                    let by0 = rect.y.to_int().max(0) as usize;
+                    let bx1 = (rect.x + rect.w).to_int().min(i32::from(w)) as usize;
+                    let by1 = (rect.y + rect.h).to_int().min(i32::from(h)) as usize;
+                    for y in 0..usize::from(h) {
+                        for x in 0..usize::from(w) {
+                            if x >= bx0 && x < bx1 && y >= by0 && y < by1 {
+                                continue;
+                            }
+                            let off = (y * usize::from(w) + x) * 4;
+                            if before[off..off + 4] != after[off..off + 4] {
+                                diff_outside_btn += 1;
+                            }
+                        }
+                    }
+                    if diff_outside_btn == 0 {
+                        failures.push(format!(
+                            "{name}@{w}x{h} (dark={dark}) tapping button #{idx} step {step} ({rect:?}) changed ZERO pixels outside the button under render_dirty()!"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    if !failures.is_empty() {
+        panic!("Recipe audit failures:\n{}", failures.join("\n"));
+    }
 }
