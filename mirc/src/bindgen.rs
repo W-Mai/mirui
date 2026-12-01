@@ -19,13 +19,15 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let _ = writeln!(out);
     let _ = writeln!(out, "extern crate alloc;");
     let _ = writeln!(out, "use alloc::rc::Rc;");
-    let _ = writeln!(out, "use mirui::ecs::{{Entity, World}};");
+    let _ = writeln!(out, "use mirui::app::{{App, RendererFactory}};");
+    let _ = writeln!(out, "use mirui::ecs::Entity;");
+    let _ = writeln!(out, "use mirui::surface::Surface;");
     let _ = writeln!(out, "use mirui::types::Fixed;");
     let _ = writeln!(out, "use mirvm::error::VmError;");
     let _ = writeln!(out, "use mirvm::model::ModelSlotId;");
     let _ = writeln!(
         out,
-        "use mirvm::runtime::{{FnId, ModuleId, MountId, VmRuntime}};"
+        "use mirvm::runtime::{{FnId, MirvmAppExt, ModuleId, MountId}};"
     );
     let _ = writeln!(out, "use mirvm::val::Val;");
     let _ = writeln!(out);
@@ -50,27 +52,27 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let _ = writeln!(out, "impl Module {{");
     let _ = writeln!(
         out,
-        "    pub fn load(world: &mut World, mirx_bytes: Rc<[u8]>) -> Result<Self, VmError> {{"
+        "    pub fn load<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, mirx_bytes: Rc<[u8]>) -> Result<Self, VmError> {{"
     );
-    let _ = writeln!(
-        out,
-        "        let module_id = VmRuntime::load_mirx(world, mirx_bytes)?;"
-    );
+    let _ = writeln!(out, "        let module_id = app.load_mirx(mirx_bytes)?;");
     let _ = writeln!(out, "        Ok(Self {{ module_id }})");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn reload(&mut self, world: &mut World, new_mirx_bytes: Rc<[u8]>) -> Result<(), VmError> {{"
+        "    pub fn reload<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>, new_mirx_bytes: Rc<[u8]>) -> Result<(), VmError> {{"
     );
     let _ = writeln!(
         out,
-        "        VmRuntime::reload_mirx(world, self.module_id, new_mirx_bytes)"
+        "        app.reload_mirx(self.module_id, new_mirx_bytes)"
     );
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
-    let _ = writeln!(out, "    pub fn unload(self, world: &mut World) -> bool {{");
-    let _ = writeln!(out, "        VmRuntime::unload(world, self.module_id)");
+    let _ = writeln!(
+        out,
+        "    pub fn unload<B: Surface, F: RendererFactory<B>>(self, app: &mut App<B, F>) -> bool {{"
+    );
+    let _ = writeln!(out, "        app.unload_mirx(self.module_id)");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(out, "    pub const fn module_id(&self) -> ModuleId {{");
@@ -84,11 +86,11 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
         let _ = writeln!(out);
         let _ = writeln!(
             out,
-            "    pub fn {accessor}(&self, world: &World) -> Option<{handle_ty}> {{"
+            "    pub fn {accessor}<B: Surface, F: RendererFactory<B>>(&self, app: &App<B, F>) -> Option<{handle_ty}> {{"
         );
         let _ = writeln!(
             out,
-            "        let slot_id = world.resource::<VmRuntime>()?.module_model_slots(self.module_id)?.get({slot_index}).copied()?;"
+            "        let slot_id = app.module_model_slot(self.module_id, {slot_index})?;"
         );
         let _ = writeln!(
             out,
@@ -121,25 +123,33 @@ fn write_compose_method(out: &mut String, compose: &CompiledComposeInfo) {
         let _ = write!(sig_args, ", {param_name}: {rust_ty}");
         val_exprs.push(rust_to_val_expr(param_name, param_ty));
     }
+    let args_slice = if val_exprs.is_empty() {
+        String::from("&[]")
+    } else {
+        format!("&[{}]", val_exprs.join(", "))
+    };
     let _ = writeln!(
         out,
-        "    pub fn {}(&self, world: &mut World, parent: Entity{sig_args}) -> Result<MountId, VmError> {{",
+        "    pub fn {}<B: Surface, F: RendererFactory<B>>(&self, app: &mut App<B, F>, parent: Entity{sig_args}) -> Result<MountId, VmError> {{",
         compose.name
     );
-    if val_exprs.is_empty() {
-        let _ = writeln!(
-            out,
-            "        VmRuntime::mount(world, parent, self.module_id, {:?}, &[])",
-            compose.name
-        );
-    } else {
-        let joined = val_exprs.join(", ");
-        let _ = writeln!(
-            out,
-            "        VmRuntime::mount(world, parent, self.module_id, {:?}, &[{joined}])",
-            compose.name
-        );
-    }
+    let _ = writeln!(
+        out,
+        "        app.mount_mirx(parent, self.module_id, {:?}, {args_slice})",
+        compose.name
+    );
+    let _ = writeln!(out, "    }}");
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "    pub fn {}_into_id<B: Surface, F: RendererFactory<B>>(&self, app: &mut App<B, F>, parent_id: &str{sig_args}) -> Result<MountId, VmError> {{",
+        compose.name
+    );
+    let _ = writeln!(
+        out,
+        "        app.mount_mirx_into_id(parent_id, self.module_id, {:?}, {args_slice})",
+        compose.name
+    );
     let _ = writeln!(out, "    }}");
 }
 
@@ -166,12 +176,12 @@ fn write_model_handle(out: &mut String, model: &CompiledModelInfo) {
         let _ = writeln!(out);
         let _ = writeln!(
             out,
-            "    pub fn {}(&self, world: &World) -> Result<{rust_ty}, VmError> {{",
+            "    pub fn {}<B: Surface, F: RendererFactory<B>>(&self, app: &App<B, F>) -> Result<{rust_ty}, VmError> {{",
             field.name
         );
         let _ = writeln!(
             out,
-            "        let val = world.resource::<VmRuntime>().ok_or(VmError::ModuleNotFound)?.get_model_slot(self.slot_id).ok_or(VmError::ModelSlotNotFound)?.load_untracked({field_idx})?;"
+            "        let val = app.read_model_field(self.slot_id, {field_idx})?;"
         );
         let _ = writeln!(out, "        {extract}");
         let _ = writeln!(out, "    }}");
@@ -187,26 +197,22 @@ fn write_model_handle(out: &mut String, model: &CompiledModelInfo) {
         }
         let ret_ty = scalar_rust_type(&method.ret_ty_name);
         let ret_extract = val_to_rust_expr("val", &method.ret_ty_name);
+        let args_slice = if val_exprs.is_empty() {
+            String::from("&[]")
+        } else {
+            format!("&[{}]", val_exprs.join(", "))
+        };
         let _ = writeln!(out);
         let _ = writeln!(
             out,
-            "    pub fn {}(&self, world: &mut World{sig_args}) -> Result<{ret_ty}, VmError> {{",
+            "    pub fn {}<B: Surface, F: RendererFactory<B>>(&self, app: &mut App<B, F>{sig_args}) -> Result<{ret_ty}, VmError> {{",
             method.name
         );
-        if val_exprs.is_empty() {
-            let _ = writeln!(
-                out,
-                "        let val = VmRuntime::call(world, self.module_id, FnId({}), &[])?;",
-                method.fn_idx
-            );
-        } else {
-            let joined = val_exprs.join(", ");
-            let _ = writeln!(
-                out,
-                "        let val = VmRuntime::call(world, self.module_id, FnId({}), &[{joined}])?;",
-                method.fn_idx
-            );
-        }
+        let _ = writeln!(
+            out,
+            "        let val = app.call_mirx(self.module_id, FnId({}), {args_slice})?;",
+            method.fn_idx
+        );
         let _ = writeln!(out, "        {ret_extract}");
         let _ = writeln!(out, "    }}");
     }

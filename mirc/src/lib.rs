@@ -11,9 +11,11 @@ pub mod graph;
 pub mod lower;
 pub mod subset;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use mirui_schema::extension::ExtensionSchema;
 use mirvm::format::{BundleAssetKind, CapabilityMask, VerifyLimits, verify_module};
 use mirx::document::EncodeOptions;
 use mirx::meta::{Meta, MetaEntry};
@@ -21,11 +23,38 @@ use mirx::meta::{Meta, MetaEntry};
 pub use error::CompileError;
 pub use lower::CompiledSummary;
 
+/// Co-packaged binary asset embedded alongside `ChunkType::MODULE` inside a `.mirx` package.
+#[derive(Clone, Debug)]
+pub enum BundleAssetSource {
+    /// Decoded `mirx::font::Font` bundled as `ChunkType::FONT` with nominal pixel `size_hint`.
+    Font {
+        name: String,
+        size_hint: u16,
+        font: mirx::font::Font,
+    },
+    /// Packed RGBA8888 image pixels bundled as `ChunkType::IMAGE`.
+    ImageRgba {
+        name: String,
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+    },
+    /// Vector scene bundled as `ChunkType::VECTOR`.
+    Vector {
+        name: String,
+        scene: mirx::scene::Scene,
+    },
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CompileOptions {
     pub module_name: Option<String>,
     /// Optional co-packaged i18n overlay entries: `(locale_tag, key, value)`.
     pub i18n_overlay: Vec<(String, String, String)>,
+    /// Optional co-packaged Font / Image / Vector assets stored alongside `ChunkType::MODULE`.
+    pub bundle_assets: Vec<BundleAssetSource>,
+    /// Optional host plugin extension schemas enabling custom widget, prop, and event lowering.
+    pub extensions: Vec<&'static ExtensionSchema>,
 }
 
 #[derive(Debug)]
@@ -141,10 +170,11 @@ fn finish_compile(
     program: &graph::ProgramIr,
     opts: &CompileOptions,
 ) -> Result<CompileOutput, CompileError> {
-    let mut lowered = lower::lower_program(program)?;
+    let mut lowered = lower::lower_program_with_extensions(program, &opts.extensions)?;
     let bind_rs = bindgen::generate_bind_rs(&lowered.summary);
 
-    let mirx_bytes = if opts.i18n_overlay.is_empty() {
+    let has_assets = !opts.i18n_overlay.is_empty() || !opts.bundle_assets.is_empty();
+    let mirx_bytes = if !has_assets {
         let mut doc = mirx::Document::new();
         doc.push_module(lowered.mrvm_bytes.clone())
             .map_err(|e| CompileError::Encode(format!("{e:?}")))?;
@@ -156,9 +186,50 @@ fn finish_compile(
             .capabilities()
             .union(CapabilityMask::BUNDLE_ASSETS);
         lowered.builder.set_capabilities(caps);
-        lowered
-            .builder
-            .add_bundle_asset(BundleAssetKind::I18n, "i18n_overlay", 1, 0);
+
+        // Chunk 0 is MODULE; subsequent chunks are numbered 1, 2, ... in push order.
+        let mut next_chunk_idx: u16 = 1;
+        if !opts.i18n_overlay.is_empty() {
+            lowered.builder.add_bundle_asset(
+                BundleAssetKind::I18n,
+                "i18n_overlay",
+                next_chunk_idx,
+                0,
+            );
+            next_chunk_idx += 1;
+        }
+        for asset in &opts.bundle_assets {
+            match asset {
+                BundleAssetSource::Font {
+                    name, size_hint, ..
+                } => {
+                    lowered.builder.add_bundle_asset(
+                        BundleAssetKind::Font,
+                        name,
+                        next_chunk_idx,
+                        *size_hint,
+                    );
+                }
+                BundleAssetSource::ImageRgba { name, .. } => {
+                    lowered.builder.add_bundle_asset(
+                        BundleAssetKind::Image,
+                        name,
+                        next_chunk_idx,
+                        0,
+                    );
+                }
+                BundleAssetSource::Vector { name, .. } => {
+                    lowered.builder.add_bundle_asset(
+                        BundleAssetKind::Vector,
+                        name,
+                        next_chunk_idx,
+                        0,
+                    );
+                }
+            }
+            next_chunk_idx += 1;
+        }
+
         lowered.mrvm_bytes = lowered.builder.encode();
         let limits = VerifyLimits {
             allowed_capabilities: CapabilityMask::ALL,
@@ -169,13 +240,46 @@ fn finish_compile(
         let mut doc = mirx::Document::new();
         doc.push_module(lowered.mrvm_bytes.clone())
             .map_err(|e| CompileError::Encode(format!("{e:?}")))?;
-        let entries = opts
-            .i18n_overlay
-            .iter()
-            .map(|(loc, k, v)| MetaEntry::text(format!("{loc}:{k}"), v.clone()))
-            .collect();
-        doc.push_meta(&Meta::from_entries(entries))
-            .map_err(|e| CompileError::Encode(format!("{e:?}")))?;
+        if !opts.i18n_overlay.is_empty() {
+            let entries = opts
+                .i18n_overlay
+                .iter()
+                .map(|(loc, k, v)| MetaEntry::text(format!("{loc}:{k}"), v.clone()))
+                .collect();
+            doc.push_meta(&Meta::from_entries(entries))
+                .map_err(|e| CompileError::Encode(format!("{e:?}")))?;
+        }
+        for asset in &opts.bundle_assets {
+            match asset {
+                BundleAssetSource::Font { font, .. } => {
+                    doc.push_font(font)
+                        .map_err(|e| CompileError::Encode(format!("{e:?}")))?;
+                }
+                BundleAssetSource::ImageRgba {
+                    width,
+                    height,
+                    pixels,
+                    ..
+                } => {
+                    let stride = mirx::image::ColorFormat::RGBA8888
+                        .minimum_stride(*width)
+                        .ok_or_else(|| CompileError::Encode("image stride overflow".into()))?;
+                    let img = mirx::image::ImageAsset::new(
+                        *width,
+                        *height,
+                        mirx::image::ColorFormat::RGBA8888,
+                        stride,
+                        Cow::Borrowed(pixels.as_slice()),
+                    );
+                    doc.push_image(&img)
+                        .map_err(|e| CompileError::Encode(format!("{e:?}")))?;
+                }
+                BundleAssetSource::Vector { scene, .. } => {
+                    doc.push_vector(scene)
+                        .map_err(|e| CompileError::Encode(format!("{e:?}")))?;
+                }
+            }
+        }
         doc.encode(&EncodeOptions::default())
             .map_err(|e| CompileError::Encode(format!("{e:?}")))?
     };

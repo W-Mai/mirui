@@ -24,6 +24,7 @@ pub struct EventBindTarget {
     pub module_id: ModuleId,
     pub fn_id: FnId,
     pub default_model_slot: Option<ModelSlotId>,
+    pub compose_args: [Val; 4],
 }
 
 /// Zero-allocation widget factory registered in [`ModuleRegistry`].

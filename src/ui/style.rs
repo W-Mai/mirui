@@ -10,8 +10,9 @@ mod typography;
 use crate::ui::layout::{AlignItems, FlexDirection, FlexWrap, JustifyContent, Padding, Position};
 use crate::ui::theme::ThemedColor;
 use crate::ui::widgets::{Button, ParagraphStyle, Text};
-use typography::FONT_STACK;
-pub(crate) use typography::{FONT_SIZE, TEXT_COLOR, TypographyDeclarations, metrics_changed};
+pub(crate) use typography::{
+    FONT_SIZE, FONT_STACK, TEXT_COLOR, TypographyDeclarations, metrics_changed,
+};
 pub use typography::{FontSize, Typography};
 
 mod binding;
@@ -19,7 +20,9 @@ pub(crate) use binding::StyleBinding;
 pub use binding::{StyleDefaults, prepare_style_binding};
 
 mod classes;
-pub(crate) use classes::{ClassBinding, StaticClasses, reconcile_classes, replace_classes};
+pub(crate) use classes::{
+    ClassBinding, StaticClasses, reconcile_classes, replace_classes, set_or_replace_classes,
+};
 pub use classes::{
     ClassList, ClassRule, StyleSheet, StyleSheetPlugin, install_classes, prepare_class_binding,
 };

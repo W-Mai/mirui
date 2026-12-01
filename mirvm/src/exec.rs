@@ -22,6 +22,7 @@ pub const MAX_CALL_DEPTH: usize = 16;
 pub struct ExecContext {
     pub layout_values: [Fixed; 4],
     pub event_fields: [Val; 4],
+    pub compose_args: [Val; 4],
     pub self_entity: Option<Entity>,
     pub default_model_slot: Option<ModelSlotId>,
 }
@@ -383,7 +384,15 @@ pub(crate) fn exec_function(
                 frame.push(val)?;
             }
             Op::HostModelCallMethod => {
-                let imp_idx = u16::from(inst.aux);
+                let imp_idx = u16::from(inst.aux & 0x1f);
+                let argc = usize::from(inst.aux >> 5);
+                let mut call_args = [Val::UNIT; 8];
+                if argc > call_args.len() {
+                    return Err(VmError::StackOverflow);
+                }
+                for i in (0..argc).rev() {
+                    call_args[i] = frame.pop()?;
+                }
                 let import = view
                     .get_import(imp_idx)
                     .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
@@ -394,7 +403,7 @@ pub(crate) fn exec_function(
                     .registry
                     .find_host_model(name)
                     .ok_or(VmError::ImportNotLinked { index: imp_idx })?
-                    .call_method(world, inst.imm, &[])?;
+                    .call_method(world, inst.imm, &call_args[..argc])?;
                 frame.push(val)?;
             }
             Op::MakeColorRgba => {
@@ -482,8 +491,23 @@ pub(crate) fn exec_function(
             Op::MountBlueprint => {
                 let parent_val = frame.pop()?;
                 let parent = resolve_entity(parent_val, ctx)?;
-                let spawned = rt.mount_blueprint(world, module_id, parent, inst.imm)?;
+                let mut compose_args = ctx.compose_args;
+                let plain_argc = usize::from(hdr.arity).saturating_sub(1).min(4);
+                for (i, slot) in compose_args.iter_mut().take(plain_argc).enumerate() {
+                    *slot = frame.locals[1 + i];
+                }
+                let spawned =
+                    rt.mount_blueprint(world, module_id, parent, inst.imm, compose_args)?;
                 frame.push(Val::entity(spawned.id, spawned.generation as u16))?;
+            }
+            Op::LoadComposeArg => {
+                let idx = usize::from(inst.aux);
+                let val = ctx
+                    .compose_args
+                    .get(idx)
+                    .copied()
+                    .ok_or(VmError::TypeMismatch)?;
+                frame.push(val)?;
             }
         }
     }
@@ -620,7 +644,9 @@ pub(crate) fn apply_val_to_prop(
     scratch: &ScratchBuf,
 ) -> Result<(), VmError> {
     let dyn_val = match prop_id {
-        PropId::TextContent => DynamicPropValue::Str(resolve_str_val(val, view, scratch)?),
+        PropId::TextContent | PropId::ImageSource | PropId::Class | PropId::FontFamily => {
+            DynamicPropValue::Str(resolve_str_val(val, view, scratch)?)
+        }
         PropId::Visible | PropId::SwitchOn | PropId::CheckboxChecked => {
             DynamicPropValue::Bool(val.as_bool()?)
         }

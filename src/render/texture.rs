@@ -858,6 +858,45 @@ impl Texture<'static> {
         Self::load_image(options, || Ok(image))
     }
 
+    /// Decodes a MIRX image from any borrowed lifetime into owned `'static` storage.
+    pub fn from_mirx_image_owned(
+        image: mirx::image::ImageRef<'_>,
+        options: MirxTextureOptions,
+    ) -> Result<Self, MirxLoadError> {
+        let request = options.decode_request();
+        request.validate_reconstruction()?;
+        if request.output() != mirx::image::MemoryPlacement::Cpu
+            || request.workspace() != mirx::image::MemoryPlacement::Cpu
+        {
+            return Err(MirxLoadError::ExternalMemoryRequired);
+        }
+        let group_count = image.encoded().map_or(0, |img| img.group_count());
+        let mut group_slots = alloc::vec![None; group_count];
+        let plan = Self::plan_image(image, options, &mut group_slots)?;
+        let output_len = plan.output_len();
+        let output_alignment = plan.output_alignment();
+        let workspace_len = plan.workspace_len();
+        let workspace_alignment = plan.workspace_alignment();
+        let mut output = AlignedBytes::zeroed(
+            output_len,
+            usize::try_from(output_alignment.get()).expect("u32 fits usize"),
+        )
+        .ok_or(MirxLoadError::AllocationSizeOverflow)?;
+        let mut workspace = AlignedBytes::zeroed(
+            workspace_len,
+            usize::try_from(workspace_alignment.get()).expect("u32 fits usize"),
+        )
+        .ok_or(MirxLoadError::AllocationSizeOverflow)?;
+        let decoded = plan.decode_into(output.as_mut_slice(), workspace.as_mut_slice())?;
+        let layout = decoded.pixel_layout().map_err(MirxLoadError::Texture)?;
+        if let TexBuf::Indexed(_, _) = decoded.buf {
+            return Err(MirxLoadError::UnsupportedLayout(
+                image.surface().sample_layout(),
+            ));
+        }
+        Ok(Self::from_layout(TexBuf::Aligned(output), layout, false))
+    }
+
     fn load_image(
         options: MirxTextureOptions,
         image: impl FnOnce() -> Result<mirx::image::ImageRef<'static>, MirxLoadError>,

@@ -81,9 +81,11 @@ fn compiles_and_executes_counter_with_style_format_and_hot_reload() {
     assert!(!parsed_bind.items.is_empty());
     assert!(out_v1.bind_rs.contains("pub struct Module"));
     assert!(out_v1.bind_rs.contains("pub struct CounterHandle"));
-    assert!(out_v1.bind_rs.contains("pub fn inc("));
-    assert!(out_v1.bind_rs.contains("pub fn panel("));
-    assert!(!out_v1.bind_rs.contains("pub fn internal_tag("));
+    assert!(out_v1.bind_rs.contains("pub fn inc<"));
+    assert!(out_v1.bind_rs.contains("pub fn panel<"));
+    assert!(out_v1.bind_rs.contains("pub fn panel_into_id<"));
+    assert!(!out_v1.bind_rs.contains("World"));
+    assert!(!out_v1.bind_rs.contains("pub fn internal_tag<"));
 
     // Inspect compiled .mirx
     let report = inspect_mirx(&out_v1.mirx_bytes).expect("inspect mirx");
@@ -589,4 +591,580 @@ fn reactive_if_and_match_branches_toggle_visibility_without_remount() {
     assert!(!is_visible(&app.world, "m_zero"));
     assert!(!is_visible(&app.world, "m_one_two"));
     assert!(is_visible(&app.world, "m_other"));
+}
+
+#[test]
+fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
+    use mirc::BundleAssetSource;
+    use mirui::core::i18n::{I18n, Locale};
+    use mirui::core::resource::ResourceManager;
+    use mirui::render::font::FontManager;
+    use mirui::render::path::Path as VectorPath;
+    use mirui::render::raster::FillRule;
+    use mirui::render::scene::{Paint, SceneOp};
+    use mirui::render::texture::Texture;
+    use mirui::types::{Color, Point, Transform};
+    use mirui::ui::widgets::{Image, ImageSource};
+    use mirvm::runtime::MirvmAppExt;
+
+    let default_font_mirx = include_bytes!("../../src/render/font/assets/default.mirx");
+    let reader = mirx::Reader::open(default_font_mirx).expect("open font mirx");
+    let font_chunk = reader
+        .chunks()
+        .find(|c| c.chunk_type() == mirx::ChunkType::FONT)
+        .expect("font chunk");
+    let bundled_font = mirx::font::Font::decode(font_chunk.payload()).expect("decode font");
+
+    let mut path = VectorPath::new();
+    path.move_to(Point::new(Fixed::from_int(2), Fixed::from_int(2)))
+        .line_to(Point::new(Fixed::from_int(20), Fixed::from_int(12)))
+        .line_to(Point::new(Fixed::from_int(2), Fixed::from_int(22)))
+        .close();
+    let vec_scene = mirx::scene::Scene::from_ops(vec![
+        SceneOp::FillPath {
+            path,
+            transform: Transform::IDENTITY,
+            paint: Paint::Color(Color::rgb(255, 255, 255).into()),
+            opa: 255,
+            fill_rule: FillRule::EvenOdd,
+        }
+        .into(),
+    ]);
+
+    let src = r#"
+        #[model(export)]
+        pub struct AssetState {
+            #[observe]
+            pub version: i32,
+        }
+        #[model]
+        impl AssetState {
+            pub fn new() -> Self { Self { version: 1 } }
+        }
+        #[compose(export)]
+        pub fn asset_view(_s: model!(AssetState)) {
+            ui! {
+                Column {
+                    Image (id: "img_w", src: "emblem_img", frame: (16, 16))
+                    Image (id: "vec_w", src: "bolt_vec", frame: (20, 20), color: ColorToken::Primary)
+                    Text (id: "i18n_w", font: FontToken::dynamic("hud_mono"), t!("bundle.tag"))
+                }
+            }
+        }
+    "#;
+
+    let opts_v1 = CompileOptions {
+        module_name: Some("bundle_v1".into()),
+        i18n_overlay: vec![
+            ("en-US".into(), "bundle.tag".into(), "EN PACK".into()),
+            ("zh-CN".into(), "bundle.tag".into(), "ZH PACK".into()),
+        ],
+        bundle_assets: vec![
+            BundleAssetSource::Font {
+                name: "hud_mono".into(),
+                size_hint: 8,
+                font: bundled_font.clone(),
+            },
+            BundleAssetSource::ImageRgba {
+                name: "emblem_img".into(),
+                width: 4,
+                height: 4,
+                pixels: vec![0xaa; 4 * 4 * 4],
+            },
+            BundleAssetSource::ImageRgba {
+                name: "obsolete_img".into(),
+                width: 2,
+                height: 2,
+                pixels: vec![0x55; 2 * 2 * 4],
+            },
+            BundleAssetSource::Vector {
+                name: "bolt_vec".into(),
+                scene: vec_scene.clone(),
+            },
+        ],
+        extensions: Vec::new(),
+    };
+    let out_v1 = compile_str(src, &opts_v1).expect("compile v1 with all 4 asset kinds");
+
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out_v1.mirx_bytes)).expect("load v1");
+    app.mount_mirx(root, mod_id, "asset_view", &[])
+        .expect("mount v1");
+    app.step();
+
+    // Verify all 4 asset types mounted cleanly
+    let fallback_face_id = app
+        .world
+        .resource::<FontManager>()
+        .unwrap()
+        .load("__nonexistent_fallback__")
+        .get()
+        .face_id();
+    {
+        let fonts = app.world.resource::<FontManager>().unwrap();
+        let loaded_font = fonts.load("hud_mono");
+        assert_ne!(loaded_font.get().face_id(), fallback_face_id);
+    }
+    {
+        let img_mgr = app
+            .world
+            .resource::<ResourceManager<Texture<'static>>>()
+            .unwrap();
+        let emblem = img_mgr.load("emblem_img");
+        assert_eq!((emblem.get().width(), emblem.get().height()), (4, 4));
+        let obsolete = img_mgr.load("obsolete_img");
+        assert_eq!((obsolete.get().width(), obsolete.get().height()), (2, 2));
+    }
+
+    let vec_entity = app.world.resource::<IdMap>().unwrap().get("vec_w").unwrap();
+    assert!(matches!(
+        app.world.get::<Image>(vec_entity).map(|i| &i.src),
+        Some(ImageSource::Vector(_))
+    ));
+    assert!(
+        app.world
+            .resource::<VmRuntime>()
+            .unwrap()
+            .find_vector_asset("bolt_vec")
+            .is_some()
+    );
+
+    let i18n_entity = app
+        .world
+        .resource::<IdMap>()
+        .unwrap()
+        .get("i18n_w")
+        .unwrap();
+    let i18n_ref = app.world.resource::<I18n>();
+    assert_eq!(
+        app.world
+            .get::<Text>(i18n_entity)
+            .unwrap()
+            .resolve(i18n_ref)
+            .as_ref(),
+        "EN PACK"
+    );
+    app.world
+        .resource_mut::<I18n>()
+        .unwrap()
+        .set_locale(Locale::ZhCn);
+    let i18n_ref = app.world.resource::<I18n>();
+    assert_eq!(
+        app.world
+            .get::<Text>(i18n_entity)
+            .unwrap()
+            .resolve(i18n_ref)
+            .as_ref(),
+        "ZH PACK"
+    );
+
+    // Reload to v2 keeping `emblem_img` & `hud_mono`, dropping `obsolete_img`:
+    // same-named retained assets must NOT be clobbered, while obsolete ones ARE removed.
+    let opts_v2 = CompileOptions {
+        module_name: Some("bundle_v2".into()),
+        i18n_overlay: vec![("en-US".into(), "bundle.tag".into(), "EN V2".into())],
+        bundle_assets: vec![
+            BundleAssetSource::Font {
+                name: "hud_mono".into(),
+                size_hint: 8,
+                font: bundled_font,
+            },
+            BundleAssetSource::ImageRgba {
+                name: "emblem_img".into(),
+                width: 8,
+                height: 8,
+                pixels: vec![0xff; 8 * 8 * 4],
+            },
+            BundleAssetSource::Vector {
+                name: "bolt_vec".into(),
+                scene: vec_scene,
+            },
+        ],
+        extensions: Vec::new(),
+    };
+    let out_v2 = compile_str(src, &opts_v2).expect("compile v2");
+    app.reload_mirx(mod_id, Rc::from(out_v2.mirx_bytes))
+        .expect("reload v2");
+    app.step();
+
+    {
+        let img_mgr = app
+            .world
+            .resource::<ResourceManager<Texture<'static>>>()
+            .unwrap();
+        let emblem_v2 = img_mgr.load("emblem_img");
+        assert_eq!((emblem_v2.get().width(), emblem_v2.get().height()), (8, 8));
+        // Obsolete image falls back to 1x1 transparent fallback once removed
+        let obsolete_after = img_mgr.load("obsolete_img");
+        assert_eq!(
+            (obsolete_after.get().width(), obsolete_after.get().height()),
+            (1, 1)
+        );
+        let fonts = app.world.resource::<FontManager>().unwrap();
+        assert_ne!(fonts.load("hud_mono").get().face_id(), fallback_face_id);
+    }
+
+    // Unload module -> ALL 4 co-packaged assets AND model slot storage must be reclaimed!
+    let slot_id = app.module_model_slot(mod_id, 0).expect("slot_id");
+    assert!(app.unload_mirx(mod_id));
+    {
+        let fonts = app.world.resource::<FontManager>().unwrap();
+        assert_eq!(fonts.load("hud_mono").get().face_id(), fallback_face_id);
+        let img_mgr = app
+            .world
+            .resource::<ResourceManager<Texture<'static>>>()
+            .unwrap();
+        let emblem_after = img_mgr.load("emblem_img");
+        assert_eq!(
+            (emblem_after.get().width(), emblem_after.get().height()),
+            (1, 1)
+        );
+    }
+    assert!(
+        app.world
+            .resource::<VmRuntime>()
+            .unwrap()
+            .find_vector_asset("bolt_vec")
+            .is_none()
+    );
+    assert!(
+        app.world
+            .resource::<I18n>()
+            .unwrap()
+            .translate("bundle.tag")
+            .is_none()
+    );
+    assert!(
+        app.world
+            .resource::<VmRuntime>()
+            .unwrap()
+            .get_model_slot(slot_id)
+            .unwrap()
+            .fields
+            .is_empty(),
+        "unloaded model slot should release field storage"
+    );
+}
+
+#[test]
+fn host_model_method_call_forwards_arguments() {
+    use std::cell::RefCell;
+
+    use mirui::ecs::World;
+    use mirvm::linker::HostModelBridge;
+
+    type CallLog = Rc<RefCell<Vec<(u16, Vec<Val>)>>>;
+
+    struct RecordingHostAudio {
+        calls: CallLog,
+    }
+
+    impl HostModelBridge for RecordingHostAudio {
+        fn schema_name(&self) -> &'static str {
+            "HostAudio"
+        }
+
+        fn get_field(&self, _world: &World, _field_idx: u16) -> Result<Val, mirvm::error::VmError> {
+            Ok(Val::i32(0))
+        }
+
+        fn call_method(
+            &self,
+            _world: &mut World,
+            method_idx: u16,
+            args: &[Val],
+        ) -> Result<Val, mirvm::error::VmError> {
+            self.calls.borrow_mut().push((method_idx, args.to_vec()));
+            Ok(Val::UNIT)
+        }
+    }
+
+    let src = r#"
+        #[compose(export)]
+        pub fn audio_panel(audio: model!(mut HostAudio)) {
+            ui! {
+                Column {
+                    Button (id: "apply_btn", "APPLY") on Tap {
+                        audio.set_gain(42, Fixed::from_int(3));
+                    }
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile host method args");
+    let calls = Rc::new(RefCell::new(Vec::new()));
+
+    let mut app = App::headless(200, 100);
+    let root = app.spawn_root().id();
+    VmRuntime::ensure_installed(&mut app.world);
+    app.world
+        .resource_mut::<VmRuntime>()
+        .unwrap()
+        .registry
+        .register_host_model(RecordingHostAudio {
+            calls: Rc::clone(&calls),
+        });
+
+    let mod_id = VmRuntime::load_mirx(&mut app.world, Rc::from(out.mirx_bytes)).expect("load");
+    VmRuntime::mount(&mut app.world, root, mod_id, "audio_panel", &[]).expect("mount");
+    app.step();
+
+    // Invoke the compiled Tap event handler directly (fn 0 is the Tap handler; fn 1 is audio_panel)
+    let tap_fn_idx = 0u16;
+    VmRuntime::call(&mut app.world, mod_id, FnId(tap_fn_idx), &[]).expect("call tap handler");
+
+    let recorded = calls.borrow();
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(
+        recorded[0].1,
+        vec![Val::i32(42), Val::fixed(Fixed::from_int(3))]
+    );
+}
+
+#[test]
+fn extension_schema_widget_prop_and_event_compile_via_mirc() {
+    use mirui::ecs::{Entity, World};
+    use mirui_schema::event::EventRouteKind;
+    use mirui_schema::extension::{
+        EXTENSION_ID_BASE, ExtensionEventDesc, ExtensionPropDesc, ExtensionSchema,
+        ExtensionWidgetDesc,
+    };
+    use mirui_schema::prop::PropValueKind;
+    use mirui_schema::widget::DefaultDirection;
+    use mirvm::linker::{EventBindTarget, spawn_widget_entity};
+    use mirvm::runtime::MirvmAppExt;
+
+    static COMPASS_PROPS: &[ExtensionPropDesc] = &[ExtensionPropDesc {
+        local_id: 1,
+        attr_name: "heading",
+        value_kind: PropValueKind::Fixed,
+        supports_reactive: true,
+        supports_responsive: false,
+    }];
+    static COMPASS_EVENTS: &[ExtensionEventDesc] = &[ExtensionEventDesc {
+        local_id: 1,
+        name: "HeadingChanged",
+        route: EventRouteKind::Notification,
+    }];
+    static COMPASS_WIDGETS: &[ExtensionWidgetDesc] = &[ExtensionWidgetDesc {
+        local_id: 1,
+        name: "CompassDial",
+        primary_attr: None,
+        default_direction: DefaultDirection::Column,
+        greedy_viewport: false,
+        props: COMPASS_PROPS,
+        events: COMPASS_EVENTS,
+    }];
+    static COMPASS_EXT: ExtensionSchema = ExtensionSchema {
+        namespace: "nav",
+        version: 1,
+        widgets: COMPASS_WIDGETS,
+    };
+
+    #[derive(Clone, Copy)]
+    struct CompassComp {
+        heading: Fixed,
+        bound_fn: Option<mirvm::runtime::FnId>,
+    }
+
+    const EXT_WIDGET_ID: u16 = EXTENSION_ID_BASE + 1;
+    const EXT_PROP_ID: u16 = EXTENSION_ID_BASE + 1;
+    const EXT_EVENT_ID: u16 = EXTENSION_ID_BASE + 1;
+
+    fn spawn_compass(world: &mut World, parent: Entity) -> Result<Entity, mirvm::error::VmError> {
+        Ok(spawn_widget_entity(
+            world,
+            parent,
+            DefaultDirection::Column,
+            false,
+            false,
+            |world, e| {
+                world.insert(
+                    e,
+                    CompassComp {
+                        heading: Fixed::ZERO,
+                        bound_fn: None,
+                    },
+                );
+            },
+        ))
+    }
+
+    fn apply_heading(
+        world: &mut World,
+        entity: Entity,
+        val: Val,
+        _view: mirvm::format::ModuleView<'_>,
+        _arena: &mirvm::val::TempArena,
+        _scratch: &mirvm::val::ScratchBuf,
+    ) -> Result<(), mirvm::error::VmError> {
+        let deg = val.as_fixed()?;
+        if let Some(c) = world.get_mut::<CompassComp>(entity) {
+            c.heading = deg;
+        }
+        Ok(())
+    }
+
+    fn bind_heading_changed(
+        world: &mut World,
+        entity: Entity,
+        target: EventBindTarget,
+    ) -> Result<(), mirvm::error::VmError> {
+        if let Some(c) = world.get_mut::<CompassComp>(entity) {
+            c.bound_fn = Some(target.fn_id);
+        }
+        Ok(())
+    }
+
+    let src = r#"
+        #[model(export)]
+        pub struct Nav {
+            #[observe]
+            pub deg: Fixed,
+            #[observe]
+            pub acks: i32,
+        }
+        #[model]
+        impl Nav {
+            pub fn new() -> Self {
+                Self { deg: Fixed::from_int(90), acks: 0 }
+            }
+            pub fn turn(&mut self, next: Fixed) { self.deg = next; }
+            pub fn ack(&mut self) { self.acks += 1; }
+        }
+        #[compose(export)]
+        pub fn nav_view(nav: model!(Nav)) {
+            ui! {
+                CompassDial (id: "dial", heading: ${ nav.deg() }) on HeadingChanged {
+                    nav.ack();
+                }
+            }
+        }
+    "#;
+
+    let opts = CompileOptions {
+        extensions: vec![&COMPASS_EXT],
+        ..CompileOptions::default()
+    };
+    let out = compile_str(src, &opts).expect("compile extension widget via mirc");
+    let turn_fn = out.summary.models[0].methods[0].fn_idx;
+
+    let mut app = App::headless(200, 100);
+    app.register_mirx_widget(EXT_WIDGET_ID, spawn_compass);
+    app.register_mirx_prop_applier(EXT_PROP_ID, apply_heading);
+    app.register_mirx_event_binder(EXT_EVENT_ID, bind_heading_changed);
+
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "nav_view", &[])
+        .expect("mount");
+    app.step();
+
+    let dial = app.world.resource::<IdMap>().unwrap().get("dial").unwrap();
+    let comp = app.world.get::<CompassComp>(dial).expect("CompassComp");
+    assert_eq!(comp.heading, Fixed::from_int(90));
+    let event_fn = comp.bound_fn.expect("HeadingChanged event bound");
+
+    // Mutate heading -> reactive extension prop updates!
+    app.call_mirx(
+        mod_id,
+        mirvm::runtime::FnId(turn_fn),
+        &[Val::fixed(Fixed::from_int(270))],
+    )
+    .expect("turn");
+    mirui::core::reactive::flush_signal_dirty(&mut app.world);
+    assert_eq!(
+        app.world.get::<CompassComp>(dial).unwrap().heading,
+        Fixed::from_int(270)
+    );
+
+    // Trigger bound extension event -> increments Nav.acks!
+    app.call_mirx(mod_id, event_fn, &[]).expect("event");
+    let slot_id = app.module_model_slot(mod_id, 0).unwrap();
+    assert_eq!(
+        app.read_model_field(slot_id, 1).unwrap().as_i32().unwrap(),
+        1
+    );
+}
+
+#[test]
+fn class_attribute_and_runtime_compose_plain_params_work_end_to_end() {
+    use mirui::style;
+    use mirui::types::Color;
+    use mirui::ui::style::StyleSheetPlugin;
+    use mirvm::runtime::MirvmAppExt;
+
+    let src = r#"
+        #[compose(export)]
+        pub fn param_card(code: i32, width_px: i32) {
+            ui! {
+                Column (
+                    id: "card_box",
+                    class: ["card", "accent"],
+                    width: ${ Dimension::px(width_px) },
+                    height: 40
+                ) {
+                    Text (
+                        id: "card_label",
+                        capacity: 32,
+                        class: ${ if code > 5 { "hot" } else { "cool" } },
+                        ${ format_args!("C={:02}", code) }
+                    )
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile class + plain_params");
+    // Verify generated .bind.rs exposes pure App API with plain_params
+    assert!(out.bind_rs.contains("code: i32, width_px: i32"));
+    assert!(!out.bind_rs.contains("World"));
+
+    let mut app = App::headless(240, 120);
+    app.add_plugin(
+        StyleSheetPlugin::new()
+            .class("accent", style!(bg_color: Color::rgb(10, 80, 140)))
+            .class("hot", style!(text_color: Color::rgb(255, 80, 40))),
+    );
+    let root = app.spawn_root().id();
+    let mod_id = app.load_mirx(Rc::from(out.mirx_bytes)).expect("load");
+    app.mount_mirx(root, mod_id, "param_card", &[Val::i32(7), Val::i32(180)])
+        .expect("mount with runtime plain_params");
+    app.step();
+    app.step();
+
+    let box_e = app
+        .world
+        .resource::<IdMap>()
+        .unwrap()
+        .get("card_box")
+        .unwrap();
+    let lbl_e = app
+        .world
+        .resource::<IdMap>()
+        .unwrap()
+        .get("card_label")
+        .unwrap();
+
+    assert_eq!(
+        app.world.get::<Style>(box_e).map(|s| s.layout.width),
+        Some(Dimension::px(180))
+    );
+    assert_eq!(
+        app.world.get::<Style>(box_e).and_then(|s| s.bg_color),
+        Some(mirui::ui::ThemedColor::from(Color::rgb(10, 80, 140)))
+    );
+    assert_eq!(
+        app.world.get::<Style>(lbl_e).and_then(|s| s.text_color),
+        Some(mirui::ui::ThemedColor::from(Color::rgb(255, 80, 40)))
+    );
+    assert_eq!(
+        app.world
+            .get::<Text>(lbl_e)
+            .map(|t| t.resolve(None).into_owned())
+            .as_deref(),
+        Some("C=07")
+    );
 }

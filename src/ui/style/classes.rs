@@ -360,6 +360,21 @@ pub(crate) fn replace_classes(world: &mut World, entity: Entity, names: ClassLis
     queue_member(world, entity);
 }
 
+pub(crate) fn set_or_replace_classes(world: &mut World, entity: Entity, names: ClassList) {
+    if world.get::<Membership>(entity).is_some() {
+        replace_classes(world, entity, names);
+        return;
+    }
+    let defaults = world
+        .get::<crate::ui::Style>(entity)
+        .map(|s| StyleDefaults {
+            direction: s.layout.direction,
+            clip_children: s.clip_children,
+        })
+        .unwrap_or_default();
+    install_classes(world, entity, names, 0, defaults);
+}
+
 pub(super) fn release_inline_fields<W, S: StyleInput<W>>(
     world: &mut World,
     entity: Entity,

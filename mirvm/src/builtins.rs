@@ -16,7 +16,8 @@ use mirui::input::event::press::{PressCancelled, Pressed, Released};
 use mirui::input::event::scroll::ScrollConfig;
 use mirui::types::Fixed;
 use mirui::ui::widgets::{
-    Button, Checkbox, LazyList, ParagraphStyle, ProgressBar, Slider, Switch, Text, TextInput,
+    Button, Checkbox, Icon, Image, LazyList, ParagraphStyle, ProgressBar, Slider, Switch, Text,
+    TextInput,
 };
 use mirui::ui::{HitTarget, IgnoreHitTest};
 use mirui_schema::event::EventId;
@@ -50,6 +51,8 @@ pub fn register_default_widgets(registry: &mut ModuleRegistry) {
     registry.register_widget(WidgetId::ProgressBar as u16, spawn_progress_bar);
     registry.register_widget(WidgetId::TextInput as u16, spawn_text_input);
     registry.register_widget(WidgetId::LazyList as u16, spawn_lazy_list);
+    registry.register_widget(WidgetId::Image as u16, spawn_image);
+    registry.register_widget(WidgetId::Icon as u16, spawn_icon);
 }
 
 /// Register mirui's standard event binders via [`ModuleRegistry::register_event_binder`].
@@ -169,6 +172,18 @@ fn spawn_lazy_list(world: &mut World, parent: Entity) -> Result<Entity, VmError>
     })
 }
 
+fn spawn_image(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Image, |world, e| {
+        world.insert(e, Image::default());
+    })
+}
+
+fn spawn_icon(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Icon, |world, e| {
+        world.insert(e, Icon::default());
+    })
+}
+
 fn mark_interactive(world: &mut World, entity: Entity) {
     world.remove::<IgnoreHitTest>(entity);
     world.insert(entity, HitTarget);
@@ -184,6 +199,7 @@ fn invoke_event_fn(
         let ctx = ExecContext {
             layout_values: [Fixed::ZERO; 4],
             event_fields,
+            compose_args: bind.compose_args,
             self_entity: Some(target_entity),
             default_model_slot: bind.default_model_slot,
         };
@@ -418,6 +434,7 @@ fn bind_create_cell(
                     let ctx = ExecContext {
                         layout_values: [Fixed::ZERO; 4],
                         event_fields: [idx_val, Val::UNIT, Val::UNIT, Val::UNIT],
+                        compose_args: bind.compose_args,
                         self_entity: Some(target),
                         default_model_slot: bind.default_model_slot,
                     };

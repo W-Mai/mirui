@@ -10,7 +10,10 @@ use mirui_ir::style::{StyleEntryIr, StyleIr, parse_style};
 use mirui_ir::ui::{EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui};
 use mirui_schema::color::{ColorTokenId, color_token_by_name};
 use mirui_schema::event::EventId;
-use mirui_schema::prop::PropId;
+use mirui_schema::extension::{
+    EXTENSION_ID_BASE, ExtensionEventDesc, ExtensionPropDesc, ExtensionSchema, ExtensionWidgetDesc,
+};
+use mirui_schema::prop::{PropId, PropValueKind};
 use mirui_schema::schema_abi_fingerprint;
 use mirui_schema::widget::WidgetId;
 use mirvm::format::{
@@ -121,6 +124,7 @@ struct FnMeta {
 struct Lowerer {
     builder: ModuleBuilder,
     capabilities: CapabilityMask,
+    extensions: Vec<&'static ExtensionSchema>,
     consts: BTreeMap<String, ConstValue>,
     enums: BTreeMap<String, (u16, BTreeMap<String, u32>)>,
     models: BTreeMap<String, ModelMeta>,
@@ -136,10 +140,11 @@ struct Lowerer {
 }
 
 impl Lowerer {
-    fn new() -> Self {
+    fn new(extensions: &[&'static ExtensionSchema]) -> Self {
         Self {
             builder: ModuleBuilder::new(),
             capabilities: CapabilityMask::NONE,
+            extensions: extensions.to_vec(),
             consts: BTreeMap::new(),
             enums: BTreeMap::new(),
             models: BTreeMap::new(),
@@ -153,6 +158,37 @@ impl Lowerer {
             bp_count: 0,
             fn_count: 0,
         }
+    }
+
+    fn find_ext_widget(&self, name: &str) -> Option<(u16, &'static ExtensionWidgetDesc)> {
+        for ext in &self.extensions {
+            if let Some(w) = ext.widgets.iter().find(|w| w.name == name) {
+                return Some((EXTENSION_ID_BASE.wrapping_add(w.local_id), w));
+            }
+        }
+        None
+    }
+
+    fn find_ext_prop(
+        widget: &'static ExtensionWidgetDesc,
+        attr_name: &str,
+    ) -> Option<(u16, &'static ExtensionPropDesc)> {
+        widget
+            .props
+            .iter()
+            .find(|p| p.attr_name == attr_name)
+            .map(|p| (EXTENSION_ID_BASE.wrapping_add(p.local_id), p))
+    }
+
+    fn find_ext_event(
+        widget: &'static ExtensionWidgetDesc,
+        ev_name: &str,
+    ) -> Option<(u16, &'static ExtensionEventDesc)> {
+        widget
+            .events
+            .iter()
+            .find(|e| e.name == ev_name)
+            .map(|e| (EXTENSION_ID_BASE.wrapping_add(e.local_id), e))
     }
 
     fn next_synth_name(&mut self, prefix: &str) -> String {
@@ -1129,11 +1165,17 @@ impl Lowerer {
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
-        let wid = node.widget_id.ok_or_else(|| CompileError::Unsupported {
-            detail: format!("unknown widget `{}` in ui! blueprint", node.name),
-        })?;
+        let (widget_id_raw, builtin_wid, ext_widget) = if let Some(wid) = node.widget_id {
+            (wid as u16, Some(wid), None)
+        } else if let Some((ext_id, desc)) = self.find_ext_widget(&node.name.to_string()) {
+            (ext_id, None, Some(desc))
+        } else {
+            return Err(CompileError::Unsupported {
+                detail: format!("unknown widget `{}` in ui! blueprint", node.name),
+            });
+        };
         ops.push(BlueprintOp::SpawnWidget {
-            widget_id: wid as u16,
+            widget_id: widget_id_raw,
         });
 
         // 1. Named ID (`id: "name"` or `id: id(name)`)
@@ -1153,6 +1195,25 @@ impl Lowerer {
             self.lower_style_ir(&style_ir, ops)?;
         }
 
+        // 2b. Style classes (`class: "btn primary"`, `class: ["a", "b"]`, or `class: ${ ... }`)
+        if let Some(classes_attr) = &node.classes {
+            if classes_attr.reactive {
+                let fn_idx =
+                    self.compile_expr_fn("class", &classes_attr.expr, env, ExprTy::Str, None)?;
+                ops.push(BlueprintOp::BindReactiveProp {
+                    prop_id: PropId::Class as u16,
+                    fn_idx,
+                });
+            } else if let Some(raw) = self.eval_class_list_str(&classes_attr.expr, env) {
+                let sidx = self.builder.add_str(&raw);
+                let c = self.builder.add_const(Val::const_str(sidx));
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: PropId::Class as u16,
+                    const_idx: c,
+                });
+            }
+        }
+
         // 3. Scan explicit `capacity: N` first for bounded text
         let mut text_capacity: u16 = 0;
         for attr in &node.attrs {
@@ -1168,7 +1229,10 @@ impl Lowerer {
             match attr {
                 WidgetAttrIr::Capacity(_) | WidgetAttrIr::PreeditCapacity(_) => {}
                 WidgetAttrIr::PrimaryText { expr, reactive } => {
-                    if !*reactive && let Some(s) = self.try_eval_str(expr, env) {
+                    if !*reactive && let Some(i18n_key) = extract_localized_key(expr) {
+                        let str_idx = self.builder.add_str(&i18n_key);
+                        ops.push(BlueprintOp::SetLocalizedText { str_idx });
+                    } else if !*reactive && let Some(s) = self.try_eval_str(expr, env) {
                         let str_idx = self.builder.add_str(&s);
                         ops.push(BlueprintOp::SetStaticText {
                             str_idx,
@@ -1249,13 +1313,19 @@ impl Lowerer {
                     expr,
                     reactive,
                 } => {
-                    let prop_id = match (wid, name.as_str()) {
-                        (WidgetId::Slider, "value") => Some(PropId::SliderValue),
-                        (WidgetId::ProgressBar, "value") => Some(PropId::ProgressValue),
-                        (WidgetId::Switch, "checked" | "on") => Some(PropId::SwitchOn),
-                        (WidgetId::Checkbox, "checked") => Some(PropId::CheckboxChecked),
-                        (WidgetId::LazyList, "items") => Some(PropId::LazyListItems),
-                        (WidgetId::LazyList, "item_extent" | "extent") => {
+                    let prop_id = match (builtin_wid, name.as_str()) {
+                        (Some(WidgetId::Image | WidgetId::Icon), "src") => {
+                            Some(PropId::ImageSource)
+                        }
+                        (Some(WidgetId::Image | WidgetId::Icon), "color") => {
+                            Some(PropId::TextColor)
+                        }
+                        (Some(WidgetId::Slider), "value") => Some(PropId::SliderValue),
+                        (Some(WidgetId::ProgressBar), "value") => Some(PropId::ProgressValue),
+                        (Some(WidgetId::Switch), "checked" | "on") => Some(PropId::SwitchOn),
+                        (Some(WidgetId::Checkbox), "checked") => Some(PropId::CheckboxChecked),
+                        (Some(WidgetId::LazyList), "items") => Some(PropId::LazyListItems),
+                        (Some(WidgetId::LazyList), "item_extent" | "extent") => {
                             Some(PropId::LazyListExtent)
                         }
                         _ => None,
@@ -1268,11 +1338,49 @@ impl Lowerer {
                                 prop_id: pid as u16,
                                 fn_idx,
                             });
+                        } else if pid == PropId::ImageSource
+                            && let Some(token) = self.try_eval_str(expr, env)
+                        {
+                            let sidx = self.builder.add_str(&token);
+                            let c = self.builder.add_const(Val::const_str(sidx));
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: pid as u16,
+                                const_idx: c,
+                            });
                         } else if let Ok(ConstValue::Scalar(val, _)) = self.eval_const_expr(expr) {
                             let val = coerce_const_for_prop(pid, val);
                             let c = self.builder.add_const(val);
                             ops.push(BlueprintOp::SetConstProp {
                                 prop_id: pid as u16,
+                                const_idx: c,
+                            });
+                        }
+                    } else if let Some(ext) = ext_widget
+                        && let Some((ext_prop_id, pdesc)) = Self::find_ext_prop(ext, name)
+                    {
+                        if *reactive {
+                            let expected = expected_ty_for_value_kind(pdesc.value_kind);
+                            let fn_idx = self.compile_expr_fn(name, expr, env, expected, None)?;
+                            ops.push(BlueprintOp::BindReactiveProp {
+                                prop_id: ext_prop_id,
+                                fn_idx,
+                            });
+                        } else if pdesc.value_kind == PropValueKind::Str
+                            && let Some(s) = self.try_eval_str(expr, env)
+                        {
+                            let sidx = self.builder.add_str(&s);
+                            let c = self.builder.add_const(Val::const_str(sidx));
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: ext_prop_id,
+                                const_idx: c,
+                            });
+                        } else if let Ok(ConstValue::Scalar(val, _)) =
+                            self.eval_const_with_env(expr, env)
+                        {
+                            let val = coerce_const_for_value_kind(pdesc.value_kind, val);
+                            let c = self.builder.add_const(val);
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: ext_prop_id,
                                 const_idx: c,
                             });
                         }
@@ -1335,9 +1443,9 @@ impl Lowerer {
             }
         }
 
-        // 5. Events (`on Tap`, `on ValueChanged`, `on Toggled`, `on CreateCell`)
+        // 5. Events (`on Tap`, `on ValueChanged`, `on Toggled`, `on CreateCell`, or extension events)
         for ev in &node.events {
-            self.lower_event_handler(ev, env, ops)?;
+            self.lower_event_handler(ev, ext_widget, env, ops)?;
         }
 
         // 6. Children
@@ -1460,6 +1568,20 @@ impl Lowerer {
                     };
                     ops.push(BlueprintOp::SetGrow {
                         fixed_raw: fixed.to_bits(),
+                    });
+                }
+                return Ok(());
+            }
+            "font" | "font_family" => {
+                if let Some(token) = self
+                    .try_eval_str(expr, env)
+                    .or_else(|| extract_font_token_name(expr))
+                {
+                    let sidx = self.builder.add_str(&token);
+                    let c = self.builder.add_const(Val::const_str(sidx));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::FontFamily as u16,
+                        const_idx: c,
                     });
                 }
                 return Ok(());
@@ -1634,20 +1756,47 @@ impl Lowerer {
         Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
     }
 
+    fn eval_class_list_str(&self, expr: &Expr, env: &ComposeEnv) -> Option<String> {
+        if let Some(s) = self.try_eval_str(expr, env) {
+            return Some(s);
+        }
+        if let Expr::Array(arr) = expr {
+            let mut parts = Vec::with_capacity(arr.elems.len());
+            for elem in &arr.elems {
+                if let Some(s) = self.try_eval_str(elem, env) {
+                    parts.push(s);
+                }
+            }
+            if !parts.is_empty() {
+                return Some(parts.join(" "));
+            }
+        }
+        None
+    }
+
     fn lower_event_handler(
         &mut self,
         ev: &EventHandlerIr,
+        ext_widget: Option<&'static ExtensionWidgetDesc>,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
-        let event_id = ev.event_id.ok_or_else(|| CompileError::Unsupported {
-            detail: format!("unknown event `{}`", ev.name),
-        })?;
-        if event_id == EventId::CreateCell {
-            let fn_idx = self.compile_create_cell_handler(&ev.callback, env)?;
-            ops.push(BlueprintOp::BindCreateCell { fn_idx });
-            return Ok(());
-        }
+        let event_id_raw = if let Some(eid) = ev.event_id {
+            if eid == EventId::CreateCell {
+                let fn_idx = self.compile_create_cell_handler(&ev.callback, env)?;
+                ops.push(BlueprintOp::BindCreateCell { fn_idx });
+                return Ok(());
+            }
+            eid as u16
+        } else if let Some(ext) = ext_widget
+            && let Some((ext_ev_id, _)) = Self::find_ext_event(ext, &ev.name.to_string())
+        {
+            ext_ev_id
+        } else {
+            return Err(CompileError::Unsupported {
+                detail: format!("unknown event `{}`", ev.name),
+            });
+        };
         let (event_param, body_expr) = match &ev.callback {
             Expr::Closure(ExprClosure { inputs, body, .. }) => {
                 let param = inputs.first().and_then(|pat| match pat {
@@ -1666,7 +1815,7 @@ impl Lowerer {
             event_param,
         )?;
         ops.push(BlueprintOp::BindEvent {
-            event_id: event_id as u16,
+            event_id: event_id_raw,
             fn_idx,
         });
         Ok(())
@@ -2012,6 +2161,19 @@ impl<'a> FnCompiler<'a> {
             .cloned()
         {
             return self.emit_const_value(&val);
+        }
+
+        // 2b. Check runtime compose plain parameters (`mount_mirx(..., &[arg0, arg1, ...])`)
+        if let Some((arg_idx, ty)) = self.compose_env.as_ref().and_then(|e| {
+            e.plain_params
+                .iter()
+                .enumerate()
+                .find(|(_, (p, _))| p == &name)
+                .map(|(idx, (_, ty))| (idx, *ty))
+        }) && arg_idx < 4
+        {
+            self.emit(Inst::new(Op::LoadComposeArg, arg_idx as u8, 0));
+            return Ok(ty);
         }
 
         // 3. Local variables
@@ -2468,15 +2630,29 @@ impl<'a> FnCompiler<'a> {
                     return Ok(fty);
                 }
             }
-            // Host model method call
+            // Host model method call (encodes `(imp_idx: 5b) | (argc: 3b << 5)` in `aux`)
             if let Some(ModelBinding::Host(_, imp_idx)) = self
                 .compose_env
                 .as_ref()
                 .and_then(|e| e.model_params.get(&recv))
                 .cloned()
             {
+                if imp_idx >= 32 {
+                    return Err(CompileError::Unsupported {
+                        detail: "module exceeds 32 host model imports".into(),
+                    });
+                }
+                if mc.args.len() > 7 {
+                    return Err(CompileError::Unsupported {
+                        detail: "host model method supports at most 7 arguments".into(),
+                    });
+                }
+                for a in &mc.args {
+                    self.compile_expr(a)?;
+                }
                 let slot = host_field_slot_hint(&mname);
-                self.emit(Inst::new(Op::HostModelCallMethod, imp_idx as u8, slot));
+                let aux = (imp_idx as u8) | ((mc.args.len() as u8) << 5);
+                self.emit(Inst::new(Op::HostModelCallMethod, aux, slot));
                 return Ok(ExprTy::Unknown);
             }
         }
@@ -3002,7 +3178,14 @@ impl<'a> FnCompiler<'a> {
 }
 
 pub fn lower_program(program: &ProgramIr) -> Result<LowerResult, CompileError> {
-    Lowerer::new().lower_program(program)
+    Lowerer::new(&[]).lower_program(program)
+}
+
+pub fn lower_program_with_extensions(
+    program: &ProgramIr,
+    extensions: &[&'static ExtensionSchema],
+) -> Result<LowerResult, CompileError> {
+    Lowerer::new(extensions).lower_program(program)
 }
 
 fn find_ui_macro_in_block(block: &Block) -> Result<Option<UiTreeIr>, CompileError> {
@@ -3131,9 +3314,76 @@ fn expected_ty_for_prop(prop: PropId) -> ExprTy {
         PropId::SwitchOn | PropId::CheckboxChecked | PropId::Visible => ExprTy::Bool,
         PropId::LazyListItems | PropId::FontSize => ExprTy::U32,
         PropId::BackgroundColor | PropId::BorderColor | PropId::TextColor => ExprTy::Color,
-        PropId::TextContent => ExprTy::Str,
+        PropId::TextContent | PropId::ImageSource | PropId::Class | PropId::FontFamily => {
+            ExprTy::Str
+        }
         _ => ExprTy::Unknown,
     }
+}
+
+fn expected_ty_for_value_kind(kind: PropValueKind) -> ExprTy {
+    match kind {
+        PropValueKind::Bool => ExprTy::Bool,
+        PropValueKind::U16 | PropValueKind::U32 | PropValueKind::U64 => ExprTy::U32,
+        PropValueKind::Fixed => ExprTy::Fixed,
+        PropValueKind::ThemedColor | PropValueKind::OptionalThemedColor => ExprTy::Color,
+        PropValueKind::Dimension => ExprTy::Dimension,
+        PropValueKind::FontSize => ExprTy::U32,
+        PropValueKind::Str => ExprTy::Str,
+        _ => ExprTy::Unknown,
+    }
+}
+
+fn coerce_const_for_value_kind(kind: PropValueKind, val: Val) -> Val {
+    match kind {
+        PropValueKind::Fixed => val
+            .as_i32()
+            .map(|i| Val::fixed(Fixed::from_int(i)))
+            .unwrap_or(val),
+        PropValueKind::U16 | PropValueKind::U32 | PropValueKind::U64 | PropValueKind::FontSize => {
+            val.as_i32()
+                .map(|i| Val::u32(i.max(0) as u32))
+                .unwrap_or(val)
+        }
+        _ => val,
+    }
+}
+
+fn extract_localized_key(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Macro(m) if m.mac.path.is_ident("t") => {
+            syn::parse2::<syn::LitStr>(m.mac.tokens.clone())
+                .ok()
+                .map(|s| s.value())
+        }
+        Expr::Call(call) => {
+            if let Expr::Path(p) = call.func.as_ref() {
+                let name = path_to_string(&p.path);
+                if (name.ends_with("Localized::new") || name.ends_with("Localized::dynamic"))
+                    && let Some(Expr::Lit(ExprLit {
+                        lit: Lit::Str(s), ..
+                    })) = call.args.first()
+                {
+                    return Some(s.value());
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn extract_font_token_name(expr: &Expr) -> Option<String> {
+    if let Expr::Call(call) = expr
+        && let Expr::Path(p) = call.func.as_ref()
+        && path_to_string(&p.path).ends_with("FontToken::dynamic")
+        && let Some(Expr::Lit(ExprLit {
+            lit: Lit::Str(s), ..
+        })) = call.args.first()
+    {
+        return Some(s.value());
+    }
+    None
 }
 
 fn coerce_const_for_prop(prop: PropId, val: Val) -> Val {

@@ -896,11 +896,68 @@ pub mod schema_dispatch {
     );
 
     fn apply_image_source(
-        _: &mut World,
-        _: Entity,
-        _: DynamicPropValue<'_>,
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        unsupported(PropId::ImageSource)
+        let DynamicPropValue::Str(token) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::ImageSource,
+            });
+        };
+        Ok(apply_to_world::<prop::ImageSource>(
+            world,
+            entity,
+            crate::ui::widgets::ImageSource::Texture(alloc::borrow::Cow::Owned(
+                alloc::string::String::from(token),
+            )),
+        ))
+    }
+    fn apply_class(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::Str(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::Class,
+            });
+        };
+        let classes: crate::ui::ClassList = raw
+            .split_ascii_whitespace()
+            .map(|name| alloc::borrow::Cow::Owned(alloc::string::String::from(name)))
+            .collect();
+        crate::ui::style::set_or_replace_classes(world, entity, classes);
+        Ok(PropertyChange::Unchanged)
+    }
+    fn apply_font_family(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::Str(token) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::FontFamily,
+            });
+        };
+        let stack = crate::render::font::FontStack::new(crate::render::font::FontToken::dynamic(
+            alloc::string::String::from(token),
+        ));
+        if !world
+            .get::<crate::ui::Style>(entity)
+            .is_some_and(|style| style.font_stack.as_ref() != Some(&stack))
+        {
+            return Ok(PropertyChange::Unchanged);
+        }
+        let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
+            entity,
+            crate::ecs::world::ComponentChangeKind::InheritedStyle(crate::ui::style::FONT_STACK),
+        ) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        style.font_stack = Some(stack);
+        super::invalidate_for_change(world, entity, PropertyChange::Layout);
+        Ok(PropertyChange::Layout)
     }
     fn apply_text_path(
         _: &mut World,
@@ -966,6 +1023,8 @@ pub mod schema_dispatch {
         apply_top,                 // 31: Top
         apply_paragraph,           // 32: Paragraph
         apply_button_normal_color, // 33: ButtonNormalColor
+        apply_class,               // 34: Class
+        apply_font_family,         // 35: FontFamily
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

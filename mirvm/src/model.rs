@@ -160,4 +160,13 @@ impl DynamicModelSlot {
         self.dirty_overflow.clear();
         self.dirty_overflow.resize(overflow_words, 0);
     }
+
+    /// Release field storage when the owning module is unloaded while preserving
+    /// slot indices for other live modules.
+    pub fn release(&mut self) {
+        self.name = String::new();
+        self.fields = Vec::new();
+        self.dirty_low = 0;
+        self.dirty_overflow = Vec::new();
+    }
 }

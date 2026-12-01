@@ -39,6 +39,8 @@ pub enum PropId {
     Top = 31,
     Paragraph = 32,
     ButtonNormalColor = 33,
+    Class = 34,
+    FontFamily = 35,
 }
 
 impl PropId {
@@ -453,6 +455,26 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         effect_role: Display,
         supports_reactive: true,
         supports_responsive: true,
+    },
+    PropDescriptor {
+        id: PropId::Class,
+        rust_name: "Class",
+        attr_name: "class",
+        widgets: &[],
+        value_kind: PropValueKind::Str,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
+    PropDescriptor {
+        id: PropId::FontFamily,
+        rust_name: "FontFamily",
+        attr_name: "font",
+        widgets: &[],
+        value_kind: PropValueKind::Str,
+        effect_role: Display,
+        supports_reactive: false,
+        supports_responsive: false,
     },
 ];
 

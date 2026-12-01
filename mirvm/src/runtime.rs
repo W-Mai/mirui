@@ -8,14 +8,20 @@ use alloc::vec::Vec;
 
 use mirui::__macro_support::{LayoutBinding, with_world, with_world_scope};
 use mirui::app::{App, RendererFactory};
-use mirui::core::i18n::{I18n, Locale, TranslationLayerId};
+use mirui::core::cache::MaxSize;
+use mirui::core::i18n::{I18n, Locale, Localized, TranslationLayerId};
 use mirui::core::reactive::effect_with_widget;
+use mirui::core::resource::ResourceManager;
 use mirui::ecs::{Entity, World};
 use mirui::render::font::{Font, FontManager, FontToken};
+use mirui::render::path::{Path, PathId, PathStore};
+use mirui::render::scene::{SceneOp, codec::decode_scene};
+use mirui::render::texture::{ColorFormat, MirxTextureOptions, Texture};
 use mirui::surface::Surface;
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::layout::Padding;
-use mirui::ui::widgets::Text;
+use mirui::ui::property::{apply_to_world, prop};
+use mirui::ui::widgets::{Icon, ImageSource, Text};
 use mirui::ui::{Children, LayoutAxis, LayoutDependency, NamedId, Style, despawn_subtree};
 use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
@@ -50,6 +56,8 @@ struct ActiveMount {
 struct ScopedAssets {
     i18n_layers: Vec<TranslationLayerId>,
     font_tokens: Vec<String>,
+    image_tokens: Vec<String>,
+    vector_assets: Vec<(String, Option<PathId>, Path)>,
 }
 
 impl ScopedAssets {
@@ -57,16 +65,52 @@ impl ScopedAssets {
         Self {
             i18n_layers: Vec::new(),
             font_tokens: Vec::new(),
+            image_tokens: Vec::new(),
+            vector_assets: Vec::new(),
         }
     }
 
     fn unload(&mut self, world: &mut World) {
+        self.unload_except(world, None);
+    }
+
+    fn unload_except(&mut self, world: &mut World, keep: Option<&ScopedAssets>) {
         if let Some(i18n) = world.resource_mut::<I18n>() {
             for layer in self.i18n_layers.drain(..) {
                 i18n.unregister_layer(layer);
             }
+        } else {
+            self.i18n_layers.clear();
         }
-        self.font_tokens.clear();
+        if let Some(fonts) = world.resource::<FontManager>() {
+            for token in self.font_tokens.drain(..) {
+                let retained = keep.is_some_and(|k| k.font_tokens.iter().any(|t| t == &token));
+                if !retained {
+                    fonts.remove_token(&token);
+                }
+            }
+        } else {
+            self.font_tokens.clear();
+        }
+        if let Some(images) = world.resource::<ResourceManager<Texture<'static>>>() {
+            for token in self.image_tokens.drain(..) {
+                let retained = keep.is_some_and(|k| k.image_tokens.iter().any(|t| t == &token));
+                if !retained {
+                    images.remove_token(&token);
+                }
+            }
+        } else {
+            self.image_tokens.clear();
+        }
+        if let Some(paths) = world.resource_mut::<PathStore>() {
+            for (_, path_id, _) in self.vector_assets.drain(..) {
+                if let Some(id) = path_id {
+                    let _ = paths.remove(id);
+                }
+            }
+        } else {
+            self.vector_assets.clear();
+        }
     }
 }
 
@@ -94,6 +138,7 @@ struct PendingEffect {
     entity: Entity,
     module_id: ModuleId,
     default_model_slot: Option<ModelSlotId>,
+    compose_args: [Val; 4],
     kind: PendingEffectKind,
 }
 
@@ -150,6 +195,20 @@ impl VmRuntime {
         rt
     }
 
+    pub fn find_vector_asset(&self, name: &str) -> Option<&Path> {
+        for module in &self.modules {
+            if let Some((_, _, path)) = module
+                .assets
+                .vector_assets
+                .iter()
+                .find(|(n, _, _)| n == name)
+            {
+                return Some(path);
+            }
+        }
+        None
+    }
+
     pub(crate) fn apply_prop_by_id(
         &self,
         world: &mut World,
@@ -163,6 +222,35 @@ impl VmRuntime {
             return applier(world, entity, val, view, arena, &self.scratch);
         }
         let prop = PropId::from_u16(prop_id).ok_or(VmError::TypeMismatch)?;
+        if prop == PropId::ImageSource {
+            let name = resolve_str_val(val, view, &self.scratch)?;
+            if let Some(path) = self.find_vector_asset(name) {
+                if let Some(icon) = world.get_mut::<Icon>(entity) {
+                    icon.path = path.clone();
+                    world.invalidate_visual(entity);
+                } else {
+                    apply_to_world::<prop::ImageSource>(
+                        world,
+                        entity,
+                        ImageSource::Vector(path.clone()),
+                    );
+                }
+                return Ok(());
+            }
+        }
+        if prop == PropId::TextColor
+            && (world.has::<mirui::ui::widgets::Image>(entity) || world.has::<Icon>(entity))
+        {
+            let color = val.as_themed_color_with(|idx| view.get_str(idx))?;
+            if let Some(img) = world.get_mut::<mirui::ui::widgets::Image>(entity) {
+                img.color = color;
+            }
+            if let Some(icon) = world.get_mut::<Icon>(entity) {
+                icon.color = color;
+            }
+            world.invalidate_visual(entity);
+            return Ok(());
+        }
         apply_val_to_prop(world, entity, prop, val, view, arena, &self.scratch)
     }
 
@@ -440,7 +528,7 @@ impl VmRuntime {
         self.modules[mod_pos].mrvm_bytes = new_mrvm_rc;
         self.modules[mod_pos].model_slots = updated_slots;
         let mut old_assets = old_assets;
-        old_assets.unload(world);
+        old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
 
         // 6. Remount active mounts with the new bytecode.
         for (mount_id, parent, compose_name, args) in remounts {
@@ -509,6 +597,7 @@ impl VmRuntime {
         let ctx = ExecContext {
             layout_values: [Fixed::ZERO; 4],
             event_fields: [Val::UNIT; 4],
+            compose_args: [Val::UNIT; 4],
             self_entity: Some(parent),
             default_model_slot,
         };
@@ -559,6 +648,11 @@ impl VmRuntime {
             self.unmount_inner(world, mid);
         }
         let mut loaded = self.modules.remove(pos);
+        for slot_id in &loaded.model_slots {
+            if let Some(slot) = self.model_slots.get_mut(slot_id.0 as usize) {
+                slot.release();
+            }
+        }
         loaded.assets.unload(world);
         self.registry.unregister_module_exports(module_id);
         true
@@ -571,6 +665,7 @@ impl VmRuntime {
         module_id: ModuleId,
         parent: Entity,
         bp_idx: u16,
+        compose_args: [Val; 4],
     ) -> Result<Entity, VmError> {
         let mrvm_rc = Rc::clone(
             &self
@@ -675,6 +770,7 @@ impl VmRuntime {
                         entity: current,
                         module_id,
                         default_model_slot,
+                        compose_args,
                         kind: PendingEffectKind::Prop {
                             prop_id,
                             fn_id: FnId(fn_idx),
@@ -699,6 +795,7 @@ impl VmRuntime {
                         entity: current,
                         module_id,
                         default_model_slot,
+                        compose_args,
                         kind: PendingEffectKind::Text {
                             fn_id: FnId(fn_idx),
                         },
@@ -745,6 +842,7 @@ impl VmRuntime {
                                     let ctx = ExecContext {
                                         layout_values,
                                         event_fields: [Val::UNIT; 4],
+                                        compose_args,
                                         self_entity: Some(entity),
                                         default_model_slot,
                                     };
@@ -779,6 +877,7 @@ impl VmRuntime {
                             module_id,
                             fn_id: FnId(fn_idx),
                             default_model_slot,
+                            compose_args,
                         },
                     )?;
                 }
@@ -794,6 +893,7 @@ impl VmRuntime {
                             module_id,
                             fn_id: FnId(fn_idx),
                             default_model_slot,
+                            compose_args,
                         },
                     )?;
                 }
@@ -825,6 +925,16 @@ impl VmRuntime {
                         first_spawned = Some(entity);
                     }
                 }
+                BlueprintOp::SetLocalizedText { str_idx } => {
+                    let key = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
+                    let existing_paragraph =
+                        world.get::<Text>(current).map(|t| t.paragraph().clone());
+                    let mut widget = Text::from(Localized::dynamic(String::from(key)));
+                    if let Some(paragraph) = existing_paragraph {
+                        widget = widget.with_paragraph(paragraph);
+                    }
+                    world.insert(current, widget);
+                }
                 BlueprintOp::End => break,
             }
         }
@@ -850,6 +960,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
             let entity = pe.entity;
             let module_id = pe.module_id;
             let default_model_slot = pe.default_model_slot;
+            let compose_args = pe.compose_args;
             match pe.kind {
                 PendingEffectKind::Prop { prop_id, fn_id } => {
                     effect_with_widget(entity, move || {
@@ -862,6 +973,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                     let ctx = ExecContext {
                                         layout_values: [Fixed::ZERO; 4],
                                         event_fields: [Val::UNIT; 4],
+                                        compose_args,
                                         self_entity: Some(entity),
                                         default_model_slot,
                                     };
@@ -889,6 +1001,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                     let ctx = ExecContext {
                                         layout_values: [Fixed::ZERO; 4],
                                         event_fields: [Val::UNIT; 4],
+                                        compose_args,
                                         self_entity: Some(entity),
                                         default_model_slot,
                                     };
@@ -965,6 +1078,9 @@ fn mount_bundle_assets(
                     mirx::reader::PayloadLimits::EMBEDDED,
                 )
                 .map_err(|_| VmError::AssetLoadFailed)?;
+                if world.resource::<FontManager>().is_none() {
+                    world.insert_resource(ResourceManager::new(MaxSize::Unbound, Font::default()));
+                }
                 if let Some(fonts) = world.resource::<FontManager>() {
                     let token = FontToken::dynamic(String::from(name));
                     fonts.add_static(token, font);
@@ -997,7 +1113,46 @@ fn mount_bundle_assets(
                     scoped.i18n_layers.push(layer_id);
                 }
             }
-            BundleAssetKind::Image | BundleAssetKind::Vector => {}
+            BundleAssetKind::Image => {
+                let image = chunk
+                    .image()
+                    .map_err(|_| VmError::AssetLoadFailed)?
+                    .ok_or(VmError::AssetLoadFailed)?;
+                let texture = Texture::from_mirx_image_owned(image, MirxTextureOptions::new())
+                    .map_err(|_| VmError::AssetLoadFailed)?;
+                if world
+                    .resource::<ResourceManager<Texture<'static>>>()
+                    .is_none()
+                {
+                    let fallback =
+                        Texture::from_vec(alloc::vec![0u8; 4], 1, 1, ColorFormat::RGBA8888)
+                            .expect("1x1 transparent fallback");
+                    world.insert_resource(ResourceManager::new(MaxSize::Unbound, fallback));
+                }
+                if let Some(images) = world.resource::<ResourceManager<Texture<'static>>>() {
+                    images.add_static(Cow::Owned(String::from(name)), texture);
+                    scoped.image_tokens.push(String::from(name));
+                }
+            }
+            BundleAssetKind::Vector => {
+                let ops = decode_scene(chunk.payload()).map_err(|_| VmError::AssetLoadFailed)?;
+                let mut cmds = Vec::new();
+                for op in ops {
+                    match op {
+                        SceneOp::FillPath { path, .. } | SceneOp::StrokePath { path, .. } => {
+                            cmds.extend_from_slice(path.commands());
+                        }
+                        _ => {}
+                    }
+                }
+                let path = Path::from_owned(cmds);
+                let path_id = world
+                    .resource_mut::<PathStore>()
+                    .and_then(|store| store.insert(path.clone()).ok());
+                scoped
+                    .vector_assets
+                    .push((String::from(name), path_id, path));
+            }
         }
     }
     Ok(())
@@ -1027,6 +1182,8 @@ pub trait MirvmAppExt {
     -> Result<Val, VmError>;
     fn unmount_mirx(&mut self, mount_id: MountId) -> bool;
     fn unload_mirx(&mut self, module_id: ModuleId) -> bool;
+    fn module_model_slot(&self, module_id: ModuleId, slot_index: usize) -> Option<ModelSlotId>;
+    fn read_model_field(&self, slot_id: ModelSlotId, field_index: u16) -> Result<Val, VmError>;
     fn register_mirx_widget(&mut self, widget_id: u16, spawner: WidgetSpawnerFn);
     fn register_mirx_event_binder(&mut self, event_id: u16, binder: EventBinderFn);
     fn register_mirx_prop_applier(&mut self, prop_id: u16, applier: PropApplierFn);
@@ -1085,6 +1242,23 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
 
     fn unload_mirx(&mut self, module_id: ModuleId) -> bool {
         VmRuntime::unload(&mut self.world, module_id)
+    }
+
+    fn module_model_slot(&self, module_id: ModuleId, slot_index: usize) -> Option<ModelSlotId> {
+        self.world
+            .resource::<VmRuntime>()?
+            .module_model_slots(module_id)?
+            .get(slot_index)
+            .copied()
+    }
+
+    fn read_model_field(&self, slot_id: ModelSlotId, field_index: u16) -> Result<Val, VmError> {
+        self.world
+            .resource::<VmRuntime>()
+            .ok_or(VmError::ModuleNotFound)?
+            .get_model_slot(slot_id)
+            .ok_or(VmError::ModelSlotNotFound)?
+            .load_untracked(field_index)
     }
 
     fn register_mirx_widget(&mut self, widget_id: u16, spawner: WidgetSpawnerFn) {

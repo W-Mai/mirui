@@ -133,6 +133,7 @@ pub enum Op {
     LoadLayoutValue = 56,     // aux: dep_idx -> Fixed
     LoadEventField = 57,      // aux: field_idx -> Val
     MountBlueprint = 58,      // imm: blueprint_idx (pops parent_entity -> spawned_entity)
+    LoadComposeArg = 59,      // aux: arg_idx (0..4) -> Val
 }
 
 impl Op {
@@ -197,6 +198,7 @@ impl Op {
             56 => Some(Self::LoadLayoutValue),
             57 => Some(Self::LoadEventField),
             58 => Some(Self::MountBlueprint),
+            59 => Some(Self::LoadComposeArg),
             _ => None,
         }
     }
@@ -378,6 +380,8 @@ pub enum BlueprintOp {
     BindCreateCell { fn_idx: u16 },
     /// Invoke a host-exported compose function (`import_idx`) under the current parent.
     MountHostCompose { import_idx: u16 },
+    /// Set localized i18n text (`Localized::dynamic(key)`) on the current `Text` widget.
+    SetLocalizedText { str_idx: u16 },
     /// End of blueprint stream.
     End,
 }
@@ -397,6 +401,7 @@ const BP_TAG_BIND_RESPONSIVE_PROP: u8 = 12;
 const BP_TAG_BIND_EVENT: u8 = 13;
 const BP_TAG_BIND_CREATE_CELL: u8 = 14;
 const BP_TAG_MOUNT_HOST_COMPOSE: u8 = 15;
+const BP_TAG_SET_LOCALIZED_TEXT: u8 = 16;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -890,6 +895,13 @@ impl Iterator for BlueprintIter<'_> {
                 self.pos += 2;
                 BlueprintOp::MountHostCompose { import_idx }
             }
+            BP_TAG_SET_LOCALIZED_TEXT => {
+                let Some(str_idx) = read_u16(self.bytes, self.pos) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 2;
+                BlueprintOp::SetLocalizedText { str_idx }
+            }
             BP_TAG_END => BlueprintOp::End,
             _ => return Some(Err(VerifyError::InvalidBlueprint)),
         };
@@ -1185,6 +1197,7 @@ pub fn verify_module<'a>(
                 Op::CallImport | Op::HostModelGetField | Op::HostModelCallMethod => {
                     let imp = match inst.op {
                         Op::CallImport => inst.imm,
+                        Op::HostModelCallMethod => u16::from(inst.aux & 0x1f),
                         _ => u16::from(inst.aux),
                     };
                     if imp >= import_count {
@@ -1242,7 +1255,8 @@ pub fn verify_module<'a>(
                     }
                 }
                 BlueprintOp::SetStaticText { str_idx, .. }
-                | BlueprintOp::SetNamedId { str_idx } => {
+                | BlueprintOp::SetNamedId { str_idx }
+                | BlueprintOp::SetLocalizedText { str_idx } => {
                     if view.get_str(str_idx).is_none() {
                         return Err(VerifyError::InvalidUtf8 {
                             string_index: str_idx,
@@ -1720,6 +1734,10 @@ impl ModuleBuilder {
                     BlueprintOp::MountHostCompose { import_idx } => {
                         data.push(BP_TAG_MOUNT_HOST_COMPOSE);
                         data.extend_from_slice(&import_idx.to_le_bytes());
+                    }
+                    BlueprintOp::SetLocalizedText { str_idx } => {
+                        data.push(BP_TAG_SET_LOCALIZED_TEXT);
+                        data.extend_from_slice(&str_idx.to_le_bytes());
                     }
                     BlueprintOp::End => data.push(BP_TAG_END),
                 }
