@@ -3513,7 +3513,7 @@ fn mirx_swatch_view(item: component!(), paint: paint!()) {
                 3
             } else if ring <= 4 {
                 2
-            } else if (sx + sy) % 2 == 0 {
+            } else if (sx + sy).is_multiple_of(2) {
                 1
             } else {
                 0
@@ -3813,16 +3813,11 @@ fn template_preview_scene() {
 
 // ── Effects, Blur & 3D Transform (docs/effects-3d.md) ────────────────────────
 //~focus-start:effects-glass
+#[derive(Default)]
 #[model]
 struct EffectsGlassState {
     #[observe]
     preset: u8,
-}
-
-impl Default for EffectsGlassState {
-    fn default() -> Self {
-        Self { preset: 0 }
-    }
 }
 
 #[model]
