@@ -13,8 +13,8 @@ const WHITE: Color = Color::rgb(255, 255, 255);
 const RED: Color = Color::rgb(255, 0, 0);
 const GREEN: Color = Color::rgb(0, 255, 0);
 const BLUE: Color = Color::rgb(0, 0, 255);
-// Source, enclosing output, independent output, and the largest shared plane.
-const BUDGET: usize = 4 * 4 * 4 + 16 * 16 * 4 + 2 * 2 * 4 + 8 * 8 * 4;
+// Source, enclosing output, independent output, and the largest shared plane (DropGlow r=2 => 12x12).
+const BUDGET: usize = 4 * 4 * 4 + 16 * 16 * 4 + 2 * 2 * 4 + 12 * 12 * 4;
 
 #[crate::compose]
 fn effect_scene(origin_x: i32, origin_y: i32) {

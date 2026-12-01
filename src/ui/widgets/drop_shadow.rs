@@ -1,7 +1,7 @@
 use crate::ecs::{Entity, World};
 use crate::render::PlaneLayout;
 use crate::render::command::{CompositeMode, DrawCommand};
-use crate::render::sw::blur::{alpha_for_radius, iir_blur_inplace};
+use crate::render::sw::blur::{gaussian_alpha_for_radius, iir_blur_alpha_inplace};
 use crate::render::texture::{AlphaMode, ColorFormat, TexturePixelsMut};
 use crate::types::{Color, Fixed, Fixed64, Point, Rect};
 use crate::ui::offscreen::{WidgetTexture, WidgetTextureRead};
@@ -121,10 +121,12 @@ fn effect_plane(
         return None;
     }
     let radius = Fixed64::from_fixed(blur_radius);
-    let offset = Fixed64::from_fixed(offset.0)
-        .abs()
-        .max(Fixed64::from_fixed(offset.1).abs());
-    let padding = Fixed64::from_int(ceil_positive(radius) + ceil_positive(offset));
+    checked_fixed(Fixed64::from_fixed(offset.0).abs())?;
+    checked_fixed(Fixed64::from_fixed(offset.1).abs())?;
+    // 3-pass Gaussian blur (`sigma = radius / 2`) decays below 1/255 within
+    // `2 * radius` (4*sigma), avoiding hard rectangular cutoff edges while
+    // keeping workspace padding independent of translation offset.
+    let padding = Fixed64::from_int(ceil_positive(radius).checked_mul(2)?);
     let axis = |pixels: u16, logical: Fixed| -> Option<(u16, Fixed, Fixed, Fixed)> {
         if pixels == 0 || logical <= Fixed::ZERO {
             return None;
@@ -149,7 +151,7 @@ fn effect_plane(
             pad,
             checked_fixed(logical_pad)?,
             checked_fixed(logical + logical_pad + logical_pad)?,
-            alpha_for_radius(checked_fixed(
+            gaussian_alpha_for_radius(checked_fixed(
                 radius.mul_wide(pixels_fixed).div_wide(logical),
             )?),
         ))
@@ -201,20 +203,10 @@ fn effect_geometry(
     Some((plane, bounds))
 }
 
+const DROP_BLUR_PASSES: u8 = 3;
+
 fn blur_effect(pixels: &mut TexturePixelsMut<'_>, alpha: (Fixed, Fixed)) {
-    let width = pixels.width();
-    let height = pixels.height();
-    if alpha.0 == alpha.1 {
-        let bounds = Rect::new(0, 0, width, height);
-        iir_blur_inplace(pixels, alpha.0, bounds);
-    } else {
-        for y in 0..height {
-            iir_blur_inplace(pixels, alpha.0, Rect::new(0, y, width, 1));
-        }
-        for x in 0..width {
-            iir_blur_inplace(pixels, alpha.1, Rect::new(x, 0, 1, height));
-        }
-    }
+    iir_blur_alpha_inplace(pixels, alpha.0, alpha.1, DROP_BLUR_PASSES);
 }
 
 fn render_drop_effect(
@@ -412,7 +404,7 @@ mod tests {
                 (
                     glow_view(),
                     (Fixed::ZERO, Fixed::ZERO),
-                    Rect::new(95, 46, 12, 12),
+                    Rect::new(93, 44, 16, 16),
                 ),
             ] {
                 let measure = view.measurement().unwrap();
@@ -464,7 +456,7 @@ mod tests {
             assert_eq!(plane.padding, (pixels / 2, pixels / 2));
             assert_eq!(
                 plane.alpha.0,
-                alpha_for_radius(Fixed::from_ratio(pixels.into(), 4))
+                gaussian_alpha_for_radius(Fixed::from_ratio(pixels.into(), 4))
             );
             assert_eq!(plane.alpha.0, plane.alpha.1);
         }
@@ -481,7 +473,10 @@ mod tests {
         assert_eq!(plane.bounds, Rect::new(-4, -4, 16, 16));
         assert_eq!(
             plane.alpha,
-            (alpha_for_radius(Fixed::ONE), alpha_for_radius(Fixed::HALF))
+            (
+                gaussian_alpha_for_radius(Fixed::ONE),
+                gaussian_alpha_for_radius(Fixed::HALF)
+            )
         );
     }
 
@@ -524,12 +519,12 @@ mod tests {
             (Fixed::ZERO, Fixed::ZERO),
         )
         .unwrap();
-        assert_eq!(plane.padding, (8192, 8192));
-        assert_eq!(plane.layout.width(), 24576);
-        assert_eq!(plane.layout.height(), 24576);
+        assert_eq!(plane.padding, (16384, 16384));
+        assert_eq!(plane.layout.width(), 40960);
+        assert_eq!(plane.layout.height(), 40960);
         assert_eq!(
             plane.bounds,
-            Rect::new(-1_048_576, -1_048_576, 3_145_728, 3_145_728)
+            Rect::new(-2_097_152, -2_097_152, 5_242_880, 5_242_880)
         );
     }
 

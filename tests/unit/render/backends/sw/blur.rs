@@ -196,3 +196,39 @@ fn iir_blur_rgb565_centre_pixel_spreads() {
         .sum();
     assert!(total > 5, "blur sapped all energy");
 }
+
+#[test]
+fn gaussian_alpha_three_pass_decays_to_zero_at_two_radii_without_hard_edge() {
+    let radius = 8usize;
+    let pad = radius * 2;
+    let src_w = 32usize;
+    let src_h = 32usize;
+    let w = src_w + pad * 2;
+    let h = src_h + pad * 2;
+    let mut buf = alloc::vec![0u8; w * h * 4];
+    for y in pad..(pad + src_h) {
+        for x in pad..(pad + src_w) {
+            buf[(y * w + x) * 4 + 3] = 255;
+        }
+    }
+    let mut tex =
+        Texture::new(&mut buf, w as u16, h as u16, ColorFormat::RGBA8888).expect("valid texture");
+    let a = gaussian_alpha_for_radius(Fixed::from_int(radius as i32));
+    assert!(a > Fixed::ZERO && a < Fixed::ONE);
+    iir_blur_alpha_inplace(&mut tex.pixels_mut().unwrap(), a, a, 3);
+    let pixels = tex.read_pixels().unwrap();
+    let bytes = pixels.bytes();
+    // Center stays solid, near-edge fades smoothly, and outer border decays to 0 (no rectangular box).
+    let center_a = bytes[((pad + src_h / 2) * w + (pad + src_w / 2)) * 4 + 3];
+    let outer_edge_a = bytes[((pad + src_h / 2) * w) * 4 + 3];
+    let mid_tail_a = bytes[((pad + src_h / 2) * w + (pad - 4)) * 4 + 3];
+    assert!(center_a >= 245, "center alpha collapsed: {center_a}");
+    assert!(
+        mid_tail_a > 20 && mid_tail_a < 180,
+        "mid-tail alpha unexpected: {mid_tail_a}"
+    );
+    assert_eq!(
+        outer_edge_a, 0,
+        "outer border must fade cleanly to 0, got {outer_edge_a}"
+    );
+}

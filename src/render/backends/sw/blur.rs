@@ -46,6 +46,85 @@ pub fn alpha_for_radius(radius: Fixed) -> Fixed {
     Fixed::from_ratio(a_lo, 256) + Fixed::from_ratio(a_hi - a_lo, 256) * fraction
 }
 
+/// Convert a CSS/Figma-style Gaussian blur radius (in pixels, where
+/// `sigma = radius / 2`) to the per-pass IIR decay factor `alpha` used
+/// by a 3-pass cascaded [`iir_blur_alpha_inplace`]. Three cascaded
+/// bidirectional IIR passes closely match a true Gaussian bell curve
+/// whose tail drops below `1/255` within `2 * radius` pixels.
+pub fn gaussian_alpha_for_radius(radius: Fixed) -> Fixed {
+    // Exact discrete variance of 1 forward+backward IIR pass is
+    // `V = 2*a / (1 - a)^2`. For 3 passes matching `sigma = r / 2`,
+    // `V = r^2 / 12`, solved as `a = ((V + 1) - sqrt(2*V + 1)) / V`
+    // and quantized to Q24.8 (`round(a * 256)`).
+    const TABLE: [i32; 65] = [
+        0, 10, 33, 58, 80, 100, 116, 129, 140, 150, 158, 165, 171, 176, 181, 185, 189, 192, 195,
+        198, 201, 203, 205, 207, 209, 211, 212, 214, 215, 216, 217, 219, 220, 221, 222, 223, 223,
+        224, 225, 226, 227, 227, 228, 228, 229, 230, 230, 231, 231, 232, 232, 233, 233, 233, 234,
+        234, 235, 235, 235, 236, 236, 236, 237, 237, 237,
+    ];
+    if radius <= Fixed::ZERO {
+        return Fixed::ZERO;
+    }
+    if radius >= Fixed::from_int(64) {
+        return Fixed::from_ratio(TABLE[64], 256);
+    }
+    let lo = radius.floor().to_int();
+    let hi = (lo + 1).min(64);
+    let fraction = radius - Fixed::from_int(lo);
+    let a_lo = TABLE[lo as usize];
+    let a_hi = TABLE[hi as usize];
+    Fixed::from_ratio(a_lo, 256) + Fixed::from_ratio(a_hi - a_lo, 256) * fraction
+}
+
+/// Multi-pass alpha-only IIR blur for `RGBA8888` drop-effect workspaces.
+/// Blurring only channel 3 avoids redundant RGB passes and lets 3 cascaded
+/// passes approximate a smooth Gaussian shadow at lower cost than a single
+/// 4-channel pass.
+pub fn iir_blur_alpha_inplace(
+    tex: &mut TexturePixelsMut<'_>,
+    alpha_x: Fixed,
+    alpha_y: Fixed,
+    passes: u8,
+) {
+    if tex.format() != ColorFormat::RGBA8888 || passes == 0 {
+        return;
+    }
+    let w = usize::from(tex.width());
+    let h = usize::from(tex.height());
+    if w == 0 || h == 0 {
+        return;
+    }
+    let ax = if alpha_x > Fixed::ZERO && alpha_x < Fixed::ONE {
+        (alpha_x * Fixed::from_int(256)).to_int().clamp(0, 255)
+    } else {
+        0
+    };
+    let ay = if alpha_y > Fixed::ZERO && alpha_y < Fixed::ONE {
+        (alpha_y * Fixed::from_int(256)).to_int().clamp(0, 255)
+    } else {
+        0
+    };
+    if ax == 0 && ay == 0 {
+        return;
+    }
+    let stride = tex.stride();
+    let buf = tex.bytes_mut();
+    for _ in 0..passes {
+        if ax > 0 {
+            let one_minus_x = 256 - ax;
+            for y in 0..h {
+                iir_pass(buf, y * stride + 3, w, 4, ax, one_minus_x);
+            }
+        }
+        if ay > 0 {
+            let one_minus_y = 256 - ay;
+            for x in 0..w {
+                iir_pass(buf, x * 4 + 3, h, stride, ay, one_minus_y);
+            }
+        }
+    }
+}
+
 /// Blur `tex` in place using the IIR exponential filter with decay
 /// factor `alpha` (typically from [`alpha_for_radius`]). Alpha values
 /// outside `(0, 1)` short-circuit: `<= 0` is a no-op, `>= 1` would
@@ -132,22 +211,25 @@ fn iir_pass(
     if count < 2 {
         return;
     }
-    let mut acc = buf[offset] as i32;
+    // Keep the recursive state in Q8 fixed-point (`value << 8`) so large
+    // decay factors do not stall or form quantization bands when truncating
+    // back to 8-bit samples.
+    let mut acc = (buf[offset] as i32) << 8;
     let mut idx = offset + step;
     for _ in 1..count {
-        let v = buf[idx] as i32;
-        acc = (alpha_q * acc + one_minus_q * v) >> 8;
-        buf[idx] = acc as u8;
+        let v = (buf[idx] as i32) << 8;
+        acc = (alpha_q * acc + one_minus_q * v + 128) >> 8;
+        buf[idx] = ((acc + 128) >> 8).clamp(0, 255) as u8;
         idx += step;
     }
     let last = offset + (count - 1) * step;
-    acc = buf[last] as i32;
+    acc = (buf[last] as i32) << 8;
     let mut idx = last;
     for _ in 1..count {
         idx -= step;
-        let v = buf[idx] as i32;
-        acc = (alpha_q * acc + one_minus_q * v) >> 8;
-        buf[idx] = acc as u8;
+        let v = (buf[idx] as i32) << 8;
+        acc = (alpha_q * acc + one_minus_q * v + 128) >> 8;
+        buf[idx] = ((acc + 128) >> 8).clamp(0, 255) as u8;
     }
 }
 
