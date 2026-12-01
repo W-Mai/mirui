@@ -1940,8 +1940,8 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
         mod_id,
         "fmt_panel",
         &[
-            Val::fixed(Fixed::from_bits(65536 + 32768)),  // 1.5
-            Val::fixed(Fixed::from_bits(-65536 - 16384)), // -1.25 -> rounds to -1.3 at .1
+            Val::fixed(Fixed::from_f32(1.5)),
+            Val::fixed(Fixed::from_f32(-1.25)), // rounds to -1.3 at .1
             Val::i32(7),
             Val::u32(0x00ff),
             Val::u32(0b1010),
@@ -2282,12 +2282,8 @@ fn single_scalar_payload_enum_in_models_and_match() {
         Some("ERR:timeout")
     );
 
-    app.call_mirx(
-        mod_id,
-        FnId(temp_fn),
-        &[Val::fixed(Fixed::from_bits(38 * 65536 + 32768))], // 38.5
-    )
-    .expect("temp");
+    app.call_mirx(mod_id, FnId(temp_fn), &[Val::fixed(Fixed::from_f32(38.5))])
+        .expect("temp");
     flush_signal_dirty(&mut app.world);
     assert_eq!(text_of(&app.world, "job_txt").as_deref(), Some("T=38.5"));
 

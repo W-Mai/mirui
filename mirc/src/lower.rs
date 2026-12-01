@@ -2043,6 +2043,9 @@ impl Lowerer {
                 }
             }
         }
+        for (_, attr_name, value) in &style_ir.button {
+            self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
+        }
         Ok(())
     }
 
@@ -2142,6 +2145,42 @@ impl Lowerer {
                 });
                 return Ok(());
             }
+            "align" => {
+                let code = match path_tail(expr).as_deref() {
+                    Some("FlexStart" | "Start") => Some(0u32),
+                    Some("FlexEnd" | "End") => Some(1u32),
+                    Some("Center") => Some(2u32),
+                    Some("Stretch") => Some(3u32),
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    let c = self.builder.add_const(Val::u32(code));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::AlignItems as u16,
+                        const_idx: c,
+                    });
+                }
+                return Ok(());
+            }
+            "justify" => {
+                let code = match path_tail(expr).as_deref() {
+                    Some("FlexStart" | "Start") => Some(0u32),
+                    Some("FlexEnd" | "End") => Some(1u32),
+                    Some("Center") => Some(2u32),
+                    Some("SpaceBetween") => Some(3u32),
+                    Some("SpaceAround") => Some(4u32),
+                    Some("SpaceEvenly") => Some(5u32),
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    let c = self.builder.add_const(Val::u32(code));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::JustifyContent as u16,
+                        const_idx: c,
+                    });
+                }
+                return Ok(());
+            }
             _ => {}
         }
 
@@ -2150,6 +2189,9 @@ impl Lowerer {
             "color" | "text_color" => Some(PropId::TextColor),
             "border_color" => Some(PropId::BorderColor),
             "border_width" => Some(PropId::BorderWidth),
+            "border_radius" | "radius" => Some(PropId::BorderRadius),
+            "normal_color" => Some(PropId::ButtonNormalColor),
+            "pressed_color" => Some(PropId::ButtonPressedColor),
             "font_size" => Some(PropId::FontSize),
             "width" | "w" => Some(PropId::Width),
             "height" | "h" => Some(PropId::Height),
@@ -4750,6 +4792,7 @@ fn extract_font_token_name(expr: &Expr) -> Option<String> {
 fn coerce_const_for_prop(prop: PropId, val: Val) -> Val {
     match prop {
         PropId::BorderWidth
+        | PropId::BorderRadius
         | PropId::SliderValue
         | PropId::ProgressValue
         | PropId::LazyListExtent => {

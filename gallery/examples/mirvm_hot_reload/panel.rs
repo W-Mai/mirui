@@ -1,33 +1,75 @@
 //! Dual-mode mirui module compiled BOTH natively (AOT via `rustc + mirui-macros`)
 //! and dynamically at runtime (`mirc` -> `.mirx` -> `mirvm`).
 //!
-//! Edit and save this file while `mirvm_hot_reload_demo` is running to observe
-//! sub-5ms atomic hot reload on the `mirvm` pane with preserved model state.
+//! Styled strictly with mirui `ColorToken` roles so it follows `showcase-dark`,
+//! `showcase-light`, or any host theme automatically without hardcoded RGB colors.
 
 use mirui::prelude::*;
 use mirui::render::font::FontToken;
 use mirui::t;
+use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
 use mirui::ui::widgets::{Button, Image, Text};
 
 const PANEL_CARD: StylePreset = style! {
-    padding: 12,
-    gap: 8,
+    padding: 14,
+    gap: 12,
     bg_color: ColorToken::Surface,
     border: (ColorToken::Outline, 1),
+    border_radius: 10,
 };
 
-const GAUGE_TRACK: StylePreset = style! {
+const GAUGE_WELL: StylePreset = style! {
     padding: 4,
     bg_color: ColorToken::SurfaceVariant,
     border: (ColorToken::Outline, 1),
+    border_radius: 7,
+};
+
+const BTN_PRIMARY: StylePreset<Button> = style! {
+    normal_color: ColorToken::Primary,
+    pressed_color: ColorToken::Secondary,
+    text_color: ColorToken::OnPrimary,
+    border_radius: 8,
+    font_size: 11,
+};
+
+const BTN_NEUTRAL: StylePreset<Button> = style! {
+    normal_color: ColorToken::SurfaceVariant,
+    pressed_color: ColorToken::Outline,
+    text_color: ColorToken::OnSurface,
+    border: (ColorToken::Outline, 1),
+    border_radius: 8,
+    font_size: 11,
+};
+
+const BTN_GHOST: StylePreset<Button> = style! {
+    normal_color: ColorToken::Surface,
+    pressed_color: ColorToken::SurfaceVariant,
+    text_color: ColorToken::OnSurfaceVariant,
+    border: (ColorToken::Outline, 1),
+    border_radius: 8,
+    font_size: 11,
 };
 
 #[allow(dead_code)]
 const BUNDLE_STRIP: StylePreset = style! {
-    padding: 8,
-    gap: 14,
+    padding: Padding::hv_px(12, 8),
+    bg_color: ColorToken::SurfaceVariant,
+    border: (ColorToken::Outline, 1),
+    border_radius: 12,
+    align: AlignItems::Center,
+    justify: JustifyContent::SpaceBetween,
+};
+
+#[allow(dead_code)]
+const ASSET_CHIP: StylePreset = style! {
+    height: 28,
+    padding: Padding::hv_px(10, 0),
+    gap: 8,
     bg_color: ColorToken::Surface,
     border: (ColorToken::Outline, 1),
+    border_radius: 8,
+    align: AlignItems::Center,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,18 +97,18 @@ impl Default for Telemetry {
 impl Telemetry {
     pub fn new() -> Self {
         Self {
-            rpm: 1200,
-            mode: DriveMode::Eco,
+            rpm: 4800,
+            mode: DriveMode::Sport,
         }
     }
 
     pub fn rev(&mut self, delta: i32) {
         let bonus = match self.mode {
             DriveMode::Eco => 0,
-            DriveMode::Sport => 250,
-            DriveMode::Boost => 500,
+            DriveMode::Sport => 300,
+            DriveMode::Boost => 600,
         };
-        self.rpm = (self.rpm + delta + bonus).clamp(0, 9999);
+        self.rpm = (self.rpm + delta + bonus).clamp(800, 9000);
     }
 
     pub fn cycle_mode(&mut self) {
@@ -78,7 +120,7 @@ impl Telemetry {
     }
 
     pub fn reset(&mut self) {
-        self.rpm = 1200;
+        self.rpm = 2400;
         self.mode = DriveMode::Eco;
     }
 }
@@ -86,38 +128,121 @@ impl Telemetry {
 #[compose(export)]
 pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
-        Column (style: PANEL_CARD, frame: (292, 182)) {
-            Row (gap: 8) {
-                Image (src: "emblem_img", frame: (18, 18))
-                Text (font: FontToken::dynamic("hud_mono"), t!("hud.banner"))
+        Column (style: PANEL_CARD, frame: (331, 204)) {
+            Row (width: 303, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+                Row (gap: 8, align: AlignItems::Center) {
+                    Image (src: "emblem_img", frame: (22, 22))
+                    Column (gap: 1) {
+                        Text (
+                            font_size: 14,
+                            text_color: ColorToken::OnSurface,
+                            t!("hud.banner")
+                        )
+                        Text (
+                            font_size: 10,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            "ECU | CAN-FD 500K"
+                        )
+                    }
+                }
+                Row (
+                    padding: Padding::hv(9, 3),
+                    gap: 5,
+                    border_radius: 10,
+                    align: AlignItems::Center,
+                    bg_color: ColorToken::SurfaceVariant,
+                    border: (ColorToken::Outline, 1)
+                ) {
+                    Column (
+                        frame: (6, 6),
+                        border_radius: 3,
+                        bg_color: ${ match state.mode() {
+                            DriveMode::Eco => ColorToken::Success,
+                            DriveMode::Sport => ColorToken::Primary,
+                            DriveMode::Boost => ColorToken::Error,
+                        }}
+                    ) {}
+                    Text (
+                        capacity: 12,
+                        font_size: 10,
+                        text_color: ColorToken::OnSurface,
+                        ${ match state.mode() {
+                            DriveMode::Eco => "ECO",
+                            DriveMode::Sport => "SPORT",
+                            DriveMode::Boost => "BOOST",
+                        }}
+                    )
+                }
             }
-            Text (
-                capacity: 32,
-                ${ format_args!("RPM  {:04}", state.rpm()) }
-            )
-            Text (
-                capacity: 32,
-                ${ match state.mode() {
-                    DriveMode::Eco => "MODE  ECO   (+0)",
-                    DriveMode::Sport => "MODE  SPORT (+250)",
-                    DriveMode::Boost => "MODE  BOOST (+500)",
-                }}
-            )
-            Column (style: GAUGE_TRACK, width: @(width) { width - Fixed::from_int(24) }, height: 22) {
-                Row (gap: 4) {
-                    walk 0..6 with _bar {
-                        Column (frame: (18, 12), bg_color: ColorToken::Primary) {}
+
+            Row (width: 303, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+                Row (gap: 6, align: AlignItems::FlexEnd) {
+                    Text (
+                        capacity: 12,
+                        font_size: 34,
+                        text_color: ColorToken::OnSurface,
+                        ${ format_args!("{:04}", state.rpm()) }
+                    )
+                    Text (
+                        font_size: 11,
+                        text_color: ColorToken::OnSurfaceVariant,
+                        "RPM"
+                    )
+                }
+                Column (gap: 3, align: AlignItems::FlexEnd) {
+                    Text (
+                        capacity: 20,
+                        font_size: 11,
+                        text_color: ColorToken::OnSurface,
+                        ${ format_args!(
+                            "BOOST +{}.{} BAR",
+                            (state.rpm() / 400 + 2) / 10,
+                            (state.rpm() / 400 + 2) % 10
+                        ) }
+                    )
+                    Text (
+                        capacity: 20,
+                        font_size: 11,
+                        text_color: ColorToken::OnSurfaceVariant,
+                        ${ format_args!(
+                            "OIL  {}.{} C",
+                            72 + state.rpm() / 320,
+                            (state.rpm() / 32) % 10
+                        ) }
+                    )
+                }
+            }
+
+            Column (style: GAUGE_WELL, width: 303, height: 24) {
+                Row (gap: 3, align: AlignItems::Center) {
+                    walk 0..14 with idx {
+                        Column (
+                            frame: (18, 14),
+                            border_radius: 3,
+                            bg_color: ${
+                                if state.rpm() >= (idx + 1) * 600 {
+                                    if idx >= 11 {
+                                        ColorToken::Error
+                                    } else {
+                                        ColorToken::Primary
+                                    }
+                                } else {
+                                    ColorToken::Surface
+                                }
+                            }
+                        ) {}
                     }
                 }
             }
-            Row (gap: 6) {
-                Button (capacity: 12, "+250") on Tap {
-                    state.rev(250);
+
+            Row (width: 303, gap: 8) {
+                Button (style: BTN_PRIMARY, frame: (115, 30), capacity: 16, "+400 RPM") on Tap {
+                    state.rev(400);
                 }
-                Button (capacity: 12, "MODE") on Tap {
+                Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Mode") on Tap {
                     state.cycle_mode();
                 }
-                Button (capacity: 12, "RESET") on Tap {
+                Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Reset") on Tap {
                     state.reset();
                 }
             }
@@ -129,20 +254,29 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 #[compose(export)]
 pub fn bundle_strip() -> Entity {
     ui! {
-        Row (style: BUNDLE_STRIP, frame: (628, 42)) {
-            Row (gap: 6) {
-                Image (src: "emblem_img", frame: (20, 20))
-                Text ("IMAGE 16x16")
+        Row (style: BUNDLE_STRIP, frame: (724, 48)) {
+            Row (style: ASSET_CHIP) {
+                Image (src: "emblem_img", frame: (18, 18))
+                Text (font_size: 11, text_color: ColorToken::OnSurface, "IMG 24x24")
             }
-            Row (gap: 6) {
-                Image (src: "bolt_vec", frame: (20, 20), color: ColorToken::Primary)
-                Text ("VECTOR 24vb")
+            Row (style: ASSET_CHIP) {
+                Image (src: "bolt_vec", frame: (18, 18), color: ColorToken::Primary)
+                Text (font_size: 11, text_color: ColorToken::OnSurface, "VEC 24vb")
             }
-            Row (gap: 6) {
-                Text (font: FontToken::dynamic("hud_mono"), "FONT hud_mono")
+            Row (style: ASSET_CHIP) {
+                Text (
+                    font: FontToken::dynamic("hud_mono"),
+                    font_size: 10,
+                    text_color: ColorToken::OnSurface,
+                    "FONT hud_mono"
+                )
             }
-            Row (gap: 6) {
-                Text (t!("bundle.tag"))
+            Row (style: ASSET_CHIP) {
+                Text (
+                    font_size: 11,
+                    text_color: ColorToken::OnSurfaceVariant,
+                    t!("bundle.tag")
+                )
             }
         }
     }

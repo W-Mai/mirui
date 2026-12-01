@@ -272,7 +272,7 @@ fn val_layout_temp_arena_and_scratch_formatting() {
         scratch.clear();
         scratch
             .write_fixed_formatted(
-                Fixed::from_bits(65536 + 32768),
+                Fixed::from_f32(1.5),
                 0,
                 FormatPart::encode_precision(Some(2)) | FormatPart::FMT_SIGN_PLUS,
             )

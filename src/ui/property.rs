@@ -1274,46 +1274,160 @@ pub mod schema_dispatch {
         Ok(PropertyChange::Unchanged)
     }
 
+    fn apply_border_radius(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::Fixed(radius) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::BorderRadius,
+            });
+        };
+        let Some(style) = world.get_mut::<crate::ui::Style>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        if style.border_radius == radius {
+            return Ok(PropertyChange::Unchanged);
+        }
+        style.border_radius = radius;
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        Ok(PropertyChange::Visual)
+    }
+
+    fn apply_align_items(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        use crate::ui::layout::AlignItems;
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::AlignItems,
+            });
+        };
+        let align = match raw {
+            0 => AlignItems::FlexStart,
+            1 => AlignItems::FlexEnd,
+            2 => AlignItems::Center,
+            3 => AlignItems::Stretch,
+            _ => {
+                return Err(PropDispatchError::TypeMismatch {
+                    prop: PropId::AlignItems,
+                });
+            }
+        };
+        let Some(style) = world.get_mut::<crate::ui::Style>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        if style.layout.align == align {
+            return Ok(PropertyChange::Unchanged);
+        }
+        style.layout.align = align;
+        super::invalidate_for_change(world, entity, PropertyChange::Layout);
+        Ok(PropertyChange::Layout)
+    }
+
+    fn apply_justify_content(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        use crate::ui::layout::JustifyContent;
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::JustifyContent,
+            });
+        };
+        let justify = match raw {
+            0 => JustifyContent::FlexStart,
+            1 => JustifyContent::FlexEnd,
+            2 => JustifyContent::Center,
+            3 => JustifyContent::SpaceBetween,
+            4 => JustifyContent::SpaceAround,
+            5 => JustifyContent::SpaceEvenly,
+            _ => {
+                return Err(PropDispatchError::TypeMismatch {
+                    prop: PropId::JustifyContent,
+                });
+            }
+        };
+        let Some(style) = world.get_mut::<crate::ui::Style>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        if style.layout.justify == justify {
+            return Ok(PropertyChange::Unchanged);
+        }
+        style.layout.justify = justify;
+        super::invalidate_for_change(world, entity, PropertyChange::Layout);
+        Ok(PropertyChange::Layout)
+    }
+
+    fn apply_button_pressed_color(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::ThemedColor(color) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::ButtonPressedColor,
+            });
+        };
+        let Some(btn) = world.get_mut::<crate::ui::widgets::Button>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        if btn.pressed_color == color {
+            return Ok(PropertyChange::Unchanged);
+        }
+        btn.pressed_color = color;
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        Ok(PropertyChange::Visual)
+    }
+
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
-        apply_str_prop,            // 0: TextContent
-        apply_image_source,        // 1: ImageSource
-        apply_visible,             // 2: Visible
-        apply_render_key,          // 3: RenderKey
-        apply_transform,           // 4: Transform
-        apply_scroll_offset,       // 5: ScrollOffset
-        apply_text_path,           // 6: TextPath
-        apply_progress_value,      // 7: ProgressValue
-        apply_slider_value,        // 8: SliderValue
-        apply_lazy_list_items,     // 9: LazyListItems
-        apply_lazy_list_extent,    // 10: LazyListExtent
-        apply_page,                // 11: Page
-        apply_page_transition,     // 12: PageTransition
-        apply_switch_on,           // 13: SwitchOn
-        apply_checkbox_checked,    // 14: CheckboxChecked
-        apply_bg_color,            // 15: BackgroundColor
-        apply_border_color,        // 16: BorderColor
-        apply_border_width,        // 17: BorderWidth
-        apply_text_color,          // 18: TextColor
-        apply_font_size,           // 19: FontSize
-        apply_direction,           // 20: Direction
-        apply_padding,             // 21: Padding
-        apply_row_gap,             // 22: RowGap
-        apply_column_gap,          // 23: ColumnGap
-        apply_width,               // 24: Width
-        apply_min_width,           // 25: MinWidth
-        apply_max_width,           // 26: MaxWidth
-        apply_height,              // 27: Height
-        apply_min_height,          // 28: MinHeight
-        apply_max_height,          // 29: MaxHeight
-        apply_left,                // 30: Left
-        apply_top,                 // 31: Top
-        apply_paragraph,           // 32: Paragraph
-        apply_button_normal_color, // 33: ButtonNormalColor
-        apply_class,               // 34: Class
-        apply_font_family,         // 35: FontFamily
-        apply_mirror_source,       // 36: MirrorSource
-        apply_mirror_fade,         // 37: MirrorFade
-        apply_interactive,         // 38: Interactive
+        apply_str_prop,             // 0: TextContent
+        apply_image_source,         // 1: ImageSource
+        apply_visible,              // 2: Visible
+        apply_render_key,           // 3: RenderKey
+        apply_transform,            // 4: Transform
+        apply_scroll_offset,        // 5: ScrollOffset
+        apply_text_path,            // 6: TextPath
+        apply_progress_value,       // 7: ProgressValue
+        apply_slider_value,         // 8: SliderValue
+        apply_lazy_list_items,      // 9: LazyListItems
+        apply_lazy_list_extent,     // 10: LazyListExtent
+        apply_page,                 // 11: Page
+        apply_page_transition,      // 12: PageTransition
+        apply_switch_on,            // 13: SwitchOn
+        apply_checkbox_checked,     // 14: CheckboxChecked
+        apply_bg_color,             // 15: BackgroundColor
+        apply_border_color,         // 16: BorderColor
+        apply_border_width,         // 17: BorderWidth
+        apply_text_color,           // 18: TextColor
+        apply_font_size,            // 19: FontSize
+        apply_direction,            // 20: Direction
+        apply_padding,              // 21: Padding
+        apply_row_gap,              // 22: RowGap
+        apply_column_gap,           // 23: ColumnGap
+        apply_width,                // 24: Width
+        apply_min_width,            // 25: MinWidth
+        apply_max_width,            // 26: MaxWidth
+        apply_height,               // 27: Height
+        apply_min_height,           // 28: MinHeight
+        apply_max_height,           // 29: MaxHeight
+        apply_left,                 // 30: Left
+        apply_top,                  // 31: Top
+        apply_paragraph,            // 32: Paragraph
+        apply_button_normal_color,  // 33: ButtonNormalColor
+        apply_class,                // 34: Class
+        apply_font_family,          // 35: FontFamily
+        apply_mirror_source,        // 36: MirrorSource
+        apply_mirror_fade,          // 37: MirrorFade
+        apply_interactive,          // 38: Interactive
+        apply_border_radius,        // 39: BorderRadius
+        apply_align_items,          // 40: AlignItems
+        apply_justify_content,      // 41: JustifyContent
+        apply_button_pressed_color, // 42: ButtonPressedColor
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

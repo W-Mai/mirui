@@ -786,11 +786,13 @@ impl ScratchBuf {
             return Ok(());
         }
         let prec = if prec_raw == 0 { 2 } else { prec_raw - 1 };
+        let frac_bits = Fixed::ONE.to_bits().trailing_zeros();
+        let half = 1u64 << (frac_bits - 1);
         let bits = value.to_bits();
         let neg = bits < 0;
         let abs = i64::from(bits).unsigned_abs();
         let scale = 10u64.pow(u32::from(prec));
-        let scaled = (abs.saturating_mul(scale).saturating_add(32_768)) >> 16;
+        let scaled = (abs.saturating_mul(scale).saturating_add(half)) >> frac_bits;
         let int_part = scaled / scale;
         let frac_part = scaled % scale;
         let sign_str = if neg {
