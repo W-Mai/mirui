@@ -1289,6 +1289,14 @@ impl ModuleBuilder {
         self
     }
 
+    pub fn set_capabilities(&mut self, capabilities: CapabilityMask) {
+        self.capabilities = capabilities;
+    }
+
+    pub fn capabilities(&self) -> CapabilityMask {
+        self.capabilities
+    }
+
     pub fn add_str(&mut self, value: &str) -> u16 {
         if let Some(idx) = self.strings.iter().position(|s| s == value) {
             return idx as u16;

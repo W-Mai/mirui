@@ -1,0 +1,2966 @@
+//! Lowering pass from `mirui-ir` [`ProgramIr`] to verified `MRVM` bytecode and
+//! `BlueprintOp` streams via [`mirvm::format::ModuleBuilder`].
+
+use std::collections::BTreeMap;
+
+use mirui::types::{Color, Fixed};
+use mirui_ir::compose::{ComposeFnIr, ComposeParamKind};
+use mirui_ir::layout::{Axis, Dependency, Source};
+use mirui_ir::style::{StyleEntryIr, StyleIr, parse_style};
+use mirui_ir::ui::{EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui};
+use mirui_schema::color::{ColorTokenId, color_token_by_name};
+use mirui_schema::event::EventId;
+use mirui_schema::prop::PropId;
+use mirui_schema::schema_abi_fingerprint;
+use mirui_schema::widget::WidgetId;
+use mirvm::format::{
+    BlueprintOp, CapabilityMask, ExportKind, FormatPart, FunctionFlags, ImportKind, Inst,
+    ModelFieldSchema, ModuleBuilder, Op, VerifyLimits, verify_module,
+};
+use mirvm::val::Val;
+use syn::parse::Parser;
+use syn::punctuated::Punctuated;
+use syn::{
+    BinOp, Block, Expr, ExprAssign, ExprBinary, ExprCall, ExprClosure, ExprIf, ExprLit, ExprMacro,
+    ExprMatch, ExprMethodCall, ExprPath, ExprUnary, FieldValue, FnArg, Lit, Local, Pat, ReturnType,
+    Stmt, Token, Type, UnOp,
+};
+
+use crate::error::CompileError;
+use crate::graph::ProgramIr;
+
+#[derive(Clone, Debug)]
+pub struct CompiledModelFieldInfo {
+    pub name: String,
+    pub ty_name: String,
+    pub observed: bool,
+    pub export_skipped: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledMethodInfo {
+    pub name: String,
+    pub fn_idx: u16,
+    pub mut_self: bool,
+    pub is_effects: bool,
+    pub params: Vec<(String, String)>,
+    pub ret_ty_name: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledModelInfo {
+    pub name: String,
+    pub exported: bool,
+    pub fields: Vec<CompiledModelFieldInfo>,
+    pub methods: Vec<CompiledMethodInfo>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledComposeInfo {
+    pub name: String,
+    pub exported: bool,
+    pub fn_idx: u16,
+    pub plain_params: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledSummary {
+    pub module_name: String,
+    pub schema_abi_fingerprint: u64,
+    pub capabilities: CapabilityMask,
+    pub source_files: Vec<String>,
+    pub models: Vec<CompiledModelInfo>,
+    pub composes: Vec<CompiledComposeInfo>,
+    pub function_count: usize,
+    pub blueprint_count: usize,
+    pub mrvm_bytes_len: usize,
+}
+
+pub struct LowerResult {
+    pub mrvm_bytes: Vec<u8>,
+    pub builder: ModuleBuilder,
+    pub summary: CompiledSummary,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExprTy {
+    Unit,
+    Bool,
+    I32,
+    U32,
+    Fixed,
+    Color,
+    ColorToken,
+    Dimension,
+    Enum(u16),
+    Str,
+    Entity,
+    Unknown,
+}
+
+#[derive(Clone)]
+enum ConstValue {
+    Scalar(Val, ExprTy),
+    Str(String),
+    Array(Vec<ConstValue>),
+    StylePreset(Box<StyleIr>),
+}
+
+struct ModelMeta {
+    slot_index: u8,
+    fields: BTreeMap<String, (u16, ExprTy)>,
+    methods: BTreeMap<String, (u16, bool, ExprTy)>, // (fn_idx, mut_self, ret_ty)
+}
+
+#[derive(Clone, Copy)]
+struct FnMeta {
+    fn_idx: u16,
+    ret_ty: ExprTy,
+}
+
+struct Lowerer {
+    builder: ModuleBuilder,
+    capabilities: CapabilityMask,
+    consts: BTreeMap<String, ConstValue>,
+    enums: BTreeMap<String, (u16, BTreeMap<String, u32>)>,
+    models: BTreeMap<String, ModelMeta>,
+    host_model_imports: BTreeMap<String, u16>,
+    host_compose_imports: BTreeMap<String, u16>,
+    fns: BTreeMap<String, FnMeta>,
+    composes_by_name: BTreeMap<String, ComposeFnIr>,
+    compiled_models: Vec<CompiledModelInfo>,
+    compiled_composes: Vec<CompiledComposeInfo>,
+    synth_counter: u32,
+    bp_count: usize,
+    fn_count: usize,
+}
+
+impl Lowerer {
+    fn new() -> Self {
+        Self {
+            builder: ModuleBuilder::new(),
+            capabilities: CapabilityMask::NONE,
+            consts: BTreeMap::new(),
+            enums: BTreeMap::new(),
+            models: BTreeMap::new(),
+            host_model_imports: BTreeMap::new(),
+            host_compose_imports: BTreeMap::new(),
+            fns: BTreeMap::new(),
+            composes_by_name: BTreeMap::new(),
+            compiled_models: Vec::new(),
+            compiled_composes: Vec::new(),
+            synth_counter: 0,
+            bp_count: 0,
+            fn_count: 0,
+        }
+    }
+
+    fn next_synth_name(&mut self, prefix: &str) -> String {
+        let id = self.synth_counter;
+        self.synth_counter += 1;
+        format!("__mirvm_{prefix}_{id}")
+    }
+
+    fn lower_program(mut self, program: &ProgramIr) -> Result<LowerResult, CompileError> {
+        // 1. Register enums
+        for (idx, (prefix, item_enum)) in program.enums.iter().enumerate() {
+            let type_id = idx as u16;
+            let enum_name = item_enum.ident.to_string();
+            let mut variants = BTreeMap::new();
+            for (disc, variant) in item_enum.variants.iter().enumerate() {
+                variants.insert(variant.ident.to_string(), disc as u32);
+            }
+            if !prefix.is_empty() {
+                self.enums.insert(
+                    format!("{prefix}::{enum_name}"),
+                    (type_id, variants.clone()),
+                );
+            }
+            self.enums.insert(enum_name, (type_id, variants));
+        }
+
+        // 2. Evaluate consts (including `style! { ... }` presets & const arrays)
+        for (prefix, item_const) in &program.consts {
+            if let Ok(val) = self.eval_const_expr(&item_const.expr) {
+                let name = item_const.ident.to_string();
+                if !prefix.is_empty() {
+                    self.consts.insert(format!("{prefix}::{name}"), val.clone());
+                }
+                self.consts.insert(name, val);
+            }
+        }
+
+        // 3. Register local #[model] structs & extract defaults from `fn new()` if present
+        let mut new_defaults: BTreeMap<String, BTreeMap<String, Val>> = BTreeMap::new();
+        for imp in &program.model_impls {
+            let model_name = type_short_name(&imp.self_ty);
+            for method in &imp.methods {
+                if method.name == "new"
+                    && let Some(map) = self.extract_struct_lit_defaults(&method.body)
+                {
+                    new_defaults.insert(model_name.clone(), map);
+                }
+            }
+        }
+
+        for (slot_idx, model) in program.models.iter().enumerate() {
+            self.capabilities = self.capabilities.union(CapabilityMask::MODELS);
+            let mname = model.name.to_string();
+            let defaults_override = new_defaults.get(&mname);
+            let mut schema_fields: Vec<(&str, u16, Val)> = Vec::new();
+            let mut field_names_owned: Vec<String> = Vec::new();
+            let mut field_map = BTreeMap::new();
+            let mut field_infos = Vec::new();
+
+            for (fidx, field) in model.fields.iter().enumerate() {
+                let fname = field.name.to_string();
+                let ty_name = type_short_name(&field.ty);
+                let expr_ty = self.resolve_expr_ty(&ty_name);
+                field_map.insert(fname.clone(), (fidx as u16, expr_ty));
+                field_infos.push(CompiledModelFieldInfo {
+                    name: fname.clone(),
+                    ty_name,
+                    observed: field.observed,
+                    export_skipped: field.export_skipped,
+                });
+                field_names_owned.push(fname);
+            }
+            for (i, field) in model.fields.iter().enumerate() {
+                let mut flags = 0u16;
+                if field.observed {
+                    flags |= ModelFieldSchema::FLAG_OBSERVED;
+                }
+                if field.export_skipped {
+                    flags |= ModelFieldSchema::FLAG_EXPORT_SKIPPED;
+                }
+                let fname = &field_names_owned[i];
+                let expr_ty = field_map[fname].1;
+                let default_val = defaults_override
+                    .and_then(|m| m.get(fname).copied())
+                    .unwrap_or_else(|| default_val_for_ty(expr_ty));
+                schema_fields.push((fname.as_str(), flags, default_val));
+            }
+            let model_idx = self
+                .builder
+                .add_model(&mname, model.exported, &schema_fields);
+            if model.exported {
+                self.builder.add_export(
+                    ExportKind::Model,
+                    &mname,
+                    model_idx,
+                    fnv1a64(mname.as_bytes()),
+                );
+            }
+            self.models.insert(
+                mname.clone(),
+                ModelMeta {
+                    slot_index: slot_idx as u8,
+                    fields: field_map,
+                    methods: BTreeMap::new(),
+                },
+            );
+            self.compiled_models.push(CompiledModelInfo {
+                name: mname,
+                exported: model.exported,
+                fields: field_infos,
+                methods: Vec::new(),
+            });
+        }
+
+        // 4. Pre-register helper function slots so forward/cross-file calls resolve cleanly
+        // First collect helper fn indices (we'll compile in two passes: register then emit).
+        let mut pending_helpers: Vec<(String, String, syn::ItemFn)> = Vec::new();
+        for (prefix, func) in &program.helper_fns {
+            let short = func.sig.ident.to_string();
+            let full = if prefix.is_empty() {
+                short.clone()
+            } else {
+                format!("{prefix}::{short}")
+            };
+            pending_helpers.push((short, full, func.clone()));
+        }
+
+        // Compile helper functions
+        for (short, full, func) in pending_helpers {
+            let ret_ty = self.resolve_return_ty(&func.sig.output);
+            let fn_idx = self.compile_plain_fn(&full, &func, ret_ty)?;
+            self.fns.insert(full.clone(), FnMeta { fn_idx, ret_ty });
+            self.fns.entry(short).or_insert(FnMeta { fn_idx, ret_ty });
+        }
+
+        // 5. Compile #[model] impl methods
+        for imp in &program.model_impls {
+            let mname = type_short_name(&imp.self_ty);
+            let Some(slot_index) = self.models.get(&mname).map(|m| m.slot_index) else {
+                continue;
+            };
+            for method in &imp.methods {
+                let method_name = method.name.to_string();
+                if method_name == "new" {
+                    continue;
+                }
+                let ret_ty_name = return_type_short_name(&method.return_ty);
+                let ret_ty = self.resolve_expr_ty(&ret_ty_name);
+                let full_name = format!("{mname}::{method_name}");
+                let fn_idx =
+                    self.compile_model_method(&mname, slot_index, &full_name, method, ret_ty)?;
+                if let Some(meta) = self.models.get_mut(&mname) {
+                    meta.methods
+                        .insert(method_name.clone(), (fn_idx, method.mut_self, ret_ty));
+                }
+                if let Some(info) = self.compiled_models.iter_mut().find(|m| m.name == mname) {
+                    info.methods.push(CompiledMethodInfo {
+                        name: method_name.clone(),
+                        fn_idx,
+                        mut_self: method.mut_self,
+                        is_effects: method.is_effects,
+                        params: method
+                            .params
+                            .iter()
+                            .map(|p| (p.name.to_string(), type_short_name(&p.ty)))
+                            .collect(),
+                        ret_ty_name,
+                    });
+                }
+            }
+        }
+
+        // 6. Store compose IRs for local inlining, then compile each #[compose]
+        for (prefix, compose) in &program.composes {
+            let short = compose.name.to_string();
+            if !prefix.is_empty() {
+                self.composes_by_name
+                    .insert(format!("{prefix}::{short}"), compose.clone());
+            }
+            self.composes_by_name.insert(short, compose.clone());
+        }
+
+        for (prefix, compose) in &program.composes {
+            self.capabilities = self.capabilities.union(CapabilityMask::UI_TREE);
+            let name = compose.name.to_string();
+            let export_name = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}::{name}")
+            };
+            let fn_idx = self.compile_compose_fn(&export_name, compose)?;
+            self.builder.add_export(
+                ExportKind::Compose,
+                &export_name,
+                fn_idx,
+                fnv1a64(export_name.as_bytes()),
+            );
+            let plain_params = compose
+                .params
+                .iter()
+                .filter_map(|p| match &p.kind {
+                    ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty) => {
+                        Some((p.name.to_string(), type_short_name(ty)))
+                    }
+                    _ => None,
+                })
+                .collect();
+            self.compiled_composes.push(CompiledComposeInfo {
+                name: export_name,
+                exported: compose.exported,
+                fn_idx,
+                plain_params,
+            });
+        }
+
+        self.builder.set_capabilities(self.capabilities);
+        let mrvm_bytes = self.builder.encode();
+
+        // Mandatory self-verification gate before returning bytecode!
+        let limits = VerifyLimits {
+            allowed_capabilities: CapabilityMask::ALL,
+            ..VerifyLimits::default()
+        };
+        verify_module(&mrvm_bytes, &limits)?;
+
+        let summary = CompiledSummary {
+            module_name: program.root_name.clone(),
+            schema_abi_fingerprint: schema_abi_fingerprint(),
+            capabilities: self.capabilities,
+            source_files: program.files.clone(),
+            models: self.compiled_models,
+            composes: self.compiled_composes,
+            function_count: self.fn_count,
+            blueprint_count: self.bp_count,
+            mrvm_bytes_len: mrvm_bytes.len(),
+        };
+
+        Ok(LowerResult {
+            mrvm_bytes,
+            builder: self.builder,
+            summary,
+        })
+    }
+
+    fn add_function_checked(
+        &mut self,
+        name: &str,
+        flags: FunctionFlags,
+        arity: u8,
+        locals: u8,
+        max_stack: u8,
+        code: Vec<Inst>,
+    ) -> u16 {
+        self.fn_count += 1;
+        self.builder
+            .add_function(name, flags, arity, locals, max_stack, code)
+    }
+
+    fn add_blueprint_checked(&mut self, ops: Vec<BlueprintOp>) -> u16 {
+        self.bp_count += 1;
+        self.builder.add_blueprint(ops)
+    }
+
+    fn resolve_expr_ty(&self, ty_name: &str) -> ExprTy {
+        match ty_name {
+            "()" | "" => ExprTy::Unit,
+            "bool" => ExprTy::Bool,
+            "i8" | "i16" | "i32" | "isize" => ExprTy::I32,
+            "u8" | "u16" | "u32" | "usize" => ExprTy::U32,
+            "Fixed" => ExprTy::Fixed,
+            "Color" => ExprTy::Color,
+            "ColorToken" => ExprTy::ColorToken,
+            "Dimension" => ExprTy::Dimension,
+            "str" | "&str" | "String" => ExprTy::Str,
+            "Entity" => ExprTy::Entity,
+            other => {
+                if let Some((type_id, _)) = self.enums.get(other) {
+                    ExprTy::Enum(*type_id)
+                } else {
+                    ExprTy::Unknown
+                }
+            }
+        }
+    }
+
+    fn resolve_return_ty(&self, ret: &ReturnType) -> ExprTy {
+        self.resolve_expr_ty(&return_type_short_name(ret))
+    }
+
+    fn extract_struct_lit_defaults(&self, block: &Block) -> Option<BTreeMap<String, Val>> {
+        let last = block.stmts.last()?;
+        let expr = match last {
+            Stmt::Expr(e, _) => e,
+            _ => return None,
+        };
+        let Expr::Struct(struct_expr) = expr else {
+            return None;
+        };
+        let mut map = BTreeMap::new();
+        for FieldValue { member, expr, .. } in &struct_expr.fields {
+            let syn::Member::Named(ident) = member else {
+                continue;
+            };
+            if let Ok(ConstValue::Scalar(val, _)) = self.eval_const_expr(expr) {
+                map.insert(ident.to_string(), val);
+            }
+        }
+        Some(map)
+    }
+
+    fn eval_const_expr(&self, expr: &Expr) -> Result<ConstValue, CompileError> {
+        match expr {
+            Expr::Lit(ExprLit { lit, .. }) => match lit {
+                Lit::Int(i) => {
+                    let v = i
+                        .base10_parse::<i32>()
+                        .map_err(|e| CompileError::Unsupported {
+                            detail: e.to_string(),
+                        })?;
+                    Ok(ConstValue::Scalar(Val::i32(v), ExprTy::I32))
+                }
+                Lit::Float(f) => {
+                    let v = f
+                        .base10_parse::<f32>()
+                        .map_err(|e| CompileError::Unsupported {
+                            detail: e.to_string(),
+                        })?;
+                    Ok(ConstValue::Scalar(
+                        Val::fixed(Fixed::from_f32(v)),
+                        ExprTy::Fixed,
+                    ))
+                }
+                Lit::Bool(b) => Ok(ConstValue::Scalar(Val::bool(b.value), ExprTy::Bool)),
+                Lit::Str(s) => Ok(ConstValue::Str(s.value())),
+                _ => Err(CompileError::Unsupported {
+                    detail: "unsupported literal in const".into(),
+                }),
+            },
+            Expr::Unary(ExprUnary {
+                op: UnOp::Neg(_),
+                expr,
+                ..
+            }) => match self.eval_const_expr(expr)? {
+                ConstValue::Scalar(v, ExprTy::I32) => {
+                    let n = v.as_i32().unwrap_or(0);
+                    Ok(ConstValue::Scalar(Val::i32(-n), ExprTy::I32))
+                }
+                ConstValue::Scalar(v, ExprTy::Fixed) => {
+                    let n = v.as_fixed().unwrap_or(Fixed::ZERO);
+                    Ok(ConstValue::Scalar(Val::fixed(-n), ExprTy::Fixed))
+                }
+                _ => Err(CompileError::Unsupported {
+                    detail: "unsupported unary negation in const".into(),
+                }),
+            },
+            Expr::Path(p) => self.eval_const_path(p),
+            Expr::Call(call) => self.eval_const_call(call),
+            Expr::Array(arr) => {
+                let mut items = Vec::with_capacity(arr.elems.len());
+                for elem in &arr.elems {
+                    items.push(self.eval_const_expr(elem)?);
+                }
+                Ok(ConstValue::Array(items))
+            }
+            Expr::Macro(ExprMacro { mac, .. }) => {
+                if mac.path.is_ident("style") {
+                    let ir = parse_style(mac.tokens.clone()).map_err(|e| CompileError::Parse {
+                        file: "style!".into(),
+                        message: e.to_string(),
+                    })?;
+                    Ok(ConstValue::StylePreset(Box::new(ir)))
+                } else {
+                    Err(CompileError::Unsupported {
+                        detail: "unsupported macro in const".into(),
+                    })
+                }
+            }
+            Expr::Paren(p) => self.eval_const_expr(&p.expr),
+            Expr::Group(g) => self.eval_const_expr(&g.expr),
+            _ => Err(CompileError::Unsupported {
+                detail: "non-constant expression".into(),
+            }),
+        }
+    }
+
+    fn eval_const_path(&self, path: &ExprPath) -> Result<ConstValue, CompileError> {
+        let joined = path_to_string(&path.path);
+        if let Some(c) = self.consts.get(&joined) {
+            return Ok(c.clone());
+        }
+        if let Some((ty, var)) = joined.rsplit_once("::") {
+            if ty.ends_with("ColorToken")
+                && let Some(tok) = color_token_by_name(var)
+            {
+                return Ok(ConstValue::Scalar(
+                    Val::builtin_color_token(tok),
+                    ExprTy::ColorToken,
+                ));
+            }
+            if ty.ends_with("Fixed") {
+                match var {
+                    "ZERO" => {
+                        return Ok(ConstValue::Scalar(Val::fixed(Fixed::ZERO), ExprTy::Fixed));
+                    }
+                    "ONE" => return Ok(ConstValue::Scalar(Val::fixed(Fixed::ONE), ExprTy::Fixed)),
+                    _ => {}
+                }
+            }
+            if ty.ends_with("Dimension") {
+                match var {
+                    "AUTO" => {
+                        return Ok(ConstValue::Scalar(Val::dimension_auto(), ExprTy::Dimension));
+                    }
+                    "ZERO" => {
+                        return Ok(ConstValue::Scalar(
+                            Val::dimension_px_fixed(Fixed::ZERO),
+                            ExprTy::Dimension,
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            if let Some((type_id, variants)) = self.enums.get(ty)
+                && let Some(&disc) = variants.get(var)
+            {
+                return Ok(ConstValue::Scalar(
+                    Val::enum_val(*type_id, disc),
+                    ExprTy::Enum(*type_id),
+                ));
+            }
+        }
+        Err(CompileError::UndefinedSymbol { name: joined })
+    }
+
+    fn eval_const_call(&self, call: &ExprCall) -> Result<ConstValue, CompileError> {
+        let Expr::Path(func_path) = call.func.as_ref() else {
+            return Err(CompileError::Unsupported {
+                detail: "non-path call in const".into(),
+            });
+        };
+        let name = path_to_string(&func_path.path);
+        let args: Vec<ConstValue> = call
+            .args
+            .iter()
+            .map(|a| self.eval_const_expr(a))
+            .collect::<Result<_, _>>()?;
+        let as_i32 = |c: &ConstValue| -> Result<i32, CompileError> {
+            match c {
+                ConstValue::Scalar(v, ExprTy::I32) => {
+                    v.as_i32().map_err(|_| CompileError::TypeMismatch {
+                        detail: "expected i32".into(),
+                    })
+                }
+                ConstValue::Scalar(v, ExprTy::U32) => Ok(v.as_u32().unwrap_or(0) as i32),
+                _ => Err(CompileError::TypeMismatch {
+                    detail: "expected integer".into(),
+                }),
+            }
+        };
+        let as_fixed = |c: &ConstValue| -> Result<Fixed, CompileError> {
+            match c {
+                ConstValue::Scalar(v, ExprTy::Fixed) => Ok(v.as_fixed().unwrap_or(Fixed::ZERO)),
+                ConstValue::Scalar(v, ExprTy::I32) => Ok(Fixed::from_int(v.as_i32().unwrap_or(0))),
+                _ => Err(CompileError::TypeMismatch {
+                    detail: "expected Fixed".into(),
+                }),
+            }
+        };
+
+        if name.ends_with("Fixed::from_int") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::fixed(Fixed::from_int(as_i32(&args[0])?)),
+                ExprTy::Fixed,
+            ));
+        }
+        if name.ends_with("Fixed::from_f32") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::fixed(as_fixed(&args[0])?),
+                ExprTy::Fixed,
+            ));
+        }
+        if name.ends_with("Dimension::px") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::dimension_px_fixed(as_fixed(&args[0])?),
+                ExprTy::Dimension,
+            ));
+        }
+        if name.ends_with("Dimension::percent") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::dimension_percent(as_fixed(&args[0])?),
+                ExprTy::Dimension,
+            ));
+        }
+        if name.ends_with("Color::rgba") && args.len() == 4 {
+            let c = Color::rgba(
+                as_i32(&args[0])? as u8,
+                as_i32(&args[1])? as u8,
+                as_i32(&args[2])? as u8,
+                as_i32(&args[3])? as u8,
+            );
+            return Ok(ConstValue::Scalar(Val::color(c), ExprTy::Color));
+        }
+        if name.ends_with("Color::rgb") && args.len() == 3 {
+            let c = Color::rgb(
+                as_i32(&args[0])? as u8,
+                as_i32(&args[1])? as u8,
+                as_i32(&args[2])? as u8,
+            );
+            return Ok(ConstValue::Scalar(Val::color(c), ExprTy::Color));
+        }
+        if name.ends_with("Color::hex") && args.len() == 1 {
+            let h = as_i32(&args[0])? as u32;
+            let c = Color::rgb(
+                ((h >> 16) & 0xff) as u8,
+                ((h >> 8) & 0xff) as u8,
+                (h & 0xff) as u8,
+            );
+            return Ok(ConstValue::Scalar(Val::color(c), ExprTy::Color));
+        }
+        Err(CompileError::Unsupported {
+            detail: format!("unsupported const call `{name}`"),
+        })
+    }
+
+    fn ensure_host_model_import(&mut self, model_name: &str) -> u16 {
+        if let Some(&idx) = self.host_model_imports.get(model_name) {
+            return idx;
+        }
+        self.capabilities = self.capabilities.union(CapabilityMask::HOST_READ);
+        let idx = self.builder.add_import(
+            ImportKind::HostModel,
+            "host",
+            model_name,
+            fnv1a64(model_name.as_bytes()),
+        );
+        self.host_model_imports.insert(model_name.to_string(), idx);
+        idx
+    }
+
+    fn ensure_host_compose_import(&mut self, compose_name: &str) -> u16 {
+        if let Some(&idx) = self.host_compose_imports.get(compose_name) {
+            return idx;
+        }
+        self.capabilities = self.capabilities.union(CapabilityMask::HOST_READ);
+        let idx = self.builder.add_import(
+            ImportKind::HostCompose,
+            "host",
+            compose_name,
+            fnv1a64(compose_name.as_bytes()),
+        );
+        self.host_compose_imports
+            .insert(compose_name.to_string(), idx);
+        idx
+    }
+
+    fn compile_plain_fn(
+        &mut self,
+        full_name: &str,
+        func: &syn::ItemFn,
+        ret_ty: ExprTy,
+    ) -> Result<u16, CompileError> {
+        let mut fc = FnCompiler::new(self, None, false, ret_ty);
+        let mut arity = 0u8;
+        for arg in &func.sig.inputs {
+            let FnArg::Typed(pt) = arg else {
+                continue;
+            };
+            let Pat::Ident(pi) = pt.pat.as_ref() else {
+                return Err(CompileError::Unsupported {
+                    detail: "complex parameter pattern".into(),
+                });
+            };
+            let ty_name = type_short_name(&pt.ty);
+            let ty = fc.lowerer.resolve_expr_ty(&ty_name);
+            fc.alloc_local(pi.ident.to_string(), ty)?;
+            arity += 1;
+        }
+        fc.compile_block_value(&func.block)?;
+        if ret_ty == ExprTy::Unit {
+            fc.emit(Inst::op(Op::Return));
+        } else {
+            fc.emit(Inst::op(Op::ReturnVal));
+        }
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(full_name, FunctionFlags::NONE, arity, locals, 32, code))
+    }
+
+    fn compile_model_method(
+        &mut self,
+        model_name: &str,
+        slot_index: u8,
+        full_name: &str,
+        method: &mirui_ir::model::ModelMethodIr,
+        ret_ty: ExprTy,
+    ) -> Result<u16, CompileError> {
+        let mut fc = FnCompiler::new(
+            self,
+            Some((model_name.to_string(), slot_index)),
+            method.mut_self,
+            ret_ty,
+        );
+        let mut arity = 0u8;
+        for param in &method.params {
+            let ty_name = type_short_name(&param.ty);
+            let ty = fc.lowerer.resolve_expr_ty(&ty_name);
+            fc.alloc_local(param.name.to_string(), ty)?;
+            arity += 1;
+        }
+        fc.compile_block_value(&method.body)?;
+        if method.mut_self {
+            fc.emit(Inst::new(Op::ModelCommit, 0xff, 0));
+        }
+        if ret_ty == ExprTy::Unit {
+            fc.emit(Inst::op(Op::Return));
+        } else {
+            fc.emit(Inst::op(Op::ReturnVal));
+        }
+        let locals = fc.local_count();
+        let code = fc.finish();
+        let flags = if method.is_effects {
+            FunctionFlags::EFFECT
+        } else {
+            FunctionFlags::NONE
+        };
+        Ok(self.add_function_checked(full_name, flags, arity, locals, 32, code))
+    }
+
+    fn compile_compose_fn(
+        &mut self,
+        export_name: &str,
+        compose: &ComposeFnIr,
+    ) -> Result<u16, CompileError> {
+        // Bind parameter names -> model/host/plain env
+        let mut env = ComposeEnv::default();
+        for param in &compose.params {
+            let pname = param.name.to_string();
+            match &param.kind {
+                ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty) => {
+                    let mname = type_short_name(ty);
+                    if self.models.contains_key(&mname) {
+                        env.model_params.insert(pname, ModelBinding::Local(mname));
+                    } else {
+                        let imp_idx = self.ensure_host_model_import(&mname);
+                        env.model_params
+                            .insert(pname, ModelBinding::Host(mname, imp_idx));
+                    }
+                }
+                ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty) => {
+                    let ty_name = type_short_name(ty);
+                    env.plain_params
+                        .push((pname, self.resolve_expr_ty(&ty_name)));
+                }
+                _ => {}
+            }
+        }
+
+        // Find `ui! { ... }` inside compose body
+        let ui_tree =
+            find_ui_macro_in_block(&compose.body)?.ok_or_else(|| CompileError::Unsupported {
+                detail: format!(
+                    "`#[compose] fn {export_name}` must contain a `ui! {{ ... }}` block"
+                ),
+            })?;
+
+        let mut ops = Vec::new();
+        self.lower_ui_nodes(&ui_tree.nodes, &env, &mut ops)?;
+        ops.push(BlueprintOp::End);
+        let bp_idx = self.add_blueprint_checked(ops);
+
+        // Compose entry function: local 0 = parent Entity, locals 1.. = plain args
+        let arity = (1 + env.plain_params.len()) as u8;
+        let code = vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, bp_idx),
+            Inst::op(Op::ReturnVal),
+        ];
+        Ok(self.add_function_checked(export_name, FunctionFlags::COMPOSE, arity, arity, 8, code))
+    }
+
+    fn lower_ui_nodes(
+        &mut self,
+        nodes: &[UiNodeIr],
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        for node in nodes {
+            match node {
+                UiNodeIr::Widget(w) => self.lower_widget_node(w, env, ops)?,
+                UiNodeIr::Compose(call) => {
+                    let fname = call.function.to_string();
+                    if let Some(target_compose) = self.composes_by_name.get(&fname).cloned() {
+                        // Inline local compose blueprint with bound model/const env
+                        let mut sub_env = env.clone();
+                        for (param, arg_expr) in target_compose.params.iter().zip(call.args.iter())
+                        {
+                            let pname = param.name.to_string();
+                            if let Expr::Path(p) = arg_expr {
+                                let arg_name = path_to_string(&p.path);
+                                if let Some(binding) = env.model_params.get(&arg_name).cloned() {
+                                    sub_env.model_params.insert(pname, binding);
+                                    continue;
+                                }
+                            }
+                            if let Ok(val) = self.eval_const_expr(arg_expr) {
+                                sub_env.const_overrides.insert(pname, val);
+                            }
+                        }
+                        if let Some(sub_tree) = find_ui_macro_in_block(&target_compose.body)? {
+                            self.lower_ui_nodes(&sub_tree.nodes, &sub_env, ops)?;
+                        }
+                    } else {
+                        let imp_idx = self.ensure_host_compose_import(&fname);
+                        ops.push(BlueprintOp::MountHostCompose {
+                            import_idx: imp_idx,
+                        });
+                    }
+                }
+                UiNodeIr::Walk(walk) => {
+                    let var_name = walk.variable.to_string();
+                    let items = self.eval_walk_iterable(&walk.iterable)?;
+                    for item in items {
+                        let mut sub_env = env.clone();
+                        sub_env.const_overrides.insert(var_name.clone(), item);
+                        self.lower_ui_nodes(&walk.body, &sub_env, ops)?;
+                    }
+                }
+                UiNodeIr::If(if_node) => {
+                    // Static evaluation if constant; otherwise lower first branch
+                    for branch in &if_node.branches {
+                        match &branch.condition {
+                            None => {
+                                self.lower_ui_nodes(&branch.body, env, ops)?;
+                                break;
+                            }
+                            Some(cond) => {
+                                if let Ok(ConstValue::Scalar(v, ExprTy::Bool)) =
+                                    self.eval_const_expr(cond)
+                                {
+                                    if v.as_bool().unwrap_or(false) {
+                                        self.lower_ui_nodes(&branch.body, env, ops)?;
+                                        break;
+                                    }
+                                } else {
+                                    self.lower_ui_nodes(&branch.body, env, ops)?;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                UiNodeIr::Match(m) => {
+                    if let Some(arm) = m.arms.first() {
+                        self.lower_ui_nodes(&arm.body, env, ops)?;
+                    }
+                }
+                UiNodeIr::Niche(n) => {
+                    self.lower_ui_nodes(&n.body, env, ops)?;
+                }
+                UiNodeIr::CodeBlock(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn eval_walk_iterable(&self, expr: &Expr) -> Result<Vec<ConstValue>, CompileError> {
+        match expr {
+            Expr::Range(range) => {
+                let start = range
+                    .start
+                    .as_ref()
+                    .map(|e| self.eval_const_expr(e))
+                    .transpose()?
+                    .and_then(|c| match c {
+                        ConstValue::Scalar(v, _) => v.as_i32().ok(),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let end = range
+                    .end
+                    .as_ref()
+                    .map(|e| self.eval_const_expr(e))
+                    .transpose()?
+                    .and_then(|c| match c {
+                        ConstValue::Scalar(v, _) => v.as_i32().ok(),
+                        _ => None,
+                    })
+                    .ok_or_else(|| CompileError::Unsupported {
+                        detail: "walk range requires constant upper bound".into(),
+                    })?;
+                let iter_end = match range.limits {
+                    syn::RangeLimits::Closed(_) => end + 1,
+                    syn::RangeLimits::HalfOpen(_) => end,
+                };
+                Ok((start..iter_end)
+                    .map(|i| ConstValue::Scalar(Val::i32(i), ExprTy::I32))
+                    .collect())
+            }
+            _ => match self.eval_const_expr(expr)? {
+                ConstValue::Array(items) => Ok(items),
+                _ => Err(CompileError::Unsupported {
+                    detail: "walk iterable must be a constant range or const array".into(),
+                }),
+            },
+        }
+    }
+
+    fn lower_widget_node(
+        &mut self,
+        node: &WidgetNodeIr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        let wid = node.widget_id.ok_or_else(|| CompileError::Unsupported {
+            detail: format!("unknown widget `{}` in ui! blueprint", node.name),
+        })?;
+        ops.push(BlueprintOp::SpawnWidget {
+            widget_id: wid as u16,
+        });
+
+        // 1. Named ID (`id: "name"` or `id: id(name)`)
+        if let Some(id_expr) = &node.id
+            && let Some(id_str) = extract_str_or_ident(id_expr)
+        {
+            let str_idx = self.builder.add_str(&id_str);
+            ops.push(BlueprintOp::SetNamedId { str_idx });
+        }
+
+        // 2. Style preset expansion (`style: CARD`)
+        if let Some(preset_attr) = &node.style_preset
+            && let Expr::Path(p) = &preset_attr.expr
+            && let Some(ConstValue::StylePreset(style_ir)) =
+                self.consts.get(&path_to_string(&p.path)).cloned()
+        {
+            self.lower_style_ir(&style_ir, ops)?;
+        }
+
+        // 3. Scan explicit `capacity: N` first for bounded text
+        let mut text_capacity: u16 = 0;
+        for attr in &node.attrs {
+            if let WidgetAttrIr::Capacity(cap_expr) = attr
+                && let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(cap_expr)
+            {
+                text_capacity = v.as_i32().unwrap_or(0).clamp(0, u16::MAX as i32) as u16;
+            }
+        }
+
+        // 4. Widget attributes
+        for attr in &node.attrs {
+            match attr {
+                WidgetAttrIr::Capacity(_) | WidgetAttrIr::PreeditCapacity(_) => {}
+                WidgetAttrIr::PrimaryText { expr, reactive } => {
+                    if !*reactive && let Some(s) = self.try_eval_str(expr, env) {
+                        let str_idx = self.builder.add_str(&s);
+                        ops.push(BlueprintOp::SetStaticText {
+                            str_idx,
+                            capacity: text_capacity,
+                        });
+                    } else {
+                        let fn_idx = self.compile_expr_fn("text", expr, env, ExprTy::Str, None)?;
+                        let cap = if text_capacity > 0 { text_capacity } else { 64 };
+                        ops.push(BlueprintOp::BindReactiveText {
+                            fn_idx,
+                            capacity: cap,
+                        });
+                    }
+                }
+                WidgetAttrIr::Gap(expr) => {
+                    if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(expr) {
+                        let px = v
+                            .as_i32()
+                            .unwrap_or(0)
+                            .clamp(i16::MIN as i32, i16::MAX as i32)
+                            as i16;
+                        ops.push(BlueprintOp::SetGapPx { gap_px: px });
+                    }
+                }
+                WidgetAttrIr::FrameSingle(expr) => {
+                    let val = self.eval_dimension_val(expr)?;
+                    let c = self.builder.add_const(val);
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Width as u16,
+                        const_idx: c,
+                    });
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Height as u16,
+                        const_idx: c,
+                    });
+                }
+                WidgetAttrIr::FramePair(w_expr, h_expr) => {
+                    let w = self.eval_dimension_val(w_expr)?;
+                    let h = self.eval_dimension_val(h_expr)?;
+                    let cw = self.builder.add_const(w);
+                    let ch = self.builder.add_const(h);
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Width as u16,
+                        const_idx: cw,
+                    });
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Height as u16,
+                        const_idx: ch,
+                    });
+                }
+                WidgetAttrIr::Border(color_expr, width_expr) => {
+                    if let Ok(ConstValue::Scalar(cval, _)) = self.eval_const_expr(color_expr) {
+                        let cc = self.builder.add_const(cval);
+                        ops.push(BlueprintOp::SetConstProp {
+                            prop_id: PropId::BorderColor as u16,
+                            const_idx: cc,
+                        });
+                    }
+                    if let Ok(ConstValue::Scalar(wval, _)) = self.eval_const_expr(width_expr) {
+                        let fixed = match wval.as_fixed() {
+                            Ok(f) => f,
+                            Err(_) => Fixed::from_int(wval.as_i32().unwrap_or(1)),
+                        };
+                        let wc = self.builder.add_const(Val::fixed(fixed));
+                        ops.push(BlueprintOp::SetConstProp {
+                            prop_id: PropId::BorderWidth as u16,
+                            const_idx: wc,
+                        });
+                    }
+                }
+                WidgetAttrIr::StyleField {
+                    attr_name, expr, ..
+                } => {
+                    self.lower_static_style_attr(attr_name, expr, env, ops)?;
+                }
+                WidgetAttrIr::ComponentField {
+                    name,
+                    expr,
+                    reactive,
+                } => {
+                    let prop_id = match (wid, name.as_str()) {
+                        (WidgetId::Slider, "value") => Some(PropId::SliderValue),
+                        (WidgetId::ProgressBar, "value") => Some(PropId::ProgressValue),
+                        (WidgetId::Switch, "checked" | "on") => Some(PropId::SwitchOn),
+                        (WidgetId::Checkbox, "checked") => Some(PropId::CheckboxChecked),
+                        (WidgetId::LazyList, "items") => Some(PropId::LazyListItems),
+                        (WidgetId::LazyList, "item_extent" | "extent") => {
+                            Some(PropId::LazyListExtent)
+                        }
+                        _ => None,
+                    };
+                    if let Some(pid) = prop_id {
+                        if *reactive {
+                            let expected = expected_ty_for_prop(pid);
+                            let fn_idx = self.compile_expr_fn(name, expr, env, expected, None)?;
+                            ops.push(BlueprintOp::BindReactiveProp {
+                                prop_id: pid as u16,
+                                fn_idx,
+                            });
+                        } else if let Ok(ConstValue::Scalar(val, _)) = self.eval_const_expr(expr) {
+                            let val = coerce_const_for_prop(pid, val);
+                            let c = self.builder.add_const(val);
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: pid as u16,
+                                const_idx: c,
+                            });
+                        }
+                    }
+                }
+                WidgetAttrIr::ReactiveProp {
+                    attr_name,
+                    prop_id,
+                    expr,
+                    ..
+                } => {
+                    if let Some(pid) = prop_id {
+                        let expected = expected_ty_for_prop(*pid);
+                        let fn_idx = self.compile_expr_fn(attr_name, expr, env, expected, None)?;
+                        ops.push(BlueprintOp::BindReactiveProp {
+                            prop_id: *pid as u16,
+                            fn_idx,
+                        });
+                    }
+                }
+                WidgetAttrIr::ResponsiveProp {
+                    attr_name,
+                    prop_id,
+                    value,
+                    ..
+                } => {
+                    if let Some(pid) = prop_id
+                        && let Some(dep) = value.dependencies.first()
+                    {
+                        let (dep_axis, dep_named_str) = encode_layout_dep(&mut self.builder, dep);
+                        let expected = expected_ty_for_prop(*pid);
+                        let fn_idx = self.compile_responsive_fn(attr_name, value, env, expected)?;
+                        ops.push(BlueprintOp::BindResponsiveProp {
+                            prop_id: *pid as u16,
+                            fn_idx,
+                            dep_axis,
+                            dep_named_str,
+                        });
+                    }
+                }
+            }
+        }
+
+        // 5. Events (`on Tap`, `on ValueChanged`, `on Toggled`, `on CreateCell`)
+        for ev in &node.events {
+            self.lower_event_handler(ev, env, ops)?;
+        }
+
+        // 6. Children
+        self.lower_ui_nodes(&node.children, env, ops)?;
+
+        ops.push(BlueprintOp::PopWidget);
+        Ok(())
+    }
+
+    fn lower_style_ir(
+        &mut self,
+        style_ir: &StyleIr,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        let empty_env = ComposeEnv::default();
+        for entry in &style_ir.common {
+            match entry {
+                StyleEntryIr::Field {
+                    attr_name, value, ..
+                } => {
+                    self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
+                }
+                StyleEntryIr::Gap { value } => {
+                    if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(value) {
+                        let px = v
+                            .as_i32()
+                            .unwrap_or(0)
+                            .clamp(i16::MIN as i32, i16::MAX as i32)
+                            as i16;
+                        ops.push(BlueprintOp::SetGapPx { gap_px: px });
+                    }
+                }
+                StyleEntryIr::FrameSingle { value } => {
+                    let val = self.eval_dimension_val(value)?;
+                    let c = self.builder.add_const(val);
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Width as u16,
+                        const_idx: c,
+                    });
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Height as u16,
+                        const_idx: c,
+                    });
+                }
+                StyleEntryIr::FramePair { width, height } => {
+                    let cw = self.builder.add_const(self.eval_dimension_val(width)?);
+                    let ch = self.builder.add_const(self.eval_dimension_val(height)?);
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Width as u16,
+                        const_idx: cw,
+                    });
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Height as u16,
+                        const_idx: ch,
+                    });
+                }
+                StyleEntryIr::Border { color, width } => {
+                    if let Ok(ConstValue::Scalar(cval, _)) = self.eval_const_expr(color) {
+                        let cc = self.builder.add_const(cval);
+                        ops.push(BlueprintOp::SetConstProp {
+                            prop_id: PropId::BorderColor as u16,
+                            const_idx: cc,
+                        });
+                    }
+                    if let Ok(ConstValue::Scalar(wval, _)) = self.eval_const_expr(width) {
+                        let fixed = wval
+                            .as_fixed()
+                            .unwrap_or_else(|_| Fixed::from_int(wval.as_i32().unwrap_or(1)));
+                        let wc = self.builder.add_const(Val::fixed(fixed));
+                        ops.push(BlueprintOp::SetConstProp {
+                            prop_id: PropId::BorderWidth as u16,
+                            const_idx: wc,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn lower_static_style_attr(
+        &mut self,
+        attr_name: &str,
+        expr: &Expr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        match attr_name {
+            "padding" | "pad" => {
+                if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(expr) {
+                    let px =
+                        v.as_i32()
+                            .unwrap_or(0)
+                            .clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    ops.push(BlueprintOp::SetPaddingPx { all_px: px });
+                } else if let Expr::Call(call) = expr
+                    && let Expr::Path(p) = call.func.as_ref()
+                {
+                    let name = path_to_string(&p.path);
+                    if (name.ends_with("Padding::hv") || name.ends_with("Padding::hv_px"))
+                        && call.args.len() == 2
+                    {
+                        let h = self.eval_i16(&call.args[0])?;
+                        let v = self.eval_i16(&call.args[1])?;
+                        ops.push(BlueprintOp::SetPaddingHvPx { h_px: h, v_px: v });
+                    } else if (name.ends_with("Padding::all") || name.ends_with("Padding::px"))
+                        && call.args.len() == 1
+                    {
+                        let px = self.eval_i16(&call.args[0])?;
+                        ops.push(BlueprintOp::SetPaddingPx { all_px: px });
+                    }
+                }
+                return Ok(());
+            }
+            "grow" => {
+                if let Ok(ConstValue::Scalar(v, ty)) = self.eval_const_expr(expr) {
+                    let fixed = match ty {
+                        ExprTy::Fixed => v.as_fixed().unwrap_or(Fixed::ZERO),
+                        _ => Fixed::from_int(v.as_i32().unwrap_or(0)),
+                    };
+                    ops.push(BlueprintOp::SetGrow {
+                        fixed_raw: fixed.to_bits(),
+                    });
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+
+        let prop_id = match attr_name {
+            "bg" | "bg_color" | "background" => Some(PropId::BackgroundColor),
+            "color" | "text_color" => Some(PropId::TextColor),
+            "border_color" => Some(PropId::BorderColor),
+            "border_width" => Some(PropId::BorderWidth),
+            "font_size" => Some(PropId::FontSize),
+            "width" | "w" => Some(PropId::Width),
+            "height" | "h" => Some(PropId::Height),
+            "min_width" => Some(PropId::MinWidth),
+            "min_height" => Some(PropId::MinHeight),
+            "max_width" => Some(PropId::MaxWidth),
+            "max_height" => Some(PropId::MaxHeight),
+            "left" => Some(PropId::Left),
+            "top" => Some(PropId::Top),
+            "row_gap" => Some(PropId::RowGap),
+            "column_gap" => Some(PropId::ColumnGap),
+            _ => None,
+        };
+        if let Some(pid) = prop_id {
+            let val = match pid {
+                PropId::Width
+                | PropId::Height
+                | PropId::MinWidth
+                | PropId::MinHeight
+                | PropId::MaxWidth
+                | PropId::MaxHeight
+                | PropId::Left
+                | PropId::Top
+                | PropId::RowGap
+                | PropId::ColumnGap => self.eval_dimension_val(expr)?,
+                _ => match self.eval_const_with_env(expr, env) {
+                    Ok(ConstValue::Scalar(v, _)) => coerce_const_for_prop(pid, v),
+                    _ => return Ok(()),
+                },
+            };
+            let c = self.builder.add_const(val);
+            ops.push(BlueprintOp::SetConstProp {
+                prop_id: pid as u16,
+                const_idx: c,
+            });
+        }
+        Ok(())
+    }
+
+    fn eval_const_with_env(
+        &self,
+        expr: &Expr,
+        env: &ComposeEnv,
+    ) -> Result<ConstValue, CompileError> {
+        if let Expr::Path(p) = expr
+            && let Some(val) = env.const_overrides.get(&path_to_string(&p.path))
+        {
+            return Ok(val.clone());
+        }
+        self.eval_const_expr(expr)
+    }
+
+    fn eval_dimension_val(&self, expr: &Expr) -> Result<Val, CompileError> {
+        match self.eval_const_expr(expr)? {
+            ConstValue::Scalar(v, ExprTy::Dimension) => Ok(v),
+            ConstValue::Scalar(v, ExprTy::Fixed) => {
+                Ok(Val::dimension_px_fixed(v.as_fixed().unwrap_or(Fixed::ZERO)))
+            }
+            ConstValue::Scalar(v, ExprTy::I32) => Ok(Val::dimension_px_fixed(Fixed::from_int(
+                v.as_i32().unwrap_or(0),
+            ))),
+            _ => Err(CompileError::TypeMismatch {
+                detail: "expected Dimension or numeric pixel value".into(),
+            }),
+        }
+    }
+
+    fn eval_i16(&self, expr: &Expr) -> Result<i16, CompileError> {
+        match self.eval_const_expr(expr)? {
+            ConstValue::Scalar(v, ExprTy::I32) => {
+                Ok(v.as_i32()
+                    .unwrap_or(0)
+                    .clamp(i16::MIN as i32, i16::MAX as i32) as i16)
+            }
+            ConstValue::Scalar(v, ExprTy::Fixed) => {
+                Ok(v.as_fixed()
+                    .unwrap_or(Fixed::ZERO)
+                    .to_int()
+                    .clamp(i16::MIN as i32, i16::MAX as i32) as i16)
+            }
+            _ => Err(CompileError::TypeMismatch {
+                detail: "expected integer".into(),
+            }),
+        }
+    }
+
+    fn try_eval_str(&self, expr: &Expr, env: &ComposeEnv) -> Option<String> {
+        match self.eval_const_with_env(expr, env) {
+            Ok(ConstValue::Str(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn compile_expr_fn(
+        &mut self,
+        prefix: &str,
+        expr: &Expr,
+        env: &ComposeEnv,
+        expected_ty: ExprTy,
+        event_param: Option<String>,
+    ) -> Result<u16, CompileError> {
+        let name = self.next_synth_name(prefix);
+        let mut fc = FnCompiler::new(self, None, false, expected_ty);
+        fc.compose_env = Some(env.clone());
+        fc.event_param = event_param;
+        let ty = fc.compile_expr(expr)?;
+        if expected_ty == ExprTy::Dimension && ty == ExprTy::Fixed {
+            fc.emit(Inst::op(Op::MakeDimensionPx));
+        } else if expected_ty == ExprTy::Dimension && ty == ExprTy::I32 {
+            fc.emit(Inst::op(Op::FixedFromInt));
+            fc.emit(Inst::op(Op::MakeDimensionPx));
+        } else if expected_ty == ExprTy::Fixed && ty == ExprTy::I32 {
+            fc.emit(Inst::op(Op::FixedFromInt));
+        }
+        if expected_ty == ExprTy::Unit {
+            fc.emit(Inst::op(Op::Return));
+        } else {
+            fc.emit(Inst::op(Op::ReturnVal));
+        }
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
+    }
+
+    fn compile_responsive_fn(
+        &mut self,
+        prefix: &str,
+        value: &mirui_ir::layout::LayoutValue,
+        env: &ComposeEnv,
+        expected_ty: ExprTy,
+    ) -> Result<u16, CompileError> {
+        let name = self.next_synth_name(prefix);
+        let mut fc = FnCompiler::new(self, None, false, expected_ty);
+        fc.compose_env = Some(env.clone());
+        // Map each layout dependency placeholder path to `LoadLayoutValue(idx)`
+        for (idx, dep) in value.dependencies.iter().enumerate() {
+            fc.layout_dep_keys
+                .push((dep.binding_key().display(), idx as u8));
+        }
+        let ty = fc.compile_block_value(&value.body)?;
+        if expected_ty == ExprTy::Dimension && ty == ExprTy::Fixed {
+            fc.emit(Inst::op(Op::MakeDimensionPx));
+        } else if expected_ty == ExprTy::Dimension && ty == ExprTy::I32 {
+            fc.emit(Inst::op(Op::FixedFromInt));
+            fc.emit(Inst::op(Op::MakeDimensionPx));
+        }
+        fc.emit(Inst::op(Op::ReturnVal));
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
+    }
+
+    fn lower_event_handler(
+        &mut self,
+        ev: &EventHandlerIr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        let event_id = ev.event_id.ok_or_else(|| CompileError::Unsupported {
+            detail: format!("unknown event `{}`", ev.name),
+        })?;
+        if event_id == EventId::CreateCell {
+            let fn_idx = self.compile_create_cell_handler(&ev.callback, env)?;
+            ops.push(BlueprintOp::BindCreateCell { fn_idx });
+            return Ok(());
+        }
+        let (event_param, body_expr) = match &ev.callback {
+            Expr::Closure(ExprClosure { inputs, body, .. }) => {
+                let param = inputs.first().and_then(|pat| match pat {
+                    Pat::Ident(pi) => Some(pi.ident.to_string()),
+                    _ => None,
+                });
+                (param, body.as_ref())
+            }
+            other => (None, other),
+        };
+        let fn_idx = self.compile_expr_fn(
+            &ev.name.to_string(),
+            body_expr,
+            env,
+            ExprTy::Unit,
+            event_param,
+        )?;
+        ops.push(BlueprintOp::BindEvent {
+            event_id: event_id as u16,
+            fn_idx,
+        });
+        Ok(())
+    }
+
+    fn compile_create_cell_handler(
+        &mut self,
+        callback: &Expr,
+        env: &ComposeEnv,
+    ) -> Result<u16, CompileError> {
+        let body_expr = match callback {
+            Expr::Closure(ExprClosure { body, .. }) => body.as_ref(),
+            other => other,
+        };
+        let ui_tree =
+            find_ui_macro_in_expr(body_expr)?.ok_or_else(|| CompileError::Unsupported {
+                detail: "`on CreateCell` handler must contain a `ui! { ... }` block".into(),
+            })?;
+        let mut cell_ops = Vec::new();
+        self.lower_ui_nodes(&ui_tree.nodes, env, &mut cell_ops)?;
+        cell_ops.push(BlueprintOp::End);
+        let bp_idx = self.add_blueprint_checked(cell_ops);
+        let name = self.next_synth_name("create_cell");
+        let code = vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, bp_idx),
+            Inst::op(Op::ReturnVal),
+        ];
+        Ok(self.add_function_checked(&name, FunctionFlags::NONE, 1, 1, 8, code))
+    }
+}
+
+#[derive(Clone)]
+enum ModelBinding {
+    Local(String),
+    Host(String, u16),
+}
+
+#[derive(Clone, Default)]
+struct ComposeEnv {
+    model_params: BTreeMap<String, ModelBinding>,
+    plain_params: Vec<(String, ExprTy)>,
+    const_overrides: BTreeMap<String, ConstValue>,
+}
+
+struct LoopTarget {
+    continue_pc: usize,
+    break_jumps: Vec<usize>,
+}
+
+struct FnCompiler<'a> {
+    lowerer: &'a mut Lowerer,
+    self_model: Option<(String, u8)>,
+    mut_self: bool,
+    compose_env: Option<ComposeEnv>,
+    event_param: Option<String>,
+    layout_dep_keys: Vec<(String, u8)>,
+    locals: BTreeMap<String, (u8, ExprTy)>,
+    next_local: u8,
+    code: Vec<Inst>,
+    loops: Vec<LoopTarget>,
+}
+
+impl<'a> FnCompiler<'a> {
+    fn new(
+        lowerer: &'a mut Lowerer,
+        self_model: Option<(String, u8)>,
+        mut_self: bool,
+        _ret_ty: ExprTy,
+    ) -> Self {
+        Self {
+            lowerer,
+            self_model,
+            mut_self,
+            compose_env: None,
+            event_param: None,
+            layout_dep_keys: Vec::new(),
+            locals: BTreeMap::new(),
+            next_local: 0,
+            code: Vec::new(),
+            loops: Vec::new(),
+        }
+    }
+
+    fn alloc_local(&mut self, name: String, ty: ExprTy) -> Result<u8, CompileError> {
+        let idx = self.next_local;
+        if usize::from(idx) >= mirvm::format::MAX_LOCALS {
+            return Err(CompileError::Unsupported {
+                detail: "function exceeds 32 local variable slots".into(),
+            });
+        }
+        self.next_local += 1;
+        self.locals.insert(name, (idx, ty));
+        Ok(idx)
+    }
+
+    fn local_count(&self) -> u8 {
+        self.next_local
+    }
+
+    fn emit(&mut self, inst: Inst) -> usize {
+        let pc = self.code.len();
+        self.code.push(inst);
+        pc
+    }
+
+    fn patch_jump(&mut self, jump_pc: usize, target_pc: usize) {
+        self.code[jump_pc].imm = target_pc as u16;
+    }
+
+    fn finish(self) -> Vec<Inst> {
+        self.code
+    }
+
+    fn compile_block_value(&mut self, block: &Block) -> Result<ExprTy, CompileError> {
+        let len = block.stmts.len();
+        let mut last_ty = ExprTy::Unit;
+        for (i, stmt) in block.stmts.iter().enumerate() {
+            let is_last = i + 1 == len;
+            match stmt {
+                Stmt::Local(local) => {
+                    self.compile_local(local)?;
+                    last_ty = ExprTy::Unit;
+                }
+                Stmt::Expr(expr, semi) => {
+                    let ty = self.compile_expr(expr)?;
+                    if semi.is_some() || !is_last {
+                        if ty != ExprTy::Unit {
+                            self.emit(Inst::op(Op::Pop));
+                        }
+                        last_ty = ExprTy::Unit;
+                    } else {
+                        last_ty = ty;
+                    }
+                }
+                Stmt::Macro(m) => {
+                    let expr = Expr::Macro(ExprMacro {
+                        attrs: m.attrs.clone(),
+                        mac: m.mac.clone(),
+                    });
+                    let ty = self.compile_expr(&expr)?;
+                    if (m.semi_token.is_some() || !is_last) && ty != ExprTy::Unit {
+                        self.emit(Inst::op(Op::Pop));
+                        last_ty = ExprTy::Unit;
+                    } else {
+                        last_ty = ty;
+                    }
+                }
+                Stmt::Item(_) => {}
+            }
+        }
+        Ok(last_ty)
+    }
+
+    fn compile_local(&mut self, local: &Local) -> Result<(), CompileError> {
+        let Some(init) = &local.init else {
+            return Err(CompileError::Unsupported {
+                detail: "uninitialized `let` binding".into(),
+            });
+        };
+        let (pat, annotated_ty) = match &local.pat {
+            Pat::Type(pt) => (pt.pat.as_ref(), Some(type_short_name(&pt.ty))),
+            other => (other, None),
+        };
+        match pat {
+            Pat::Ident(pi) => {
+                let expr_ty = self.compile_expr(&init.expr)?;
+                let ty = annotated_ty
+                    .as_deref()
+                    .map(|t| self.lowerer.resolve_expr_ty(t))
+                    .unwrap_or(expr_ty);
+                let slot = self.alloc_local(pi.ident.to_string(), ty)?;
+                self.emit(Inst::new(Op::StoreLocal, slot, 0));
+                Ok(())
+            }
+            Pat::Tuple(pat_tuple) => {
+                let Expr::Tuple(expr_tuple) = init.expr.as_ref() else {
+                    return Err(CompileError::Unsupported {
+                        detail: "tuple destructuring requires a tuple literal initializer".into(),
+                    });
+                };
+                for (p, e) in pat_tuple.elems.iter().zip(expr_tuple.elems.iter()) {
+                    if let Pat::Ident(pi) = p {
+                        let ty = self.compile_expr(e)?;
+                        let slot = self.alloc_local(pi.ident.to_string(), ty)?;
+                        self.emit(Inst::new(Op::StoreLocal, slot, 0));
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(CompileError::Unsupported {
+                detail: "unsupported `let` pattern".into(),
+            }),
+        }
+    }
+
+    fn compile_expr(&mut self, expr: &Expr) -> Result<ExprTy, CompileError> {
+        match expr {
+            Expr::Lit(lit) => self.compile_lit(lit),
+            Expr::Path(p) => self.compile_path(p),
+            Expr::Field(f) => self.compile_field_access(f),
+            Expr::Binary(b) => self.compile_binary(b),
+            Expr::Unary(u) => self.compile_unary(u),
+            Expr::Assign(a) => self.compile_assign(a),
+            Expr::Call(c) => self.compile_call(c),
+            Expr::MethodCall(mc) => self.compile_method_call(mc),
+            Expr::Block(b) => self.compile_block_value(&b.block),
+            Expr::If(i) => self.compile_if(i),
+            Expr::Match(m) => self.compile_match(m),
+            Expr::While(w) => self.compile_while(w),
+            Expr::ForLoop(fl) => self.compile_for_loop(fl),
+            Expr::Break(_) => {
+                let jmp = self.emit(Inst::new(Op::Jump, 0, 0));
+                if let Some(loop_ctx) = self.loops.last_mut() {
+                    loop_ctx.break_jumps.push(jmp);
+                }
+                Ok(ExprTy::Unit)
+            }
+            Expr::Continue(_) => {
+                if let Some(loop_ctx) = self.loops.last() {
+                    let target = loop_ctx.continue_pc as u16;
+                    self.emit(Inst::new(Op::Jump, 0, target));
+                }
+                Ok(ExprTy::Unit)
+            }
+            Expr::Return(ret) => {
+                if let Some(val_expr) = &ret.expr {
+                    self.compile_expr(val_expr)?;
+                    if self.mut_self {
+                        self.emit(Inst::new(Op::ModelCommit, 0xff, 0));
+                    }
+                    self.emit(Inst::op(Op::ReturnVal));
+                } else {
+                    if self.mut_self {
+                        self.emit(Inst::new(Op::ModelCommit, 0xff, 0));
+                    }
+                    self.emit(Inst::op(Op::Return));
+                }
+                Ok(ExprTy::Unit)
+            }
+            Expr::Macro(m) => self.compile_macro(m),
+            Expr::Cast(c) => {
+                let src = self.compile_expr(&c.expr)?;
+                let dst = self.lowerer.resolve_expr_ty(&type_short_name(&c.ty));
+                if src == ExprTy::Fixed && matches!(dst, ExprTy::I32 | ExprTy::U32) {
+                    self.emit(Inst::op(Op::FixedToInt));
+                } else if matches!(src, ExprTy::I32 | ExprTy::U32) && dst == ExprTy::Fixed {
+                    self.emit(Inst::op(Op::FixedFromInt));
+                }
+                Ok(dst)
+            }
+            Expr::Paren(p) => self.compile_expr(&p.expr),
+            Expr::Group(g) => self.compile_expr(&g.expr),
+            Expr::Reference(r) => self.compile_expr(&r.expr),
+            Expr::Tuple(t) if t.elems.is_empty() => Ok(ExprTy::Unit),
+            Expr::Index(idx) => self.compile_const_array_index(&idx.expr, &idx.index),
+            _ => Err(CompileError::Unsupported {
+                detail: format!("unsupported expression `{}`", quote::quote!(#expr)),
+            }),
+        }
+    }
+
+    fn compile_lit(&mut self, lit: &ExprLit) -> Result<ExprTy, CompileError> {
+        match &lit.lit {
+            Lit::Bool(b) => {
+                self.emit(Inst::op(if b.value { Op::PushTrue } else { Op::PushFalse }));
+                Ok(ExprTy::Bool)
+            }
+            Lit::Int(i) => {
+                let v = i
+                    .base10_parse::<i32>()
+                    .map_err(|e| CompileError::Unsupported {
+                        detail: e.to_string(),
+                    })?;
+                if let Ok(small) = i16::try_from(v) {
+                    self.emit(Inst::new(Op::PushSmallI32, 0, small as u16));
+                } else {
+                    let c = self.lowerer.builder.add_const(Val::i32(v));
+                    self.emit(Inst::new(Op::PushConst, 0, c));
+                }
+                Ok(ExprTy::I32)
+            }
+            Lit::Float(f) => {
+                let v = f
+                    .base10_parse::<f32>()
+                    .map_err(|e| CompileError::Unsupported {
+                        detail: e.to_string(),
+                    })?;
+                let c = self
+                    .lowerer
+                    .builder
+                    .add_const(Val::fixed(Fixed::from_f32(v)));
+                self.emit(Inst::new(Op::PushConst, 0, c));
+                Ok(ExprTy::Fixed)
+            }
+            Lit::Str(s) => {
+                let sidx = self.lowerer.builder.add_str(&s.value());
+                let c = self.lowerer.builder.add_const(Val::const_str(sidx));
+                self.emit(Inst::new(Op::PushConst, 0, c));
+                Ok(ExprTy::Str)
+            }
+            _ => Err(CompileError::Unsupported {
+                detail: "unsupported literal".into(),
+            }),
+        }
+    }
+
+    fn compile_path(&mut self, path: &ExprPath) -> Result<ExprTy, CompileError> {
+        let name = path_to_string(&path.path);
+
+        // 1. Check layout dependency placeholder (from `@(width)` / `@(id(x).width)`)
+        if let Some(&(_, dep_idx)) = self
+            .layout_dep_keys
+            .iter()
+            .find(|(k, _)| k == &name || name.contains("layout_dep"))
+        {
+            self.emit(Inst::new(Op::LoadLayoutValue, dep_idx, 0));
+            return Ok(ExprTy::Fixed);
+        }
+
+        // 2. Check compose const overrides (walk loop variable / inlined props)
+        if let Some(val) = self
+            .compose_env
+            .as_ref()
+            .and_then(|e| e.const_overrides.get(&name))
+            .cloned()
+        {
+            return self.emit_const_value(&val);
+        }
+
+        // 3. Local variables
+        if let Some(&(slot, ty)) = self.locals.get(&name) {
+            self.emit(Inst::new(Op::LoadLocal, slot, 0));
+            return Ok(ty);
+        }
+
+        // 4. Module consts / enums / builtins
+        if let Ok(c) = self.lowerer.eval_const_path(path) {
+            return self.emit_const_value(&c);
+        }
+
+        Err(CompileError::UndefinedSymbol { name })
+    }
+
+    fn emit_const_value(&mut self, val: &ConstValue) -> Result<ExprTy, CompileError> {
+        match val {
+            ConstValue::Scalar(v, ty) => {
+                let c = self.lowerer.builder.add_const(*v);
+                self.emit(Inst::new(Op::PushConst, 0, c));
+                Ok(*ty)
+            }
+            ConstValue::Str(s) => {
+                let sidx = self.lowerer.builder.add_str(s);
+                let c = self.lowerer.builder.add_const(Val::const_str(sidx));
+                self.emit(Inst::new(Op::PushConst, 0, c));
+                Ok(ExprTy::Str)
+            }
+            _ => Err(CompileError::Unsupported {
+                detail: "non-scalar const cannot be pushed directly".into(),
+            }),
+        }
+    }
+
+    fn compile_field_access(&mut self, f: &syn::ExprField) -> Result<ExprTy, CompileError> {
+        let syn::Member::Named(field_ident) = &f.member else {
+            return Err(CompileError::Unsupported {
+                detail: "tuple index access not yet supported".into(),
+            });
+        };
+        let fname = field_ident.to_string();
+
+        // Check layout placeholder like `id(panel).width`
+        if !self.layout_dep_keys.is_empty() {
+            let full = quote::quote!(#f).to_string().replace(' ', "");
+            if let Some(&(_, dep_idx)) = self.layout_dep_keys.iter().find(|(k, _)| {
+                let kn = k.replace(' ', "");
+                full.ends_with(&kn) || kn.ends_with(&fname)
+            }) {
+                self.emit(Inst::new(Op::LoadLayoutValue, dep_idx, 0));
+                return Ok(ExprTy::Fixed);
+            }
+        }
+
+        // `self.field` inside #[model] impl
+        if let Expr::Path(p) = f.base.as_ref() {
+            let base = path_to_string(&p.path);
+            if base == "self"
+                && let Some((ref mname, _)) = self.self_model
+            {
+                let (fidx, fty) = self
+                    .lowerer
+                    .models
+                    .get(mname)
+                    .and_then(|m| m.fields.get(&fname).copied())
+                    .ok_or_else(|| CompileError::UndefinedSymbol {
+                        name: format!("{mname}.{fname}"),
+                    })?;
+                let op = if self.mut_self {
+                    Op::ModelLoadFieldUntracked
+                } else {
+                    Op::ModelLoadField
+                };
+                self.emit(Inst::new(op, 0xff, fidx));
+                return Ok(fty);
+            }
+
+            // `event.x` / `event.y` / `event.new` / `event.old` / `event.now`
+            if self.event_param.as_deref() == Some(base.as_str()) {
+                let (ev_idx, ev_ty) = match fname.as_str() {
+                    "x" | "new" => (0u8, ExprTy::Fixed),
+                    "y" | "old" => (1u8, ExprTy::Fixed),
+                    "now" => (0u8, ExprTy::Bool),
+                    _ => {
+                        return Err(CompileError::UndefinedSymbol {
+                            name: format!("event.{fname}"),
+                        });
+                    }
+                };
+                self.emit(Inst::new(Op::LoadEventField, ev_idx, 0));
+                return Ok(ev_ty);
+            }
+
+            // `model_param.field` inside #[compose]
+            if let Some(binding) = self
+                .compose_env
+                .as_ref()
+                .and_then(|e| e.model_params.get(&base))
+                .cloned()
+            {
+                match binding {
+                    ModelBinding::Local(mname) => {
+                        let (fidx, fty) = self
+                            .lowerer
+                            .models
+                            .get(&mname)
+                            .and_then(|m| m.fields.get(&fname).copied())
+                            .ok_or_else(|| CompileError::UndefinedSymbol {
+                                name: format!("{mname}.{fname}"),
+                            })?;
+                        self.emit(Inst::new(Op::ModelLoadField, 0xff, fidx));
+                        return Ok(fty);
+                    }
+                    ModelBinding::Host(_mname, imp_idx) => {
+                        // Host field index resolved by stable field index (0..N) via FNV hash or slot
+                        let field_slot = host_field_slot_hint(&fname);
+                        self.emit(Inst::new(Op::HostModelGetField, imp_idx as u8, field_slot));
+                        return Ok(ExprTy::Unknown);
+                    }
+                }
+            }
+        }
+
+        Err(CompileError::Unsupported {
+            detail: format!("unsupported field access `{}`", quote::quote!(#f)),
+        })
+    }
+
+    fn compile_binary(&mut self, bin: &ExprBinary) -> Result<ExprTy, CompileError> {
+        // Compound assignment (`+=`, `-=`, `*=`, `/=`)
+        if matches!(
+            bin.op,
+            BinOp::AddAssign(_) | BinOp::SubAssign(_) | BinOp::MulAssign(_) | BinOp::DivAssign(_)
+        ) {
+            return self.compile_compound_assign(bin);
+        }
+
+        // Short-circuit `&&` and `||`
+        if matches!(bin.op, BinOp::And(_)) {
+            self.compile_expr(&bin.left)?;
+            self.emit(Inst::op(Op::Dup));
+            let jmp_false = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+            self.emit(Inst::op(Op::Pop));
+            self.compile_expr(&bin.right)?;
+            let end = self.code.len();
+            self.patch_jump(jmp_false, end);
+            return Ok(ExprTy::Bool);
+        }
+        if matches!(bin.op, BinOp::Or(_)) {
+            self.compile_expr(&bin.left)?;
+            self.emit(Inst::op(Op::Dup));
+            let jmp_true = self.emit(Inst::new(Op::JumpIfTrue, 0, 0));
+            self.emit(Inst::op(Op::Pop));
+            self.compile_expr(&bin.right)?;
+            let end = self.code.len();
+            self.patch_jump(jmp_true, end);
+            return Ok(ExprTy::Bool);
+        }
+
+        let lt = self.compile_expr(&bin.left)?;
+        let rt = self.compile_expr(&bin.right)?;
+        let is_fixed = lt == ExprTy::Fixed || rt == ExprTy::Fixed;
+        if is_fixed && lt != ExprTy::Fixed {
+            // Convert RHS/LHS carefully: if only left is int, we'd need swap; for RHS int, FixedFromInt directly.
+        }
+        if is_fixed && rt != ExprTy::Fixed && matches!(rt, ExprTy::I32 | ExprTy::U32) {
+            self.emit(Inst::op(Op::FixedFromInt));
+        }
+
+        let (op, out_ty) = match bin.op {
+            BinOp::Add(_) => (
+                if is_fixed { Op::FixedAdd } else { Op::Add },
+                if is_fixed { ExprTy::Fixed } else { lt },
+            ),
+            BinOp::Sub(_) => (
+                if is_fixed { Op::FixedSub } else { Op::Sub },
+                if is_fixed { ExprTy::Fixed } else { lt },
+            ),
+            BinOp::Mul(_) => (
+                if is_fixed { Op::FixedMul } else { Op::Mul },
+                if is_fixed { ExprTy::Fixed } else { lt },
+            ),
+            BinOp::Div(_) => (
+                if is_fixed { Op::FixedDiv } else { Op::Div },
+                if is_fixed { ExprTy::Fixed } else { lt },
+            ),
+            BinOp::Rem(_) => (Op::Mod, lt),
+            BinOp::BitAnd(_) => (Op::BitAnd, lt),
+            BinOp::BitOr(_) => (Op::BitOr, lt),
+            BinOp::BitXor(_) => (Op::BitXor, lt),
+            BinOp::Shl(_) => (Op::Shl, lt),
+            BinOp::Shr(_) => (Op::Shr, lt),
+            BinOp::Eq(_) => (Op::Eq, ExprTy::Bool),
+            BinOp::Ne(_) => (Op::Ne, ExprTy::Bool),
+            BinOp::Lt(_) => (Op::Lt, ExprTy::Bool),
+            BinOp::Le(_) => (Op::Le, ExprTy::Bool),
+            BinOp::Gt(_) => (Op::Gt, ExprTy::Bool),
+            BinOp::Ge(_) => (Op::Ge, ExprTy::Bool),
+            _ => {
+                return Err(CompileError::Unsupported {
+                    detail: "unsupported binary operator".into(),
+                });
+            }
+        };
+        self.emit(Inst::op(op));
+        Ok(out_ty)
+    }
+
+    fn compile_compound_assign(&mut self, bin: &ExprBinary) -> Result<ExprTy, CompileError> {
+        let lhs_ty = self.compile_expr(&bin.left)?;
+        let rhs_ty = self.compile_expr(&bin.right)?;
+        let is_fixed = lhs_ty == ExprTy::Fixed || rhs_ty == ExprTy::Fixed;
+        if is_fixed && rhs_ty != ExprTy::Fixed {
+            self.emit(Inst::op(Op::FixedFromInt));
+        }
+        let op = match bin.op {
+            BinOp::AddAssign(_) => {
+                if is_fixed {
+                    Op::FixedAdd
+                } else {
+                    Op::Add
+                }
+            }
+            BinOp::SubAssign(_) => {
+                if is_fixed {
+                    Op::FixedSub
+                } else {
+                    Op::Sub
+                }
+            }
+            BinOp::MulAssign(_) => {
+                if is_fixed {
+                    Op::FixedMul
+                } else {
+                    Op::Mul
+                }
+            }
+            BinOp::DivAssign(_) => {
+                if is_fixed {
+                    Op::FixedDiv
+                } else {
+                    Op::Div
+                }
+            }
+            _ => unreachable!(),
+        };
+        self.emit(Inst::op(op));
+        self.store_lvalue(&bin.left)?;
+        Ok(ExprTy::Unit)
+    }
+
+    fn compile_assign(&mut self, assign: &ExprAssign) -> Result<ExprTy, CompileError> {
+        self.compile_expr(&assign.right)?;
+        self.store_lvalue(&assign.left)?;
+        Ok(ExprTy::Unit)
+    }
+
+    fn store_lvalue(&mut self, target: &Expr) -> Result<(), CompileError> {
+        match target {
+            Expr::Path(p) => {
+                let name = path_to_string(&p.path);
+                let (slot, _) = self
+                    .locals
+                    .get(&name)
+                    .copied()
+                    .ok_or(CompileError::UndefinedSymbol { name })?;
+                self.emit(Inst::new(Op::StoreLocal, slot, 0));
+                Ok(())
+            }
+            Expr::Field(f) => {
+                let syn::Member::Named(field_ident) = &f.member else {
+                    return Err(CompileError::Unsupported {
+                        detail: "tuple field assignment".into(),
+                    });
+                };
+                let fname = field_ident.to_string();
+                if let Expr::Path(p) = f.base.as_ref()
+                    && path_to_string(&p.path) == "self"
+                    && let Some((ref mname, _)) = self.self_model
+                {
+                    let (fidx, _) = self
+                        .lowerer
+                        .models
+                        .get(mname)
+                        .and_then(|m| m.fields.get(&fname).copied())
+                        .ok_or_else(|| CompileError::UndefinedSymbol {
+                            name: format!("{mname}.{fname}"),
+                        })?;
+                    self.emit(Inst::new(Op::ModelStoreField, 0xff, fidx));
+                    return Ok(());
+                }
+                Err(CompileError::Unsupported {
+                    detail: "can only assign to locals or `self.field`".into(),
+                })
+            }
+            _ => Err(CompileError::Unsupported {
+                detail: "unsupported assignment target".into(),
+            }),
+        }
+    }
+
+    fn compile_unary(&mut self, u: &ExprUnary) -> Result<ExprTy, CompileError> {
+        let ty = self.compile_expr(&u.expr)?;
+        match u.op {
+            UnOp::Neg(_) => {
+                self.emit(Inst::op(Op::Neg));
+                Ok(ty)
+            }
+            UnOp::Not(_) => {
+                self.emit(Inst::op(Op::Not));
+                Ok(ExprTy::Bool)
+            }
+            UnOp::Deref(_) => Ok(ty),
+            _ => Err(CompileError::Unsupported {
+                detail: "unsupported unary op".into(),
+            }),
+        }
+    }
+
+    fn compile_call(&mut self, call: &ExprCall) -> Result<ExprTy, CompileError> {
+        let Expr::Path(p) = call.func.as_ref() else {
+            return Err(CompileError::Unsupported {
+                detail: "indirect function calls not supported".into(),
+            });
+        };
+        let name = path_to_string(&p.path);
+
+        // Builtin constructors (dynamic args supported!)
+        if name.ends_with("Fixed::from_int") && call.args.len() == 1 {
+            self.compile_expr(&call.args[0])?;
+            self.emit(Inst::op(Op::FixedFromInt));
+            return Ok(ExprTy::Fixed);
+        }
+        if name.ends_with("Dimension::px") && call.args.len() == 1 {
+            let t = self.compile_expr(&call.args[0])?;
+            if t != ExprTy::Fixed {
+                self.emit(Inst::op(Op::FixedFromInt));
+            }
+            self.emit(Inst::op(Op::MakeDimensionPx));
+            return Ok(ExprTy::Dimension);
+        }
+        if name.ends_with("Color::rgba") && call.args.len() == 4 {
+            for a in &call.args {
+                self.compile_expr(a)?;
+            }
+            self.emit(Inst::op(Op::MakeColorRgba));
+            return Ok(ExprTy::Color);
+        }
+        if name.ends_with("Color::rgb") && call.args.len() == 3 {
+            for a in &call.args {
+                self.compile_expr(a)?;
+            }
+            self.emit(Inst::new(Op::PushSmallI32, 0, 255));
+            self.emit(Inst::op(Op::MakeColorRgba));
+            return Ok(ExprTy::Color);
+        }
+        if name.ends_with("Transform::translate") && call.args.len() == 2 {
+            for a in &call.args {
+                let t = self.compile_expr(a)?;
+                if t != ExprTy::Fixed {
+                    self.emit(Inst::op(Op::FixedFromInt));
+                }
+            }
+            self.emit(Inst::op(Op::MakeTransformTranslate));
+            return Ok(ExprTy::Unknown);
+        }
+        if name.ends_with("Transform::scale") && call.args.len() == 2 {
+            for a in &call.args {
+                let t = self.compile_expr(a)?;
+                if t != ExprTy::Fixed {
+                    self.emit(Inst::op(Op::FixedFromInt));
+                }
+            }
+            self.emit(Inst::op(Op::MakeTransformScale));
+            return Ok(ExprTy::Unknown);
+        }
+        if name.ends_with("Padding::all") && call.args.len() == 1 {
+            let t = self.compile_expr(&call.args[0])?;
+            if t != ExprTy::Fixed {
+                self.emit(Inst::op(Op::FixedFromInt));
+            }
+            self.emit(Inst::op(Op::MakePaddingAll));
+            return Ok(ExprTy::Unknown);
+        }
+        if name.ends_with("Padding::hv") && call.args.len() == 2 {
+            for a in &call.args {
+                let t = self.compile_expr(a)?;
+                if t != ExprTy::Fixed {
+                    self.emit(Inst::op(Op::FixedFromInt));
+                }
+            }
+            self.emit(Inst::op(Op::MakePaddingHv));
+            return Ok(ExprTy::Unknown);
+        }
+        if (name == "i32::from" || name == "u32::from" || name == "usize::from")
+            && call.args.len() == 1
+        {
+            return self.compile_expr(&call.args[0]);
+        }
+
+        // Const-evaluable builtin calls
+        if let Ok(c) = self.lowerer.eval_const_call(call) {
+            return self.emit_const_value(&c);
+        }
+
+        // Local or cross-file helper function call
+        if let Some(meta) = self.lowerer.fns.get(&name).copied() {
+            for a in &call.args {
+                self.compile_expr(a)?;
+            }
+            self.emit(Inst::new(Op::Call, call.args.len() as u8, meta.fn_idx));
+            return Ok(meta.ret_ty);
+        }
+
+        Err(CompileError::UndefinedSymbol { name })
+    }
+
+    fn compile_method_call(&mut self, mc: &ExprMethodCall) -> Result<ExprTy, CompileError> {
+        let mname = mc.method.to_string();
+
+        // 1. Model method call (`state.inc()`, `state.add(5)`, `self.helper()`)
+        if let Expr::Path(p) = mc.receiver.as_ref() {
+            let recv = path_to_string(&p.path);
+            let local_model = if recv == "self" {
+                self.self_model.as_ref().map(|(m, _)| m.clone())
+            } else {
+                self.compose_env
+                    .as_ref()
+                    .and_then(|e| match e.model_params.get(&recv) {
+                        Some(ModelBinding::Local(m)) => Some(m.clone()),
+                        _ => None,
+                    })
+            };
+            if let Some(model_name) = local_model {
+                // Method call OR observed field getter (in mirui, `model.count()` reads observed field `count`!)
+                if let Some(&(fn_idx, _mut_self, ret_ty)) = self
+                    .lowerer
+                    .models
+                    .get(&model_name)
+                    .and_then(|m| m.methods.get(&mname))
+                {
+                    for a in &mc.args {
+                        self.compile_expr(a)?;
+                    }
+                    self.emit(Inst::new(Op::Call, mc.args.len() as u8, fn_idx));
+                    return Ok(ret_ty);
+                }
+                if mc.args.is_empty()
+                    && let Some(&(fidx, fty)) = self
+                        .lowerer
+                        .models
+                        .get(&model_name)
+                        .and_then(|m| m.fields.get(&mname))
+                {
+                    let op = if self.mut_self {
+                        Op::ModelLoadFieldUntracked
+                    } else {
+                        Op::ModelLoadField
+                    };
+                    self.emit(Inst::new(op, 0xff, fidx));
+                    return Ok(fty);
+                }
+            }
+            // Host model method call
+            if let Some(ModelBinding::Host(_, imp_idx)) = self
+                .compose_env
+                .as_ref()
+                .and_then(|e| e.model_params.get(&recv))
+                .cloned()
+            {
+                let slot = host_field_slot_hint(&mname);
+                self.emit(Inst::new(Op::HostModelCallMethod, imp_idx as u8, slot));
+                return Ok(ExprTy::Unknown);
+            }
+        }
+
+        // 2. Builtin scalar methods (`to_int`, `wrapping_add`, `saturating_add`, `saturating_sub`, `min`, `max`, `clamp`, `abs`)
+        let rty = self.compile_expr(&mc.receiver)?;
+        match mname.as_str() {
+            "to_int" if mc.args.is_empty() => {
+                if rty == ExprTy::Fixed {
+                    self.emit(Inst::op(Op::FixedToInt));
+                }
+                Ok(ExprTy::I32)
+            }
+            "wrapping_add" | "saturating_add" if mc.args.len() == 1 => {
+                self.compile_expr(&mc.args[0])?;
+                self.emit(Inst::op(Op::Add));
+                Ok(rty)
+            }
+            "wrapping_sub" | "saturating_sub" if mc.args.len() == 1 => {
+                self.compile_expr(&mc.args[0])?;
+                self.emit(Inst::op(Op::Sub));
+                Ok(rty)
+            }
+            "min" if mc.args.len() == 1 => {
+                let tmp_a = self.alloc_local(format!("__min_a_{}", self.next_local), rty)?;
+                let tmp_b = self.alloc_local(format!("__min_b_{}", self.next_local), rty)?;
+                self.emit(Inst::new(Op::StoreLocal, tmp_a, 0));
+                self.compile_expr(&mc.args[0])?;
+                self.emit(Inst::new(Op::StoreLocal, tmp_b, 0));
+                self.emit(Inst::new(Op::LoadLocal, tmp_a, 0));
+                self.emit(Inst::new(Op::LoadLocal, tmp_b, 0));
+                self.emit(Inst::op(Op::Lt));
+                let j_else = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+                self.emit(Inst::new(Op::LoadLocal, tmp_a, 0));
+                let j_end = self.emit(Inst::new(Op::Jump, 0, 0));
+                let else_pc = self.code.len();
+                self.patch_jump(j_else, else_pc);
+                self.emit(Inst::new(Op::LoadLocal, tmp_b, 0));
+                let end_pc = self.code.len();
+                self.patch_jump(j_end, end_pc);
+                Ok(rty)
+            }
+            "max" if mc.args.len() == 1 => {
+                let tmp_a = self.alloc_local(format!("__max_a_{}", self.next_local), rty)?;
+                let tmp_b = self.alloc_local(format!("__max_b_{}", self.next_local), rty)?;
+                self.emit(Inst::new(Op::StoreLocal, tmp_a, 0));
+                self.compile_expr(&mc.args[0])?;
+                self.emit(Inst::new(Op::StoreLocal, tmp_b, 0));
+                self.emit(Inst::new(Op::LoadLocal, tmp_a, 0));
+                self.emit(Inst::new(Op::LoadLocal, tmp_b, 0));
+                self.emit(Inst::op(Op::Gt));
+                let j_else = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+                self.emit(Inst::new(Op::LoadLocal, tmp_a, 0));
+                let j_end = self.emit(Inst::new(Op::Jump, 0, 0));
+                let else_pc = self.code.len();
+                self.patch_jump(j_else, else_pc);
+                self.emit(Inst::new(Op::LoadLocal, tmp_b, 0));
+                let end_pc = self.code.len();
+                self.patch_jump(j_end, end_pc);
+                Ok(rty)
+            }
+            "clamp" if mc.args.len() == 2 => {
+                let v = self.alloc_local(format!("__cl_v_{}", self.next_local), rty)?;
+                let lo = self.alloc_local(format!("__cl_lo_{}", self.next_local), rty)?;
+                let hi = self.alloc_local(format!("__cl_hi_{}", self.next_local), rty)?;
+                self.emit(Inst::new(Op::StoreLocal, v, 0));
+                self.compile_expr(&mc.args[0])?;
+                self.emit(Inst::new(Op::StoreLocal, lo, 0));
+                self.compile_expr(&mc.args[1])?;
+                self.emit(Inst::new(Op::StoreLocal, hi, 0));
+                // if v < lo { lo } else if v > hi { hi } else { v }
+                self.emit(Inst::new(Op::LoadLocal, v, 0));
+                self.emit(Inst::new(Op::LoadLocal, lo, 0));
+                self.emit(Inst::op(Op::Lt));
+                let j1 = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+                self.emit(Inst::new(Op::LoadLocal, lo, 0));
+                let j_end1 = self.emit(Inst::new(Op::Jump, 0, 0));
+                let p1 = self.code.len();
+                self.patch_jump(j1, p1);
+                self.emit(Inst::new(Op::LoadLocal, v, 0));
+                self.emit(Inst::new(Op::LoadLocal, hi, 0));
+                self.emit(Inst::op(Op::Gt));
+                let j2 = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+                self.emit(Inst::new(Op::LoadLocal, hi, 0));
+                let j_end2 = self.emit(Inst::new(Op::Jump, 0, 0));
+                let p2 = self.code.len();
+                self.patch_jump(j2, p2);
+                self.emit(Inst::new(Op::LoadLocal, v, 0));
+                let end = self.code.len();
+                self.patch_jump(j_end1, end);
+                self.patch_jump(j_end2, end);
+                Ok(rty)
+            }
+            "abs" if mc.args.is_empty() => {
+                let v = self.alloc_local(format!("__abs_{}", self.next_local), rty)?;
+                self.emit(Inst::new(Op::StoreLocal, v, 0));
+                self.emit(Inst::new(Op::LoadLocal, v, 0));
+                if rty == ExprTy::Fixed {
+                    let z = self.lowerer.builder.add_const(Val::fixed(Fixed::ZERO));
+                    self.emit(Inst::new(Op::PushConst, 0, z));
+                } else {
+                    self.emit(Inst::new(Op::PushSmallI32, 0, 0));
+                }
+                self.emit(Inst::op(Op::Lt));
+                let j_pos = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+                self.emit(Inst::new(Op::LoadLocal, v, 0));
+                self.emit(Inst::op(Op::Neg));
+                let j_end = self.emit(Inst::new(Op::Jump, 0, 0));
+                let p_pos = self.code.len();
+                self.patch_jump(j_pos, p_pos);
+                self.emit(Inst::new(Op::LoadLocal, v, 0));
+                let end = self.code.len();
+                self.patch_jump(j_end, end);
+                Ok(rty)
+            }
+            _ => Err(CompileError::Unsupported {
+                detail: format!("unsupported method call `.{mname}(...)`"),
+            }),
+        }
+    }
+
+    fn compile_if(&mut self, expr_if: &ExprIf) -> Result<ExprTy, CompileError> {
+        self.compile_expr(&expr_if.cond)?;
+        let jmp_else = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+        let then_ty = self.compile_block_value(&expr_if.then_branch)?;
+        if let Some((_, else_expr)) = &expr_if.else_branch {
+            let jmp_end = self.emit(Inst::new(Op::Jump, 0, 0));
+            let else_pc = self.code.len();
+            self.patch_jump(jmp_else, else_pc);
+            let else_ty = self.compile_expr(else_expr)?;
+            let end_pc = self.code.len();
+            self.patch_jump(jmp_end, end_pc);
+            Ok(if then_ty != ExprTy::Unit {
+                then_ty
+            } else {
+                else_ty
+            })
+        } else {
+            let end_pc = self.code.len();
+            self.patch_jump(jmp_else, end_pc);
+            Ok(ExprTy::Unit)
+        }
+    }
+
+    fn compile_match(&mut self, expr_match: &ExprMatch) -> Result<ExprTy, CompileError> {
+        let scrut_ty = self.compile_expr(&expr_match.expr)?;
+        let scrut_slot = self.alloc_local(format!("__match_{}", self.next_local), scrut_ty)?;
+        self.emit(Inst::new(Op::StoreLocal, scrut_slot, 0));
+
+        let mut end_jumps = Vec::new();
+        let mut result_ty = ExprTy::Unit;
+
+        for arm in &expr_match.arms {
+            let mut fail_jumps = Vec::new();
+            let is_wildcard =
+                self.emit_pat_check(scrut_slot, scrut_ty, &arm.pat, &mut fail_jumps)?;
+            let body_ty = self.compile_expr(&arm.body)?;
+            if body_ty != ExprTy::Unit {
+                result_ty = body_ty;
+            }
+            end_jumps.push(self.emit(Inst::new(Op::Jump, 0, 0)));
+            let next_arm_pc = self.code.len();
+            for j in fail_jumps {
+                self.patch_jump(j, next_arm_pc);
+            }
+            if is_wildcard {
+                break;
+            }
+        }
+        let end_pc = self.code.len();
+        for j in end_jumps {
+            self.patch_jump(j, end_pc);
+        }
+        Ok(result_ty)
+    }
+
+    fn emit_pat_check(
+        &mut self,
+        scrut_slot: u8,
+        scrut_ty: ExprTy,
+        pat: &Pat,
+        fail_jumps: &mut Vec<usize>,
+    ) -> Result<bool, CompileError> {
+        match pat {
+            Pat::Wild(_) => Ok(true),
+            Pat::Ident(pi) if pi.subpat.is_none() => {
+                // Check if it's an enum unit variant or const first; otherwise bind local!
+                let name = pi.ident.to_string();
+                let synth_path = ExprPath {
+                    attrs: vec![],
+                    qself: None,
+                    path: pi.ident.clone().into(),
+                };
+                if let Ok(c) = self.lowerer.eval_const_path(&synth_path) {
+                    self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                    self.emit_const_value(&c)?;
+                    self.emit(Inst::op(Op::Eq));
+                    fail_jumps.push(self.emit(Inst::new(Op::JumpIfFalse, 0, 0)));
+                    Ok(false)
+                } else {
+                    let slot = self.alloc_local(name, scrut_ty)?;
+                    self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                    self.emit(Inst::new(Op::StoreLocal, slot, 0));
+                    Ok(true)
+                }
+            }
+            Pat::Lit(pl) => {
+                self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                self.compile_lit(pl)?;
+                self.emit(Inst::op(Op::Eq));
+                fail_jumps.push(self.emit(Inst::new(Op::JumpIfFalse, 0, 0)));
+                Ok(false)
+            }
+            Pat::Path(pp) => {
+                let c = self.lowerer.eval_const_path(pp)?;
+                self.emit(Inst::new(Op::LoadLocal, scrut_slot, 0));
+                self.emit_const_value(&c)?;
+                self.emit(Inst::op(Op::Eq));
+                fail_jumps.push(self.emit(Inst::new(Op::JumpIfFalse, 0, 0)));
+                Ok(false)
+            }
+            Pat::Or(por) => {
+                let mut match_jumps = Vec::new();
+                for case in &por.cases {
+                    let mut sub_fails = Vec::new();
+                    self.emit_pat_check(scrut_slot, scrut_ty, case, &mut sub_fails)?;
+                    match_jumps.push(self.emit(Inst::new(Op::Jump, 0, 0)));
+                    let next = self.code.len();
+                    for j in sub_fails {
+                        self.patch_jump(j, next);
+                    }
+                }
+                fail_jumps.push(self.emit(Inst::new(Op::Jump, 0, 0)));
+                let body_pc = self.code.len();
+                for j in match_jumps {
+                    self.patch_jump(j, body_pc);
+                }
+                Ok(false)
+            }
+            _ => Err(CompileError::Unsupported {
+                detail: format!("unsupported match pattern `{}`", quote::quote!(#pat)),
+            }),
+        }
+    }
+
+    fn compile_while(&mut self, w: &syn::ExprWhile) -> Result<ExprTy, CompileError> {
+        let loop_start = self.code.len();
+        self.compile_expr(&w.cond)?;
+        let jmp_exit = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+        self.loops.push(LoopTarget {
+            continue_pc: loop_start,
+            break_jumps: vec![jmp_exit],
+        });
+        let body_ty = self.compile_block_value(&w.body)?;
+        if body_ty != ExprTy::Unit {
+            self.emit(Inst::op(Op::Pop));
+        }
+        self.emit(Inst::new(Op::Jump, 0, loop_start as u16));
+        let end_pc = self.code.len();
+        let target = self.loops.pop().unwrap();
+        for j in target.break_jumps {
+            self.patch_jump(j, end_pc);
+        }
+        Ok(ExprTy::Unit)
+    }
+
+    fn compile_for_loop(&mut self, fl: &syn::ExprForLoop) -> Result<ExprTy, CompileError> {
+        let Pat::Ident(pi) = fl.pat.as_ref() else {
+            return Err(CompileError::Unsupported {
+                detail: "`for` loop pattern must be a simple identifier".into(),
+            });
+        };
+        let Expr::Range(range) = fl.expr.as_ref() else {
+            return Err(CompileError::Unsupported {
+                detail: "`for` loop iterable must be an integer range `a..b` or `a..=b`".into(),
+            });
+        };
+        let iter_slot = self.alloc_local(pi.ident.to_string(), ExprTy::I32)?;
+        let end_slot = self.alloc_local(format!("__end_{}", self.next_local), ExprTy::I32)?;
+        if let Some(start) = &range.start {
+            self.compile_expr(start)?;
+        } else {
+            self.emit(Inst::new(Op::PushSmallI32, 0, 0));
+        }
+        self.emit(Inst::new(Op::StoreLocal, iter_slot, 0));
+        let end_expr = range
+            .end
+            .as_ref()
+            .ok_or_else(|| CompileError::Unsupported {
+                detail: "`for` range requires an upper bound".into(),
+            })?;
+        self.compile_expr(end_expr)?;
+        self.emit(Inst::new(Op::StoreLocal, end_slot, 0));
+
+        let cond_pc = self.code.len();
+        self.emit(Inst::new(Op::LoadLocal, iter_slot, 0));
+        self.emit(Inst::new(Op::LoadLocal, end_slot, 0));
+        let cmp = match range.limits {
+            syn::RangeLimits::Closed(_) => Op::Le,
+            syn::RangeLimits::HalfOpen(_) => Op::Lt,
+        };
+        self.emit(Inst::op(cmp));
+        let jmp_exit = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+        // Reserve continue target at increment block (patched below)
+        self.loops.push(LoopTarget {
+            continue_pc: cond_pc,
+            break_jumps: vec![jmp_exit],
+        });
+        let body_ty = self.compile_block_value(&fl.body)?;
+        if body_ty != ExprTy::Unit {
+            self.emit(Inst::op(Op::Pop));
+        }
+        // i += 1
+        self.emit(Inst::new(Op::LoadLocal, iter_slot, 0));
+        self.emit(Inst::new(Op::PushSmallI32, 0, 1));
+        self.emit(Inst::op(Op::Add));
+        self.emit(Inst::new(Op::StoreLocal, iter_slot, 0));
+        self.emit(Inst::new(Op::Jump, 0, cond_pc as u16));
+
+        let end_pc = self.code.len();
+        let target = self.loops.pop().unwrap();
+        for j in target.break_jumps {
+            self.patch_jump(j, end_pc);
+        }
+        Ok(ExprTy::Unit)
+    }
+
+    fn compile_const_array_index(
+        &mut self,
+        arr: &Expr,
+        idx: &Expr,
+    ) -> Result<ExprTy, CompileError> {
+        let Expr::Path(p) = arr else {
+            return Err(CompileError::Unsupported {
+                detail: "only const array indexing is supported".into(),
+            });
+        };
+        let Some(ConstValue::Array(items)) =
+            self.lowerer.consts.get(&path_to_string(&p.path)).cloned()
+        else {
+            return Err(CompileError::UndefinedSymbol {
+                name: path_to_string(&p.path),
+            });
+        };
+        // Compile runtime index as a switch over `0..items.len()`
+        self.compile_expr(idx)?;
+        let idx_slot = self.alloc_local(format!("__idx_{}", self.next_local), ExprTy::I32)?;
+        self.emit(Inst::new(Op::StoreLocal, idx_slot, 0));
+        let mut end_jumps = Vec::new();
+        let mut out_ty = ExprTy::Unknown;
+        for (i, item) in items.iter().enumerate() {
+            self.emit(Inst::new(Op::LoadLocal, idx_slot, 0));
+            self.emit(Inst::new(Op::PushSmallI32, 0, i as u16));
+            self.emit(Inst::op(Op::Eq));
+            let jf = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+            out_ty = self.emit_const_value(item)?;
+            end_jumps.push(self.emit(Inst::new(Op::Jump, 0, 0)));
+            let next = self.code.len();
+            self.patch_jump(jf, next);
+        }
+        if let Some(first) = items.first() {
+            out_ty = self.emit_const_value(first)?;
+        }
+        let end = self.code.len();
+        for j in end_jumps {
+            self.patch_jump(j, end);
+        }
+        Ok(out_ty)
+    }
+
+    fn compile_macro(&mut self, m: &ExprMacro) -> Result<ExprTy, CompileError> {
+        let mname = m
+            .mac
+            .path
+            .segments
+            .last()
+            .map(|s| s.ident.to_string())
+            .unwrap_or_default();
+        match mname.as_str() {
+            "format" | "format_args" => self.compile_format_macro(&m.mac.tokens),
+            "matches" => {
+                let args = Punctuated::<Expr, Token![,]>::parse_terminated
+                    .parse2(m.mac.tokens.clone())
+                    .map_err(|e| CompileError::Parse {
+                        file: "matches!".into(),
+                        message: e.to_string(),
+                    })?;
+                if args.len() == 2 {
+                    self.compile_expr(&args[0])?;
+                    self.compile_expr(&args[1])?;
+                    self.emit(Inst::op(Op::Eq));
+                    Ok(ExprTy::Bool)
+                } else {
+                    Err(CompileError::Unsupported {
+                        detail: "unsupported matches! form".into(),
+                    })
+                }
+            }
+            _ => Err(CompileError::Unsupported {
+                detail: format!("unsupported macro `{mname}!` in expression"),
+            }),
+        }
+    }
+
+    fn compile_format_macro(
+        &mut self,
+        tokens: &proc_macro2::TokenStream,
+    ) -> Result<ExprTy, CompileError> {
+        let args = Punctuated::<Expr, Token![,]>::parse_terminated
+            .parse2(tokens.clone())
+            .map_err(|e| CompileError::Parse {
+                file: "format_args!".into(),
+                message: e.to_string(),
+            })?;
+        let mut iter = args.into_iter();
+        let fmt_expr = iter.next().ok_or_else(|| CompileError::Unsupported {
+            detail: "format_args! requires a format string literal".into(),
+        })?;
+        let Expr::Lit(ExprLit {
+            lit: Lit::Str(fmt_lit),
+            ..
+        }) = fmt_expr
+        else {
+            return Err(CompileError::Unsupported {
+                detail: "format_args! first argument must be a string literal".into(),
+            });
+        };
+        let fmt_str = fmt_lit.value();
+        let positional_args: Vec<Expr> = iter.collect();
+        let mut arg_exprs: Vec<Expr> = Vec::new();
+        let mut parts: Vec<FormatPart> = Vec::new();
+        let mut next_pos = 0usize;
+
+        let mut cur_lit = String::new();
+        let bytes = fmt_str.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i] == b'{' {
+                if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+                    cur_lit.push('{');
+                    i += 2;
+                    continue;
+                }
+                if !cur_lit.is_empty() {
+                    let sidx = self.lowerer.builder.add_str(&cur_lit);
+                    parts.push(FormatPart::Literal { str_idx: sidx });
+                    cur_lit.clear();
+                }
+                let close = fmt_str[i + 1..]
+                    .find('}')
+                    .ok_or_else(|| CompileError::Parse {
+                        file: "format_args!".into(),
+                        message: "unclosed `{` in format string".into(),
+                    })?;
+                let spec = &fmt_str[i + 1..i + 1 + close];
+                i += close + 2;
+
+                let (name_part, fmt_part) = spec.split_once(':').unwrap_or((spec, ""));
+                let zero_pad_width = if let Some(rest) = fmt_part.strip_prefix('0') {
+                    rest.parse::<u8>().unwrap_or(0)
+                } else {
+                    0
+                };
+                let arg_idx = arg_exprs.len() as u8;
+                if name_part.is_empty() {
+                    let expr = positional_args.get(next_pos).cloned().ok_or_else(|| {
+                        CompileError::Parse {
+                            file: "format_args!".into(),
+                            message: "missing positional format argument".into(),
+                        }
+                    })?;
+                    next_pos += 1;
+                    arg_exprs.push(expr);
+                } else if let Ok(explicit_pos) = name_part.parse::<usize>() {
+                    let expr = positional_args.get(explicit_pos).cloned().ok_or_else(|| {
+                        CompileError::Parse {
+                            file: "format_args!".into(),
+                            message: "positional format index out of bounds".into(),
+                        }
+                    })?;
+                    arg_exprs.push(expr);
+                } else {
+                    // Named interpolation `{var}`
+                    let expr: Expr =
+                        syn::parse_str(name_part).map_err(|e| CompileError::Parse {
+                            file: "format_args!".into(),
+                            message: e.to_string(),
+                        })?;
+                    arg_exprs.push(expr);
+                }
+                parts.push(FormatPart::Arg {
+                    arg_idx,
+                    zero_pad_width,
+                });
+            } else if bytes[i] == b'}' && i + 1 < bytes.len() && bytes[i + 1] == b'}' {
+                cur_lit.push('}');
+                i += 2;
+            } else {
+                let ch = fmt_str[i..].chars().next().unwrap();
+                cur_lit.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        if !cur_lit.is_empty() {
+            let sidx = self.lowerer.builder.add_str(&cur_lit);
+            parts.push(FormatPart::Literal { str_idx: sidx });
+        }
+
+        let fmt_idx = self.lowerer.builder.add_format_spec(parts);
+        let argc = arg_exprs.len() as u8;
+        for expr in &arg_exprs {
+            self.compile_expr(expr)?;
+        }
+        self.emit(Inst::new(Op::FormatToScratch, argc, fmt_idx));
+        Ok(ExprTy::Str)
+    }
+}
+
+pub fn lower_program(program: &ProgramIr) -> Result<LowerResult, CompileError> {
+    Lowerer::new().lower_program(program)
+}
+
+fn find_ui_macro_in_block(block: &Block) -> Result<Option<UiTreeIr>, CompileError> {
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::Macro(m) if m.mac.path.is_ident("ui") => {
+                let tree = parse_ui(m.mac.tokens.clone()).map_err(|e| CompileError::Parse {
+                    file: "ui!".into(),
+                    message: e.to_string(),
+                })?;
+                return Ok(Some(tree));
+            }
+            Stmt::Expr(expr, _) => {
+                if let Some(tree) = find_ui_macro_in_expr(expr)? {
+                    return Ok(Some(tree));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+fn find_ui_macro_in_expr(expr: &Expr) -> Result<Option<UiTreeIr>, CompileError> {
+    match expr {
+        Expr::Macro(m) if m.mac.path.is_ident("ui") => {
+            let tree = parse_ui(m.mac.tokens.clone()).map_err(|e| CompileError::Parse {
+                file: "ui!".into(),
+                message: e.to_string(),
+            })?;
+            Ok(Some(tree))
+        }
+        Expr::Block(b) => find_ui_macro_in_block(&b.block),
+        _ => Ok(None),
+    }
+}
+
+fn encode_layout_dep(builder: &mut ModuleBuilder, dep: &Dependency) -> (u8, u16) {
+    let axis = match dep.axis {
+        Axis::Width => 0u8,
+        Axis::Height => 1u8,
+    };
+    let named_str = match &dep.source {
+        Source::Nearest => u16::MAX,
+        Source::Named(name) => builder.add_str(name),
+    };
+    (axis, named_str)
+}
+
+fn extract_str_or_ident(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Lit(ExprLit {
+            lit: Lit::Str(s), ..
+        }) => Some(s.value()),
+        Expr::Path(p) => Some(path_to_string(&p.path)),
+        Expr::Call(call) => {
+            if let Some(arg) = call.args.first() {
+                extract_str_or_ident(arg)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn path_to_string(path: &syn::Path) -> String {
+    path.segments
+        .iter()
+        .map(|s| s.ident.to_string())
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+fn type_short_name(ty: &Type) -> String {
+    match ty {
+        Type::Path(tp) => tp
+            .path
+            .segments
+            .last()
+            .map(|s| s.ident.to_string())
+            .unwrap_or_default(),
+        Type::Tuple(t) if t.elems.is_empty() => "()".into(),
+        Type::Reference(r) => format!("&{}", type_short_name(&r.elem)),
+        _ => String::new(),
+    }
+}
+
+fn return_type_short_name(ret: &ReturnType) -> String {
+    match ret {
+        ReturnType::Default => "()".into(),
+        ReturnType::Type(_, ty) => type_short_name(ty),
+    }
+}
+
+fn default_val_for_ty(ty: ExprTy) -> Val {
+    match ty {
+        ExprTy::Bool => Val::bool(false),
+        ExprTy::I32 => Val::i32(0),
+        ExprTy::U32 => Val::u32(0),
+        ExprTy::Fixed => Val::fixed(Fixed::ZERO),
+        ExprTy::Color => Val::color(Color::rgba(0, 0, 0, 0)),
+        ExprTy::ColorToken => Val::builtin_color_token(ColorTokenId::Primary),
+        ExprTy::Dimension => Val::dimension_auto(),
+        ExprTy::Enum(type_id) => Val::enum_val(type_id, 0),
+        _ => Val::UNIT,
+    }
+}
+
+fn expected_ty_for_prop(prop: PropId) -> ExprTy {
+    match prop {
+        PropId::Width
+        | PropId::Height
+        | PropId::MinWidth
+        | PropId::MinHeight
+        | PropId::MaxWidth
+        | PropId::MaxHeight
+        | PropId::Left
+        | PropId::Top
+        | PropId::RowGap
+        | PropId::ColumnGap => ExprTy::Dimension,
+        PropId::BorderWidth
+        | PropId::SliderValue
+        | PropId::ProgressValue
+        | PropId::LazyListExtent => ExprTy::Fixed,
+        PropId::SwitchOn | PropId::CheckboxChecked | PropId::Visible => ExprTy::Bool,
+        PropId::LazyListItems | PropId::FontSize => ExprTy::U32,
+        PropId::BackgroundColor | PropId::BorderColor | PropId::TextColor => ExprTy::Color,
+        PropId::TextContent => ExprTy::Str,
+        _ => ExprTy::Unknown,
+    }
+}
+
+fn coerce_const_for_prop(prop: PropId, val: Val) -> Val {
+    match prop {
+        PropId::BorderWidth
+        | PropId::SliderValue
+        | PropId::ProgressValue
+        | PropId::LazyListExtent => {
+            if let Ok(i) = val.as_i32() {
+                Val::fixed(Fixed::from_int(i))
+            } else {
+                val
+            }
+        }
+        PropId::LazyListItems | PropId::FontSize => {
+            if let Ok(i) = val.as_i32() {
+                Val::u32(i.max(0) as u32)
+            } else {
+                val
+            }
+        }
+        _ => val,
+    }
+}
+
+fn host_field_slot_hint(name: &str) -> u16 {
+    (fnv1a64(name.as_bytes()) & 0xffff) as u16
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
