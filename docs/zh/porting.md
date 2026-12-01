@@ -885,3 +885,15 @@ impl AudioSink for I2sAudioSink {
 | **03 · 局部脏区跨距** | 点击独立小按钮触发 `area.width() < W` 的局部刷新 | 局部重绘区域变成斜纹或画面错位 | 确认 `CASET/RASET` 终点坐标为闭区间 `(x+w-1, y+h-1)`，且逐行偏移按 `W * bpp` 递增 |
 | **04 · D-Cache 与 DMA 同步** | 快速拖动滑块或滚动列表 | 局部脏矩形内出现水平陈旧像素条纹 | 启动 DMA 前执行 `SCB_CleanDCache_by_Addr`，并在 `begin_flush()` 中等待上一帧 DMA 完成 |
 | **05 · 触控旋转与空闲功耗** | 依次点击屏幕四角按钮，随后静置屏幕 | 触控坐标镜像/旋转错位；静止时电流偏高 | 对照 `MADCTL` 触控变换表修正 `(x, y)`，并在 `dirty_regions().is_empty()` 时进入 `wfi` 休眠 |
+
+---
+
+## 硬件参考工程 (`mirui-examples`) {#hardware-reference-projects}
+
+完整的板级点亮与外设驱动示例维护在 [`W-Mai/mirui-examples`](https://github.com/W-Mai/mirui-examples)，直接复用上文的 `Surface`、局部脏区刷屏、输入映射与 `no_std` 契约：
+
+| 示例工程 | 目标硬件 / 仿真环境 | 涵盖的移植要点 |
+| --- | --- | --- |
+| **[`esp32c3-animation`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-animation)** | ESP32-C3 Super Mini + ST7735S `128×128` SPI 屏（`SCK=GPIO5`、`SDA=GPIO4`、`CS=GPIO6`、`DC=GPIO7`、`RST=GPIO3`、`LED=GPIO2`） | 全量画廊演示、`RGB565Swapped` 26 MHz SPI 局部脏区刷新（可达 160 FPS），以及 Espressif QEMU 串口离屏帧校验（`esp-test-offscreen`）。 |
+| **[`esp32c3-chord-prompter`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-chord-prompter)** | ESP32-C3 Super Mini + ST7735S + BLE 射频（`esp-radio` + `trouble-host`） | 基于 Embassy 异步运行时的浏览器 BLE GATT 曲谱下发，与 `128×128` 屏上的节拍同步和弦提词 UI 并行运行。 |
+| **[`nuttx_demo`](https://github.com/W-Mai/mirui-examples/tree/main/examples/nuttx_demo)** | Apache NuttX `rv-virt:fb`（QEMU `virtio-gpu`） | 通过 `nuttx` 后端特性接入 POSIX `/dev/fb0`（支持 `RGB565` / `RGBA8888`）、触控与键盘轮询以及局部刷新。 |

@@ -885,3 +885,15 @@ impl AudioSink for I2sAudioSink {
 | **03 · Sub-Window Stride** | Tap a small button so `flush(area)` receives `area.width() < W` | Partial update appears diagonal or sheared | Ensure `CASET/RASET` end coords are inclusive `(x+w-1, y+h-1)` and row offset advances by `W * bpp` |
 | **04 · D-Cache & DMA Sync** | Animate a fast-moving slider or scroll list | Horizontal stale-pixel tearing bands inside dirty rect | Call `SCB_CleanDCache_by_Addr` before DMA and wait for DMA completion in `begin_flush()` |
 | **05 · Touch & Idle Sleep** | Tap buttons in all 4 corners, then leave screen idle | Corner taps inverted; high idle current draw | Apply the `MADCTL` touch transform table and enter `wfi` when `dirty_regions().is_empty()` |
+
+---
+
+## Hardware reference projects (`mirui-examples`) {#hardware-reference-projects}
+
+Complete board bring-up implementations live in [`W-Mai/mirui-examples`](https://github.com/W-Mai/mirui-examples) and exercise the same `Surface`, dirty-region flush, input, and `no_std` contracts documented above:
+
+| Project | Target Hardware / Emulator | Demonstrated Integration |
+| --- | --- | --- |
+| **[`esp32c3-animation`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-animation)** | ESP32-C3 Super Mini + ST7735S `128×128` SPI TFT (`SCK=GPIO5`, `SDA=GPIO4`, `CS=GPIO6`, `DC=GPIO7`, `RST=GPIO3`, `LED=GPIO2`) | Full gallery demos, `RGB565Swapped` partial SPI flushes (up to 160 FPS dirty refresh at 26 MHz SPI), and an Espressif QEMU UART offscreen diagnostic (`esp-test-offscreen`). |
+| **[`esp32c3-chord-prompter`](https://github.com/W-Mai/mirui-examples/tree/main/examples/esp32c3-chord-prompter)** | ESP32-C3 Super Mini + ST7735S + BLE radio (`esp-radio` + `trouble-host`) | Async Embassy runtime combining BLE GATT song uploads from a browser controller with real-time beat-aligned chord prompting on a `128×128` TFT. |
+| **[`nuttx_demo`](https://github.com/W-Mai/mirui-examples/tree/main/examples/nuttx_demo)** | Apache NuttX `rv-virt:fb` (QEMU `virtio-gpu`) | POSIX `/dev/fb0` framebuffer (`RGB565` / `RGBA8888`), touch + keyboard event polling, and partial refresh via the `nuttx` backend feature. |

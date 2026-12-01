@@ -352,6 +352,19 @@ cargo generate --git https://github.com/W-Mai/mirui-templates.git templates/andr
 cargo generate --git https://github.com/W-Mai/mirui-templates.git templates/ios --name hello-mirui-ios
 ```
 
+`--name` 指定生成的包名；脚手架会提示选择 `mirui` 版本与渲染后端并自动填充全部清单与源码：
+
+| 模板路径 | 目标平台与特性 | 构建说明 |
+| --- | --- | --- |
+| **`templates/workspace`** | 共享 `no_std` `app` 库 + `desktop` / `wasm` / `esp32c3` / `android` / `ios` | 所有平台共用同一份 `#[compose]` 入口代码。 |
+| **`templates/desktop`** | `wgpu` 或 `sdl` | SDL 路径使用 `sdl2` 的 `bundled` + `static-link` 静态构建（只需 C 编译器与 CMake，无需单独安装系统 SDL2 开发包或配置 `LIBRARY_PATH`）。 |
+| **`templates/wasm`** | `web-canvas` | 浏览器 Canvas 2D，配合 `trunk` 本地预览与打包。 |
+| **`templates/esp32c3`** | 裸机 `FramebufSurface`（`no_std`） | `quad-aa` 与 `perf` 默认关闭以控制固件体积。 |
+| **`templates/android`** | `wgpu-android`（`wgpu` 或软件帧缓冲） | NativeActivity + `cargo-ndk` + 内置 Gradle 包装器。 |
+| **`templates/ios`** | `wgpu`（`wgpu` 或软件帧缓冲） | iOS 14+ 模拟器与真机 Xcode 宿主工程。 |
+
+每次 `main` CI 通过后，测试签名的 Android APK 与未签名 arm64 iOS 模拟器包会自动发布到 [`mirui-templates` `mobile-preview`](https://github.com/W-Mai/mirui-templates/releases/tag/mobile-preview)。完整的板级驱动与物理屏幕工程请参阅 [`mirui-examples`](https://github.com/W-Mai/mirui-examples)（`esp32c3-animation`、`esp32c3-chord-prompter` 与 `nuttx_demo`）。
+
 ## 下一步去哪 {#where-to-go-next}
 
 - **写一个完整应用**：跟着[动手教程](learn/index.md)从空窗口写到带持久化与弹簧过渡的任务清单；

@@ -376,7 +376,18 @@ cargo generate --git https://github.com/W-Mai/mirui-templates.git templates/andr
 cargo generate --git https://github.com/W-Mai/mirui-templates.git templates/ios --name hello-mirui-ios
 ```
 
-`--name` supplies the generated package name. The generator asks for the mirui version and, where applicable, the rendering backend, then fills the Cargo manifests and source files. The `wasm` template uses the shipped `web-canvas` Surface and runs through trunk.
+`--name` supplies the generated package name. The generator asks for the mirui version and, where applicable, the rendering backend, then fills the Cargo manifests and source files.
+
+| Template | Targets & Features | Build Notes |
+| --- | --- | --- |
+| **`templates/workspace`** | Shared `no_std` `app` crate + `desktop`, `wasm`, `esp32c3`, `android`, `ios` | Single `#[compose]` entry shared across every target. |
+| **`templates/desktop`** | `wgpu` or `sdl` | SDL builds use `sdl2` `bundled` + `static-link` (requires a C compiler and CMake; no separate system SDL2 package or `LIBRARY_PATH` needed). |
+| **`templates/wasm`** | `web-canvas` | Browser Canvas 2D served locally via `trunk`. |
+| **`templates/esp32c3`** | Bare-metal `FramebufSurface` (`no_std`) | `quad-aa` and `perf` stay opt-in to minimize flash footprint. |
+| **`templates/android`** | `wgpu-android` (`wgpu` or software framebuffer) | NativeActivity + `cargo-ndk` + Gradle wrapper. |
+| **`templates/ios`** | `wgpu` (`wgpu` or software framebuffer) | Xcode host for iOS 14+ Simulator and devices. |
+
+Prebuilt test-signed Android APKs and unsigned arm64 iOS Simulator archives are published on every `main` build at [`mirui-templates` `mobile-preview`](https://github.com/W-Mai/mirui-templates/releases/tag/mobile-preview). For full hardware board setups, see [`mirui-examples`](https://github.com/W-Mai/mirui-examples) (`esp32c3-animation`, `esp32c3-chord-prompter`, and `nuttx_demo`).
 
 ## Where to go next {#where-to-go-next}
 
