@@ -1,5 +1,4 @@
 use crate::prelude::Color;
-use crate::ui::widgets::ParagraphStyle;
 
 pub(super) const BACKGROUND: Color = Color::rgb(23, 55, 64);
 pub(super) const HEADER: Color = Color::rgb(27, 63, 72);
@@ -46,16 +45,4 @@ pub(super) const fn eighths(color: Color, alpha: u8) -> Color {
         a: (alpha as u16 * 255 / 8) as u8,
         ..color
     }
-}
-
-pub(super) fn label() -> ParagraphStyle {
-    ParagraphStyle::label_start()
-}
-
-pub(super) fn end() -> ParagraphStyle {
-    ParagraphStyle::label_end()
-}
-
-pub(super) fn center() -> ParagraphStyle {
-    ParagraphStyle::label()
 }

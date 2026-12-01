@@ -26,18 +26,6 @@ pub(super) const FOOTER_TOP: i32 = 284;
 pub(super) const DV_BOX: (i32, i32) = (96, 44);
 pub(super) const ANGLE_BOX: (i32, i32) = (232, 38);
 
-pub(super) fn label_style() -> ParagraphStyle {
-    ParagraphStyle::label_start()
-}
-
-pub(super) fn end_style() -> ParagraphStyle {
-    ParagraphStyle::label_end()
-}
-
-pub(super) fn center_style() -> ParagraphStyle {
-    ParagraphStyle::label()
-}
-
 /// Wrapping text, such as a mission description.
 pub(super) fn body_style() -> ParagraphStyle {
     ParagraphStyle::default().with_line_height(15)

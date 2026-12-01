@@ -1,5 +1,5 @@
 use crate::prelude::{ColorToken, Dimension, Fixed};
-use crate::ui::widgets::{ParagraphStyle, TextOverflow, TextVerticalAlign, TextWrap};
+use crate::ui::widgets::{ParagraphStyle, TextOverflow, TextWrap};
 
 pub(super) const BACKGROUND: ColorToken = ColorToken::Surface;
 pub(super) const PANEL: ColorToken = ColorToken::SurfaceVariant;
@@ -15,35 +15,28 @@ pub(super) const ACCENT: ColorToken = ColorToken::Primary;
 pub(super) const SLATE: ColorToken = ColorToken::Secondary;
 pub(super) const ERROR: ColorToken = ColorToken::Error;
 
-pub(super) fn bounded_text(lines: u16) -> ParagraphStyle {
-    ParagraphStyle {
-        wrap: if lines == 1 {
-            TextWrap::NoWrap
-        } else {
-            TextWrap::Word
-        },
-        overflow: TextOverflow::Ellipsis,
-        max_lines: Some(lines),
-        ..ParagraphStyle::default()
-    }
+pub(super) const fn bounded_text(lines: u16) -> ParagraphStyle {
+    let wrap = if lines == 1 {
+        TextWrap::NoWrap
+    } else {
+        TextWrap::Word
+    };
+    ParagraphStyle::new()
+        .with_wrap(wrap)
+        .with_overflow(TextOverflow::Ellipsis)
+        .with_max_lines(lines)
 }
 
-pub(super) fn ellipsis_label() -> ParagraphStyle {
-    ParagraphStyle {
-        overflow: TextOverflow::Ellipsis,
-        max_lines: Some(1),
-        ..ParagraphStyle::label()
-    }
+pub(super) const fn ellipsis_label() -> ParagraphStyle {
+    ParagraphStyle::label()
+        .with_overflow(TextOverflow::Ellipsis)
+        .with_max_lines(1)
 }
 
-pub(super) fn status_text() -> ParagraphStyle {
-    ParagraphStyle {
-        wrap: TextWrap::NoWrap,
-        vertical_align: TextVerticalAlign::Center,
-        overflow: TextOverflow::Ellipsis,
-        max_lines: Some(1),
-        ..ParagraphStyle::default()
-    }
+pub(super) const fn status_text() -> ParagraphStyle {
+    ParagraphStyle::label_start()
+        .with_overflow(TextOverflow::Ellipsis)
+        .with_max_lines(1)
 }
 
 pub(super) fn card_width(width: Fixed) -> Dimension {

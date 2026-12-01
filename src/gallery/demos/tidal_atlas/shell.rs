@@ -5,7 +5,7 @@ use super::render::{modal_render, surface_render};
 use super::state::{TideModalSurface, TideSurface};
 use super::style::{
     ACCENT, BACKGROUND, CELL, CLEAR, CONTROL, DARK, GAIN_TOP, MUTED, PANEL_W, PANEL_X, PAPER,
-    RACK_PITCH, RACK_Y, TEXT, cell_origin, center, eighths, end, label,
+    RACK_PITCH, RACK_Y, TEXT, cell_origin, eighths,
 };
 #[cfg(feature = "std")]
 use crate::app::plugins::StdInstantClockPlugin;
@@ -18,7 +18,7 @@ use crate::input::event::scroll::TouchAction;
 use crate::prelude::*;
 use crate::tr;
 use crate::ui::ComputedRect;
-use crate::ui::widgets::{Button, ButtonSize, Text};
+use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
 const ISLANDS: [Phrase; 4] = [
@@ -357,7 +357,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             frame: (96, 14),
             font_size: 10,
             text_color: TEXT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -407,7 +407,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             frame: (PANEL_W, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -420,7 +420,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             frame: (70, 24),
             font_size: 20,
             text_color: ACCENT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -433,7 +433,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             frame: (90, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: end()
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -446,7 +446,7 @@ fn compose_header(model: model!(TideModel)) -> Entity {
             frame: (90, 14),
             font_size: 10,
             text_color: TEXT,
-            paragraph: end()
+            paragraph: ParagraphStyle::label_end()
         )
     }
 }
@@ -461,7 +461,7 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             frame: (84, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -479,7 +479,7 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             frame: (66, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: end()
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -497,7 +497,7 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             frame: (116, 14),
             font_size: 10,
             text_color: TEXT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -515,7 +515,7 @@ fn compose_forecast(model: model!(TideModel)) -> Entity {
             frame: (34, 14),
             font_size: 10,
             text_color: ACCENT,
-            paragraph: end()
+            paragraph: ParagraphStyle::label_end()
         )
     }
 }
@@ -572,7 +572,7 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             frame: (PANEL_W, 14),
             font_size: 10,
             text_color: ACCENT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -585,7 +585,7 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             frame: (PANEL_W, 14),
             font_size: 10,
             text_color: TEXT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -598,7 +598,7 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             frame: (PANEL_W, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -611,7 +611,7 @@ fn compose_info(model: model!(TideModel)) -> Entity {
             frame: (PANEL_W, 14),
             font_size: 10,
             text_color: ACCENT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -682,7 +682,7 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             frame: (124, 14),
             font_size: 10,
             text_color: ACCENT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -695,7 +695,7 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             frame: (36, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: end()
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -708,7 +708,7 @@ fn compose_actions(model: model!(TideModel)) -> Entity {
             frame: (PANEL_W, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -726,7 +726,7 @@ fn cell_gain(model: model!(TideModel), index: usize) -> Entity {
             frame: (CELL, 14),
             font_size: 10,
             text_color: ${ eighths(ACCENT, model.gain_alpha()) },
-            paragraph: center()
+            paragraph: ParagraphStyle::label()
         )
     }
 }
@@ -780,7 +780,7 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
             frame: (370, 24),
             font_size: 20,
             text_color: TEXT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -793,7 +793,7 @@ fn compose_modal_header(model: model!(TideModel)) -> Entity {
             frame: (385, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -852,7 +852,7 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             frame: (130, 36),
             font_size: 30,
             text_color: ACCENT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -880,7 +880,7 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             frame: (250, 14),
             font_size: 10,
             text_color: MUTED,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -899,7 +899,7 @@ fn compose_modal_result(model: model!(TideModel), record: model!(TideRecord)) ->
             frame: (250, 14),
             font_size: 10,
             text_color: ACCENT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -974,7 +974,7 @@ fn voyage_row(model: model!(TideModel), index: usize) -> Entity {
             frame: (390, 20),
             font_size: 10,
             text_color: ${ if index == usize::from(model.chapter()) { ACCENT } else { TEXT } },
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -1007,7 +1007,7 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                 frame: (390, 14),
                 font_size: 10,
                 text_color: ACCENT,
-                paragraph: label()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(
@@ -1019,7 +1019,7 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                 frame: (390, 14),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: label()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(
@@ -1031,7 +1031,7 @@ fn compose_modal_voyage(model: model!(TideModel), record: model!(TideRecord)) ->
                 frame: (390, 14),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: label()
+                paragraph: ParagraphStyle::label_start()
             )
         }
     }

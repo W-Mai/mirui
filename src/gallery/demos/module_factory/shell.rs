@@ -24,18 +24,6 @@ use crate::tr;
 use crate::ui::ComputedRect;
 use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 
-fn label_style() -> ParagraphStyle {
-    ParagraphStyle::label_start()
-}
-
-fn end_style() -> ParagraphStyle {
-    ParagraphStyle::label_end()
-}
-
-fn centered() -> ParagraphStyle {
-    ParagraphStyle::label()
-}
-
 /// A control that cannot act looks idle even when it is the highlighted one.
 fn control_color(active: bool, enabled: bool) -> Color {
     if !enabled {
@@ -104,7 +92,7 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             frame: (88, 18),
             font_size: 14,
             text_color: BACKGROUND,
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -165,7 +153,7 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             frame: (116, 14),
             font_size: 9,
             text_color: DIM,
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -178,7 +166,7 @@ fn compose_header(model: model!(FactoryModel)) -> Entity {
             frame: (64, 14),
             font_size: 8,
             text_color: DIM,
-            paragraph: end_style()
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -227,7 +215,7 @@ fn compose_column_name(index: usize) -> Entity {
             frame: (CELL - 1, 12),
             font_size: 8,
             text_color: MUTED,
-            paragraph: centered()
+            paragraph: ParagraphStyle::label()
         )
     }
 }
@@ -260,7 +248,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH - 12, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{} / {}", model.delivered(), model.mission().goal) },
@@ -271,7 +259,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH, 26),
                 font_size: 20,
                 text_color: INK,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(en : "CREDITS", zh : "信用"),
@@ -280,7 +268,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 frame: (48, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{} / {}", model.cost(), model.mission().budget) },
@@ -291,7 +279,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH - 48, 14),
                 font_size: 9,
                 text_color: INK,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 tr!(en : "POWER", zh : "功率"),
@@ -300,7 +288,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 frame: (48, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{} / {}", model.power(), model.mission().power) },
@@ -311,7 +299,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH - 48, 14),
                 font_size: 9,
                 text_color: ${ if model.power() > model.mission().power { ACCENT } else { INK } },
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${ ModuleName(model.selected_cell()) },
@@ -322,7 +310,7 @@ fn compose_line_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH, 14),
                 font_size: 9,
                 text_color: INK,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${
@@ -456,7 +444,7 @@ fn compose_order_tile(model: model!(FactoryModel), index: u8) -> Entity {
                 frame: (TILE_WIDTH, TILE_HEIGHT),
                 size: ButtonSize::Compact,
                 padding: TILE_PADDING,
-                paragraph: label_style(),
+                paragraph: ParagraphStyle::label_start(),
                 font_size: 10,
                 normal_color: ${ control_color(model.browse() == index, true) },
                 pressed_color: ACCENT,
@@ -473,7 +461,7 @@ fn compose_order_tile(model: model!(FactoryModel), index: u8) -> Entity {
                 frame: (36, 14),
                 font_size: 8,
                 text_color: BACKGROUND,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
         }
     }
@@ -506,7 +494,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 frame: (50, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ StarRow(model.stars()[usize::from(model.browse())]) },
@@ -518,7 +506,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH - 50, 12),
                 font_size: 8,
                 text_color: ACCENT,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${ model.browsed_mission().name },
@@ -529,7 +517,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH, 14),
                 font_size: 10,
                 text_color: INK,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ model.browsed_mission().description },
@@ -552,7 +540,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH, 14),
                 font_size: 8,
                 text_color: INK,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 SPEC_NAMES,
@@ -562,7 +550,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 font_size: 8,
                 line_height: 14,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ OrderSpecs(model.browse()) },
@@ -574,7 +562,7 @@ fn compose_orders_page(model: model!(FactoryModel)) -> Entity {
                 font_size: 8,
                 line_height: 14,
                 text_color: INK,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Button (
                 text: ${
@@ -625,7 +613,7 @@ fn compose_stat_name(words: crate::core::i18n::Phrase, top: i32) -> Entity {
             frame: (50, 12),
             font_size: 8,
             text_color: MUTED,
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -647,7 +635,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 frame: (250, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{} / {}", model.delivered(), model.mission().goal) },
@@ -658,7 +646,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 frame: (90, 12),
                 font_size: 8,
                 text_color: INK,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 tr!(en : "BLOCKED CELLS", zh : "堵塞格数"),
@@ -667,7 +655,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 frame: (250, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{}", model.blocked()) },
@@ -678,7 +666,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 frame: (90, 12),
                 font_size: 8,
                 text_color: INK,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             compose_stat_name (tr!(en : "Fed", zh : "投料"), 34)
             compose_stat_name (tr!(en : "Shipped", zh : "交付"), 74)
@@ -693,7 +681,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH - 50, 26),
                 font_size: 20,
                 text_color: INK,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${ format_args!("{}", model.delivered()) },
@@ -704,7 +692,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH - 50, 26),
                 font_size: 20,
                 text_color: INK,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${ format_args!("{}", model.rejected()) },
@@ -715,7 +703,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH - 50, 26),
                 font_size: 20,
                 text_color: ${ if model.rejected() > 0 { ACCENT } else { INK } },
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${ format_args!("{}", model.wip()) },
@@ -726,7 +714,7 @@ fn compose_telemetry_page(model: model!(FactoryModel)) -> Entity {
                 frame: (SIDE_WIDTH - 50, 26),
                 font_size: 20,
                 text_color: INK,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
         }
     }
@@ -761,7 +749,7 @@ fn compose_status(model: model!(FactoryModel)) -> Entity {
             frame: (464, 18),
             font_size: 8,
             text_color: ${ if model.notice().is_some() { ACCENT } else { MUTED } },
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -809,7 +797,7 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 frame: (276, 18),
                 font_size: 10,
                 text_color: BACKGROUND,
-                paragraph: centered()
+                paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${
@@ -826,7 +814,7 @@ fn compose_result_card(model: model!(FactoryModel)) -> Entity {
                 frame: (276, 14),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: centered()
+                paragraph: ParagraphStyle::label()
             )
             Button (
                 tr!(en : "Stay", zh : "留在本单"),
@@ -888,7 +876,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 frame: (360, 20),
                 font_size: 14,
                 text_color: BACKGROUND,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ modal_subtitle(model.modal()) },
@@ -899,7 +887,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 frame: (386, 18),
                 font_size: 9,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             compose_modal_button (model, 0)
             compose_modal_button (model, 1)
@@ -915,7 +903,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 frame: (150, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 HELP_FLOW,
@@ -926,7 +914,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 font_size: 8,
                 line_height: 15,
                 text_color: INK,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(en : "CONTROLS", zh : "操作"),
@@ -936,7 +924,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 frame: (150, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 HELP_CONTROLS,
@@ -947,7 +935,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 font_size: 8,
                 line_height: 15,
                 text_color: INK,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 HELP_KEYS,
@@ -957,7 +945,7 @@ fn compose_modal(model: model!(FactoryModel)) -> Entity {
                 frame: (398, 14),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Button (
                 "×",

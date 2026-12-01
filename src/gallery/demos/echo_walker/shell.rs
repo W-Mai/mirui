@@ -16,10 +16,6 @@ use crate::ui::ComputedRect;
 use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
-fn label() -> ParagraphStyle {
-    ParagraphStyle::label_start()
-}
-
 fn action_color(enabled: bool) -> Color {
     if enabled { PANEL } else { HEADER }
 }
@@ -229,7 +225,7 @@ fn compose_header(model: model!(EchoModel)) -> Entity {
             frame: (104, 14),
             font_size: 10,
             text_color: TEXT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -242,7 +238,7 @@ fn compose_header(model: model!(EchoModel)) -> Entity {
             frame: (100, 14),
             font_size: 10,
             text_color: ACCENT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -275,7 +271,7 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
             frame: (80, 12),
             font_size: 10,
             text_color: MUTED,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -288,7 +284,7 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
             frame: (30, 24),
             font_size: 20,
             text_color: TEXT,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -299,7 +295,7 @@ fn compose_controls(model: model!(EchoModel)) -> Entity {
             frame: (48, 12),
             font_size: 10,
             text_color: MUTED,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -391,7 +387,7 @@ fn compose_tapes(model: model!(EchoModel)) -> Entity {
             frame: (80, 12),
             font_size: 10,
             text_color: MUTED,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -403,7 +399,7 @@ fn compose_tapes(model: model!(EchoModel)) -> Entity {
             frame: (80, 12),
             font_size: 10,
             text_color: LINE,
-            paragraph: label(),
+            paragraph: ParagraphStyle::label_start(),
             visible: ${ model.ghost_count() == 0 }
         )
     };
@@ -487,7 +483,7 @@ fn compose_status(model: model!(EchoModel)) -> Entity {
             frame: (370, 13),
             font_size: 10,
             text_color: MUTED,
-            paragraph: label()
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -557,7 +553,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                 frame: (376, 13),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: label()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(
@@ -569,7 +565,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                 frame: (376, 13),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: label()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(
@@ -581,7 +577,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                 frame: (376, 13),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: label()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(
@@ -593,7 +589,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                 frame: (376, 13),
                 font_size: 10,
                 text_color: TEXT,
-                paragraph: label()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(
@@ -605,7 +601,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                 frame: (376, 13),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: label()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(
@@ -617,7 +613,7 @@ fn compose_menu(model: model!(EchoModel)) -> Entity {
                 frame: (376, 13),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: label()
+                paragraph: ParagraphStyle::label_start()
             )
             Button (
                 tr!(en : "RESET ROOM", zh : "重置密室"),
@@ -666,7 +662,7 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 frame: (340, 24),
                 font_size: 20,
                 text_color: TEXT,
-                paragraph: label()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ modal_subtitle(model.complete()) },
@@ -677,7 +673,7 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 frame: (376, 13),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: label(),
+                paragraph: ParagraphStyle::label_start(),
                 visible: ${ model.modal() == EchoModal::Result }
             )
             Button (
@@ -712,7 +708,7 @@ fn compose_modal(model: model!(EchoModel)) -> Entity {
                 frame: (376, 24),
                 font_size: 20,
                 text_color: ACCENT,
-                paragraph: label(),
+                paragraph: ParagraphStyle::label_start(),
                 visible: ${ model.modal() == EchoModal::Result }
             )
             Button (

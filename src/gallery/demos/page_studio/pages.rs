@@ -60,7 +60,7 @@ const PAGE_ACTION: StylePreset =
 #[compose]
 pub(super) fn home(path: model!(NavigationPath<Route>)) -> Entity {
     ui! {
-        Column (grow: 1, padding: 22, gap: 12) {
+        Column (padding: 22, gap: 12) {
             artwork (0)
             Text ("Somewhere slower.", height: 38, font_size: 27, text_color: INK)
             Text (
@@ -106,7 +106,7 @@ pub(super) fn create_page(
 #[compose]
 fn library(path: model!(NavigationPath<Route>)) -> Entity {
     ui! {
-        Column (grow: 1, padding: 22, gap: 10) {
+        Column (padding: 22, gap: 10) {
             Text ("The collection", height: 38, font_size: 26, text_color: INK)
             Text (
                 "Scroll, open a place, then come back.",
@@ -156,7 +156,7 @@ fn place_card(path: model!(NavigationPath<Route>), index: u8) -> Entity {
 #[compose]
 fn place(path: model!(NavigationPath<Route>), index: u8) -> Entity {
     ui! {
-        Column (grow: 1, padding: 22, gap: 12) {
+        Column (padding: 22, gap: 12) {
             artwork (index)
             Text (PLACES[index as usize], height: 34, font_size: 26, text_color: INK)
             Row (height: 28, align: AlignItems::Center) {
@@ -188,7 +188,7 @@ fn place(path: model!(NavigationPath<Route>), index: u8) -> Entity {
 #[compose]
 fn notes() -> Entity {
     ui! {
-        Column (grow: 1, padding: 24, gap: 16) {
+        Column (padding: 24, gap: 16) {
             Text ("A note to keep.", height: 44, font_size: 28, text_color: INK)
             Text ("Take your time.", height: 28, font_size: 15, text_color: MUTED)
             TextInput (
@@ -221,7 +221,7 @@ pub(super) fn create_scene(event: event!(page_view::CreatePage<Scene>)) -> Entit
         Scene::Night => (2, "Stay a little.", "NIGHT / 23:16"),
     };
     ui! {
-        Column (grow: 1, padding: 16, gap: 6) {
+        Column (padding: 16, gap: 6) {
             artwork (index)
             Text (subtitle, height: 18, font_size: 11, text_color: MUTED)
             Text (title, height: 36, font_size: 28, text_color: INK)

@@ -1,7 +1,7 @@
 use crate::prelude::{Color, ColorToken};
 use crate::ui::Theme;
 use crate::ui::theme::ThemeInfo;
-use crate::ui::widgets::{ParagraphStyle, TextOverflow, TextWrap};
+use crate::ui::widgets::{ParagraphStyle, TextWrap};
 
 pub(super) const BG: ColorToken = ColorToken::Surface;
 pub(super) const PANEL: ColorToken = ColorToken::SurfaceVariant;
@@ -75,11 +75,8 @@ pub(super) fn is_dark(theme: &Theme) -> bool {
     u16::from(surface.r) + u16::from(surface.g) + u16::from(surface.b) < 384
 }
 
-pub(super) fn label() -> ParagraphStyle {
-    ParagraphStyle {
-        wrap: TextWrap::NoWrap,
-        overflow: TextOverflow::Clip,
-        max_lines: Some(1),
-        ..ParagraphStyle::default()
-    }
+pub(super) const fn label() -> ParagraphStyle {
+    ParagraphStyle::new()
+        .with_wrap(TextWrap::NoWrap)
+        .with_max_lines(1)
 }

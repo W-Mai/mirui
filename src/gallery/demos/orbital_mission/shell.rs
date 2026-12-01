@@ -3,7 +3,7 @@ use super::render::{modal_render, surface_render};
 use super::state::{OrbitModalSurface, OrbitSurface};
 use super::style::{
     ANGLE_BOX, BACKGROUND, CLEAR, CYAN, DEEP, DV_BOX, FOOTER_TOP, INK, LINE, MUTED, ORANGE, SPACE,
-    body_style, center_style, end_style, label_style,
+    body_style,
 };
 #[cfg(feature = "std")]
 use crate::app::plugins::StdInstantClockPlugin;
@@ -16,7 +16,7 @@ use crate::gallery::play::orbit::{
 use crate::prelude::*;
 use crate::tr;
 use crate::types::Fixed64;
-use crate::ui::widgets::{Button, ButtonSize, Text};
+use crate::ui::widgets::{Button, ButtonSize, ParagraphStyle, Text};
 use core::fmt;
 
 /// Footer buttons sit this far below the top of the footer.
@@ -706,7 +706,7 @@ fn compose_header(model: model!(OrbitModel)) -> Entity {
             frame: (60, 14),
             font_size: 10,
             text_color: LINE,
-            paragraph: end_style()
+            paragraph: ParagraphStyle::label_end()
         )
     };
     ui! {
@@ -767,7 +767,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 frame: (300, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${
@@ -785,7 +785,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 frame: (300, 14),
                 font_size: 10,
                 text_color: ORANGE,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{} {}", tr!(en : "FUEL", zh : "燃料"), Decimal1(model.fuel())) },
@@ -796,7 +796,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 frame: (88, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{} {}%", tr!(en : "HEAT", zh : "热量"), model.heat().to_int()) },
@@ -807,7 +807,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 frame: (88, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{} {}", tr!(en : "RADIUS", zh : "距离"), Decimal1(model.radius())) },
@@ -818,7 +818,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 frame: (88, 14),
                 font_size: 10,
                 text_color: LINE,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ format_args!("{} {}", tr!(en : "SPEED", zh : "速度"), Decimal1(model.speed())) },
@@ -829,7 +829,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 frame: (88, 14),
                 font_size: 10,
                 text_color: LINE,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Button (
                 text: ${
@@ -861,7 +861,7 @@ fn compose_map_page(model: model!(OrbitModel)) -> Entity {
                 frame: (240, 14),
                 font_size: 10,
                 text_color: LINE,
-                paragraph: center_style()
+                paragraph: ParagraphStyle::label()
             )
             Button (
                 text: ${ format_args!("{}×", model.warp()) },
@@ -903,7 +903,7 @@ fn node_row(model: model!(OrbitModel), index: usize) -> Entity {
                 frame: (240, 14),
                 font_size: 10,
                 text_color: ${ if model.queue()[index].is_some() { INK } else { MUTED } },
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Button (
                 "×",
@@ -962,7 +962,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 frame: (200, 14),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             node_row (model, 0)
             node_row (model, 1)
@@ -978,7 +978,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 frame: (296, 14),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(en : "DELAY", zh : "延时"),
@@ -987,7 +987,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 frame: (70, 14),
                 font_size: 10,
                 text_color: LINE,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${
@@ -1003,7 +1003,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 frame: (76, 14),
                 font_size: 10,
                 text_color: LINE,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${ format_args!("{} s", model.delay_seconds()) },
@@ -1014,7 +1014,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 frame: (146, 24),
                 font_size: 20,
                 text_color: BACKGROUND,
-                paragraph: center_style()
+                paragraph: ParagraphStyle::label()
             )
             delay_step (model, "－5", 326, -5)
             delay_step (model, "－1", 363, -1)
@@ -1034,7 +1034,7 @@ fn compose_plan_page(model: model!(OrbitModel)) -> Entity {
                 frame: (146, 14),
                 font_size: 10,
                 text_color: ORANGE,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(
@@ -1068,7 +1068,7 @@ fn log_line(model: model!(OrbitModel), line: usize) -> Entity {
             frame: (124, 14),
             font_size: 10,
             text_color: INK,
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -1090,7 +1090,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 frame: (160, 12),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ Decimal1(model.radius()) },
@@ -1101,7 +1101,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 frame: (100, 12),
                 font_size: 10,
                 text_color: ORANGE,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 tr!(en : "SPEED · 30 s", zh : "速度 · 30 s"),
@@ -1110,7 +1110,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 frame: (160, 12),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ Decimal1(model.speed()) },
@@ -1121,7 +1121,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 frame: (100, 12),
                 font_size: 10,
                 text_color: CYAN,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 tr!(en : "Press ▶ to start recording", zh : "按 ▶ 滑行后开始记录"),
@@ -1131,7 +1131,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 frame: (320, 14),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: center_style()
+                paragraph: ParagraphStyle::label()
             )
             Text (
                 tr!(en : "EVENTS", zh : "事件"),
@@ -1140,7 +1140,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 frame: (120, 12),
                 font_size: 10,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             log_line (model, 0)
             log_line (model, 1)
@@ -1157,7 +1157,7 @@ fn compose_record_page(model: model!(OrbitModel)) -> Entity {
                 frame: (124, 14),
                 font_size: 10,
                 text_color: ORANGE,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
         }
     }
@@ -1247,7 +1247,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 frame: (DV_BOX.1, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
-                paragraph: center_style()
+                paragraph: ParagraphStyle::label()
             )
             dv_step (model, "＋.2", 142, 26, 2)
             dv_step (model, "＋1", 170, 24, 10)
@@ -1261,7 +1261,7 @@ fn compose_footer(model: model!(OrbitModel)) -> Entity {
                 frame: (ANGLE_BOX.1, 14),
                 font_size: 10,
                 text_color: BACKGROUND,
-                paragraph: center_style()
+                paragraph: ParagraphStyle::label()
             )
             angle_step (model, "＋15°", 272, 15)
             Button (
@@ -1393,7 +1393,7 @@ fn brief_goal(model: model!(OrbitModel), index: usize) -> Entity {
             frame: (370, 14),
             font_size: 10,
             text_color: INK,
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -1440,7 +1440,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 frame: (260, 18),
                 font_size: 10,
                 text_color: BACKGROUND,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ ClearedCount(model.cleared()) },
@@ -1452,7 +1452,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 frame: (78, 18),
                 font_size: 10,
                 text_color: ORANGE,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${
@@ -1489,7 +1489,7 @@ fn compose_modal(model: model!(OrbitModel)) -> Entity {
                 frame: (370, 14),
                 font_size: 10,
                 text_color: ORANGE,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             View (
                 visible: ${ model.modal() == OrbitModal::Brief },

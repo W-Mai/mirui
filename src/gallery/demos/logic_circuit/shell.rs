@@ -33,18 +33,6 @@ const HELP: Phrase = tr!(
     zh: "连线：点输出端，再点输入端\n拆线：点已接线的输入端\n改门：再点一下选中的门；－ 删除它\n门可以拖动；点 A B C 切换 0 和 1\n每一行都对才算通过，门越少星越多\n按键：1 2 3 切换输入 · Z 撤销 · 回车 验证"
 );
 
-fn label_style() -> ParagraphStyle {
-    ParagraphStyle::label_start()
-}
-
-fn centered() -> ParagraphStyle {
-    ParagraphStyle::label()
-}
-
-fn end_style() -> ParagraphStyle {
-    ParagraphStyle::label_end()
-}
-
 /// A column of a table: one value per line from the top.
 fn column_style(align: TextAlign) -> ParagraphStyle {
     ParagraphStyle::default().with_align(align)
@@ -729,7 +717,7 @@ fn compose_header(model: model!(CircuitModel)) -> Entity {
             frame: (76, 18),
             font_size: 14,
             text_color: BACKGROUND,
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -878,7 +866,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             frame: (SIDE_WIDTH, 14),
             font_size: 9,
             text_color: INK,
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -891,7 +879,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             frame: (SIDE_WIDTH, 12),
             font_size: 8,
             text_color: ACCENT,
-            paragraph: label_style(),
+            paragraph: ParagraphStyle::label_start(),
             visible: ${ !model.allowed().is_all() }
         )
     };
@@ -904,7 +892,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             frame: (44, 12),
             font_size: 8,
             text_color: MUTED,
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     };
     ui! {
@@ -915,7 +903,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             frame: (22, 12),
             font_size: 8,
             text_color: MUTED,
-            paragraph: centered()
+            paragraph: ParagraphStyle::label()
         )
     };
     ui! {
@@ -926,7 +914,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             frame: (32, 12),
             font_size: 8,
             text_color: MUTED,
-            paragraph: centered()
+            paragraph: ParagraphStyle::label()
         )
     };
     ui! {
@@ -1001,7 +989,7 @@ fn compose_live_table(model: model!(CircuitModel)) -> Entity {
             frame: (SIDE_WIDTH, 14),
             font_size: 8,
             text_color: ${ if model.gate_len() <= model.par() { GREEN } else { MUTED } },
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -1150,7 +1138,7 @@ fn compose_truth_heading(
             frame: (width, 13),
             font_size: 8,
             text_color: MUTED,
-            paragraph: centered(),
+            paragraph: ParagraphStyle::label(),
             visible: ${ bit < model.input_count() }
         )
     }
@@ -1175,7 +1163,7 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 frame: (330, 13),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             compose_truth_heading (model, tr!(en : "A", zh : "A"), 0, 18, 24)
             compose_truth_heading (model, tr!(en : "B", zh : "B"), 1, 46, 24)
@@ -1212,7 +1200,7 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 frame: (SIDE_WIDTH, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ TASKS[usize::from(model.task())].name },
@@ -1223,7 +1211,7 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 frame: (SIDE_WIDTH, 16),
                 font_size: 13,
                 text_color: INK,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ TASKS[usize::from(model.task())].code },
@@ -1234,7 +1222,7 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 frame: (SIDE_WIDTH, 14),
                 font_size: 9,
                 text_color: INK,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ TASKS[usize::from(model.task())].goal },
@@ -1257,7 +1245,7 @@ fn compose_truth_page(model: model!(CircuitModel)) -> Entity {
                 frame: (SIDE_WIDTH, 12),
                 font_size: 8,
                 text_color: ACCENT,
-                paragraph: label_style(),
+                paragraph: ParagraphStyle::label_start(),
                 visible: ${ !model.allowed().is_all() }
             )
         }
@@ -1275,7 +1263,7 @@ fn compose_trace_label(model: model!(CircuitModel), index: usize, name: &'static
             frame: (18, 14),
             font_size: 9,
             text_color: if index == 3 { ACCENT } else { Color::rgb(182, 204, 211) },
-            paragraph: label_style(),
+            paragraph: ParagraphStyle::label_start(),
             visible: ${ index == 3 || index < usize::from(model.input_count()) }
         )
     }
@@ -1302,7 +1290,7 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 frame: (200, 12),
                 font_size: 7,
                 text_color: Color::rgb(156, 174, 183),
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 tr!(en : "SCANNER", zh : "扫描"),
@@ -1311,7 +1299,7 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 frame: (50, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ TraceMode(model.scanning()) },
@@ -1322,7 +1310,7 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 frame: (SIDE_WIDTH - 50, 12),
                 font_size: 8,
                 text_color: INK,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${ format_args!("{} / 32", model.trace_len()) },
@@ -1333,7 +1321,7 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 frame: (SIDE_WIDTH, 28),
                 font_size: 18,
                 text_color: INK,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             Text (
                 text: ${ SampleHeader(model.input_count()) },
@@ -1343,7 +1331,7 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 frame: (SIDE_WIDTH, 12),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style(),
+                paragraph: ParagraphStyle::label_start(),
                 visible: ${ model.last_sample().is_some() }
             )
             Text (
@@ -1360,7 +1348,7 @@ fn compose_trace_page(model: model!(CircuitModel)) -> Entity {
                 frame: (SIDE_WIDTH, 14),
                 font_size: 9,
                 text_color: INK,
-                paragraph: label_style(),
+                paragraph: ParagraphStyle::label_start(),
                 visible: ${ model.last_sample().is_some() }
             )
             Button (
@@ -1445,7 +1433,7 @@ fn compose_footer(model: model!(CircuitModel)) -> Entity {
             frame: (464, 18),
             font_size: 8,
             text_color: ${ status_color(model.notice(), model.verify_result()) },
-            paragraph: label_style(),
+            paragraph: ParagraphStyle::label_start(),
             visible: ${ model.modal() == CircuitModal::None }
         )
     }
@@ -1472,7 +1460,7 @@ fn compose_task_tile(model: model!(CircuitModel), task: u8) -> Entity {
                 frame: (20, 12),
                 font_size: 8,
                 text_color: ${ if model.task() == task { INK } else { DIM } },
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${ StarRow(model.stars()[usize::from(task)]) },
@@ -1482,7 +1470,7 @@ fn compose_task_tile(model: model!(CircuitModel), task: u8) -> Entity {
                 frame: (44, 12),
                 font_size: 8,
                 text_color: ${ if model.task() == task { INK } else { ACCENT } },
-                paragraph: end_style(),
+                paragraph: ParagraphStyle::label_end(),
                 visible: ${ model.stars()[usize::from(task)] > 0 }
             )
             Text (
@@ -1492,7 +1480,7 @@ fn compose_task_tile(model: model!(CircuitModel), task: u8) -> Entity {
                 frame: (70, 14),
                 font_size: 9,
                 text_color: BACKGROUND,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
         } on Tap { model.choose_task(usize::from(task)); }
     }
@@ -1508,7 +1496,7 @@ fn compose_set_name(set: usize) -> Entity {
             frame: (60, 12),
             font_size: 8,
             text_color: MUTED,
-            paragraph: label_style()
+            paragraph: ParagraphStyle::label_start()
         )
     }
 }
@@ -1532,7 +1520,7 @@ fn compose_task_grid(model: model!(CircuitModel)) -> Entity {
                 frame: (112, 16),
                 font_size: 9,
                 text_color: DIM,
-                paragraph: end_style()
+                paragraph: ParagraphStyle::label_end()
             )
             compose_set_name (0)
             compose_set_name (1)
@@ -1615,7 +1603,7 @@ fn compose_result_card(model: model!(CircuitModel)) -> Entity {
                 frame: (276, 18),
                 font_size: 10,
                 text_color: BACKGROUND,
-                paragraph: centered()
+                paragraph: ParagraphStyle::label()
             )
             Text (
                 text: ${
@@ -1632,7 +1620,7 @@ fn compose_result_card(model: model!(CircuitModel)) -> Entity {
                 frame: (276, 14),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: centered()
+                paragraph: ParagraphStyle::label()
             )
             Button (
                 tr!(en : "Stay", zh : "留在本题"),
@@ -1696,7 +1684,7 @@ fn compose_modal(model: model!(CircuitModel)) -> Entity {
                 frame: (250, 20),
                 font_size: 12,
                 text_color: BACKGROUND,
-                paragraph: label_style()
+                paragraph: ParagraphStyle::label_start()
             )
             Text (
                 text: ${
@@ -1713,7 +1701,7 @@ fn compose_modal(model: model!(CircuitModel)) -> Entity {
                 frame: (380, 16),
                 font_size: 8,
                 text_color: MUTED,
-                paragraph: label_style(),
+                paragraph: ParagraphStyle::label_start(),
                 visible: ${ matches!(model.modal(), CircuitModal::GateTypes { .. }) }
             )
             Text (

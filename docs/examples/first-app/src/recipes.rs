@@ -1893,7 +1893,6 @@ enum StackRoute {
 fn stack_devices_page(path: model!(NavigationPath<StackRoute>)) -> Entity {
     ui! {
         Column (
-            grow: 1,
             padding: 14,
             gap: 8,
             bg_color: ColorToken::SurfaceVariant,
@@ -1929,7 +1928,6 @@ fn stack_devices_page(path: model!(NavigationPath<StackRoute>)) -> Entity {
 fn stack_detail_page(path: model!(NavigationPath<StackRoute>), id: u32) -> Entity {
     ui! {
         Column (
-            grow: 1,
             padding: 14,
             gap: 8,
             bg_color: ColorToken::Secondary,
@@ -2007,7 +2005,6 @@ fn nav_stack_scene(path: model!(NavigationPath<StackRoute>), reduced: bool) {
                 }
             ) {
                 Column (
-                    grow: 1,
                     padding: 14,
                     justify: JustifyContent::SpaceBetween,
                     bg_color: ColorToken::SurfaceVariant,
@@ -2058,7 +2055,6 @@ fn create_view_page(event: event!(ViewCreatePage<ViewPage>)) -> Entity {
     match event.route() {
         ViewPage::Overview => ui! {
             Column (
-                grow: 1,
                 padding: 16,
                 justify: JustifyContent::Center,
                 bg_color: ColorToken::SurfaceVariant,
@@ -2074,7 +2070,6 @@ fn create_view_page(event: event!(ViewCreatePage<ViewPage>)) -> Entity {
         },
         ViewPage::Metrics => ui! {
             Column (
-                grow: 1,
                 padding: 16,
                 justify: JustifyContent::Center,
                 bg_color: ColorToken::Secondary,
@@ -2090,7 +2085,6 @@ fn create_view_page(event: event!(ViewCreatePage<ViewPage>)) -> Entity {
         },
         ViewPage::Logs => ui! {
             Column (
-                grow: 1,
                 padding: 16,
                 justify: JustifyContent::Center,
                 bg_color: ColorToken::SurfaceVariant,
