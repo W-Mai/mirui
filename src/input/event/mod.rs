@@ -262,13 +262,19 @@ fn dispatch_prepared_input(
     let can_start = world
         .resource::<GestureSystem>()
         .is_some_and(|system| system.recognizer.can_start_press());
-    scroll_system_with_target(world, root, event, lw, lh, pointer_down_target, now_ms);
-
-    let scroll_claimed = world
+    let scroll_was_claimed = world
         .resource::<ScrollDragState>()
         .is_some_and(|s| s.active && s.resolved);
+    scroll_system_with_target(world, root, event, lw, lh, pointer_down_target, now_ms);
+
+    let scroll_claimed = scroll_was_claimed
+        || world
+            .resource::<ScrollDragState>()
+            .is_some_and(|s| s.active && s.resolved);
     if let Some(gs) = world.resource_mut::<GestureSystem>() {
-        gs.recognizer.scroll_claimed = scroll_claimed;
+        if scroll_claimed {
+            gs.recognizer.scroll_claimed = true;
+        }
         gs.recognizer
             .update(event, now_ms, pointer_down_target, &mut gs.events);
     }
