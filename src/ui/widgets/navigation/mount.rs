@@ -117,11 +117,11 @@ fn page_style() -> Style {
     Style {
         layout: LayoutStyle {
             position: Position::Absolute,
-            left: Dimension::px(0),
-            top: Dimension::px(0),
-            width: Dimension::percent(100),
-            height: Dimension::percent(100),
-            direction: FlexDirection::Column,
+            left: Dimension::ZERO,
+            top: Dimension::ZERO,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            direction: FlexDirection::Stack,
             align: AlignItems::Stretch,
             grow: Fixed::ONE,
             ..LayoutStyle::default()
@@ -150,6 +150,11 @@ pub(super) fn wrap_root(world: &mut World, parent: Entity) -> Entity {
         world.get_mut::<Children>(parent).unwrap().0.push(viewport);
     }
     let host = host(world, parent);
+    if children.len() > 1
+        && let Some(style) = world.get_mut::<Style>(host)
+    {
+        style.layout.direction = FlexDirection::Column;
+    }
     for &child in &children {
         world.insert(child, Parent(host));
     }
