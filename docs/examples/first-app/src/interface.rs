@@ -231,7 +231,7 @@ fn add_task(tasks: model!(Tasks), draft: model!(TextDocument)) -> Entity {
                 border_radius: 9
             ) [
                 TextEditing::new(draft.clone()),
-                Placeholder("New task"),
+                Placeholder::new("New task"),
             ] on TextEditing::Submitted(edit_tasks::callback(Edit::Add, tasks, draft))
             Button (
                 text: ${ if tasks.total() == TASK_LIMIT { "List full" } else { "+ Add" } },

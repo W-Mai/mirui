@@ -94,7 +94,7 @@ fn initialize_widget(world: &mut World, entity: Entity) {
 pub struct ReservedWidget(Entity);
 
 impl ReservedWidget {
-    pub fn new(world: &mut World, name: &'static str) -> Self {
+    pub fn new(world: &mut World, name: impl Into<alloc::borrow::Cow<'static, str>>) -> Self {
         let entity = world.spawn_empty();
         world
             .resource_mut::<IdMap>()
@@ -117,7 +117,7 @@ pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
     } else {
         world.insert(parent, Children(alloc::vec![entity]));
     }
-    if let Some(name) = world.get::<NamedId>(entity).map(|name| name.0)
+    if let Some(name) = world.get::<NamedId>(entity).map(|name| name.0.clone())
         && let Some(ids) = world.resource_mut::<IdMap>()
     {
         ids.insert(name, entity);

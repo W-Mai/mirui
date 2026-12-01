@@ -38,7 +38,7 @@ fn shared_text_scene() {
                 height: 24
             ) [
                 TextInput::new(),
-                Placeholder("XYZ"),
+                Placeholder::new("XYZ"),
             ]
             View (id: "geometry_consumer", width: 1, height: 1) [
                 GeometryDemand {

@@ -850,7 +850,7 @@ fn input_layout_is_prepared_before_paint_and_tracks_its_display_content() {
 
     #[crate::compose]
     fn input() -> Entity {
-        crate::ui!(TextInput(width: 64, height: 20) [Placeholder("Type")] {})
+        crate::ui!(TextInput(width: 64, height: 20) [Placeholder::new("Type")] {})
     }
 
     fn prepared(world: &World, input: Entity) -> (crate::text::TextLayoutHandle, usize) {
@@ -889,7 +889,7 @@ fn input_layout_is_prepared_before_paint_and_tracks_its_display_content() {
     }
     app.render_dirty().unwrap();
 
-    app.world.get_mut::<Placeholder>(input).unwrap().0 = "Name";
+    app.world.get_mut::<Placeholder>(input).unwrap().0 = alloc::borrow::Cow::Borrowed("Name");
     app.render_dirty().unwrap();
     assert_ne!(prepared(&app.world, input).0, placeholder);
     assert_eq!(prepared(&app.world, input).1, 4);
@@ -991,7 +991,7 @@ fn input_layout_failure_is_reported_before_paint() {
 
     #[crate::compose]
     fn input() -> Entity {
-        crate::ui!(TextInput(width: 64, height: 20) [Placeholder("Type")] {})
+        crate::ui!(TextInput(width: 64, height: 20) [Placeholder::new("Type")] {})
     }
     let mut app = crate::app::App::headless(96, 48);
     app.with_default_widgets();
@@ -1013,7 +1013,7 @@ fn input_layout_failure_is_reported_before_paint() {
     assert!(crate::input::event::hit_test::geometry_matches(
         &app.world, root, 96, 48
     ));
-    app.world.insert(input, Placeholder("Type"));
+    app.world.insert(input, Placeholder::new("Type"));
     for _ in 0..2 {
         assert!(matches!(app.dirty_regions(), Err(RenderError::TextLayout)));
         assert_eq!(app.last_text_layout_failure().unwrap().entity, input);

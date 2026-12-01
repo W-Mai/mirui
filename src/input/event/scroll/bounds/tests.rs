@@ -136,7 +136,7 @@ fn failed_layout_keeps_last_published_scroll_geometry() {
         .get_mut::<ScrollConfig>(list)
         .unwrap()
         .content_height = 240.into();
-    app.world.insert(input, Placeholder("Type"));
+    app.world.insert(input, Placeholder::new("Type"));
     assert!(app.render().is_err());
     assert_eq!(app.world.get::<ScrollBounds>(list), Some(&before));
     app.world.remove::<Placeholder>(input);

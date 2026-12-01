@@ -1,9 +1,10 @@
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 
 use crate::ecs::Entity;
 
 pub struct NicheMap {
-    map: BTreeMap<&'static str, Entity>,
+    map: BTreeMap<Cow<'static, str>, Entity>,
 }
 
 impl NicheMap {
@@ -13,22 +14,24 @@ impl NicheMap {
         }
     }
 
-    pub fn insert(&mut self, name: &'static str, entity: Entity) {
-        self.map.insert(name, entity);
+    pub fn insert(&mut self, name: impl Into<Cow<'static, str>>, entity: Entity) {
+        self.map.insert(name.into(), entity);
     }
 
     pub fn get(&self, name: &str) -> Option<Entity> {
         self.map.get(name).copied()
     }
 
-    pub fn keys(&self) -> impl Iterator<Item = &&'static str> {
-        self.map.keys()
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.map.keys().map(Cow::as_ref)
     }
 
-    pub fn from<const N: usize>(entries: [(&'static str, Entity); N]) -> Self {
-        Self {
-            map: BTreeMap::from(entries),
+    pub fn from<K: Into<Cow<'static, str>>, const N: usize>(entries: [(K, Entity); N]) -> Self {
+        let mut map = BTreeMap::new();
+        for (name, entity) in entries {
+            map.insert(name.into(), entity);
         }
+        Self { map }
     }
 }
 
@@ -69,7 +72,20 @@ mod tests {
         let a = w.spawn_empty();
         let b = w.spawn_empty();
         let m = NicheMap::from([("a", a), ("b", b)]);
-        let names: alloc::vec::Vec<_> = m.keys().copied().collect();
+        let names: alloc::vec::Vec<_> = m.keys().collect();
         assert_eq!(names, alloc::vec!["a", "b"]);
+    }
+
+    #[test]
+    fn dynamic_owned_keys_insert_and_lookup() {
+        let mut w = World::new();
+        let e = w.spawn_empty();
+        let mut m = NicheMap::new();
+        m.insert(alloc::string::String::from("slot_0"), e);
+        assert_eq!(m.get("slot_0"), Some(e));
+        assert_eq!(
+            m.keys().collect::<alloc::vec::Vec<_>>(),
+            alloc::vec!["slot_0"]
+        );
     }
 }

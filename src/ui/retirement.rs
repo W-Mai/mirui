@@ -76,11 +76,11 @@ pub(crate) fn despawn_subtree(world: &mut World, entity: Entity) {
 
         let parent = world.get::<Parent>(current).map(|parent| parent.0);
         world.invalidate_painted_coverage(current);
-        if let Some(name) = world.get::<NamedId>(current).map(|name| name.0)
+        if let Some(name) = world.remove::<NamedId>(current)
             && let Some(map) = world.resource_mut::<IdMap>()
-            && map.get(name) == Some(current)
+            && map.get(name.as_str()) == Some(current)
         {
-            map.remove(name);
+            map.remove(name.as_str());
         }
         crate::core::reactive::cleanup_effects_for(world, current);
         world.despawn(current);

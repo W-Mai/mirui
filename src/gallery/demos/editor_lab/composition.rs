@@ -21,7 +21,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
                 width: Dimension::FULL,
                 style: EDITOR_STYLE
             ) [
-                Placeholder("Filter tools..."),
+                Placeholder::new("Filter tools..."),
             ]
             Column (height: 100, gap: 2) {
                 walk TOOLS.iter().enumerate() with tool {
@@ -45,7 +45,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
                     grow: 1,
                     style: EDITOR_STYLE
                 ) [
-                    Placeholder("Type a command, press Enter"),
+                    Placeholder::new("Type a command, press Enter"),
                 ] on TextEditing::Submitted {
                     if let Err(error) = model.submit() {
                         crate::warn!("command rejected: {:?}", error);

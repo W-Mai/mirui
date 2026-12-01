@@ -39,7 +39,7 @@ pub fn build_widgets() {
                 frame: (Dimension::FULL, 44),
                 max_width: 420
             ) [
-                Placeholder("Name"),
+                Placeholder::new("Name"),
             ]
             TextInput (
                 capacity: 1024,
@@ -52,7 +52,7 @@ pub fn build_widgets() {
                 width: Dimension::FULL,
                 max_width: 420
             ) [
-                Placeholder("Notes"),
+                Placeholder::new("Notes"),
             ]
         }
     };

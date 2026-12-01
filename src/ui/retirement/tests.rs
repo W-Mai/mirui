@@ -97,7 +97,7 @@ fn retirement_does_not_remove_an_id_rebound_to_another_generation() {
     let mut world = World::new();
     let old = world.spawn_empty();
     let current = world.spawn_empty();
-    world.insert(old, NamedId("label"));
+    world.insert(old, NamedId::new("label"));
     let mut map = IdMap::new();
     map.insert("label", current);
     world.insert_resource(map);

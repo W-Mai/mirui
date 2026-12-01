@@ -200,7 +200,7 @@ fn notes() -> Entity {
                 text_color: INK,
                 border: (LINE, 1)
             ) [
-                Placeholder("What caught your eye?"),
+                Placeholder::new("What caught your eye?"),
             ]
             Spacer ()
             Text (

@@ -131,7 +131,7 @@ fn input_fixture(
     );
     focus(&mut world, entity);
     if let Some(placeholder) = placeholder {
-        world.insert(entity, Placeholder(placeholder));
+        world.insert(entity, Placeholder::new(placeholder));
     }
     let style = Style::default();
     world.insert(entity, style.clone());
@@ -962,7 +962,7 @@ fn typed_paint_prepares_optional_dependencies_and_preserves_early_returns_withou
         assert_eq!(trace.0, 0);
     }
     world.insert_resource(crate::render::font::default_font_manager());
-    world.insert(entity, Placeholder("A"));
+    world.insert(entity, Placeholder::new("A"));
     let handle = prepare_layout(&world, entity, rect).unwrap().unwrap();
     world.insert(entity, TextEditingLayoutHandle(handle));
     world.remove_resource::<Theme>();

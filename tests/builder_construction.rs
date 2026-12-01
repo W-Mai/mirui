@@ -139,11 +139,11 @@ fn static_tuples_finalize_once_before_properties_and_children() {
                     assert_eq!(observed.get(), 1);
                     Fixed::from_int(17)
                 }),
-                NamedId("overwritten"),
+                NamedId::new("overwritten"),
                 (
                     Text::label("level"),
                     Mounted(mounts.clone()),
-                    NamedId("final"),
+                    NamedId::new("final"),
                 ),
             ),
             |column| {

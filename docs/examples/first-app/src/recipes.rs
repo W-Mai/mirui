@@ -626,7 +626,7 @@ fn mini_list_scene(notes: model!(MiniNotes), draft: model!(TextDocument)) {
                     border_radius: 8
                 ) [
                     TextEditing::new(draft.clone()),
-                    Placeholder("Type an item..."),
+                    Placeholder::new("Type an item..."),
                 ] on TextEditing::Submitted(add_note::callback(notes, draft))
                 Button (
                     "+ Add",
@@ -2006,7 +2006,7 @@ fn editor_shared_scene(form: model!(SearchForm)) {
                 border_radius: 8,
                 border: (ColorToken::Outline, 1)
             ) [
-                Placeholder("Primary SearchEditor"),
+                Placeholder::new("Primary SearchEditor"),
             ] on TextEditing::Submitted { form.submit(); }
             TextInput (
                 frame: (Dimension::FULL, 38),
@@ -2017,7 +2017,7 @@ fn editor_shared_scene(form: model!(SearchForm)) {
                 border: (ColorToken::Outline, 1)
             ) [
                 TextEditing::new(form.query()),
-                Placeholder("Mirror TextInput (independent caret)"),
+                Placeholder::new("Mirror TextInput (independent caret)"),
             ]
         }
     };
@@ -2900,7 +2900,7 @@ fn clipboard_lab_scene(bench: model!(ClipboardBench)) {
                 font_size: 13
             ) [
                 TextEditing::new(bench.doc()),
-                Placeholder("Type or select text..."),
+                Placeholder::new("Type or select text..."),
             ] on ClipboardFinished(on_clip_done::callback(bench))
             clipboard_toolbar (id("clip_editor"))
             Text (

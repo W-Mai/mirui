@@ -165,7 +165,7 @@ fn inspect_static_attachment(
     let seed = seed.0;
     let on = switch.map(|switch| switch.on);
     let parent = parent.map(|parent| parent.0);
-    let registered = name.is_some_and(|id| ids.get(id.0) == Some(entity));
+    let registered = name.is_some_and(|id| ids.get(id.as_str()) == Some(entity));
     let index = probe.count;
     probe.entries[index] = Some(MountEntry {
         seed,

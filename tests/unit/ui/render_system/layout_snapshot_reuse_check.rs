@@ -487,7 +487,7 @@ fn failed_text_preparation_does_not_confirm_parked_maintenance() {
     });
     let root = app.spawn_root().id();
     let input = app.compose(root, |cx| cx.spawn(TextInput::build()));
-    app.world.insert(input, Placeholder("A"));
+    app.world.insert(input, Placeholder::new("A"));
     let hidden = child(&mut app.world, root, None);
     app.world.insert(hidden, Hidden);
     app.render().unwrap();
@@ -499,7 +499,7 @@ fn failed_text_preparation_does_not_confirm_parked_maintenance() {
 
     app.world.get_mut::<Style>(input).unwrap();
     app.world.get_mut::<Children>(root).unwrap();
-    app.world.insert(input, Placeholder("Too long"));
+    app.world.insert(input, Placeholder::new("Too long"));
     app.world.invalidate(input);
     for _ in 0..2 {
         assert!(matches!(app.render_dirty(), Err(RenderError::TextLayout)));
@@ -507,7 +507,7 @@ fn failed_text_preparation_does_not_confirm_parked_maintenance() {
         assert!(!snapshot.maintenance_current(&app.world));
         assert_eq!(snapshot.maintenance_revisions, revisions);
     }
-    app.world.insert(input, Placeholder("A"));
+    app.world.insert(input, Placeholder::new("A"));
     app.render_dirty().unwrap();
     let snapshot = app.world.resource::<LayoutSnapshot>().unwrap();
     assert!(snapshot.maintenance_current(&app.world));

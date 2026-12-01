@@ -64,7 +64,7 @@ fn search(document: model!(TextDocument)) {
     ui! {
         TextInput(width: 240, height: 36) [
             TextEditing::new(document),
-            Placeholder("Search"),
+            Placeholder::new("Search"),
         ] on TextEditing::Submitted {
             // Handle the accepted Return press.
         }

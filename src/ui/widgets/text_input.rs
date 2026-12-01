@@ -74,7 +74,7 @@ pub struct TextInputBuilder<P = (), B = ()> {
     text_input: TextInput,
     editing: TextEditing,
     style: Option<crate::ui::Style>,
-    placeholder: Option<&'static str>,
+    placeholder: Option<alloc::borrow::Cow<'static, str>>,
     properties: P,
     bindings: B,
 }
@@ -95,8 +95,8 @@ impl<P, B> TextInputBuilder<P, B> {
         self
     }
 
-    pub fn placeholder(mut self, ph: &'static str) -> Self {
-        self.placeholder = Some(ph);
+    pub fn placeholder(mut self, ph: impl Into<alloc::borrow::Cow<'static, str>>) -> Self {
+        self.placeholder = Some(ph.into());
         self
     }
 
@@ -171,9 +171,38 @@ impl<P: crate::__macro_support::PropertyBindings, B: crate::__macro_support::Ent
 
 /// Optional placeholder text rendered when the buffer is empty. Stored
 /// as a separate component so the common case (no placeholder) doesn't
-/// pay 32 extra bytes inside `TextInput`.
+/// pay extra bytes inside `TextInput`.
 #[crate::component]
-pub struct Placeholder(pub &'static str);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placeholder(pub alloc::borrow::Cow<'static, str>);
+
+impl Placeholder {
+    pub fn new(text: impl Into<alloc::borrow::Cow<'static, str>>) -> Self {
+        Self(text.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&'static str> for Placeholder {
+    fn from(text: &'static str) -> Self {
+        Self(alloc::borrow::Cow::Borrowed(text))
+    }
+}
+
+impl From<alloc::string::String> for Placeholder {
+    fn from(text: alloc::string::String) -> Self {
+        Self(alloc::borrow::Cow::Owned(text))
+    }
+}
+
+impl From<alloc::borrow::Cow<'static, str>> for Placeholder {
+    fn from(text: alloc::borrow::Cow<'static, str>) -> Self {
+        Self(text)
+    }
+}
 
 use super::text_editing::geometry::{
     Field, LineAlign, TextEditingLayoutHandle, input_content_rect, viewport,

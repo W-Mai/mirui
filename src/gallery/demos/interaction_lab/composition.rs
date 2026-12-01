@@ -363,7 +363,7 @@ fn compose_state_card(model: model!(InteractionModel)) -> Entity {
                     border: (BORDER, 1),
                     border_radius: 8
                 ) [
-                    Placeholder("Tap to focus, then type"),
+                    Placeholder::new("Tap to focus, then type"),
                 ]
                 Button (
                     id: "interaction_toggle_disabled",

@@ -330,7 +330,7 @@ mod construction_tests {
     fn despawn_subtree_clears_named_id() {
         let mut app = App::headless(32, 32);
         let root = app.spawn_root().id();
-        let entity = app.compose(root, |tree| tree.spawn((Tag(0), NamedId("panel"))));
+        let entity = app.compose(root, |tree| tree.spawn((Tag(0), NamedId::new("panel"))));
         assert_eq!(app.world.find_by_id("panel"), Some(entity));
         despawn_subtree(&mut app.world, entity);
         assert!(app.world.find_by_id("panel").is_none());

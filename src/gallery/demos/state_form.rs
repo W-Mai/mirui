@@ -44,7 +44,7 @@ pub fn build_widgets() {
                 border: (ColorToken::Outline, 1),
                 border_radius: 22
             ) [
-                Placeholder("Your name"),
+                Placeholder::new("Your name"),
             ] on TextEditing::Changed { name_changed.set(event.len > 0); }
             Row (
                 style: FORM_WIDTH,

@@ -32,7 +32,7 @@ fn input_panel(input: TextEditing) -> Entity {
         ) [
             TextInput::new(),
             input,
-            Placeholder("type something..."),
+            Placeholder::new("type something..."),
         ]
     }
 }

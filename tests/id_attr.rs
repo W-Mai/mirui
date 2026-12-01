@@ -106,7 +106,7 @@ mod tests {
     ) {
         let (_, name) = nodes.get(entity).unwrap();
         if let Some(name) = name {
-            assert_eq!(ids.get(name.0), Some(entity));
+            assert_eq!(ids.get(name.as_str()), Some(entity));
         }
         attachments.0.push(entity);
     }

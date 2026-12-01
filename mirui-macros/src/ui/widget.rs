@@ -459,7 +459,7 @@ impl MiruiRune {
         }
         if let Some(id_lit) = &cmd.id {
             tokens.extend(quote! {
-                (#world).insert(#var, mirui::ui::NamedId(#id_lit));
+                (#world).insert(#var, mirui::ui::NamedId::new(#id_lit));
             });
         }
         tokens.extend(quote! {

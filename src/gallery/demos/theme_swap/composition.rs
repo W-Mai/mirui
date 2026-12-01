@@ -157,7 +157,7 @@ pub fn build_widgets() {
                         bg_color: ColorToken::Surface,
                         border: (ColorToken::Outline, 1)
                     ) [
-                        Placeholder("Theme-aware"),
+                        Placeholder::new("Theme-aware"),
                     ]
                 }
                 Row (style: CONTROL_ROW) {

@@ -1,13 +1,44 @@
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 
 use crate::ecs::{Entity, World};
 
-pub struct NamedId(pub &'static str);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedId(pub Cow<'static, str>);
+
+impl NamedId {
+    pub fn new(id: impl Into<Cow<'static, str>>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&'static str> for NamedId {
+    fn from(id: &'static str) -> Self {
+        Self(Cow::Borrowed(id))
+    }
+}
+
+impl From<String> for NamedId {
+    fn from(id: String) -> Self {
+        Self(Cow::Owned(id))
+    }
+}
+
+impl From<Cow<'static, str>> for NamedId {
+    fn from(id: Cow<'static, str>) -> Self {
+        Self(id)
+    }
+}
 
 impl crate::ecs::Component for NamedId {}
 
 pub struct IdMap {
-    map: BTreeMap<&'static str, Entity>,
+    map: BTreeMap<Cow<'static, str>, Entity>,
 }
 
 impl IdMap {
@@ -17,8 +48,9 @@ impl IdMap {
         }
     }
 
-    pub fn insert(&mut self, id: &'static str, entity: Entity) {
-        if let Some(current) = self.map.get(id) {
+    pub fn insert(&mut self, id: impl Into<Cow<'static, str>>, entity: Entity) {
+        let id = id.into();
+        if let Some(current) = self.map.get(id.as_ref()) {
             assert_eq!(
                 *current, entity,
                 "widget id `{id}` is already bound to another entity"
@@ -28,11 +60,11 @@ impl IdMap {
         self.map.insert(id, entity);
     }
 
-    pub fn get(&self, id: &'static str) -> Option<Entity> {
+    pub fn get(&self, id: &str) -> Option<Entity> {
         self.map.get(id).copied()
     }
 
-    pub fn remove(&mut self, id: &'static str) -> Option<Entity> {
+    pub fn remove(&mut self, id: &str) -> Option<Entity> {
         self.map.remove(id)
     }
 }
@@ -44,7 +76,7 @@ impl Default for IdMap {
 }
 
 impl World {
-    pub fn find_by_id(&self, id: &'static str) -> Option<Entity> {
+    pub fn find_by_id(&self, id: &str) -> Option<Entity> {
         self.resource::<IdMap>().and_then(|m| m.get(id))
     }
 }
@@ -125,5 +157,23 @@ mod tests {
         }
         assert_eq!(w.find_by_id("hero"), Some(e));
         assert_eq!(w.find_by_id("ghost"), None);
+    }
+
+    #[test]
+    fn dynamic_owned_ids_insert_lookup_and_remove() {
+        let mut w = World::new();
+        w.insert_resource(IdMap::new());
+        let e = w.spawn_empty();
+        let dynamic = String::from("module_slot_7");
+        w.resource_mut::<IdMap>()
+            .unwrap()
+            .insert(dynamic.clone(), e);
+        assert_eq!(w.find_by_id("module_slot_7"), Some(e));
+        assert_eq!(w.find_by_id(&dynamic), Some(e));
+        assert_eq!(
+            w.resource_mut::<IdMap>().unwrap().remove("module_slot_7"),
+            Some(e)
+        );
+        assert_eq!(w.find_by_id("module_slot_7"), None);
     }
 }

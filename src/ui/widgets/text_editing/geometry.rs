@@ -180,7 +180,7 @@ fn with_layout_request<R>(
         let content = if text.is_empty() {
             world
                 .get::<Placeholder>(entity)
-                .map_or("", |placeholder| placeholder.0)
+                .map_or("", |placeholder| placeholder.as_str())
         } else {
             text
         };
