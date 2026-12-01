@@ -17,7 +17,6 @@ pub fn build_widgets(count: model!(Signal<i32>)) {
                 capacity: "Saved  ".len() + 11,
                 style: CENTERED_LABEL,
                 max_width: 260,
-                height: 56,
                 font_size: 26,
                 text_color: ColorToken::OnSurface
             )
@@ -37,7 +36,6 @@ pub fn build_widgets(count: model!(Signal<i32>)) {
                 "Persists across reloads and restarts",
                 style: CENTERED_LABEL,
                 max_width: 280,
-                height: 34,
                 text_color: ColorToken::OnSurfaceVariant
             )
         }

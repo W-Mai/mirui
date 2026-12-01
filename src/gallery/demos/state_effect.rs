@@ -22,7 +22,6 @@ pub fn build_widgets() {
                 max_width: 260,
                 text: ${ format_args!("Value  {}", vlabel.get()) },
                 capacity: "Value  ".len() + 11,
-                height: 52,
                 font_size: 24,
                 text_color: ColorToken::OnSurface
             )
@@ -31,7 +30,6 @@ pub fn build_widgets() {
                 max_width: 260,
                 text: ${ format_args!("effect observed {} updates", clabel.get()) },
                 capacity: "effect observed  updates".len() + 11,
-                height: 30,
                 text_color: ColorToken::OnSurfaceVariant
             )
             Button (

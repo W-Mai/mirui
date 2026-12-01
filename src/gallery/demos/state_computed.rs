@@ -28,7 +28,6 @@ pub fn build_widgets() {
                 capacity: "n × n = ".len() + 11,
                 style: CENTERED_LABEL,
                 max_width: 260,
-                height: 58,
                 font_size: 28,
                 text_color: ColorToken::OnSurface
             )

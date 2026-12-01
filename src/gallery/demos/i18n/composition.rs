@@ -24,7 +24,6 @@ pub fn build_widgets() {
                 t!("welcome"),
                 style: CENTERED_LABEL,
                 max_width: 300,
-                height: 48,
                 font: TOKEN_CJK,
                 font_size: 26,
                 text_color: ColorToken::OnSurface
@@ -33,7 +32,6 @@ pub fn build_widgets() {
                 t!("greeting"),
                 style: CENTERED_LABEL,
                 max_width: 300,
-                height: 30,
                 font: TOKEN_CJK,
                 font_size: 16,
                 text_color: ColorToken::OnSurfaceVariant
@@ -42,7 +40,6 @@ pub fn build_widgets() {
                 t!("goodbye"),
                 style: CENTERED_LABEL,
                 max_width: 300,
-                height: 30,
                 font: TOKEN_CJK,
                 font_size: 16,
                 text_color: ColorToken::OnSurfaceVariant

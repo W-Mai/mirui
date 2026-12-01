@@ -26,7 +26,6 @@ pub fn build_widgets() {
                 capacity: usize::MAX.ilog10() as usize + 1 + " fruits".len(),
                 style: CENTERED_LABEL,
                 max_width: 260,
-                height: 36,
                 font_size: 18,
                 text_color: ColorToken::OnSurface
             )

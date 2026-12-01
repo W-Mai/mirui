@@ -37,7 +37,6 @@ pub fn build_widgets() {
                 "Value",
                 style: CENTERED_LABEL,
                 max_width: 480,
-                height: 16,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant
             )
@@ -46,7 +45,6 @@ pub fn build_widgets() {
                 capacity: 11,
                 style: CENTERED_LABEL,
                 max_width: 480,
-                height: 70,
                 font_size: 56,
                 text_color: ColorToken::OnSurface
             )
@@ -86,7 +84,6 @@ pub fn build_widgets() {
                 id: "stats_label",
                 style: CENTERED_LABEL,
                 max_width: 480,
-                height: 24,
                 font_size: 12,
                 text_color: ColorToken::OnSurfaceVariant
             )
