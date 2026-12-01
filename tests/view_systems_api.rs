@@ -3,7 +3,7 @@ use mirui::render::DrawCommand;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Color, Dimension, Fixed};
 use mirui::ui::Style;
-use mirui::ui::layout::LayoutStyle;
+use mirui::ui::layout::{FlexDirection, LayoutStyle};
 use mirui::{component, model, system, view};
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -115,7 +115,7 @@ fn owned_systems_keep_each_binding_and_repaint_once_without_warm_allocations() {
         advance::system(second.clone(), step.clone()),
         advance::system(first.clone(), step.clone()),
     ]));
-    let root = app.spawn_root().id();
+    let root = app.spawn_root().direction(FlexDirection::Column).id();
     app.compose(root, |tree| {
         for (slot, counter) in [first.clone(), second.clone()].into_iter().enumerate() {
             tree.spawn((
