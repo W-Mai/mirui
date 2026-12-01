@@ -969,18 +969,24 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     ///
     /// Defaults: `grow: Fixed::ONE` (fills the viewport), background
     /// [`ColorToken::Surface`][crate::ui::theme::ColorToken::Surface],
-    /// [`FlexDirection::Column`][crate::ui::layout::FlexDirection::Column],
+    /// [`FlexDirection::Stack`][crate::ui::layout::FlexDirection::Stack] with
+    /// [`AlignItems::Stretch`][crate::ui::layout::AlignItems::Stretch],
     /// exclusion from pointer hit testing, and respect for the surface safe area.
-    /// Chain [`RootBuilder::bg_color`] / [`RootBuilder::layout`] to
-    /// override, then [`RootBuilder::id`] to finish:
+    /// Chain [`RootBuilder::bg_color`] / [`RootBuilder::direction`] /
+    /// [`RootBuilder::align`] / [`RootBuilder::layout`] to override, then
+    /// [`RootBuilder::id`] to finish:
     ///
     /// ```
     /// use mirui::prelude::*;
     ///
     /// let mut app = App::headless(128, 128);
     /// let root = app.spawn_root().id();
-    /// // or override the defaults:
-    /// let root = app.spawn_root().bg_color(ColorToken::Primary).id();
+    /// // or override the defaults (e.g. direct vertical stacking under root):
+    /// let root = app
+    ///     .spawn_root()
+    ///     .bg_color(ColorToken::Primary)
+    ///     .direction(FlexDirection::Column)
+    ///     .id();
     /// ```
     pub fn spawn_root(&mut self) -> RootBuilder<'_, B, F> {
         let entity = crate::ui::builder::WidgetBuilder::new(&mut self.world)

@@ -50,7 +50,7 @@ fn main() {
     let mut app = App::new(backend);
     app.with_default_widgets().with_default_systems();
 
-    // Root fills the viewport with Surface background and Column layout by default.
+    // Root fills the viewport with Surface background and Stack + Stretch layout by default.
     let root = app.spawn_root().id();
     app.compose(root, build_root());
     app.run();
