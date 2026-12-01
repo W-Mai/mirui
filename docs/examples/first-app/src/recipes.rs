@@ -375,7 +375,7 @@ pub fn install_recipe<B: Surface, F: RendererFactory<B>>(
             app.compose(root, template_preview_scene());
         }
         Recipe::EffectsGlass => {
-            app.with_offscreen_pool_budget(256 * 1024);
+            app.with_offscreen_pool_budget(1024 * 1024);
             let state = app.add_model(EffectsGlassState::default()).finish();
             app.compose(root, effects_glass_scene(state));
         }
@@ -4193,10 +4193,13 @@ fn effects_glass_scene(state: model!(EffectsGlassState)) {
                             Stack (align: AlignItems::Center, justify: JustifyContent::Center) {
                                 View (frame: (118, 58)) [
                                     DropShadow::new(id("tilt_p0"))
-                                        .with_blur_radius(8)
-                                        .with_offset(0, 6)
+                                        .with_blur_radius(10)
+                                        .with_offset(0, 8)
                                         .with_color(ColorToken::Shadow)
-                                        .with_opacity(110),
+                                        .with_opacity(95),
+                                    WidgetTransform3D(
+                                        Transform3D::rotate_y_perspective(Fixed::from_int(20), Fixed::from_int(260)),
+                                    ),
                                 ]
                                 View (
                                     id: "tilt_p0",
@@ -4222,10 +4225,10 @@ fn effects_glass_scene(state: model!(EffectsGlassState)) {
                             Stack (align: AlignItems::Center, justify: JustifyContent::Center) {
                                 View (frame: (118, 58)) [
                                     DropShadow::new(id("tilt_p1"))
-                                        .with_blur_radius(10)
-                                        .with_offset(0, 7)
+                                        .with_blur_radius(12)
+                                        .with_offset(0, 9)
                                         .with_color(ColorToken::Shadow)
-                                        .with_opacity(125),
+                                        .with_opacity(110),
                                 ]
                                 View (
                                     id: "tilt_p1",
@@ -4247,10 +4250,13 @@ fn effects_glass_scene(state: model!(EffectsGlassState)) {
                             Stack (align: AlignItems::Center, justify: JustifyContent::Center) {
                                 View (frame: (118, 58)) [
                                     DropShadow::new(id("tilt_p2"))
-                                        .with_blur_radius(8)
-                                        .with_offset(0, 6)
+                                        .with_blur_radius(10)
+                                        .with_offset(0, 8)
                                         .with_color(ColorToken::Shadow)
-                                        .with_opacity(110),
+                                        .with_opacity(95),
+                                    WidgetTransform3D(
+                                        Transform3D::rotate_y_perspective(Fixed::from_int(-20), Fixed::from_int(260)),
+                                    ),
                                 ]
                                 View (
                                     id: "tilt_p2",
