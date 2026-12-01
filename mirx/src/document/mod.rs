@@ -14,6 +14,7 @@ mod frames;
 mod hint_tests;
 mod image;
 mod meta;
+mod module;
 mod options;
 mod palette;
 mod payload;

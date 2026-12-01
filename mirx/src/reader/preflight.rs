@@ -30,6 +30,7 @@ pub enum PayloadValidationFailure {
     Meta(MetaDecodeError),
     Palette(PaletteDecodeError),
     Frames(FramesError),
+    Module(crate::module::ModuleReadError),
 }
 
 /// A payload validation failure bound to its MIRX source location.
@@ -176,6 +177,13 @@ pub(crate) fn preflight_chunk(
                 .map_err(PayloadValidationFailure::Frames)?;
             Ok(PreflightStatus::Validated)
         }
+        ChunkType::MODULE => {
+            chunk
+                .module()
+                .map_err(PayloadValidationFailure::Module)?
+                .expect("MODULE chunk must return a typed view");
+            Ok(PreflightStatus::Validated)
+        }
         chunk_type if is_standard(chunk_type) => Ok(PreflightStatus::UnsupportedStandard),
         _ => Ok(PreflightStatus::Custom),
     }
@@ -188,6 +196,7 @@ const fn is_standard(chunk_type: ChunkType) -> bool {
             | ChunkType::FRAMES
             | ChunkType::VECTOR
             | ChunkType::FONT
+            | ChunkType::MODULE
             | ChunkType::META
             | ChunkType::PALETTE
     )

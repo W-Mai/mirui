@@ -14,6 +14,7 @@ impl ChunkType {
     pub const FRAMES: Self = Self(chunk_type::FRAMES);
     pub const VECTOR: Self = Self(chunk_type::VECTOR);
     pub const FONT: Self = Self(chunk_type::FONT);
+    pub const MODULE: Self = Self(chunk_type::MODULE);
     pub const META: Self = Self(chunk_type::META);
     pub const PALETTE: Self = Self(chunk_type::PALETTE);
 

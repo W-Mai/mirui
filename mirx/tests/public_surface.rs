@@ -40,6 +40,7 @@ fn root_exports_match_the_canonical_surface() {
             "pub mod frames;",
             "pub mod image;",
             "pub mod meta;",
+            "pub mod module;",
             "pub mod palette;",
             "pub mod reader;",
             "pub mod scene;",

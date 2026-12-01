@@ -23,6 +23,7 @@ pub(crate) mod media;
 #[path = "payload/meta.rs"]
 pub mod meta;
 mod model;
+pub mod module;
 #[path = "payload/palette.rs"]
 pub mod palette;
 mod path;

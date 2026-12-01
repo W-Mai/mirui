@@ -152,6 +152,7 @@ pub enum EditError {
     InvalidMeta(MetaEncodeError),
     InvalidPalette(PaletteEncodeError),
     InvalidFrames(FramesError),
+    InvalidModule(crate::module::ModuleReadError),
     NonContiguousPayload {
         chunk_type: ChunkType,
     },

@@ -106,6 +106,24 @@ impl RawChunkPolicy {
                     });
                 }
             }
+        } else if chunk_type == ChunkType::MODULE {
+            match payload.bytes() {
+                Some(bytes) => match crate::module::ModuleRef::open(bytes) {
+                    Ok(_) => true,
+                    Err(_)
+                        if matches!(self.relocation, RelocationAssumption::AssumeRelocatable) =>
+                    {
+                        false
+                    }
+                    Err(error) => return Err(EditError::InvalidModule(error)),
+                },
+                None if matches!(self.relocation, RelocationAssumption::AssumeRelocatable) => false,
+                None => {
+                    return Err(EditError::NonContiguousPayload {
+                        chunk_type: ChunkType::MODULE,
+                    });
+                }
+            }
         } else if chunk_type == ChunkType::VECTOR {
             match payload.bytes() {
                 Some(bytes) => match Scene::preflight(bytes, &limits) {

@@ -217,6 +217,17 @@ impl<'a> ChunkRef<'a> {
         crate::font::FontView::open_at(self.payload, self.payload_offset, limits).map(Some)
     }
 
+    /// Returns a zero-copy `MODULE` view when this record has the MODULE type.
+    /// Other chunk types return `Ok(None)` without interpreting their payload.
+    pub fn module(
+        &self,
+    ) -> Result<Option<crate::module::ModuleRef<'a>>, crate::module::ModuleReadError> {
+        if self.chunk_type != ChunkType::MODULE {
+            return Ok(None);
+        }
+        crate::module::ModuleRef::open(self.payload).map(Some)
+    }
+
     /// Returns a borrowed META view when this record has the META type.
     ///
     /// Other chunk types return `Ok(None)` without interpreting their payload

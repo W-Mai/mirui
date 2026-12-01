@@ -10,7 +10,11 @@ const KNOWN_NON_IMAGE_HINTS: PrimaryHints =
 const fn is_known_non_image(chunk_type: ChunkType) -> bool {
     matches!(
         chunk_type,
-        ChunkType::FONT | ChunkType::VECTOR | ChunkType::META | ChunkType::PALETTE
+        ChunkType::FONT
+            | ChunkType::MODULE
+            | ChunkType::VECTOR
+            | ChunkType::META
+            | ChunkType::PALETTE
     )
 }
 
