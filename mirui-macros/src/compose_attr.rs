@@ -9,11 +9,16 @@ use syn::visit_mut::VisitMut;
 
 pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     if !attr.is_empty() {
-        return syn::Error::new_spanned(
-            attr,
-            "`#[compose]` does not accept arguments; declare Model parameters as `name: model!(T)`",
-        )
-        .to_compile_error();
+        let is_export = syn::parse2::<syn::Ident>(attr.clone())
+            .map(|ident| ident == "export")
+            .unwrap_or(false);
+        if !is_export {
+            return syn::Error::new_spanned(
+                attr,
+                "`#[compose]` only accepts `export`; declare Model parameters as `name: model!(T)`",
+            )
+            .to_compile_error();
+        }
     }
 
     let parsed: syn::Item = match syn::parse2(item) {
@@ -792,10 +797,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_attribute_arguments() {
+    fn rejects_unknown_attribute_arguments_and_accepts_export() {
         let output = expand(quote! { unexpected }, quote! { fn build() {} });
         assert!(contains_compile_error(&output));
-        assert!(output.to_string().contains("does not accept arguments"));
+        assert!(output.to_string().contains("only accepts `export`"));
+
+        let ok = expand(quote! { export }, quote! { fn build() {} });
+        assert!(!contains_compile_error(&ok));
     }
 
     #[test]

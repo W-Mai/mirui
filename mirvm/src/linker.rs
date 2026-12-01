@@ -8,6 +8,7 @@ use mirui::ecs::{Entity, World};
 use mirui_schema::extension::ExtensionSchema;
 
 use crate::error::VmError;
+use crate::runtime::ModuleId;
 use crate::val::Val;
 
 /// Host-exported `#[model(export)]` bridge invoked from `mirvm` bytecode.
@@ -38,6 +39,7 @@ pub struct ModuleRegistry {
     host_models: Vec<(String, Box<dyn HostModelBridge>)>,
     host_composes: Vec<(String, Box<dyn HostComposeBridge>)>,
     host_fns: Vec<(String, Box<dyn HostFnBridge>)>,
+    module_composes: Vec<(String, ModuleId)>,
     extensions: Vec<&'static ExtensionSchema>,
 }
 
@@ -102,6 +104,26 @@ impl ModuleRegistry {
             .iter()
             .find(|(k, _)| k == name)
             .map(|(_, b)| b.as_ref())
+    }
+
+    pub fn register_module_compose(&mut self, export_name: &str, provider: ModuleId) {
+        let key = String::from(export_name);
+        if let Some(existing) = self.module_composes.iter_mut().find(|(k, _)| *k == key) {
+            existing.1 = provider;
+        } else {
+            self.module_composes.push((key, provider));
+        }
+    }
+
+    pub fn unregister_module_exports(&mut self, provider: ModuleId) {
+        self.module_composes.retain(|(_, id)| *id != provider);
+    }
+
+    pub fn find_module_compose(&self, export_name: &str) -> Option<ModuleId> {
+        self.module_composes
+            .iter()
+            .find(|(k, _)| k == export_name)
+            .map(|(_, id)| *id)
     }
 
     pub fn extensions(&self) -> &[&'static ExtensionSchema] {

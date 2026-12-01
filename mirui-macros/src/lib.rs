@@ -37,6 +37,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::parse_macro_input;
 
 mod model_attr;
+mod module_attr;
 mod system_attr;
 mod timer_attr;
 
@@ -414,6 +415,28 @@ pub fn system(args: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn event(args: TokenStream, item: TokenStream) -> TokenStream {
     event_attr::expand(args.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Declare a dual-mode dynamic UI module or embed a precompiled `.mirx` module bundle.
+///
+/// - `#[mirui::module] mod foo;` / `#[mirui::module] mod foo { ... }` marks a Rust
+///   module for AOT compilation and `mirc`/`mirvm` dual-mode execution, recording
+///   source path metadata via `file!()` without proc-macro filesystem reads.
+/// - `#[mirui::module("assets/face.mirx")] pub mod watch_face;` embeds `.mirx`
+///   bytes via `include_bytes!` relative to `CARGO_MANIFEST_DIR`.
+#[proc_macro_attribute]
+pub fn module(args: TokenStream, item: TokenStream) -> TokenStream {
+    module_attr::expand_module(args.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Mark a host resource type for cross-boundary export to `mirvm` modules.
+#[proc_macro_attribute]
+pub fn resource(args: TokenStream, item: TokenStream) -> TokenStream {
+    module_attr::expand_resource(args.into(), item.into())
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

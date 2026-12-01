@@ -7,10 +7,14 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 pub mod error;
 pub mod exec;
 pub mod format;
+#[cfg(feature = "std")]
+pub mod hot_reload;
 pub mod linker;
 pub mod model;
 pub mod runtime;

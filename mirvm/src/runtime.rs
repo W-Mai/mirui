@@ -317,6 +317,15 @@ impl VmRuntime {
             mount_bundle_assets(world, view, container, &mut assets)?;
         }
 
+        for i in 0..view.export_count() {
+            if let Some(exp) = view.get_export(i)
+                && exp.kind == crate::format::ExportKind::Compose
+                && let Some(ename) = view.get_str(exp.name_str_idx)
+            {
+                self.registry.register_module_compose(ename, id);
+            }
+        }
+
         self.modules.push(LoadedModule {
             id,
             mrvm_bytes,
@@ -517,6 +526,7 @@ impl VmRuntime {
         }
         let mut loaded = self.modules.remove(pos);
         loaded.assets.unload(world);
+        self.registry.unregister_module_exports(module_id);
         true
     }
 
@@ -771,11 +781,23 @@ impl VmRuntime {
                     let name = view
                         .get_str(imp.name_str_idx)
                         .ok_or(VmError::ImportNotLinked { index: import_idx })?;
-                    let entity = self
-                        .registry
-                        .find_host_compose(name)
-                        .ok_or(VmError::ImportNotLinked { index: import_idx })?
-                        .mount(world, current, &[])?;
+                    let entity = if let Some(host_bridge) = self.registry.find_host_compose(name) {
+                        host_bridge.mount(world, current, &[])?
+                    } else if let Some(provider_mod) = self.registry.find_module_compose(name) {
+                        let name_owned = String::from(name);
+                        let val =
+                            self.run_compose_into(world, current, provider_mod, &name_owned, &[])?;
+                        if val.tag == crate::val::ValTag::Entity as u8 {
+                            Entity {
+                                id: val.data,
+                                generation: u32::from(val.flags),
+                            }
+                        } else {
+                            current
+                        }
+                    } else {
+                        return Err(VmError::ImportNotLinked { index: import_idx });
+                    };
                     if first_spawned.is_none() {
                         first_spawned = Some(entity);
                     }

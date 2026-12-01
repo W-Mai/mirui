@@ -125,6 +125,7 @@ struct ModelOptions {
     change: Option<syn::Type>,
     watches: Vec<(syn::Ident, syn::Expr)>,
     persistence: Option<persistence::Options>,
+    export: bool,
 }
 
 fn parse_options(attr: TokenStream) -> syn::Result<ModelOptions> {
@@ -132,10 +133,14 @@ fn parse_options(attr: TokenStream) -> syn::Result<ModelOptions> {
         change: None,
         watches: Vec::new(),
         persistence: None,
+        export: false,
     };
     let metas = Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated.parse2(attr)?;
     for meta in metas {
         match meta {
+            meta if meta.path().is_ident("export") => {
+                options.export = true;
+            }
             meta if meta.path().is_ident("persistence") => {
                 if options.persistence.is_some() {
                     return Err(syn::Error::new_spanned(
@@ -259,8 +264,23 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
     let visibility = &item.vis;
     let generics = &item.generics;
     let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
+    let export_flag = options.export;
     let mut observed = Vec::new();
+    let mut exported_fields: Vec<String> = Vec::new();
     for field in &mut item.fields {
+        let export_skipped = field.attrs.iter().any(|attr| {
+            if !attr.path().is_ident("export") {
+                return false;
+            }
+            let syn::Meta::List(list) = &attr.meta else {
+                return false;
+            };
+            list.tokens.to_string().trim() == "skip"
+        });
+        field.attrs.retain(|attr| !attr.path().is_ident("export"));
+        if !export_skipped && let Some(ident) = &field.ident {
+            exported_fields.push(ident.to_string());
+        }
         let markers: Vec<_> = field
             .attrs
             .iter()
@@ -639,6 +659,13 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
         impl #impl_generics #owned_name #type_generics #model_where {
             #(#owned_accessors)*
         }
+
+        impl #impl_generics #name #type_generics #model_where {
+            #[doc(hidden)]
+            pub const __MIRUI_EXPORTED_MODEL: bool = #export_flag;
+            #[doc(hidden)]
+            pub const __MIRUI_EXPORTED_FIELDS: &'static [&'static str] = &[#(#exported_fields),*];
+        }
     })
 }
 
@@ -769,6 +796,7 @@ fn expand_impl(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
             !attr.path().is_ident("model")
                 && !attr.path().is_ident("observe")
                 && !attr.path().is_ident("effects")
+                && !attr.path().is_ident("export")
         });
         if is_local {
             continue;
