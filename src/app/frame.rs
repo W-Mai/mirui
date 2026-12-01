@@ -220,7 +220,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                 .map(Outputs::begin_batch);
             let mut renderer = self.factory.make(&mut self.backend, &transform);
             let result = if root_hidden {
-                clear_hidden_root(&self.world, &transform, &mut renderer);
+                clear_hidden_root(&self.world, root, &transform, &mut renderer);
                 Ok(())
             } else {
                 let (width, height) = transform.physical_size();
@@ -517,7 +517,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
                     .world
                     .resource::<crate::ui::render_system::LayoutSnapshot>();
                 let result = if root_hidden {
-                    clear_hidden_root(&self.world, &transform, &mut renderer);
+                    clear_hidden_root(&self.world, root, &transform, &mut renderer);
                     Ok(())
                 } else if let Some(snapshot) = snapshot {
                     render_system::render_regions_cached(

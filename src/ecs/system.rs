@@ -679,7 +679,7 @@ impl SystemScheduler {
     ///
     /// The first command failure stops this batch. Completed updates remain; unexecuted systems are not counted or timed as calls.
     pub fn run_all(&mut self, world: &mut World) -> Result<(), SystemRunError> {
-        let clock_fn = world.resource::<super::MonoClock>().map(|c| c.clock);
+        let has_clock = world.resource::<super::MonoClock>().is_some();
         for index in 0..self.systems.len() {
             let prepared = &mut self.systems[index];
             prepared.system.assert_owner(world);
@@ -687,11 +687,21 @@ impl SystemScheduler {
                 prepared.system.last_us = 0;
                 continue;
             }
-            let start_ns = clock_fn.map(|f| f()).unwrap_or(0);
+            let start_ns = if has_clock {
+                world
+                    .resource::<super::MonoClock>()
+                    .map(super::MonoClock::now_ns)
+            } else {
+                None
+            };
             let result = prepared.invoke(world);
             world.callback_completed();
-            if let Some(f) = clock_fn {
-                let elapsed_ns = f().saturating_sub(start_ns);
+            if let Some(start_ns) = start_ns
+                && let Some(end_ns) = world
+                    .resource::<super::MonoClock>()
+                    .map(super::MonoClock::now_ns)
+            {
+                let elapsed_ns = end_ns.saturating_sub(start_ns);
                 let elapsed_us = (elapsed_ns / 1_000) as u32;
                 let system = &mut prepared.system;
                 system.last_us = elapsed_us;

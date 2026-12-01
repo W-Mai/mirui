@@ -80,15 +80,27 @@ fn text_belongs_to_root(world: &World, root: Entity, mut entity: Entity) -> bool
 
 fn clear_hidden_root(
     world: &World,
+    root: Entity,
     transform: &crate::types::Viewport,
     renderer: &mut impl Canvas,
 ) {
     let (pw, ph) = transform.physical_size();
-    let surface = world
+    let theme = world
         .resource::<Theme>()
-        .expect("App always owns an active Theme")
-        .resolve(crate::ui::theme::ColorToken::Surface);
-    renderer.clear(&PhysicalRect::from_size(pw, ph), &surface);
+        .expect("App always owns an active Theme");
+    let transparent_root =
+        world
+            .get::<crate::ui::Style>(root)
+            .is_some_and(|style| match style.bg_color {
+                None => true,
+                Some(bg) => bg.resolve(theme).a == 0,
+            });
+    let clear = if transparent_root {
+        crate::types::Color::rgba(0, 0, 0, 0)
+    } else {
+        theme.resolve(crate::ui::theme::ColorToken::Surface)
+    };
+    renderer.clear(&PhysicalRect::from_size(pw, ph), &clear);
 }
 
 /// Main application entry point — ties World + Surface + Renderer factory together
@@ -945,8 +957,70 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     fn clock_ns(&self) -> u64 {
         self.world
             .resource::<crate::ecs::MonoClock>()
-            .map(|fc| (fc.clock)())
+            .map(crate::ecs::MonoClock::now_ns)
             .unwrap_or_else(crate::core::time::clock_now_ns)
+    }
+
+    /// Find the deepest hit-testable entity at logical coordinate `(x, y)`.
+    ///
+    /// Returns `None` when no root is installed, the root is hidden, layout
+    /// geometry has not been prepared for the current viewport, or no
+    /// interactive widget covers the coordinate.
+    pub fn hit_test(&self, x: crate::types::Fixed, y: crate::types::Fixed) -> Option<Entity> {
+        let root = self.root?;
+        let (lw, lh) = self.backend.viewport().logical_size();
+        crate::input::event::hit_test::hit_test(&self.world, root, x, y, lw, lh)
+    }
+
+    /// Return `true` when an active pointer capture (press, gesture, or scroll
+    /// drag) is in progress and pointer events should stay routed to MirUI even
+    /// if the cursor leaves widget bounds.
+    pub fn wants_pointer(&self) -> bool {
+        if self.suspended {
+            return false;
+        }
+        if crate::input::event::press::has_active_press(&self.world) {
+            return true;
+        }
+        if self
+            .world
+            .resource::<crate::input::event::scroll::ScrollDragState>()
+            .is_some_and(|drag| drag.active)
+        {
+            return true;
+        }
+        if self
+            .world
+            .resource::<crate::input::event::gesture::GestureSystem>()
+            .is_some_and(|gs| gs.recognizer.has_active_target())
+        {
+            return true;
+        }
+        false
+    }
+
+    /// Return `true` when MirUI wants pointer input at logical `(x, y)` —
+    /// either because an active capture is held or because a hit-testable widget
+    /// occupies `(x, y)`.
+    pub fn wants_pointer_at(&self, x: crate::types::Fixed, y: crate::types::Fixed) -> bool {
+        !self.suspended && (self.wants_pointer() || self.hit_test(x, y).is_some())
+    }
+
+    /// Return `true` when a live, visible, enabled widget holds keyboard focus.
+    pub fn wants_keyboard(&self) -> bool {
+        if self.suspended {
+            return false;
+        }
+        let Some(focused) = self
+            .world
+            .resource::<crate::input::event::focus::FocusState>()
+            .and_then(|state| state.focused)
+        else {
+            return false;
+        };
+        self.world.is_alive(focused)
+            && !crate::ui::branch::is_hidden_in_tree(&self.world, focused)
+            && crate::ui::retained::enabled(&self.world, focused)
     }
 
     /// Select a constructed root without rebuilding or reattaching its descendants.
@@ -1053,6 +1127,15 @@ impl<B: Surface, F: RendererFactory<B>> RootBuilder<'_, B, F> {
     pub fn bg_color(self, color: impl Into<crate::ui::theme::ThemedColor>) -> Self {
         if let Some(style) = self.app.world.get_mut::<crate::ui::Style>(self.entity) {
             style.bg_color = Some(color.into());
+        }
+        self
+    }
+
+    /// Clear the root background so the surface stays transparent when embedded
+    /// as an overlay over a host scene.
+    pub fn transparent(self) -> Self {
+        if let Some(style) = self.app.world.get_mut::<crate::ui::Style>(self.entity) {
+            style.bg_color = None;
         }
         self
     }

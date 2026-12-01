@@ -692,7 +692,7 @@ pub(super) fn cursor_blink(
     editors: query!(Entity, TextEditing),
     commands: commands!(),
 ) {
-    let next_phase = clock.is_none_or(|clock| ((clock.clock)() / 500_000_000) % 2 == 0);
+    let next_phase = clock.is_none_or(|clock| (clock.now_ns() / 500_000_000) % 2 == 0);
     let phase_changed = phase.is_none_or(|phase| phase.0 != next_phase);
     if phase_changed {
         commands.insert_resource(super::CursorBlinkPhase(next_phase));

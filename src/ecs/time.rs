@@ -3,15 +3,22 @@
 #[derive(Clone, Copy)]
 pub struct DeltaTimeMs(pub u16);
 
-/// Global monotonic clock resource. Single time source for the entire
-/// App — animation, gesture recognition, simulated input, render
-/// timing all read from this.
+#[derive(Clone, Copy, Debug)]
+enum ClockSource {
+    Fn(fn() -> u64),
+    Manual(u64),
+}
+
+/// Monotonic clock resource for an [`App`][crate::app::App].
 ///
-/// `clock` is a fn pointer returning nanoseconds since an arbitrary
-/// epoch (typically app init). Plugins set it: `StdInstantClockPlugin`
-/// on desktop, `SystimerClockPlugin` on ESP.
+/// Animation, gesture recognition, simulated input, timers, and render timing
+/// all read from this resource. A clock can either poll a stateless function
+/// pointer (`MonoClock::new` / `MonoClock::from_time_source`) or store an
+/// independent per-instance manual timestamp (`MonoClock::manual`) driven by
+/// an embedding host.
+#[derive(Clone, Copy, Debug)]
 pub struct MonoClock {
-    pub clock: fn() -> u64,
+    source: ClockSource,
     pub last_ns: u64,
 }
 
@@ -19,7 +26,7 @@ impl MonoClock {
     pub fn new(clock: fn() -> u64) -> Self {
         let now = clock();
         Self {
-            clock,
+            source: ClockSource::Fn(clock),
             last_ns: now,
         }
     }
@@ -30,8 +37,52 @@ impl MonoClock {
         Self::new(crate::core::time::clock_now_ns)
     }
 
+    /// Create an instance-local manual clock starting at `initial_ns`.
+    pub const fn manual(initial_ns: u64) -> Self {
+        Self {
+            source: ClockSource::Manual(initial_ns),
+            last_ns: initial_ns,
+        }
+    }
+
+    /// Return the underlying stateless clock function when backed by one.
+    pub const fn clock_fn(&self) -> Option<fn() -> u64> {
+        match self.source {
+            ClockSource::Fn(clock) => Some(clock),
+            ClockSource::Manual(_) => None,
+        }
+    }
+
+    /// Return `true` when this clock stores a manual per-instance timestamp.
+    pub const fn is_manual(&self) -> bool {
+        matches!(self.source, ClockSource::Manual(_))
+    }
+
+    /// Set the timestamp of a manual clock (switches the clock to manual mode).
+    pub fn set_ns(&mut self, now_ns: u64) {
+        self.source = ClockSource::Manual(now_ns);
+    }
+
+    /// Advance a manual clock by `delta_ns`, returning the new timestamp.
+    ///
+    /// If the clock is currently function-backed, switches to manual mode
+    /// starting from the current reading before adding `delta_ns`.
+    pub fn advance_ns(&mut self, delta_ns: u64) -> u64 {
+        let next = self.now_ns().saturating_add(delta_ns);
+        self.source = ClockSource::Manual(next);
+        next
+    }
+
+    /// Advance a manual clock by `delta_ms` milliseconds, returning the new timestamp in nanoseconds.
+    pub fn advance_ms(&mut self, delta_ms: u32) -> u64 {
+        self.advance_ns(u64::from(delta_ms).saturating_mul(1_000_000))
+    }
+
     pub fn now_ns(&self) -> u64 {
-        (self.clock)()
+        match self.source {
+            ClockSource::Fn(clock) => clock(),
+            ClockSource::Manual(now_ns) => now_ns,
+        }
     }
 
     pub fn now_ms(&self) -> u32 {

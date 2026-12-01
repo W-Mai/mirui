@@ -23,22 +23,21 @@ mod tests {
         app.compose(root, ensure_clock());
         let clock = app.world.resource::<MonoClock>().unwrap();
         assert!(core::ptr::fn_addr_eq(
-            clock.clock,
+            clock.clock_fn().unwrap(),
             crate::core::time::clock_now_ns as fn() -> u64,
         ));
 
         fn custom_clock() -> u64 {
             123_000_000
         }
-        app.add_resource(MonoClock {
-            clock: custom_clock,
-            last_ns: 17,
-        });
+        let mut custom = MonoClock::new(custom_clock);
+        custom.last_ns = 17;
+        app.add_resource(custom);
         for _ in 0..2 {
             app.compose(root, ensure_clock());
             let clock = app.world.resource::<MonoClock>().unwrap();
             assert!(core::ptr::fn_addr_eq(
-                clock.clock,
+                clock.clock_fn().unwrap(),
                 custom_clock as fn() -> u64
             ));
             assert_eq!(clock.last_ns, 17);

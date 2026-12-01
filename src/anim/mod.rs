@@ -440,7 +440,7 @@ impl From<Spring> for Motion {
 fn sync_delta_time_ms(world: &mut crate::ecs::World) -> Result<(), crate::ecs::CommandError> {
     let ms = match world.resource_mut::<MonoClock>() {
         Some(clock) => {
-            let now = (clock.clock)();
+            let now = clock.now_ns();
             let dt_ns = now.saturating_sub(clock.last_ns);
             clock.last_ns = now;
             (dt_ns / 1_000_000).clamp(1, MAX_FRAME_DT_MS as u64) as u16

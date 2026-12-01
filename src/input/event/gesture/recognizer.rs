@@ -74,6 +74,10 @@ impl GestureRecognizer {
         self.state == GestureState::Idle
     }
 
+    pub(crate) fn has_active_target(&self) -> bool {
+        self.target.is_some() && self.state != GestureState::Idle
+    }
+
     pub(crate) fn single_press(&self) -> Option<SinglePress> {
         if self.scroll_claimed
             || !matches!(

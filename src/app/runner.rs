@@ -162,6 +162,28 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         false
     }
 
+    /// Advance one frame without sleeping for frame pacing or suspension.
+    ///
+    /// Returns `true` on `Quit` (after `on_quit` hooks). Host-driven loops
+    /// call `step` so MirUI never blocks the caller thread.
+    pub fn step(&mut self) -> bool {
+        let quit = self.with_timing(FrameOperation::Tick, |app| {
+            if app.update_tick_inner() {
+                return true;
+            }
+            if !app.suspended {
+                app.draw_tick_inner();
+            }
+            app.maintain_tick_inner();
+            false
+        });
+        if quit {
+            return true;
+        }
+        plugins::frame_rate::complete(&mut self.world, false);
+        false
+    }
+
     /// One frame. Returns `true` on `Quit` (after `on_quit` hooks).
     pub fn tick(&mut self) -> bool {
         let quit = self.with_timing(FrameOperation::Tick, |app| {

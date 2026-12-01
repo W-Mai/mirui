@@ -212,8 +212,10 @@ fn resolve_timings(commands: &[SimCommand]) -> Vec<u32> {
 }
 
 pub(crate) fn sim_input_system(world: &mut World) -> Result<(), crate::ecs::CommandError> {
-    let clock_fn = world.resource::<crate::ecs::MonoClock>().map(|fc| fc.clock);
-    let now_ms = clock_fn.map(|f| (f() / 1_000_000) as u32).unwrap_or(0);
+    let now_ms = world
+        .resource::<crate::ecs::MonoClock>()
+        .map(crate::ecs::MonoClock::now_ms)
+        .unwrap_or(0);
 
     let (commands, due, root, screen_w, screen_h) = {
         let Some(sim) = world.resource_mut::<SimulatedInput>() else {
@@ -535,8 +537,10 @@ impl SimTimeline {
 }
 
 pub(crate) fn sim_timeline_system(world: &mut World) -> Result<(), crate::ecs::CommandError> {
-    let clock_fn = world.resource::<crate::ecs::MonoClock>().map(|fc| fc.clock);
-    let now_ms = clock_fn.map(|f| (f() / 1_000_000) as u32).unwrap_or(0);
+    let now_ms = world
+        .resource::<crate::ecs::MonoClock>()
+        .map(crate::ecs::MonoClock::now_ms)
+        .unwrap_or(0);
 
     let (lw, lh) = world
         .resource::<crate::surface::DisplayInfo>()

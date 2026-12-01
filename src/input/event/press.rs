@@ -89,6 +89,12 @@ struct Observation {
 #[derive(Default)]
 pub(super) struct PressObserver(RefCell<Observation>);
 
+pub(crate) fn has_active_press(world: &World) -> bool {
+    world
+        .resource::<PressObserver>()
+        .is_some_and(|observer| observer.0.borrow().active.is_some())
+}
+
 fn eligible(world: &World, entity: Entity) -> bool {
     !world.has::<IgnoreHitTest>(entity)
         && retained::enabled(world, entity)
