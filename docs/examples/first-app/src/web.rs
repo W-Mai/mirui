@@ -1,10 +1,13 @@
 use crate::{Chapter, Recipe, TasksHandle, install, install_named_recipe};
 use mirui::app::App;
 use mirui::core::storage::{LocalStorageStorage, Storage};
+use mirui::render::ProjectiveFallback;
 use mirui::render::web_canvas::WebCanvasRendererFactory;
 use mirui::surface::web_canvas::WebCanvasSurface;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
+
+const PROJECTIVE_FALLBACK_BYTES: usize = 2 * 1024 * 1024;
 
 type ModelHost =
     App<mirui::surface::framebuf::FramebufSurface<fn(&[u8], mirui::types::PhysicalRect)>>;
@@ -82,7 +85,9 @@ impl Tutorial {
     ) -> Result<Self, JsError> {
         let recipe = Recipe::parse(name).ok_or_else(|| JsError::new("Unknown recipe"))?;
         let surface = WebCanvasSurface::new(canvas);
-        let mut app = App::with_factory(surface, WebCanvasRendererFactory::new());
+        let factory = WebCanvasRendererFactory::new()
+            .with_projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
+        let mut app = App::with_factory(surface, factory);
         app.set_theme(if dark { "dark" } else { "light" })
             .map_err(|error| JsError::new(&format!("{error:?}")))?;
         let storage = if recipe.needs_storage() {

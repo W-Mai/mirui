@@ -127,3 +127,4 @@ ui! {
 
 - 布局阶段仍在标准 2D 坐标系下完成；`WidgetTransform3D` 仅变换绘制四边形并自动扩大物理脏区包围盒。
 - 指针事件在匹配子控件前会先经过逆单应矩阵变换，倾斜后的按钮与滑块仍保持精准点击。
+- 在 `WebCanvasRendererFactory` 与 `SdlGpuFactory` 上，透视 `WidgetTransform3D` 绘制前必须通过 `.with_projective_fallback(ProjectiveFallback::new(vec![0; bytes]))` 预留回退工作区（例如 `2 * 1024 * 1024` 字节）；未配置工作区时，`render_dirty()` 会在遇到首个透视绘制命令时返回 `RenderError::MissingWorkspace` 并中止该帧后续节点的绘制。工作区尺寸核算规则见[精确后端回退](backend-fallback.md)。

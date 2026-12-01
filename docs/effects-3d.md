@@ -127,3 +127,4 @@ ui! {
 
 - Layout runs in normal 2D coordinates; `WidgetTransform3D` warps only the visual quad and expands dirty-rect bounds automatically.
 - Pointer events pass through the inverse homography before matching child widgets, so buttons and sliders inside a tilted panel remain accurately clickable.
+- On `WebCanvasRendererFactory` and `SdlGpuFactory`, projective `WidgetTransform3D` commands require configuring `.with_projective_fallback(ProjectiveFallback::new(vec![0; bytes]))` (for example `2 * 1024 * 1024` bytes); without a fallback buffer, `render_dirty()` aborts the frame with `RenderError::MissingWorkspace` on the first projective draw. See [Exact backend fallback](backend-fallback.md) for buffer sizing rules.
