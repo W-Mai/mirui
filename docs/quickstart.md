@@ -27,6 +27,8 @@ Drag the slider and tap `Switch mode` to interact with the same `no_std` starter
 
 ## Toolchain prerequisites {#toolchain-prerequisites}
 
+<FeatureConfigurator />
+
 Stable Rust (1.85 or newer) is enough for the desktop path:
 
 ```bash

@@ -39,6 +39,8 @@ Unbound `ColorToken::Custom(...)` keys paint bright magenta (`rgb(255, 0, 255)`)
 
 ## Automatic `WidgetState` overlays {#widget-states}
 
+<ThemeTokenStudio />
+
 `ThemedColor::resolve_in(theme, state)` routes interaction states automatically so individual widgets do not duplicate per-state color tables:
 
 | `WidgetState` | Automatic Overlay Rule |

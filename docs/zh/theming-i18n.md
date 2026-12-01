@@ -39,6 +39,8 @@ app.edit_theme(|theme| {
 
 ## `WidgetState` 自动状态叠加 {#widget-states}
 
+<ThemeTokenStudio />
+
 `ThemedColor::resolve_in(theme, state)` 统一路由交互态叠加规则，单个控件无需重复维护各状态的配色表：
 
 | `WidgetState` | 自动叠加规则 |

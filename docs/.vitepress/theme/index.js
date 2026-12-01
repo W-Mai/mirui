@@ -8,6 +8,8 @@ import TutorialWorkspace from './TutorialWorkspace.vue';
 import SidebarSelection from './SidebarSelection.vue';
 import OutlineDrawer from './OutlineDrawer.vue';
 import ArchFlow from './ArchFlow.vue';
+import FeatureConfigurator from './FeatureConfigurator.vue';
+import ThemeTokenStudio from './ThemeTokenStudio.vue';
 import { installReadingMotion } from './reading-motion';
 import lightMark from '../../assets/logo-light.svg?url';
 import darkMark from '../../assets/logo-dark.svg?url';
@@ -26,6 +28,8 @@ export default {
     app.component('TutorialWorkspace', TutorialWorkspace);
     app.component('MiruiSnippet', TutorialWorkspace);
     app.component('ArchFlow', ArchFlow);
+    app.component('FeatureConfigurator', FeatureConfigurator);
+    app.component('ThemeTokenStudio', ThemeTokenStudio);
   },
   Layout() {
     return h(DefaultTheme.Layout, null, {

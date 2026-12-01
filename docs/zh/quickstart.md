@@ -27,6 +27,8 @@
 
 ## 工具链准备 {#toolchain-prerequisites}
 
+<FeatureConfigurator />
+
 桌面端开发只需安装稳定版 Rust（`1.85` 及以上）：
 
 ```bash
