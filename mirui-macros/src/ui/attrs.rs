@@ -25,6 +25,10 @@ impl MiruiRune {
         let mut capacity: Option<proc_macro2::TokenStream> = None;
         let mut preedit_capacity: Option<proc_macro2::TokenStream> = None;
         let mut text_paragraph_value: Option<proc_macro2::TokenStream> = None;
+        let mut text_align: Option<proc_macro2::TokenStream> = None;
+        let mut text_wrap: Option<proc_macro2::TokenStream> = None;
+        let mut text_overflow: Option<proc_macro2::TokenStream> = None;
+        let mut text_max_lines: Option<proc_macro2::TokenStream> = None;
         let mut text_line_height: Option<proc_macro2::TokenStream> = None;
         let mut id = None;
         let mut id_lookups: Vec<(syn::Ident, String)> = Vec::new();
@@ -424,8 +428,26 @@ impl MiruiRune {
                 continue;
             }
 
-            if (is_text_widget || is_button_widget) && name == "line_height" {
-                text_line_height = Some(quote! { #value });
+            if (is_text_widget || is_button_widget)
+                && matches!(
+                    name.as_str(),
+                    "text_align" | "text_wrap" | "overflow" | "max_lines" | "line_height"
+                )
+            {
+                let slot = match name.as_str() {
+                    "text_align" => &mut text_align,
+                    "text_wrap" => &mut text_wrap,
+                    "overflow" => &mut text_overflow,
+                    "max_lines" => &mut text_max_lines,
+                    "line_height" => &mut text_line_height,
+                    _ => unreachable!(),
+                };
+                if slot.replace(quote! { #value }).is_some() {
+                    errors.push(
+                        syn::Error::new(attr_span, format!("duplicate `{name}` attribute"))
+                            .to_compile_error(),
+                    );
+                }
                 continue;
             }
 
@@ -533,15 +555,35 @@ impl MiruiRune {
             style_fields.insert("position");
             layout_fields.push(quote! { position: ::mirui::ui::layout::Position::Absolute });
         }
-        if let Some(line_height) = text_line_height {
-            let paragraph = text_paragraph_value.unwrap_or_else(|| {
+        if text_align.is_some()
+            || text_wrap.is_some()
+            || text_overflow.is_some()
+            || text_max_lines.is_some()
+            || text_line_height.is_some()
+        {
+            let mut paragraph = text_paragraph_value.unwrap_or_else(|| {
                 if is_button_widget {
                     quote! { ::mirui::ui::widgets::ParagraphStyle::label() }
                 } else {
-                    quote! { ::mirui::ui::widgets::ParagraphStyle::default() }
+                    quote! { ::mirui::ui::widgets::ParagraphStyle::new() }
                 }
             });
-            text_paragraph_value = Some(quote! { (#paragraph).with_line_height(#line_height) });
+            if let Some(align) = text_align {
+                paragraph = quote! { (#paragraph).with_align(#align) };
+            }
+            if let Some(wrap) = text_wrap {
+                paragraph = quote! { (#paragraph).with_wrap(#wrap) };
+            }
+            if let Some(overflow) = text_overflow {
+                paragraph = quote! { (#paragraph).with_overflow(#overflow) };
+            }
+            if let Some(max_lines) = text_max_lines {
+                paragraph = quote! { (#paragraph).with_max_lines(#max_lines) };
+            }
+            if let Some(line_height) = text_line_height {
+                paragraph = quote! { (#paragraph).with_line_height(#line_height) };
+            }
+            text_paragraph_value = Some(paragraph);
         }
         if is_text_widget {
             // Text is built from its content and paragraph alone, so any other

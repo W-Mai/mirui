@@ -558,3 +558,84 @@ fn const_style_padding_border_and_implicit_absolute_work() {
     let explicit_flex = style_of("explicit_flex");
     assert_eq!(explicit_flex.layout.position, Position::Flex);
 }
+
+#[test]
+fn text_paragraph_shorthands_work_in_const_style_and_ui() {
+    use mirui::ui::widgets::{ParagraphStyle, TextAlign, TextOverflow, TextWrap};
+
+    const ELLIPSIS_HEADING: StylePreset<Text> = style!(
+        font_size: 16,
+        text_align: TextAlign::Center,
+        text_wrap: TextWrap::NoWrap,
+        overflow: TextOverflow::Ellipsis,
+        max_lines: 1
+    );
+    const LAYERED_LABEL: StylePreset<Text> = style!(
+        paragraph: ParagraphStyle::label(),
+        text_align: TextAlign::End,
+        overflow: TextOverflow::Ellipsis
+    );
+
+    #[compose]
+    fn text_shorthand_page() {
+        ui! {
+            Column (gap: 6) {
+                Text ("Preset", style: ELLIPSIS_HEADING, id: "preset_text")
+                Text ("Layered", style: LAYERED_LABEL, id: "layered_text")
+                Text (
+                    "Inline",
+                    text_align: TextAlign::End,
+                    text_wrap: TextWrap::NoWrap,
+                    overflow: TextOverflow::Ellipsis,
+                    max_lines: 2,
+                    id: "inline_text"
+                )
+                Button (
+                    "Action",
+                    text_align: TextAlign::Start,
+                    overflow: TextOverflow::Ellipsis,
+                    id: "inline_button"
+                )
+            }
+        };
+    }
+
+    let mut app = App::headless(200, 120);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    app.compose(root, text_shorthand_page());
+    app.render().unwrap();
+
+    let text_para = |id| {
+        app.world
+            .get::<Text>(app.world.find_by_id(id).unwrap())
+            .unwrap()
+            .paragraph()
+            .clone()
+    };
+
+    assert_eq!(
+        text_para("preset_text"),
+        ParagraphStyle::new()
+            .with_align(TextAlign::Center)
+            .with_wrap(TextWrap::NoWrap)
+            .with_overflow(TextOverflow::Ellipsis)
+            .with_max_lines(1)
+    );
+    assert_eq!(
+        text_para("layered_text"),
+        ParagraphStyle::label_end().with_overflow(TextOverflow::Ellipsis)
+    );
+    assert_eq!(
+        text_para("inline_text"),
+        ParagraphStyle::new()
+            .with_align(TextAlign::End)
+            .with_wrap(TextWrap::NoWrap)
+            .with_overflow(TextOverflow::Ellipsis)
+            .with_max_lines(2)
+    );
+    assert_eq!(
+        text_para("inline_button"),
+        ParagraphStyle::label_start().with_overflow(TextOverflow::Ellipsis)
+    );
+}

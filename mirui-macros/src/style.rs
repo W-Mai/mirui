@@ -43,7 +43,7 @@ enum Change {
 
 pub(crate) struct Field {
     pub(crate) key: &'static str,
-    alias: Option<&'static str>,
+    aliases: &'static [&'static str],
     pub(crate) target: Target,
     ty: &'static str,
     convert: Convert,
@@ -52,11 +52,11 @@ pub(crate) struct Field {
 }
 
 macro_rules! define_fields {
-    ($( $target:ident $key:ident $(($alias:literal))?: $ty:ty => $convert:ident, $binding:expr $(, $change:ident)? );+ $(;)?) => {
+    ($( $target:ident $key:ident $(($($alias:literal),+))?: $ty:ty => $convert:ident, $binding:expr $(, $change:ident)? );+ $(;)?) => {
         const FIELDS: &[Field] = &[
             $(Field {
                 key: stringify!($key),
-                alias: define_fields!(@alias $($alias)?),
+                aliases: define_fields!(@aliases $($($alias),+)?),
                 target: Target::$target,
                 ty: stringify!($ty),
                 convert: Convert::$convert,
@@ -69,8 +69,8 @@ macro_rules! define_fields {
     (@change Layout) => { Change::Layout };
     (@change Text) => { Change::Layout };
     (@change $target:ident) => { Change::Visual };
-    (@alias $alias:literal) => { Some($alias) };
-    (@alias) => { None };
+    (@aliases $($alias:literal),+) => { &[$($alias),+] };
+    (@aliases) => { &[] };
 }
 
 use Binding::{Both, None as Static, Reactive, Responsive};
@@ -102,7 +102,7 @@ define_fields! {
     Layout position: Position => Plain, Static;
     Layout left: Dimension => Dimension, Both("Left");
     Layout top: Dimension => Dimension, Both("Top");
-    Text paragraph("line_height"): ParagraphStyle => Plain, Both("Paragraph");
+    Text paragraph("line_height", "text_align", "text_wrap", "overflow", "max_lines"): ParagraphStyle => Plain, Both("Paragraph");
     Button normal_color: ThemedColor => Color, Both("ButtonNormalColor");
     Button pressed_color: ThemedColor => Color, Static;
     Button pressed_text_color: Option<ThemedColor> => OptionalColor, Static;
@@ -111,14 +111,14 @@ define_fields! {
 pub(crate) fn fields(name: &str) -> impl Iterator<Item = &'static Field> + '_ {
     FIELDS
         .iter()
-        .filter(move |field| field.key == name || field.alias == Some(name))
+        .filter(move |field| field.key == name || field.aliases.contains(&name))
 }
 
 pub(crate) fn common_names() -> impl Iterator<Item = &'static str> {
     FIELDS
         .iter()
         .filter(|field| matches!(field.target, Target::Common | Target::Layout))
-        .flat_map(|field| core::iter::once(field.key).chain(field.alias))
+        .flat_map(|field| core::iter::once(field.key).chain(field.aliases.iter().copied()))
         .chain(core::iter::once("frame"))
 }
 
@@ -225,9 +225,13 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let mut common = Vec::new();
     let mut button = Vec::new();
     let mut paragraph = None;
+    let mut text_align = None;
+    let mut text_wrap = None;
+    let mut overflow = None;
+    let mut max_lines = None;
     let mut line_height = None;
     let mut locals: Vec<(syn::Ident, TokenStream)> = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for attr in attrs.attrs {
         let value = attr.value;
         let name = attr
@@ -241,7 +245,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         }
         let key = name.to_string();
         if key == "frame" {
-            if !seen.insert("width") || !seen.insert("height") {
+            if !seen.insert("width".to_string()) || !seen.insert("height".to_string()) {
                 return Err(syn::Error::new(name.span(), "duplicate style field"));
             }
             match &value {
@@ -268,7 +272,8 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             continue;
         }
         if key == "border" {
-            if !seen.insert("border_color") || !seen.insert("border_width") {
+            if !seen.insert("border_color".to_string()) || !seen.insert("border_width".to_string())
+            {
                 return Err(syn::Error::new(name.span(), "duplicate style field"));
             }
             match &value {
@@ -292,10 +297,13 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             return Err(syn::Error::new(name.span(), "unknown style field"));
         }
         for field in resolved {
-            let key_for_duplicates = if key == "line_height" {
-                "line_height"
+            let key_for_duplicates = if matches!(
+                key.as_str(),
+                "line_height" | "text_align" | "text_wrap" | "overflow" | "max_lines"
+            ) {
+                key.clone()
             } else {
-                field.key
+                field.key.to_string()
             };
             if !seen.insert(key_for_duplicates) {
                 return Err(syn::Error::new(name.span(), "duplicate style field"));
@@ -307,6 +315,10 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 field.preset_value(&key, &value)
             };
             match field.target {
+                Target::Text if key == "text_align" => text_align = Some(value.clone()),
+                Target::Text if key == "text_wrap" => text_wrap = Some(value.clone()),
+                Target::Text if key == "overflow" => overflow = Some(value.clone()),
+                Target::Text if key == "max_lines" => max_lines = Some(value.clone()),
                 Target::Text if key == "line_height" => line_height = Some(value.clone()),
                 Target::Text => paragraph = Some(converted),
                 Target::Button => button.push(quote! { #field_name: Some(#converted) }),
@@ -331,10 +343,30 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     if (seen.contains("left") || seen.contains("top")) && !seen.contains("position") {
         common.push(quote! { position: Some(::mirui::ui::layout::Position::Absolute) });
     }
-    if let Some(line_height) = line_height {
-        let paragraph_value =
-            paragraph.unwrap_or_else(|| quote! { ::mirui::ui::widgets::ParagraphStyle::default() });
-        paragraph = Some(quote! { (#paragraph_value).with_line_height(#line_height) });
+    if text_align.is_some()
+        || text_wrap.is_some()
+        || overflow.is_some()
+        || max_lines.is_some()
+        || line_height.is_some()
+    {
+        let mut paragraph_value =
+            paragraph.unwrap_or_else(|| quote! { ::mirui::ui::widgets::ParagraphStyle::new() });
+        if let Some(align) = text_align {
+            paragraph_value = quote! { (#paragraph_value).with_align(#align) };
+        }
+        if let Some(wrap) = text_wrap {
+            paragraph_value = quote! { (#paragraph_value).with_wrap(#wrap) };
+        }
+        if let Some(overflow) = overflow {
+            paragraph_value = quote! { (#paragraph_value).with_overflow(#overflow) };
+        }
+        if let Some(max_lines) = max_lines {
+            paragraph_value = quote! { (#paragraph_value).with_max_lines(#max_lines) };
+        }
+        if let Some(line_height) = line_height {
+            paragraph_value = quote! { (#paragraph_value).with_line_height(#line_height) };
+        }
+        paragraph = Some(paragraph_value);
     }
 
     let common = quote! {
