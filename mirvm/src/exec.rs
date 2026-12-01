@@ -511,11 +511,15 @@ fn resolve_model_slot(
             .and_then(|m| m.model_slots.first().copied())
             .ok_or(VmError::ModelSlotNotFound);
     }
-    if usize::from(aux) < MAX_LOCALS {
-        let local = frame.locals[usize::from(aux)];
-        if local.tag == ValTag::Handle as u8 && local.aux == HandleKind::ModelSlot as u8 {
-            return Ok(ModelSlotId(local.data));
+    if aux >= 0x80 {
+        let local_idx = usize::from(aux & 0x7f);
+        if local_idx < MAX_LOCALS {
+            let local = frame.locals[local_idx];
+            if local.tag == ValTag::Handle as u8 && local.aux == HandleKind::ModelSlot as u8 {
+                return Ok(ModelSlotId(local.data));
+            }
         }
+        return Err(VmError::ModelSlotNotFound);
     }
     rt.get_module(module_id)
         .and_then(|m| m.model_slots.get(usize::from(aux)).copied())

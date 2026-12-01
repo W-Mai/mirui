@@ -665,6 +665,8 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
             pub const __MIRUI_EXPORTED_MODEL: bool = #export_flag;
             #[doc(hidden)]
             pub const __MIRUI_EXPORTED_FIELDS: &'static [&'static str] = &[#(#exported_fields),*];
+            #[doc(hidden)]
+            pub const __MIRUI_SOURCE_FILE: &'static str = ::core::file!();
         }
     })
 }

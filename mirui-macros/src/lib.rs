@@ -419,13 +419,14 @@ pub fn event(args: TokenStream, item: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Declare a dual-mode dynamic UI module or embed a precompiled `.mirx` module bundle.
+/// Embed a precompiled `.mirx` module bundle or annotate an inline dual-mode module.
 ///
-/// - `#[mirui::module] mod foo;` / `#[mirui::module] mod foo { ... }` marks a Rust
-///   module for AOT compilation and `mirc`/`mirvm` dual-mode execution, recording
-///   source path metadata via `file!()` without proc-macro filesystem reads.
-/// - `#[mirui::module("assets/face.mirx")] pub mod watch_face;` embeds `.mirx`
-///   bytes via `include_bytes!` relative to `CARGO_MANIFEST_DIR`.
+/// - `#[mirui::module("assets/face.mirx")] pub mod watch_face {}` embeds `.mirx`
+///   bytes via `include_bytes!` relative to `CARGO_MANIFEST_DIR` on stable Rust.
+/// - `#[mirui::module] mod foo { ... }` attaches module name, `file!()` source path,
+///   and schema ABI metadata to an inline dual-mode module.
+/// - External `.rs` modules use plain `mod panel;` and expose `file!()` metadata
+///   through `#[model(export)]` inside the module file.
 #[proc_macro_attribute]
 pub fn module(args: TokenStream, item: TokenStream) -> TokenStream {
     module_attr::expand_module(args.into(), item.into())

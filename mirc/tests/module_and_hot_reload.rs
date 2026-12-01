@@ -70,6 +70,9 @@ fn unified_module_and_export_macros_compile_and_expose_metadata() {
     );
 
     const { assert!(dual_mode_inline::InlineCounter::__MIRUI_EXPORTED_MODEL) };
+    assert!(
+        dual_mode_inline::InlineCounter::__MIRUI_SOURCE_FILE.ends_with("module_and_hot_reload.rs")
+    );
     assert_eq!(
         dual_mode_inline::InlineCounter::__MIRUI_EXPORTED_FIELDS,
         &["count"]
@@ -296,4 +299,91 @@ fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
     );
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn hot_reload_refreshes_exported_compose_registry_entries() {
+    let provider_v1 = mirc::compile_str(
+        r#"
+            #[compose(export)]
+            pub fn badge_v1() {
+                ui! { Text (id: "b1", "V1") }
+            }
+        "#,
+        &Default::default(),
+    )
+    .expect("compile provider v1");
+
+    let provider_v2 = mirc::compile_str(
+        r#"
+            #[compose(export)]
+            pub fn badge_v2() {
+                ui! { Text (id: "b2", "V2") }
+            }
+        "#,
+        &Default::default(),
+    )
+    .expect("compile provider v2");
+
+    let consumer = mirc::compile_str(
+        r#"
+            #[compose(export)]
+            pub fn host_slot() {
+                ui! {
+                    Column {
+                        badge_v2()
+                    }
+                }
+            }
+        "#,
+        &Default::default(),
+    )
+    .expect("compile consumer");
+
+    let mut app = App::headless(200, 80);
+    let root = app.spawn_root().id();
+    let provider_id =
+        VmRuntime::load_mirx(&mut app.world, Rc::from(provider_v1.mirx_bytes)).expect("load v1");
+    {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        assert_eq!(
+            rt.registry.find_module_compose("badge_v1"),
+            Some(provider_id)
+        );
+        assert_eq!(rt.registry.find_module_compose("badge_v2"), None);
+    }
+
+    VmRuntime::reload_mirx(
+        &mut app.world,
+        provider_id,
+        Rc::from(provider_v2.mirx_bytes),
+    )
+    .expect("reload provider to v2");
+    {
+        let rt = app.world.resource::<VmRuntime>().unwrap();
+        assert_eq!(rt.registry.find_module_compose("badge_v1"), None);
+        assert_eq!(
+            rt.registry.find_module_compose("badge_v2"),
+            Some(provider_id)
+        );
+    }
+
+    let consumer_id =
+        VmRuntime::load_mirx(&mut app.world, Rc::from(consumer.mirx_bytes)).expect("load consumer");
+    VmRuntime::mount(&mut app.world, root, consumer_id, "host_slot", &[])
+        .expect("consumer mounts newly exported badge_v2");
+    app.step();
+
+    let b2 = app
+        .world
+        .resource::<IdMap>()
+        .and_then(|m| m.get("b2"))
+        .expect("b2");
+    assert_eq!(
+        app.world
+            .get::<Text>(b2)
+            .map(|t| t.resolve(None).into_owned())
+            .as_deref(),
+        Some("V2")
+    );
 }

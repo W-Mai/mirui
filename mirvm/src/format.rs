@@ -363,12 +363,14 @@ pub enum BlueprintOp {
     BindReactiveProp { prop_id: u16, fn_idx: u16 },
     /// Bind a reactive formatted text effect (`fn_idx` writes scratch/const str -> bounded Text).
     BindReactiveText { fn_idx: u16, capacity: u16 },
-    /// Bind a dynamic `LayoutBinding` (`dep_count <= 4`, `dep_axis_bits`, `dep_name_str_idx` or `u16::MAX` for container) driven by `fn_idx`.
+    /// Bind a dynamic `LayoutBinding` (`1..=4` dependencies; each axis is `0 = Width, 1 = Height`
+    /// and `named_str == u16::MAX` selects the nearest container) driven by `fn_idx`.
     BindResponsiveProp {
         prop_id: u16,
         fn_idx: u16,
-        dep_axis: u8,       // 0 = Width, 1 = Height
-        dep_named_str: u16, // u16::MAX = nearest container
+        dep_count: u8,
+        dep_axes: [u8; 4],
+        dep_named_strs: [u16; 4],
     },
     /// Bind a notification/gesture event (`mirui_schema::event::EventId as u16`) to `fn_idx`.
     BindEvent { event_id: u16, fn_idx: u16 },
@@ -832,20 +834,36 @@ impl Iterator for BlueprintIter<'_> {
                 BlueprintOp::BindReactiveText { fn_idx, capacity }
             }
             BP_TAG_BIND_RESPONSIVE_PROP => {
-                let (Some(prop_id), Some(fn_idx), Some(dep_axis), Some(dep_named_str)) = (
+                let (Some(prop_id), Some(fn_idx), Some(dep_count)) = (
                     read_u16(self.bytes, self.pos),
                     read_u16(self.bytes, self.pos + 2),
                     self.bytes.get(self.pos + 4).copied(),
-                    read_u16(self.bytes, self.pos + 5),
                 ) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
-                self.pos += 7;
+                if dep_count == 0 || dep_count > 4 {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                }
+                self.pos += 5;
+                let mut dep_axes = [0u8; 4];
+                let mut dep_named_strs = [u16::MAX; 4];
+                for i in 0..usize::from(dep_count) {
+                    let (Some(axis), Some(named_str)) = (
+                        self.bytes.get(self.pos).copied(),
+                        read_u16(self.bytes, self.pos + 1),
+                    ) else {
+                        return Some(Err(VerifyError::InvalidBlueprint));
+                    };
+                    self.pos += 3;
+                    dep_axes[i] = axis;
+                    dep_named_strs[i] = named_str;
+                }
                 BlueprintOp::BindResponsiveProp {
                     prop_id,
                     fn_idx,
-                    dep_axis,
-                    dep_named_str,
+                    dep_count,
+                    dep_axes,
+                    dep_named_strs,
                 }
             }
             BP_TAG_BIND_EVENT => {
@@ -1246,16 +1264,27 @@ pub fn verify_module<'a>(
                 BlueprintOp::BindResponsiveProp {
                     prop_id,
                     fn_idx,
-                    dep_named_str,
-                    ..
+                    dep_count,
+                    dep_axes,
+                    dep_named_strs,
                 } => {
-                    if !is_valid_prop_id(prop_id) || fn_idx >= fn_count {
+                    if !is_valid_prop_id(prop_id)
+                        || fn_idx >= fn_count
+                        || dep_count == 0
+                        || dep_count > 4
+                    {
                         return Err(VerifyError::InvalidBlueprint);
                     }
-                    if dep_named_str != u16::MAX && view.get_str(dep_named_str).is_none() {
-                        return Err(VerifyError::InvalidUtf8 {
-                            string_index: dep_named_str,
-                        });
+                    for i in 0..usize::from(dep_count) {
+                        if dep_axes[i] > 1 {
+                            return Err(VerifyError::InvalidBlueprint);
+                        }
+                        let named = dep_named_strs[i];
+                        if named != u16::MAX && view.get_str(named).is_none() {
+                            return Err(VerifyError::InvalidUtf8 {
+                                string_index: named,
+                            });
+                        }
                     }
                 }
                 BlueprintOp::MountHostCompose { import_idx } if import_idx >= import_count => {
@@ -1665,14 +1694,19 @@ impl ModuleBuilder {
                     BlueprintOp::BindResponsiveProp {
                         prop_id,
                         fn_idx,
-                        dep_axis,
-                        dep_named_str,
+                        dep_count,
+                        dep_axes,
+                        dep_named_strs,
                     } => {
+                        let count = dep_count.clamp(1, 4);
                         data.push(BP_TAG_BIND_RESPONSIVE_PROP);
                         data.extend_from_slice(&prop_id.to_le_bytes());
                         data.extend_from_slice(&fn_idx.to_le_bytes());
-                        data.push(dep_axis);
-                        data.extend_from_slice(&dep_named_str.to_le_bytes());
+                        data.push(count);
+                        for i in 0..usize::from(count) {
+                            data.push(dep_axes[i]);
+                            data.extend_from_slice(&dep_named_strs[i].to_le_bytes());
+                        }
                     }
                     BlueprintOp::BindEvent { event_id, fn_idx } => {
                         data.push(BP_TAG_BIND_EVENT);

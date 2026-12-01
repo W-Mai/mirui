@@ -18,7 +18,8 @@ pub(crate) fn expand_module(attr: TokenStream, item: TokenStream) -> syn::Result
     let name_str = item_mod.ident.to_string();
     let abi_fp = schema_abi_fingerprint();
 
-    // Form B: `#[mirui::module("assets/face.mirx")] pub mod watch_face;`
+    // Form B: `#[mirui::module("assets/face.mirx")] pub mod watch_face {}`
+    // Uses an empty inline block so stable Rust never hits E0658 (#54727).
     if !attr.is_empty() {
         let path_lit: LitStr = syn::parse2(attr).map_err(|err| {
             syn::Error::new(
@@ -26,10 +27,12 @@ pub(crate) fn expand_module(attr: TokenStream, item: TokenStream) -> syn::Result
                 "`#[mirui::module(...)]` expects a relative `.mirx` path string literal",
             )
         })?;
-        if item_mod.content.is_some() {
+        if let Some((_, items)) = &item_mod.content
+            && !items.is_empty()
+        {
             return Err(syn::Error::new_spanned(
                 &item_mod,
-                "`#[mirui::module(\"path.mirx\")]` must annotate an external `mod name;` declaration",
+                "`#[mirui::module(\"path.mirx\")]` requires an empty module body `mod name {}`",
             ));
         }
         let vis = &item_mod.vis;
@@ -128,4 +131,40 @@ fn has_export_skip(attrs: &[Attribute]) -> bool {
         };
         list.tokens.to_string().trim() == "skip"
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mirx_embedded_module_accepts_empty_inline_block_on_stable() {
+        let out = expand_module(
+            quote!("assets/watch_face.mirx"),
+            quote!(
+                pub mod watch_face {}
+            ),
+        )
+        .expect("expand empty inline module");
+        let rendered = out.to_string();
+        assert!(rendered.contains("MODULE_NAME"));
+        assert!(rendered.contains("\"watch_face\""));
+        assert!(rendered.contains("MIRX_PATH"));
+        assert!(rendered.contains("\"assets/watch_face.mirx\""));
+        assert!(rendered.contains("include_bytes"));
+    }
+
+    #[test]
+    fn mirx_embedded_module_rejects_non_empty_body() {
+        let err = expand_module(
+            quote!("assets/watch_face.mirx"),
+            quote!(
+                pub mod watch_face {
+                    pub fn extra() {}
+                }
+            ),
+        )
+        .expect_err("non-empty body must be rejected");
+        assert!(err.to_string().contains("empty module body"));
+    }
 }

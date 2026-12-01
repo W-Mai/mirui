@@ -764,7 +764,7 @@ impl Lowerer {
         }
         fc.compile_block_value(&method.body)?;
         if method.mut_self {
-            fc.emit(Inst::new(Op::ModelCommit, 0xff, 0));
+            fc.emit(Inst::new(Op::ModelCommit, slot_index, 0));
         }
         if ret_ty == ExprTy::Unit {
             fc.emit(Inst::op(Op::Return));
@@ -881,33 +881,10 @@ impl Lowerer {
                     }
                 }
                 UiNodeIr::If(if_node) => {
-                    // Static evaluation if constant; otherwise lower first branch
-                    for branch in &if_node.branches {
-                        match &branch.condition {
-                            None => {
-                                self.lower_ui_nodes(&branch.body, env, ops)?;
-                                break;
-                            }
-                            Some(cond) => {
-                                if let Ok(ConstValue::Scalar(v, ExprTy::Bool)) =
-                                    self.eval_const_expr(cond)
-                                {
-                                    if v.as_bool().unwrap_or(false) {
-                                        self.lower_ui_nodes(&branch.body, env, ops)?;
-                                        break;
-                                    }
-                                } else {
-                                    self.lower_ui_nodes(&branch.body, env, ops)?;
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                    self.lower_if_node(if_node, env, ops)?;
                 }
                 UiNodeIr::Match(m) => {
-                    if let Some(arm) = m.arms.first() {
-                        self.lower_ui_nodes(&arm.body, env, ops)?;
-                    }
+                    self.lower_match_node(m, env, ops)?;
                 }
                 UiNodeIr::Niche(n) => {
                     self.lower_ui_nodes(&n.body, env, ops)?;
@@ -916,6 +893,192 @@ impl Lowerer {
             }
         }
         Ok(())
+    }
+
+    fn lower_if_node(
+        &mut self,
+        if_node: &mirui_ir::ui::IfNodeIr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        // Static constant folding when the branch is not marked reactive and every
+        // tested condition up to the matching branch is a compile-time constant.
+        if !if_node.reactive {
+            let mut all_const = true;
+            let mut chosen: Option<&[UiNodeIr]> = None;
+            for branch in &if_node.branches {
+                match &branch.condition {
+                    None => {
+                        chosen = Some(&branch.body);
+                        break;
+                    }
+                    Some(cond) => {
+                        if let Ok(ConstValue::Scalar(v, ExprTy::Bool)) = self.eval_const_expr(cond)
+                        {
+                            if v.as_bool().unwrap_or(false) {
+                                chosen = Some(&branch.body);
+                                break;
+                            }
+                        } else {
+                            all_const = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if all_const {
+                if let Some(body) = chosen {
+                    self.lower_ui_nodes(body, env, ops)?;
+                }
+                return Ok(());
+            }
+        }
+
+        // Dynamic / reactive `if` chain: lower every branch gated by `PropId::Visible`.
+        for (idx, branch) in if_node.branches.iter().enumerate() {
+            if branch.body.is_empty() {
+                continue;
+            }
+            let vis_fn = self.compile_if_branch_visible_fn(&if_node.branches, idx, env)?;
+            self.lower_conditional_branch(&branch.body, vis_fn, env, ops)?;
+        }
+        Ok(())
+    }
+
+    fn lower_match_node(
+        &mut self,
+        m: &mirui_ir::ui::MatchNodeIr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        for (idx, arm) in m.arms.iter().enumerate() {
+            if arm.body.is_empty() {
+                continue;
+            }
+            let vis_fn = self.compile_match_arm_visible_fn(m, idx, env)?;
+            self.lower_conditional_branch(&arm.body, vis_fn, env, ops)?;
+        }
+        Ok(())
+    }
+
+    fn lower_conditional_branch(
+        &mut self,
+        body: &[UiNodeIr],
+        vis_fn_idx: u16,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        if body.len() == 1
+            && let UiNodeIr::Widget(w) = &body[0]
+        {
+            self.lower_widget_node(w, env, ops)?;
+            // Attach `Visible` directly to the single root widget before its `PopWidget`
+            // so no extra wrapper node perturbs flex layout.
+            if matches!(ops.last(), Some(BlueprintOp::PopWidget)) {
+                ops.pop();
+                ops.push(BlueprintOp::BindReactiveProp {
+                    prop_id: PropId::Visible as u16,
+                    fn_idx: vis_fn_idx,
+                });
+                ops.push(BlueprintOp::PopWidget);
+                return Ok(());
+            }
+        }
+        ops.push(BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Column as u16,
+        });
+        ops.push(BlueprintOp::BindReactiveProp {
+            prop_id: PropId::Visible as u16,
+            fn_idx: vis_fn_idx,
+        });
+        self.lower_ui_nodes(body, env, ops)?;
+        ops.push(BlueprintOp::PopWidget);
+        Ok(())
+    }
+
+    fn compile_if_branch_visible_fn(
+        &mut self,
+        branches: &[mirui_ir::ui::BranchIr],
+        target_idx: usize,
+        env: &ComposeEnv,
+    ) -> Result<u16, CompileError> {
+        let name = self.next_synth_name(&format!("if_vis_{target_idx}"));
+        let mut fc = FnCompiler::new(self, None, false, ExprTy::Bool);
+        fc.compose_env = Some(env.clone());
+        let mut false_jumps = Vec::new();
+        for prev in &branches[..target_idx] {
+            if let Some(prev_cond) = &prev.condition {
+                fc.compile_expr(prev_cond)?;
+                false_jumps.push(fc.emit(Inst::new(Op::JumpIfTrue, 0, 0)));
+            } else {
+                // An earlier unconditional `else` shadows all later branches.
+                false_jumps.push(fc.emit(Inst::new(Op::Jump, 0, 0)));
+            }
+        }
+        if let Some(cond) = &branches[target_idx].condition {
+            fc.compile_expr(cond)?;
+            fc.emit(Inst::op(Op::ReturnVal));
+        } else {
+            fc.emit(Inst::op(Op::PushTrue));
+            fc.emit(Inst::op(Op::ReturnVal));
+        }
+        let false_pc = fc.code.len();
+        for j in false_jumps {
+            fc.patch_jump(j, false_pc);
+        }
+        fc.emit(Inst::op(Op::PushFalse));
+        fc.emit(Inst::op(Op::ReturnVal));
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
+    }
+
+    fn compile_match_arm_visible_fn(
+        &mut self,
+        m: &mirui_ir::ui::MatchNodeIr,
+        target_idx: usize,
+        env: &ComposeEnv,
+    ) -> Result<u16, CompileError> {
+        let name = self.next_synth_name(&format!("match_vis_{target_idx}"));
+        let mut fc = FnCompiler::new(self, None, false, ExprTy::Bool);
+        fc.compose_env = Some(env.clone());
+        let scrut_ty = fc.compile_expr(&m.scrutinee)?;
+        let scrut_slot = fc.alloc_local("__match_vis_scrut".into(), scrut_ty)?;
+        fc.emit(Inst::new(Op::StoreLocal, scrut_slot, 0));
+
+        let mut ret_false_jumps = Vec::new();
+        for (j, arm) in m.arms.iter().enumerate().take(target_idx + 1) {
+            let mut fail_jumps = Vec::new();
+            let is_wildcard = fc.emit_pat_check(scrut_slot, scrut_ty, &arm.pat, &mut fail_jumps)?;
+            if j < target_idx {
+                // Earlier arm matched -> target arm must be hidden.
+                ret_false_jumps.push(fc.emit(Inst::new(Op::Jump, 0, 0)));
+                let next_pc = fc.code.len();
+                for fj in fail_jumps {
+                    fc.patch_jump(fj, next_pc);
+                }
+                if is_wildcard {
+                    break;
+                }
+            } else {
+                // Target arm matched -> visible!
+                fc.emit(Inst::op(Op::PushTrue));
+                fc.emit(Inst::op(Op::ReturnVal));
+                for fj in fail_jumps {
+                    ret_false_jumps.push(fj);
+                }
+            }
+        }
+
+        let false_pc = fc.code.len();
+        for j in ret_false_jumps {
+            fc.patch_jump(j, false_pc);
+        }
+        fc.emit(Inst::op(Op::PushFalse));
+        fc.emit(Inst::op(Op::ReturnVal));
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
     }
 
     fn eval_walk_iterable(&self, expr: &Expr) -> Result<Vec<ConstValue>, CompileError> {
@@ -1148,16 +1311,24 @@ impl Lowerer {
                     ..
                 } => {
                     if let Some(pid) = prop_id
-                        && let Some(dep) = value.dependencies.first()
+                        && !value.dependencies.is_empty()
                     {
-                        let (dep_axis, dep_named_str) = encode_layout_dep(&mut self.builder, dep);
+                        let dep_count = value.dependencies.len().min(4);
+                        let mut dep_axes = [0u8; 4];
+                        let mut dep_named_strs = [u16::MAX; 4];
+                        for (i, dep) in value.dependencies.iter().take(dep_count).enumerate() {
+                            let (axis, named_str) = encode_layout_dep(&mut self.builder, dep);
+                            dep_axes[i] = axis;
+                            dep_named_strs[i] = named_str;
+                        }
                         let expected = expected_ty_for_prop(*pid);
                         let fn_idx = self.compile_responsive_fn(attr_name, value, env, expected)?;
                         ops.push(BlueprintOp::BindResponsiveProp {
                             prop_id: *pid as u16,
                             fn_idx,
-                            dep_axis,
-                            dep_named_str,
+                            dep_count: dep_count as u8,
+                            dep_axes,
+                            dep_named_strs,
                         });
                     }
                 }
@@ -1433,14 +1604,24 @@ impl Lowerer {
         expected_ty: ExprTy,
     ) -> Result<u16, CompileError> {
         let name = self.next_synth_name(prefix);
+        let mut rewritten = value.clone();
+        let mut replacements = Vec::with_capacity(value.dependencies.len());
+        let mut dep_keys = Vec::with_capacity(value.dependencies.len());
+        for (idx, dep) in value.dependencies.iter().enumerate() {
+            let ident_name = format!("__mirui_layout_dep_{idx}");
+            let ident = syn::Ident::new(&ident_name, dep.span);
+            replacements.push((dep.binding_key(), ident));
+            dep_keys.push((ident_name, idx as u8));
+        }
+        rewritten
+            .rewrite_body(&replacements)
+            .map_err(|e| CompileError::Unsupported {
+                detail: e.to_string(),
+            })?;
         let mut fc = FnCompiler::new(self, None, false, expected_ty);
         fc.compose_env = Some(env.clone());
-        // Map each layout dependency placeholder path to `LoadLayoutValue(idx)`
-        for (idx, dep) in value.dependencies.iter().enumerate() {
-            fc.layout_dep_keys
-                .push((dep.binding_key().display(), idx as u8));
-        }
-        let ty = fc.compile_block_value(&value.body)?;
+        fc.layout_dep_keys = dep_keys;
+        let ty = fc.compile_block_value(&rewritten.body)?;
         if expected_ty == ExprTy::Dimension && ty == ExprTy::Fixed {
             fc.emit(Inst::op(Op::MakeDimensionPx));
         } else if expected_ty == ExprTy::Dimension && ty == ExprTy::I32 {
@@ -1532,7 +1713,8 @@ struct ComposeEnv {
 }
 
 struct LoopTarget {
-    continue_pc: usize,
+    continue_pc: Option<usize>,
+    continue_jumps: Vec<usize>,
     break_jumps: Vec<usize>,
 }
 
@@ -1718,22 +1900,29 @@ impl<'a> FnCompiler<'a> {
                 Ok(ExprTy::Unit)
             }
             Expr::Continue(_) => {
-                if let Some(loop_ctx) = self.loops.last() {
-                    let target = loop_ctx.continue_pc as u16;
-                    self.emit(Inst::new(Op::Jump, 0, target));
+                if let Some(continue_pc) = self.loops.last().map(|l| l.continue_pc) {
+                    if let Some(target) = continue_pc {
+                        self.emit(Inst::new(Op::Jump, 0, target as u16));
+                    } else {
+                        let jmp = self.emit(Inst::new(Op::Jump, 0, 0));
+                        if let Some(loop_ctx) = self.loops.last_mut() {
+                            loop_ctx.continue_jumps.push(jmp);
+                        }
+                    }
                 }
                 Ok(ExprTy::Unit)
             }
             Expr::Return(ret) => {
+                let self_slot = self.self_model.as_ref().map_or(0xff, |&(_, slot)| slot);
                 if let Some(val_expr) = &ret.expr {
                     self.compile_expr(val_expr)?;
                     if self.mut_self {
-                        self.emit(Inst::new(Op::ModelCommit, 0xff, 0));
+                        self.emit(Inst::new(Op::ModelCommit, self_slot, 0));
                     }
                     self.emit(Inst::op(Op::ReturnVal));
                 } else {
                     if self.mut_self {
-                        self.emit(Inst::new(Op::ModelCommit, 0xff, 0));
+                        self.emit(Inst::new(Op::ModelCommit, self_slot, 0));
                     }
                     self.emit(Inst::op(Op::Return));
                 }
@@ -1809,12 +1998,8 @@ impl<'a> FnCompiler<'a> {
     fn compile_path(&mut self, path: &ExprPath) -> Result<ExprTy, CompileError> {
         let name = path_to_string(&path.path);
 
-        // 1. Check layout dependency placeholder (from `@(width)` / `@(id(x).width)`)
-        if let Some(&(_, dep_idx)) = self
-            .layout_dep_keys
-            .iter()
-            .find(|(k, _)| k == &name || name.contains("layout_dep"))
-        {
+        // 1. Check layout dependency placeholder (rewritten from `@(width)` / `@(id(x).width)`)
+        if let Some(&(_, dep_idx)) = self.layout_dep_keys.iter().find(|(k, _)| k == &name) {
             self.emit(Inst::new(Op::LoadLayoutValue, dep_idx, 0));
             return Ok(ExprTy::Fixed);
         }
@@ -1870,23 +2055,11 @@ impl<'a> FnCompiler<'a> {
         };
         let fname = field_ident.to_string();
 
-        // Check layout placeholder like `id(panel).width`
-        if !self.layout_dep_keys.is_empty() {
-            let full = quote::quote!(#f).to_string().replace(' ', "");
-            if let Some(&(_, dep_idx)) = self.layout_dep_keys.iter().find(|(k, _)| {
-                let kn = k.replace(' ', "");
-                full.ends_with(&kn) || kn.ends_with(&fname)
-            }) {
-                self.emit(Inst::new(Op::LoadLayoutValue, dep_idx, 0));
-                return Ok(ExprTy::Fixed);
-            }
-        }
-
         // `self.field` inside #[model] impl
         if let Expr::Path(p) = f.base.as_ref() {
             let base = path_to_string(&p.path);
             if base == "self"
-                && let Some((ref mname, _)) = self.self_model
+                && let Some((ref mname, slot_idx)) = self.self_model
             {
                 let (fidx, fty) = self
                     .lowerer
@@ -1901,7 +2074,7 @@ impl<'a> FnCompiler<'a> {
                 } else {
                     Op::ModelLoadField
                 };
-                self.emit(Inst::new(op, 0xff, fidx));
+                self.emit(Inst::new(op, slot_idx, fidx));
                 return Ok(fty);
             }
 
@@ -1930,15 +2103,15 @@ impl<'a> FnCompiler<'a> {
             {
                 match binding {
                     ModelBinding::Local(mname) => {
-                        let (fidx, fty) = self
+                        let (slot_idx, (fidx, fty)) = self
                             .lowerer
                             .models
                             .get(&mname)
-                            .and_then(|m| m.fields.get(&fname).copied())
+                            .and_then(|m| m.fields.get(&fname).copied().map(|f| (m.slot_index, f)))
                             .ok_or_else(|| CompileError::UndefinedSymbol {
                                 name: format!("{mname}.{fname}"),
                             })?;
-                        self.emit(Inst::new(Op::ModelLoadField, 0xff, fidx));
+                        self.emit(Inst::new(Op::ModelLoadField, slot_idx, fidx));
                         return Ok(fty);
                     }
                     ModelBinding::Host(_mname, imp_idx) => {
@@ -1990,8 +2163,12 @@ impl<'a> FnCompiler<'a> {
         let lt = self.compile_expr(&bin.left)?;
         let rt = self.compile_expr(&bin.right)?;
         let is_fixed = lt == ExprTy::Fixed || rt == ExprTy::Fixed;
-        if is_fixed && lt != ExprTy::Fixed {
-            // Convert RHS/LHS carefully: if only left is int, we'd need swap; for RHS int, FixedFromInt directly.
+        if is_fixed && lt != ExprTy::Fixed && matches!(lt, ExprTy::I32 | ExprTy::U32) {
+            // Stack has [left: int, right: Fixed]; spill right, widen left, reload right.
+            let tmp_r = self.alloc_local(format!("__fix_r_{}", self.next_local), rt)?;
+            self.emit(Inst::new(Op::StoreLocal, tmp_r, 0));
+            self.emit(Inst::op(Op::FixedFromInt));
+            self.emit(Inst::new(Op::LoadLocal, tmp_r, 0));
         }
         if is_fixed && rt != ExprTy::Fixed && matches!(rt, ExprTy::I32 | ExprTy::U32) {
             self.emit(Inst::op(Op::FixedFromInt));
@@ -2106,7 +2283,7 @@ impl<'a> FnCompiler<'a> {
                 let fname = field_ident.to_string();
                 if let Expr::Path(p) = f.base.as_ref()
                     && path_to_string(&p.path) == "self"
-                    && let Some((ref mname, _)) = self.self_model
+                    && let Some((ref mname, slot_idx)) = self.self_model
                 {
                     let (fidx, _) = self
                         .lowerer
@@ -2116,7 +2293,7 @@ impl<'a> FnCompiler<'a> {
                         .ok_or_else(|| CompileError::UndefinedSymbol {
                             name: format!("{mname}.{fname}"),
                         })?;
-                    self.emit(Inst::new(Op::ModelStoreField, 0xff, fidx));
+                    self.emit(Inst::new(Op::ModelStoreField, slot_idx, fidx));
                     return Ok(());
                 }
                 Err(CompileError::Unsupported {
@@ -2276,18 +2453,18 @@ impl<'a> FnCompiler<'a> {
                     return Ok(ret_ty);
                 }
                 if mc.args.is_empty()
-                    && let Some(&(fidx, fty)) = self
+                    && let Some((slot_idx, (fidx, fty))) = self
                         .lowerer
                         .models
                         .get(&model_name)
-                        .and_then(|m| m.fields.get(&mname))
+                        .and_then(|m| m.fields.get(&mname).copied().map(|f| (m.slot_index, f)))
                 {
                     let op = if self.mut_self {
                         Op::ModelLoadFieldUntracked
                     } else {
                         Op::ModelLoadField
                     };
-                    self.emit(Inst::new(op, 0xff, fidx));
+                    self.emit(Inst::new(op, slot_idx, fidx));
                     return Ok(fty);
                 }
             }
@@ -2550,7 +2727,8 @@ impl<'a> FnCompiler<'a> {
         self.compile_expr(&w.cond)?;
         let jmp_exit = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
         self.loops.push(LoopTarget {
-            continue_pc: loop_start,
+            continue_pc: Some(loop_start),
+            continue_jumps: Vec::new(),
             break_jumps: vec![jmp_exit],
         });
         let body_ty = self.compile_block_value(&w.body)?;
@@ -2603,14 +2781,19 @@ impl<'a> FnCompiler<'a> {
         };
         self.emit(Inst::op(cmp));
         let jmp_exit = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
-        // Reserve continue target at increment block (patched below)
         self.loops.push(LoopTarget {
-            continue_pc: cond_pc,
+            continue_pc: None,
+            continue_jumps: Vec::new(),
             break_jumps: vec![jmp_exit],
         });
         let body_ty = self.compile_block_value(&fl.body)?;
         if body_ty != ExprTy::Unit {
             self.emit(Inst::op(Op::Pop));
+        }
+        let inc_pc = self.code.len();
+        let continue_jumps = core::mem::take(&mut self.loops.last_mut().unwrap().continue_jumps);
+        for j in continue_jumps {
+            self.patch_jump(j, inc_pc);
         }
         // i += 1
         self.emit(Inst::new(Op::LoadLocal, iter_slot, 0));

@@ -308,3 +308,285 @@ fn denylist_rejects_forbidden_rust_constructs() {
         );
     }
 }
+
+#[test]
+fn multi_model_slot_routing_keeps_each_model_isolated() {
+    let src = r#"
+        #[model(export)]
+        pub struct Alpha {
+            #[observe]
+            pub value: i32,
+        }
+
+        #[model]
+        impl Alpha {
+            pub fn new() -> Self { Self { value: 10 } }
+            pub fn add(&mut self, delta: i32) { self.value += delta; }
+        }
+
+        #[model(export)]
+        pub struct Beta {
+            #[observe]
+            pub value: i32,
+        }
+
+        #[model]
+        impl Beta {
+            pub fn new() -> Self { Self { value: 100 } }
+            pub fn add(&mut self, delta: i32) { self.value += delta; }
+        }
+
+        #[compose(export)]
+        pub fn dual_panel(a: model!(Alpha), b: model!(Beta)) {
+            ui! {
+                Column {
+                    Text (id: "alpha_lbl", capacity: 16, ${ format_args!("A={}", a.value()) })
+                    Text (id: "beta_lbl", capacity: 16, ${ format_args!("B={}", b.value()) })
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile multi-model");
+    let alpha_add = out.summary.models[0].methods[0].fn_idx;
+    let beta_add = out.summary.models[1].methods[0].fn_idx;
+
+    let mut app = App::headless(240, 120);
+    let root = app.spawn_root().id();
+    let module_id = VmRuntime::load_mirx(&mut app.world, Rc::from(out.mirx_bytes)).expect("load");
+    VmRuntime::mount(&mut app.world, root, module_id, "dual_panel", &[]).expect("mount");
+    app.step();
+
+    let text_of = |world: &mirui::ecs::World, name: &str| {
+        let e = world.resource::<IdMap>()?.get(name)?;
+        world.get::<Text>(e).map(|t| t.resolve(None).into_owned())
+    };
+    assert_eq!(text_of(&app.world, "alpha_lbl").as_deref(), Some("A=10"));
+    assert_eq!(text_of(&app.world, "beta_lbl").as_deref(), Some("B=100"));
+
+    // Mutate Beta only: Alpha must remain 10, Beta becomes 107.
+    VmRuntime::call(
+        &mut app.world,
+        module_id,
+        mirvm::runtime::FnId(beta_add),
+        &[Val::i32(7)],
+    )
+    .expect("beta add");
+    mirui::core::reactive::flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "alpha_lbl").as_deref(), Some("A=10"));
+    assert_eq!(text_of(&app.world, "beta_lbl").as_deref(), Some("B=107"));
+
+    // Mutate Alpha only: Beta must remain 107, Alpha becomes 15.
+    VmRuntime::call(
+        &mut app.world,
+        module_id,
+        mirvm::runtime::FnId(alpha_add),
+        &[Val::i32(5)],
+    )
+    .expect("alpha add");
+    mirui::core::reactive::flush_signal_dirty(&mut app.world);
+    assert_eq!(text_of(&app.world, "alpha_lbl").as_deref(), Some("A=15"));
+    assert_eq!(text_of(&app.world, "beta_lbl").as_deref(), Some("B=107"));
+}
+
+#[test]
+fn for_loop_continue_and_left_int_fixed_arithmetic() {
+    let src = r#"
+        #[model(export)]
+        pub struct Calc {
+            #[observe]
+            pub sum: i32,
+            #[observe]
+            pub scaled: i32,
+            #[observe]
+            pub diff: i32,
+        }
+
+        #[model]
+        impl Calc {
+            pub fn new() -> Self {
+                Self { sum: 0, scaled: 0, diff: 0 }
+            }
+
+            pub fn run(&mut self) {
+                let mut acc: i32 = 0;
+                for i in 0..10 {
+                    if i % 2 == 0 {
+                        continue;
+                    }
+                    acc += i;
+                }
+                self.sum = acc;
+                let f: Fixed = Fixed::from_int(7);
+                let prod: Fixed = 2 * f;
+                self.scaled = prod.to_int();
+                let rem: Fixed = 100 - Fixed::from_int(35);
+                self.diff = rem.to_int();
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile calc");
+    let run_fn = out.summary.models[0].methods[0].fn_idx;
+
+    let mut app = App::headless(120, 60);
+    let module_id = VmRuntime::load_mirx(&mut app.world, Rc::from(out.mirx_bytes)).expect("load");
+    VmRuntime::call(&mut app.world, module_id, mirvm::runtime::FnId(run_fn), &[])
+        .expect("run should terminate without hitting fuel limit");
+
+    let rt = app.world.resource::<VmRuntime>().unwrap();
+    let slot_id = rt.module_model_slots(module_id).unwrap()[0];
+    let slot = rt.get_model_slot(slot_id).unwrap();
+    assert_eq!(slot.load_untracked(0).unwrap().as_i32().unwrap(), 25);
+    assert_eq!(slot.load_untracked(1).unwrap().as_i32().unwrap(), 14);
+    assert_eq!(slot.load_untracked(2).unwrap().as_i32().unwrap(), 65);
+}
+
+#[test]
+fn multi_dependency_responsive_layout_evaluates_all_dependencies() {
+    let src = r#"
+        #[compose(export)]
+        pub fn multi_dep_layout() {
+            ui! {
+                Column (frame: (320, 200)) {
+                    Column (id: "box_a", frame: (120, 40)) {}
+                    Column (id: "box_b", frame: (80, 55)) {}
+                    Column (
+                        id: "combined",
+                        width: @(id(box_a).width, id(box_b).height) { box_a.width + box_b.height },
+                        height: 20
+                    ) {}
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile multi-dep layout");
+    let mut app = App::headless(320, 200);
+    let root = app.spawn_root().id();
+    let module_id = VmRuntime::load_mirx(&mut app.world, Rc::from(out.mirx_bytes)).expect("load");
+    VmRuntime::mount(&mut app.world, root, module_id, "multi_dep_layout", &[]).expect("mount");
+    app.step();
+    app.step();
+
+    let combined = app
+        .world
+        .resource::<IdMap>()
+        .and_then(|m| m.get("combined"))
+        .expect("combined");
+    assert_eq!(
+        app.world.get::<Style>(combined).map(|s| s.layout.width),
+        Some(Dimension::px(175))
+    );
+    assert_eq!(
+        app.world.get::<ComputedRect>(combined).map(|r| r.0.w),
+        Some(Fixed::from_int(175))
+    );
+}
+
+#[test]
+fn reactive_if_and_match_branches_toggle_visibility_without_remount() {
+    let src = r#"
+        #[model(export)]
+        pub struct Router {
+            #[observe]
+            pub mode: i32,
+        }
+
+        #[model]
+        impl Router {
+            pub fn new() -> Self { Self { mode: 0 } }
+            pub fn set_mode(&mut self, next: i32) { self.mode = next; }
+        }
+
+        #[compose(export)]
+        pub fn branch_view(r: model!(Router)) {
+            ui! {
+                Column {
+                    if ${ r.mode() == 0 } {
+                        Text (id: "if_zero", "IF_0")
+                    } elif ${ r.mode() == 1 } {
+                        Text (id: "if_one", "IF_1")
+                    } else {
+                        Text (id: "if_else", "IF_ELSE")
+                    }
+                    match ${ r.mode() } {
+                        0 => { Text (id: "m_zero", "M_0") }
+                        1 | 2 => { Text (id: "m_one_two", "M_12") }
+                        _ => { Text (id: "m_other", "M_OTHER") }
+                    }
+                }
+            }
+        }
+    "#;
+
+    let out = compile_str(src, &CompileOptions::default()).expect("compile reactive branches");
+    let set_mode_fn = out.summary.models[0].methods[0].fn_idx;
+
+    let mut app = App::headless(240, 160);
+    let root = app.spawn_root().id();
+    let module_id = VmRuntime::load_mirx(&mut app.world, Rc::from(out.mirx_bytes)).expect("load");
+    VmRuntime::mount(&mut app.world, root, module_id, "branch_view", &[]).expect("mount");
+    app.step();
+
+    let is_visible = |world: &mirui::ecs::World, name: &str| {
+        let e = world.resource::<IdMap>().unwrap().get(name).unwrap();
+        !world.has::<mirui::ui::Hidden>(e)
+    };
+
+    // mode = 0
+    assert!(is_visible(&app.world, "if_zero"));
+    assert!(!is_visible(&app.world, "if_one"));
+    assert!(!is_visible(&app.world, "if_else"));
+    assert!(is_visible(&app.world, "m_zero"));
+    assert!(!is_visible(&app.world, "m_one_two"));
+    assert!(!is_visible(&app.world, "m_other"));
+
+    // mode = 1
+    VmRuntime::call(
+        &mut app.world,
+        module_id,
+        mirvm::runtime::FnId(set_mode_fn),
+        &[Val::i32(1)],
+    )
+    .expect("set_mode(1)");
+    mirui::core::reactive::flush_signal_dirty(&mut app.world);
+    assert!(!is_visible(&app.world, "if_zero"));
+    assert!(is_visible(&app.world, "if_one"));
+    assert!(!is_visible(&app.world, "if_else"));
+    assert!(!is_visible(&app.world, "m_zero"));
+    assert!(is_visible(&app.world, "m_one_two"));
+    assert!(!is_visible(&app.world, "m_other"));
+
+    // mode = 2 (if -> else, match -> 1 | 2)
+    VmRuntime::call(
+        &mut app.world,
+        module_id,
+        mirvm::runtime::FnId(set_mode_fn),
+        &[Val::i32(2)],
+    )
+    .expect("set_mode(2)");
+    mirui::core::reactive::flush_signal_dirty(&mut app.world);
+    assert!(!is_visible(&app.world, "if_zero"));
+    assert!(!is_visible(&app.world, "if_one"));
+    assert!(is_visible(&app.world, "if_else"));
+    assert!(!is_visible(&app.world, "m_zero"));
+    assert!(is_visible(&app.world, "m_one_two"));
+    assert!(!is_visible(&app.world, "m_other"));
+
+    // mode = 9 (if -> else, match -> _)
+    VmRuntime::call(
+        &mut app.world,
+        module_id,
+        mirvm::runtime::FnId(set_mode_fn),
+        &[Val::i32(9)],
+    )
+    .expect("set_mode(9)");
+    mirui::core::reactive::flush_signal_dirty(&mut app.world);
+    assert!(!is_visible(&app.world, "if_zero"));
+    assert!(!is_visible(&app.world, "if_one"));
+    assert!(is_visible(&app.world, "if_else"));
+    assert!(!is_visible(&app.world, "m_zero"));
+    assert!(!is_visible(&app.world, "m_one_two"));
+    assert!(is_visible(&app.world, "m_other"));
+}

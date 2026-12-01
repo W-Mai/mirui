@@ -384,8 +384,9 @@ fn responsive_layout_binding_updates_from_mirvm() {
         BlueprintOp::BindResponsiveProp {
             prop_id: PropId::Width as u16,
             fn_idx: calc_fn,
-            dep_axis: 0,
-            dep_named_str: panel_name,
+            dep_count: 1,
+            dep_axes: [0, 0, 0, 0],
+            dep_named_strs: [panel_name, u16::MAX, u16::MAX, u16::MAX],
         },
         BlueprintOp::PopWidget,
         BlueprintOp::PopWidget,

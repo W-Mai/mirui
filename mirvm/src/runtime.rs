@@ -140,9 +140,12 @@ impl VmRuntime {
         }
     }
 
-    /// Create a runtime pre-populated with mirui's default widget and event registrations.
+    /// Create a runtime pre-populated with mirui's default widget and event registrations
+    /// when the `builtins` feature is enabled (empty otherwise).
     pub fn new() -> Self {
+        #[allow(unused_mut)]
         let mut rt = Self::empty();
+        #[cfg(feature = "builtins")]
         crate::builtins::register_defaults(&mut rt.registry);
         rt
     }
@@ -423,7 +426,16 @@ impl VmRuntime {
             }
         }
 
-        // 5. Swap bytecode & assets (unloading obsolete assets).
+        // 5. Refresh exported compose table, swap bytecode & assets (unloading obsolete assets).
+        self.registry.unregister_module_exports(module_id);
+        for i in 0..new_view.export_count() {
+            if let Some(exp) = new_view.get_export(i)
+                && exp.kind == crate::format::ExportKind::Compose
+                && let Some(ename) = new_view.get_str(exp.name_str_idx)
+            {
+                self.registry.register_module_compose(ename, module_id);
+            }
+        }
         let old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
         self.modules[mod_pos].mrvm_bytes = new_mrvm_rc;
         self.modules[mod_pos].model_slots = updated_slots;
@@ -695,29 +707,41 @@ impl VmRuntime {
                 BlueprintOp::BindResponsiveProp {
                     prop_id,
                     fn_idx,
-                    dep_axis,
-                    dep_named_str,
+                    dep_count,
+                    dep_axes,
+                    dep_named_strs,
                 } => {
-                    let axis = if dep_axis == 0 {
-                        LayoutAxis::Width
-                    } else {
-                        LayoutAxis::Height
-                    };
-                    let dep = if dep_named_str == u16::MAX {
-                        LayoutDependency::container(axis)
-                    } else {
-                        let name = view.get_str(dep_named_str).ok_or(VmError::TypeMismatch)?;
-                        LayoutDependency::named_dynamic(String::from(name), axis)
-                    };
+                    let count = usize::from(dep_count.min(4));
+                    let mut deps = Vec::with_capacity(count);
+                    for i in 0..count {
+                        let axis = if dep_axes[i] == 0 {
+                            LayoutAxis::Width
+                        } else {
+                            LayoutAxis::Height
+                        };
+                        let dep = if dep_named_strs[i] == u16::MAX {
+                            LayoutDependency::container(axis)
+                        } else {
+                            let name = view
+                                .get_str(dep_named_strs[i])
+                                .ok_or(VmError::TypeMismatch)?;
+                            LayoutDependency::named_dynamic(String::from(name), axis)
+                        };
+                        deps.push(dep);
+                    }
                     let fn_id = FnId(fn_idx);
                     // Dynamic LayoutBinding closure captures ONLY Copy IDs!
                     let binding =
-                        LayoutBinding::dynamic(&[dep][..], move |world, entity, values| {
+                        LayoutBinding::dynamic(&deps[..], move |world, entity, values| {
                             let mut changed = false;
                             let _ =
                                 world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
                                     let mut layout_values = [Fixed::ZERO; 4];
-                                    layout_values[0] = values.get(0);
+                                    for (i, slot) in
+                                        layout_values.iter_mut().take(count).enumerate()
+                                    {
+                                        *slot = values.get(i);
+                                    }
                                     let ctx = ExecContext {
                                         layout_values,
                                         event_fields: [Val::UNIT; 4],
