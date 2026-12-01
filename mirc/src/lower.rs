@@ -1122,12 +1122,23 @@ impl Lowerer {
                     ..
                 } => {
                     if let Some(pid) = prop_id {
-                        let expected = expected_ty_for_prop(*pid);
-                        let fn_idx = self.compile_expr_fn(attr_name, expr, env, expected, None)?;
-                        ops.push(BlueprintOp::BindReactiveProp {
-                            prop_id: *pid as u16,
-                            fn_idx,
-                        });
+                        if *pid == PropId::TextContent {
+                            let fn_idx =
+                                self.compile_expr_fn(attr_name, expr, env, ExprTy::Str, None)?;
+                            let cap = if text_capacity > 0 { text_capacity } else { 64 };
+                            ops.push(BlueprintOp::BindReactiveText {
+                                fn_idx,
+                                capacity: cap,
+                            });
+                        } else {
+                            let expected = expected_ty_for_prop(*pid);
+                            let fn_idx =
+                                self.compile_expr_fn(attr_name, expr, env, expected, None)?;
+                            ops.push(BlueprintOp::BindReactiveProp {
+                                prop_id: *pid as u16,
+                                fn_idx,
+                            });
+                        }
                     }
                 }
                 WidgetAttrIr::ResponsiveProp {

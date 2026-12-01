@@ -10,6 +10,7 @@ pub enum VerifyError {
     BadMagic,
     UnsupportedVersion { major: u16, minor: u16 },
     AbiFingerprintMismatch { expected: u64, found: u64 },
+    ChecksumMismatch { expected: u32, actual: u32 },
     CapabilityDenied { required: u32, allowed: u32 },
     InvalidSectionTable,
     SectionOutOfBounds { section: u16 },

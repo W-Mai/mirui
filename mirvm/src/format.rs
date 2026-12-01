@@ -939,7 +939,7 @@ pub fn verify_module<'a>(
     bytes: &'a [u8],
     limits: &VerifyLimits,
 ) -> Result<ModuleView<'a>, VerifyError> {
-    if bytes.len() < MRVM_HEADER_LEN {
+    if bytes.len() < MRVM_HEADER_LEN + 4 {
         return Err(VerifyError::Truncated);
     }
     if bytes[..4] != MODULE_MAGIC {
@@ -956,6 +956,15 @@ pub fn verify_module<'a>(
         return Err(VerifyError::AbiFingerprintMismatch {
             expected: expected_abi,
             found: abi_fingerprint,
+        });
+    }
+    let payload_end = bytes.len() - 4;
+    let stored_crc = read_u32(bytes, payload_end).ok_or(VerifyError::Truncated)?;
+    let actual_crc = crc32_ieee(&bytes[..payload_end]);
+    if stored_crc != actual_crc {
+        return Err(VerifyError::ChecksumMismatch {
+            expected: stored_crc,
+            actual: actual_crc,
         });
     }
     let capabilities = CapabilityMask(read_u32(bytes, 16).ok_or(VerifyError::Truncated)?);
@@ -1469,6 +1478,8 @@ impl ModuleBuilder {
             }
             out.extend_from_slice(data);
         }
+        let crc = crc32_ieee(&out);
+        out.extend_from_slice(&crc.to_le_bytes());
         out
     }
 
@@ -1698,4 +1709,16 @@ impl ModuleBuilder {
         }
         out
     }
+}
+
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
 }
