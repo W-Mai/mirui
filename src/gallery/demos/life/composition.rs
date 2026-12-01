@@ -16,7 +16,7 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
             bg_color: ColorToken::Surface,
             width: Dimension::FULL,
             padding: 14,
-            row_gap: 10,
+            gap: 10,
             style: StylePreset::CENTER
         ) {
             Row (
@@ -24,9 +24,9 @@ pub fn build_widgets(view_w: u16, view_h: u16) {
                 frame: (Dimension::FULL, 44),
                 max_width: 760,
                 align: AlignItems::Center,
-                column_gap: 10
+                gap: 10
             ) {
-                Column (grow: 1, row_gap: 2) {
+                Column (grow: 1, gap: 2) {
                     Text (
                         "Cellular field",
                         frame: (Dimension::FULL, 24),

@@ -30,7 +30,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             style: centered_sample(),
-            row_gap: 12
+            gap: 12
         ) {
             Text (
                 "Signal form",
@@ -54,7 +54,7 @@ pub fn build_widgets() {
                 style: form_width(),
                 height: 38,
                 align: AlignItems::Center,
-                column_gap: 10
+                gap: 10
             ) {
                 Checkbox (
                     frame: 24,

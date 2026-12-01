@@ -40,7 +40,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                 top: 34,
                 frame: (253, 252),
                 padding: 10,
-                row_gap: 4,
+                gap: 4,
                 bg_color: Color::rgb(34, 47, 37),
                 border: (Color::rgb(217, 248, 138), 1),
                 border_radius: 9
@@ -74,7 +74,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label_start()
                 )
-                Row (height: 20, column_gap: 8) {
+                Row (height: 20, gap: 8) {
                     Button (
                         "",
                         size: ButtonSize::Custom,
@@ -131,7 +131,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         border_radius: 5
                     ) on Tap { model.set_color(4); }
                 }
-                Row (height: 24, align: AlignItems::Center, column_gap: 6) {
+                Row (height: 24, align: AlignItems::Center, gap: 6) {
                     Text (
                         tr!(en : "PITCH", zh : "音高"),
                         frame: (50, 18),
@@ -174,7 +174,7 @@ pub(super) fn marble_inspector(model: model!(MarbleModel)) -> Entity {
                         border_radius: 5
                     ) on Tap { model.adjust_pitch(1); }
                 }
-                Row (height: 24, align: AlignItems::Center, column_gap: 6) {
+                Row (height: 24, align: AlignItems::Center, gap: 6) {
                     Text (
                         tr!(en : "SOUND", zh : "音色"),
                         frame: (50, 18),

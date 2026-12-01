@@ -155,7 +155,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             padding: 16,
-            row_gap: 6,
+            gap: 6,
             bg_color: ColorToken::Surface
         ) {
             Text (
@@ -175,7 +175,7 @@ pub fn build_widgets() {
             Column (
                 grow: 1,
                 padding: 14,
-                row_gap: 2,
+                gap: 2,
                 justify: JustifyContent::SpaceBetween,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18,

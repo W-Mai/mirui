@@ -84,20 +84,20 @@ fn contents(view: &Snapshot, state: model!(DisplayState), metrics: Metrics) -> E
                 grow: 1,
                 min_height: 0,
                 padding: metrics.page_padding(),
-                row_gap: metrics.gap
+                gap: metrics.gap
             ) {
                 backdrop (Margins)
                 Column (
                     grow: 1,
                     min_height: 0,
-                    row_gap: if page == Page::Lobby { 0 } else { metrics.gap }
+                    gap: if page == Page::Lobby { 0 } else { metrics.gap }
                 ) {
                     if page != Page::Games {
                         Row (
                             height: if page == Page::Lobby { 0 } else { i32::from(metrics.title) + 8 },
                             shrink: 0,
                             align: AlignItems::Center,
-                            column_gap: metrics.gap
+                            gap: metrics.gap
                         ) {
                             Text (
                                 text: ${ if page == Page::Lobby { String::new() } else { state.heading() } },

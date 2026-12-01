@@ -77,7 +77,7 @@ pub(super) fn editing_key(
 #[crate::compose]
 pub(super) fn panel(keyboard: model!(Keyboard)) -> Entity {
     ui! {
-        Column (row_gap: 8) [
+        Column (gap: 8) [
             PointerFocus::Preserve,
         ] {
             Text (
@@ -86,12 +86,12 @@ pub(super) fn panel(keyboard: model!(Keyboard)) -> Entity {
                 font_size: 12,
                 text_color: ColorToken::Primary
             )
-            Row (height: 32, column_gap: 8) {
+            Row (height: 32, gap: 8) {
                 Button (id: "ime_software", width: 112, text: "Screen") on Tap { commands!().text_input().set_mode(TextInputMode::Software); }
                 Button (id: "ime_native", width: 112, text: "System") on Tap { commands!().text_input().set_mode(TextInputMode::Native); }
                 Text (text: ${ keyboard.spelling() }, capacity: 2, grow: 1)
             }
-            Row (height: 36, column_gap: 8) {
+            Row (height: 36, gap: 8) {
                 Button (id: "ime_n", width: 48, text: "n") on Tap {
                     if let Some(session) = keyboard.session() {
                         keyboard.type_n();

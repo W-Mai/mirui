@@ -31,7 +31,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             style: centered_sample(),
-            row_gap: 8
+            gap: 8
         ) {
             Text (
                 "Value",

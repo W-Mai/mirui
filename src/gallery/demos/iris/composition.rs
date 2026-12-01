@@ -79,7 +79,7 @@ fn compose_notice(model: model!(IrisState), width: i32) -> Entity {
             Row (
                 frame: (width, 30),
                 padding: 6,
-                column_gap: 6,
+                gap: 6,
                 style: StylePreset::CENTER,
                 bg_color: BG,
                 border: (BORDER, 1),
@@ -108,7 +108,7 @@ fn compose_brand(compact: bool) -> Entity {
         Row (
             frame: (if compact { 150 } else { 170 }, 28),
             align: AlignItems::Center,
-            column_gap: 8
+            gap: 8
         ) {
             View (frame: (if compact { 22 } else { 24 }, if compact { 22 } else { 24 })) [
                 MiruiMark,
@@ -131,7 +131,7 @@ fn compose_status(compact: bool) -> Entity {
             frame: (if compact { 86 } else { 250 }, 28),
             align: AlignItems::Center,
             justify: JustifyContent::FlexEnd,
-            column_gap: 6
+            gap: 6
         ) {
             View (frame: 7, bg_color: OK, border_radius: 4)
             Text ("Connected", font_size: 12, text_color: MUTED, paragraph: label())
@@ -152,7 +152,7 @@ fn compose_exposure_modes(model: model!(IrisState)) -> Entity {
         Row (
             frame: (98, 24),
             padding: 2,
-            column_gap: 2,
+            gap: 2,
             bg_color: BG,
             border_radius: 7
         ) {
@@ -179,7 +179,7 @@ fn compose_focus_modes(model: model!(IrisState)) -> Entity {
         Row (
             frame: (78, 24),
             padding: 2,
-            column_gap: 2,
+            gap: 2,
             bg_color: BG,
             border_radius: 7
         ) {
@@ -206,7 +206,7 @@ fn compose_capture_modes(model: model!(IrisState)) -> Entity {
         Row (
             frame: (118, 24),
             padding: 2,
-            column_gap: 2,
+            gap: 2,
             bg_color: BG,
             border_radius: 7
         ) {
@@ -230,7 +230,7 @@ fn compose_capture_modes(model: model!(IrisState)) -> Entity {
 #[compose]
 fn compose_value(name: &'static str, value: &'static str, size: u16) -> Entity {
     ui! {
-        Column (grow: 1, row_gap: 4) {
+        Column (grow: 1, gap: 4) {
             Text (name, font_size: 11, text_color: MUTED, paragraph: label())
             Text (value, font_size: size, text_color: TEXT, paragraph: label())
         }
@@ -240,8 +240,8 @@ fn compose_value(name: &'static str, value: &'static str, size: u16) -> Entity {
 #[compose]
 fn compose_values(model: model!(IrisState), size: u16) -> Entity {
     ui! {
-        Row (frame: (Dimension::FULL, i32::from(size) + 22), column_gap: 8) {
-            Column (grow: 1, row_gap: 4) {
+        Row (frame: (Dimension::FULL, i32::from(size) + 22), gap: 8) {
+            Column (grow: 1, gap: 4) {
                 Text ("Aperture", font_size: 11, text_color: MUTED, paragraph: label())
                 Text (
                     text: ${ format_args!("f/{}", third_label(model.aperture_third())) },
@@ -260,7 +260,7 @@ fn compose_values(model: model!(IrisState), size: u16) -> Entity {
 #[compose]
 fn compose_meter(model: model!(IrisState)) -> Entity {
     ui! {
-        Column (frame: (Dimension::FULL, 44), row_gap: 2) {
+        Column (frame: (Dimension::FULL, 44), gap: 2) {
             View (frame: (Dimension::FULL, 30)) [
                 ExposureMeter {
                     model: model.clone(),
@@ -290,7 +290,7 @@ fn compose_exposure(model: model!(IrisState)) -> Entity {
             width: Dimension::FULL,
             height: ${ if model.roomy() { 164 } else { 100 } },
             padding: 14,
-            row_gap: 12
+            gap: 12
         ) {
             Row (height: 24, align: AlignItems::Center) {
                 Text ("Exposure", grow: 1, font_size: 13, text_color: TEXT, paragraph: label())
@@ -307,7 +307,7 @@ fn compose_exposure(model: model!(IrisState)) -> Entity {
 #[compose]
 fn compose_aperture(model: model!(IrisState)) -> Entity {
     ui! {
-        Column (frame: (Dimension::FULL, 94), padding: 14, row_gap: 8) {
+        Column (frame: (Dimension::FULL, 94), padding: 14, gap: 8) {
             Row (height: 20, align: AlignItems::Center) {
                 Text ("Aperture", grow: 1, font_size: 13, text_color: TEXT, paragraph: label())
                 Text (
@@ -351,7 +351,7 @@ fn compose_histogram(model: model!(IrisState)) -> Entity {
             grow: 1,
             min_height: 64,
             padding: 14,
-            row_gap: 10,
+            gap: 10,
             align: AlignItems::Stretch
         ) {
             Row (height: 20, align: AlignItems::Center) {
@@ -368,8 +368,8 @@ fn compose_histogram(model: model!(IrisState)) -> Entity {
 #[compose]
 fn compose_focus(model: model!(IrisState)) -> Entity {
     ui! {
-        Column (frame: (Dimension::FULL, 98), padding: 14, row_gap: 8) {
-            Row (height: 24, align: AlignItems::Center, column_gap: 10) {
+        Column (frame: (Dimension::FULL, 98), padding: 14, gap: 8) {
+            Row (height: 24, align: AlignItems::Center, gap: 10) {
                 Text ("Focus", grow: 1, font_size: 13, text_color: TEXT, paragraph: label())
                 Text (
                     text: ${
@@ -418,7 +418,7 @@ fn compose_capture(model: model!(IrisState), size: i32) -> Entity {
                     model: model.clone(),
                 },
             ] on Tap { model.capture(); }
-            Column (width: 92, align: AlignItems::FlexEnd, row_gap: 2) {
+            Column (width: 92, align: AlignItems::FlexEnd, gap: 2) {
                 Text (
                     text: ${
                         match model.capture_mode() {
@@ -453,7 +453,7 @@ fn compose_micro(model: model!(IrisState)) -> Entity {
     id: "iris_micro",
     style: StylePreset::FILL,
     padding: 4,
-    row_gap: 2,
+    gap: 2,
     align: AlignItems::Center
     ) {
                 View (
@@ -489,7 +489,7 @@ fn compose_micro(model: model!(IrisState)) -> Entity {
                         text_color: TEXT,
                         paragraph: label()
                     )
-                    Column (align: AlignItems::FlexEnd, row_gap: 1) {
+                    Column (align: AlignItems::FlexEnd, gap: 1) {
                         Text ("1/250", font_size: 10, text_color: TEXT, paragraph: label())
                         Text ("ISO 100", font_size: 10, text_color: MUTED, paragraph: label())
                     }
@@ -555,7 +555,7 @@ fn compose_portrait(model: model!(IrisState)) -> Entity {
     id: "iris_portrait",
     style: StylePreset::FILL,
     padding: 16,
-    row_gap: 12
+    gap: 12
     ) {
                 Row (
     frame: (Dimension::FULL, 32),
@@ -593,7 +593,7 @@ fn compose_portrait(model: model!(IrisState)) -> Entity {
                 Column (
     frame: (Dimension::FULL, 124),
     padding: 14,
-    row_gap: 12,
+    gap: 12,
     bg_color: PANEL,
     border: (BORDER, 1),
     border_radius: 14
@@ -636,7 +636,7 @@ fn compose_landscape(model: model!(IrisState)) -> Entity {
     width: Dimension::FULL,
     grow: 1,
     padding: 14,
-    column_gap: 14
+    gap: 14
     ) {
                     View (
     id: "iris_landscape_stage",

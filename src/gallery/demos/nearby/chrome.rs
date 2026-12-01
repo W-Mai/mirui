@@ -37,7 +37,7 @@ pub(super) fn header(
                 metrics.header_height()
             },
             shrink: 0,
-            column_gap: metrics.gap + 4,
+            gap: metrics.gap + 4,
             padding: metrics.header_padding(),
             bg_color: DEEP,
             align: AlignItems::Center
@@ -114,7 +114,7 @@ pub(super) fn footer(
         Column (
             height: metrics.footer_height() + metrics.control_gap() + 1,
             shrink: 0,
-            row_gap: metrics.control_gap()
+            gap: metrics.control_gap()
         ) {
             View (height: 1, shrink: 0, bg_color: DIVIDER) {
                 View (
@@ -160,7 +160,7 @@ fn footer_controls(
         Row (
             height: metrics.footer_height(),
             shrink: 0,
-            column_gap: metrics.control_gap(),
+            gap: metrics.control_gap(),
             align: AlignItems::Center
         ) {
             if ${

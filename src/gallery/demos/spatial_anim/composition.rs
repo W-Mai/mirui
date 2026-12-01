@@ -24,7 +24,7 @@ pub fn build_widgets() {
                     left: 12,
                     top: 12,
                     frame: (Dimension::percent(92), 24),
-                    column_gap: 10
+                    gap: 10
                 ) {
                     Text (
                         "Tween",

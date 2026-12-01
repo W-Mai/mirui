@@ -430,7 +430,7 @@ fn compose_banner(game: model!(FoldModel), expedition: model!(ExpeditionUiModel)
             top: 118,
             frame: (200, 60),
             padding: 8,
-            row_gap: 2,
+            gap: 2,
             align: AlignItems::Center,
             bg_color: PANEL,
             border: (LAVENDER, 1),
@@ -485,7 +485,7 @@ fn compose_result_overlay(
                 top: 62,
                 frame: (308, 196),
                 padding: 14,
-                row_gap: 6,
+                gap: 6,
                 align: AlignItems::Center,
                 bg_color: PANEL,
                 border: (LAVENDER, 1),
@@ -527,7 +527,7 @@ fn compose_result_overlay(
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
-                Row (frame: (280, 32), column_gap: 8) {
+                Row (frame: (280, 32), gap: 8) {
                     Button (
                         text: tr!(en : "↻ Retry", zh : "↻ 重来"),
                         size: ButtonSize::Compact,
@@ -589,7 +589,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                 top: 36,
                 frame: (470, 248),
                 padding: 12,
-                row_gap: 6,
+                gap: 6,
                 bg_color: PANEL,
                 border: (GRID, 1),
                 border_radius: 8
@@ -629,7 +629,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label_start()
                 )
-                Row (height: 26, column_gap: 7) {
+                Row (height: 26, gap: 7) {
                     View (id: "fold_map_chapter_0", grow: 1, height: 25) {
                         chapter_tab (expedition, 0)
                     }
@@ -667,7 +667,7 @@ fn compose_map_overlay(game: model!(FoldModel), expedition: model!(ExpeditionUiM
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label_start()
                 )
-                Row (height: 58, column_gap: 7) {
+                Row (height: 58, gap: 7) {
                     View (id: "fold_map_level_0", grow: 1, height: 57) {
                         map_level_button (game, expedition, 0)
                     }
@@ -730,7 +730,7 @@ fn compose_rules_overlay(expedition: model!(ExpeditionUiModel)) -> Entity {
                 top: 44,
                 frame: (456, 232),
                 padding: 14,
-                row_gap: 7,
+                gap: 7,
                 bg_color: PANEL,
                 border: (LAVENDER, 1),
                 border_radius: 9
@@ -830,7 +830,7 @@ fn compose_briefing_overlay(
                 top: 58,
                 frame: (416, 204),
                 padding: 16,
-                row_gap: 10,
+                gap: 10,
                 align: AlignItems::Center,
                 bg_color: PANEL,
                 border: (LAVENDER, 1),
@@ -932,7 +932,7 @@ fn compose_summary_overlay(
                 top: 38,
                 frame: (408, 244),
                 padding: 15,
-                row_gap: 5,
+                gap: 5,
                 bg_color: PANEL,
                 border: (LAVENDER, 1),
                 border_radius: 9
@@ -1044,7 +1044,7 @@ fn compose_summary_overlay(
                     text_color: TEXT,
                     paragraph: ParagraphStyle::label_start()
                 )
-                Row (height: 27, column_gap: 5) {
+                Row (height: 27, gap: 5) {
                     summary_tab (expedition, 0)
                     summary_tab (expedition, 1)
                     summary_tab (expedition, 2)

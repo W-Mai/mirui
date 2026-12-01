@@ -44,7 +44,7 @@ pub fn build_widgets() {
         Column (
             bg_color: ColorToken::Surface,
             padding: 16,
-            row_gap: 12
+            gap: 12
         ) [
             ScrollOffset::default(),
             ScrollConfig {
@@ -62,7 +62,7 @@ pub fn build_widgets() {
             walk sections with title {
                 Column (style: section_style(), height: 200) {
                     Text (title, style: heading_style())
-                    Row (grow: 1, column_gap: 8) [
+                    Row (grow: 1, gap: 8) [
                         ScrollOffset::default(),
                         ScrollConfig {
                             direction: ScrollAxis::Horizontal,
@@ -81,7 +81,7 @@ pub fn build_widgets() {
                 Column (
                     grow: 1,
                     padding: 6,
-                    row_gap: 6
+                    gap: 6
                 ) [
                     ScrollOffset::default(),
                     ScrollConfig {

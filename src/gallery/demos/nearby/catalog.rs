@@ -45,13 +45,13 @@ pub(super) fn catalog(
 #[compose]
 fn games(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Row (grow: 1, min_height: 0, column_gap: metrics.gap) [
+        Row (grow: 1, min_height: 0, gap: metrics.gap) [
             Scenery::Ridge,
         ] {
             Column (grow: 46, min_width: 0, min_height: 0) {
                 rows (screen, library, metrics)
             }
-            Column (grow: 54, min_width: 0, min_height: 0, row_gap: metrics.gap) {
+            Column (grow: 54, min_width: 0, min_height: 0, gap: metrics.gap) {
                 Column (
                     grow: 1,
                     min_height: 0,
@@ -107,9 +107,9 @@ fn games(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity 
 #[compose]
 fn rows(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+        Column (grow: 1, min_height: 0, gap: metrics.gap) {
             if screen == Screen::Platforms {
-                Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+                Column (grow: 1, min_height: 0, gap: metrics.gap) {
                     walk ${
                         let rows = library.list_layout().rows();
                         let start = first(library.selected(), PLATFORMS.len(), rows);
@@ -119,7 +119,7 @@ fn rows(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity {
                     }
                 }
             } else {
-                Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+                Column (grow: 1, min_height: 0, gap: metrics.gap) {
                     if ${
                         let query = library.query().to_lowercase();
                         library
@@ -135,7 +135,7 @@ fn rows(screen: Screen, library: model!(Launcher), metrics: Metrics) -> Entity {
                     } {
                         empty (library, metrics)
                     } else {
-                        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+                        Column (grow: 1, min_height: 0, gap: metrics.gap) {
                             walk ${
                                 let query = library.query().to_lowercase();
                                 let matches = |game: &super::launcher::GameHandle| {
@@ -203,7 +203,7 @@ fn entry(
                 grow: 1,
                 min_height: 0,
                 padding: metrics.row_padding(),
-                column_gap: metrics.gap,
+                gap: metrics.gap,
                 bg_color: ${ library.card_motion().card_color(key) },
                 align: AlignItems::Center
             ) [
@@ -300,13 +300,13 @@ fn empty(library: model!(Launcher), metrics: Metrics) -> Entity {
                 grow: 1,
                 bg_color: PANEL,
                 style: StylePreset::CENTER,
-                row_gap: metrics.gap * 2,
+                gap: metrics.gap * 2,
                 padding: Padding::all(metrics.inset)
             ) {
                 Row (
                     frame: (96, 48),
                     shrink: 0,
-                    column_gap: metrics.gap,
+                    gap: metrics.gap,
                     style: StylePreset::CENTER
                 ) {
                     search_icon (32)
@@ -327,7 +327,7 @@ fn empty(library: model!(Launcher), metrics: Metrics) -> Entity {
                     Center,
                     LABEL_LEADING
                 )
-                Row (height: 4, column_gap: metrics.gap, justify: JustifyContent::Center)
+                Row (height: 4, gap: metrics.gap, justify: JustifyContent::Center)
             }
             shadow (metrics)
         }
@@ -337,13 +337,13 @@ fn empty(library: model!(Launcher), metrics: Metrics) -> Entity {
 #[compose]
 fn search(library: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+        Column (grow: 1, min_height: 0, gap: metrics.gap) {
             Row (
                 height: i32::from(metrics.body) + LABEL_LEADING + metrics.gap * 2 + 4,
                 shrink: 0,
                 min_width: 0,
                 align: AlignItems::Center,
-                column_gap: metrics.gap,
+                gap: metrics.gap,
                 padding: Padding::all(metrics.gap),
                 bg_color: PANEL,
                 border_width: ${ if library.keyboard() { 2 } else { 1 } },
@@ -364,9 +364,9 @@ fn search(library: model!(Launcher), metrics: Metrics) -> Entity {
                 }
             } on Tap { library.edit_query(); }
             if ${ library.keyboard() } {
-                Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+                Column (grow: 1, min_height: 0, gap: metrics.gap) {
                     walk 0_usize..4 with line {
-                        Row (grow: 1, min_height: 0, column_gap: metrics.gap) {
+                        Row (grow: 1, min_height: 0, gap: metrics.gap) {
                             walk 0_usize..10 with column {
                                 keycap (library, line * 10 + column, metrics)
                             }

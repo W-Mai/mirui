@@ -7,7 +7,7 @@ pub fn build_widgets(settings: model!(SettingsModel)) {
     ui! {
         Column (
             padding: 20,
-            row_gap: 10
+            gap: 10
         ) {
             Text ("Reader settings", height: 30, font_size: 18)
             Text ("Text size", height: 22, font_size: 14)
@@ -20,7 +20,7 @@ pub fn build_widgets(settings: model!(SettingsModel)) {
                 track_color: ColorToken::Outline,
                 thumb_color: Color::rgb(245, 246, 248)
             ) on ValueChanged { settings.set_font_size(event.new.to_int().clamp(12, 24) as u16); }
-            Row (height: 30, align: AlignItems::Center, column_gap: 10) {
+            Row (height: 30, align: AlignItems::Center, gap: 10) {
                 Checkbox (
                     id: "settings_details",
                     frame: 24,
@@ -39,7 +39,7 @@ pub fn build_widgets(settings: model!(SettingsModel)) {
             ) on Tap { settings.toggle_preview(); }
             Column (
                 padding: 10,
-                row_gap: 6,
+                gap: 6,
                 bg_color: ColorToken::SurfaceVariant,
                 font_size: 12,
                 visible: ${ settings.preview_open() }

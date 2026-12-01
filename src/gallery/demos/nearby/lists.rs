@@ -54,7 +54,7 @@ pub(super) fn lobby(view: &Snapshot, state: model!(DisplayState), metrics: Metri
     top: 0,
     transform: ${ sheet_transform(if actions { state.motion().deck } else { Fixed::ONE - state.motion().deck }, state.deck_height()) },
     shrink: 0,
-    row_gap: metrics.gap,
+    gap: metrics.gap,
     padding: Padding::all(metrics.gap)
     ) [PaneScope(if actions { Page::Mode } else { Page::Lobby })] {
                             if actions {
@@ -93,13 +93,13 @@ pub(super) fn rooms(view: &Snapshot, state: model!(DisplayState), metrics: Metri
 #[compose]
 pub(super) fn games(view: &Snapshot, state: model!(DisplayState), metrics: Metrics) -> Entity {
     ui! {
-        Row (grow: 1, min_height: 0, column_gap: metrics.gap) [
+        Row (grow: 1, min_height: 0, gap: metrics.gap) [
             Scenery::Ridge,
         ] {
             Column (grow: 46, min_width: 0, min_height: 0) {
                 rows (view, state, metrics, false)
             }
-            Column (grow: 54, min_width: 0, min_height: 0, row_gap: metrics.gap) {
+            Column (grow: 54, min_width: 0, min_height: 0, gap: metrics.gap) {
                 Column (
                     grow: 1,
                     min_height: 0,
@@ -150,7 +150,7 @@ pub(super) fn rows(
         view.entries.len()
     };
     ui! {
-        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+        Column (grow: 1, min_height: 0, gap: metrics.gap) {
             if ${
                 if has_signal {
                     !state.rooms_visible() || total == 0
@@ -165,7 +165,7 @@ pub(super) fn rows(
                         bg_color: PANEL,
                         padding: Padding::all(metrics.inset),
                         justify: JustifyContent::Center,
-                        row_gap: metrics.gap
+                        gap: metrics.gap
                     ) {
                         if has_signal {
                             art (state, Search, if metrics.compact { 48 } else { 88 })
@@ -189,7 +189,7 @@ pub(super) fn rows(
                             Row (
                                 frame: (96, 48),
                                 shrink: 0,
-                                column_gap: metrics.gap,
+                                gap: metrics.gap,
                                 style: StylePreset::CENTER
                             ) {
                                 search_icon (32)
@@ -203,7 +203,7 @@ pub(super) fn rows(
                     shadow (metrics)
                 }
             } else {
-                Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+                Column (grow: 1, min_height: 0, gap: metrics.gap) {
                     walk ${
                         let rows = if has_signal { 4 } else { state.list_layout().rows() };
                         let start = first(state.selected(), total, rows);
@@ -267,7 +267,7 @@ fn list_row(
                 grow: 1,
                 min_height: 0,
                 padding: metrics.row_padding(),
-                column_gap: metrics.gap,
+                gap: metrics.gap,
                 bg_color: ${ state.card_motion().card_color(index) },
                 align: AlignItems::Center
             ) [

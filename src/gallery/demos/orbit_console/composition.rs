@@ -12,12 +12,12 @@ fn compose_header() -> Entity {
         Row (
             height: 44,
             align: AlignItems::Center,
-            column_gap: 10
+            gap: 10
         ) {
             View (frame: 28) [
                 MiruiMark,
             ]
-            Column (grow: 1, justify: JustifyContent::Center, row_gap: 1) {
+            Column (grow: 1, justify: JustifyContent::Center, gap: 1) {
                 Text (
                     "Orbit Console",
                     font: FontToken::Heading,
@@ -41,7 +41,7 @@ fn compose_live_badge() -> Entity {
         Row (
             frame: (92, 22),
             style: StylePreset::CENTER,
-            column_gap: 6,
+            gap: 6,
             bg_color: BG,
             border: (BORDER, 1),
             border_radius: 11
@@ -67,7 +67,7 @@ fn compose_orbit_stage(model: model!(ConsoleState)) -> Entity {
             min_width: 260,
             min_height: Dimension::percent(48),
             padding: 12,
-            row_gap: 6,
+            gap: 6,
             bg_color: SURFACE,
             border: (BORDER, 1),
             border_radius: 12,
@@ -77,7 +77,7 @@ fn compose_orbit_stage(model: model!(ConsoleState)) -> Entity {
                 model: model.clone(),
             },
         ] {
-            Row (height: 24, align: AlignItems::Center, column_gap: 8) {
+            Row (height: 24, align: AlignItems::Center, gap: 8) {
                 Text (
                     "Orbit field",
                     width: 84,
@@ -130,7 +130,7 @@ fn compose_signal_card(model: model!(ConsoleState)) -> Entity {
                 model: model.clone(),
             },
         ] {
-            Column (grow: 1, row_gap: 2) {
+            Column (grow: 1, gap: 2) {
                 Text (
                     "Signal",
                     font: FontToken::Mono,
@@ -202,7 +202,7 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
             grow: 4,
             min_height: 96,
             padding: 10,
-            row_gap: 6,
+            gap: 6,
             bg_color: SURFACE,
             border: (BORDER, 1),
             border_radius: 10
@@ -227,7 +227,7 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
             Row (
                 height: 24,
                 padding: 2,
-                column_gap: 2,
+                gap: 2,
                 bg_color: BG,
                 border_radius: 7
             ) {
@@ -259,7 +259,7 @@ fn compose_controls(model: model!(ConsoleState)) -> Entity {
                     Text::label("Pulse"),
                 ] on Tap { model.select_mode(ConsoleMode::Pulse); }
             }
-            Row (grow: 1, min_height: 22, align: AlignItems::Center, column_gap: 8) {
+            Row (grow: 1, min_height: 22, align: AlignItems::Center, gap: 8) {
                 Slider (
                     id: "orbit_console_intensity",
                     grow: 1,
@@ -300,7 +300,7 @@ fn compose_inspector(model: model!(ConsoleState)) -> Entity {
             grow: 1,
             min_width: 170,
             min_height: Dimension::percent(48),
-            row_gap: 8
+            gap: 8
         ) {
             compose_signal_card (model)
             compose_activity_card (model)
@@ -333,7 +333,7 @@ fn compose_status_strip() -> Entity {
             height: 28,
             padding: 6,
             align: AlignItems::Center,
-            column_gap: 8,
+            gap: 8,
             bg_color: SURFACE,
             border: (BORDER, 1),
             border_radius: 8
@@ -357,7 +357,7 @@ fn compose_status_strip() -> Entity {
                 frame: (84, 16),
                 align: AlignItems::Center,
                 justify: JustifyContent::FlexEnd,
-                column_gap: 6
+                gap: 6
             ) {
                 View (frame: 6, bg_color: OK, border_radius: 3)
                 Text (
@@ -379,7 +379,7 @@ pub(super) fn build_widgets(model: model!(ConsoleState)) {
             id: "orbit_console_shell",
             style: StylePreset::FILL,
             padding: 14,
-            row_gap: 10,
+            gap: 10,
             bg_color: BG,
             clip_children: true
         ) {

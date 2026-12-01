@@ -11,7 +11,7 @@ pub fn build_widgets(counter: model!(CounterModel)) {
     ui! {
         Column (
             style: centered_sample(),
-            row_gap: 6,
+            gap: 6,
             font_size: 12,
             text_color: ColorToken::OnSurface
         ) {

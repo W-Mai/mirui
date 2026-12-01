@@ -8,7 +8,7 @@ pub(super) fn build_widgets(model: model!(PinchModel)) {
     ui! {
         Column (
             padding: 16,
-            row_gap: 12,
+            gap: 12,
             bg_color: ColorToken::Surface
         ) {
             View (

@@ -22,7 +22,7 @@ pub fn build_widgets() {
                 bg_color: ColorToken::Primary,
                 border_radius: 24,
                 style: StylePreset::CENTER,
-                row_gap: 8,
+                gap: 8,
                 clip_children: true
             ) [
                 FlipCard {

@@ -12,12 +12,12 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
         Column (
             id: "kinetic_console_shell",
             padding: 5,
-            row_gap: 4,
+            gap: 4,
             bg_color: BACKGROUND
         ) [
             IgnoreHitTest,
         ] {
-            Row (height: 18, align: AlignItems::Center, column_gap: 4) {
+            Row (height: 18, align: AlignItems::Center, gap: 4) {
                 View (frame: (44, 15)) [
                     MiruiLogo,
                     IgnoreHitTest,
@@ -95,7 +95,7 @@ pub(super) fn build_widgets(model: model!(ConsoleModel), motion: model!(ConsoleM
             Row (
                 height: 16,
                 padding: 1,
-                column_gap: 1,
+                gap: 1,
                 bg_color: PANEL,
                 border_radius: 5
             ) {

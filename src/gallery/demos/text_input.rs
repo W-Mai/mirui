@@ -14,7 +14,7 @@ pub fn build_widgets() {
         Column (
             style: StylePreset::CENTER,
             padding: 20,
-            row_gap: 10
+            gap: 10
         ) {
             Text (
                 "Text input",

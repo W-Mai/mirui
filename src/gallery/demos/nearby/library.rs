@@ -266,7 +266,7 @@ fn favorites_grid(
             style: StylePreset::EXPAND,
             bg_color: PANEL,
             padding: Padding::all(shelf::INSET),
-            row_gap: 4
+            gap: 4
         ) [
             Scenery::Ridge,
         ] {
@@ -275,7 +275,7 @@ fn favorites_grid(
             } else {
                 Column (
                     style: (StylePreset::EXPAND, StylePreset::CENTER),
-                    row_gap: shelf::GAP
+                    gap: shelf::GAP
                 ) {
                     walk ${ 0..grid.plan().grid.rows } with line {
                         Row (
@@ -283,7 +283,7 @@ fn favorites_grid(
                             height: ${ grid.plan().card_height },
                             shrink: 0,
                             min_height: 0,
-                            column_gap: shelf::GAP
+                            gap: shelf::GAP
                         ) {
                             walk ${
                                 library
@@ -314,7 +314,7 @@ fn favorites_grid(
 #[compose]
 pub(super) fn page_markers(grid: model!(shelf::Shelf)) -> Entity {
     ui! {
-        Row (height: 4, shrink: 0, column_gap: 4, justify: JustifyContent::Center) {
+        Row (height: 4, shrink: 0, gap: 4, justify: JustifyContent::Center) {
             walk ${
                 let (first, end, _) = grid.pages();
                 first..end
@@ -415,7 +415,7 @@ fn cartridge_source(game: model!(Game), _metrics: Metrics) -> Entity {
         .and_then(|index| PLATFORMS.get(index))
         .map_or(Platform::Unknown, |(_, id)| Platform::from_id(id));
     ui! {
-        Column (style: StylePreset::EXPAND, row_gap: 0) {
+        Column (style: StylePreset::EXPAND, gap: 0) {
             Column (
                 style: StylePreset::EXPAND,
                 bg_color: DIVIDER,
@@ -426,16 +426,16 @@ fn cartridge_source(game: model!(Game), _metrics: Metrics) -> Entity {
                     height: CARTRIDGE_CAP,
                     shrink: 0,
                     align: AlignItems::Center,
-                    column_gap: CARTRIDGE_RAIL
+                    gap: CARTRIDGE_RAIL
                 ) {
                     cartridge_rivet ()
-                    Column (grow: 1, row_gap: 2) {
+                    Column (grow: 1, gap: 2) {
                         View (height: 1, bg_color: PANEL)
                         View (height: 1, bg_color: SECONDARY)
                     }
                     cartridge_rivet ()
                 }
-                Row (style: StylePreset::EXPAND, column_gap: CARTRIDGE_RAIL * 2) {
+                Row (style: StylePreset::EXPAND, gap: CARTRIDGE_RAIL * 2) {
                     cartridge_grip ()
                     Column (
                         style: StylePreset::EXPAND,
@@ -455,7 +455,7 @@ fn cartridge_source(game: model!(Game), _metrics: Metrics) -> Entity {
                     Row (
                         frame: (Dimension::percent(64), 4),
                         padding: Padding::horizontal(CARTRIDGE_RAIL),
-                        column_gap: CARTRIDGE_EDGE,
+                        gap: CARTRIDGE_EDGE,
                         bg_color: DEEP
                     ) {
                         walk 0..CARTRIDGE_CONTACTS with _index {
@@ -477,7 +477,7 @@ fn cartridge_grip() -> Entity {
             width: CARTRIDGE_RAIL,
             shrink: 0,
             justify: JustifyContent::Center,
-            row_gap: CARTRIDGE_RAIL
+            gap: CARTRIDGE_RAIL
         ) {
             walk 0..3 with _index {
                 Column (height: 3, shrink: 0, bg_color: SECONDARY) {

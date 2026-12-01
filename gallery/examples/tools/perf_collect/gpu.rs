@@ -31,7 +31,7 @@ impl Counter {
 #[compose]
 fn text_scene(counter: model!(Counter), dynamic: bool, coverage: bool) -> Entity {
     ui! {
-        Column (grow: 1, padding: 20, row_gap: 12) {
+        Column (grow: 1, padding: 20, gap: 12) {
             Text (
                 "Coverage text / 0123456789",
                 font_size: if coverage { 14 } else { 24 },

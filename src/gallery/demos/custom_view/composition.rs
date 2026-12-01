@@ -12,7 +12,7 @@ pub fn build_widgets() {
         Column (
             style: StylePreset::CENTER,
             padding: 16,
-            row_gap: 16,
+            gap: 16,
             bg_color: ColorToken::Surface
         ) {
             Text (

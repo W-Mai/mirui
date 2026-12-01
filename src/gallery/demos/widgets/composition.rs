@@ -32,11 +32,11 @@ pub fn build_widgets() {
         Column (
             bg_color: ColorToken::Surface,
             padding: 16,
-            row_gap: 10
+            gap: 10
         ) {
             Column (
                 frame: (Dimension::FULL, 48),
-                row_gap: 2
+                gap: 2
             ) {
                 Text (
                     "Widget workbench",
@@ -105,7 +105,7 @@ pub fn build_widgets() {
                 Column (
                     style: TAB_PANEL,
                     padding: 18,
-                    row_gap: 12
+                    gap: 12
                 ) [
                     TabContent {
                         tab_bar: id("widgets_tabs"),
@@ -157,7 +157,7 @@ pub fn build_widgets() {
                     Row (
                         height: 44,
                         align: AlignItems::Center,
-                        column_gap: 10,
+                        gap: 10,
                         font_size: 15
                     ) {
                         Image (frame: 28, src: "thumbs_up")
@@ -176,7 +176,7 @@ pub fn build_widgets() {
                             text_color: ColorToken::OnSurface
                         )
                     }
-                    Row (height: 32, align: AlignItems::Center, column_gap: 10) {
+                    Row (height: 32, align: AlignItems::Center, gap: 10) {
                         Text (
                             "Options",
                             grow: 1,
@@ -203,7 +203,7 @@ pub fn build_widgets() {
                 Column (
                     style: TAB_PANEL,
                     padding: 18,
-                    row_gap: 8
+                    gap: 8
                 ) [
                     TabContent {
                         tab_bar: id("widgets_tabs"),

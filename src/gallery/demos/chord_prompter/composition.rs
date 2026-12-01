@@ -13,7 +13,7 @@ pub(super) fn build_widgets(session: model!(Session)) {
                 Column (
     container: true,
     padding: 4,
-    row_gap: 2,
+    gap: 2,
     align: AlignItems::Stretch,
     bg_color: ColorToken::Surface
     ) on SizeChanged { session.resize(event.new.width, event.new.height); } {
@@ -63,7 +63,7 @@ pub(super) fn build_widgets(session: model!(Session)) {
                     Row (
                         id: "prompter_controls",
                         height: 20,
-                        column_gap: 2,
+                        gap: 2,
                         visible: @(width, height) { !compact(width, height) }
                     ) {
                             Text (

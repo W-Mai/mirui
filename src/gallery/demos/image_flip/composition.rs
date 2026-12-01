@@ -9,7 +9,7 @@ pub fn build_widgets() {
         Column (
             align: AlignItems::Center,
             padding: 16,
-            row_gap: 10,
+            gap: 10,
             bg_color: ColorToken::Surface
         ) {
             Text (

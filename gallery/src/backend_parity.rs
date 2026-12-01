@@ -99,7 +99,7 @@ fn parity_content() {
         manager.add_static(FONT.cache_key(), font);
     });
     ui! {
-        Column (grow: 1, row_gap: 10) {
+        Column (grow: 1, gap: 10) {
             Text (
                 "14 px coverage · Ag AVATAR 0123",
                 height: 30,
@@ -127,7 +127,7 @@ fn parity_content() {
                         .compose(&Transform::rotate_deg(Fixed::from_int(-3))),
                 ),
             ]
-            Row (height: 30, column_gap: 20) {
+            Row (height: 30, gap: 20) {
                 Text ("RGBA reference", frame: (180, 30), font: FONT, font_size: 14)
                 Text ("RGB565 · stride 8", frame: (180, 30), font: FONT, font_size: 14)
                 Text ("RGB565 swapped", frame: (180, 30), font: FONT, font_size: 14)

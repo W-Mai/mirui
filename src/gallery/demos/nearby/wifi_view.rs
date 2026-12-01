@@ -42,7 +42,7 @@ fn label(state: &super::launcher::LauncherHandle, index: usize) -> String {
 #[compose]
 pub(super) fn panel(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
+        Column (style: StylePreset::EXPAND, gap: metrics.gap) {
             if ${ !state.wifi_text(1).is_empty() } {
                 text_block (${ state.wifi_text(1) }, WARNING, BODY_SIZE, Start, 0, 2)
             }
@@ -52,7 +52,7 @@ pub(super) fn panel(state: model!(Launcher), metrics: Metrics) -> Entity {
                 }
                 Page :: List => {
                     scan_label (state)
-                    Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
+                    Column (style: StylePreset::EXPAND, gap: metrics.gap) {
                         walk ${ state.wifi_window() } with index by index {
                             row (state, index, true, metrics)
                         }
@@ -86,7 +86,7 @@ fn scan_label(state: model!(Launcher)) -> Entity {
 #[compose]
 fn options(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
+        Column (style: StylePreset::EXPAND, gap: metrics.gap) {
             match ${ state.wifi_page() } {
                 Page :: Info | Page :: Details | Page :: Success => {
                     facts (state, metrics)
@@ -139,7 +139,7 @@ fn options(state: model!(Launcher), metrics: Metrics) -> Entity {
             Row (
                 height: metrics.wifi_row_height() + metrics.shadow_height(),
                 shrink: 0,
-                column_gap: metrics.gap,
+                gap: metrics.gap,
                 min_width: 0
             ) {
                 row (state, 0, false, metrics)
@@ -170,7 +170,7 @@ fn row(state: model!(Launcher), index: usize, list: bool, metrics: Metrics) -> E
                 min_width: 0,
                 align: AlignItems::Center,
                 padding: Padding::all(metrics.gap),
-                column_gap: metrics.gap,
+                gap: metrics.gap,
                 bg_color: ${ if state.menu_selection() == index { ACCENT_DIM } else { PANEL } },
                 border_width: 2,
                 border_color: ${ if state.menu_selection() == index { ACCENT } else { DIVIDER } },
@@ -253,7 +253,7 @@ fn row(state: model!(Launcher), index: usize, list: bool, metrics: Metrics) -> E
 #[compose]
 fn signal(state: model!(Launcher), index: usize) -> Entity {
     ui! {
-        Row (frame: (24, 20), align: AlignItems::FlexEnd, column_gap: 2, shrink: 0) {
+        Row (frame: (24, 20), align: AlignItems::FlexEnd, gap: 2, shrink: 0) {
             walk 0_usize..4 with bar {
                 View (
                     frame: (4, (bar as i32 + 1) * 5),
@@ -345,7 +345,7 @@ fn network_glyph(state: &super::launcher::LauncherHandle, index: usize) -> Netwo
 #[compose]
 fn keyboard(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) [
+        Column (style: StylePreset::EXPAND, gap: metrics.gap) [
             PointerFocus::Preserve,
         ] {
             Column (height: 36, shrink: 0, min_width: 0, min_height: 0) {
@@ -353,9 +353,9 @@ fn keyboard(state: model!(Launcher), metrics: Metrics) -> Entity {
                     editing_field (state, epoch)
                 }
             }
-            Column (style: StylePreset::EXPAND, row_gap: 3) {
+            Column (style: StylePreset::EXPAND, gap: 3) {
                 walk 0_usize..4 with line {
-                    Row (grow: 1, min_height: 24, min_width: 0, column_gap: 3) {
+                    Row (grow: 1, min_height: 24, min_width: 0, gap: 3) {
                         walk 0_usize..(if line == 3 { 5 } else { 10 }) with column {
                             key (
                                 state,
@@ -449,12 +449,12 @@ fn key(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity {
 #[compose]
 fn progress(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+        Column (grow: 1, min_height: 0, gap: metrics.gap) {
             Column (
                 grow: 1,
                 min_height: 50,
                 justify: JustifyContent::Center,
-                row_gap: metrics.gap * 3,
+                gap: metrics.gap * 3,
                 bg_color: PANEL,
                 padding: Padding::all(metrics.gap * 2)
             ) {
@@ -507,7 +507,7 @@ fn progress(state: model!(Launcher), metrics: Metrics) -> Entity {
                     }
                 } on SizeChanged { state.wifi_track_width(event.new.width); }
             }
-            Row (shrink: 0, min_height: i32::from(BODY_SIZE), column_gap: metrics.gap) {
+            Row (shrink: 0, min_height: i32::from(BODY_SIZE), gap: metrics.gap) {
                 walk 0_usize..3 with stage {
                     Column (grow: 1, min_width: 0, min_height: i32::from(BODY_SIZE)) {
                         stage_label (state, stage)
@@ -523,7 +523,7 @@ fn facts(state: model!(Launcher), metrics: Metrics) -> Entity {
         Column (
             shrink: 0,
             min_width: 0,
-            row_gap: 4,
+            gap: 4,
             padding: Padding::all(metrics.gap),
             bg_color: PANEL
         ) {
@@ -542,7 +542,7 @@ fn fact(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity {
             min_width: 0,
             min_height: i32::from(BODY_SIZE) + 4,
             shrink: 0,
-            column_gap: metrics.gap
+            gap: metrics.gap
         ) {
             Column (width: 64, min_height: i32::from(BODY_SIZE), shrink: 0) {
                 text_block (
@@ -587,7 +587,7 @@ pub(super) fn heading(state: model!(Launcher), metrics: Metrics) -> Entity {
             height: 30,
             shrink: 0,
             min_width: 0,
-            column_gap: metrics.gap,
+            gap: metrics.gap,
             align: AlignItems::Center
         ) {
             Image (
@@ -617,7 +617,7 @@ pub(super) fn heading(state: model!(Launcher), metrics: Metrics) -> Entity {
 #[compose]
 pub(super) fn hints(state: model!(Launcher), metrics: Metrics) -> Entity {
     ui! {
-        Row (min_width: 0, column_gap: metrics.gap, align: AlignItems::Center) {
+        Row (min_width: 0, gap: metrics.gap, align: AlignItems::Center) {
             if ${ state.wifi_page().pending() } {
                 control_key ("B", metrics, true)
                 control_label (
@@ -628,7 +628,7 @@ pub(super) fn hints(state: model!(Launcher), metrics: Metrics) -> Entity {
                     metrics
                 )
             } else {
-                Row (min_width: 0, column_gap: metrics.gap, align: AlignItems::Center) {
+                Row (min_width: 0, gap: metrics.gap, align: AlignItems::Center) {
                     control_key ("A", metrics, true)
                     control_label (
                         ${

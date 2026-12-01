@@ -23,7 +23,7 @@ pub fn build_widgets() {
                     id: "animation_header",
                     frame: (Dimension::FULL, 52),
                     align: AlignItems::Center,
-                    column_gap: 8,
+                    gap: 8,
                     padding: (16, 12)
                 ) {
                     Text (

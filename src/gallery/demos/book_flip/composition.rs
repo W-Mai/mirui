@@ -10,7 +10,7 @@ pub fn build_widgets() {
         Column (
             id: "book_flip_shell",
             padding: 16,
-            row_gap: 12,
+            gap: 12,
             bg_color: ColorToken::Surface
         ) {
             Text (
@@ -34,7 +34,7 @@ pub fn build_widgets() {
                     min_height: 160,
                     max_height: 240,
                     padding: 16,
-                    row_gap: 10,
+                    gap: 10,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 14
                 ) {
@@ -68,7 +68,7 @@ pub fn build_widgets() {
                     min_height: 160,
                     max_height: 240,
                     padding: 16,
-                    row_gap: 10,
+                    gap: 10,
                     bg_color: ColorToken::Primary,
                     border_radius: 14
                 ) [

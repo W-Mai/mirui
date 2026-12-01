@@ -13,7 +13,7 @@ pub fn build_widgets() {
         Column (
             align: AlignItems::Center,
             padding: 10,
-            row_gap: 8,
+            gap: 8,
             bg_color: ColorToken::Surface
         ) {
             Text (
@@ -38,7 +38,7 @@ pub fn build_widgets() {
                     id: "effect_mirror_card",
                     frame: (Dimension::percent(48), Dimension::percent(46)),
                     padding: 8,
-                    row_gap: 6,
+                    gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 18
                 ) {
@@ -49,7 +49,7 @@ pub fn build_widgets() {
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label_start()
                     )
-                    Row (grow: 1, align: AlignItems::Center, column_gap: 8) {
+                    Row (grow: 1, align: AlignItems::Center, gap: 8) {
                         Text (
                             "Source",
                             id: "mirror-src",
@@ -77,7 +77,7 @@ pub fn build_widgets() {
                     id: "effect_temporal_card",
                     frame: (Dimension::percent(48), Dimension::percent(46)),
                     padding: 8,
-                    row_gap: 6,
+                    gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 18
                 ) {
@@ -88,7 +88,7 @@ pub fn build_widgets() {
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label_start()
                     )
-                    Row (grow: 1, align: AlignItems::Center, column_gap: 8) {
+                    Row (grow: 1, align: AlignItems::Center, gap: 8) {
                         View (
                             id: "tm_src",
                             grow: 1,
@@ -113,7 +113,7 @@ pub fn build_widgets() {
                     id: "effect_blur_card",
                     frame: (Dimension::percent(48), Dimension::percent(46)),
                     padding: 8,
-                    row_gap: 6,
+                    gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 18
                 ) {
@@ -164,7 +164,7 @@ pub fn build_widgets() {
                     id: "effect_light_card",
                     frame: (Dimension::percent(48), Dimension::percent(46)),
                     padding: 8,
-                    row_gap: 6,
+                    gap: 6,
                     bg_color: ColorToken::SurfaceVariant,
                     border_radius: 18
                 ) {
@@ -175,7 +175,7 @@ pub fn build_widgets() {
                         text_color: ColorToken::OnSurfaceVariant,
                         paragraph: ParagraphStyle::label_start()
                     )
-                    Row (grow: 1, column_gap: 10) {
+                    Row (grow: 1, gap: 10) {
                         View (grow: 1) {
                             View (
                                 id: "effect_shadow_fx",

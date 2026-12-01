@@ -79,7 +79,7 @@ fn task_row(
                         )
                     }
                 ) {
-                    Row (grow: 1, min_width: 0, align: AlignItems::Center, column_gap: 12) {
+                    Row (grow: 1, min_width: 0, align: AlignItems::Center, gap: 12) {
                         Column (
                             frame: 20,
                             shrink: 0,
@@ -223,7 +223,7 @@ fn filters(tasks: model!(Tasks), chapter: Chapter, reduced: bool) -> Entity {
 #[compose]
 fn add_task(tasks: model!(Tasks), draft: model!(TextDocument)) -> Entity {
     ui! {
-        Row (height: 42, shrink: 0, column_gap: 8) {
+        Row (height: 42, shrink: 0, gap: 8) {
             TextInput (
                 grow: 1,
                 min_width: 0,
@@ -261,14 +261,14 @@ pub(crate) fn task_list(
     ui! {
         Column (
             padding: 18,
-            row_gap: 9,
+            gap: 9,
             text_color: ColorToken::OnSurface,
             font_size: 14
         ) {
             Column (
                 height: if chapter.has_motion() { 102 } else { 92 },
                 padding: 14,
-                row_gap: 6,
+                gap: 6,
                 shrink: 0,
                 bg_color: ColorToken::Secondary,
                 border_radius: 12

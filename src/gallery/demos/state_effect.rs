@@ -15,7 +15,7 @@ pub fn build_widgets() {
     let panel = ui! {
         Column (
             style: centered_sample(),
-            row_gap: 10
+            gap: 10
         ) {
             Text (
                 style: centered_label(),

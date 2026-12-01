@@ -46,7 +46,7 @@ pub fn build_widgets(todo: model!(TodoModel)) {
         Column (
             align: AlignItems::Center,
             padding: 16,
-            row_gap: 8
+            gap: 8
         ) {
             Text (
                 text: ${ format_args!("{} remaining", todo.remaining()) },
@@ -61,7 +61,7 @@ pub fn build_widgets(todo: model!(TodoModel)) {
                 style: list_width(),
                 height: 42,
                 padding: 4,
-                column_gap: 4,
+                gap: 4,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 21,
                 font_size: 13
@@ -92,7 +92,7 @@ pub fn build_widgets(todo: model!(TodoModel)) {
             Column (
                 grow: 1,
                 style: list_width(),
-                row_gap: 8,
+                gap: 8,
                 clip_children: true
             ) [
                 ScrollOffset::default(),

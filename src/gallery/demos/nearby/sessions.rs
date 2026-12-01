@@ -19,7 +19,7 @@ pub(super) fn host(state: model!(DisplayState), metrics: Metrics) -> Entity {
         Column (
             grow: 1,
             min_height: 0,
-            row_gap: metrics.gap
+            gap: metrics.gap
         ) {
             Column (grow: 1, min_height: 0) {
                 Column (
@@ -27,7 +27,7 @@ pub(super) fn host(state: model!(DisplayState), metrics: Metrics) -> Entity {
                     min_height: 0,
                     padding: Padding::all(metrics.inset),
                     bg_color: PANEL,
-                    row_gap: metrics.gap
+                    gap: metrics.gap
                 ) {
                     View (grow: 1, min_height: 56, clip_children: true) [
                         Scenery::Landscape,
@@ -35,7 +35,7 @@ pub(super) fn host(state: model!(DisplayState), metrics: Metrics) -> Entity {
                             state: state.clone(),
                         },
                     ]
-                    Row (height: 22, shrink: 0, column_gap: metrics.gap) {
+                    Row (height: 22, shrink: 0, gap: metrics.gap) {
                         Column (grow: 1, min_width: 0) {
                             label ("你 · 房主", metrics.body, FOREGROUND, Center)
                         }
@@ -74,7 +74,7 @@ pub(super) fn host(state: model!(DisplayState), metrics: Metrics) -> Entity {
 #[compose]
 pub(super) fn network_panel(state: model!(DisplayState), metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
+        Column (grow: 1, min_height: 0, gap: metrics.gap) {
             Column (grow: 1, min_height: 0) {
                 Column (
                     grow: 1,
@@ -82,13 +82,13 @@ pub(super) fn network_panel(state: model!(DisplayState), metrics: Metrics) -> En
                     padding: Padding::all(metrics.gap),
                     bg_color: PANEL,
                     justify: JustifyContent::Center,
-                    row_gap: metrics.gap
+                    gap: metrics.gap
                 ) {
                     Row (
                         height: if metrics.compact { 24 } else { 32 },
                         shrink: 0,
                         align: AlignItems::Center,
-                        column_gap: metrics.gap
+                        gap: metrics.gap
                     ) {
                         Column (grow: 1, min_width: 0) {
                             live_label (state, Headline, metrics.title, FOREGROUND, Start)
@@ -140,7 +140,7 @@ pub(super) fn network_panel(state: model!(DisplayState), metrics: Metrics) -> En
 #[compose]
 fn network_devices(rows: &[super::data::NetworkPeer], metrics: Metrics) -> Entity {
     ui! {
-        Column (grow: 1, min_height: 0, justify: JustifyContent::Center, row_gap: metrics.gap) {
+        Column (grow: 1, min_height: 0, justify: JustifyContent::Center, gap: metrics.gap) {
             walk rows.iter() with device {
                 Row (
                     height: metrics.device_row_height(),
@@ -148,7 +148,7 @@ fn network_devices(rows: &[super::data::NetworkPeer], metrics: Metrics) -> Entit
                     min_height: i32::from(metrics.body) + LABEL_LEADING,
                     bg_color: BACKGROUND,
                     align: AlignItems::Center,
-                    column_gap: metrics.gap
+                    gap: metrics.gap
                 ) {
                     View (frame: (metrics.rail_width(), 12), shrink: 0, bg_color: ACCENT)
                     Text (
@@ -190,21 +190,21 @@ pub(super) fn joined(state: model!(DisplayState), metrics: Metrics) -> Entity {
                 min_height: 0,
                 bg_color: PANEL,
                 padding: Padding::all(metrics.inset),
-                row_gap: metrics.gap,
+                gap: metrics.gap,
                 justify: JustifyContent::Center,
                 clip_children: true
             ) {
                 Row (
                     height: if metrics.compact { 44 } else { 60 },
                     shrink: 0,
-                    column_gap: metrics.gap
+                    gap: metrics.gap
                 ) {
                     walk [(0_usize, "连接房间"), (1, "核对游戏"), (2, "等待开局")].into_iter() with step {
                         Column (
                             grow: 1,
                             min_width: 0,
                             align: AlignItems::Center,
-                            row_gap: metrics.gap
+                            gap: metrics.gap
                         ) {
                             Text (
                                 (step.0 + 1).to_string(),
@@ -261,7 +261,7 @@ pub(super) fn leaving(state: model!(DisplayState), metrics: Metrics) -> Entity {
                 min_height: 0,
                 bg_color: PANEL,
                 padding: Padding::all(metrics.inset),
-                row_gap: metrics.gap,
+                gap: metrics.gap,
                 style: StylePreset::CENTER
             ) {
                 art (state, Session, if metrics.compact { 56 } else { 120 })
@@ -288,7 +288,7 @@ pub(super) fn unavailable(metrics: Metrics) -> Entity {
                 min_height: 0,
                 bg_color: PANEL,
                 padding: Padding::all(metrics.inset),
-                row_gap: metrics.gap,
+                gap: metrics.gap,
                 style: StylePreset::CENTER
             ) [
                 OffscreenRender::default(),

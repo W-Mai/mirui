@@ -20,7 +20,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             style: centered_sample(),
-            row_gap: 10
+            gap: 10
         ) {
             Text (
                 text: ${ format_args!("{} fruits", label.with(| f | f.len())) },
@@ -66,7 +66,7 @@ pub fn build_widgets() {
                 clip_children: true,
                 border_radius: 18,
                 padding: 6,
-                row_gap: 4
+                gap: 4
             ) [
                 ScrollOffset::default(),
                 ScrollConfig::default(),
@@ -76,7 +76,7 @@ pub fn build_widgets() {
                         bg_color: ColorToken::Outline,
                         frame: (Dimension::FULL, ROW_H),
                         padding: 7,
-                        column_gap: 10,
+                        gap: 10,
                         align: AlignItems::Center,
                         border_radius: 12
                     ) {

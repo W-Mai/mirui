@@ -209,7 +209,7 @@ fn compose_header(model: model!(LumenModel)) -> Entity {
             frame: (480, 30),
             padding: padding(5, 12),
             align: AlignItems::Center,
-            column_gap: 8,
+            gap: 8,
             bg_color: HEADER
         ) {
             View (frame: 10, bg_color: ACCENT, border_radius: 5)
@@ -360,7 +360,7 @@ fn compose_side(model: model!(LumenModel)) -> Entity {
             left: SIDE_LEFT,
             top: BOARD_TOP,
             frame: (SIDE_WIDTH, BOARD_HEIGHT),
-            row_gap: 4,
+            gap: 4,
             visible: ${ !model.levels_open() }
         ) {
             compose_readout (model)
@@ -419,7 +419,7 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
                 top: 61,
                 frame: (240, 150),
                 padding: padding(10, 12),
-                row_gap: 4,
+                gap: 4,
                 align: AlignItems::Center,
                 bg_color: PANEL,
                 border: (ACCENT, 1),
@@ -468,7 +468,7 @@ fn compose_result(model: model!(LumenModel)) -> Entity {
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
-                Row (frame: (216, 30), column_gap: 8) {
+                Row (frame: (216, 30), gap: 8) {
                     Button (
                         id: "lumen_replay",
                         size: ButtonSize::Compact,
@@ -526,8 +526,8 @@ fn level_tile(model: model!(LumenModel), level: usize) -> Entity {
 #[compose]
 fn level_set(model: model!(LumenModel), set: usize) -> Entity {
     ui! {
-        Row (height: 58, column_gap: 6, align: AlignItems::Center) {
-            Column (frame: (88, 54), row_gap: 2, justify: JustifyContent::Center) {
+        Row (height: 58, gap: 6, align: AlignItems::Center) {
+            Column (frame: (88, 54), gap: 2, justify: JustifyContent::Center) {
                 Text (
                     SETS[set].name,
                     height: 16,
@@ -570,12 +570,12 @@ fn compose_level_modal(model: model!(LumenModel)) -> Entity {
                 top: 22,
                 frame: (440, 276),
                 padding: padding(10, 12),
-                row_gap: 5,
+                gap: 5,
                 bg_color: PANEL,
                 border: (ACCENT, 1),
                 border_radius: 10
             ) {
-                Row (height: 24, align: AlignItems::Center, column_gap: 8) {
+                Row (height: 24, align: AlignItems::Center, gap: 8) {
                     Text (
                         tr!(en : "PUZZLES", zh : "选关"),
                         grow: 1,

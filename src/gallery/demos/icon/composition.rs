@@ -14,7 +14,7 @@ pub fn build_widgets() {
         Column (
             id: "icon_gallery_shell",
             padding: 12,
-            row_gap: 8,
+            gap: 8,
             bg_color: ColorToken::Surface
         ) {
             Text (
@@ -64,7 +64,7 @@ pub fn build_widgets() {
                 height: 54,
                 justify: JustifyContent::SpaceEvenly,
                 align: AlignItems::Center,
-                column_gap: 4
+                gap: 4
             ) {
                 Icon (
                     path: ICON_HEART,

@@ -13,10 +13,10 @@ pub fn build_widgets(path: PathId) {
         Column (
             id: "compact_curve_text_shell",
             padding: 6,
-            row_gap: 4,
+            gap: 4,
             bg_color: BACKGROUND
         ) {
-            Row (height: 14, align: AlignItems::Center, column_gap: 4) {
+            Row (height: 14, align: AlignItems::Center, gap: 4) {
                 View (frame: 12) [
                     MiruiMark,
                 ]

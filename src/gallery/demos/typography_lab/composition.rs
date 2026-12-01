@@ -104,7 +104,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         frame: (Dimension::FULL, Dimension::Content),
         min_height: Dimension::FULL,
         padding: 18,
-        row_gap: 14
+        gap: 14
         ) {
                         Row (
                             id: "typography_lab_header",
@@ -117,7 +117,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                             View (frame: 32) [
                                 MiruiMark,
                             ]
-                            Column (grow: 1, min_width: 150, row_gap: 3, align: AlignItems::Stretch) {
+                            Column (grow: 1, min_width: 150, gap: 3, align: AlignItems::Stretch) {
                                 Text (
                                     "Typography Lab",
                                     font: UI,
@@ -165,7 +165,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         min_width: 220,
         height: 186,
         padding: 14,
-        row_gap: 8,
+        gap: 8,
         clip_children: true,
         bg_color: PANEL,
         border: (BORDER, 1),
@@ -201,7 +201,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         min_width: 220,
         height: 186,
         padding: 14,
-        row_gap: 9,
+        gap: 9,
         clip_children: true,
         bg_color: PANEL_ALT,
         border: (BORDER, 1),
@@ -229,7 +229,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         min_width: 220,
         height: 186,
         padding: 14,
-        row_gap: 9,
+        gap: 9,
         clip_children: true,
         bg_color: PANEL,
         border: (BORDER, 1),
@@ -262,7 +262,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         min_width: 220,
         height: 186,
         padding: 14,
-        row_gap: 9,
+        gap: 9,
         clip_children: true,
         bg_color: PANEL_ALT,
         border: (BORDER, 1),
@@ -290,7 +290,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         min_width: 220,
         height: 186,
         padding: 14,
-        row_gap: 9,
+        gap: 9,
         clip_children: true,
         bg_color: PANEL,
         border: (BORDER, 1),
@@ -323,7 +323,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         min_width: 220,
         height: 186,
         padding: 14,
-        row_gap: 9,
+        gap: 9,
         clip_children: true,
         bg_color: PANEL,
         border: (BORDER, 1),
@@ -355,7 +355,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         min_width: 220,
         height: 186,
         padding: 14,
-        row_gap: 7,
+        gap: 7,
         clip_children: true,
         bg_color: PANEL_ALT,
         border: (BORDER, 1),
@@ -391,7 +391,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         min_width: 220,
         height: 212,
         padding: 14,
-        row_gap: 6,
+        gap: 6,
         clip_children: true,
         bg_color: PANEL,
         border: (BORDER, 1),
@@ -466,7 +466,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         grow: 1,
         frame: (Dimension::percent(56), 130),
         min_width: 250,
-        row_gap: 6
+        gap: 6
         , align: AlignItems::Stretch) {
                                 Text ("Live paragraph", font: UI, font_size: 12, text_color: MUTED)
                                 View (grow: 1, height: 78) {
@@ -500,9 +500,9 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
         grow: 1,
         frame: (Dimension::percent(40), 100),
         min_width: 250,
-        row_gap: 7
+        gap: 7
         ) {
-                                Row (height: 22, align: AlignItems::Center, column_gap: 9) {
+                                Row (height: 22, align: AlignItems::Center, gap: 9) {
                                     Text ("PPEM", width: 54, font: UI, font_size: 11, text_color: MUTED)
                                     Slider (
         id: "typography_ppem",
@@ -528,7 +528,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                         text_color: TEXT
                                     )
                                 }
-                                Row (height: 22, align: AlignItems::Center, column_gap: 9) {
+                                Row (height: 22, align: AlignItems::Center, gap: 9) {
                                     Text ("Width", width: 54, font: UI, font_size: 11, text_color: MUTED)
                                     Slider (
         id: "typography_width",
@@ -554,7 +554,7 @@ fn build_widgets(model: model!(TypographyModel), wave_path: PathId) {
                                         text_color: TEXT
                                     )
                                 }
-                                Row (height: 28, column_gap: 7) {
+                                Row (height: 28, gap: 7) {
                                     Button (
         id: "typography_wrap",
         text: ${ wrap_label(model.wrap()) },

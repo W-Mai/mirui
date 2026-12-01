@@ -22,7 +22,7 @@ pub(super) fn compose_header() -> Entity {
                 View (frame: 32) [
                     MiruiMark,
                 ]
-                Column (grow: 1, height: 54, min_width: 150, row_gap: 3) {
+                Column (grow: 1, height: 54, min_width: 150, gap: 3) {
                     Text (
     "Layout Lab",
     frame: (Dimension::FULL, 31),
@@ -83,7 +83,7 @@ pub(super) fn compose_flex_card() -> Entity {
     min_width: 250,
     min_height: 300,
     padding: 14,
-    row_gap: 10,
+    gap: 10,
     clip_children: true,
     bg_color: PANEL,
     border: (BORDER, 1),
@@ -187,7 +187,7 @@ pub(super) fn compose_surface_card() -> Entity {
     min_width: 250,
     min_height: 278,
     padding: 14,
-    row_gap: 12,
+    gap: 12,
     clip_children: true,
     bg_color: PANEL,
     border: (BORDER, 1),
@@ -248,7 +248,7 @@ pub(super) fn compose_overlay_card() -> Entity {
     min_width: 250,
     min_height: 278,
     padding: 14,
-    row_gap: 8,
+    gap: 8,
     clip_children: true,
     bg_color: PANEL,
     border: (BORDER, 1),
@@ -322,7 +322,7 @@ pub(super) fn compose_collection_card() -> Entity {
     min_width: 250,
     min_height: 278,
     padding: 14,
-    row_gap: 10,
+    gap: 10,
     clip_children: true,
     bg_color: PANEL,
     border: (BORDER, 1),
@@ -336,13 +336,13 @@ pub(super) fn compose_collection_card() -> Entity {
                     text_color: TEXT,
                     paragraph: bounded_body(2)
                 )
-                Row (height: 82, align: AlignItems::Center, column_gap: 10) {
+                Row (height: 82, align: AlignItems::Center, gap: 10) {
                     Image (
     id: "layout_lab_image_flow",
     frame: 58,
     src: "thumbs_up"
     )
-                    Column (grow: 1, row_gap: 6, align: AlignItems::Stretch) {
+                    Column (grow: 1, gap: 6, align: AlignItems::Stretch) {
                         Text (
                             "Typed image stays in flex flow.",
                             font_size: 13,
@@ -357,7 +357,7 @@ pub(super) fn compose_collection_card() -> Entity {
                         )
                     }
                 }
-                Row (id: "layout_lab_walk", height: 42, align: AlignItems::Center, column_gap: 6) {
+                Row (id: "layout_lab_walk", height: 42, align: AlignItems::Center, gap: 6) {
                     walk CHIPS.iter() with chip {
                         View (grow: 1, height: 6, bg_color: chip.color, border_radius: 3)
                     }

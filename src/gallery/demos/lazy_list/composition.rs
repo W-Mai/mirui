@@ -37,13 +37,13 @@ pub fn build_widgets() {
         Column (
             align: AlignItems::Center,
             padding: 16,
-            row_gap: 10,
+            gap: 10,
             bg_color: ColorToken::Surface
         ) {
             Column (
                 frame: (Dimension::FULL, 42),
                 max_width: 420,
-                row_gap: 2
+                gap: 2
             ) {
                 Text (
                     "Virtual list",

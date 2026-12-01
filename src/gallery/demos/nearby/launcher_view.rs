@@ -331,7 +331,7 @@ fn background(
                 Column (style: StylePreset::EXPAND, bg_color: BACKGROUND) [crate::ui::OffscreenRender::default()] {
                     header (&view, state, metrics, true)
                     View (height: metrics.rule_height(), shrink: 0, bg_color: WARNING)
-                    Column (grow: 1, min_height: 0, padding: metrics.page_padding(), row_gap: metrics.gap) {
+                    Column (grow: 1, min_height: 0, padding: metrics.page_padding(), gap: metrics.gap) {
                         backdrop (Margins)
                         Column (id: "nearby_launcher_deck", style: StylePreset::EXPAND, container: true) {
                             Column ( width: Dimension::FULL, top: 0,

@@ -189,7 +189,7 @@ fn compose_header(model: model!(MarbleModel), audio: MarbleAudio) -> Entity {
             height: 28,
             padding: symmetric_padding(2, 6),
             align: AlignItems::Center,
-            column_gap: 3,
+            gap: 3,
             bg_color: BAR
         ) {
             Text (
@@ -329,7 +329,7 @@ fn compose_status(model: model!(MarbleModel)) -> Entity {
             height: 28,
             padding: symmetric_padding(2, 12),
             align: AlignItems::Center,
-            column_gap: 8
+            gap: 8
         ) {
             Text (
                 text: ${ marble_status(model.page(), model.paused(), model.add_mode(), model.toast()) },

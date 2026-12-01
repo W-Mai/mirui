@@ -29,8 +29,8 @@ pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metr
         ]
     };
     ui! {
-        Column (grow: 1, min_height: 0, row_gap: metrics.gap) {
-            Row (grow: 1, min_height: 0, column_gap: metrics.choice_gap()) {
+        Column (grow: 1, min_height: 0, gap: metrics.gap) {
+            Row (grow: 1, min_height: 0, gap: metrics.choice_gap()) {
                 walk cards.into_iter() with card {
                     Column (
                         style: StylePreset::EXPAND,
@@ -39,7 +39,7 @@ pub(super) fn choice(view: &Snapshot, state: model!(DisplayState), metrics: Metr
                         Column (
                             style: StylePreset::EXPAND,
                             padding: metrics.card_padding(),
-                            row_gap: metrics.gap,
+                            gap: metrics.gap,
                             bg_color: ${ state.card_motion().card_color(card.0) }
                         ) [
                             SelectionTarget {

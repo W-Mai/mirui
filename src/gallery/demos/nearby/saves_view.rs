@@ -48,9 +48,9 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
     let modal_layout = ActionLayout::SavesModal;
     let list_layout = ActionLayout::SavesList;
     ui! {
-        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
+        Column (style: StylePreset::EXPAND, gap: metrics.gap) {
             text_block (${ state.identity() }, SECONDARY, BODY_SIZE, Start, 0, 1)
-            Row (height: 24, shrink: 0, column_gap: metrics.gap) {
+            Row (height: 24, shrink: 0, gap: metrics.gap) {
                 walk 0_usize..3 with index {
                     tab (state, index, metrics)
                 }
@@ -62,7 +62,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                 Column (
                     style: StylePreset::EXPAND,
                     justify: JustifyContent::Center,
-                    row_gap: metrics.gap * 3
+                    gap: metrics.gap * 3
                 ) {
                     text_block (${ state.status() }, FOREGROUND, TITLE_SIZE, Center, 0, 2)
                     View (height: 8, bg_color: PANEL, container: true) {
@@ -88,11 +88,11 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
             } else {
                 Column (style: StylePreset::EXPAND, container: true) {
                     walk ${ core::iter::once(state.tab()) } with tab by tab {
-                        Row (style: StylePreset::EXPAND, column_gap: metrics.gap * 2) {
+                        Row (style: StylePreset::EXPAND, gap: metrics.gap * 2) {
                             if tab == Tab::Session {
                                 Column (
                                     style: StylePreset::EXPAND,
-                                    row_gap: metrics.gap
+                                    gap: metrics.gap
                                 ) {
                                     reading (state, metrics)
                                     View (frame: 2) [
@@ -107,7 +107,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                                     width: Dimension::percent(46),
                                     min_width: 0,
                                     min_height: 0,
-                                    row_gap: metrics.gap,
+                                    gap: metrics.gap,
                                     clip_children: true
                                 ) {
                                     walk ${ state.list_window() } with index by index {
@@ -122,7 +122,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                                 }
                                 Column (
                                     style: StylePreset::EXPAND,
-                                    row_gap: metrics.gap
+                                    gap: metrics.gap
                                 ) {
                                     preview (state, metrics)
                                     facts (state, metrics)
@@ -140,7 +140,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                             Column (
                                 style: StylePreset::EXPAND,
                                 padding: Padding::all(metrics.gap),
-                                row_gap: metrics.gap,
+                                gap: metrics.gap,
                                 bg_color: BACKGROUND,
                                 border: (DIVIDER, 2),
                                 clip_children: true
@@ -148,7 +148,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                                 if page == Page::Options {
                                     Column (
                                         style: StylePreset::EXPAND,
-                                        row_gap: metrics.gap
+                                        gap: metrics.gap
                                     ) {
                                         walk ${ state.window() } with index by index {
                                             row (state, index, metrics, modal_layout, false)
@@ -163,7 +163,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                                 } else {
                                     Column (
                                         style: StylePreset::EXPAND,
-                                        row_gap: metrics.gap
+                                        gap: metrics.gap
                                     ) {
                                         if page == Page::Room {
                                             text_block (
@@ -197,7 +197,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
                                             height: metrics.save_row_height(),
                                             min_width: 0,
                                             shrink: 0,
-                                            column_gap: metrics.gap
+                                            gap: metrics.gap
                                         ) {
                                             walk ${ 0_usize..state.count() } with index by index {
                                                 row (state, index, metrics, modal_layout, true)
@@ -217,7 +217,7 @@ pub(super) fn panel(state: model!(Manager), metrics: Metrics) -> Entity {
 #[compose]
 fn tab(state: model!(Manager), index: usize, _metrics: Metrics) -> Entity {
     ui! {
-        Column (style: StylePreset::EXPAND, row_gap: 2) {
+        Column (style: StylePreset::EXPAND, gap: 2) {
             Text (
                 text: ["即时存档", "游戏进度", "联机"][index],
                 font: font(BODY_SIZE),
@@ -266,7 +266,7 @@ fn row(
             Row (
                 style: StylePreset::EXPAND,
                 padding: Padding::all(metrics.gap),
-                column_gap: metrics.gap,
+                gap: metrics.gap,
                 align: AlignItems::Center,
                 border_width: 2,
                 border_color: ${
@@ -302,7 +302,7 @@ fn row(
                 },
             ] {
                 View (frame: (3, 24), shrink: 0, bg_color: ACCENT)
-                Column (style: StylePreset::EXPAND, row_gap: 2) {
+                Column (style: StylePreset::EXPAND, gap: 2) {
                     text_block (
                         ${ if modal { state.row(index).0 } else { state.record_row(index).0 } },
                         FOREGROUND,
@@ -334,7 +334,7 @@ fn facts(state: model!(Manager), metrics: Metrics) -> Entity {
             min_width: 0,
             height: ${ state.facts_extent(metrics.gap) },
             shrink: 0,
-            row_gap: metrics.gap
+            gap: metrics.gap
         ) {
             walk ${ 0_usize..state.fact_count() } with index by index {
                 fact (state, index)
@@ -345,7 +345,7 @@ fn facts(state: model!(Manager), metrics: Metrics) -> Entity {
 #[compose]
 fn fact(state: model!(Manager), index: usize) -> Entity {
     ui! {
-        Row (min_width: 0, height: ${ state.fact_extent(index) }, shrink: 0, column_gap: 4) {
+        Row (min_width: 0, height: ${ state.fact_extent(index) }, shrink: 0, gap: 4) {
             Column (width: 60, min_height: i32::from(BODY_SIZE), shrink: 0) {
                 text_block (
                     ${ state.fact(index).map(|f| f.label).unwrap_or_default() },
@@ -415,7 +415,7 @@ fn preview(state: model!(Manager), _metrics: Metrics) -> Entity {
 #[compose]
 pub(super) fn hints(state: model!(Manager), metrics: Metrics) -> Entity {
     ui! {
-        Row (grow: 1, min_width: 0, align: AlignItems::Center, column_gap: metrics.gap) {
+        Row (grow: 1, min_width: 0, align: AlignItems::Center, gap: metrics.gap) {
             if ${ !state.busy() && state.tab() != Tab::Session } {
                 control_key ("A", metrics, true)
                 control_label ("确认", metrics)

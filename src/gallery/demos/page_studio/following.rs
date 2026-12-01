@@ -22,7 +22,7 @@ pub(super) fn bounds_panel(controls: model!(Studio)) -> Entity {
         Column (
             height: 118,
             padding: 12,
-            row_gap: 4,
+            gap: 4,
             bg_color: CARD,
             border_radius: 16,
             clip_children: true
@@ -48,7 +48,7 @@ fn tiles(controls: model!(Studio), frame: Entity) -> Entity {
     ui! {
         Row (
             grow: 1,
-            column_gap: 16,
+            gap: 16,
             style: StylePreset::CENTER
         ) {
             Button (

@@ -20,7 +20,7 @@ pub fn build_widgets() {
         Column (
             align: AlignItems::Center,
             padding: 16,
-            row_gap: 12,
+            gap: 12,
             bg_color: ColorToken::Surface
         ) {
             Text (
@@ -35,7 +35,7 @@ pub fn build_widgets() {
                 width: Dimension::FULL,
                 max_width: 420,
                 grow: 1,
-                row_gap: 6,
+                gap: 6,
                 padding: 6,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18
@@ -58,7 +58,7 @@ pub fn build_widgets() {
                         height: 52,
                         border_radius: 12,
                         padding: 16,
-                        column_gap: 12,
+                        gap: 12,
                         align: AlignItems::Center
                     ) {
                         View (frame: 8, border_radius: 4, bg_color: item.1)

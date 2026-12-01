@@ -56,7 +56,7 @@ pub fn build_widgets() {
                         frame: (CARD_W, CARD_H),
                         padding: 6,
                         align: AlignItems::Center,
-                        row_gap: 4,
+                        gap: 4,
                         bg_color: ColorToken::SurfaceVariant,
                         border_radius: 14
                     ) {

@@ -34,7 +34,7 @@ pub fn build_widgets() {
         Column (
             align: AlignItems::Center,
             padding: 16,
-            row_gap: 12,
+            gap: 12,
             bg_color: ColorToken::Surface
         ) {
             Text (
@@ -48,7 +48,7 @@ pub fn build_widgets() {
             Row (
                 frame: (Dimension::FULL, 40),
                 max_width: 480,
-                column_gap: 8,
+                gap: 8,
                 font_size: 14
             ) {
                 Button (

@@ -133,7 +133,7 @@ fn graphical_overlay(
                         grow: 1,
                         min_height: 0,
                         padding: Padding::all(metrics.gap * 2),
-                        row_gap: metrics.gap,
+                        gap: metrics.gap,
                         bg_color: BACKGROUND,
                         border: (DIVIDER, 2)
                     ) {
@@ -144,7 +144,7 @@ fn graphical_overlay(
                             overlay_label (state, None)
                         }
                         View (height: metrics.rule_height(), bg_color: WARNING, shrink: 0)
-                        Row (grow: 1, min_height: 0, column_gap: metrics.gap * 2) {
+                        Row (grow: 1, min_height: 0, gap: metrics.gap * 2) {
                             if ${ state.configuration_active() || state.saves_active() } {
                                 configuration_or_saves_panel (state, metrics)
                             } else {
@@ -160,12 +160,12 @@ fn graphical_overlay(
                                                     if ${ state.detail_active() } {
                                                         details_panel (state, metrics)
                                                     } else {
-                                                        Column (row_gap: metrics.gap) {
+                                                        Column (gap: metrics.gap) {
                                                             walk ${ 0_usize..state.item_count().div_ceil(2) } with line by line {
                                                                 Row (
                                                                     grow: 1,
                                                                     min_height: 0,
-                                                                    column_gap: metrics.gap
+                                                                    gap: metrics.gap
                                                                 ) {
                                                                     walk 0_usize..2 with column {
                                                                         if ${ line * 2 + column < state.item_count() } {
@@ -192,7 +192,7 @@ fn graphical_overlay(
                         Row (
                             height: metrics.footer_height(),
                             shrink: 0,
-                            column_gap: metrics.gap * 2,
+                            gap: metrics.gap * 2,
                             align: AlignItems::Center
                         ) {
                             if ${ state.configuration_active() || state.saves_active() } {
@@ -208,7 +208,7 @@ fn graphical_overlay(
                                         Row (
                                             grow: 1,
                                             min_width: 0,
-                                            column_gap: metrics.gap * 2,
+                                            gap: metrics.gap * 2,
                                             align: AlignItems::Center
                                         ) {
                                             if ${ state.overlay() == Some(Overlay::Controls) && state.menu_selection() < 2 } {
@@ -257,13 +257,13 @@ fn graphical_overlay(
 #[compose]
 fn level_panel(state: model!(Launcher), display: model!(DisplayState), metrics: Metrics) -> Entity {
     ui! {
-        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
+        Column (style: StylePreset::EXPAND, gap: metrics.gap) {
             level_row (state, 0, metrics)
             level_row (state, 1, metrics)
             Row (
                 height: metrics.action_height() + 4,
                 shrink: 0,
-                column_gap: metrics.gap,
+                gap: metrics.gap,
                 min_height: 0
             ) {
                 action_tile (state, display, 2, metrics, Levels)
@@ -323,7 +323,7 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
         Column (grow: 1, min_height: if metrics.compact { 60 } else { 76 }, min_width: 0) {
             Row (
                 style: StylePreset::EXPAND,
-                column_gap: metrics.gap,
+                gap: metrics.gap,
                 padding: Padding::all(metrics.gap),
                 align: AlignItems::Center,
                 bg_color: ${ if state.menu_selection() == index { ACCENT_DIM } else { PANEL } },
@@ -355,13 +355,13 @@ fn level_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity 
                 Column (frame: 32, shrink: 0) {
                     action_icon (state, index)
                 }
-                Column (style: StylePreset::EXPAND, row_gap: 4) {
+                Column (style: StylePreset::EXPAND, gap: 4) {
                     Row (
                         height: 24,
                         min_width: 0,
                         shrink: 0,
                         align: AlignItems::Center,
-                        column_gap: metrics.gap
+                        gap: metrics.gap
                     ) {
                         Text (
                             text: ${ state.item(index).map(|item| item.name).unwrap_or_default() },
@@ -466,7 +466,7 @@ fn action_tile(
             Column (
                 style: (StylePreset::EXPAND, StylePreset::CENTER),
                 padding: Padding::all(metrics.gap),
-                row_gap: metrics.gap / 2,
+                gap: metrics.gap / 2,
                 bg_color: ${
                     if state.menu_selection() == index
                         && state.item(index).is_some_and(|item| item.enabled)
@@ -488,7 +488,7 @@ fn action_tile(
                     grow: 1,
                     min_height: 0,
                     width: Dimension::FULL,
-                    column_gap: metrics.gap,
+                    gap: metrics.gap,
                     align: AlignItems::Center
                 ) {
                     Column (frame: 32, shrink: 0) {
@@ -497,7 +497,7 @@ fn action_tile(
                     Column (
                         grow: 1,
                         min_width: 0,
-                        row_gap: metrics.gap / 2,
+                        gap: metrics.gap / 2,
                         justify: JustifyContent::Center
                     ) {
                         overlay_label (state, Some(index))
@@ -638,7 +638,7 @@ pub(super) fn action_icon(state: model!(Launcher), index: usize) -> Entity {
                 Row (
                     grow: 1,
                     width: Dimension::percent(70),
-                    column_gap: 3,
+                    gap: 3,
                     padding: 2,
                     bg_color: PANEL,
                     border_width: 1,

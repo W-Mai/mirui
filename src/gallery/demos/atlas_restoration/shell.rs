@@ -974,7 +974,7 @@ fn compose_banner(model: model!(PictureModel), expedition: model!(ExpeditionUiMo
             top: ${ banner_origin(model.level_index()).1 },
             frame: (160, 60),
             padding: 8,
-            row_gap: 2,
+            gap: 2,
             align: AlignItems::Center,
             bg_color: PANEL,
             border: (APRICOT, 1),
@@ -1029,7 +1029,7 @@ fn compose_result_modal(
                 top: 62,
                 frame: (308, 196),
                 padding: 14,
-                row_gap: 6,
+                gap: 6,
                 align: AlignItems::Center,
                 bg_color: PANEL,
                 border: (APRICOT, 1),
@@ -1068,7 +1068,7 @@ fn compose_result_modal(
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label()
                 )
-                Row (frame: (280, 32), column_gap: 8) {
+                Row (frame: (280, 32), gap: 8) {
                     Button (
                         text: tr!(en : "↻ Retry", zh : "↻ 重来"),
                         size: ButtonSize::Compact,
@@ -1130,7 +1130,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                 top: 36,
                 frame: (470, 248),
                 padding: 12,
-                row_gap: 6,
+                gap: 6,
                 bg_color: PANEL,
                 border: (GRID, 1),
                 border_radius: 8
@@ -1170,7 +1170,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label_start()
                 )
-                Row (height: 26, column_gap: 7) {
+                Row (height: 26, gap: 7) {
                     View (id: "picture_map_chapter_0", grow: 1, height: 25) {
                         chapter_tab (expedition, 0)
                     }
@@ -1208,7 +1208,7 @@ fn compose_map_panel(model: model!(PictureModel), expedition: model!(ExpeditionU
                     text_color: MUTED,
                     paragraph: ParagraphStyle::label_start()
                 )
-                Row (height: 58, column_gap: 7) {
+                Row (height: 58, gap: 7) {
                     View (id: "picture_map_level_0", grow: 1, height: 57) {
                         map_level_button (model, expedition, 0)
                     }
@@ -1271,7 +1271,7 @@ fn compose_rules_panel(expedition: model!(ExpeditionUiModel)) -> Entity {
                 top: 44,
                 frame: (456, 232),
                 padding: 14,
-                row_gap: 7,
+                gap: 7,
                 bg_color: PANEL,
                 border: (APRICOT, 1),
                 border_radius: 9
@@ -1369,7 +1369,7 @@ fn compose_briefing_panel(
                 top: 58,
                 frame: (416, 204),
                 padding: 16,
-                row_gap: 10,
+                gap: 10,
                 align: AlignItems::Center,
                 bg_color: PANEL,
                 border: (APRICOT, 1),
@@ -1473,7 +1473,7 @@ fn compose_summary_panel(
                 top: 38,
                 frame: (408, 244),
                 padding: 15,
-                row_gap: 5,
+                gap: 5,
                 bg_color: PANEL,
                 border: (APRICOT, 1),
                 border_radius: 9
@@ -1588,7 +1588,7 @@ fn compose_summary_panel(
                     text_color: TEXT,
                     paragraph: ParagraphStyle::label_start()
                 )
-                Row (height: 27, column_gap: 5) {
+                Row (height: 27, gap: 5) {
                     summary_tab (expedition, 0)
                     summary_tab (expedition, 1)
                     summary_tab (expedition, 2)

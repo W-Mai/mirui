@@ -14,7 +14,7 @@ fn editor_style() -> StylePreset {
 #[compose]
 pub fn build_widgets(model: model!(EditorLab)) {
     ui! {
-        Column (padding: 20, row_gap: 8) {
+        Column (padding: 20, gap: 8) {
             Text ("EDITOR LAB", height: 32, font_size: 22)
             Text ("01 / SEARCH", height: 20, font_size: 12, text_color: ColorToken::Primary)
             SearchEditor (
@@ -25,7 +25,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
             ) [
                 Placeholder("Filter tools..."),
             ]
-            Column (height: 100, row_gap: 2) {
+            Column (height: 100, gap: 2) {
                 walk TOOLS.iter().enumerate() with tool {
                     Text (
                         *tool.1,
@@ -39,7 +39,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
                 Text ("No matching tools", height: 24, visible: ${ model.matches() == 0 })
             }
             Text ("02 / COMMAND", height: 20, font_size: 12, text_color: ColorToken::Success)
-            Row (height: 40, align: AlignItems::Center, column_gap: 8) {
+            Row (height: 40, align: AlignItems::Center, gap: 8) {
                 Text (">", frame: (20, 28), text_color: ColorToken::Success)
                 CommandEditor (
                     id: "editor_command",
@@ -91,7 +91,7 @@ pub fn build_widgets(model: model!(EditorLab)) {
 #[compose]
 fn shared_actions(model: model!(EditorLab), editor: Entity) -> Entity {
     ui! {
-        Row (height: 34, column_gap: 8) {
+        Row (height: 34, gap: 8) {
             Button (id: "editor_select_all", width: 88, style: EDITOR_ACTION, text: "Select all") [
                 PointerFocus::Preserve,
             ] on Tap { commands!().selection().select_all(editor); }

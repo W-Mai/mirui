@@ -24,7 +24,7 @@ pub fn build_widgets() {
         Column (
             align: AlignItems::Center,
             padding: 20,
-            row_gap: 10,
+            gap: 10,
             clip_children: true
         ) [
             ScrollOffset::default(),
@@ -82,7 +82,7 @@ pub fn build_widgets() {
                         max_width: 260,
                         justify: JustifyContent::SpaceBetween,
                         align: AlignItems::Center,
-                        column_gap: 8
+                        gap: 8
                     ) {
                         View (style: TILE, bg_color: ColorToken::Outline)
                         View (style: TILE, bg_color: ColorToken::Tertiary)
@@ -95,7 +95,7 @@ pub fn build_widgets() {
                         max_width: 260,
                         align: AlignItems::Stretch,
                         padding: 8,
-                        row_gap: 6,
+                        gap: 6,
                         bg_color: ColorToken::SurfaceVariant,
                         border_radius: 18
                     ) {

@@ -13,8 +13,8 @@ const NAV_BUTTON: StylePreset = style!(height: 30, border_radius: 8, font_size: 
 #[compose]
 pub fn build_widgets(path: model!(NavigationPath<Route>), controls: model!(Studio)) {
     ui! {
-        Column (padding: 24, row_gap: 16, bg_color: PAPER) {
-            Row (height: 56, align: AlignItems::Center, column_gap: 18) {
+        Column (padding: 24, gap: 16, bg_color: PAPER) {
+            Row (height: 56, align: AlignItems::Center, gap: 18) {
                 Text ("P /", frame: (64, 48), font_size: 34, text_color: INK)
                 Column (grow: 1) {
                     Text ("Page Studio", height: 34, font_size: 28, text_color: INK)
@@ -27,7 +27,7 @@ pub fn build_widgets(path: model!(NavigationPath<Route>), controls: model!(Studi
                 }
                 Text ("MIRUI / 01", frame: (112, 24), font_size: 12, text_color: MUTED)
             }
-            Row (height: 40, column_gap: 8, align: AlignItems::Center) {
+            Row (height: 40, gap: 8, align: AlignItems::Center) {
                 Text ("EFFECT", frame: (68, 24), font_size: 11, text_color: MUTED)
                 walk ["None", "Slide", "Fade"].iter().enumerate() with item {
                     effect_button (controls.clone(), item.0 as u8, *item.1)
@@ -38,10 +38,10 @@ pub fn build_widgets(path: model!(NavigationPath<Route>), controls: model!(Studi
                     motion_button (controls.clone(), item.0, item.1)
                 }
             }
-            Row (height: 34, column_gap: 8, align: AlignItems::Center) {
+            Row (height: 34, gap: 8, align: AlignItems::Center) {
                 Text ("PRESET", frame: (68, 24), font_size: 11, text_color: MUTED)
                 if ${ controls.motion() == MotionKind::Tween } {
-                    Row (grow: 1, column_gap: 8, align: AlignItems::Center) {
+                    Row (grow: 1, gap: 8, align: AlignItems::Center) {
                         walk ["Linear", "Ease out", "Ease in-out"].iter().enumerate() with item {
                             preset_button (controls.clone(), item.0 as u8, *item.1)
                         }
@@ -49,16 +49,16 @@ pub fn build_widgets(path: model!(NavigationPath<Route>), controls: model!(Studi
                         Text ("300 MS", frame: (72, 24), font_size: 11, text_color: MUTED)
                     }
                 } else {
-                    Row (grow: 1, column_gap: 8) {
+                    Row (grow: 1, gap: 8) {
                         walk ["Smooth", "Snappy", "Bouncy", "Interactive"].iter().enumerate() with item {
                             preset_button (controls.clone(), item.0 as u8, *item.1)
                         }
                     }
                 }
             }
-            Row (grow: 1, column_gap: 20) {
-                Column (width: 524, row_gap: 12) {
-                    Row (height: 32, align: AlignItems::Center, column_gap: 8) {
+            Row (grow: 1, gap: 20) {
+                Column (width: 524, gap: 12) {
+                    Row (height: 32, align: AlignItems::Center, gap: 8) {
                         Text (
                             "01 / NAVIGATION STACK",
                             grow: 1,
@@ -104,7 +104,7 @@ pub fn build_widgets(path: model!(NavigationPath<Route>), controls: model!(Studi
                         home (path)
                     } on CreatePage(create_page::callback(path))
                 }
-                Column (grow: 1, row_gap: 12) {
+                Column (grow: 1, gap: 12) {
                     Row (height: 32, align: AlignItems::Center) {
                         Text (
                             "02 / PAGE VIEW",
@@ -134,7 +134,7 @@ pub fn build_widgets(path: model!(NavigationPath<Route>), controls: model!(Studi
                     bounds_panel (controls)
                 }
             }
-            Row (height: 34, align: AlignItems::Center, column_gap: 10) {
+            Row (height: 34, align: AlignItems::Center, gap: 10) {
                 Text (
                     text: ${ format_args!("DEPTH  {:02} / 08", path.len()) },
                     capacity: 16,

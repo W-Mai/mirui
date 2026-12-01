@@ -18,19 +18,19 @@ fn compose_header(model: model!(InteractionModel)) -> Entity {
                 min_height: @id(interaction_lab_document).width {
                     if interaction_lab_document.width < 400 { 116 } else { 96 }
                 },
-                row_gap: 8
+                gap: 8
             ) {
                 Row (
                     height: @id(interaction_lab_document).width {
                         if interaction_lab_document.width < 400 { 74 } else { 54 }
                     },
                     align: AlignItems::Center,
-                    column_gap: 14
+                    gap: 14
                 ) {
                     View (frame: 32) [
                         MiruiMark,
                     ]
-                    Column (grow: 1, min_width: 0, row_gap: 3, align: AlignItems::Stretch) {
+                    Column (grow: 1, min_width: 0, gap: 3, align: AlignItems::Stretch) {
                         Text (
                             "Interaction Lab",
                             font_size: 22,
@@ -88,7 +88,7 @@ fn compose_gesture_card(model: model!(InteractionModel)) -> Entity {
                     if interaction_lab_grid.width < 400 { 340 } else { 304 }
                 },
     padding: 14,
-    row_gap: 11,
+    gap: 11,
     clip_children: true,
     bg_color: PANEL,
     border: (BORDER, 1),
@@ -258,7 +258,7 @@ fn compose_state_card(model: model!(InteractionModel)) -> Entity {
     min_width: 250,
     min_height: 278,
     padding: 14,
-    row_gap: 10,
+    gap: 10,
     clip_children: true,
     bg_color: PANEL_ALT,
     border: (BORDER, 1),
@@ -392,7 +392,7 @@ fn compose_motion_card(model: model!(InteractionModel)) -> Entity {
     min_width: 250,
     min_height: 278,
     padding: 14,
-    row_gap: 9,
+    gap: 9,
     clip_children: true,
     bg_color: PANEL_ALT,
     border: (BORDER, 1),
@@ -425,7 +425,7 @@ fn compose_motion_card(model: model!(InteractionModel)) -> Entity {
     text_color: ColorToken::OnPrimary
     ) [TouchAction::None] on DragMove { model.set_drag(event.dx, event.dy); } on DragEnd { model.reset_drag(); }
                 }
-                Row (height: 58, column_gap: 8) {
+                Row (height: 58, gap: 8) {
                     Row (
     id: "interaction_bubble_parent",
     grow: 1,
@@ -493,7 +493,7 @@ fn compose_controls_card(model: model!(InteractionModel)) -> Entity {
     min_width: 250,
     min_height: 278,
     padding: 14,
-    row_gap: 12,
+    gap: 12,
     clip_children: true,
     bg_color: PANEL,
     border: (BORDER, 1),
@@ -507,7 +507,7 @@ fn compose_controls_card(model: model!(InteractionModel)) -> Entity {
                     text_color: TEXT,
                     paragraph: bounded_text(2)
                 )
-                Row (height: 54, align: AlignItems::Center, column_gap: 14) {
+                Row (height: 54, align: AlignItems::Center, gap: 14) {
                     Switch (
     id: "interaction_switch",
     frame: (56, 32),
@@ -523,7 +523,7 @@ fn compose_controls_card(model: model!(InteractionModel)) -> Entity {
     paragraph: bounded_text(2)
     )
                 }
-                Row (height: 54, align: AlignItems::Center, column_gap: 14) {
+                Row (height: 54, align: AlignItems::Center, gap: 14) {
                     Checkbox (
     id: "interaction_checkbox",
     frame: 28,
@@ -609,7 +609,7 @@ pub(super) fn build_widgets(model: model!(InteractionModel)) {
                 frame: (Dimension::FULL, Dimension::Content),
                 min_height: Dimension::FULL,
                 padding: 18,
-                row_gap: 12
+                gap: 12
             ) {
                 compose_header (model)
                 Row (

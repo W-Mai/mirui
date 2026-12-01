@@ -29,7 +29,7 @@ fn font_panel(font: Font) {
             Row (
                 height: i32::from((*size).max(24)) + 10,
                 align: AlignItems::Center,
-                column_gap: 18
+                gap: 18
             ) {
                 Text (
                     format!("{:>2} px", size),

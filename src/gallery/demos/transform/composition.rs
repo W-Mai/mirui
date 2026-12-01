@@ -9,7 +9,7 @@ pub fn build_widgets() {
         Column (
             align: AlignItems::Center,
             padding: 16,
-            row_gap: 10,
+            gap: 10,
             bg_color: ColorToken::Surface
         ) {
             Text (
@@ -30,7 +30,7 @@ pub fn build_widgets() {
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 18
             ) {
-                Column (width: 120, align: AlignItems::Center, row_gap: 14) {
+                Column (width: 120, align: AlignItems::Center, gap: 14) {
                     View (
                         frame: 76,
                         bg_color: ColorToken::Primary,
@@ -50,7 +50,7 @@ pub fn build_widgets() {
                         paragraph: ParagraphStyle::label()
                     )
                 }
-                Column (width: 120, align: AlignItems::Center, row_gap: 14) {
+                Column (width: 120, align: AlignItems::Center, gap: 14) {
                     Image (
                         frame: 70,
                         src: "thumbs_up"

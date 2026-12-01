@@ -10,12 +10,12 @@ use alloc::string::String;
 pub(super) fn details_panel(state: model!(Launcher), metrics: Metrics) -> Entity {
     use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
     ui! {
-        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
+        Column (style: StylePreset::EXPAND, gap: metrics.gap) {
             Row (
                 height: 12 + LABEL_LEADING,
                 shrink: 0,
                 min_width: 0,
-                column_gap: metrics.gap
+                gap: metrics.gap
             ) {
                 Text (
                     text: ${ state.detail_heading() },
@@ -96,7 +96,7 @@ fn detail_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity
                 shrink: 0,
                 min_width: 0,
                 padding: Padding::all(metrics.gap),
-                column_gap: metrics.gap,
+                gap: metrics.gap,
                 bg_color: ${ if state.menu_selection() == index { ACCENT_DIM } else { PANEL } },
                 border_width: 2,
                 border_color: ${ if state.menu_selection() == index { ACCENT } else { DIVIDER } }
@@ -107,7 +107,7 @@ fn detail_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity
                 },
             ] {
                 View (frame: (3, 40), shrink: 0, bg_color: ACCENT)
-                Column (grow: 1, min_width: 0, height: Dimension::FULL, row_gap: 4) {
+                Column (grow: 1, min_width: 0, height: Dimension::FULL, gap: 4) {
                     detail_text (state, index, 0, 24)
                     detail_text (state, index, 1, 12)
                     if ${ state.menu_selection() == index && state.detail_expanded() } {
@@ -116,7 +116,7 @@ fn detail_row(state: model!(Launcher), index: usize, metrics: Metrics) -> Entity
                             height: ${ state.detail_facts_size(index, metrics.gap) },
                             shrink: 0,
                             min_width: 0,
-                            row_gap: metrics.gap
+                            gap: metrics.gap
                         ) {
                             walk ${ 0..state.detail_fact_count(index) } with field by field {
                                 detail_fact (state, index, field, metrics)
@@ -177,7 +177,7 @@ fn detail_fact(state: model!(Launcher), index: usize, field: usize, metrics: Met
                 height: ${ state.detail_fact_height(index, field) },
                 shrink: 0,
                 min_width: 0,
-                column_gap: metrics.gap
+                gap: metrics.gap
             ) {
                 Column (width: Dimension::percent(20), min_width: 56, shrink: 0) {
                     detail_fact_text (state, index, field, false)

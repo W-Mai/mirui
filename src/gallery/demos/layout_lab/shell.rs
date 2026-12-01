@@ -19,7 +19,7 @@ pub fn build_widgets() {
                 frame: (Dimension::FULL, Dimension::Content),
                 min_height: Dimension::FULL,
                 padding: 18,
-                row_gap: 12
+                gap: 12
             ) {
                 compose_header ()
                 Row (

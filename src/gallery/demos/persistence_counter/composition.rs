@@ -10,7 +10,7 @@ pub fn build_widgets(count: model!(Signal<i32>)) {
     ui! {
         Column (
             style: centered_sample(),
-            row_gap: 14
+            gap: 14
         ) {
             Text (
                 text: ${ format_args!("Saved  {}", count.get()) },

@@ -62,7 +62,7 @@ fn page_action() -> StylePreset {
 #[compose]
 pub(super) fn home(path: model!(NavigationPath<Route>)) -> Entity {
     ui! {
-        Column (grow: 1, padding: 22, row_gap: 12) {
+        Column (grow: 1, padding: 22, gap: 12) {
             artwork (0)
             Text ("Somewhere slower.", height: 38, font_size: 27, text_color: INK)
             Text (
@@ -108,7 +108,7 @@ pub(super) fn create_page(
 #[compose]
 fn library(path: model!(NavigationPath<Route>)) -> Entity {
     ui! {
-        Column (grow: 1, padding: 22, row_gap: 10) {
+        Column (grow: 1, padding: 22, gap: 10) {
             Text ("The collection", height: 38, font_size: 26, text_color: INK)
             Text (
                 "Scroll, open a place, then come back.",
@@ -116,7 +116,7 @@ fn library(path: model!(NavigationPath<Route>)) -> Entity {
                 font_size: 13,
                 text_color: MUTED
             )
-            Column (id: "pages_collection", grow: 1, row_gap: 10, clip_children: true) [
+            Column (id: "pages_collection", grow: 1, gap: 10, clip_children: true) [
                 ScrollOffset::default(),
                 ScrollConfig::default(),
             ] {
@@ -135,7 +135,7 @@ fn place_card(path: model!(NavigationPath<Route>), index: u8) -> Entity {
         Row (
             height: 90,
             padding: 14,
-            column_gap: 16,
+            gap: 16,
             align: AlignItems::Center,
             border_radius: 14,
             bg_color: bg
@@ -146,7 +146,7 @@ fn place_card(path: model!(NavigationPath<Route>), index: u8) -> Entity {
                 font_size: 30,
                 text_color: accent
             )
-            Column (grow: 1, row_gap: 6) {
+            Column (grow: 1, gap: 6) {
                 Text (PLACES[index as usize], height: 26, font_size: 18, text_color: INK)
                 Text ("OPEN JOURNAL   >", height: 18, font_size: 10, text_color: INK)
             }
@@ -161,7 +161,7 @@ fn place_card(path: model!(NavigationPath<Route>), index: u8) -> Entity {
 #[compose]
 fn place(path: model!(NavigationPath<Route>), index: u8) -> Entity {
     ui! {
-        Column (grow: 1, padding: 22, row_gap: 12) {
+        Column (grow: 1, padding: 22, gap: 12) {
             artwork (index)
             Text (PLACES[index as usize], height: 34, font_size: 26, text_color: INK)
             Row (height: 28, align: AlignItems::Center) {
@@ -193,7 +193,7 @@ fn place(path: model!(NavigationPath<Route>), index: u8) -> Entity {
 #[compose]
 fn notes() -> Entity {
     ui! {
-        Column (grow: 1, padding: 24, row_gap: 16) {
+        Column (grow: 1, padding: 24, gap: 16) {
             Text ("A note to keep.", height: 44, font_size: 28, text_color: INK)
             Text ("Take your time.", height: 28, font_size: 15, text_color: MUTED)
             TextInput (
@@ -226,7 +226,7 @@ pub(super) fn create_scene(event: event!(page_view::CreatePage<Scene>)) -> Entit
         Scene::Night => (2, "Stay a little.", "NIGHT / 23:16"),
     };
     ui! {
-        Column (grow: 1, padding: 16, row_gap: 6) {
+        Column (grow: 1, padding: 16, gap: 6) {
             artwork (index)
             Text (subtitle, height: 18, font_size: 11, text_color: MUTED)
             Text (title, height: 36, font_size: 28, text_color: INK)

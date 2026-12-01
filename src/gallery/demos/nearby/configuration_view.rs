@@ -16,8 +16,8 @@ const BODY_SIZE: u16 = 12;
 #[compose]
 pub(super) fn panel(state: model!(Editor), metrics: Metrics) -> Entity {
     ui! {
-        Column (style: StylePreset::EXPAND, row_gap: metrics.gap) {
-            Row (height: 14, min_width: 0, column_gap: metrics.gap, shrink: 0) {
+        Column (style: StylePreset::EXPAND, gap: metrics.gap) {
+            Row (height: 14, min_width: 0, gap: metrics.gap, shrink: 0) {
                 Text (
                     text: ${ state.identity() },
                     grow: 1,
@@ -96,7 +96,7 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
                 min_height: metrics.wifi_row_height(),
                 min_width: 0,
                 padding: Padding::all(metrics.gap),
-                column_gap: metrics.gap,
+                gap: metrics.gap,
                 align: AlignItems::Center,
                 bg_color: ${ if state.selected() == index { ACCENT_DIM } else { PANEL } },
                 border_width: 2,
@@ -160,7 +160,7 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
                     height: ${ state.extent(index, metrics.gap) - Fixed::from_int(metrics.gap * 2 + 4) },
                     grow: 1,
                     min_width: 0,
-                    row_gap: 4
+                    gap: 4
                 ) {
                     Text (
                         text: ${ state.row(index).label },
@@ -223,7 +223,7 @@ fn row(state: model!(Editor), index: usize, metrics: Metrics) -> Entity {
 #[compose]
 pub(super) fn hints(state: model!(Editor), metrics: Metrics) -> Entity {
     ui! {
-        Row (grow: 1, min_width: 0, column_gap: metrics.gap, align: AlignItems::Center) {
+        Row (grow: 1, min_width: 0, gap: metrics.gap, align: AlignItems::Center) {
             if ${ state.confirmable() } {
                 control_key ("A", metrics, true)
                 control_label (${ state.confirm_label() }, metrics)

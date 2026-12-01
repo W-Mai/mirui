@@ -204,12 +204,12 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
             shrink: 0,
             min_height: 0,
             padding: 8,
-            row_gap: 4,
+            gap: 4,
             bg_color: BACKGROUND,
             border: (ACCENT, 2),
             clip_children: true
         ) {
-            Row (height: 28, shrink: 0, column_gap: 4, align: AlignItems::Center) {
+            Row (height: 28, shrink: 0, gap: 4, align: AlignItems::Center) {
                 Text (
                     "NETWORK SIMULATION",
                     grow: 1,
@@ -236,7 +236,7 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                 font_size: 12,
                 text_color: FOREGROUND
             )
-            Row (height: 28, shrink: 0, column_gap: 4) {
+            Row (height: 28, shrink: 0, gap: 4) {
                 reply_button (state, advance)
                 Button ("Local A", grow: 1, min_width: 0, font: FONT, font_size: 12) on Tap {
                     if state.launcher().active() {
@@ -253,7 +253,7 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                     }
                 }
             }
-            Row (height: 28, shrink: 0, column_gap: 4) {
+            Row (height: 28, shrink: 0, gap: 4) {
                 Button ("Repeat case", grow: 1, min_width: 0, font: FONT, font_size: 12) on Tap { state.run_simulation(state.simulation_route(), state.scenario()); }
                 Button ("Stop case", grow: 1, min_width: 0, font: FONT, font_size: 12) on Tap { state.stop_simulation(); }
             }
@@ -261,7 +261,7 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                 id: "nearby_simulation_options",
                 grow: 1,
                 min_height: 0,
-                row_gap: 4,
+                gap: 4,
                 clip_children: true
             ) [
                 ScrollOffset::default(),
@@ -276,7 +276,7 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                     text_color: SECONDARY
                 )
                 walk 0_usize..3 with row {
-                    Row (height: 28, shrink: 0, column_gap: 4) {
+                    Row (height: 28, shrink: 0, gap: 4) {
                         walk [Route::ALL[row * 2], Route::ALL[row * 2 + 1]].into_iter() with route {
                             Button (
                                 route.label(),
@@ -299,7 +299,7 @@ pub(super) fn controls(state: model!(DisplayState)) -> Entity {
                     text_color: SECONDARY
                 )
                 walk 0_usize..3 with row {
-                    Row (height: 28, shrink: 0, column_gap: 4) {
+                    Row (height: 28, shrink: 0, gap: 4) {
                         walk [SCENARIOS[row * 3], SCENARIOS[row * 3 + 1], SCENARIOS[row * 3 + 2]].into_iter() with scenario {
                             Button (
                                 scenario.label(),

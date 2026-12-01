@@ -95,7 +95,7 @@ pub fn build_widgets() {
         height: @(id(compact_widgets_shell).width, id(compact_widgets_shell).height) {
                             super::compact_layout::content_height(compact_widgets_shell.width, compact_widgets_shell.height)
                         },
-        row_gap: 4
+        gap: 4
         ) {
                         TabBar (
         id: "compact_widgets_tabs",
@@ -168,7 +168,7 @@ pub fn build_widgets() {
                             Column (
         style: StylePreset::OVERLAY,
         padding: 6,
-        row_gap: 4,
+        gap: 4,
         bg_color: ColorToken::SurfaceVariant
         ) [
                                 TabContent {
@@ -203,7 +203,7 @@ pub fn build_widgets() {
         border_radius: 2,
         value: ${ progress.get().to_f32() }
         )
-                                Row (grow: 1, align: AlignItems::Center, column_gap: 5) {
+                                Row (grow: 1, align: AlignItems::Center, gap: 5) {
                                     Button (
         size: ButtonSize::Custom,
         grow: 1,
@@ -247,7 +247,7 @@ pub fn build_widgets() {
                             Column (
         style: StylePreset::OVERLAY,
         padding: 6,
-        row_gap: 4,
+        gap: 4,
         bg_color: ColorToken::SurfaceVariant
         ) [
                                 TabContent {
@@ -263,12 +263,12 @@ pub fn build_widgets() {
         text_color: ColorToken::OnSurface,
         paragraph: bitmap_label(TextAlign::Start)
         )
-                                Row (grow: 1, column_gap: 4) {
+                                Row (grow: 1, gap: 4) {
                                     View (grow: 1, bg_color: ColorToken::Primary, border_radius: 5)
                                     View (grow: 1, bg_color: ColorToken::Success, border_radius: 5)
                                     View (grow: 1, bg_color: ColorToken::Error, border_radius: 5)
                                 }
-                                Row (frame: (Dimension::FULL, 18), column_gap: 4) {
+                                Row (frame: (Dimension::FULL, 18), gap: 4) {
                                     Button (
         id: "compact_theme_light",
         size: ButtonSize::Custom,

@@ -285,7 +285,7 @@ fn mini_window_scene() {
     ui! {
         Column (
             padding: 20,
-            row_gap: 12,
+            gap: 12,
             text_color: ColorToken::OnSurface
         ) {
             Column (
@@ -302,7 +302,7 @@ fn mini_window_scene() {
                     text_color: ColorToken::OnSecondary
                 )
             }
-            Row (height: 44, column_gap: 10) {
+            Row (height: 44, gap: 10) {
                 Column (
                     grow: 1,
                     padding: 12,
@@ -474,8 +474,8 @@ fn note_row(notes: model!(MiniNotes), id: ModelItemId, item: model!(NoteItem)) -
 #[compose]
 fn mini_list_scene(notes: model!(MiniNotes), draft: model!(TextDocument)) {
     ui! {
-        Column (padding: 16, row_gap: 8, text_color: ColorToken::OnSurface) {
-            Row (height: 36, column_gap: 8) {
+        Column (padding: 16, gap: 8, text_color: ColorToken::OnSurface) {
+            Row (height: 36, gap: 8) {
                 TextInput (
                     grow: 1,
                     height: 36,
@@ -495,7 +495,7 @@ fn mini_list_scene(notes: model!(MiniNotes), draft: model!(TextDocument)) {
                     text_color: ColorToken::OnPrimary
                 ) on Tap(add_note::callback(notes, draft))
             }
-            Column (grow: 1, row_gap: 6, clip_children: true) {
+            Column (grow: 1, gap: 6, clip_children: true) {
                 walk ${ notes.items().entries() } with entry by entry.0 {
                     note_row (notes, entry.0, entry.1)
                 }
@@ -549,7 +549,7 @@ fn mini_style_scene(pill: model!(MiniPill)) {
                 font_size: 13,
                 text_color: ColorToken::OnSurfaceVariant
             )
-            Row (height: 44, column_gap: 10, align: AlignItems::Center) {
+            Row (height: 44, gap: 10, align: AlignItems::Center) {
                 status_badge (
                     ${
                         if pill.active() {
@@ -621,7 +621,7 @@ fn mini_storage_scene(counter: model!(SavedCount)) {
                     paragraph: ParagraphStyle::label_end()
                 )
             }
-            Row (height: 40, column_gap: 8) {
+            Row (height: 40, gap: 8) {
                 Button (
                     "+ 1 (Autosaves)",
                     grow: 1,
@@ -706,7 +706,7 @@ fn reactive_scene(gauge: model!(Gauge)) {
                     border_radius: 7
                 )
             }
-            Row (height: 40, column_gap: 8) {
+            Row (height: 40, gap: 8) {
                 Button (
                     "- 10",
                     grow: 1,
@@ -761,10 +761,10 @@ fn layout_scene(deck: model!(FlexDeck)) {
     ui! {
         Column (
             padding: 18,
-            row_gap: 12,
+            gap: 12,
             text_color: ColorToken::OnSurface
         ) {
-            Row (height: 34, column_gap: 8, align: AlignItems::Center) {
+            Row (height: 34, gap: 8, align: AlignItems::Center) {
                 Text (
                     text: ${ if deck.compact() { "Compact · 96 px card" } else { "Expanded · 156 px card" } },
                     capacity: 28,
@@ -788,7 +788,7 @@ fn layout_scene(deck: model!(FlexDeck)) {
             Row (
                 grow: 1,
                 padding: 14,
-                column_gap: 10,
+                gap: 10,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
                 bg_color: ColorToken::SurfaceVariant,
@@ -875,7 +875,7 @@ fn spring_scene(tabs: model!(SpringTabs), reduced: bool) {
             Row (
                 height: 52,
                 padding: 5,
-                column_gap: 6,
+                gap: 6,
                 align: AlignItems::Center,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 12
@@ -1027,7 +1027,7 @@ fn vector_scene() {
                 grow: 1,
                 justify: JustifyContent::SpaceEvenly,
                 align: AlignItems::Center,
-                column_gap: 12
+                gap: 12
             ) {
                 VectorGlyph (
                     accent: 0,
@@ -1124,10 +1124,10 @@ fn curve_scene(route: model!(CurveRoute)) {
     ui! {
         Column (
             padding: 16,
-            row_gap: 10,
+            gap: 10,
             text_color: ColorToken::OnSurface
         ) {
-            Row (height: 30, column_gap: 6, align: AlignItems::Center) {
+            Row (height: 30, gap: 6, align: AlignItems::Center) {
                 Text (
                     text: ${ format_args!("+{} px", route.offset()) },
                     capacity: 16,
@@ -1227,10 +1227,10 @@ fn scroll_scene(reduced: bool) {
     ui! {
         Column (
             padding: 16,
-            row_gap: 10,
+            gap: 10,
             text_color: ColorToken::OnSurface
         ) {
-            Row (height: 32, column_gap: 6, align: AlignItems::Center) {
+            Row (height: 32, gap: 6, align: AlignItems::Center) {
                 scroll_button ("Top (#1)", id("scroll_list"), 0, false)
                 scroll_button ("Middle (#4)", id("scroll_list"), 132, false)
                 scroll_button ("Bottom (#7)", id("scroll_list"), 264, true)
@@ -1240,7 +1240,7 @@ fn scroll_scene(reduced: bool) {
                 grow: 1,
                 min_height: 0,
                 padding: 8,
-                row_gap: 6,
+                gap: 6,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 10,
                 clip_children: true
@@ -1463,10 +1463,10 @@ fn typo_range_scene(state: model!(RangeControl)) {
     ui! {
         Column (
             padding: 16,
-            row_gap: 10,
+            gap: 10,
             text_color: ColorToken::OnSurface
         ) {
-            Row (height: 30, column_gap: 6, align: AlignItems::Center) {
+            Row (height: 30, gap: 6, align: AlignItems::Center) {
                 Text (
                     text: ${
                         format_args!(
@@ -1530,7 +1530,7 @@ fn selectable_path(first: PathId, second: PathId) {
     ui! {
         Column (
             padding: 16,
-            row_gap: 10,
+            gap: 10,
             text_color: ColorToken::OnSurface
         ) {
             Row (height: 30, align: AlignItems::Center) {
@@ -1605,7 +1605,7 @@ fn elastic_baseline(amplitude: Signal<Fixed>) {
     ui! {
         Column (
             padding: 16,
-            row_gap: 10,
+            gap: 10,
             text_color: ColorToken::OnSurface
         ) {
             Row (height: 30, align: AlignItems::Center) {
@@ -1821,12 +1821,12 @@ fn editor_shared_scene(form: model!(SearchForm)) {
     ui! {
         Column (
             padding: 16,
-            row_gap: 10,
+            gap: 10,
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface,
             align: AlignItems::Stretch
         ) {
-            Row (height: 30, column_gap: 6, align: AlignItems::Center) {
+            Row (height: 30, gap: 6, align: AlignItems::Center) {
                 Text (
                     text: ${ format_args!("Submits: {}", form.submissions()) },
                     capacity: 24,
@@ -1895,12 +1895,12 @@ fn stack_devices_page(path: model!(NavigationPath<StackRoute>)) -> Entity {
         Column (
             grow: 1,
             padding: 14,
-            row_gap: 8,
+            gap: 8,
             bg_color: ColorToken::SurfaceVariant,
             border_radius: 10
         ) {
             Text ("Pushed · Devices", height: 22, font_size: 15, text_color: ColorToken::Primary)
-            Row (height: 34, column_gap: 8) {
+            Row (height: 34, gap: 8) {
                 Button (
                     "Inspect #7 →",
                     grow: 1,
@@ -1931,7 +1931,7 @@ fn stack_detail_page(path: model!(NavigationPath<StackRoute>), id: u32) -> Entit
         Column (
             grow: 1,
             padding: 14,
-            row_gap: 8,
+            gap: 8,
             bg_color: ColorToken::Secondary,
             border_radius: 10
         ) {
@@ -1942,7 +1942,7 @@ fn stack_detail_page(path: model!(NavigationPath<StackRoute>), id: u32) -> Entit
                 font_size: 15,
                 text_color: ColorToken::OnSecondary
             )
-            Row (height: 34, column_gap: 8) {
+            Row (height: 34, gap: 8) {
                 Button (
                     "← Pop one",
                     grow: 1,
@@ -1987,7 +1987,7 @@ fn nav_stack_scene(path: model!(NavigationPath<StackRoute>), reduced: bool) {
     ui! {
         Column (
             padding: 18,
-            row_gap: 10,
+            gap: 10,
             text_color: ColorToken::OnSurface
         ) {
             Text (
@@ -2112,10 +2112,10 @@ fn nav_pageview_scene(session: model!(ViewSession), reduced: bool) {
     ui! {
         Column (
             padding: 18,
-            row_gap: 10,
+            gap: 10,
             text_color: ColorToken::OnSurface
         ) {
-            Row (height: 32, column_gap: 6) {
+            Row (height: 32, gap: 6) {
                 Button (
                     "Overview",
                     grow: 1,
@@ -2327,7 +2327,7 @@ fn porting_inspector_scene(probe: model!(SurfaceProbe)) {
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
-            Row (height: 30, column_gap: 6, align: AlignItems::Center) {
+            Row (height: 30, gap: 6, align: AlignItems::Center) {
                 Button (
                     "Touch Tap",
                     grow: 1,
@@ -2458,7 +2458,7 @@ fn events_playground_scene(lab: model!(GestureLab)) {
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
-            Row (height: 30, column_gap: 8, align: AlignItems::Center) {
+            Row (height: 30, gap: 8, align: AlignItems::Center) {
                 Button (
                     text: ${ if lab.allow_bubble() { "Bubble: Allow" } else { "Bubble: Stop" } },
                     frame: (118, 28),
@@ -2480,7 +2480,7 @@ fn events_playground_scene(lab: model!(GestureLab)) {
             Row (
                 height: 76,
                 padding: 10,
-                column_gap: 8,
+                gap: 8,
                 align: AlignItems::Center,
                 bg_color: ColorToken::SurfaceVariant,
                 border_radius: 10
@@ -2580,7 +2580,7 @@ fn controls_gallery_scene(deck: model!(ControlDeck)) {
             justify: JustifyContent::SpaceBetween,
             text_color: ColorToken::OnSurface
         ) {
-            Row (height: 30, column_gap: 10, align: AlignItems::Center) {
+            Row (height: 30, gap: 10, align: AlignItems::Center) {
                 Switch (frame: (44, 24), on: ${ deck.armed() }) on Toggled { deck.set_armed(event.now); }
                 Checkbox (frame: 22, checked: ${ deck.limiter() }) on Toggled { deck.set_limiter(event.now); }
                 Text (
@@ -2666,7 +2666,7 @@ fn on_clip_done(ev: event!(ClipboardFinished), bench: model!(ClipboardBench)) {
 #[compose]
 fn clipboard_toolbar(editor: Entity) -> Entity {
     ui! {
-        Row (height: 30, column_gap: 6, align: AlignItems::Center) {
+        Row (height: 30, gap: 6, align: AlignItems::Center) {
             Button (
                 "Select All",
                 grow: 1,
@@ -2804,7 +2804,7 @@ fn offscreen_preview_scene(state: model!(MirrorCardState)) {
     ui! {
         Row (
             padding: 16,
-            column_gap: 12,
+            gap: 12,
             align: AlignItems::Center,
             text_color: ColorToken::OnSurface
         ) {

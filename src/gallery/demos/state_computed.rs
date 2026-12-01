@@ -21,7 +21,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             style: centered_sample(),
-            row_gap: 14
+            gap: 14
         ) {
             Text (
                 text: ${ format_args!("n × n = {}", label.get()) },

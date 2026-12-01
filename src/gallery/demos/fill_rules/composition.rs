@@ -7,7 +7,7 @@ pub fn build_widgets() {
     ui! {
         Column (
             padding: 16,
-            row_gap: 6,
+            gap: 6,
             bg_color: ColorToken::Surface,
             align: AlignItems::Stretch
         ) {

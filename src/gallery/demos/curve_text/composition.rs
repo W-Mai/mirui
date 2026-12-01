@@ -23,19 +23,19 @@ fn compose_header() -> Entity {
                 min_height: @id(curve_text_document).width {
                     if curve_text_document.width < 520 { 124 } else { 108 }
                 },
-                row_gap: 6
+                gap: 6
             ) {
                 Row (
                     height: @id(curve_text_document).width {
                         if curve_text_document.width < 520 { 82 } else { 66 }
                     },
                     align: AlignItems::Center,
-                    column_gap: 12
+                    gap: 12
                 ) {
                     View (frame: 32) [
                         MiruiMark,
                     ]
-                    Column (grow: 1, min_width: 150, row_gap: 2, align: AlignItems::Stretch) {
+                    Column (grow: 1, min_width: 150, gap: 2, align: AlignItems::Stretch) {
                         Text (
     "Kinetic Type",
     frame: (Dimension::FULL, 34),
@@ -198,7 +198,7 @@ fn compose_controls(model: model!(CurveModel)) -> Entity {
                 border: (BORDER, 1),
                 border_radius: 10
             ) {
-                Row (grow: 1, min_width: 250, height: 34, align: AlignItems::Center, column_gap: 8) {
+                Row (grow: 1, min_width: 250, height: 34, align: AlignItems::Center, gap: 8) {
                     Text ("Amplitude", width: 74, font: UI, font_size: 11, text_color: MUTED)
                     Slider (
     id: "curve_text_amplitude",
@@ -226,7 +226,7 @@ fn compose_controls(model: model!(CurveModel)) -> Entity {
                         paragraph: bounded_text(1)
                     )
                 }
-                Row (grow: 1, min_width: 210, height: 34, align: AlignItems::Center, column_gap: 8) {
+                Row (grow: 1, min_width: 210, height: 34, align: AlignItems::Center, gap: 8) {
                     Text ("Speed", width: 46, font: UI, font_size: 11, text_color: MUTED)
                     Slider (
     id: "curve_text_speed",
@@ -254,7 +254,7 @@ fn compose_controls(model: model!(CurveModel)) -> Entity {
                         paragraph: bounded_text(1)
                     )
                 }
-                Row (grow: 1, min_width: 190, height: 34, column_gap: 8) {
+                Row (grow: 1, min_width: 190, height: 34, gap: 8) {
                     Button (
     id: "curve_text_direction",
     text: ${ if model.reversed() { "Reverse" } else { "Forward" } },
@@ -302,7 +302,7 @@ pub(super) fn build_widgets(model: model!(CurveModel), paths: CurvePaths) {
                 frame: (Dimension::FULL, Dimension::Content),
                 min_height: Dimension::FULL,
                 padding: 22,
-                row_gap: 12
+                gap: 12
             ) {
                 compose_header ()
                 compose_stage (model, paths)
