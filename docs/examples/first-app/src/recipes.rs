@@ -957,7 +957,7 @@ fn layout_scene(deck: model!(FlexDeck)) {
                 ) {
                     View (frame: (36, 6), bg_color: ColorToken::Secondary, border_radius: 3)
                     Text (
-                        "Flex grow: 1.0",
+                        "Flex grow: 1",
                         font_size: 12,
                         height: 18,
                         text_color: ColorToken::OnSurfaceVariant

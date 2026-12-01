@@ -9,13 +9,13 @@ Start with a self-contained example to see how `mirui` arranges containers and t
 
 ## 1. Minimal demo: `Column`, `Row`, and `Text` {#concept}
 
-In `mirui`, a screen is a `ui!` tree returned by a `#[compose]` function. `Column` stacks children vertically, `Row` places them side by side, and `grow: 1.0` shares the remaining space evenly:
+In `mirui`, a screen is a `ui!` tree returned by a `#[compose]` function. `Column` stacks children vertically, `Row` places them side by side, and `grow: 1` shares the remaining space evenly:
 
 <MiruiSnippet recipe="mini-window" label="CONCEPT" file="recipes.rs" height="210px">
 
 <template #exercise>
 
-Drag the grip at the bottom-right corner to resize the viewport and see the two `grow: 1.0` cards split the row width.
+Drag the grip at the bottom-right corner to resize the viewport and see the two `grow: 1` cards split the row width.
 
 </template>
 

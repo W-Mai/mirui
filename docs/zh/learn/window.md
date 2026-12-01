@@ -9,13 +9,13 @@ aside: false
 
 ## 1. 最小演示：`Column`、`Row` 与 `Text` {#concept}
 
-在 `mirui` 里，界面是由 `#[compose]` 函数返回的一棵 `ui!` 树。`Column` 垂直排布子节点，`Row` 水平排布子节点，`grow: 1.0` 让容器平分剩余空间：
+在 `mirui` 里，界面是由 `#[compose]` 函数返回的一棵 `ui!` 树。`Column` 垂直排布子节点，`Row` 水平排布子节点，`grow: 1` 让容器平分剩余空间：
 
 <MiruiSnippet recipe="mini-window" label="最小演示" file="recipes.rs" height="210px">
 
 <template #exercise>
 
-拖动右下角手柄改变视口宽度，观察两列 `grow: 1.0` 卡片如何平分宽度。
+拖动右下角手柄改变视口宽度，观察两列 `grow: 1` 卡片如何平分宽度。
 
 </template>
 
