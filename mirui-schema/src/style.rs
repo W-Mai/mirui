@@ -1,0 +1,276 @@
+//! Style field descriptors and bitmask abstraction.
+
+use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StyleTarget {
+    Common = 0,
+    Layout = 1,
+    Text = 2,
+    Button = 3,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StyleConvert {
+    Plain = 0,
+    Color = 1,
+    OptionalColor = 2,
+    FontStack = 3,
+    FontSize = 4,
+    Dimension = 5,
+    Fixed = 6,
+    FlexFactor = 7,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StyleBinding {
+    None,
+    Reactive(&'static str),
+    Responsive(&'static str),
+    Both(&'static str),
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StyleChange {
+    Visual = 0,
+    Layout = 1,
+    FontStack = 2,
+    FontSize = 3,
+    TextColor = 4,
+}
+
+/// Bitset over [`StyleFieldId`], replacing raw `u64` masks in style authoring,
+/// class reconciliation, and VM style patching.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StyleFieldMask(u64);
+
+impl StyleFieldMask {
+    pub const EMPTY: Self = Self(0);
+
+    pub const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    pub const fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    pub const fn difference(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    pub const fn complement(self) -> Self {
+        Self(!self.0)
+    }
+}
+
+impl BitOr for StyleFieldMask {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self::Output {
+        self.union(rhs)
+    }
+}
+
+impl BitOrAssign for StyleFieldMask {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+impl BitAnd for StyleFieldMask {
+    type Output = Self;
+
+    fn bitand(self, rhs: Self) -> Self::Output {
+        self.intersection(rhs)
+    }
+}
+
+impl BitAndAssign for StyleFieldMask {
+    fn bitand_assign(&mut self, rhs: Self) {
+        self.0 &= rhs.0;
+    }
+}
+
+impl Not for StyleFieldMask {
+    type Output = Self;
+
+    fn not(self) -> Self::Output {
+        self.complement()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StyleFieldSpec {
+    pub id: StyleFieldId,
+    pub key: &'static str,
+    pub aliases: &'static [&'static str],
+    pub target: StyleTarget,
+    pub ty: &'static str,
+    pub convert: StyleConvert,
+    pub binding: StyleBinding,
+    pub change: StyleChange,
+}
+
+macro_rules! define_style_fields {
+    ($( $id:ident : $target:ident $key:ident $(($($alias:literal),+))?: $ty:ty => $convert:ident, $binding:expr $(, $change:ident)? );+ $(;)?) => {
+        #[repr(u8)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum StyleFieldId {
+            $($id,)+
+        }
+
+        impl StyleFieldId {
+            pub const COUNT: usize = [$(Self::$id),+].len();
+
+            pub const fn bit(self) -> StyleFieldMask {
+                StyleFieldMask::from_raw(1u64 << (self as u8))
+            }
+
+            pub const fn raw_bit(self) -> u64 {
+                1u64 << (self as u8)
+            }
+
+            pub const fn from_u8(value: u8) -> Option<Self> {
+                $(if value == Self::$id as u8 {
+                    return Some(Self::$id);
+                })+
+                None
+            }
+        }
+
+        pub const STYLE_FIELDS: &[StyleFieldSpec] = &[
+            $(StyleFieldSpec {
+                id: StyleFieldId::$id,
+                key: stringify!($key),
+                aliases: define_style_fields!(@aliases $($($alias),+)?),
+                target: StyleTarget::$target,
+                ty: stringify!($ty),
+                convert: StyleConvert::$convert,
+                binding: $binding,
+                change: define_style_fields!(@change $target $($change)?),
+            },)+
+        ];
+    };
+    (@change $target:ident $change:ident) => { StyleChange::$change };
+    (@change Layout) => { StyleChange::Layout };
+    (@change Text) => { StyleChange::Layout };
+    (@change $target:ident) => { StyleChange::Visual };
+    (@aliases $($alias:literal),+) => { &[$($alias),+] };
+    (@aliases) => { &[] };
+}
+
+use StyleBinding::{Both, None as Static, Reactive, Responsive};
+
+define_style_fields! {
+    BgColor: Common bg_color: Option<ThemedColor> => OptionalColor, Both("BackgroundColor");
+    BorderColor: Common border_color: Option<ThemedColor> => OptionalColor, Reactive("BorderColor");
+    BorderWidth: Common border_width: Fixed => Fixed, Reactive("BorderWidth");
+    BorderRadius: Common border_radius: Fixed => Fixed, Static, Layout;
+    TextColor: Common text_color: Option<ThemedColor> => OptionalColor, Both("TextColor"), TextColor;
+    FontStack: Common font_stack("font"): Option<FontStack> => FontStack, Static, FontStack;
+    FontSize: Common font_size: FontSize => FontSize, Both("FontSize"), FontSize;
+    ClipChildren: Common clip_children: bool => Plain, Static, Layout;
+    Direction: Layout direction: FlexDirection => Plain, Both("Direction");
+    Wrap: Layout wrap: FlexWrap => Plain, Static;
+    Justify: Layout justify: JustifyContent => Plain, Static;
+    Align: Layout align: AlignItems => Plain, Static;
+    Padding: Layout padding: Padding => Plain, Responsive("Padding");
+    RowGap: Layout row_gap("gap"): Dimension => Dimension, Responsive("RowGap");
+    ColumnGap: Layout column_gap("gap"): Dimension => Dimension, Responsive("ColumnGap");
+    Width: Layout width: Dimension => Dimension, Both("Width");
+    MinWidth: Layout min_width: Dimension => Dimension, Responsive("MinWidth");
+    MaxWidth: Layout max_width: Dimension => Dimension, Responsive("MaxWidth");
+    Height: Layout height: Dimension => Dimension, Both("Height");
+    MinHeight: Layout min_height: Dimension => Dimension, Responsive("MinHeight");
+    MaxHeight: Layout max_height: Dimension => Dimension, Responsive("MaxHeight");
+    Grow: Layout grow: Fixed => FlexFactor, Static;
+    Shrink: Layout shrink: Fixed => FlexFactor, Static;
+    Position: Layout position: Position => Plain, Static;
+    Left: Layout left: Dimension => Dimension, Both("Left");
+    Top: Layout top: Dimension => Dimension, Both("Top");
+    Paragraph: Text paragraph("line_height", "text_align", "text_wrap", "overflow", "max_lines"): ParagraphStyle => Plain, Both("Paragraph");
+    NormalColor: Button normal_color: ThemedColor => Color, Both("ButtonNormalColor");
+    PressedColor: Button pressed_color: ThemedColor => Color, Static;
+    PressedTextColor: Button pressed_text_color: Option<ThemedColor> => OptionalColor, Static;
+}
+
+impl StyleFieldMask {
+    /// Bitmask of all `Common` and `Layout` style fields.
+    pub const COMMON: Self = {
+        let mut mask = 0u64;
+        let mut i = 0;
+        while i < STYLE_FIELDS.len() {
+            match STYLE_FIELDS[i].target {
+                StyleTarget::Common | StyleTarget::Layout => {
+                    mask |= STYLE_FIELDS[i].id.raw_bit();
+                }
+                StyleTarget::Text | StyleTarget::Button => {}
+            }
+            i += 1;
+        }
+        Self(mask)
+    };
+}
+
+pub fn fields_by_name(name: &str) -> impl Iterator<Item = &'static StyleFieldSpec> + '_ {
+    STYLE_FIELDS
+        .iter()
+        .filter(move |field| field.key == name || field.aliases.contains(&name))
+}
+
+pub fn field_by_key(key: &str) -> Option<&'static StyleFieldSpec> {
+    STYLE_FIELDS.iter().find(|field| field.key == key)
+}
+
+pub fn common_field_names() -> impl Iterator<Item = &'static str> {
+    STYLE_FIELDS
+        .iter()
+        .filter(|field| matches!(field.target, StyleTarget::Common | StyleTarget::Layout))
+        .flat_map(|field| core::iter::once(field.key).chain(field.aliases.iter().copied()))
+        .chain(core::iter::once("frame"))
+}
+
+pub fn property_for_style_attr(widget: &str, name: &str, responsive: bool) -> Option<&'static str> {
+    let field = field_by_key(name)?;
+    if (field.target == StyleTarget::Text && !matches!(widget, "Text" | "Button"))
+        || (field.target == StyleTarget::Button && widget != "Button")
+    {
+        return None;
+    }
+    match (field.binding, responsive) {
+        (Both(name), _) | (Reactive(name), false) | (Responsive(name), true) => Some(name),
+        _ => None,
+    }
+}
+
+pub fn is_display_style_property(property: &str) -> bool {
+    STYLE_FIELDS.iter().any(|field| match field.binding {
+        Both(name) | Reactive(name) => name == property,
+        _ => false,
+    })
+}

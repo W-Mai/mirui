@@ -108,6 +108,8 @@ pub mod text;
 pub mod types;
 pub mod ui;
 
+pub use mirui_schema as schema;
+
 /// Runtime types used only by generated authoring macros.
 #[cfg(feature = "persistence")]
 #[doc(hidden)]

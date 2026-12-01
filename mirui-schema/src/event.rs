@@ -1,0 +1,159 @@
+//! Built-in event identifiers and route kinds.
+
+#[repr(u16)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EventId {
+    Tap = 0,
+    DoubleTap = 1,
+    LongPress = 2,
+    Swipe = 3,
+    Pinch = 4,
+    Rotate = 5,
+    Pressed = 6,
+    Released = 7,
+    PressCancelled = 8,
+    HoverChanged = 9,
+    FocusChanged = 10,
+    ValueChanged = 11,
+    Submitted = 12,
+    CreateCell = 13,
+    CreatePage = 14,
+    ScrollChanged = 15,
+    PageChanged = 16,
+    Started = 17,
+    Resumed = 18,
+    Suspended = 19,
+    Quitting = 20,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EventRouteKind {
+    /// Standard notification or gesture callback returning `()`.
+    Notification = 0,
+    /// Widget construction callback returning `Entity` (e.g., `LazyList::CreateCell`).
+    WidgetConstruction = 1,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventDescriptor {
+    pub id: EventId,
+    pub name: &'static str,
+    pub route: EventRouteKind,
+}
+
+pub const BUILTIN_EVENTS: &[EventDescriptor] = &[
+    EventDescriptor {
+        id: EventId::Tap,
+        name: "Tap",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::DoubleTap,
+        name: "DoubleTap",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::LongPress,
+        name: "LongPress",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Swipe,
+        name: "Swipe",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Pinch,
+        name: "Pinch",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Rotate,
+        name: "Rotate",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Pressed,
+        name: "Pressed",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Released,
+        name: "Released",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::PressCancelled,
+        name: "PressCancelled",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::HoverChanged,
+        name: "HoverChanged",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::FocusChanged,
+        name: "FocusChanged",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::ValueChanged,
+        name: "ValueChanged",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Submitted,
+        name: "Submitted",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::CreateCell,
+        name: "CreateCell",
+        route: EventRouteKind::WidgetConstruction,
+    },
+    EventDescriptor {
+        id: EventId::CreatePage,
+        name: "CreatePage",
+        route: EventRouteKind::WidgetConstruction,
+    },
+    EventDescriptor {
+        id: EventId::ScrollChanged,
+        name: "ScrollChanged",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::PageChanged,
+        name: "PageChanged",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Started,
+        name: "Started",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Resumed,
+        name: "Resumed",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Suspended,
+        name: "Suspended",
+        route: EventRouteKind::Notification,
+    },
+    EventDescriptor {
+        id: EventId::Quitting,
+        name: "Quitting",
+        route: EventRouteKind::Notification,
+    },
+];
+
+pub fn event_by_name(name: &str) -> Option<&'static EventDescriptor> {
+    BUILTIN_EVENTS.iter().find(|desc| desc.name == name)
+}
+
+pub fn event_by_id(id: EventId) -> Option<&'static EventDescriptor> {
+    BUILTIN_EVENTS.iter().find(|desc| desc.id == id)
+}

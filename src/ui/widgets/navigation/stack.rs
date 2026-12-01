@@ -11,6 +11,7 @@ use crate::input::event::runtime::ConstructionProvider;
 ///
 /// Ordinary children form the root page. `CreatePage` constructs pushed destinations. One registered path can drive one live stack at a time.
 #[crate::component]
+#[greedy_viewport]
 pub struct NavigationStack<R: Clone + 'static> {
     pub path: model!(optional NavigationPath<R>),
     pub transition: PageTransition,

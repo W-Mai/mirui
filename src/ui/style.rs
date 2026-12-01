@@ -23,6 +23,7 @@ pub(crate) use classes::{ClassBinding, StaticClasses, reconcile_classes, replace
 pub use classes::{
     ClassList, ClassRule, StyleSheet, StyleSheetPlugin, install_classes, prepare_class_binding,
 };
+pub use mirui_schema::style::StyleFieldMask;
 
 macro_rules! declare_styles {
     (
@@ -789,6 +790,36 @@ fn update_paragraph(
         );
     }
     declared
+}
+
+#[doc(hidden)]
+pub fn apply_greedy_viewport_defaults(world: &mut World, entity: Entity, explicit: u64) {
+    let explicit = StyleFieldMask::from_raw(explicit);
+    let Some(style) = world.get_mut::<Style>(entity) else {
+        return;
+    };
+    if !explicit.intersects(StyleFieldMask::from_raw(StyleField::grow.bit())) {
+        style.layout.grow = Fixed::ONE;
+    }
+    if !explicit.intersects(StyleFieldMask::from_raw(StyleField::min_width.bit())) {
+        style.layout.min_width = Dimension::ZERO;
+    }
+    if !explicit.intersects(StyleFieldMask::from_raw(StyleField::min_height.bit())) {
+        style.layout.min_height = Dimension::ZERO;
+    }
+}
+
+#[doc(hidden)]
+#[inline(always)]
+pub fn apply_component_layout_defaults<C: crate::ecs::Component>(
+    _kind: core::marker::PhantomData<fn() -> C>,
+    world: &mut World,
+    entity: Entity,
+    explicit: u64,
+) {
+    if C::DEFAULT_GREEDY_VIEWPORT {
+        apply_greedy_viewport_defaults(world, entity, explicit);
+    }
 }
 
 #[doc(hidden)]

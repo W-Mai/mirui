@@ -13,6 +13,7 @@ use syn::{
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     reject_attribute_arguments(attr)?;
     let mut item = syn::parse2::<Item>(item)?;
+    let greedy_viewport = take_greedy_viewport(&mut item)?;
     let dependencies = lower_output_dependencies(&mut item)?;
     let mut properties = Vec::new();
     let (name, generics, clone_impl) = match &mut item {
@@ -135,6 +136,7 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
         clone_impl,
         &conditional,
         &dependencies,
+        greedy_viewport,
     );
     Ok(quote!(#component #property_impl))
 }
@@ -172,8 +174,9 @@ fn component_output(
     clone_impl: Option<TokenStream>,
     conditional: &[Attribute],
     dependencies: &[TokenStream],
+    greedy_viewport: bool,
 ) -> TokenStream {
-    let marker = marker_impl(name, generics, dependencies);
+    let marker = marker_impl(name, generics, dependencies, greedy_viewport);
     let clone_impl = clone_impl.map(|clone_impl| quote!(#(#conditional)* #clone_impl));
     quote! {
         #item
@@ -489,10 +492,42 @@ fn push_where_predicate_once(generics: &mut Generics, predicate: syn::WherePredi
     generics.make_where_clause().predicates.push(predicate);
 }
 
+fn take_greedy_viewport(item: &mut Item) -> syn::Result<bool> {
+    let attrs = match item {
+        Item::Struct(item) => &mut item.attrs,
+        Item::Enum(item) => &mut item.attrs,
+        _ => return Ok(false),
+    };
+    let mut found = false;
+    let mut index = 0;
+    while index < attrs.len() {
+        if attrs[index].path().is_ident("greedy_viewport") {
+            let attr = attrs.remove(index);
+            if !matches!(attr.meta, Meta::Path(_)) {
+                return Err(syn::Error::new_spanned(
+                    attr,
+                    "`#[greedy_viewport]` does not accept arguments",
+                ));
+            }
+            if found {
+                return Err(syn::Error::new_spanned(
+                    attr,
+                    "duplicate `#[greedy_viewport]` attribute",
+                ));
+            }
+            found = true;
+        } else {
+            index += 1;
+        }
+    }
+    Ok(found)
+}
+
 fn marker_impl(
     name: &syn::Ident,
     generics: &syn::Generics,
     dependencies: &[TokenStream],
+    greedy_viewport: bool,
 ) -> TokenStream {
     let (_, type_generics, _) = generics.split_for_impl();
     let mut component_generics = generics.clone();
@@ -501,11 +536,17 @@ fn marker_impl(
         .predicates
         .push(syn::parse_quote!(#name #type_generics: 'static));
     let (impl_generics, _, where_clause) = component_generics.split_for_impl();
+    let greedy = greedy_viewport.then(|| {
+        quote! {
+            const DEFAULT_GREEDY_VIEWPORT: bool = true;
+        }
+    });
     quote! {
         impl #impl_generics ::mirui::ecs::Component for #name #type_generics #where_clause {
             const OUTPUT_DEPENDENCIES: &'static [::mirui::ui::outputs::OutputDependency] = &[
                 #(#dependencies),*
             ];
+            #greedy
         }
     }
 }

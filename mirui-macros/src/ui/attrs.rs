@@ -1,4 +1,5 @@
 use super::*;
+use crate::style::StyleFieldCodegen as _;
 
 impl MiruiRune {
     pub(crate) fn parse_attrs(
@@ -40,12 +41,6 @@ impl MiruiRune {
         let is_text_widget = widget_name == "Text";
         let is_button_widget = widget_name == "Button";
         let is_text_input_widget = widget_name == "TextInput";
-        const TEXT_INPUT_FIELDS: &[&str] = &[
-            "placeholder_color",
-            "cursor_color",
-            "focus_border_color",
-            "lines",
-        ];
 
         let mut positional_consumed = false;
         for attr in attrs {
@@ -456,7 +451,7 @@ impl MiruiRune {
                 continue;
             }
 
-            if is_text_input_widget && TEXT_INPUT_FIELDS.contains(&name.as_str()) {
+            if is_component_style_field(widget_name, name.as_str()) {
                 let method = syn::Ident::new(&format!("with_{name}"), attr_span);
                 component_fields.push(quote! { .#method(#value) });
                 continue;

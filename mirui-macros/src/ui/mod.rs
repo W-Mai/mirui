@@ -1,5 +1,10 @@
 use crate::capture::{FreeCaptureUse, capture_output, strip_bound_captures};
 use crate::{compose_input, mold, style};
+use mirui_schema::prop::{effect_role_for_property, reactive_prop};
+use mirui_schema::widget::{
+    DefaultDirection, RESERVED_LAYOUT_NAMES, is_component_style_field, is_reserved_layout_name,
+    primary_attr_for, widget_by_name,
+};
 use quote::quote;
 
 mod attrs;
@@ -10,17 +15,6 @@ use xrune::ds_node::ds_attr::DsAttr;
 use xrune::ds_node::{DsTree, DsTreeRef};
 use xrune::ds_rune::DsRune;
 use xrune::ds_rune::decipher::decipher;
-
-const RESERVED_LAYOUT_NAMES: &[&str] = &["View", "Row", "Column", "Scroll", "Stack", "Spacer"];
-
-fn primary_attr_for(widget_name: &str) -> Option<&'static str> {
-    match widget_name {
-        "Text" | "Button" => Some("text"),
-        "Image" => Some("src"),
-        "MirrorOf" => Some("source"),
-        _ => None,
-    }
-}
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(super) enum WidgetKind {
@@ -34,7 +28,7 @@ pub(super) fn classify_widget_name(name: &syn::Ident) -> WidgetKind {
     let first = s.chars().next().unwrap_or('_');
     if first.is_ascii_lowercase() {
         WidgetKind::IllegalLowercase
-    } else if RESERVED_LAYOUT_NAMES.contains(&s.as_str()) {
+    } else if is_reserved_layout_name(&s) {
         WidgetKind::Layout
     } else {
         WidgetKind::Component
@@ -139,48 +133,20 @@ fn direct_format_args_call(
 }
 
 fn reactive_property(widget: &str, attr: &str) -> Option<&'static str> {
-    match attr {
-        "text" => Some("TextContent"),
-        "src" if widget == "Image" => Some("ImageSource"),
-        "visible" => Some("Visible"),
-        "render_key" => Some("RenderKey"),
-        "transform" => Some("Transform"),
-        "scroll_offset" => Some("ScrollOffset"),
-        "path" if widget == "Text" => Some("TextPath"),
-        "value" if widget == "ProgressBar" => Some("ProgressValue"),
-        "value" if widget == "Slider" => Some("SliderValue"),
-        "items" if widget == "LazyList" => Some("LazyListItems"),
-        "page" if widget == "PageView" => Some("Page"),
-        "transition" if widget == "PageView" || widget == "NavigationStack" => {
-            Some("PageTransition")
-        }
-        "item_extent" if widget == "LazyList" => Some("LazyListExtent"),
-        "on" if widget == "Switch" => Some("SwitchOn"),
-        "checked" if widget == "Checkbox" => Some("CheckboxChecked"),
-        _ => style::property(widget, attr, false),
-    }
+    reactive_prop(widget, attr).map(|desc| desc.rust_name)
 }
 
 pub(super) fn binding_role(property: &syn::Ident) -> proc_macro2::TokenStream {
     let name = property.to_string();
-    let role = match name.as_str() {
-        "Visible" | "Page" | "PageTransition" | "LazyListItems" | "LazyListExtent" => "Maintenance",
-        "TextContent" | "ImageSource" | "RenderKey" | "Transform" | "TextPath"
-        | "ProgressValue" | "SliderValue" | "SwitchOn" | "CheckboxChecked" | "ScrollOffset" => {
-            "Display"
-        }
-        _ if style::is_display_binding(&name) => "Display",
-        _ => "Ordinary",
-    };
-    let role = syn::Ident::new(role, property.span());
+    let role = syn::Ident::new(
+        effect_role_for_property(&name).as_rust_ident(),
+        property.span(),
+    );
     quote! { ::mirui::__macro_support::BindingRole::#role }
 }
 
 pub(super) fn responsive_property(widget: &str, attr: &str) -> Option<&'static str> {
-    match attr {
-        "visible" => Some("Visible"),
-        _ => style::property(widget, attr, true),
-    }
+    mirui_schema::prop::responsive_prop(widget, attr).map(|desc| desc.rust_name)
 }
 
 struct LayoutBind {
@@ -473,34 +439,32 @@ impl DsRune for MiruiRune {
         let var = self.next_var();
         let mut parsed = self.parse_attrs(attrs, &name.to_string(), kind);
         let widget_name_str = name.to_string();
+        let widget_desc = widget_by_name(&widget_name_str);
         if !parsed.user_set_direction {
-            match widget_name_str.as_str() {
-                "Row" => {
-                    parsed.layout_fields.insert(
-                        0,
-                        quote! { direction: mirui::ui::layout::FlexDirection::Row },
-                    );
+            if widget_name_str == "Row" {
+                parsed.layout_fields.insert(
+                    0,
+                    quote! { direction: mirui::ui::layout::FlexDirection::Row },
+                );
+            } else if let Some(desc) = widget_desc {
+                match desc.default_direction {
+                    DefaultDirection::Column => {
+                        parsed.layout_fields.insert(
+                            0,
+                            quote! { direction: mirui::ui::layout::FlexDirection::Column },
+                        );
+                    }
+                    DefaultDirection::Stack => {
+                        parsed.layout_fields.insert(
+                            0,
+                            quote! { direction: mirui::ui::layout::FlexDirection::Stack },
+                        );
+                    }
+                    DefaultDirection::Row => {}
                 }
-                "Column" | "Scroll" => {
-                    parsed.layout_fields.insert(
-                        0,
-                        quote! { direction: mirui::ui::layout::FlexDirection::Column },
-                    );
-                }
-                "Stack" => {
-                    parsed.layout_fields.insert(
-                        0,
-                        quote! { direction: mirui::ui::layout::FlexDirection::Stack },
-                    );
-                }
-                _ => {}
             }
         }
-        let is_greedy_viewport = matches!(
-            widget_name_str.as_str(),
-            "Spacer" | "Scroll" | "LazyList" | "PageView" | "NavigationStack" | "StackViewport"
-        );
-        if is_greedy_viewport {
+        if kind == WidgetKind::Layout && widget_desc.is_some_and(|desc| desc.greedy_viewport) {
             if !parsed.style_fields.contains("grow") {
                 parsed
                     .layout_fields
@@ -517,7 +481,9 @@ impl DsRune for MiruiRune {
                     .push(quote! { min_height: mirui::types::Dimension::ZERO });
             }
         }
-        if widget_name_str == "Spacer" && on_handlers.is_empty() {
+        if widget_desc.is_some_and(|desc| desc.ignore_hit_test_without_handlers)
+            && on_handlers.is_empty()
+        {
             parsed
                 .component_inserts
                 .push(quote! { ::mirui::ui::IgnoreHitTest });

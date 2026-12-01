@@ -15,6 +15,10 @@ pub trait IntoBundle {
 pub trait Component: 'static {
     #[doc(hidden)]
     const OUTPUT_DEPENDENCIES: &'static [crate::ui::outputs::OutputDependency] = &[];
+    /// When `true`, `ui!` fills unset `grow`/`min_width`/`min_height` so viewport
+    /// components claim available space by default without hardcoding widget names.
+    #[doc(hidden)]
+    const DEFAULT_GREEDY_VIEWPORT: bool = false;
 }
 
 impl<C: Component> IntoBundle for C {

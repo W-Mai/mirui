@@ -293,6 +293,19 @@ impl MiruiRune {
             .iter()
             .map(|key| quote::format_ident!("{key}"));
         let explicit = quote! { (0u64 #(| ::mirui::ui::style::StyleField::#layout_fields.bit())*) };
+        if cmd.kind == WidgetKind::Component
+            && !matches!(cmd.name.to_string().as_str(), "Text" | "TextInput")
+        {
+            let kind_var = quote::format_ident!("{var}_kind");
+            tokens.extend(quote! {
+                ::mirui::ui::style::apply_component_layout_defaults(
+                    #kind_var,
+                    #world,
+                    #var,
+                    #explicit,
+                );
+            });
+        }
         let kind = &cmd.name;
         let widget = if cmd.name == "Text" || cmd.name == "Button" {
             quote!(#kind)

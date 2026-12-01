@@ -728,6 +728,257 @@ pub mod prop {
     }
 }
 
+/// Static `const` property dispatch table indexed by [`mirui_schema::prop::PropId`].
+///
+/// Used by dynamic runtimes (`mirvm`) to apply property updates in O(1) without
+/// string lookup or heap allocations.
+pub mod schema_dispatch {
+    use mirui_schema::prop::PropId;
+
+    use super::{Property, PropertyChange, apply_text_str, apply_to_world, prop};
+    use crate::ecs::{Entity, World};
+    use crate::types::{Dimension, Fixed, Transform};
+    use crate::ui::FontSize;
+    use crate::ui::layout::{FlexDirection, Padding};
+    use crate::ui::theme::ThemedColor;
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum DynamicPropValue<'a> {
+        Bool(bool),
+        U32(u32),
+        U64(u64),
+        Fixed(Fixed),
+        ScrollOffset(crate::input::event::scroll::ScrollOffset),
+        ThemedColor(ThemedColor),
+        Dimension(Dimension),
+        Padding(Padding),
+        FlexDirection(FlexDirection),
+        FontSize(FontSize),
+        Transform(Transform),
+        Str(&'a str),
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum PropDispatchError {
+        TypeMismatch { prop: PropId },
+        UnsupportedDynamicProp { prop: PropId },
+    }
+
+    pub type ApplyPropFn =
+        fn(&mut World, Entity, DynamicPropValue<'_>) -> Result<PropertyChange, PropDispatchError>;
+
+    fn apply_typed<P: Property>(
+        world: &mut World,
+        entity: Entity,
+        value: P::Value,
+    ) -> PropertyChange {
+        apply_to_world::<P>(world, entity, value);
+        PropertyChange::Visual
+    }
+
+    fn apply_str_prop(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::Str(text) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::TextContent,
+            });
+        };
+        Ok(apply_text_str(world, entity, text))
+    }
+
+    fn unsupported(prop: PropId) -> Result<PropertyChange, PropDispatchError> {
+        Err(PropDispatchError::UnsupportedDynamicProp { prop })
+    }
+
+    macro_rules! prop_fn {
+        ($fn_name:ident, $prop_id:ident, $prop_ty:ty, $variant:ident) => {
+            fn $fn_name(
+                world: &mut World,
+                entity: Entity,
+                value: DynamicPropValue<'_>,
+            ) -> Result<PropertyChange, PropDispatchError> {
+                let DynamicPropValue::$variant(v) = value else {
+                    return Err(PropDispatchError::TypeMismatch {
+                        prop: PropId::$prop_id,
+                    });
+                };
+                Ok(apply_typed::<$prop_ty>(world, entity, v))
+            }
+        };
+        ($fn_name:ident, $prop_id:ident, $prop_ty:ty, $variant:ident, |$v:ident| $conv:expr) => {
+            fn $fn_name(
+                world: &mut World,
+                entity: Entity,
+                value: DynamicPropValue<'_>,
+            ) -> Result<PropertyChange, PropDispatchError> {
+                let DynamicPropValue::$variant($v) = value else {
+                    return Err(PropDispatchError::TypeMismatch {
+                        prop: PropId::$prop_id,
+                    });
+                };
+                Ok(apply_typed::<$prop_ty>(world, entity, $conv))
+            }
+        };
+    }
+
+    prop_fn!(apply_visible, Visible, prop::Visible, Bool);
+    prop_fn!(apply_render_key, RenderKey, prop::RenderKey, U64);
+    prop_fn!(apply_transform, Transform, prop::Transform, Transform);
+    prop_fn!(
+        apply_scroll_offset,
+        ScrollOffset,
+        prop::ScrollOffset,
+        ScrollOffset
+    );
+    prop_fn!(
+        apply_progress_value,
+        ProgressValue,
+        prop::ProgressValue,
+        Fixed,
+        |v| v.to_f32()
+    );
+    prop_fn!(apply_slider_value, SliderValue, prop::SliderValue, Fixed);
+    prop_fn!(
+        apply_lazy_list_items,
+        LazyListItems,
+        prop::LazyListItems,
+        U32,
+        |v| crate::ui::widgets::ListItems::from(v)
+    );
+    prop_fn!(
+        apply_lazy_list_extent,
+        LazyListExtent,
+        prop::LazyListExtent,
+        Fixed
+    );
+    prop_fn!(apply_switch_on, SwitchOn, prop::SwitchOn, Bool);
+    prop_fn!(
+        apply_checkbox_checked,
+        CheckboxChecked,
+        prop::CheckboxChecked,
+        Bool
+    );
+    prop_fn!(
+        apply_bg_color,
+        BackgroundColor,
+        prop::BackgroundColor,
+        ThemedColor
+    );
+    prop_fn!(
+        apply_border_color,
+        BorderColor,
+        prop::BorderColor,
+        ThemedColor
+    );
+    prop_fn!(apply_border_width, BorderWidth, prop::BorderWidth, Fixed);
+    prop_fn!(apply_text_color, TextColor, prop::TextColor, ThemedColor);
+    prop_fn!(apply_font_size, FontSize, prop::FontSize, FontSize);
+    prop_fn!(apply_direction, Direction, prop::Direction, FlexDirection);
+    prop_fn!(apply_padding, Padding, prop::Padding, Padding);
+    prop_fn!(apply_row_gap, RowGap, prop::RowGap, Dimension);
+    prop_fn!(apply_column_gap, ColumnGap, prop::ColumnGap, Dimension);
+    prop_fn!(apply_width, Width, prop::Width, Dimension);
+    prop_fn!(apply_min_width, MinWidth, prop::MinWidth, Dimension);
+    prop_fn!(apply_max_width, MaxWidth, prop::MaxWidth, Dimension);
+    prop_fn!(apply_height, Height, prop::Height, Dimension);
+    prop_fn!(apply_min_height, MinHeight, prop::MinHeight, Dimension);
+    prop_fn!(apply_max_height, MaxHeight, prop::MaxHeight, Dimension);
+    prop_fn!(apply_left, Left, prop::Left, Dimension);
+    prop_fn!(apply_top, Top, prop::Top, Dimension);
+    prop_fn!(
+        apply_button_normal_color,
+        ButtonNormalColor,
+        prop::ButtonNormalColor,
+        ThemedColor
+    );
+
+    fn apply_image_source(
+        _: &mut World,
+        _: Entity,
+        _: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::ImageSource)
+    }
+    fn apply_text_path(
+        _: &mut World,
+        _: Entity,
+        _: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::TextPath)
+    }
+    fn apply_page(
+        _: &mut World,
+        _: Entity,
+        _: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::Page)
+    }
+    fn apply_page_transition(
+        _: &mut World,
+        _: Entity,
+        _: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::PageTransition)
+    }
+    fn apply_paragraph(
+        _: &mut World,
+        _: Entity,
+        _: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        unsupported(PropId::Paragraph)
+    }
+
+    pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
+        apply_str_prop,            // 0: TextContent
+        apply_image_source,        // 1: ImageSource
+        apply_visible,             // 2: Visible
+        apply_render_key,          // 3: RenderKey
+        apply_transform,           // 4: Transform
+        apply_scroll_offset,       // 5: ScrollOffset
+        apply_text_path,           // 6: TextPath
+        apply_progress_value,      // 7: ProgressValue
+        apply_slider_value,        // 8: SliderValue
+        apply_lazy_list_items,     // 9: LazyListItems
+        apply_lazy_list_extent,    // 10: LazyListExtent
+        apply_page,                // 11: Page
+        apply_page_transition,     // 12: PageTransition
+        apply_switch_on,           // 13: SwitchOn
+        apply_checkbox_checked,    // 14: CheckboxChecked
+        apply_bg_color,            // 15: BackgroundColor
+        apply_border_color,        // 16: BorderColor
+        apply_border_width,        // 17: BorderWidth
+        apply_text_color,          // 18: TextColor
+        apply_font_size,           // 19: FontSize
+        apply_direction,           // 20: Direction
+        apply_padding,             // 21: Padding
+        apply_row_gap,             // 22: RowGap
+        apply_column_gap,          // 23: ColumnGap
+        apply_width,               // 24: Width
+        apply_min_width,           // 25: MinWidth
+        apply_max_width,           // 26: MaxWidth
+        apply_height,              // 27: Height
+        apply_min_height,          // 28: MinHeight
+        apply_max_height,          // 29: MaxHeight
+        apply_left,                // 30: Left
+        apply_top,                 // 31: Top
+        apply_paragraph,           // 32: Paragraph
+        apply_button_normal_color, // 33: ButtonNormalColor
+    ];
+
+    /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.
+    pub fn apply_prop(
+        world: &mut World,
+        entity: Entity,
+        prop: PropId,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        APPLY_PROP[prop as usize](world, entity, value)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use core::any::TypeId;
@@ -1462,6 +1713,83 @@ mod tests {
             Some(crate::ui::widgets::text::TextContentError::Capacity {
                 required: 21,
                 capacity: 12,
+            })
+        );
+    }
+
+    #[test]
+    fn schema_dispatch_applies_properties_via_const_table_without_allocs() {
+        use mirui_schema::prop::PropId;
+        use schema_dispatch::{DynamicPropValue, PropDispatchError, apply_prop};
+
+        let mut world = World::new();
+        let entity = crate::ui::builder::WidgetBuilder::new(&mut world).id();
+        world.insert(entity, Text::new_bounded(16).unwrap());
+
+        // Prime lazy storages before asserting 0 allocs on steady-state dispatch.
+        apply_prop(
+            &mut world,
+            entity,
+            PropId::TextContent,
+            DynamicPropValue::Str("init"),
+        )
+        .unwrap();
+        apply_prop(
+            &mut world,
+            entity,
+            PropId::Visible,
+            DynamicPropValue::Bool(true),
+        )
+        .unwrap();
+        apply_prop(
+            &mut world,
+            entity,
+            PropId::BackgroundColor,
+            DynamicPropValue::ThemedColor(crate::types::Color::rgb(10, 20, 30).into()),
+        )
+        .unwrap();
+        apply_prop(
+            &mut world,
+            entity,
+            PropId::Width,
+            DynamicPropValue::Dimension(crate::types::Dimension::px(40)),
+        )
+        .unwrap();
+
+        let allocs = crate::test_support::tracked_allocations(|| {
+            apply_prop(
+                &mut world,
+                entity,
+                PropId::TextContent,
+                DynamicPropValue::Str("updated"),
+            )
+            .unwrap();
+            apply_prop(
+                &mut world,
+                entity,
+                PropId::Width,
+                DynamicPropValue::Dimension(crate::types::Dimension::px(80)),
+            )
+            .unwrap();
+        });
+        assert_eq!(allocs, 0);
+        assert_eq!(
+            world.get::<Text>(entity).unwrap().resolve(None).as_ref(),
+            "updated"
+        );
+        assert_eq!(
+            world.get::<crate::ui::Style>(entity).unwrap().layout.width,
+            crate::types::Dimension::px(80)
+        );
+        assert_eq!(
+            apply_prop(
+                &mut world,
+                entity,
+                PropId::Visible,
+                DynamicPropValue::U32(1)
+            ),
+            Err(PropDispatchError::TypeMismatch {
+                prop: PropId::Visible,
             })
         );
     }

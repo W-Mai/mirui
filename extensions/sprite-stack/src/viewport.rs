@@ -67,6 +67,7 @@ impl Camera {
 }
 
 #[mirui::component]
+#[greedy_viewport]
 pub struct StackViewport {
     #[property(ViewportStage)]
     pub stage: Option<StackStageHandle>,

@@ -1,146 +1,15 @@
+use mirui_schema::style::{
+    STYLE_FIELDS as FIELDS, StyleBinding as Binding, StyleChange as Change,
+    StyleConvert as Convert, StyleFieldSpec,
+};
+pub(crate) use mirui_schema::style::{
+    StyleTarget as Target, common_field_names as common_names, fields_by_name as fields,
+};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::spanned::Spanned;
 use syn::{Expr, ExprLit, Lit};
 use xrune::ds_node::ds_attr::DsAttrs;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Target {
-    Common,
-    Layout,
-    Text,
-    Button,
-}
-
-#[derive(Clone, Copy)]
-enum Convert {
-    Plain,
-    Color,
-    OptionalColor,
-    FontStack,
-    FontSize,
-    Dimension,
-    Fixed,
-    FlexFactor,
-}
-
-#[derive(Clone, Copy)]
-enum Binding {
-    None,
-    Reactive(&'static str),
-    Responsive(&'static str),
-    Both(&'static str),
-}
-
-#[derive(Clone, Copy)]
-enum Change {
-    Visual,
-    Layout,
-    FontStack,
-    FontSize,
-    TextColor,
-}
-
-pub(crate) struct Field {
-    pub(crate) key: &'static str,
-    aliases: &'static [&'static str],
-    pub(crate) target: Target,
-    ty: &'static str,
-    convert: Convert,
-    binding: Binding,
-    change: Change,
-}
-
-macro_rules! define_fields {
-    ($( $target:ident $key:ident $(($($alias:literal),+))?: $ty:ty => $convert:ident, $binding:expr $(, $change:ident)? );+ $(;)?) => {
-        const FIELDS: &[Field] = &[
-            $(Field {
-                key: stringify!($key),
-                aliases: define_fields!(@aliases $($($alias),+)?),
-                target: Target::$target,
-                ty: stringify!($ty),
-                convert: Convert::$convert,
-                binding: $binding,
-                change: define_fields!(@change $target $($change)?),
-            },)+
-        ];
-    };
-    (@change $target:ident $change:ident) => { Change::$change };
-    (@change Layout) => { Change::Layout };
-    (@change Text) => { Change::Layout };
-    (@change $target:ident) => { Change::Visual };
-    (@aliases $($alias:literal),+) => { &[$($alias),+] };
-    (@aliases) => { &[] };
-}
-
-use Binding::{Both, None as Static, Reactive, Responsive};
-
-define_fields! {
-    Common bg_color: Option<ThemedColor> => OptionalColor, Both("BackgroundColor");
-    Common border_color: Option<ThemedColor> => OptionalColor, Reactive("BorderColor");
-    Common border_width: Fixed => Fixed, Reactive("BorderWidth");
-    Common border_radius: Fixed => Fixed, Static, Layout;
-    Common text_color: Option<ThemedColor> => OptionalColor, Both("TextColor"), TextColor;
-    Common font_stack("font"): Option<FontStack> => FontStack, Static, FontStack;
-    Common font_size: FontSize => FontSize, Both("FontSize"), FontSize;
-    Common clip_children: bool => Plain, Static, Layout;
-    Layout direction: FlexDirection => Plain, Both("Direction");
-    Layout wrap: FlexWrap => Plain, Static;
-    Layout justify: JustifyContent => Plain, Static;
-    Layout align: AlignItems => Plain, Static;
-    Layout padding: Padding => Plain, Responsive("Padding");
-    Layout row_gap("gap"): Dimension => Dimension, Responsive("RowGap");
-    Layout column_gap("gap"): Dimension => Dimension, Responsive("ColumnGap");
-    Layout width: Dimension => Dimension, Both("Width");
-    Layout min_width: Dimension => Dimension, Responsive("MinWidth");
-    Layout max_width: Dimension => Dimension, Responsive("MaxWidth");
-    Layout height: Dimension => Dimension, Both("Height");
-    Layout min_height: Dimension => Dimension, Responsive("MinHeight");
-    Layout max_height: Dimension => Dimension, Responsive("MaxHeight");
-    Layout grow: Fixed => FlexFactor, Static;
-    Layout shrink: Fixed => FlexFactor, Static;
-    Layout position: Position => Plain, Static;
-    Layout left: Dimension => Dimension, Both("Left");
-    Layout top: Dimension => Dimension, Both("Top");
-    Text paragraph("line_height", "text_align", "text_wrap", "overflow", "max_lines"): ParagraphStyle => Plain, Both("Paragraph");
-    Button normal_color: ThemedColor => Color, Both("ButtonNormalColor");
-    Button pressed_color: ThemedColor => Color, Static;
-    Button pressed_text_color: Option<ThemedColor> => OptionalColor, Static;
-}
-
-pub(crate) fn fields(name: &str) -> impl Iterator<Item = &'static Field> + '_ {
-    FIELDS
-        .iter()
-        .filter(move |field| field.key == name || field.aliases.contains(&name))
-}
-
-pub(crate) fn common_names() -> impl Iterator<Item = &'static str> {
-    FIELDS
-        .iter()
-        .filter(|field| matches!(field.target, Target::Common | Target::Layout))
-        .flat_map(|field| core::iter::once(field.key).chain(field.aliases.iter().copied()))
-        .chain(core::iter::once("frame"))
-}
-
-pub(crate) fn property(widget: &str, name: &str, responsive: bool) -> Option<&'static str> {
-    let field = FIELDS.iter().find(|field| field.key == name)?;
-    if (field.target == Target::Text && !matches!(widget, "Text" | "Button"))
-        || (field.target == Target::Button && widget != "Button")
-    {
-        return None;
-    }
-    match (field.binding, responsive) {
-        (Binding::Both(name), _) | (Reactive(name), false) | (Responsive(name), true) => Some(name),
-        _ => None,
-    }
-}
-
-pub(crate) fn is_display_binding(property: &str) -> bool {
-    FIELDS.iter().any(|field| match field.binding {
-        Binding::Both(name) | Reactive(name) => name == property,
-        _ => false,
-    })
-}
 
 pub(crate) fn emit_schema() -> TokenStream {
     let mut common = Vec::new();
@@ -181,8 +50,13 @@ pub(crate) fn emit_schema() -> TokenStream {
     }
 }
 
-impl Field {
-    pub(crate) fn layout_value(&self, value: &Expr, constant: bool) -> TokenStream {
+pub(crate) trait StyleFieldCodegen {
+    fn layout_value(&self, value: &Expr, constant: bool) -> TokenStream;
+    fn preset_value(&self, name: &str, value: &Expr) -> TokenStream;
+}
+
+impl StyleFieldCodegen for StyleFieldSpec {
+    fn layout_value(&self, value: &Expr, constant: bool) -> TokenStream {
         match self.convert {
             Convert::Dimension if constant => dimension(value),
             Convert::Dimension => quote! { ::mirui::types::Dimension::from(#value) },

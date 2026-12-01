@@ -11,6 +11,7 @@ use crate::ui::widgets::navigation::{PageTransition, mount, transition};
 ///
 /// `None` selects no page. The DSL converts a route value into `Some(route)` through its ordinary field conversion. Install one `CreatePage` callback and register [`view`] for the route type.
 #[crate::component]
+#[greedy_viewport]
 pub struct PageView<R: Clone + PartialEq + 'static> {
     pub page: Option<R>,
     pub transition: PageTransition,

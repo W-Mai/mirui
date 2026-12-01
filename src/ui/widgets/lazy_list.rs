@@ -22,6 +22,7 @@ pub use items::ListItems;
 ///
 /// `item_extent` is the cell size along `ScrollConfig.direction` (vertical by default). Supply one `on CreateCell` callback and bind cell properties to `event.item.index()`.
 #[crate::component]
+#[greedy_viewport]
 #[derive(Default)]
 pub struct LazyList {
     pub items: ListItems,
