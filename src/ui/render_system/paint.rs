@@ -493,11 +493,17 @@ fn draw_tree_content(
             let clip_x = !matches!(
                 style.layout.width,
                 crate::types::Dimension::Auto | crate::types::Dimension::Content
-            );
+            ) || (style.layout.width == crate::types::Dimension::Auto
+                && node
+                    .intrinsic_width
+                    .is_some_and(|intrinsic| node.rect.w < intrinsic));
             let clip_y = !matches!(
                 style.layout.height,
                 crate::types::Dimension::Auto | crate::types::Dimension::Content
-            );
+            ) || (style.layout.height == crate::types::Dimension::Auto
+                && node
+                    .intrinsic_height
+                    .is_some_and(|intrinsic| node.rect.h < intrinsic));
             let view_clip = if (clip_x || clip_y)
                 && world.get::<crate::ui::widgets::Text>(entity).is_some()
                 && world.get::<crate::text::TextPath>(entity).is_none()

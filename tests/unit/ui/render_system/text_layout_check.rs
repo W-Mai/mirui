@@ -1578,3 +1578,358 @@ fn path_text_uses_the_ancestor_clip_without_changing_placed_geometry() {
         })
     );
 }
+
+#[test]
+fn auto_width_text_wraps_inside_narrow_column_and_grows_height() {
+    let mut world = world();
+    let root = spawn(
+        &mut world,
+        None,
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Column,
+                width: Dimension::px(32),
+                height: Dimension::px(64),
+                padding: Padding::hv(4, 0),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    // "ab cd" is 5 * 8 = 40px unconstrained, while parent inner width is 24px.
+    let label = spawn(&mut world, Some(root), Style::default());
+    world.insert(label, Text::from("ab cd"));
+    let sibling = spawn(
+        &mut world,
+        Some(root),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::px(12),
+                height: Dimension::px(8),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+
+    try_update_layout(&mut world, root, &Viewport::new(32, 64, Fixed::ONE)).unwrap();
+
+    let label_rect = world.get::<super::super::ComputedRect>(label).unwrap().0;
+    let sibling_rect = world.get::<super::super::ComputedRect>(sibling).unwrap().0;
+    assert_eq!(label_rect, Rect::new(4, 0, 24, 16));
+    assert_eq!(sibling_rect, Rect::new(4, 16, 12, 8));
+
+    let handle = world.get::<crate::text::TextLayoutHandle>(label).unwrap();
+    let storage = world.resource::<Outputs<TextGeometry>>().unwrap().storage();
+    assert_eq!(storage.layouts.get(*handle).unwrap().lines().len(), 2);
+}
+
+#[test]
+fn auto_width_text_stays_compact_when_shorter_than_parent() {
+    let mut world = world();
+    let root = spawn(
+        &mut world,
+        None,
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Column,
+                align: crate::ui::layout::AlignItems::Center,
+                width: Dimension::px(64),
+                height: Dimension::px(32),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    let label = spawn(&mut world, Some(root), Style::default());
+    world.insert(label, Text::from("abc"));
+
+    try_update_layout(&mut world, root, &Viewport::new(64, 32, Fixed::ONE)).unwrap();
+
+    let rect = world.get::<super::super::ComputedRect>(label).unwrap().0;
+    assert_eq!(rect, Rect::new(20, 0, 24, 8));
+}
+
+#[test]
+fn auto_width_text_shrinks_inside_narrow_row_keeping_button_intact() {
+    let mut world = world();
+    let root = spawn(
+        &mut world,
+        None,
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Row,
+                column_gap: Dimension::px(4),
+                width: Dimension::px(64),
+                height: Dimension::px(48),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    // "ab cd" is 40px unconstrained; button is 32px wide (2 * 8px + 16px horizontal padding).
+    let label = spawn(&mut world, Some(root), Style::default());
+    world.insert(label, Text::from("ab cd"));
+
+    let button = spawn(
+        &mut world,
+        Some(root),
+        Style {
+            layout: LayoutStyle {
+                padding: Padding::hv(8, 4),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    world.insert(button, crate::ui::widgets::Button::default());
+    world.insert(button, Text::label("OK"));
+
+    try_update_layout(&mut world, root, &Viewport::new(64, 48, Fixed::ONE)).unwrap();
+
+    let label_rect = world.get::<super::super::ComputedRect>(label).unwrap().0;
+    let button_rect = world.get::<super::super::ComputedRect>(button).unwrap().0;
+    // Remaining row width for label = 64 - 4 - 32 = 28px -> wraps "ab cd" into 2 lines.
+    assert_eq!(label_rect, Rect::new(0, 0, 28, 16));
+    assert_eq!(button_rect, Rect::new(32, 0, 32, 16));
+}
+
+#[test]
+fn auto_width_nowrap_text_clips_to_clamped_rect_during_paint() {
+    #[derive(Default)]
+    struct Recorder {
+        clip: Option<Rect>,
+    }
+
+    impl Renderer for Recorder {
+        type TargetState = ();
+
+        fn route(&self, _: &DrawRequest<'_, '_>) -> Result<RenderRoute, RenderError> {
+            Ok(RenderRoute::Native)
+        }
+
+        fn submit(&mut self, draw: &::mirui::render::PreparedDraw<'_>) -> Result<(), RenderError> {
+            let request = &draw.request();
+            self.route(request)?;
+            if matches!(request.command, DrawCommand::GlyphRun { .. }) {
+                self.clip = Some(request.clip);
+            }
+            Ok(())
+        }
+
+        fn flush(&mut self) -> Result<(), ::mirui::render::RenderError> {
+            Ok(())
+        }
+    }
+
+    let mut app = crate::app::App::headless(64, 32);
+    app.with_default_widgets();
+    let mut world = app.world;
+    let root = spawn(
+        &mut world,
+        None,
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Column,
+                width: Dimension::px(32),
+                height: Dimension::px(32),
+                padding: Padding::hv(4, 0),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    // Single-line NoWrap text is 48px wide, clamped to parent inner width 24px.
+    let label = spawn(&mut world, Some(root), Style::default());
+    world.insert(
+        label,
+        Text::from("ABCDEF").with_paragraph(crate::ui::widgets::ParagraphStyle::label_start()),
+    );
+    let viewport = Viewport::new(64, 32, Fixed::ONE);
+    try_update_layout(&mut world, root, &viewport).unwrap();
+
+    let label_rect = world.get::<super::super::ComputedRect>(label).unwrap().0;
+    assert_eq!(label_rect, Rect::new(4, 0, 24, 8));
+
+    let mut recorder = Recorder::default();
+    render(&world, root, &viewport, &mut recorder).unwrap();
+    // Clamped horizontally (x: 4, w: 24) while preserving ancestor vertical clip (y: 0, h: 32).
+    assert_eq!(recorder.clip, Some(Rect::new(4, 0, 24, 32)));
+}
+
+#[test]
+fn content_width_and_horizontal_scroll_opt_out_of_text_clamping() {
+    use crate::input::event::scroll::{ScrollAxis, ScrollConfig};
+
+    let mut world = world();
+    let root = spawn(
+        &mut world,
+        None,
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Column,
+                width: Dimension::px(24),
+                height: Dimension::px(64),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    let content_label = spawn(
+        &mut world,
+        Some(root),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::Content,
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    world.insert(content_label, Text::from("ab cd"));
+
+    let scroller = spawn(
+        &mut world,
+        Some(root),
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Row,
+                width: Dimension::px(24),
+                height: Dimension::px(16),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    world.insert(
+        scroller,
+        ScrollConfig {
+            direction: ScrollAxis::Horizontal,
+            ..ScrollConfig::default()
+        },
+    );
+    let scrolled_label = spawn(&mut world, Some(scroller), Style::default());
+    world.insert(scrolled_label, Text::from("ab cd"));
+
+    try_update_layout(&mut world, root, &Viewport::new(24, 64, Fixed::ONE)).unwrap();
+
+    assert_eq!(
+        world
+            .get::<super::super::ComputedRect>(content_label)
+            .unwrap()
+            .0,
+        Rect::new(0, 0, 40, 8)
+    );
+    assert_eq!(
+        world
+            .get::<super::super::ComputedRect>(scrolled_label)
+            .unwrap()
+            .0,
+        Rect::new(0, 8, 40, 8)
+    );
+}
+
+#[test]
+fn nested_auto_containers_wrap_text_without_manual_grow() {
+    let mut world = world();
+    let root = spawn(
+        &mut world,
+        None,
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Column,
+                align: crate::ui::layout::AlignItems::Center,
+                width: Dimension::px(48),
+                height: Dimension::px(96),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+
+    // 1. Row(width: 48, gap: 4) { Icon(12), Column { Text("ab cd"), Text("ef gh") } }
+    //    Column has no grow: 1; remaining width is 48 - 12 - 4 = 32px -> wraps both lines.
+    let row = spawn(
+        &mut world,
+        Some(root),
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Row,
+                column_gap: Dimension::px(4),
+                width: Dimension::px(48),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    let _icon = spawn(
+        &mut world,
+        Some(row),
+        Style {
+            layout: LayoutStyle {
+                width: Dimension::px(12),
+                height: Dimension::px(12),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    let text_col = spawn(
+        &mut world,
+        Some(row),
+        Style {
+            layout: LayoutStyle {
+                direction: FlexDirection::Column,
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    let title = spawn(&mut world, Some(text_col), Style::default());
+    world.insert(title, Text::from("ab cd"));
+    let subtitle = spawn(&mut world, Some(text_col), Style::default());
+    world.insert(subtitle, Text::from("ef gh"));
+
+    // 2. Centered Column(48) -> View(padding: 4) { Text("ab cd") }
+    //    View clamps to 48px, inner width 40px -> fits "ab cd" (40px) in 1 line,
+    //    while View(padding: 8) clamps inner width to 32px -> wraps to 2 lines!
+    let card = spawn(
+        &mut world,
+        Some(root),
+        Style {
+            layout: LayoutStyle {
+                padding: Padding::all(Dimension::px(8)),
+                ..LayoutStyle::default()
+            },
+            ..Style::default()
+        },
+    );
+    let card_text = spawn(&mut world, Some(card), Style::default());
+    world.insert(card_text, Text::from("ab cd"));
+
+    try_update_layout(&mut world, root, &Viewport::new(48, 96, Fixed::ONE)).unwrap();
+
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(text_col).unwrap().0,
+        Rect::new(16, 0, 32, 32)
+    );
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(title).unwrap().0,
+        Rect::new(16, 0, 32, 16)
+    );
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(subtitle).unwrap().0,
+        Rect::new(16, 16, 32, 16)
+    );
+    assert_eq!(
+        world.get::<super::super::ComputedRect>(card).unwrap().0,
+        Rect::new(0, 32, 48, 32)
+    );
+    assert_eq!(
+        world
+            .get::<super::super::ComputedRect>(card_text)
+            .unwrap()
+            .0,
+        Rect::new(8, 40, 32, 16)
+    );
+}

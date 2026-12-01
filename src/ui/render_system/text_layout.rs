@@ -486,15 +486,23 @@ pub(super) fn layout_text_node(
         let measured_width = from_textflow(layout.measure.width);
         let measured_height = from_textflow(layout.measure.height);
         let (width, height) = if world.get::<crate::text::TextPath>(entity).is_none() {
-            world
-                .get::<Style>(entity)
-                .map_or((measured_width, measured_height), |style| {
-                    crate::ui::widgets::text::padded_text_intrinsic_size(
-                        style,
-                        measured_width,
-                        measured_height,
-                    )
-                })
+            let (padded_w, padded_h) =
+                world
+                    .get::<Style>(entity)
+                    .map_or((measured_width, measured_height), |style| {
+                        crate::ui::widgets::text::padded_text_intrinsic_size(
+                            style,
+                            measured_width,
+                            measured_height,
+                        )
+                    });
+            // Keep the unconstrained single-line width as the intrinsic width
+            // floor so wrapping to a constrained rect updates height without
+            // shrinking `rect.w` below the width `layout_text` aligned against.
+            let next_w = node
+                .intrinsic_width
+                .map_or(padded_w, |current| current.max(padded_w));
+            (next_w, padded_h)
         } else {
             (measured_width, measured_height)
         };
@@ -632,6 +640,7 @@ pub(super) fn reuse_text_intrinsic(
     entity: Entity,
     style: &Style,
     node: &mut LayoutNode,
+    settled_intrinsic: Option<(Fixed, Fixed)>,
 ) -> bool {
     let Some(cache) = world.resource::<Outputs<TextGeometry>>() else {
         return false;
@@ -648,6 +657,13 @@ pub(super) fn reuse_text_intrinsic(
         crate::types::fixed::from_textflow(measure.width),
         crate::types::fixed::from_textflow(measure.height),
     );
+    // Preserve the previously settled wrapped height while authored inputs are
+    // unchanged so clean wrapped Text does not bounce back to single-line
+    // height and force a redundant second full compute_layout pass.
+    let height = match settled_intrinsic {
+        Some((settled_w, settled_h)) if settled_w == width => settled_h,
+        _ => height,
+    };
     node.set_intrinsic_size(width, height);
     true
 }

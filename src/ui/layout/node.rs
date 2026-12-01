@@ -187,6 +187,31 @@ impl Padding {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LayoutFlags(u8);
+
+impl LayoutFlags {
+    pub(crate) const FLEX_WIDTH: u8 = 1 << 0;
+    pub(crate) const FLEX_HEIGHT: u8 = 1 << 1;
+    pub(crate) const CLAMP_AUTO_WIDTH: u8 = 1 << 2;
+    pub(crate) const SCROLLS_X: u8 = 1 << 3;
+    pub(crate) const COMPRESSIBLE_WIDTH: u8 = 1 << 4;
+
+    #[inline]
+    pub(crate) const fn contains(self, bit: u8) -> bool {
+        self.0 & bit != 0
+    }
+
+    #[inline]
+    pub(crate) fn set(&mut self, bit: u8, enabled: bool) {
+        if enabled {
+            self.0 |= bit;
+        } else {
+            self.0 &= !bit;
+        }
+    }
+}
+
 pub struct LayoutNode {
     pub style: LayoutStyle,
     pub children: Vec<LayoutNode>,
@@ -196,8 +221,8 @@ pub struct LayoutNode {
     pub(crate) intrinsic_height: Option<Fixed>,
     pub(crate) content_width: Option<Fixed>,
     pub(crate) content_height: Option<Fixed>,
-    pub(crate) flex_width: bool,
-    pub(crate) flex_height: bool,
+    pub(crate) min_content_width: Fixed,
+    pub(crate) flags: LayoutFlags,
 }
 
 impl LayoutNode {
@@ -211,8 +236,8 @@ impl LayoutNode {
             intrinsic_height: None,
             content_width: None,
             content_height: None,
-            flex_width: false,
-            flex_height: false,
+            min_content_width: Fixed::ZERO,
+            flags: LayoutFlags::default(),
         }
     }
 

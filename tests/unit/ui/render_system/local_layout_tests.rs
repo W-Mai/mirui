@@ -902,3 +902,58 @@ fn retained_inputs_check_provider_revision_without_manager_replacement() {
     assert_eq!(TEXT_PREPARATIONS.with(Cell::get), (1, 1));
     assert!(app.world.get::<ComputedRect>(label).unwrap().0.h > old);
 }
+
+#[test]
+fn clean_wrapped_text_does_not_trigger_redundant_second_layout_pass() {
+    use crate::ui::property::{apply_to_world, prop};
+
+    let mut app = App::headless(120, 90);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    app.compose(root, |cx| {
+        ui! {
+            Column (id: "panel", width: 24, height: 80) {
+                Text ("ab cd", id: "wrapped")
+                View (id: "sibling", width: 10, height: 10)
+                View (id: "badge", position: Position::Absolute, left: 2, top: 2, width: 4, height: 4)
+            }
+        };
+    });
+    app.render().unwrap();
+    let wrapped = app.world.find_by_id("wrapped").unwrap();
+    let sibling = app.world.find_by_id("sibling").unwrap();
+    let badge = app.world.find_by_id("badge").unwrap();
+    let panel = app.world.find_by_id("panel").unwrap();
+    assert_eq!(
+        app.world.get::<ComputedRect>(wrapped).unwrap().0,
+        Rect::new(0, 0, 24, 16)
+    );
+
+    // 1. Moving an unrelated absolute leaf keeps the local-solve path with 0 full solves.
+    counts();
+    TEXT_PREPARATIONS.with(|counts| counts.set((0, 0)));
+    apply_to_world::<prop::Left>(&mut app.world, badge, Dimension::px(6));
+    app.render_dirty().unwrap();
+    assert_eq!(counts(), (1, 0));
+    assert_eq!(TEXT_PREPARATIONS.with(Cell::get), (0, 0));
+
+    // 2. Changing an unrelated flex sibling settles in a single full pass (no redundant Pass 2).
+    counts();
+    TEXT_PREPARATIONS.with(|counts| counts.set((0, 0)));
+    apply_to_world::<prop::Height>(&mut app.world, sibling, Dimension::px(14));
+    app.render_dirty().unwrap();
+    assert_eq!(counts(), (0, 1));
+    assert_eq!(TEXT_PREPARATIONS.with(Cell::get), (0, 0));
+    assert_eq!(
+        app.world.get::<ComputedRect>(wrapped).unwrap().0,
+        Rect::new(0, 0, 24, 16)
+    );
+
+    // 3. Widening the parent unwraps the text cleanly back to 1 line and shrinks height to 8.
+    apply_to_world::<prop::Width>(&mut app.world, panel, Dimension::px(64));
+    app.render_dirty().unwrap();
+    assert_eq!(
+        app.world.get::<ComputedRect>(wrapped).unwrap().0,
+        Rect::new(0, 0, 40, 8)
+    );
+}

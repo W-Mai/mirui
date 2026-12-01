@@ -7,13 +7,29 @@ use super::{output_plan, prepared_paint::PreparedPaint};
 use crate::ecs::{Entity, World};
 use crate::text::TextGeometry;
 use crate::types::{Dimension, Fixed, Rect, Viewport};
-use crate::ui::layout::{LayoutNode, LayoutStyle, compute_layout};
+use crate::ui::layout::{LayoutFlags, LayoutNode, LayoutStyle, compute_layout};
 use crate::ui::view::ViewRegistry;
 use crate::ui::{self, Children, Outputs, Parent, Style, Widget};
 use alloc::{boxed::Box, vec::Vec};
 
 #[cfg(test)]
 use super::local_layout_tests;
+
+fn node_clamp_auto_width(world: &World, entity: Entity) -> bool {
+    !world.has::<crate::ui::widgets::Button>(entity) && !world.has::<crate::text::TextPath>(entity)
+}
+
+fn node_scrolls_x(world: &World, entity: Entity) -> bool {
+    world
+        .get::<crate::input::event::scroll::ScrollConfig>(entity)
+        .is_some_and(|config| {
+            matches!(
+                config.direction,
+                crate::input::event::scroll::ScrollAxis::Horizontal
+                    | crate::input::event::scroll::ScrollAxis::Both
+            )
+        })
+}
 
 fn layout_node(
     world: &World,
@@ -28,6 +44,12 @@ fn layout_node(
     };
     let mut node = LayoutNode::new(layout_style(world, entity, style.layout));
     node.entity = Some(entity);
+    if world.has::<crate::ui::widgets::Text>(entity) && node_clamp_auto_width(world, entity) {
+        node.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+    }
+    if node_scrolls_x(world, entity) {
+        node.flags.set(LayoutFlags::SCROLLS_X, true);
+    }
     if active {
         apply_text_intrinsic(world, entity, &mut node)?;
         apply_static_glyph_intrinsic(world, entity, style, &mut node);
@@ -260,6 +282,7 @@ fn prune_parked_layout_nodes(
 pub(super) struct LayoutTreeChanges {
     pub(super) parked: bool,
     structure: bool,
+    scroll_config_changed: bool,
     reuse_inputs: TextInputReuse,
     solve: ui::layout::solve::SolveScope,
 }
@@ -294,10 +317,13 @@ fn refresh_layout_values(
     changes: &mut LayoutTreeChanges,
 ) -> Result<(), TextLayoutFailure> {
     let next_style = layout_style(world, entity, style.layout);
+    let has_text = world.has::<crate::ui::widgets::Text>(entity);
     if changes.reuse_inputs.enabled()
+        && !changes.scroll_config_changed
         && node.style == next_style
+        && !has_text
+        && !node.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH)
         && !world.has::<ui::dirty::Dirty>(entity)
-        && !world.has::<crate::ui::widgets::Text>(entity)
         && !world.has::<crate::ui::widgets::StaticGlyphRun>(entity)
     {
         return Ok(());
@@ -306,14 +332,29 @@ fn refresh_layout_values(
     local_layout_tests::record_input_visit(false);
     let observe_solve = !changes.structure && changes.solve != ui::layout::solve::SolveScope::Full;
     let was_absolute = node.style.position == ui::layout::Position::Absolute;
-    let style_changed = observe_solve && node.style != next_style;
+    let next_clamp_auto_width = has_text && node_clamp_auto_width(world, entity);
+    let next_scrolls_x = if changes.scroll_config_changed {
+        node_scrolls_x(world, entity)
+    } else {
+        node.flags.contains(LayoutFlags::SCROLLS_X)
+    };
+    let flags_changed = node.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH) != next_clamp_auto_width
+        || node.flags.contains(LayoutFlags::SCROLLS_X) != next_scrolls_x;
+    let style_unchanged = node.style == next_style && !flags_changed;
+    let style_changed = observe_solve && !style_unchanged;
     let old_intrinsic = (node.intrinsic_width, node.intrinsic_height);
     node.style = next_style;
+    node.flags
+        .set(LayoutFlags::CLAMP_AUTO_WIDTH, next_clamp_auto_width);
+    node.flags.set(LayoutFlags::SCROLLS_X, next_scrolls_x);
     node.intrinsic_width = None;
     node.intrinsic_height = None;
+    let settled_intrinsic = style_unchanged
+        .then_some(old_intrinsic)
+        .and_then(|(w, h)| w.zip(h));
     let reused = changes.reuse_inputs.enabled()
         && reuse_text_inputs(world, entity, changes.reuse_inputs)
-        && reuse_text_intrinsic(world, entity, style, node);
+        && reuse_text_intrinsic(world, entity, style, node, settled_intrinsic);
     if !reused {
         apply_text_intrinsic(world, entity, node)?;
     }
@@ -477,6 +518,8 @@ fn prepare_local_layout(
     candidate.rect = node.rect;
     candidate.intrinsic_width = node.intrinsic_width;
     candidate.intrinsic_height = node.intrinsic_height;
+    candidate.min_content_width = node.min_content_width;
+    candidate.flags = node.flags;
     let mut changes = LayoutTreeChanges::default();
     refresh_layout_values(world, target, &mut candidate, style, &mut changes)?;
     if changes.solve == SolveScope::Full {
@@ -485,6 +528,8 @@ fn prepare_local_layout(
     node.style = candidate.style;
     node.intrinsic_width = candidate.intrinsic_width;
     node.intrinsic_height = candidate.intrinsic_height;
+    node.min_content_width = candidate.min_content_width;
+    node.flags = candidate.flags;
     if changes.solve != SolveScope::Unchanged && !changes.solve.apply(&mut snapshot.layout_tree) {
         snapshot.invalidate();
         return Ok(false);
@@ -635,7 +680,11 @@ pub(super) fn compute_layout_snapshot(
             .begin_frame_with_owner_filter(|owner| visible_text_owner(world, &entities, owner));
     }
     entities.clear();
+    let scroll_config_changed = !previous
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.scroll_config_current(world));
     let mut changes = LayoutTreeChanges {
+        scroll_config_changed,
         reuse_inputs,
         solve: if local_solve {
             ui::layout::solve::SolveScope::Unchanged

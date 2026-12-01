@@ -1,6 +1,8 @@
 use crate::types::{Dimension, Fixed, Fixed64, Rect};
 
-use super::node::{AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutNode, Position};
+use super::node::{
+    AlignItems, FlexDirection, FlexWrap, JustifyContent, LayoutFlags, LayoutNode, Position,
+};
 
 pub fn compute_layout(node: &mut LayoutNode, x: Fixed, y: Fixed, avail_w: Fixed, avail_h: Fixed) {
     measure_node(node);
@@ -10,10 +12,30 @@ pub fn compute_layout(node: &mut LayoutNode, x: Fixed, y: Fixed, avail_w: Fixed,
 fn measure_node(node: &mut LayoutNode) {
     node.content_width = None;
     node.content_height = None;
-    node.flex_width = false;
-    node.flex_height = false;
+    node.min_content_width = Fixed::ZERO;
+    node.flags.set(LayoutFlags::FLEX_WIDTH, false);
+    node.flags.set(LayoutFlags::FLEX_HEIGHT, false);
 
     if node.children.is_empty() {
+        let mut compressible = false;
+        if node.flags.contains(LayoutFlags::CLAMP_AUTO_WIDTH)
+            && node.style.width == Dimension::Auto
+            && let Some(intrinsic_w) = node.intrinsic_width
+        {
+            let preferred_w = static_child_extent(
+                node.style.width,
+                node.style.min_width,
+                node.style.max_width,
+                Some(intrinsic_w),
+            );
+            let floor_w = static_min_bound(node.style.min_width, Some(intrinsic_w));
+            if floor_w < preferred_w {
+                compressible = true;
+                node.min_content_width = floor_w;
+            }
+        }
+        node.flags
+            .set(LayoutFlags::COMPRESSIBLE_WIDTH, compressible);
         return;
     }
 
@@ -22,8 +44,10 @@ fn measure_node(node: &mut LayoutNode) {
     }
 
     let dir = node.style.direction;
+    let scrolls_x = node.flags.contains(LayoutFlags::SCROLLS_X);
     let mut flow_count = 0usize;
     let mut inner_w = Fixed::ZERO;
+    let mut min_inner_w = Fixed::ZERO;
     let mut inner_h = Fixed::ZERO;
     let mut any_flex_x = false;
     let mut any_flex_y = false;
@@ -35,9 +59,10 @@ fn measure_node(node: &mut LayoutNode) {
         flow_count += 1;
 
         let child_flex_x = child.style.width == Dimension::Auto
-            && (child.flex_width || (dir == FlexDirection::Row && child.style.grow > Fixed::ZERO));
+            && (child.flags.contains(LayoutFlags::FLEX_WIDTH)
+                || (dir == FlexDirection::Row && child.style.grow > Fixed::ZERO));
         let child_flex_y = child.style.height == Dimension::Auto
-            && (child.flex_height
+            && (child.flags.contains(LayoutFlags::FLEX_HEIGHT)
                 || (dir == FlexDirection::Column && child.style.grow > Fixed::ZERO));
 
         any_flex_x |= child_flex_x;
@@ -53,6 +78,13 @@ fn measure_node(node: &mut LayoutNode) {
                 child.measured_width(),
             )
         };
+        let child_min_w =
+            if !scrolls_x && !child_flex_x && child.flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH)
+            {
+                child.min_content_width.min(child_w)
+            } else {
+                child_w
+            };
         let child_h = if child_flex_y {
             static_min_bound(child.style.min_height, child.measured_height())
         } else {
@@ -67,20 +99,24 @@ fn measure_node(node: &mut LayoutNode) {
         match dir {
             FlexDirection::Row => {
                 inner_w += child_w;
+                min_inner_w += child_min_w;
                 inner_h = inner_h.max(child_h);
             }
             FlexDirection::Column => {
                 inner_w = inner_w.max(child_w);
+                min_inner_w = min_inner_w.max(child_min_w);
                 inner_h += child_h;
             }
             FlexDirection::Stack => {
                 inner_w = inner_w.max(child_w);
+                min_inner_w = min_inner_w.max(child_min_w);
                 inner_h = inner_h.max(child_h);
             }
         }
     }
 
     if flow_count == 0 {
+        node.flags.set(LayoutFlags::COMPRESSIBLE_WIDTH, false);
         return;
     }
 
@@ -89,7 +125,9 @@ fn measure_node(node: &mut LayoutNode) {
         match dir {
             FlexDirection::Row => {
                 if let Dimension::Px(gap) = node.style.column_gap {
-                    inner_w += gap.max(Fixed::ZERO) * gaps;
+                    let gap_w = gap.max(Fixed::ZERO) * gaps;
+                    inner_w += gap_w;
+                    min_inner_w += gap_w;
                 }
             }
             FlexDirection::Column => {
@@ -112,8 +150,32 @@ fn measure_node(node: &mut LayoutNode) {
     if total_h > Fixed::ZERO {
         node.content_height = Some(node.intrinsic_height.map_or(total_h, |i| i.max(total_h)));
     }
-    node.flex_width = node.style.width == Dimension::Auto && any_flex_x;
-    node.flex_height = node.style.height == Dimension::Auto && any_flex_y;
+    let flex_width = node.style.width == Dimension::Auto && any_flex_x;
+    let flex_height = node.style.height == Dimension::Auto && any_flex_y;
+    node.flags.set(LayoutFlags::FLEX_WIDTH, flex_width);
+    node.flags.set(LayoutFlags::FLEX_HEIGHT, flex_height);
+
+    let mut compressible = false;
+    if node.style.width == Dimension::Auto
+        && !flex_width
+        && !scrolls_x
+        && let Some(measured_w) = node.measured_width()
+    {
+        let preferred_w = static_child_extent(
+            node.style.width,
+            node.style.min_width,
+            node.style.max_width,
+            Some(measured_w),
+        );
+        let floor_w =
+            (min_inner_w + pad_x).max(static_min_bound(node.style.min_width, Some(measured_w)));
+        if floor_w < preferred_w {
+            compressible = true;
+            node.min_content_width = floor_w;
+        }
+    }
+    node.flags
+        .set(LayoutFlags::COMPRESSIBLE_WIDTH, compressible);
 }
 
 fn static_px(dim: Dimension) -> Fixed {
@@ -190,31 +252,7 @@ fn compute_node(
         return;
     }
 
-    let Rect {
-        x: inner_x,
-        y: inner_y,
-        w: inner_w,
-        h: inner_h,
-    } = node.content_rect();
-
-    let is_row = node.style.direction == FlexDirection::Row;
-    let main_size = if is_row { inner_w } else { inner_h };
-    let cross_size = if is_row { inner_h } else { inner_w };
-    let main_gap = if is_row {
-        node.style.column_gap.resolve(inner_w)
-    } else {
-        node.style.row_gap.resolve(inner_h)
-    }
-    .unwrap_or(Fixed::ZERO)
-    .max(Fixed::ZERO);
-
-    let cross_gap = if is_row {
-        node.style.row_gap.resolve(inner_h)
-    } else {
-        node.style.column_gap.resolve(inner_w)
-    }
-    .unwrap_or(Fixed::ZERO)
-    .max(Fixed::ZERO);
+    let inner = node.content_rect();
 
     for child in &mut node.children {
         if child.style.position == Position::Absolute {
@@ -223,30 +261,40 @@ fn compute_node(
     }
 
     if node.style.direction == FlexDirection::Stack {
-        layout_stack(
-            &mut node.children,
-            inner_x,
-            inner_y,
-            inner_w,
-            inner_h,
-            node.style.justify,
-            node.style.align,
-        );
+        layout_stack(node, inner);
         return;
     }
 
-    let should_wrap = node.style.wrap == FlexWrap::Wrap;
-    let mut line_cursor = 0usize;
-    let mut line_count = 0usize;
-    while let Some(line) = next_line(
-        &node.children,
-        line_cursor,
+    let is_row = node.style.direction == FlexDirection::Row;
+    let main_size = if is_row { inner.w } else { inner.h };
+    let cross_size = if is_row { inner.h } else { inner.w };
+    let main_gap = if is_row {
+        node.style.column_gap.resolve(inner.w)
+    } else {
+        node.style.row_gap.resolve(inner.h)
+    }
+    .unwrap_or(Fixed::ZERO)
+    .max(Fixed::ZERO);
+
+    let cross_gap = if is_row {
+        node.style.row_gap.resolve(inner.h)
+    } else {
+        node.style.column_gap.resolve(inner.w)
+    }
+    .unwrap_or(Fixed::ZERO)
+    .max(Fixed::ZERO);
+
+    let axis = FlexAxis {
         is_row,
         main_size,
         cross_size,
         main_gap,
-        should_wrap,
-    ) {
+        should_wrap: node.style.wrap == FlexWrap::Wrap,
+        scrolls_x: node.flags.contains(LayoutFlags::SCROLLS_X),
+    };
+    let mut line_cursor = 0usize;
+    let mut line_count = 0usize;
+    while let Some(line) = next_line(&node.children, line_cursor, axis) {
         line_count += 1;
         line_cursor = line.end;
     }
@@ -256,16 +304,8 @@ fn compute_node(
 
     line_cursor = 0;
     let mut cross_offset = Fixed::ZERO;
-    while let Some(line) = next_line(
-        &node.children,
-        line_cursor,
-        is_row,
-        main_size,
-        cross_size,
-        main_gap,
-        should_wrap,
-    ) {
-        let line_cross = if should_wrap && line_count > 1 {
+    while let Some(line) = next_line(&node.children, line_cursor, axis) {
+        let line_cross = if axis.should_wrap && line_count > 1 {
             line.natural_cross
         } else {
             cross_size
@@ -273,23 +313,30 @@ fn compute_node(
         layout_line(
             &mut node.children[line.start..line.end],
             LineLayout {
-                inner_x,
-                inner_y,
-                is_row,
-                main_size,
-                cross_size,
+                inner_x: inner.x,
+                inner_y: inner.y,
+                axis,
                 line_cross,
                 line_offset: cross_offset,
-                main_gap,
                 justify: node.style.justify,
                 align: node.style.align,
                 item_count: line.item_count,
-                single_line: !should_wrap || line_count <= 1,
+                single_line: !axis.should_wrap || line_count <= 1,
             },
         );
         cross_offset += line_cross + cross_gap;
         line_cursor = line.end;
     }
+}
+
+#[derive(Clone, Copy)]
+struct FlexAxis {
+    is_row: bool,
+    main_size: Fixed,
+    cross_size: Fixed,
+    main_gap: Fixed,
+    should_wrap: bool,
+    scrolls_x: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -304,27 +351,16 @@ struct Line {
 struct LineLayout {
     inner_x: Fixed,
     inner_y: Fixed,
-    is_row: bool,
-    main_size: Fixed,
-    cross_size: Fixed,
+    axis: FlexAxis,
     line_cross: Fixed,
     line_offset: Fixed,
-    main_gap: Fixed,
     justify: JustifyContent,
     align: AlignItems,
     item_count: usize,
     single_line: bool,
 }
 
-fn next_line(
-    children: &[LayoutNode],
-    cursor: usize,
-    is_row: bool,
-    main_size: Fixed,
-    cross_size: Fixed,
-    main_gap: Fixed,
-    should_wrap: bool,
-) -> Option<Line> {
+fn next_line(children: &[LayoutNode], cursor: usize, axis: FlexAxis) -> Option<Line> {
     let start = (cursor..children.len())
         .find(|index| children[*index].style.position != Position::Absolute)?;
     let mut used_main = Fixed::ZERO;
@@ -336,17 +372,17 @@ fn next_line(
         if child.style.position == Position::Absolute {
             continue;
         }
-        let basis = wrap_basis_main(child, is_row, main_size);
+        let basis = wrap_basis_main(child, axis.is_row, axis.main_size);
         let candidate = if item_count == 0 {
             basis
         } else {
-            used_main + main_gap + basis
+            used_main + axis.main_gap + basis
         };
-        if should_wrap && item_count > 0 && candidate > main_size {
+        if axis.should_wrap && item_count > 0 && candidate > axis.main_size {
             break;
         }
         used_main = candidate;
-        natural_cross = natural_cross.max(natural_cross_size(child, is_row, cross_size));
+        natural_cross = natural_cross.max(natural_cross_size(child, axis));
         item_count += 1;
         end = index + 1;
     }
@@ -379,23 +415,28 @@ pub(super) fn layout_absolute(child: &mut LayoutNode, x: Fixed, y: Fixed, w: Fix
     compute_node(child, abs_x, abs_y, abs_w, abs_h, false);
 }
 
-fn layout_stack(
-    children: &mut [LayoutNode],
-    inner_x: Fixed,
-    inner_y: Fixed,
-    inner_w: Fixed,
-    inner_h: Fixed,
-    justify: JustifyContent,
-    align: AlignItems,
-) {
-    for child in children {
+#[inline]
+fn clamp_compressible_width(child: &LayoutNode, natural_w: Fixed, avail_w: Fixed) -> Fixed {
+    if child.flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH) {
+        let floor = child.min_content_width.min(natural_w);
+        natural_w.min(avail_w.max(floor))
+    } else {
+        natural_w
+    }
+}
+
+fn layout_stack(node: &mut LayoutNode, inner: Rect) {
+    let justify = node.style.justify;
+    let align = node.style.align;
+    let scrolls_x = node.flags.contains(LayoutFlags::SCROLLS_X);
+    for child in &mut node.children {
         if child.style.position == Position::Absolute {
             continue;
         }
         let is_container = !child.children.is_empty();
         let fill_x = child.style.width == Dimension::Auto
             && (align == AlignItems::Stretch
-                || child.flex_width
+                || child.flags.contains(LayoutFlags::FLEX_WIDTH)
                 || (is_container
                     && matches!(
                         justify,
@@ -406,50 +447,53 @@ fn layout_stack(
                     )));
         let fill_y = child.style.height == Dimension::Auto
             && (align == AlignItems::Stretch
-                || child.flex_height
+                || child.flags.contains(LayoutFlags::FLEX_HEIGHT)
                 || (is_container && align == AlignItems::FlexStart));
-        let natural_w = if fill_x {
-            inner_w
+        let mut natural_w = if fill_x {
+            inner.w
         } else {
-            resolve_dimension(child.style.width, inner_w, child.measured_width()).unwrap_or(inner_w)
+            resolve_dimension(child.style.width, inner.w, child.measured_width()).unwrap_or(inner.w)
         };
+        if !scrolls_x && !fill_x {
+            natural_w = clamp_compressible_width(child, natural_w, inner.w);
+        }
         let natural_h = if fill_y {
-            inner_h
+            inner.h
         } else {
-            resolve_dimension(child.style.height, inner_h, child.measured_height())
-                .unwrap_or(inner_h)
+            resolve_dimension(child.style.height, inner.h, child.measured_height())
+                .unwrap_or(inner.h)
         };
         let child_w = constrain_size(
             natural_w,
             child.style.min_width,
             child.style.max_width,
-            inner_w,
+            inner.w,
             child.measured_width(),
         );
         let child_h = constrain_size(
             natural_h,
             child.style.min_height,
             child.style.max_height,
-            inner_h,
+            inner.h,
             child.measured_height(),
         );
         let offset_x = match justify {
-            JustifyContent::Center => (inner_w - child_w) / 2,
-            JustifyContent::FlexEnd => inner_w - child_w,
+            JustifyContent::Center => (inner.w - child_w) / 2,
+            JustifyContent::FlexEnd => inner.w - child_w,
             JustifyContent::FlexStart
             | JustifyContent::SpaceBetween
             | JustifyContent::SpaceAround
             | JustifyContent::SpaceEvenly => Fixed::ZERO,
         };
         let offset_y = match align {
-            AlignItems::Center => (inner_h - child_h) / 2,
-            AlignItems::FlexEnd => inner_h - child_h,
+            AlignItems::Center => (inner.h - child_h) / 2,
+            AlignItems::FlexEnd => inner.h - child_h,
             AlignItems::FlexStart | AlignItems::Stretch => Fixed::ZERO,
         };
         compute_node(
             child,
-            inner_x + offset_x,
-            inner_y + offset_y,
+            inner.x + offset_x,
+            inner.y + offset_y,
             child_w,
             child_h,
             false,
@@ -458,46 +502,40 @@ fn layout_stack(
 }
 
 fn layout_line(children: &mut [LayoutNode], layout: LineLayout) {
+    let axis = layout.axis;
     let mut fixed_total = Fixed::ZERO;
     let mut grow_total = Fixed::ZERO;
     for child in children.iter() {
         if child.style.position == Position::Absolute {
             continue;
         }
-        let grow = effective_grow(child, layout.is_row);
+        let grow = effective_grow(child, axis.is_row);
         if grow > Fixed::ZERO {
             grow_total += grow;
         } else {
-            fixed_total += wrap_basis_main(child, layout.is_row, layout.main_size);
+            fixed_total += wrap_basis_main(child, axis.is_row, axis.main_size);
         }
     }
 
     let gap_total = if layout.item_count > 1 {
-        layout.main_gap * (layout.item_count as i32 - 1)
+        axis.main_gap * (layout.item_count as i32 - 1)
     } else {
         Fixed::ZERO
     };
-    let remaining = (layout.main_size - fixed_total - gap_total).max(Fixed::ZERO);
-    let flex_unit = resolve_flex_unit(
-        children,
-        layout.is_row,
-        layout.main_size,
-        remaining,
-        grow_total,
-    );
+    let remaining = (axis.main_size - fixed_total - gap_total).max(Fixed::ZERO);
+    let flex_unit = resolve_flex_unit(children, axis.is_row, axis.main_size, remaining, grow_total);
 
     let mut total_main = gap_total;
     for child in children.iter() {
         if child.style.position != Position::Absolute {
-            total_main += base_main_size(child, layout.is_row, layout.main_size, flex_unit);
+            total_main += base_main_size(child, axis.is_row, axis.main_size, flex_unit);
         }
     }
     let shrink_plan = resolve_shrink_plan(
         children,
-        layout.is_row,
-        layout.main_size,
+        axis,
         flex_unit,
-        (total_main - layout.main_size).max(Fixed::ZERO),
+        (total_main - axis.main_size).max(Fixed::ZERO),
     );
 
     total_main = gap_total;
@@ -508,7 +546,7 @@ fn layout_line(children: &mut [LayoutNode], layout: LineLayout) {
         }
     }
 
-    let free_space = (layout.main_size - total_main).max(Fixed::ZERO);
+    let free_space = (axis.main_size - total_main).max(Fixed::ZERO);
     let (mut offset, distributed_gap) =
         justify_spacing(layout.justify, free_space, layout.item_count);
     shrink = shrink_plan.cursor();
@@ -522,7 +560,7 @@ fn layout_line(children: &mut [LayoutNode], layout: LineLayout) {
             AlignItems::FlexEnd => layout.line_cross - cross,
             AlignItems::Center => (layout.line_cross - cross) / 2,
         };
-        let (x, y, w, h) = if layout.is_row {
+        let (x, y, w, h) = if axis.is_row {
             (
                 layout.inner_x + offset,
                 layout.inner_y + layout.line_offset + item_cross_offset,
@@ -538,7 +576,7 @@ fn layout_line(children: &mut [LayoutNode], layout: LineLayout) {
             )
         };
         compute_node(child, x, y, w, h, false);
-        offset += main + layout.main_gap + distributed_gap;
+        offset += main + axis.main_gap + distributed_gap;
     }
 }
 
@@ -572,16 +610,17 @@ fn child_size(
     flex_unit: Fixed,
     shrink: &mut ShrinkCursor,
 ) -> (Fixed, Fixed) {
-    let base_main = base_main_size(child, layout.is_row, layout.main_size, flex_unit);
-    let main = shrink.apply(child, layout.is_row, layout.main_size, base_main);
+    let axis = layout.axis;
+    let base_main = base_main_size(child, axis.is_row, axis.main_size, flex_unit);
+    let main = shrink.apply(child, axis, base_main);
 
-    let (cross_dimension, min_cross, max_cross, cross_measured, cross_flex) = if layout.is_row {
+    let (cross_dimension, min_cross, max_cross, cross_measured, cross_flex) = if axis.is_row {
         (
             child.style.height,
             child.style.min_height,
             child.style.max_height,
             child.measured_height(),
-            child.flex_height,
+            child.flags.contains(LayoutFlags::FLEX_HEIGHT),
         )
     } else {
         (
@@ -589,28 +628,31 @@ fn child_size(
             child.style.min_width,
             child.style.max_width,
             child.measured_width(),
-            child.flex_width,
+            child.flags.contains(LayoutFlags::FLEX_WIDTH),
         )
     };
     let is_container = !child.children.is_empty();
     let container_fills_cross = is_container
         && ((layout.align == AlignItems::FlexStart && layout.single_line)
-            || (!layout.is_row
+            || (!axis.is_row
                 && child.style.direction == FlexDirection::Row
                 && child.style.justify != JustifyContent::FlexStart));
     let stretch_cross = cross_dimension == Dimension::Auto
         && (layout.align == AlignItems::Stretch || cross_flex || container_fills_cross);
-    let natural_cross = if stretch_cross {
+    let mut natural_cross = if stretch_cross {
         layout.line_cross
     } else {
-        resolve_dimension(cross_dimension, layout.cross_size, cross_measured)
+        resolve_dimension(cross_dimension, axis.cross_size, cross_measured)
             .unwrap_or(layout.line_cross)
     };
+    if !axis.is_row && !axis.scrolls_x && !stretch_cross {
+        natural_cross = clamp_compressible_width(child, natural_cross, layout.line_cross);
+    }
     let cross = constrain_size(
         natural_cross,
         min_cross,
         max_cross,
-        layout.cross_size,
+        axis.cross_size,
         cross_measured,
     );
     (main, cross)
@@ -629,8 +671,8 @@ fn wrap_basis_main(child: &LayoutNode, is_row: bool, main_size: Fixed) -> Fixed 
     }
 }
 
-fn natural_cross_size(child: &LayoutNode, is_row: bool, cross_size: Fixed) -> Fixed {
-    let (dimension, min, max, measured) = if is_row {
+fn natural_cross_size(child: &LayoutNode, axis: FlexAxis) -> Fixed {
+    let (dimension, min, max, measured) = if axis.is_row {
         (
             child.style.height,
             child.style.min_height,
@@ -645,13 +687,16 @@ fn natural_cross_size(child: &LayoutNode, is_row: bool, cross_size: Fixed) -> Fi
             child.measured_width(),
         )
     };
-    let natural = match dimension {
+    let mut natural = match dimension {
         Dimension::Auto | Dimension::Content => measured.unwrap_or(Fixed::ZERO),
         Dimension::Px(_) | Dimension::Percent(_) => {
-            dimension.resolve(cross_size).unwrap_or(Fixed::ZERO)
+            dimension.resolve(axis.cross_size).unwrap_or(Fixed::ZERO)
         }
     };
-    constrain_size(natural, min, max, cross_size, measured)
+    if !axis.is_row && !axis.scrolls_x {
+        natural = clamp_compressible_width(child, natural, axis.cross_size);
+    }
+    constrain_size(natural, min, max, axis.cross_size, measured)
 }
 
 fn base_main_size(child: &LayoutNode, is_row: bool, main_size: Fixed, flex_unit: Fixed) -> Fixed {
@@ -691,10 +736,24 @@ struct ShrinkCursor {
     remaining_reduction: Fixed,
 }
 
+fn shrink_params(child: &LayoutNode, axis: FlexAxis) -> (Fixed, Fixed) {
+    let (style_min, _) = main_bounds(child, axis.is_row, axis.main_size);
+    let authored = child.style.shrink.max(Fixed::ZERO);
+    if authored > Fixed::ZERO {
+        (authored, style_min)
+    } else if axis.is_row
+        && !axis.scrolls_x
+        && child.flags.contains(LayoutFlags::COMPRESSIBLE_WIDTH)
+    {
+        (Fixed::ONE, style_min.max(child.min_content_width))
+    } else {
+        (Fixed::ZERO, style_min)
+    }
+}
+
 impl ShrinkCursor {
-    fn apply(&mut self, child: &LayoutNode, is_row: bool, main_size: Fixed, base: Fixed) -> Fixed {
-        let factor = child.style.shrink.max(Fixed::ZERO);
-        let (min, _) = main_bounds(child, is_row, main_size);
+    fn apply(&mut self, child: &LayoutNode, axis: FlexAxis, base: Fixed) -> Fixed {
+        let (factor, min) = shrink_params(child, axis);
         if factor <= Fixed::ZERO || base <= min || self.plan.fraction <= Fixed::ZERO {
             return base;
         }
@@ -715,17 +774,46 @@ impl ShrinkCursor {
         self.remaining_reduction -= reduction;
         constrain_main(
             child,
-            is_row,
-            (base - reduction).max(Fixed::ZERO),
-            main_size,
+            axis.is_row,
+            (base - reduction).max(min),
+            axis.main_size,
         )
     }
 }
 
+fn partition_shrink(
+    children: &[LayoutNode],
+    axis: FlexAxis,
+    flex_unit: Fixed,
+    fraction: Fixed,
+) -> (Fixed, Fixed) {
+    let mut frozen_reduction = Fixed::ZERO;
+    let mut active_weight = Fixed::ZERO;
+    for child in children {
+        if child.style.position == Position::Absolute {
+            continue;
+        }
+        let (factor, min) = shrink_params(child, axis);
+        if factor <= Fixed::ZERO {
+            continue;
+        }
+        let base = base_main_size(child, axis.is_row, axis.main_size, flex_unit);
+        if base <= min {
+            continue;
+        }
+        let weight = base * factor;
+        if base - weight * fraction < min {
+            frozen_reduction += base - min;
+        } else {
+            active_weight += weight;
+        }
+    }
+    (frozen_reduction, active_weight)
+}
+
 fn resolve_shrink_plan(
     children: &[LayoutNode],
-    is_row: bool,
-    main_size: Fixed,
+    axis: FlexAxis,
     flex_unit: Fixed,
     overflow: Fixed,
 ) -> ShrinkPlan {
@@ -733,69 +821,34 @@ fn resolve_shrink_plan(
         return ShrinkPlan::default();
     }
 
-    let mut active_weight = Fixed::ZERO;
-    for child in children {
-        if child.style.position == Position::Absolute || child.style.shrink <= Fixed::ZERO {
-            continue;
-        }
-        let base = base_main_size(child, is_row, main_size, flex_unit);
-        let (min, _) = main_bounds(child, is_row, main_size);
-        if base > min {
-            active_weight += base * child.style.shrink;
-        }
-    }
-    if active_weight <= Fixed::ZERO {
+    let (_, initial_weight) = partition_shrink(children, axis, flex_unit, Fixed::ZERO);
+    if initial_weight <= Fixed::ZERO {
         return ShrinkPlan::default();
     }
 
-    let mut fraction = overflow / active_weight;
+    let mut fraction = overflow / initial_weight;
     for _ in 0..children.len() {
-        let mut frozen_reduction = Fixed::ZERO;
-        active_weight = Fixed::ZERO;
-        for child in children {
-            if child.style.position == Position::Absolute || child.style.shrink <= Fixed::ZERO {
-                continue;
-            }
-            let base = base_main_size(child, is_row, main_size, flex_unit);
-            let (min, _) = main_bounds(child, is_row, main_size);
-            if base <= min {
-                continue;
-            }
-            let weight = base * child.style.shrink;
-            if base - weight * fraction < min {
-                frozen_reduction += base - min;
-            } else {
-                active_weight += weight;
-            }
-        }
+        let (frozen_reduction, active_weight) =
+            partition_shrink(children, axis, flex_unit, fraction);
         if active_weight <= Fixed::ZERO {
-            break;
+            return ShrinkPlan {
+                fraction,
+                active_weight,
+                active_reduction: (overflow - frozen_reduction).max(Fixed::ZERO),
+            };
         }
         let next = (overflow - frozen_reduction).max(Fixed::ZERO) / active_weight;
         if next == fraction {
-            break;
+            return ShrinkPlan {
+                fraction,
+                active_weight,
+                active_reduction: (overflow - frozen_reduction).max(Fixed::ZERO),
+            };
         }
         fraction = next;
     }
 
-    let mut frozen_reduction = Fixed::ZERO;
-    active_weight = Fixed::ZERO;
-    for child in children {
-        if child.style.position == Position::Absolute || child.style.shrink <= Fixed::ZERO {
-            continue;
-        }
-        let base = base_main_size(child, is_row, main_size, flex_unit);
-        let (min, _) = main_bounds(child, is_row, main_size);
-        if base <= min {
-            continue;
-        }
-        let weight = base * child.style.shrink;
-        if base - weight * fraction < min {
-            frozen_reduction += base - min;
-        } else {
-            active_weight += weight;
-        }
-    }
+    let (frozen_reduction, active_weight) = partition_shrink(children, axis, flex_unit, fraction);
     ShrinkPlan {
         fraction,
         active_weight,
@@ -857,9 +910,9 @@ fn effective_grow(child: &LayoutNode, is_row: bool) -> Fixed {
         return child.style.grow;
     }
     let propagated = if is_row {
-        child.flex_width
+        child.flags.contains(LayoutFlags::FLEX_WIDTH)
     } else {
-        child.flex_height
+        child.flags.contains(LayoutFlags::FLEX_HEIGHT)
     };
     if propagated { Fixed::ONE } else { Fixed::ZERO }
 }
@@ -1143,5 +1196,275 @@ mod tests {
         );
         // Footer hugs height = 18 at bottom (y = 142)
         assert_eq!(root.children[2].rect, Rect::new(0, 142, 200, 18));
+    }
+
+    #[test]
+    fn auto_text_clamps_to_column_and_stack_without_stretching_short_text() {
+        let mut column = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Column,
+            align: AlignItems::Center,
+            padding: Padding::hv(10, 0),
+            width: Dimension::px(100),
+            height: Dimension::px(120),
+            ..Default::default()
+        });
+
+        let mut short_text = LayoutNode::new(LayoutStyle::default());
+        short_text.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        short_text.set_intrinsic_size(Fixed::from_int(30), Fixed::from_int(14));
+
+        let mut long_text = LayoutNode::new(LayoutStyle::default());
+        long_text.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        long_text.set_intrinsic_size(Fixed::from_int(140), Fixed::from_int(14));
+
+        let mut content_text = LayoutNode::new(LayoutStyle {
+            width: Dimension::Content,
+            ..Default::default()
+        });
+        content_text.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        content_text.set_intrinsic_size(Fixed::from_int(140), Fixed::from_int(14));
+
+        column.add_child(short_text);
+        column.add_child(long_text);
+        column.add_child(content_text);
+
+        compute_layout(
+            &mut column,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(100),
+            Fixed::from_int(120),
+        );
+
+        // inner_w = 80: short stays compact and centered, long clamps to 80, Content opts out.
+        assert_eq!(column.children[0].rect, Rect::new(35, 0, 30, 14));
+        assert_eq!(column.children[1].rect, Rect::new(10, 14, 80, 14));
+        assert_eq!(column.children[2].rect, Rect::new(-20, 28, 140, 14));
+
+        let mut stack = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Stack,
+            justify: JustifyContent::Center,
+            align: AlignItems::Center,
+            padding: Padding::hv(10, 0),
+            width: Dimension::px(100),
+            height: Dimension::px(60),
+            ..Default::default()
+        });
+
+        let mut stack_short = LayoutNode::new(LayoutStyle::default());
+        stack_short.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        stack_short.set_intrinsic_size(Fixed::from_int(30), Fixed::from_int(14));
+
+        let mut stack_long = LayoutNode::new(LayoutStyle::default());
+        stack_long.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        stack_long.set_intrinsic_size(Fixed::from_int(140), Fixed::from_int(14));
+
+        stack.add_child(stack_short);
+        stack.add_child(stack_long);
+
+        compute_layout(
+            &mut stack,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(100),
+            Fixed::from_int(60),
+        );
+
+        assert_eq!(stack.children[0].rect, Rect::new(35, 23, 30, 14));
+        assert_eq!(stack.children[1].rect, Rect::new(10, 23, 80, 14));
+    }
+
+    #[test]
+    fn auto_text_shrinks_in_row_while_preserving_fixed_siblings_and_content_opt_out() {
+        let mut row = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Row,
+            column_gap: Dimension::px(8),
+            width: Dimension::px(120),
+            height: Dimension::px(40),
+            ..Default::default()
+        });
+
+        let icon = LayoutNode::new(LayoutStyle {
+            width: Dimension::px(20),
+            height: Dimension::px(20),
+            ..Default::default()
+        });
+        let mut label = LayoutNode::new(LayoutStyle::default());
+        label.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        label.set_intrinsic_size(Fixed::from_int(160), Fixed::from_int(14));
+        let mut button = LayoutNode::new(LayoutStyle::default());
+        button.set_intrinsic_size(Fixed::from_int(36), Fixed::from_int(28));
+
+        row.add_child(icon);
+        row.add_child(label);
+        row.add_child(button);
+
+        compute_layout(
+            &mut row,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(120),
+            Fixed::from_int(40),
+        );
+
+        // 120 - 20 (icon) - 36 (button) - 16 (2 gaps) = 48px remaining for text.
+        assert_eq!(row.children[0].rect, Rect::new(0, 0, 20, 20));
+        assert_eq!(row.children[1].rect, Rect::new(28, 0, 48, 14));
+        assert_eq!(row.children[2].rect, Rect::new(84, 0, 36, 28));
+
+        // Explicit Dimension::Content opts out of automatic shrinking.
+        row.children[1].style.width = Dimension::Content;
+        compute_layout(
+            &mut row,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(120),
+            Fixed::from_int(40),
+        );
+        assert_eq!(row.children[1].rect.w, Fixed::from_int(160));
+    }
+
+    #[test]
+    fn horizontal_scroll_container_does_not_clamp_or_shrink_auto_text() {
+        let mut col = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Column,
+            width: Dimension::px(80),
+            height: Dimension::px(40),
+            ..Default::default()
+        });
+        col.flags.set(LayoutFlags::SCROLLS_X, true);
+        let mut text = LayoutNode::new(LayoutStyle::default());
+        text.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        text.set_intrinsic_size(Fixed::from_int(140), Fixed::from_int(14));
+        col.add_child(text);
+
+        compute_layout(
+            &mut col,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(80),
+            Fixed::from_int(40),
+        );
+        assert_eq!(col.children[0].rect.w, Fixed::from_int(140));
+
+        let mut row = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Row,
+            width: Dimension::px(80),
+            height: Dimension::px(40),
+            ..Default::default()
+        });
+        row.flags.set(LayoutFlags::SCROLLS_X, true);
+        let mut row_text = LayoutNode::new(LayoutStyle::default());
+        row_text.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        row_text.set_intrinsic_size(Fixed::from_int(140), Fixed::from_int(14));
+        row.add_child(row_text);
+
+        compute_layout(
+            &mut row,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(80),
+            Fixed::from_int(40),
+        );
+        assert_eq!(row.children[0].rect.w, Fixed::from_int(140));
+    }
+
+    #[test]
+    fn nested_auto_containers_compress_text_down_to_incompressible_floor() {
+        // Row(140, gap: 8) { Icon(24), Column { Fixed(60), Text(200) } }
+        let mut row = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Row,
+            column_gap: Dimension::px(8),
+            width: Dimension::px(140),
+            height: Dimension::px(80),
+            ..Default::default()
+        });
+        row.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(24),
+            height: Dimension::px(24),
+            ..Default::default()
+        }));
+        let mut nested_col = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Column,
+            ..Default::default()
+        });
+        nested_col.add_child(LayoutNode::new(LayoutStyle {
+            width: Dimension::px(60),
+            height: Dimension::px(12),
+            ..Default::default()
+        }));
+        let mut long_text = LayoutNode::new(LayoutStyle::default());
+        long_text.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        long_text.set_intrinsic_size(Fixed::from_int(200), Fixed::from_int(14));
+        nested_col.add_child(long_text);
+        row.add_child(nested_col);
+
+        compute_layout(
+            &mut row,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(140),
+            Fixed::from_int(80),
+        );
+        // Column compresses to 140 - 24 - 8 = 108px, and its Text clamps to 108px.
+        assert_eq!(row.children[1].rect.w, Fixed::from_int(108));
+        assert_eq!(row.children[1].children[1].rect.w, Fixed::from_int(108));
+
+        // When Row narrows below 24 + 8 + 60 = 92px, Column stops at its 60px fixed-child floor.
+        row.style.width = Dimension::px(70);
+        compute_layout(
+            &mut row,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(70),
+            Fixed::from_int(80),
+        );
+        assert_eq!(row.children[1].rect.w, Fixed::from_int(60));
+        assert_eq!(row.children[1].children[0].rect.w, Fixed::from_int(60));
+        assert_eq!(row.children[1].children[1].rect.w, Fixed::from_int(60));
+
+        // Centered Column(100) { View(padding: 8) { Text } }:
+        // short text stays compact & centered; long text clamps card to 100 and text to 84.
+        let mut centered = LayoutNode::new(LayoutStyle {
+            direction: FlexDirection::Column,
+            align: AlignItems::Center,
+            width: Dimension::px(100),
+            height: Dimension::px(120),
+            ..Default::default()
+        });
+        let mut short_card = LayoutNode::new(LayoutStyle {
+            padding: Padding::all(Dimension::px(8)),
+            ..Default::default()
+        });
+        let mut short_label = LayoutNode::new(LayoutStyle::default());
+        short_label.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        short_label.set_intrinsic_size(Fixed::from_int(24), Fixed::from_int(14));
+        short_card.add_child(short_label);
+
+        let mut long_card = LayoutNode::new(LayoutStyle {
+            padding: Padding::all(Dimension::px(8)),
+            ..Default::default()
+        });
+        let mut long_label = LayoutNode::new(LayoutStyle::default());
+        long_label.flags.set(LayoutFlags::CLAMP_AUTO_WIDTH, true);
+        long_label.set_intrinsic_size(Fixed::from_int(180), Fixed::from_int(14));
+        long_card.add_child(long_label);
+
+        centered.add_child(short_card);
+        centered.add_child(long_card);
+
+        compute_layout(
+            &mut centered,
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(100),
+            Fixed::from_int(120),
+        );
+        assert_eq!(centered.children[0].rect, Rect::new(30, 0, 40, 30));
+        assert_eq!(centered.children[1].rect, Rect::new(0, 30, 100, 30));
+        assert_eq!(
+            centered.children[1].children[0].rect,
+            Rect::new(8, 38, 84, 14)
+        );
     }
 }
