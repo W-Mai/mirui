@@ -59,6 +59,36 @@
         "forks": 0,
         "updatedAt": "2026-12-02T03:05:00Z"
       }
+    },
+    {
+      "id": "mirui-kit",
+      "repo": "smart-foundation/mirui-kit",
+      "url": "https://github.com/smart-foundation/mirui-kit",
+      "name": "mirui-kit",
+      "nameZh": "",
+      "accent": "#dc6b55",
+      "logo": {
+        "file": "docs/assets/showcase/mirui-kit-mark.png",
+        "source": "https://avatars.githubusercontent.com/u/318358905?v=4"
+      },
+      "summaryEn": [
+        "Desktop-class #![no_std] UI kit, file manager & Studio prototype.",
+        "Virtualized lists, menus, palette, drag & drop on SDL2 and RISC-V."
+      ],
+      "summaryZh": [
+        "基于 mirui 的 #![no_std] 桌面级 UI 套件、文件管理器与 Studio。",
+        "含虚拟列表、右键菜单、命令面板与拖拽，覆盖 SDL2 与裸机 RISC-V。"
+      ],
+      "tags": [
+        { "label": "no_std + alloc", "color": "#dc6b55" },
+        { "label": "MIRX · path!", "color": "#00a38c" },
+        { "label": "SDL2 · RISC-V", "color": "#2479c4" }
+      ],
+      "github": {
+        "stars": 0,
+        "forks": 0,
+        "updatedAt": "2026-12-02T03:38:00Z"
+      }
     }
   ]
 }
