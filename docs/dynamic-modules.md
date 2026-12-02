@@ -71,6 +71,51 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 }
 ```
 
+### Responsive layout, presence, and navigation {#responsive-motion}
+
+Use `container: true` to define a layout query scope. Descendants can use `@width` and `@height` to read the nearest container's laid-out dimensions. Both native and dynamic modules support responsive `direction:` values from `FlexDirection` and `padding:` values from `Padding::px` or `Padding::hv_px`.
+
+```rust,ignore
+#[compose]
+fn alert_card() -> Entity {
+    ui! {
+        View (
+            height: 36,
+            bg_color: ColorToken::SurfaceVariant,
+            enter: SNAPPY.slide_px(0, 12).fade(),
+            exit: INTERACTIVE.fade()
+        ) [OffscreenRender::new()] {
+            Text ("Alert")
+        }
+    }
+}
+
+#[compose(export)]
+pub fn panel(state: model!(Telemetry)) -> Entity {
+    ui! {
+        Column (container: true, frame: (300, 160)) {
+            View (
+                direction: @width {
+                    if width < Fixed::from_int(320) { FlexDirection::Column } else { FlexDirection::Row }
+                },
+                padding: @height {
+                    if height < Fixed::from_int(180) { Padding::px(8) } else { Padding::hv_px(12, 8) }
+                }
+            ) {
+                Image (src: "anim", frame: (24, 24))
+                if ${ state.rpm() > 6000 } {
+                    alert_card ()
+                }
+            }
+        }
+    }
+}
+```
+
+Bind `enter:` and `exit:` to `Presence` poses built from transition chains. Use `[OffscreenRender::new()]` on the animated node when its pose includes opacity. `PageView` and `NavigationStack` accept `PageTransition::custom(enter, exit)` for page pairs. See [single-node presence](./learn/motion#presence) and [page transitions](./navigation#page-transitions).
+
+Give nested `#[compose]` functions an explicit widget root when assigning presence to that root or attaching an `animated!` projection. A nested compose with a prologue or runtime value arguments is mounted as a separate blueprint and can take up to four value arguments. Put its children inside that composition or pass values as arguments. Inline niche overrides at the call site are available only for inlined compose calls.
+
 ### Supported Rust subset and fail-fast denylist {#subset-denylist}
 
 `mircc` enforces a deterministic safe subset before emitting any bytecode:
@@ -143,6 +188,7 @@ Reference the bundled assets in the module's `ui!`:
 - `t!("hud.banner")` reads the module's co-packaged `I18n` overlay (falling back to the host `I18n` table).
 - `FontToken::custom("hud_mono")` binds the bundled font face.
 - `Image (src: "emblem_img", ...)` and `Image (src: "bolt_vec", ...)` resolve bundled raster images and vector paths.
+- `Image (src: "anim", ...)` plays the bundled `BundleAssetKind::Frames` sequence using the host App clock. Pass MIRX frames encoded with `mirx::frames::FramesEncoder` (including compact RAW sequences) to `ModulePackage::with_frames`.
 
 When the module reloads or unloads, its scoped fonts, textures, vector scenes, and i18n entries are replaced or cleaned up automatically without leaking into other modules or the host app.
 

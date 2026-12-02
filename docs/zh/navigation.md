@@ -277,7 +277,7 @@ fn main() {
 ## 页面转场动画 (`PageTransition`) {#page-transitions}
 
 ```rust
-use mirui::anim::{BOUNCY, Easing, Transition, TweenConfig, ease};
+use mirui::anim::{BOUNCY, Easing, INTERACTIVE, SNAPPY, Transition, TweenConfig, ease};
 use mirui::types::Fixed;
 use mirui::ui::widgets::navigation::{PageDirection, PageTransition};
 
@@ -285,6 +285,10 @@ const MOVE: TweenConfig = TweenConfig::new(300, &ease::OUT_CUBIC);
 let slide = PageTransition::slide(MOVE);
 let returning = PageTransition::slide(MOVE).with_direction(PageDirection::Backward);
 let fade = PageTransition::fade(BOUNCY);
+let custom = PageTransition::custom(
+    SNAPPY.slide_px(0, 24).scale(Fixed::from_f32(0.96)).fade(),
+    INTERACTIVE.scale(Fixed::from_f32(0.96)).fade(),
+);
 
 fn custom_progress(t: Fixed) -> Fixed { t * t }
 static CUSTOM: Easing = Easing::new(custom_progress);
@@ -300,14 +304,14 @@ config.retarget(&mut motion, Fixed::from_int(2));
 
 `FollowBounds` 在绘制与输入前的布局准备阶段通过已注册 `View` 协调更新：位置与裁剪变化复用既有布局，尺寸变化经有界布局循环收敛；非活跃关系计划释放存储，隐藏关系保留空计划且不反复分配。
 
-两种容器均接受 `PageTransition::slide(config)` 或 `PageTransition::fade(config)`，默认 `PageTransition::None`；首次挂载与零时长配置立即切换。`NavigationStack` 在压栈与弹栈时自动沿相反方向滑动；`PageView` 默认向前滑动，不推断历史方向。
+`PageView` 和 `NavigationStack` 均接受 `PageTransition::slide(config)`、`PageTransition::fade(config)` 和 `PageTransition::custom(enter, exit)`。滑动与淡化为页面对共用同一条补间或弹簧曲线。自定义转场有独立的 `Presence` 姿态与曲线：进场页面从起始姿态回到静止姿态，退场页面从静止姿态移到退场姿态。默认配置是 `PageTransition::None`。首次挂载、即时转场配置和 `MotionPolicy::Reduced` 都会立即切换页面。转场期间启用减少动效策略会立即结束当前切换。
 
-使用 `PageTransition::slide(config).with_direction(PageDirection::Backward)` 可令新页从左滑入、旧页向右滑出（`Forward` 相反），显式方向覆盖容器自动方向。建议将完整配置绑定在 `transition: ${state.transition()}` 中，并在同一模型操作里同步更新页面与方向。仅改变方向不会替换页面或扰动活跃转场对；折返活跃对中的任一页会重定向现有运动，排队中的第三页在开始转场时读取最新配置；`Fade` 与 `None` 忽略方向。
+使用 `PageTransition::slide(config).with_direction(PageDirection::Backward)` 可令新页从左滑入、旧页向右滑出（`Forward` 相反），显式方向覆盖容器自动方向。建议将完整配置绑定在 `transition: ${state.transition()}` 中，并在同一模型操作里同步更新页面与方向。仅改变方向不会替换页面或扰动活跃转场对；折返活跃对中的任一页会重定向现有运动，排队中的第三页在开始转场时读取最新配置；方向设置只用于滑动转场。默认情况下，导航栈压栈与返回时的滑动方向相反，`PageView` 默认向前滑动。
 
 配置未变且目标重复时不会重启运动。补间重定向从当前显示值出发重新走完完整时长且不继承速度；弹簧重定向同时保留位置与速度；切换算法则从当前显示值启动新运动。页面容器在折返期间保持活跃转场配置（属性变动对下一次转场生效），`FollowBounds` 则将配置改动直接应用到当前运动。循环与乒乓模式保留给普通动画，不用于有限转场。
 
-当共享 `Motion` 结束（补间到期或弹簧收敛）时转场完成。折返活跃页面对会直接反转运动而不重建任一页面；期间的其他目标变更仅保留最新目标待当前对结束后启动。转场中的两页均拒绝输入，完成后由当前页恢复接收。页面局部变换保持完好，滑动偏移随当前容器尺寸自适应；`slide` 在裁剪视口内保留过冲，`fade` 仅裁剪合成不透明度。
+滑动与淡化在共享运动结束时完成，自定义转场则等两条运动都结束。切回正在退场的页面时，两个页面从当前显示姿态反向过渡，页面子树保持挂载。期间的其他目标变更仅保留最新目标待当前对结束后启动。转场中的两页均拒绝输入，完成后由当前页恢复接收。页面局部变换保持完好，滑动偏移随当前容器尺寸自适应；`slide` 在裁剪视口内保留过冲，`fade` 仅裁剪合成不透明度。
 
-`slide` 不需要像素缓冲；`fade` 使用 `app.with_offscreen_pool_budget(bytes)` 配置的离屏池合成两棵完整子树（1 倍缩放下两张 `W × H` RGBA 缓冲共需 `8 × W × H` 像素字节，另加其他保留输出与元数据）。预算不足或后端不支持离屏合成时记录警告并直接无动画切换，绝不隐式扩大预算。
+滑动和仅含变换的自定义姿态无需像素缓冲。淡化自动合成两棵页面子树，自定义转场则自动合成姿态中声明了透明度的页面。离屏池预算由 `app.with_offscreen_pool_budget(bytes)` 配置。以 1 倍缩放捕获两张 `W × H` 的 RGBA 纹理需要 `8 × W × H` 像素字节，另计元数据与其他保留的输出。预算不足或后端不支持合成时，立即切换页面并记录警告。
 
 滑动页面会保留未变化的局部离屏内容；在另一离屏捕获内移动缓存子节点会使外层捕获失效，修改子节点内容则同时使内外两者失效；脏区查询保留待决脏区而不重建未变纹理。

@@ -71,6 +71,51 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 }
 ```
 
+### 响应式布局、进退场与导航 {#responsive-motion}
+
+用 `container: true` 定义布局查询范围。后代可用 `@width` 和 `@height` 读取最近容器布局后的尺寸。原生和动态模块均支持用 `FlexDirection` 设置响应式 `direction:`，用 `Padding::px` 或 `Padding::hv_px` 设置响应式 `padding:`。
+
+```rust,ignore
+#[compose]
+fn alert_card() -> Entity {
+    ui! {
+        View (
+            height: 36,
+            bg_color: ColorToken::SurfaceVariant,
+            enter: SNAPPY.slide_px(0, 12).fade(),
+            exit: INTERACTIVE.fade()
+        ) [OffscreenRender::new()] {
+            Text ("Alert")
+        }
+    }
+}
+
+#[compose(export)]
+pub fn panel(state: model!(Telemetry)) -> Entity {
+    ui! {
+        Column (container: true, frame: (300, 160)) {
+            View (
+                direction: @width {
+                    if width < Fixed::from_int(320) { FlexDirection::Column } else { FlexDirection::Row }
+                },
+                padding: @height {
+                    if height < Fixed::from_int(180) { Padding::px(8) } else { Padding::hv_px(12, 8) }
+                }
+            ) {
+                Image (src: "anim", frame: (24, 24))
+                if ${ state.rpm() > 6000 } {
+                    alert_card ()
+                }
+            }
+        }
+    }
+}
+```
+
+`enter:` 和 `exit:` 接受由过渡方法链构造的 `Presence` 姿态。姿态包含透明度时，在动效节点上挂载 `[OffscreenRender::new()]`。`PageView` 和 `NavigationStack` 接受 `PageTransition::custom(enter, exit)`，用于一对页面的转场。参见[单节点进退场](./learn/motion#presence)和[页面转场](./navigation#page-transitions)。
+
+嵌套的 `#[compose]` 若要在根节点上声明进退场或挂载 `animated!` 投影，请写出明确的控件根节点。带局部变量声明或运行时值参数的嵌套组合会作为独立蓝图挂载，最多接受四个值参数。子节点写在组合内部，所需值通过参数传入。调用处的内联 niche 覆盖仅用于可内联的组合调用。
+
 ### 支持的 Rust 子集与编译期拦截清单 {#subset-denylist}
 
 `mircc` 在生成字节码前执行严格的安全子集检查：
@@ -143,6 +188,7 @@ let mirx_bytes: Vec<u8> = ModulePackage::new(out.mrvm_bytes)
 - `t!("hud.banner")` 优先读取模块自带的 `I18n` 覆盖层（缺失时自动回退至宿主 `I18n`）。
 - `FontToken::custom("hud_mono")` 直接解析同包字体面。
 - `Image (src: "emblem_img", ...)` 与 `Image (src: "bolt_vec", ...)` 解析同包位图与矢量路径。
+- `Image (src: "anim", ...)` 使用宿主 App 的时钟播放同包的 `BundleAssetKind::Frames` 动画帧序列。把 `mirx::frames::FramesEncoder` 编码的 MIRX 帧（包括紧凑的 RAW 序列）传给 `ModulePackage::with_frames`。
 
 模块热更新或卸载时，其专属字体、纹理、矢量与词表会自动替换或回收，不会污染宿主或其他模块。
 

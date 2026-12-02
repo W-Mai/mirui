@@ -11,6 +11,8 @@ A progress bar can reverse smoothly from its current position when a second tap 
 
 Keep the target in the model and declare how the widget reaches it. A reactive property takes its initial value immediately. Later changes animate from the presented value, so another update can retarget an animation in flight.
 
+Use the spring presets `SMOOTH`, `SNAPPY`, `BOUNCY`, and `INTERACTIVE` for common responses. Configure a custom curve with `Transition::tween(180, &ease::OUT_CUBIC)` or a spring with `Transition::spring(300, Fixed::from_ratio(38, 256))` (duration in milliseconds and bounce).
+
 ```rust,ignore
 const CARD: StylePreset = style! {
     bg_color: ColorToken::Surface,
@@ -31,7 +33,7 @@ fn card(model: model!(CardModel)) {
 }
 ```
 
-A `StyleSheet` class can supply transitions through a `style!` preset or a `ClassRule`. Register it with `sheet.set("card", CARD)` and select it with `class: "card"` or a reactive `class:` binding. For each property, an element's `animate:` takes precedence over its inline `style:` preset, then the last matching class that declares the property wins. A property without a transition snaps to its target. Use `SMOOTH`, `SNAPPY`, `BOUNCY`, `INTERACTIVE`, or a custom `Transition`.
+A `StyleSheet` class can supply transitions through a `style!` preset or a `ClassRule`. Register it with `sheet.set("card", CARD)` and select it with `class: "card"` or a reactive `class:` binding. For each property, an element's `animate:` takes precedence over its inline `style:` preset, then the last matching class that declares the property wins. A property without a transition snaps to its target.
 
 `translate: (x, y)` sets both translation channels. `scale` takes a uniform factor or an `(x, y)` pair. The `translate_x`, `translate_y`, `scale_x`, and `scale_y` fields control individual axes. `rotate` and `rotate_deg` take degrees. The local transform is composed as `Translate * Rotate * Scale`. Set the pivot with `origin: TransformOrigin::TOP_LEFT` or a normalized `TransformOrigin::new(x, y)`. The default is the centre. Use either a raw `transform:` or the decomposed channels on a widget. On a widget with `OffscreenRender`, `opacity` takes a value from 0 to 255 and reuses the offscreen texture during the transition.
 
@@ -56,9 +58,43 @@ fn gauge(model: model!(GaugeModel)) {
 }
 ```
 
+## Single-node presence {#presence}
+
+Declare `enter:` for the pose a node starts from and `exit:` for the pose it moves toward before hiding or removal. Chain methods on a `Transition` to build a `Presence` pose with translation, scale, rotation, or opacity. The first mount presents the initial state immediately.
+
+```rust,ignore
+use mirui::anim::{INTERACTIVE, SNAPPY};
+use mirui::ui::OffscreenRender;
+
+const ALERT: StylePreset = style! {
+    padding: 12,
+    bg_color: ColorToken::SurfaceVariant,
+    enter: SNAPPY.slide_px(0, 12).scale(Fixed::from_f32(0.94)).fade(),
+    exit: INTERACTIVE.scale(Fixed::from_f32(0.92)).fade(),
+};
+
+ui! {
+    if ${ model.alert_open() } {
+        View (style: ALERT) [OffscreenRender::new()] {
+            Text ("Alert")
+        }
+    }
+}
+```
+
+Declare each pose directly on the node, in a const `style!` preset, or through a `StyleSheet` class. Include `[OffscreenRender::new()]` on the node for opacity, including `.fade()`. Translation, scale, and rotation work without an offscreen capture.
+
+Use presence with reactive `visible:`, cached `if` and `match` branches, dynamic `match`, and indexed or keyed `walk`. An exiting subtree still paints and immediately lets pointer input reach the content behind it. Its descendants cannot receive focus or keyboard input. Reopening a retained node during exit restores input and reverses from the current pose. Spring motion retains velocity.
+
+An exiting flex child pins to its last laid-out rectangle using `Position::Absolute`, allowing its siblings to reflow immediately. An auto-sized parent with `clip_children: true` can shrink around the remaining children and clip part or all of the exit. Give the parent a stable size to keep the full exit inside its clip.
+
+## Page transitions {#page-transitions}
+
+Set `transition:` on `PageView` or `NavigationStack` to coordinate outgoing and incoming pages. Use `PageTransition::slide(SMOOTH)` for directional slides, `PageTransition::fade(SMOOTH)` for a crossfade, or `PageTransition::custom(enter, exit)` for independent `Presence` poses. Page transition configuration controls the page pair. Widget presence controls a node's own visibility or membership within a page. See [page transitions in navigation](../navigation#page-transitions).
+
 ## Motion policy and action scopes {#motion-policy}
 
-Wrap the model edits for a single action in `without_animation(|| { ... })` to snap or `with_transition(BOUNCY, || { ... })` to override declared transitions. The scope travels with deferred reactive updates, including updates that flush after the closure returns. The innermost scope takes precedence. Set `app.set_motion_policy(MotionPolicy::Reduced)` to snap all property transitions and projected values across the App, including active tracks.
+Wrap the model edits for a single action in `without_animation(|| { ... })` to snap or `with_transition(BOUNCY, || { ... })` to override declared transitions. The scope travels with deferred reactive updates, including updates that flush after the closure returns. The innermost scope takes precedence. Set `app.set_motion_policy(MotionPolicy::Reduced)` to snap all property transitions and projected values across the App, including active tracks. Use `without_animation` to skip presence for an action, or `with_transition` to override its curve. Reduced motion skips enter and exit tracks and completes page switches immediately.
 
 Use function-level `#[animate(component = ...)]` for continuous loops or procedural motion that coordinates multiple components.
 

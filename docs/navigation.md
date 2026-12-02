@@ -281,7 +281,7 @@ fn main() {
 ## Page transitions {#page-transitions}
 
 ```rust
-use mirui::anim::{BOUNCY, Easing, Transition, TweenConfig, ease};
+use mirui::anim::{BOUNCY, Easing, INTERACTIVE, SNAPPY, Transition, TweenConfig, ease};
 use mirui::types::Fixed;
 use mirui::ui::widgets::navigation::{PageDirection, PageTransition};
 
@@ -289,6 +289,10 @@ const MOVE: TweenConfig = TweenConfig::new(300, &ease::OUT_CUBIC);
 let slide = PageTransition::slide(MOVE);
 let returning = PageTransition::slide(MOVE).with_direction(PageDirection::Backward);
 let fade = PageTransition::fade(BOUNCY);
+let custom = PageTransition::custom(
+    SNAPPY.slide_px(0, 24).scale(Fixed::from_f32(0.96)).fade(),
+    INTERACTIVE.scale(Fixed::from_f32(0.96)).fade(),
+);
 
 fn custom_progress(t: Fixed) -> Fixed { t * t }
 static CUSTOM: Easing = Easing::new(custom_progress);
@@ -304,14 +308,14 @@ config.retarget(&mut motion, Fixed::from_int(2));
 
 Followed bounds reconcile through the registered View during layout preparation, before drawing and input. Position and clipping changes reuse the prepared layout; size changes settle through the existing bounded layout loop. Inactive relation plans release their storage, and hidden relations retain an empty plan without repeated allocation.
 
-Both containers accept `transition: PageTransition::slide(config)` or `PageTransition::fade(config)`, using either tween or spring configuration. The default is `PageTransition::None`; first mount and configurations with zero duration switch immediately. Stack pushes and returns automatically slide in opposite directions. `PageView` defaults to forward movement without inferring navigation history.
+Both `PageView` and `NavigationStack` accept `PageTransition::slide(config)`, `PageTransition::fade(config)`, and `PageTransition::custom(enter, exit)`. Slide and fade use one shared tween or spring for the page pair. A custom transition uses independent `Presence` poses and curves: the incoming page moves from its enter pose to rest, while the outgoing page moves from rest to its exit pose. The default is `PageTransition::None`. First mount, an immediate configuration, and `MotionPolicy::Reduced` switch pages immediately. Switching to reduced motion during a transition completes the active page switch.
 
-Use `PageTransition::slide(config).with_direction(PageDirection::Backward)` to enter from the left and move the current page to the right; `Forward` does the opposite. The explicit direction overrides the container's automatic direction. Bind the complete configuration through the existing `transition: ${state.transition()}` property and update it with the page in one Model operation. Direction changes alone do not replace a page or alter an active pair. Returning to either member of that pair redirects the existing motion; a pending third page uses the latest configuration when its transition starts. Fade and None ignore direction.
+Use `PageTransition::slide(config).with_direction(PageDirection::Backward)` to enter from the left and move the current page to the right; `Forward` does the opposite. The explicit direction overrides the container's automatic direction. Bind the complete configuration through the existing `transition: ${state.transition()}` property and update it with the page in one Model operation. Direction changes alone do not replace a page or alter an active pair. Returning to either member of that pair redirects the existing motion; a pending third page uses the latest configuration when its transition starts. The direction setting applies to slide. Stack pushes and returns slide in opposite directions by default. `PageView` defaults to forward movement.
 
 Repeated targets with unchanged configuration do not restart motion. Tween redirection starts at the displayed value over the full configured duration, without inheriting velocity. Spring redirection preserves position and velocity. Changing algorithms starts the selected motion at the displayed value. Page containers retain the active transition's configuration through reversal; property changes apply to the next transition. `FollowBounds` applies configuration changes to its current motion. Loop and ping-pong modes remain available for ordinary animations, not finite transitions.
 
-Transitions finish when the shared `Motion` completes: at the tween's duration or when the spring settles. Reversing the active pair redirects its motion without rebuilding either page. Other changes retain only the latest destination until the pair finishes. Both transitioning pages reject input; the selected page resumes input when the transition completes. Page-local transforms remain intact, and slide offsets follow the current container size. Slide retains overshoot within the clipped viewport; fade clamps only the composited opacity.
+Slide and fade finish when the shared motion completes. A custom transition finishes when both motions complete. A redirect back to the outgoing page reverses the active pair from its displayed poses and keeps both page trees mounted. Other changes retain only the latest destination until the pair finishes. Both transitioning pages reject input; the selected page resumes input when the transition completes. Page-local transforms remain intact, and slide offsets follow the current container size. Slide retains overshoot within the clipped viewport; fade clamps only the composited opacity.
 
-Slide requires no pixel buffers. Fade composites complete subtrees using the offscreen pool configured through `app.with_offscreen_pool_budget(bytes)`. Two W × H RGBA buffers at scale 1 require 8 × W × H pixel bytes, in addition to other retained outputs and metadata. Insufficient storage or unsupported output composition logs a warning and completes the page switch without animation; it does not increase the budget.
+Slide and transform-only custom poses require no pixel buffers. Fade automatically composites both page subtrees. Custom transitions automatically composite each page whose pose declares opacity. The offscreen pool uses the budget set by `app.with_offscreen_pool_budget(bytes)`. At scale 1, two `W × H` RGBA captures use `8 × W × H` pixel bytes, plus metadata and other retained outputs. If the budget is insufficient or the backend lacks composition support, the switch completes immediately and logs a warning.
 
 Sliding a page retains unchanged local offscreen content. Moving a cached child inside another capture invalidates the containing capture, while edits to the child's content invalidate both. Dirty-region queries retain pending damage without rebuilding unchanged textures.

@@ -11,6 +11,8 @@ aside: false
 
 把目标值保存在模型里，通过 `animate:` 声明控件如何过渡到目标。响应式属性首次挂载时立即取初始值，以后的更新从当前显示值出发。动画尚未结束时，也可以平滑转向新目标。
 
+常用的弹簧预设有 `SMOOTH`、`SNAPPY`、`BOUNCY` 和 `INTERACTIVE`。用 `Transition::tween(180, &ease::OUT_CUBIC)` 指定时长与缓动曲线，或用 `Transition::spring(300, Fixed::from_ratio(38, 256))` 指定弹簧的毫秒时长与回弹系数。
+
 ```rust,ignore
 const CARD: StylePreset = style! {
     bg_color: ColorToken::Surface,
@@ -31,7 +33,7 @@ fn card(model: model!(CardModel)) {
 }
 ```
 
-`StyleSheet` 的类可以通过 `style!` 预设或 `ClassRule` 提供过渡规则。用 `sheet.set("card", CARD)` 注册，再通过 `class: "card"` 或响应式 `class:` 绑定选用。对同一属性，元素上的 `animate:` 优先级最高，其次是内联 `style:`，再其次是最后一个为该属性声明过渡的匹配类。没有过渡规则时，属性立即取目标值。可以使用 `SMOOTH`、`SNAPPY`、`BOUNCY`、`INTERACTIVE` 或自定义 `Transition`。
+`StyleSheet` 的类可以通过 `style!` 预设或 `ClassRule` 提供过渡规则。用 `sheet.set("card", CARD)` 注册，再通过 `class: "card"` 或响应式 `class:` 绑定选用。对同一属性，元素上的 `animate:` 优先级最高，其次是内联 `style:`，再其次是最后一个为该属性声明过渡的匹配类。没有过渡规则时，属性立即取目标值。
 
 `translate: (x, y)` 同时设置两轴的平移。`scale` 接受统一倍数或 `(x, y)` 倍数对。需要单独设置某个轴时，使用 `translate_x`、`translate_y`、`scale_x`、`scale_y`。`rotate` 和 `rotate_deg` 都用角度制。局部变换矩阵为 `Translate * Rotate * Scale`。默认以中心为轴心，也可以设为 `origin: TransformOrigin::TOP_LEFT`，或用 `TransformOrigin::new(x, y)` 指定归一化坐标。原始 `transform:` 与分解变换通道应择一使用。带有 `OffscreenRender` 的控件可以用 0 到 255 的 `opacity` 控制透明度，过渡期间会复用离屏纹理。
 
@@ -56,9 +58,43 @@ fn gauge(model: model!(GaugeModel)) {
 }
 ```
 
+## 单节点进退场 {#presence}
+
+用 `enter:` 声明节点进场时的起始姿态，用 `exit:` 声明节点隐藏或移除前的目标姿态。在 `Transition` 上链式调用方法，组合平移、缩放、旋转或透明度，得到 `Presence` 姿态。首次挂载立即呈现初始状态。
+
+```rust,ignore
+use mirui::anim::{INTERACTIVE, SNAPPY};
+use mirui::ui::OffscreenRender;
+
+const ALERT: StylePreset = style! {
+    padding: 12,
+    bg_color: ColorToken::SurfaceVariant,
+    enter: SNAPPY.slide_px(0, 12).scale(Fixed::from_f32(0.94)).fade(),
+    exit: INTERACTIVE.scale(Fixed::from_f32(0.92)).fade(),
+};
+
+ui! {
+    if ${ model.alert_open() } {
+        View (style: ALERT) [OffscreenRender::new()] {
+            Text ("Alert")
+        }
+    }
+}
+```
+
+每个姿态可以直接写在节点上、放入常量 `style!` 预设，或由 `StyleSheet` 的类提供。透明度动效（包括 `.fade()`）需要在节点上显式挂载 `[OffscreenRender::new()]`。平移、缩放和旋转无需离屏捕获。
+
+响应式 `visible:`、缓存的 `if` 和 `match` 分支、动态 `match`，以及按索引或键跟踪的 `walk` 都可声明进退场。退场子树仍参与绘制，指针输入立即传给后方内容，子树也停止接收焦点和键盘输入。缓存节点在退场期间重新显示时，恢复输入并从当前姿态反向过渡。弹簧保留当前速度。
+
+退场的 flex 子节点通过 `Position::Absolute` 固定在最后一次布局的位置与尺寸，兄弟节点可立即重新排布。设置了 `clip_children: true` 的自动尺寸父节点可能随剩余内容缩小，裁掉一部分或全部退场画面。需要保留完整退场画面时，为父节点设定稳定的尺寸。
+
+## 页面转场 {#page-transitions}
+
+在 `PageView` 或 `NavigationStack` 上设置 `transition:`，协调退出和进入的页面。用 `PageTransition::slide(SMOOTH)` 实现定向滑动，用 `PageTransition::fade(SMOOTH)` 实现交叉淡化，或通过 `PageTransition::custom(enter, exit)` 设置独立的 `Presence` 姿态。页面转场配置负责页面之间的切换。单节点进退场控制页面内节点自身的显隐或增删。参见[导航中的页面转场](../navigation#page-transitions)。
+
 ## 动效策略与操作范围 {#motion-policy}
 
-单次操作中，用 `without_animation(|| { ... })` 包住模型修改可立即应用目标值，用 `with_transition(BOUNCY, || { ... })` 可以覆盖已声明的过渡。范围内产生的响应式更新会保留该设置，即使在闭包返回后才执行。嵌套时以内层设置为准。调用 `app.set_motion_policy(MotionPolicy::Reduced)` 可让整个应用的属性过渡和动画值立即到达目标，已经开始的过渡也会结束。
+单次操作中，用 `without_animation(|| { ... })` 包住模型修改可立即应用目标值，用 `with_transition(BOUNCY, || { ... })` 可以覆盖已声明的过渡。范围内产生的响应式更新会保留该设置，即使在闭包返回后才执行。嵌套时以内层设置为准。调用 `app.set_motion_policy(MotionPolicy::Reduced)` 可让整个应用的属性过渡和动画值立即到达目标，已经开始的过渡也会结束。用 `without_animation` 跳过单次操作的进退场，或用 `with_transition` 覆盖其曲线。减少动效策略跳过进退场动画并立即完成页面切换。
 
 持续循环或协调多个组件的程序化动效适合使用函数级的 `#[animate(component = ...)]`。
 
@@ -80,7 +116,7 @@ fn gauge(model: model!(GaugeModel)) {
 
 ## 2. 带入任务清单：可折返进度条 + 筛选跟随框 {#app}
 
-现在把这套弹簧外框装进任务清单的筛选栏（见 `interface.rs`），再在 `motion.rs` 里用 `#[system]` + `#[animate]` 给顶部标题栏加一条平滑补间的完成进度条：
+任务清单的筛选栏使用弹簧跟随框（见 `interface.rs`）。顶部的完成进度条由 `motion.rs` 中的 `#[system]` 和 `#[animate]` 驱动：
 
 <ArchFlow kind="uml-ch5-motion" />
 

@@ -31,12 +31,14 @@ static APEX_CREST_PATH: VectorPath = path!(
 pub enum BundleTheme {
     Telemetry,
     TrackHud,
+    MotionLab,
 }
 
 impl BundleTheme {
     pub fn parse(raw: &str) -> Self {
         match raw {
             "track" => Self::TrackHud,
+            "motion" => Self::MotionLab,
             _ => Self::Telemetry,
         }
     }
@@ -48,7 +50,7 @@ fn build_emblem_rgba(theme: BundleTheme) -> Vec<u8> {
     let cx = 11.5f32;
     let cy = 11.5f32;
     let (ar, ag, ab) = match theme {
-        BundleTheme::Telemetry => (92u8, 114u8, 255u8),
+        BundleTheme::Telemetry | BundleTheme::MotionLab => (92u8, 114u8, 255u8),
         BundleTheme::TrackHud => (52u8, 178u8, 84u8),
     };
     for y in 0..N {
@@ -79,13 +81,51 @@ fn build_emblem_rgba(theme: BundleTheme) -> Vec<u8> {
     pixels
 }
 
+fn pulse_frames() -> Result<Vec<u8>, mirx::frames::FramesEncodeError> {
+    use mirx::coding::CodingRecord;
+    use mirx::frames::{FrameSequence, FramesAsset};
+    use mirx::image::{ColorDescription, SampleLayout, SurfaceDescriptor, UnitGroup};
+
+    const SIDE: usize = 8;
+    const RADII: [usize; 4] = [1, 2, 3, 2];
+    let surface = SurfaceDescriptor::new(
+        SIDE as u32,
+        SIDE as u32,
+        SampleLayout::RGBA8888,
+        ColorDescription::SRGB,
+    )
+    .expect("valid pulse sprite surface");
+    let sequence = FrameSequence::new(RADII.len() as u32, 1000, 120)
+        .expect("valid pulse sprite timing")
+        .with_play_count(0);
+    let frames = RADII.map(|radius| {
+        let mut rgba = [0; SIDE * SIDE * 4];
+        for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+            let x = (index % SIDE).abs_diff(3);
+            let y = (index / SIDE).abs_diff(3);
+            let distance = x + y;
+            if distance == 0 || distance == radius {
+                pixel.copy_from_slice(&[59, 206, 174, 255]);
+            }
+        }
+        rgba
+    });
+    let groups = frames.each_ref().map(|rgba| {
+        UnitGroup::builder(surface, CodingRecord::RAW, rgba)
+            .build()
+            .expect("one complete raw sprite frame")
+    });
+    FramesAsset::new(sequence, surface, &groups, &[1; RADII.len()])?.encode()
+}
+
 fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, String> {
     let font = mirx::font::Font::from_mirx(BUNDLE_MONO_MIRX)
         .map_err(|err| format!("decode bundled font mirx: {err}"))?;
     let icon_path = match theme {
-        BundleTheme::Telemetry => &BOLT_PATH,
+        BundleTheme::Telemetry | BundleTheme::MotionLab => &BOLT_PATH,
         BundleTheme::TrackHud => &APEX_CREST_PATH,
     };
+    let pulse_bytes;
     let mut pkg = ModulePackage::new(mrvm_bytes)
         .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
         .with_i18n(Locale::ZhCn, "hud.banner", "动力遥测")
@@ -113,6 +153,21 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
                 24,
                 build_emblem_rgba(BundleTheme::TrackHud),
             ),
+        BundleTheme::MotionLab => {
+            pulse_bytes = pulse_frames().map_err(|err| format!("encode pulse frames: {err:?}"))?;
+            let frames = mirx::frames::FramesView::open(
+                &pulse_bytes,
+                &mirx::reader::PayloadLimits::EMBEDDED,
+            )
+            .map_err(|err| format!("open pulse frames: {err:?}"))?;
+            pkg.with_i18n(Locale::EnUs, "motion.title", "Motion Lab")
+                .with_i18n(Locale::ZhCn, "motion.title", "动效实验室")
+                .with_i18n(Locale::EnUs, "motion.toggle", "Toggle alert")
+                .with_i18n(Locale::ZhCn, "motion.toggle", "切换提醒")
+                .with_i18n(Locale::EnUs, "motion.alert", "Signal above threshold")
+                .with_i18n(Locale::ZhCn, "motion.alert", "信号已超过阈值")
+                .with_frames("pulse_frames", frames)
+        }
     };
 
     pkg.encode_mirx().map_err(|err| err.to_string())
@@ -232,7 +287,7 @@ fn stage_shell(target: String) -> Entity {
             justify: JustifyContent::Center,
             bg_color: ColorToken::SurfaceVariant
         ) {
-            mount(target)
+            mount (target)
         }
     }
 }
@@ -527,6 +582,109 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn motion_lab_plays_frames_and_animates_alert_presence() {
+        use mirui::anim::{TransformState, is_exiting};
+        use mirui::ui::OffscreenRender;
+
+        let mut host = PlaygroundHost::new(App::headless(380, 280), true).unwrap();
+        host.app.world.insert_resource(MonoClock::manual(0));
+        let report = host.compile_and_reload(presets::MOTION_LAB, BundleTheme::MotionLab, 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        let module = host.app.module_id("playground").unwrap();
+        let slot = host.app.module_model_slot(module, "MotionLab").unwrap();
+        let tick = |host: &mut PlaygroundHost<_, _>, ms| {
+            host.app
+                .world
+                .resource_mut::<MonoClock>()
+                .unwrap()
+                .advance_ms(ms);
+            host.app.step();
+        };
+        let pixels = |host: &mut PlaygroundHost<_, _>| {
+            host.app
+                .snapshot()
+                .unwrap()
+                .unwrap()
+                .pixels()
+                .unwrap()
+                .unwrap()
+                .bytes()
+                .to_vec()
+        };
+        let readout = |host: &PlaygroundHost<_, _>| {
+            let world = &host.app.world;
+            let entity = world.find_by_id("motion_readout").unwrap();
+            let text = world.get::<Text>(entity).unwrap().resolve(None);
+            text.trim_end_matches('%').parse::<i32>().unwrap()
+        };
+        let tile = host.app.world.find_by_id("motion_tile").unwrap();
+        let tile_style = |host: &PlaygroundHost<_, _>| {
+            let world = &host.app.world;
+            let style = world.get::<Style>(tile).unwrap();
+            let scale = world
+                .get::<TransformState>(tile)
+                .copied()
+                .unwrap_or_default()
+                .sx;
+            (style.bg_color, style.border_radius, scale)
+        };
+        tick(&mut host, 16);
+        assert_eq!(readout(&host), 24);
+        let resting_tile = tile_style(&host);
+        let initial = pixels(&mut host);
+        assert!(
+            initial
+                .chunks_exact(4)
+                .any(|pixel| pixel == [59, 206, 174, 255])
+        );
+        tick(&mut host, 120);
+        assert_ne!(pixels(&mut host), initial, "only the sprite is running");
+
+        host.app
+            .call_model_method(module, slot, "toggle_alert", &[])
+            .unwrap();
+        host.app.step();
+        let alert = host.app.world.find_by_id("motion_alert").unwrap();
+        let opacity = |host: &PlaygroundHost<_, _>| {
+            host.app
+                .world
+                .get::<OffscreenRender>(alert)
+                .unwrap()
+                .opacity
+        };
+        assert_eq!(opacity(&host), 0);
+        tick(&mut host, 48);
+        assert!((24..86).contains(&readout(&host)));
+        assert!(opacity(&host) > 0 && opacity(&host) < 255);
+        let moving_tile = tile_style(&host);
+        assert_ne!(moving_tile.0, resting_tile.0);
+        assert!((Fixed::from_int(6)..Fixed::from_int(16)).contains(&moving_tile.1));
+        assert_ne!(moving_tile.2, resting_tile.2);
+        for _ in 0..60 {
+            tick(&mut host, 16);
+        }
+        assert_eq!(readout(&host), 86);
+        assert_eq!(opacity(&host), 255);
+        assert_ne!(tile_style(&host).0, moving_tile.0);
+        assert_eq!(tile_style(&host).1, Fixed::from_int(16));
+        assert_eq!(tile_style(&host).2, Fixed::from_f32(1.12));
+
+        host.app
+            .call_model_method(module, slot, "toggle_alert", &[])
+            .unwrap();
+        host.app.step();
+        assert!(is_exiting(&host.app.world, alert));
+        tick(&mut host, 48);
+        assert!(opacity(&host) > 0 && opacity(&host) < 255);
+        for _ in 0..60 {
+            tick(&mut host, 16);
+        }
+        assert!(!is_exiting(&host.app.world, alert));
+        assert_eq!(readout(&host), 24);
+        assert!(mirui::ui::branch::is_hidden_in_tree(&host.app.world, alert));
     }
 
     #[test]

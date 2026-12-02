@@ -87,6 +87,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
         Column (
             id: "hud",
+            container: true,
             style: PANEL_CARD,
             width: Dimension::FULL,
             grow: 1,
@@ -167,6 +168,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                             grow: 1,
                             height: Dimension::FULL,
                             border_radius: 3,
+                            animate: (bg_color = SNAPPY),
                             bg_color: ${
                                 if state.rpm() >= (idx + 1) * 600 {
                                     if idx >= 11 { ColorToken::Error } else { ColorToken::Primary }
@@ -179,7 +181,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: Dimension::FULL, gap: 8) {
+            Row (width: Dimension::FULL, gap: 8, padding: @width { if width < Fixed::from_int(280) { Padding::px(0) } else { Padding::hv_px(4, 0) } }) {
                 Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+400 RPM") on Tap {
                     state.rev(400);
                 }
@@ -292,6 +294,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
         Column (
             id: "hud",
+            container: true,
             style: PANEL_CARD,
             width: Dimension::FULL,
             grow: 1,
@@ -364,6 +367,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                             grow: 1,
                             height: Dimension::FULL,
                             border_radius: 3,
+                            animate: (bg_color = SNAPPY),
                             bg_color: ${
                                 if state.rpm() >= (idx + 1) * 600 {
                                     if idx >= 10 { ColorToken::Error } else { ColorToken::Success }
@@ -376,7 +380,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: Dimension::FULL, gap: 8) {
+            Row (width: Dimension::FULL, gap: 8, padding: @width { if width < Fixed::from_int(280) { Padding::px(0) } else { Padding::hv_px(4, 0) } }) {
                 Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+600 REV") on Tap {
                     state.rev(600);
                 }
@@ -394,6 +398,81 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     Text (font: FontToken::custom("hud_mono"), font_size: 10, text_color: ColorToken::OnSurfaceVariant, "Apex Crest + hud_mono")
                 }
                 Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, t!("bundle.tag"))
+            }
+        }
+    }
+}
+"#;
+
+pub const MOTION_LAB: &str = r#"#[model(export)]
+pub struct MotionLab {
+    #[observe]
+    pub alert_open: bool,
+    #[observe]
+    pub level: i32,
+}
+
+#[model]
+impl MotionLab {
+    pub fn new() -> Self {
+        Self { alert_open: false, level: 24 }
+    }
+
+    pub fn toggle_alert(&mut self) {
+        self.alert_open = !self.alert_open;
+        self.level = if self.alert_open { 86 } else { 24 };
+    }
+}
+
+#[compose(export)]
+pub fn panel(state: model!(MotionLab)) -> Entity {
+    let smooth = animated!(SMOOTH, state.level());
+    ui! {
+        Column (
+            container: true,
+            width: Dimension::FULL,
+            padding: 16,
+            gap: 12,
+            border_radius: 12,
+            bg_color: ColorToken::Surface
+        ) {
+            Row (
+                gap: 10,
+                align: AlignItems::Center,
+                direction: @width {
+                    if width < Fixed::from_int(300) { FlexDirection::Column } else { FlexDirection::Row }
+                }
+            ) {
+                Image (id: "pulse", src: "pulse_frames", frame: (32, 32))
+                Text (font_size: 18, t!("motion.title"))
+            }
+            Row (gap: 12, align: AlignItems::Center) {
+                View (
+                    id: "motion_tile",
+                    frame: (36, 36),
+                    bg_color: ${ if state.alert_open() { ColorToken::Error } else { ColorToken::Primary } },
+                    border_radius: ${ if state.alert_open() { 16 } else { 6 } },
+                    scale: ${ if state.alert_open() { 1.12 } else { 1.0 } },
+                    animate: (bg_color = SNAPPY, border_radius = SMOOTH, scale = BOUNCY)
+                )
+                Text ("{:02}%", id: "motion_readout", font_size: 26, capacity: 8, smooth.get())
+                Button (height: 32, t!("motion.toggle")) on Tap { state.toggle_alert(); }
+            }
+            Stack (width: Dimension::FULL, height: 46) {
+                if ${ state.alert_open() } {
+                    View (
+                        id: "motion_alert",
+                        width: Dimension::FULL,
+                        height: 42,
+                        padding: Padding::hv_px(12, 8),
+                        border_radius: 8,
+                        bg_color: ColorToken::SurfaceVariant,
+                        enter: SNAPPY.slide_px(0, 12).scale(Fixed::from_f32(0.94)).fade(),
+                        exit: INTERACTIVE.scale(Fixed::from_f32(0.92)).fade()
+                    ) [OffscreenRender::new()] {
+                        Text (t!("motion.alert"))
+                    }
+                }
             }
         }
     }

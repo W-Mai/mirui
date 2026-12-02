@@ -4,7 +4,10 @@ const RUST_AND_DSL_KEYWORDS = new Set([
   'let', 'loop', 'match', 'mod', 'move', 'mut', 'on', 'pub', 'ref', 'return',
   'self', 'Self', 'static', 'struct', 'super', 'trait', 'true', 'type',
   'union', 'unsafe', 'use', 'walk', 'where', 'while', 'with',
+  'animate', 'container', 'enter', 'exit',
 ]);
+
+const MOTION_BUILTINS = new Set(['without_animation', 'with_transition']);
 
 export function escapeHtml(s) {
   return s.replace(/[&<>]/g, c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
@@ -102,6 +105,9 @@ export function highlightMirvmCode(src) {
       } else if (RUST_AND_DSL_KEYWORDS.has(word)) {
         out += `<span class="tok-kw">${escapeHtml(word)}</span>`;
         i = j;
+      } else if (MOTION_BUILTINS.has(word)) {
+        out += `<span class="tok-mac">${escapeHtml(word)}</span>`;
+        i = j;
       } else if (/^[A-Z]/.test(word)) {
         out += `<span class="tok-type">${escapeHtml(word)}</span>`;
         i = j;
@@ -118,6 +124,23 @@ export function highlightMirvmCode(src) {
 }
 
 const SCOPED_MEMBERS = {
+  Transition: [
+    { label: 'tween', insert: 'tween(180, &ease::OUT_CUBIC)', kind: 'fn', detail: 'Duration and easing curve' },
+    { label: 'spring', insert: 'spring(300, Fixed::ZERO)', kind: 'fn', detail: 'Duration and bounce' },
+  ],
+  Presence: [
+    { label: 'new', insert: 'new(SNAPPY)', kind: 'fn', detail: 'Start a presence pose' },
+  ],
+  PageTransition: [
+    { label: 'slide', insert: 'slide(SMOOTH)', kind: 'fn', detail: 'Directional page slide' },
+    { label: 'fade', insert: 'fade(SMOOTH)', kind: 'fn', detail: 'Page crossfade' },
+    { label: 'custom', insert: 'custom(SNAPPY.slide_px(0, 12).fade(), INTERACTIVE.fade())', kind: 'fn', detail: 'Independent enter and exit poses' },
+  ],
+  OffscreenRender: [
+    { label: 'new', insert: 'new()', kind: 'fn', detail: 'Offscreen subtree composition' },
+  ],
+  FlexDirection: ['Row', 'Column', 'Stack']
+    .map(name => ({ label: name, insert: name, kind: 'enum', detail: 'FlexDirection' })),
   ColorToken: [
     'Surface', 'OnSurface', 'SurfaceVariant', 'OnSurfaceVariant',
     'Primary', 'OnPrimary', 'Secondary', 'OnSecondary',
@@ -136,6 +159,8 @@ const SCOPED_MEMBERS = {
   Padding: [
     { label: 'all(12)', insert: 'all(12)', kind: 'fn', detail: 'Uniform padding' },
     { label: 'hv(12, 8)', insert: 'hv(12, 8)', kind: 'fn', detail: 'Horizontal / vertical' },
+    { label: 'px(12)', insert: 'px(12)', kind: 'fn', detail: 'Uniform pixel padding' },
+    { label: 'hv_px(12, 8)', insert: 'hv_px(12, 8)', kind: 'fn', detail: 'Horizontal / vertical pixels' },
   ],
   Dimension: [
     { label: 'FULL', insert: 'FULL', kind: 'const', detail: '100%' },
@@ -167,6 +192,9 @@ const GENERAL_COMPLETIONS = [
   // Macros & attributes
   { label: 'ui!', insert: 'ui! {\n    \n}', kind: 'macro', detail: 'Declarative UI tree' },
   { label: 'style!', insert: 'style! {\n    \n}', kind: 'macro', detail: 'Const StylePreset' },
+  { label: 'animated!', insert: 'animated!(SMOOTH, )', kind: 'macro', detail: 'Shared animated projection' },
+  { label: 'without_animation', insert: 'without_animation(|| {\n    \n})', kind: 'fn', detail: 'Apply updates immediately' },
+  { label: 'with_transition', insert: 'with_transition(SNAPPY, || {\n    \n})', kind: 'fn', detail: 'Override transitions for an action' },
   { label: 'model!', insert: 'model!(Telemetry)', kind: 'macro', detail: 'Model role handle' },
   { label: 'format_args!', insert: 'format_args!("{}", )', kind: 'macro', detail: 'Zero-alloc format' },
   { label: 't!', insert: 't!("hud.banner")', kind: 'macro', detail: 'Co-packaged i18n key' },
@@ -184,6 +212,10 @@ const GENERAL_COMPLETIONS = [
   { label: 'Fixed', insert: 'Fixed::', kind: 'type', detail: 'Q24.8 fixed-point' },
   { label: 'StylePreset', insert: 'StylePreset', kind: 'type', detail: 'Reusable style const' },
   { label: 'Entity', insert: 'Entity', kind: 'type', detail: 'Spawned UI node' },
+  ...['Transition', 'Presence', 'PageTransition', 'OffscreenRender', 'FlexDirection']
+    .map(name => ({ label: name, insert: `${name}::`, kind: 'type', detail: 'mirui built-in' })),
+  ...['SNAPPY', 'SMOOTH', 'BOUNCY', 'INTERACTIVE']
+    .map(name => ({ label: name, insert: name, kind: 'const', detail: 'Spring preset' })),
   // Common DSL properties
   { label: 'frame', insert: 'frame: (332, 232)', kind: 'prop', detail: '(width, height)' },
   { label: 'width', insert: 'width: 304', kind: 'prop', detail: 'Box width' },
@@ -200,6 +232,10 @@ const GENERAL_COMPLETIONS = [
   { label: 'font_size', insert: 'font_size: 14', kind: 'prop', detail: 'Font size px' },
   { label: 'capacity', insert: 'capacity: 20', kind: 'prop', detail: 'Bounded Text buffer' },
   { label: 'style', insert: 'style: ', kind: 'prop', detail: 'StylePreset binding' },
+  { label: 'animate', insert: 'animate: (bg_color = SNAPPY)', kind: 'prop', detail: 'Property transitions' },
+  { label: 'enter', insert: 'enter: SNAPPY.slide_px(0, 12).fade()', kind: 'prop', detail: 'Starting pose on entry' },
+  { label: 'exit', insert: 'exit: INTERACTIVE.fade()', kind: 'prop', detail: 'Ending pose on exit' },
+  { label: 'container', insert: 'container: true', kind: 'prop', detail: 'Responsive layout query scope' },
   { label: 'normal_color', insert: 'normal_color: ColorToken::Primary', kind: 'prop', detail: 'Button fill' },
   { label: 'pressed_color', insert: 'pressed_color: ColorToken::Secondary', kind: 'prop', detail: 'Button pressed fill' },
   { label: 'on Tap', insert: 'on Tap {\n    \n}', kind: 'event', detail: 'Tap handler' },

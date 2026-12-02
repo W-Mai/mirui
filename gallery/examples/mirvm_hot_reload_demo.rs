@@ -161,12 +161,14 @@ const TRACK_HUD_VARIANT_SRC: &str = r#"
         pub rpm: i32,
         #[observe]
         pub mode: DriveMode,
+        #[observe]
+        pub alert_open: bool,
     }
 
     #[model]
     impl Telemetry {
         pub fn new() -> Self {
-            Self { rpm: 4800, mode: DriveMode::Sport }
+            Self { rpm: 4800, mode: DriveMode::Sport, alert_open: false }
         }
         pub fn rev(&mut self, delta: i32) {
             let bonus = match self.mode {
@@ -183,6 +185,10 @@ const TRACK_HUD_VARIANT_SRC: &str = r#"
                 DriveMode::Boost => DriveMode::Eco,
             };
         }
+        pub fn toggle_alert(&mut self) {
+            self.alert_open = !self.alert_open;
+        }
+
         pub fn reset(&mut self) {
             self.rpm = 3000;
             self.mode = DriveMode::Sport;
@@ -192,8 +198,8 @@ const TRACK_HUD_VARIANT_SRC: &str = r#"
     #[compose(export)]
     pub fn panel(state: model!(Telemetry)) -> Entity {
         ui! {
-            Column (style: PANEL_CARD, frame: (331, 204)) {
-                Row (width: 303, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Column (style: PANEL_CARD, width: Dimension::FULL, height: 224, container: true) {
+                Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                     Row (gap: 8, align: AlignItems::Center) {
                         Image (src: "track_emblem", frame: (22, 22))
                         Column (gap: 1) {
@@ -236,11 +242,11 @@ const TRACK_HUD_VARIANT_SRC: &str = r#"
                         )
                     }
                 }
-                Row (width: 303, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+                Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                     Row (gap: 6, align: AlignItems::FlexEnd) {
                         Text (
                             capacity: 12,
-                            font_size: 34,
+                            font_size: @width { if width < Fixed::from_int(310) { 26_u16 } else { 34_u16 } },
                             text_color: ColorToken::OnSurface,
                             ${ format_args!("{:04}", state.rpm()) }
                         )
@@ -265,12 +271,14 @@ const TRACK_HUD_VARIANT_SRC: &str = r#"
                         )
                     }
                 }
-                Column (style: GAUGE_WELL, width: 303, height: 24) {
-                    Row (gap: 3, align: AlignItems::Center) {
+                Column (style: GAUGE_WELL, width: Dimension::FULL, height: 24) {
+                    Row (width: Dimension::FULL, gap: 3, padding: @width { if width < Fixed::from_int(310) { Padding::px(0) } else { Padding::hv_px(2, 0) } }, align: AlignItems::Center) {
                         walk 0..14 with idx {
                             Column (
-                                frame: (18, 14),
-                                border_radius: 3,
+                                grow: 1,
+                                height: 14,
+                                animate: (bg_color = SNAPPY, border_radius = SMOOTH),
+                                border_radius: ${ if state.rpm() >= (idx + 1) * 600 { 3 } else { 1 } },
                                 bg_color: ${
                                     if state.rpm() >= (idx + 1) * 600 {
                                         if idx >= 10 { ColorToken::Error } else { ColorToken::Success }
@@ -282,10 +290,28 @@ const TRACK_HUD_VARIANT_SRC: &str = r#"
                         }
                     }
                 }
-                Row (width: 303, gap: 8) {
-                    Button (style: BTN_PRIMARY, frame: (115, 30), capacity: 16, "+600 REV") on Tap { state.rev(600); }
-                    Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Map") on Tap { state.cycle_mode(); }
-                    Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Zero") on Tap { state.reset(); }
+                Row (width: Dimension::FULL, gap: 8) {
+                    Button (style: BTN_PRIMARY, grow: 1.25, height: 30, capacity: 16, "+600 REV") on Tap { state.rev(600); }
+                    Button (style: BTN_NEUTRAL, grow: 1, height: 30, capacity: 12, "Map") on Tap { state.cycle_mode(); }
+                    Button (style: BTN_GHOST, grow: 1, height: 30, capacity: 12, "Zero") on Tap { state.reset(); }
+                }
+                Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
+                    Button (style: BTN_NEUTRAL, frame: (92, 24), "Alert") on Tap { state.toggle_alert(); }
+                    Stack (grow: 1, height: 24) {
+                        if ${ state.alert_open() } {
+                            View (
+                                    width: Dimension::FULL,
+                                height: 24,
+                                padding: Padding::hv_px(8, 3),
+                                bg_color: ColorToken::SurfaceVariant,
+                                border_radius: 6,
+                                enter: SNAPPY.slide_px(0, 10).fade(),
+                                exit: INTERACTIVE.fade()
+                            ) [OffscreenRender::new()] {
+                                Text (font_size: 11, "Signal above threshold")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -420,8 +446,6 @@ struct StudioStatus {
     #[observe]
     mirx_bytes: u32,
     #[observe]
-    last_us: u32,
-    #[observe]
     has_error: bool,
     #[observe]
     message: String,
@@ -433,14 +457,12 @@ impl StudioStatus {
         Self {
             reloads: 0,
             mirx_bytes: 0,
-            last_us: 0,
             has_error: false,
             message: String::from("Live | 0 reloads"),
         }
     }
 
-    fn record_sync(&mut self, event: &ModuleSyncEvent) {
-        self.last_us = event.elapsed_us as u32;
+    fn record_sync(&mut self, event: &ModuleSyncEvent, show_reload_timing: bool) {
         if let Some(err) = &event.error {
             self.has_error = true;
             let end = err.char_indices().nth(24).map_or(err.len(), |(idx, _)| idx);
@@ -453,13 +475,12 @@ impl StudioStatus {
         self.has_error = false;
         if event.is_reload {
             self.reloads = self.reloads.saturating_add(1);
-            let ms_tenths = (self.last_us / 100).max(1);
-            self.message = format!(
-                "Swapped #{} | {}.{} ms",
-                self.reloads,
-                ms_tenths / 10,
-                ms_tenths % 10
-            );
+            self.message = format!("Swapped #{}", self.reloads);
+            if show_reload_timing {
+                use std::fmt::Write;
+                let ms_tenths = (event.elapsed_us / 100).max(1);
+                let _ = write!(self.message, " | {}.{} ms", ms_tenths / 10, ms_tenths % 10);
+            }
         } else {
             self.message = String::from("Live | 0 reloads");
         }
@@ -709,7 +730,12 @@ fn panel_source_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mirvm_hot_reload/panel.rs")
 }
 
-fn setup_demo<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> (Entity, ActiveSource) {
+type TelemetryHandle = <panel::Telemetry as mirui::core::model::Model>::Handle;
+
+fn setup_demo<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    show_reload_timing: bool,
+) -> (Entity, ActiveSource, TelemetryHandle) {
     showcase_theme::install(app);
 
     let source = ActiveSource::new(SwapAction::DefaultFromDisk);
@@ -726,13 +752,13 @@ fn setup_demo<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> (Entity
                 (token == "telemetry_panel").then(|| loader_source.compile())
             })
             .watch_file("telemetry_panel", panel_source_path())
-            .on_sync(move |event| status_for_sync.record_sync(event)),
+            .on_sync(move |event| status_for_sync.record_sync(event, show_reload_timing)),
     );
 
     let root = app.spawn_root().id();
     app.compose(root, register_studio_fonts());
-    app.compose(root, studio_shell(status, aot_telemetry));
-    (root, source)
+    app.compose(root, studio_shell(status, aot_telemetry.clone()));
+    (root, source, aot_telemetry)
 }
 
 fn main() {
@@ -754,7 +780,10 @@ fn main() {
     }
 
     gallery::run("mirui — mirvm Studio", VIEWPORT.0, VIEWPORT.1, |setup| {
-        setup_demo(setup.app).0
+        setup
+            .app
+            .add_plugin(mirui::app::plugins::StdInstantClockPlugin);
+        setup_demo(setup.app, true).0
     });
 }
 
@@ -765,7 +794,8 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
     app.with_default_widgets();
     app.with_default_systems();
-    let (_root, source) = setup_demo(&mut app);
+    app.world.insert_resource(MonoClock::manual(0));
+    let (_root, source, _) = setup_demo(&mut app, false);
     if light_theme {
         app.set_theme(showcase_theme::LIGHT_ID)
             .expect("switch to showcase-light");
@@ -790,6 +820,13 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
         app.call_model_method(vm_module_id, slot_id, "rev", &[Val::i32(600)])
             .expect("rev telemetry 2");
         app.step();
+    }
+
+    for _ in 0..30 {
+        app.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .advance_ms(16);
         app.step();
     }
     let texture = app
@@ -814,4 +851,62 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
 #[cfg(not(feature = "snapshot"))]
 fn render_snapshot(_out_path: &Path, _track_variant: bool, _light_theme: bool) {
     eprintln!("--snapshot requires `--no-default-features --features snapshot`");
+}
+
+#[cfg(all(test, feature = "snapshot"))]
+#[test]
+fn both_panes_enter_and_exit_with_either_module() {
+    use mirui::anim::is_exiting;
+    use mirui::ui::{OffscreenRender, branch::is_hidden_in_tree};
+    use mirvm::MirvmAppExt;
+
+    for track in [false, true] {
+        let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
+        app.with_default_widgets().with_default_systems();
+        app.world.insert_resource(MonoClock::manual(0));
+        let (_, source, native) = setup_demo(&mut app, false);
+        app.step();
+        if track {
+            source.set(SwapAction::TrackHudVariant);
+            app.reload_module_token("telemetry_panel").unwrap();
+        }
+        app.step();
+        let module = app.module_id("telemetry_panel").unwrap();
+        let slot = app.module_model_slot(module, "Telemetry").unwrap();
+        let cards: Vec<_> = app
+            .world
+            .query::<OffscreenRender>()
+            .iter()
+            .map(|(entity, _)| entity)
+            .collect();
+        assert_eq!(cards.len(), 2, "one presence card in each pane");
+        assert!(
+            cards
+                .iter()
+                .all(|&card| is_hidden_in_tree(&app.world, card))
+        );
+        for show in [true, false] {
+            native.toggle_alert();
+            app.call_model_method(module, slot, "toggle_alert", &[])
+                .unwrap();
+            app.step();
+            for &card in &cards {
+                assert_eq!(is_exiting(&app.world, card), !show);
+                if show {
+                    assert_eq!(app.world.get::<OffscreenRender>(card).unwrap().opacity, 0);
+                }
+            }
+            for _ in 0..30 {
+                app.world
+                    .resource_mut::<MonoClock>()
+                    .unwrap()
+                    .advance_ms(16);
+                app.step();
+            }
+            for &card in &cards {
+                assert!(!is_exiting(&app.world, card));
+                assert_eq!(is_hidden_in_tree(&app.world, card), !show);
+            }
+        }
+    }
 }

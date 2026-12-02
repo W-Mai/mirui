@@ -7,6 +7,7 @@
 use mirui::prelude::*;
 use mirui::render::font::FontToken;
 use mirui::t;
+use mirui::ui::OffscreenRender;
 use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
 use mirui::ui::widgets::{Button, Image, Text};
 
@@ -85,6 +86,8 @@ pub struct Telemetry {
     pub rpm: i32,
     #[observe]
     pub mode: DriveMode,
+    #[observe]
+    pub alert_open: bool,
 }
 
 impl Default for Telemetry {
@@ -99,6 +102,7 @@ impl Telemetry {
         Self {
             rpm: 4800,
             mode: DriveMode::Sport,
+            alert_open: false,
         }
     }
 
@@ -119,6 +123,10 @@ impl Telemetry {
         };
     }
 
+    pub fn toggle_alert(&mut self) {
+        self.alert_open = !self.alert_open;
+    }
+
     pub fn reset(&mut self) {
         self.rpm = 2400;
         self.mode = DriveMode::Eco;
@@ -128,8 +136,8 @@ impl Telemetry {
 #[compose(export)]
 pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
-        Column (style: PANEL_CARD, frame: (331, 204)) {
-            Row (width: 303, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+        Column (style: PANEL_CARD, width: Dimension::FULL, height: 224, container: true) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 8, align: AlignItems::Center) {
                     Image (src: "emblem_img", frame: (22, 22))
                     Column (gap: 1) {
@@ -178,11 +186,11 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     )
                 }
             }
-            Row (width: 303, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::FlexEnd) {
                     Text (
                         capacity: 12,
-                        font_size: 34,
+                        font_size: @width { if width < Fixed::from_int(310) { 26_u16 } else { 34_u16 } },
                         text_color: ColorToken::OnSurface,
                         ${ format_args!("{:04}", state.rpm()) }
                     )
@@ -211,12 +219,14 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     )
                 }
             }
-            Column (style: GAUGE_WELL, width: 303, height: 24) {
-                Row (gap: 3, align: AlignItems::Center) {
+            Column (style: GAUGE_WELL, width: Dimension::FULL, height: 24) {
+                Row (width: Dimension::FULL, gap: 3, padding: @width { if width < Fixed::from_int(310) { Padding::px(0) } else { Padding::hv_px(2, 0) } }, align: AlignItems::Center) {
                     walk 0..14 with idx {
                         Column (
-                            frame: (18, 14),
-                            border_radius: 3,
+                            grow: 1,
+                            height: 14,
+                            animate: (bg_color = SNAPPY, border_radius = SMOOTH),
+                            border_radius: ${ if state.rpm() >= (idx + 1) * 600 { 3 } else { 1 } },
                             bg_color: ${
                                 if state.rpm() >= (idx + 1) * 600 {
                                     if idx >= 11 { ColorToken::Error } else { ColorToken::Primary }
@@ -228,10 +238,28 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     }
                 }
             }
-            Row (width: 303, gap: 8) {
-                Button (style: BTN_PRIMARY, frame: (115, 30), capacity: 16, "+400 RPM") on Tap { state.rev(400); }
-                Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Mode") on Tap { state.cycle_mode(); }
-                Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Reset") on Tap { state.reset(); }
+            Row (width: Dimension::FULL, gap: 8) {
+                Button (style: BTN_PRIMARY, grow: 1.25, height: 30, capacity: 16, "+400 RPM") on Tap { state.rev(400); }
+                Button (style: BTN_NEUTRAL, grow: 1, height: 30, capacity: 12, "Mode") on Tap { state.cycle_mode(); }
+                Button (style: BTN_GHOST, grow: 1, height: 30, capacity: 12, "Reset") on Tap { state.reset(); }
+            }
+            Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
+                Button (style: BTN_NEUTRAL, frame: (92, 24), "Alert") on Tap { state.toggle_alert(); }
+                Stack (grow: 1, height: 24) {
+                    if ${ state.alert_open() } {
+                        View (
+                            width: Dimension::FULL,
+                            height: 24,
+                            padding: Padding::hv_px(8, 3),
+                            bg_color: ColorToken::SurfaceVariant,
+                            border_radius: 6,
+                            enter: SNAPPY.slide_px(0, 10).fade(),
+                            exit: INTERACTIVE.fade()
+                        ) [OffscreenRender::new()] {
+                            Text (font_size: 11, "Signal above threshold")
+                        }
+                    }
+                }
             }
         }
     }
