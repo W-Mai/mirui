@@ -36,6 +36,7 @@ use mirui::core::resource::{
     FormatMatch, HasProbe, LoadContext, LoadError, LoadInput, Loader, ProbeLoader, ResourceManager,
     SourceBinding,
 };
+use mirui::core::time::clock_now_ns;
 use mirui::ecs::{Entity, World};
 use mirui::surface::Surface;
 use mirui::types::{Color, Dimension, Fixed};
@@ -420,6 +421,11 @@ struct FallibleModuleLoader<F> {
     errors: Rc<RefCell<Vec<(String, String, u64)>>>,
 }
 
+#[inline]
+fn elapsed_us_since(start_ns: u64) -> u64 {
+    clock_now_ns().saturating_sub(start_ns) / 1_000
+}
+
 impl<F, B, E> Loader<Module> for FallibleModuleLoader<F>
 where
     F: Fn(&str) -> Option<Result<B, E>> + 'static,
@@ -436,15 +442,11 @@ where
     }
 
     fn poll_load(&self, _: &mut (), cx: &mut LoadContext<'_>) -> Poll<Result<Module, LoadError>> {
-        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-        let t0 = std::time::Instant::now();
+        let start_ns = clock_now_ns();
         let Some(outcome) = (self.fetch)(cx.token()) else {
             return Poll::Ready(Err(LoadError::NotMine));
         };
-        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-        let elapsed_us = t0.elapsed().as_micros() as u64;
-        #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
-        let elapsed_us = 0u64;
+        let elapsed_us = elapsed_us_since(start_ns);
         match outcome {
             Ok(bytes) => match Module::from_mirx_with(bytes, &self.limits) {
                 Ok(module) => Poll::Ready(Ok(module)),
@@ -619,12 +621,158 @@ struct PendingMount {
     arg_len: u8,
 }
 
-#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-struct WatchedFile {
-    token: String,
-    path: std::path::PathBuf,
-    last_mtime: Option<std::time::SystemTime>,
-    last_len: Option<u64>,
+mod file_watcher {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    mod imp {
+        use alloc::string::String;
+        use alloc::vec::Vec;
+        use std::path::{Path, PathBuf};
+        use std::time::SystemTime;
+
+        use mirui::core::time::clock_now_ns;
+
+        const DEFAULT_POLL_INTERVAL_NS: u64 = 120_000_000;
+
+        struct WatchedFile {
+            token: String,
+            path: PathBuf,
+            last_mtime: Option<SystemTime>,
+            last_len: Option<u64>,
+        }
+
+        fn file_stamp(path: &Path) -> (Option<SystemTime>, Option<u64>) {
+            match std::fs::metadata(path) {
+                Ok(m) => (m.modified().ok(), Some(m.len())),
+                Err(_) => (None, None),
+            }
+        }
+
+        pub(crate) struct WatchList {
+            entries: Vec<(String, PathBuf)>,
+        }
+
+        impl WatchList {
+            pub(crate) fn new() -> Self {
+                Self {
+                    entries: Vec::new(),
+                }
+            }
+
+            pub(crate) fn push(&mut self, token: String, path: PathBuf) {
+                self.entries.push((token, path));
+            }
+
+            pub(crate) fn drain_into(
+                &mut self,
+                watcher: &mut FileWatcher,
+                mut on_token: impl FnMut(&str),
+            ) {
+                for (token, path) in self.entries.drain(..) {
+                    on_token(&token);
+                    watcher.watch(token, path);
+                }
+            }
+        }
+
+        pub(crate) struct FileWatcher {
+            files: Vec<WatchedFile>,
+            poll_interval_ns: u64,
+            last_poll_ns: u64,
+        }
+
+        impl FileWatcher {
+            pub(crate) fn new() -> Self {
+                Self {
+                    files: Vec::new(),
+                    poll_interval_ns: DEFAULT_POLL_INTERVAL_NS,
+                    last_poll_ns: clock_now_ns(),
+                }
+            }
+
+            pub(crate) fn watch(&mut self, token: String, path: PathBuf) {
+                let (last_mtime, last_len) = file_stamp(&path);
+                self.files.push(WatchedFile {
+                    token,
+                    path,
+                    last_mtime,
+                    last_len,
+                });
+            }
+
+            pub(crate) fn poll_changed(&mut self) -> Vec<String> {
+                if self.files.is_empty() {
+                    return Vec::new();
+                }
+                let now_ns = clock_now_ns();
+                if now_ns.saturating_sub(self.last_poll_ns) < self.poll_interval_ns {
+                    return Vec::new();
+                }
+                self.last_poll_ns = now_ns;
+                let mut changed = Vec::new();
+                for watch in &mut self.files {
+                    let (mtime, len) = file_stamp(&watch.path);
+                    if mtime != watch.last_mtime || len != watch.last_len {
+                        watch.last_mtime = mtime;
+                        watch.last_len = len;
+                        changed.push(watch.token.clone());
+                    }
+                }
+                changed
+            }
+        }
+    }
+
+    #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
+    mod imp {
+        use alloc::string::String;
+        use alloc::vec::Vec;
+
+        pub(crate) struct WatchList;
+
+        impl WatchList {
+            #[inline]
+            pub(crate) fn new() -> Self {
+                Self
+            }
+
+            #[inline]
+            pub(crate) fn drain_into(
+                &mut self,
+                _watcher: &mut FileWatcher,
+                _on_token: impl FnMut(&str),
+            ) {
+            }
+        }
+
+        pub(crate) struct FileWatcher;
+
+        impl FileWatcher {
+            #[inline]
+            pub(crate) fn new() -> Self {
+                Self
+            }
+
+            #[inline]
+            pub(crate) fn poll_changed(&mut self) -> Vec<String> {
+                Vec::new()
+            }
+        }
+
+        // Guarantee zero memory overhead on no_std MCU and wasm32 targets.
+        const _: () = assert!(
+            core::mem::size_of::<WatchList>() == 0 && core::mem::size_of::<FileWatcher>() == 0
+        );
+    }
+
+    pub(super) use imp::{FileWatcher, WatchList};
+
+    #[inline]
+    pub(super) fn poll_world(sync: &mut super::ModuleSyncState) -> Vec<String> {
+        sync.file_watcher.poll_changed()
+    }
 }
 
 /// Per-`World` synchronization bridge connecting `ResourceManager<Module>`
@@ -634,12 +782,7 @@ pub(crate) struct ModuleSyncState {
     pending_mounts: Vec<PendingMount>,
     on_sync: Vec<SyncOutcomeCallback>,
     loader_errors: Rc<RefCell<Vec<(String, String, u64)>>>,
-    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-    watched_files: Vec<WatchedFile>,
-    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-    poll_interval: std::time::Duration,
-    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-    last_file_poll: std::time::Instant,
+    file_watcher: file_watcher::FileWatcher,
 }
 
 impl ModuleSyncState {
@@ -649,12 +792,7 @@ impl ModuleSyncState {
             pending_mounts: Vec::new(),
             on_sync: Vec::new(),
             loader_errors,
-            #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-            watched_files: Vec::new(),
-            #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-            poll_interval: std::time::Duration::from_millis(120),
-            #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-            last_file_poll: std::time::Instant::now(),
+            file_watcher: file_watcher::FileWatcher::new(),
         }
     }
 
@@ -709,8 +847,7 @@ pub struct ModuleResourcesPlugin {
     registry_configs: Vec<RegistryConfig>,
     sources: Vec<SourceBinding>,
     on_sync: Vec<SyncOutcomeCallback>,
-    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-    watched_files: Vec<(String, std::path::PathBuf)>,
+    watched_files: file_watcher::WatchList,
 }
 
 impl Default for ModuleResourcesPlugin {
@@ -731,8 +868,7 @@ impl ModuleResourcesPlugin {
             registry_configs: Vec::new(),
             sources: Vec::new(),
             on_sync: Vec::new(),
-            #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-            watched_files: Vec::new(),
+            watched_files: file_watcher::WatchList::new(),
         }
     }
 
@@ -874,7 +1010,7 @@ impl ModuleResourcesPlugin {
         token: impl Into<String>,
         path: impl Into<std::path::PathBuf>,
     ) -> Self {
-        self.watched_files.push((token.into(), path.into()));
+        self.watched_files.push(token.into(), path.into());
         self
     }
 
@@ -889,14 +1025,6 @@ impl ModuleResourcesPlugin {
     /// synchronously resolving and instantiating it if ready in `ResourceManager<Module>`.
     pub fn resolve_module_id(world: &mut World, token: &str) -> Option<ModuleId> {
         sync_token_now(world, token)
-    }
-}
-
-#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-fn file_stamp(path: &std::path::Path) -> (Option<std::time::SystemTime>, Option<u64>) {
-    match std::fs::metadata(path) {
-        Ok(m) => (m.modified().ok(), Some(m.len())),
-        Err(_) => (None, None),
     }
 }
 
@@ -943,17 +1071,11 @@ where
         for token in &seeded_tokens {
             sync.ensure_watched(&manager, token);
         }
-        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-        for (token, path) in self.watched_files.drain(..) {
-            sync.ensure_watched(&manager, &token);
-            let (last_mtime, last_len) = file_stamp(&path);
-            sync.watched_files.push(WatchedFile {
-                token,
-                path,
-                last_mtime,
-                last_len,
-            });
-        }
+        let mut watcher = file_watcher::FileWatcher::new();
+        self.watched_files.drain_into(&mut watcher, |token| {
+            sync.ensure_watched(&manager, token);
+        });
+        sync.file_watcher = watcher;
 
         app.world.insert_resource(manager);
         app.world.insert_resource(RefCell::new(sync));
@@ -980,14 +1102,12 @@ where
     }
 
     fn on_tick(&mut self, world: &mut World) {
-        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
         poll_watched_files(world);
         ResourcePlugin::poll_manager::<Module>(world);
         sync_all_managed_tokens(world);
     }
 }
 
-#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 fn poll_watched_files(world: &mut World) {
     let changed_tokens: Vec<String> = {
         let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() else {
@@ -996,21 +1116,11 @@ fn poll_watched_files(world: &mut World) {
         let Ok(mut sync) = sync_cell.try_borrow_mut() else {
             return;
         };
-        if sync.watched_files.is_empty() || sync.last_file_poll.elapsed() < sync.poll_interval {
-            return;
-        }
-        sync.last_file_poll = std::time::Instant::now();
-        let mut changed = Vec::new();
-        for watch in &mut sync.watched_files {
-            let (mtime, len) = file_stamp(&watch.path);
-            if mtime != watch.last_mtime || len != watch.last_len {
-                watch.last_mtime = mtime;
-                watch.last_len = len;
-                changed.push(watch.token.clone());
-            }
-        }
-        changed
+        file_watcher::poll_world(&mut sync)
     };
+    if changed_tokens.is_empty() {
+        return;
+    }
     if let Some(manager) = world.resource::<ResourceManager<Module>>() {
         for token in changed_tokens {
             let _ = manager.reload(&token);
@@ -1113,8 +1223,7 @@ fn sync_all_managed_tokens(world: &mut World) {
     };
 
     for (token, handle, existing_id) in changes {
-        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-        let t0 = std::time::Instant::now();
+        let start_ns = clock_now_ns();
         let mirx_len = handle.raw_bytes().len();
         let is_reload = existing_id.is_some();
         let outcome: Result<ModuleId, VmError> = match existing_id {
@@ -1124,10 +1233,7 @@ fn sync_all_managed_tokens(world: &mut World) {
                     .map(|()| mod_id)
             }
         };
-        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-        let elapsed_us = t0.elapsed().as_micros() as u64;
-        #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
-        let elapsed_us = 0u64;
+        let elapsed_us = elapsed_us_since(start_ns);
 
         let mut ready_pending: Vec<PendingMount> = Vec::new();
         let (event, cbs) = {
@@ -1604,5 +1710,49 @@ fn try_mount_target(
 
             Err(VmError::ModuleNotFound)
         }
+    }
+}
+
+#[cfg(all(test, feature = "std", not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elapsed_us_uses_single_source_clock() {
+        let _mock = mirui::core::time::mock::install();
+        mirui::core::time::mock::set_ns(5_000_000);
+        let start = clock_now_ns();
+        mirui::core::time::mock::advance_ms(3);
+        assert_eq!(elapsed_us_since(start), 3_000);
+    }
+
+    #[test]
+    fn file_watcher_throttles_and_detects_change_via_mock_clock() {
+        let _mock = mirui::core::time::mock::install();
+        mirui::core::time::mock::set_ns(1_000_000);
+
+        let path =
+            std::env::temp_dir().join(format!("mirvm-watcher-test-{}.mirx", std::process::id()));
+        std::fs::write(&path, b"v1").expect("write initial watch fixture");
+
+        let mut list = file_watcher::WatchList::new();
+        list.push(String::from("hud"), path.clone());
+        let mut watcher = file_watcher::FileWatcher::new();
+        let mut seen = Vec::new();
+        list.drain_into(&mut watcher, |tok| seen.push(String::from(tok)));
+        assert_eq!(seen, alloc::vec![String::from("hud")]);
+
+        // Mutate file before 120 ms interval elapses -> throttled, no change reported yet.
+        std::fs::write(&path, b"v2-longer").expect("update watch fixture");
+        mirui::core::time::mock::advance_ms(60);
+        assert!(watcher.poll_changed().is_empty());
+
+        // Advance past 120 ms interval -> reports changed token once, then settles.
+        mirui::core::time::mock::advance_ms(60);
+        assert_eq!(watcher.poll_changed(), alloc::vec![String::from("hud")]);
+        mirui::core::time::mock::advance_ms(200);
+        assert!(watcher.poll_changed().is_empty());
+
+        let _ = std::fs::remove_file(&path);
     }
 }
