@@ -270,7 +270,8 @@ impl InputBranch {
                 return Err(ListenerError::CyclicRoute { entity });
             }
             remaining -= 1;
-            branch.hidden |= crate::ui::branch::is_effectively_hidden(world, entity);
+            branch.hidden |= crate::ui::branch::is_effectively_hidden(world, entity)
+                || crate::anim::is_exiting(world, entity);
             branch.disabled |= matches!(world.get::<UserState>(entity), Some(UserState::Disabled));
             branch.disabled |= world.has::<InputBlocked>(entity);
             if branch.focusable.is_none() && world.has::<Focusable>(entity) {

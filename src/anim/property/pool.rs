@@ -1,3 +1,4 @@
+use super::presence::{Exiting, begin_enter, finalize_exit};
 use super::slots::SlotAccess;
 use alloc::{rc::Rc, vec::Vec};
 use core::{
@@ -119,6 +120,7 @@ struct StyleTrack {
     slot: AnimSlot,
     from: AnimValue,
     authored_target: AnimValue,
+    exiting: bool,
     transition: Transition,
     units: Units,
     driver: Driver,
@@ -144,6 +146,7 @@ impl StyleTrack {
             slot,
             from,
             authored_target: target,
+            exiting: false,
             transition,
             units,
             driver,
@@ -448,6 +451,8 @@ impl ProjectionTracks {
 #[derive(Default)]
 pub struct PropertyAnimationPool {
     style_tracks: Vec<StyleTrack>,
+    completed_exits: Vec<Entity>,
+    pending_enters: Vec<Entity>,
     custom_tracks: Vec<CustomTrack>,
     projections: ProjectionTracks,
     next_projection: u64,
@@ -481,13 +486,25 @@ impl PropertyAnimationPool {
         let dt = world.resource::<DeltaTimeMs>().map_or(16, |dt| dt.0);
         let reduced = world.resource::<MotionPolicy>() == Some(&MotionPolicy::Reduced);
         world.with_resource_box::<Self, _>(|pool, world| {
+            pool.completed_exits.clear();
             pool.style_tracks.retain_mut(|track| {
-                if track.slot.read(world, track.entity).is_none() {
-                    return false;
+                let done = if track.slot.read(world, track.entity).is_none() {
+                    true
+                } else {
+                    let done = reduced || track.driver.tick(dt);
+                    track.apply(world, done);
+                    done
+                };
+                if done && track.exiting && !pool.completed_exits.contains(&track.entity) {
+                    pool.completed_exits.push(track.entity);
                 }
-                let done = reduced || track.driver.tick(dt);
-                track.apply(world, done);
                 !done
+            });
+            pool.completed_exits.retain(|entity| {
+                !pool
+                    .style_tracks
+                    .iter()
+                    .any(|track| track.entity == *entity && track.exiting)
             });
             pool.custom_tracks.retain(|track| {
                 !(track.step)(
@@ -505,6 +522,85 @@ impl PropertyAnimationPool {
                 )
             });
         });
+        while let Some(entity) = world
+            .resource_mut::<Self>()
+            .and_then(|pool| pool.completed_exits.pop())
+        {
+            finalize_exit(world, entity);
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn queue_pending_enter(world: &mut World, entity: Entity) {
+        let pending = &mut Self::get_or_insert(world).pending_enters;
+        if !pending.contains(&entity) {
+            pending.push(entity);
+        }
+    }
+
+    pub(crate) fn flush_pending_enters(world: &mut World) {
+        if world
+            .resource::<Self>()
+            .is_none_or(|pool| pool.pending_enters.is_empty())
+        {
+            return;
+        }
+        let mut pending =
+            core::mem::take(&mut world.resource_mut::<Self>().unwrap().pending_enters);
+        for entity in pending.drain(..) {
+            if !crate::ui::branch::is_hidden_in_tree(world, entity)
+                && !super::is_exiting_in_tree(world, entity)
+            {
+                begin_enter(world, entity);
+            }
+        }
+        world.resource_mut::<Self>().unwrap().pending_enters = pending;
+    }
+
+    pub(super) fn discard_exit_tracks(world: &mut World, entity: Entity, slot: Option<AnimSlot>) {
+        if let Some(pool) = world.resource_mut::<Self>() {
+            pool.style_tracks.retain(|track| {
+                !(track.exiting
+                    && track.entity == entity
+                    && slot.is_none_or(|slot| track.slot == slot))
+            });
+        }
+    }
+
+    pub(super) fn start_presence_track(
+        world: &mut World,
+        entity: Entity,
+        slot: AnimSlot,
+        from: AnimValue,
+        target: AnimValue,
+        transition: Transition,
+        exiting: bool,
+    ) -> bool {
+        if transition.is_immediate() || !from.can_interpolate(target) || from == target {
+            let change = Self::snap_style_slot(world, entity, slot, target);
+            invalidate_for_change(world, entity, change);
+            return false;
+        }
+        let existing = world.resource::<Self>().and_then(|pool| {
+            pool.style_tracks
+                .iter()
+                .position(|track| (track.entity, track.slot) == (entity, slot))
+        });
+        if let Some(index) = existing {
+            world.with_resource_box::<Self, _>(|pool, world| {
+                let track = &mut pool.style_tracks[index];
+                track.retarget(world, from, target, transition);
+                track.exiting = exiting;
+            });
+        } else {
+            if !exiting {
+                slot.present(world, entity, from);
+            }
+            let mut track = StyleTrack::new(entity, slot, from, target, transition);
+            track.exiting = exiting;
+            Self::get_or_insert(world).style_tracks.push(track);
+        }
+        true
     }
 
     fn is_idle(&self) -> bool {
@@ -525,15 +621,16 @@ impl PropertyAnimationPool {
         entity: Entity,
         slot: AnimSlot,
     ) -> Option<AnimValue> {
+        Self::style_target(world, entity, slot).or_else(|| slot.read(world, entity))
+    }
+
+    pub(super) fn style_target(world: &World, entity: Entity, slot: AnimSlot) -> Option<AnimValue> {
         world
-            .resource::<Self>()
-            .and_then(|pool| {
-                pool.style_tracks
-                    .iter()
-                    .find(|track| (track.entity, track.slot) == (entity, slot))
-                    .map(|track| track.authored_target)
-            })
-            .or_else(|| slot.read(world, entity))
+            .resource::<Self>()?
+            .style_tracks
+            .iter()
+            .find(|track| (track.entity, track.slot) == (entity, slot))
+            .map(|track| track.authored_target)
     }
 
     pub(crate) fn reconcile_slot(
@@ -558,6 +655,12 @@ impl PropertyAnimationPool {
         slot: AnimSlot,
         target: AnimValue,
     ) -> PropertyChange {
+        if world
+            .get::<Exiting>(entity)
+            .is_some_and(|exit| exit.owns_slot(slot))
+        {
+            return PropertyChange::Unchanged;
+        }
         let target = slot.clamp_value(target);
         if let Some(pool) = world.resource_mut::<Self>() {
             pool.style_tracks
@@ -570,6 +673,12 @@ impl PropertyAnimationPool {
     /// entity declaration layers. Transform slots start from the default state
     /// when it is absent. Other slots require their backing component.
     pub fn set_style_slot(world: &mut World, entity: Entity, slot: AnimSlot, target: AnimValue) {
+        if world
+            .get::<Exiting>(entity)
+            .is_some_and(|exit| exit.owns_slot(slot))
+        {
+            return;
+        }
         let Some(from) = slot.read(world, entity) else {
             return;
         };
@@ -750,6 +859,22 @@ impl PropertyAnimationPool {
     }
 
     pub fn snap_subtree(world: &mut World, root: Entity) {
+        while world.component_count(TypeId::of::<Exiting>()) != 0 {
+            // Finalize the deepest exit first. Its own snap cannot recurse into
+            // another exiting descendant.
+            let exiting = world.storage::<Exiting>().and_then(|storage| {
+                let in_subtree = crate::ui::branch::subtree_membership(world, root);
+                let depth = crate::ui::retained::ancestry_depth(world);
+                storage
+                    .entities()
+                    .iter()
+                    .copied()
+                    .filter(|&entity| in_subtree(entity))
+                    .max_by_key(|&entity| depth(entity))
+            });
+            let Some(entity) = exiting else { break };
+            finalize_exit(world, entity);
+        }
         world.with_resource_box::<Self, _>(|pool, world| {
             pool.style_tracks.retain(|track| {
                 if !crate::ui::branch::is_in_subtree(world, root, track.entity) {

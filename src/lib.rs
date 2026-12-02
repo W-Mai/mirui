@@ -247,8 +247,8 @@ pub use mirui_macros::{
 ///   from a custom widget view
 pub mod prelude {
     pub use crate::anim::{
-        Animatable, AnimatedValue, BOUNCY, INTERACTIVE, MotionPolicy, SMOOTH, SNAPPY, Transition,
-        with_transition, without_animation,
+        Animatable, AnimatedValue, BOUNCY, INTERACTIVE, MotionPolicy, Presence, PresencePhase,
+        SMOOTH, SNAPPY, Transition, with_transition, without_animation,
     };
     pub use crate::app::{App, EventCapacity, RendererFactory};
     pub use crate::core::reactive::{Computed, Effect, Signal};

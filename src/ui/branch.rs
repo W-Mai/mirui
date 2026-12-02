@@ -2,6 +2,7 @@
 
 use alloc::vec::Vec;
 
+use crate::anim::{ExitCompletion, begin_enter, begin_exit, is_exiting, is_exiting_for};
 use crate::ecs::{Entity, World};
 
 use super::{Hidden, Parent};
@@ -82,6 +83,7 @@ pub fn select(
     branches: &[Vec<Entity>],
     previous: Option<usize>,
     next: Option<usize>,
+    initial: bool,
 ) {
     if previous == next {
         return;
@@ -89,38 +91,55 @@ pub fn select(
     if let Some(index) = previous {
         if let Some(roots) = branches.get(index) {
             for &root in roots {
-                set_selected(world, root, false);
+                set_selected(world, root, false, initial);
             }
         }
     }
     if let Some(index) = next {
         if let Some(roots) = branches.get(index) {
             for &root in roots {
-                set_selected(world, root, true);
+                set_selected(world, root, true, initial);
             }
         }
     }
     super::state::clear_hidden_interaction_states(world);
 }
 
-fn set_selected(world: &mut World, root: Entity, selected: bool) {
-    let Some(branch) = world.get_mut::<CachedBranchVisibility>(root) else {
+fn set_selected(world: &mut World, root: Entity, selected: bool, initial: bool) {
+    let was_exiting = is_exiting(world, root);
+    let Some(branch) = world.get::<CachedBranchVisibility>(root) else {
         return;
     };
-    if branch.selected == selected {
+    let reentering =
+        selected && was_exiting && is_exiting_for(world, root, ExitCompletion::HideBranch);
+    if branch.selected == selected && !reentering && (selected || !was_exiting) {
+        return;
+    }
+    if reentering {
+        super::retained::wake_display(world, root);
+        begin_enter(world, root);
         return;
     }
     if !selected {
+        if !initial && !was_exiting && begin_exit(world, root, ExitCompletion::HideBranch) {
+            return;
+        }
         world.invalidate_subtree_paint(root);
+        if was_exiting {
+            crate::anim::finalize_exit(world, root);
+        }
     }
-    world
-        .get_mut::<CachedBranchVisibility>(root)
-        .expect("cached branch root")
-        .selected = selected;
+    let Some(branch) = world.get_mut::<CachedBranchVisibility>(root) else {
+        return;
+    };
+    branch.selected = selected;
     crate::input::event::hit_test::invalidate_hit_test_geometry(world);
     if selected {
         crate::ui::retained::wake_display(world, root);
         world.mark_subtree_dirty(root);
+        if !initial && !was_exiting && !is_hidden_in_tree(world, root) {
+            begin_enter(world, root);
+        }
     } else {
         crate::anim::PropertyAnimationPool::snap_subtree(world, root);
         crate::input::event::retire_subtree_interaction(world, root);
@@ -157,7 +176,7 @@ mod tests {
         world.insert(child, Style::default());
         let branches = [alloc::vec![root]];
         prepare(&mut world, parent, &branches);
-        select(&mut world, &branches, None, Some(0));
+        select(&mut world, &branches, None, Some(0), true);
         with_transition(SNAPPY, || {
             PropertyAnimationPool::set_style_slot(
                 &mut world,
@@ -172,7 +191,7 @@ mod tests {
                 .unwrap()
                 .has_tracks_for(child)
         );
-        select(&mut world, &branches, Some(0), None);
+        select(&mut world, &branches, Some(0), None, false);
         assert_eq!(
             world.get::<Style>(child).unwrap().border_radius,
             Fixed::from_int(20)
@@ -196,11 +215,11 @@ mod tests {
         let branches = [alloc::vec![root]];
         prepare(&mut world, parent, &branches);
 
-        select(&mut world, &branches, None, Some(0));
+        select(&mut world, &branches, None, Some(0), true);
         assert!(world.has::<Hidden>(root));
         assert!(is_effectively_hidden(&world, root));
-        select(&mut world, &branches, Some(0), None);
-        select(&mut world, &branches, None, Some(0));
+        select(&mut world, &branches, Some(0), None, false);
+        select(&mut world, &branches, None, Some(0), true);
         assert!(world.has::<Hidden>(root));
         assert!(is_effectively_hidden(&world, root));
     }
@@ -217,7 +236,7 @@ mod tests {
         world.insert(child, Parent(root));
         let branches = [alloc::vec![root]];
         prepare(&mut world, parent, &branches);
-        select(&mut world, &branches, None, Some(0));
+        select(&mut world, &branches, None, Some(0), true);
         world.insert(
             root,
             PaintedCoverage(crate::ui::dirty::PaintCoverage::solid(Rect::new(
@@ -231,7 +250,7 @@ mod tests {
             ))),
         );
 
-        select(&mut world, &branches, Some(0), None);
+        select(&mut world, &branches, Some(0), None, false);
         let mut rects = alloc::vec::Vec::new();
         world
             .resource_mut::<ExactDirtyRegions>()
@@ -262,7 +281,7 @@ mod tests {
         world.insert(root, Parent(parent));
         let branches = [alloc::vec![root]];
         prepare(&mut world, parent, &branches);
-        select(&mut world, &branches, None, Some(0));
+        select(&mut world, &branches, None, Some(0), true);
         world.insert(
             root,
             PaintedCoverage(crate::ui::dirty::PaintCoverage::solid(Rect::new(
@@ -270,12 +289,126 @@ mod tests {
             ))),
         );
 
-        select(&mut world, &branches, Some(0), None);
+        select(&mut world, &branches, Some(0), None, false);
         let mut rects = alloc::vec::Vec::new();
         world
             .resource_mut::<ExactDirtyRegions>()
             .unwrap()
             .prepare_into(&mut rects);
         assert_eq!(rects, [Rect::new(0, 0, 10, 10)]);
+    }
+}
+
+#[cfg(test)]
+mod presence_tests {
+    use super::*;
+    use crate::anim::{
+        EntityPresence, PresencePhase, PropertyAnimationPool, TransformState, Transition, ease,
+    };
+    use crate::prelude::{App, Dimension, Fixed, FlexDirection, Position, Style};
+    use crate::types::Viewport;
+    use crate::ui::{
+        ComputedRect, UiScope,
+        property::{Property, prop::Visible},
+    };
+
+    const MOTION: Transition = Transition::tween(80, &ease::LINEAR);
+
+    #[test]
+    fn initially_empty_branch_enters_on_later_selection() {
+        let mut world = World::new();
+        let parent = world.spawn_empty();
+        let child = world.spawn_empty();
+        world.insert(child, Parent(parent));
+        let branches = [alloc::vec![child]];
+        let mut presence = EntityPresence::default();
+        presence.upsert_ui(PresencePhase::Enter, MOTION.slide_px(0, 12));
+        world.insert(child, presence);
+        prepare(&mut world, parent, &branches);
+        select(&mut world, &branches, None, None, true);
+        assert!(!world.has::<TransformState>(child));
+        select(&mut world, &branches, None, Some(0), false);
+        assert_eq!(world.get::<TransformState>(child).unwrap().ty, 12);
+        for _ in 0..8 {
+            PropertyAnimationPool::advance(&mut world);
+        }
+        assert_eq!(world.get::<TransformState>(child).unwrap().ty, Fixed::ZERO);
+    }
+
+    #[test]
+    fn cached_exit_pins_flex_flow_and_releases_layout_on_reentry_and_completion() {
+        for direction in [
+            FlexDirection::Row,
+            FlexDirection::Column,
+            FlexDirection::Stack,
+        ] {
+            let mut app = App::headless(160, 160);
+            let parent = app.spawn_root().id();
+            let world = &mut app.world;
+            let parent_style = &mut world.get_mut::<Style>(parent).unwrap().layout;
+            parent_style.direction = direction;
+            parent_style.padding = crate::prelude::Padding::all(4);
+            let mut style = Style::default();
+            style.layout.width = Dimension::px(40);
+            style.layout.height = Dimension::px(30);
+            style.layout.min_width = Dimension::px(18);
+            style.layout.min_height = Dimension::px(17);
+            style.layout.max_width = Dimension::px(60);
+            style.layout.max_height = Dimension::px(50);
+            style.layout.grow = Fixed::ONE;
+            style.layout.shrink = Fixed::from_int(2);
+            let resting = style.layout;
+            let mut layers = EntityPresence::default();
+            layers.upsert_ui(PresencePhase::Enter, MOTION.slide_px(0, 16));
+            layers.upsert_ui(PresencePhase::Exit, MOTION.slide_px(20, 0));
+            let outgoing = UiScope::new(world, parent).spawn((style.clone(), layers));
+            let incoming = UiScope::new(world, parent).spawn(style);
+            let branches = [alloc::vec![outgoing], alloc::vec![incoming]];
+            prepare(world, parent, &branches);
+            select(world, &branches, None, Some(0), true);
+            assert!(!world.has::<TransformState>(outgoing));
+            let viewport = Viewport::new(160, 160, Fixed::ONE);
+            crate::ui::render_system::try_update_layout(world, parent, &viewport).unwrap();
+            let original = world.get::<ComputedRect>(outgoing).unwrap().0;
+            select(world, &branches, Some(0), Some(1), false);
+            assert!(is_exiting(world, outgoing));
+            assert!(!is_effectively_hidden(world, outgoing));
+            // An unchanged independent visibility binding cannot cancel the branch exit.
+            Visible::apply_binding(world, outgoing, true, false);
+            assert!(is_exiting(world, outgoing));
+            let layout = world.get::<Style>(outgoing).unwrap().layout;
+            if direction == FlexDirection::Stack {
+                assert_eq!(layout.position, Position::Flex);
+            } else {
+                assert_eq!(layout.position, Position::Absolute);
+                assert_eq!(layout.width, Dimension::Px(original.w));
+                assert_eq!(layout.height, Dimension::Px(original.h));
+                assert_eq!(layout.min_width, Dimension::Auto);
+                assert_eq!(layout.max_height, Dimension::Auto);
+                assert_eq!((layout.grow, layout.shrink), (Fixed::ZERO, Fixed::ZERO));
+            }
+            crate::ui::render_system::try_update_layout(world, parent, &viewport).unwrap();
+            assert_eq!(world.get::<ComputedRect>(outgoing).unwrap().0, original);
+            assert_eq!(world.get::<ComputedRect>(incoming).unwrap().0, original);
+
+            PropertyAnimationPool::advance(world);
+            let displayed = world.get::<TransformState>(outgoing).copied().unwrap();
+            select(world, &branches, Some(1), Some(0), false);
+            assert!(!is_exiting(world, outgoing));
+            assert!(!is_effectively_hidden(world, outgoing));
+            assert_eq!(
+                world.get::<TransformState>(outgoing).copied(),
+                Some(displayed)
+            );
+            assert_eq!(world.get::<Style>(outgoing).unwrap().layout, resting);
+
+            select(world, &branches, Some(0), Some(1), false);
+            for _ in 0..8 {
+                PropertyAnimationPool::advance(world);
+            }
+            assert!(is_effectively_hidden(world, outgoing));
+            assert!(!is_exiting(world, outgoing));
+            assert_eq!(world.get::<Style>(outgoing).unwrap().layout, resting);
+        }
     }
 }

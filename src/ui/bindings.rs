@@ -21,6 +21,8 @@ pub(crate) fn order_effects(world: &World, remaining: usize) {
     if !retained
         && world.component_count(core::any::TypeId::of::<super::branch::CachedBranchVisibility>())
             == 0
+        && world.component_count(core::any::TypeId::of::<crate::anim::EntityPresence>()) == 0
+        && world.component_count(core::any::TypeId::of::<crate::anim::Exiting>()) == 0
     {
         return;
     }

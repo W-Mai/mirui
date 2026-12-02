@@ -1,6 +1,7 @@
 //! Presentation tracks for authored widget properties.
 
 mod pool;
+mod presence;
 mod projection;
 mod slots;
 
@@ -10,6 +11,11 @@ use crate::types::{Color, Dimension, Fixed};
 use crate::ui::FontSize;
 
 pub use pool::PropertyAnimationPool;
+pub use presence::{EntityPresence, Presence, PresencePhase, is_exiting};
+pub(crate) use presence::{
+    ExitCompletion, Exiting, begin_enter, begin_exit, finalize_exit, is_exiting_for,
+    is_exiting_in_tree,
+};
 pub use projection::AnimatedValue;
 pub(crate) use projection::mount as mount_infallible_projection;
 #[doc(hidden)]

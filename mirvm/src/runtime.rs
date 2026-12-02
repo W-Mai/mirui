@@ -2193,7 +2193,14 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 return;
                             };
                             let next = next.then_some(0);
-                            mirui::ui::branch::select(world, &branch, selected.replace(next), next);
+                            let previous = selected.replace(next);
+                            mirui::ui::branch::select(
+                                world,
+                                &branch,
+                                previous,
+                                next,
+                                previous.is_none(),
+                            );
                         });
                     });
                 }

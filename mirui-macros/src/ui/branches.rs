@@ -122,7 +122,7 @@ impl MiruiRune {
                         let __previous = __selected.get();
                         if __previous != __next {
                             mirui::__macro_support::with_world(|__w| {
-                                mirui::ui::branch::select(__w, &__branches, __previous, __next);
+                                mirui::ui::branch::select(__w, &__branches, __previous, __next, __previous.is_none());
                                 __selected.set(__next);
                             });
                         }
@@ -550,7 +550,7 @@ impl MiruiRune {
                         let __previous = __selected.get();
                         if __previous != __next {
                             mirui::__macro_support::with_world(|__w| {
-                                mirui::ui::branch::select(__w, &__branches, __previous, __next);
+                                mirui::ui::branch::select(__w, &__branches, __previous, __next, __previous.is_none());
                                 __selected.set(__next);
                             });
                         }

@@ -166,11 +166,18 @@ impl<'a> DirtyTraversal<'a> {
         (missing_computed, missing_prev, max_entity_id)
     }
 
-    fn visit(mut self, mut visit: impl FnMut(&mut World, Entity)) {
+    fn visit(mut self, attached_only: bool, mut visit: impl FnMut(&mut World, Entity)) {
         while let Some(entity) = self.stack.pop() {
             visit(self.world, entity);
             if let Some(children) = self.world.get::<super::Children>(entity) {
-                self.stack.extend(children.0.iter().copied());
+                self.stack
+                    .extend(children.0.iter().copied().filter(|&child| {
+                        !attached_only
+                            || self
+                                .world
+                                .get::<super::Parent>(child)
+                                .is_some_and(|p| p.0 == entity)
+                    }));
             }
         }
     }
@@ -242,15 +249,15 @@ impl World {
     }
 
     pub(crate) fn invalidate_subtree_paint(&mut self, root: Entity) {
-        DirtyTraversal::new(self, root).visit(Self::invalidate_painted_coverage);
+        DirtyTraversal::new(self, root).visit(false, Self::invalidate_painted_coverage);
     }
 
     pub(crate) fn invalidate_subtree_visual(&mut self, root: Entity) {
-        DirtyTraversal::new(self, root).visit(Self::invalidate_visual);
+        DirtyTraversal::new(self, root).visit(false, Self::invalidate_visual);
     }
 
     pub(crate) fn clear_subtree_paint(&mut self, root: Entity) {
-        DirtyTraversal::new(self, root).visit(|world, entity| {
+        DirtyTraversal::new(self, root).visit(false, |world, entity| {
             if let Some(painted) = world.get_mut::<PaintedCoverage>(entity) {
                 painted.0 = PaintCoverage::EMPTY;
             }
@@ -330,6 +337,14 @@ impl World {
         let mut regions = ExactDirtyRegions::default();
         regions.mark(rect);
         self.insert_resource(regions);
+    }
+
+    pub(crate) fn visit_attached_subtree(
+        &mut self,
+        root: Entity,
+        visit: impl FnMut(&mut World, Entity),
+    ) {
+        DirtyTraversal::new(self, root).visit(true, visit);
     }
 
     pub fn mark_subtree_dirty(&mut self, root: Entity) {

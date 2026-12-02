@@ -61,7 +61,7 @@ pub use offscreen::{
 pub use outputs::{Output, Outputs};
 pub use prop::Prop;
 pub use property::WidgetMut;
-pub use retirement::despawn_subtree;
+pub use retirement::{despawn_subtree, retire_or_despawn_subtree};
 pub use scope::UiScope;
 pub use state::{InteractionState, UserState};
 pub use style::{ClassList, FontSize, StylePreset, StyleSheet, StyleSheetPlugin, Typography};
@@ -69,6 +69,7 @@ pub use style::{ClassList, FontSize, StylePreset, StyleSheet, StyleSheetPlugin, 
 pub(crate) fn flush_bindings(world: &mut crate::ecs::World) {
     bindings::flush_signal_dirty(world);
     style::reconcile_classes(world);
+    crate::anim::PropertyAnimationPool::flush_pending_enters(world);
 }
 pub use theme::{
     ColorToken, ColorTokenKey, Theme, ThemeCatalog, ThemeError, ThemeSource, ThemedColor,

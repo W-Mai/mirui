@@ -193,7 +193,9 @@ fn collect_geometry(
     let Some(&entity) = entities.get(*index) else {
         return;
     };
-    if crate::ui::branch::is_effectively_hidden(world, entity) {
+    if crate::ui::branch::is_effectively_hidden(world, entity)
+        || crate::anim::is_exiting(world, entity)
+    {
         *index = subtree_end(*index)
             .unwrap_or_else(|| *index + crate::ui::render_system::count_nodes(node));
         return;
@@ -351,7 +353,9 @@ pub fn hit_test(
     screen_w: u16,
     screen_h: u16,
 ) -> Option<Entity> {
-    if crate::ui::branch::is_hidden_in_tree(world, root) {
+    if crate::ui::branch::is_hidden_in_tree(world, root)
+        || crate::anim::is_exiting_in_tree(world, root)
+    {
         return None;
     }
     let geometry = world.resource::<HitTestGeometry>().filter(|geometry| {
@@ -380,7 +384,10 @@ pub fn hit_test(
                     && entry.scroll_clip.is_none_or(|clip| inside(clip, point))
             }
         };
-        if contains && !crate::ui::branch::is_hidden_in_tree(world, entry.entity) {
+        if contains
+            && !crate::ui::branch::is_hidden_in_tree(world, entry.entity)
+            && !crate::anim::is_exiting_in_tree(world, entry.entity)
+        {
             hit = Some(entry.entity);
         }
     }

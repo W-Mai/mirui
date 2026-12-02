@@ -366,24 +366,77 @@ pub mod prop {
         type Value = bool;
 
         fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            let currently_visible = world.get::<crate::ui::Hidden>(entity).is_none();
-            if currently_visible == value {
+            set_visible(world, entity, value, true)
+        }
+
+        fn apply_binding(world: &mut World, entity: Entity, value: Self::Value, initial: bool) {
+            let change = set_visible(world, entity, value, initial);
+            super::invalidate_for_change(world, entity, change);
+        }
+    }
+
+    fn set_visible(
+        world: &mut World,
+        entity: Entity,
+        value: bool,
+        initial: bool,
+    ) -> PropertyChange {
+        use crate::anim::{
+            ExitCompletion, begin_enter, begin_exit, finalize_exit, is_exiting, is_exiting_for,
+        };
+        use crate::input::event::{
+            hit_test::invalidate_hit_test_geometry, retire_subtree_interaction,
+        };
+        use crate::ui::{Hidden, branch, retained, state};
+
+        let was_exiting = is_exiting(world, entity);
+        let currently_visible = !world.has::<Hidden>(entity);
+        let reentering =
+            value && was_exiting && is_exiting_for(world, entity, ExitCompletion::HideVisible);
+        if !world.is_alive(entity)
+            || (currently_visible == value && !reentering && (value || !was_exiting))
+        {
+            return PropertyChange::Unchanged;
+        }
+        if reentering {
+            retained::wake_display(world, entity);
+            begin_enter(world, entity);
+            return PropertyChange::Unchanged;
+        }
+        if !value
+            && !initial
+            && !was_exiting
+            && (begin_exit(world, entity, ExitCompletion::HideVisible) || !world.is_alive(entity))
+        {
+            return PropertyChange::Unchanged;
+        }
+        if !value && was_exiting {
+            finalize_exit(world, entity);
+            if !world.is_alive(entity) || world.has::<Hidden>(entity) {
                 return PropertyChange::Unchanged;
             }
-            if let Some(snapshot) = world.resource_mut::<crate::ui::render_system::LayoutSnapshot>()
-            {
-                snapshot.invalidate();
-            }
-            if value {
-                world.remove::<crate::ui::Hidden>(entity);
-                world.mark_subtree_dirty(entity);
-            } else {
-                world.invalidate_subtree_paint(entity);
-                world.insert(entity, crate::ui::Hidden);
-                world.clear_subtree_dirty(entity);
-            }
-            PropertyChange::Layout
         }
+        if let Some(snapshot) = world.resource_mut::<crate::ui::render_system::LayoutSnapshot>() {
+            snapshot.invalidate();
+        }
+        if value {
+            world.remove::<Hidden>(entity);
+            invalidate_hit_test_geometry(world);
+            retained::wake_display(world, entity);
+            world.mark_subtree_dirty(entity);
+            if !initial && !was_exiting && !branch::is_hidden_in_tree(world, entity) {
+                begin_enter(world, entity);
+            }
+        } else {
+            world.invalidate_subtree_paint(entity);
+            world.insert(entity, Hidden);
+            invalidate_hit_test_geometry(world);
+            PropertyAnimationPool::snap_subtree(world, entity);
+            retire_subtree_interaction(world, entity);
+            world.clear_subtree_dirty(entity);
+            state::clear_hidden_interaction_states(world);
+        }
+        PropertyChange::Layout
     }
 
     use crate::anim::{AnimSlot, AnimValue, PropertyAnimationPool};

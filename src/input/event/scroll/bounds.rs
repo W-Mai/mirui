@@ -3,6 +3,9 @@ use crate::ecs::{Entity, World};
 use crate::types::Fixed;
 
 fn descendant_extent(world: &World, entity: Entity) -> Option<(Fixed, Fixed)> {
+    if crate::anim::is_exiting(world, entity) {
+        return None;
+    }
     let rect = world.get::<crate::ui::ComputedRect>(entity)?.0;
     let mut right = rect.x + rect.w;
     let mut bottom = rect.y + rect.h;

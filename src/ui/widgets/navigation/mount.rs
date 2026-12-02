@@ -73,7 +73,9 @@ fn resize(
         return;
     };
     for &page in &children.0 {
-        if let Some((offset, transform)) = pages.get(page) {
+        if let Some((offset, transform)) = pages.get(page)
+            && offset.0 != Fixed::ZERO
+        {
             transform.0 =
                 crate::types::Transform::translate(offset.0 * event.new.width, Fixed::ZERO);
         }
@@ -178,6 +180,7 @@ pub(crate) fn reveal(world: &mut World, page: Entity) {
                 && world.has::<Focusable>(target)
                 && crate::ui::branch::is_in_subtree(world, page, target)
                 && !crate::ui::branch::is_hidden_in_tree(world, target)
+                && !crate::anim::is_exiting_in_tree(world, target)
                 && crate::ui::retained::enabled(world, target)
         });
     if let Some(state) = world.resource_mut::<FocusState>()

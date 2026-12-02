@@ -486,7 +486,7 @@ fn nested_scroll_erases_hidden_and_retired_content_after_a_query() {
         let marker = app.world.find_by_id("nested-marker").unwrap();
         let branches = [alloc::vec![marker]];
         crate::ui::branch::prepare(&mut app.world, inner, &branches);
-        crate::ui::branch::select(&mut app.world, &branches, None, Some(0));
+        crate::ui::branch::select(&mut app.world, &branches, None, Some(0), true);
         app.render().unwrap();
         app.world.get_mut::<ScrollOffset>(outer).unwrap().y = (-2).into();
         app.world.get_mut::<ScrollOffset>(inner).unwrap().y = 5.into();
@@ -496,7 +496,7 @@ fn nested_scroll_erases_hidden_and_retired_content_after_a_query() {
         if retire {
             crate::ui::retirement::despawn_subtree(&mut app.world, marker);
         } else {
-            crate::ui::branch::select(&mut app.world, &branches, Some(0), None);
+            crate::ui::branch::select(&mut app.world, &branches, Some(0), None, false);
         }
         let plan = app.dirty_regions().unwrap();
         assert_eq!(plan.shifts.len(), 2);

@@ -95,6 +95,7 @@ pub(crate) use classes::{
 pub use classes::{
     ClassList, ClassRule, StyleSheet, StyleSheetPlugin, install_classes, prepare_class_binding,
 };
+pub(crate) use classes::{remove_class_membership, resume_class_reconciliation};
 pub use mirui_schema::style::StyleFieldMask;
 
 macro_rules! declare_styles {

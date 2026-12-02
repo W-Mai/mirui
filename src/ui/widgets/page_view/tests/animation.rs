@@ -750,3 +750,143 @@ fn registered_animation_system_advances_once_per_tick_and_clamps_fade_overshoot(
     assert!(overshot);
     assert!(transition::running(&app.world, container).is_none());
 }
+
+#[test]
+fn custom_transform_only_animates_both_pages_and_redirects_without_a_jump() {
+    use crate::anim::{Transition, ease};
+    let enter = Transition::tween(160, &ease::LINEAR)
+        .slide_px(32, 0)
+        .scale(Fixed::HALF)
+        .rotate_deg(15);
+    let exit = Transition::tween(320, &ease::LINEAR)
+        .slide_px(-24, 0)
+        .scale(Fixed::HALF);
+    let (mut app, container, selection) = colors(0, PageTransition::custom(enter, exit));
+    let home = mounted(&app.world, container);
+    selection.select(Route::Details);
+    app.render().unwrap();
+    let details = mounted(&app.world, container);
+    assert!(!app.world.has::<crate::ui::OffscreenRender>(home));
+    assert!(!app.world.has::<crate::ui::OffscreenRender>(details));
+    assert_eq!(offset(&app, home), Fixed::ZERO);
+    assert_eq!(offset(&app, details), 32);
+    advance(&mut app, 80);
+    let positions = (offset(&app, home), offset(&app, details));
+    assert!(positions.0 < Fixed::ZERO && positions.1 < 32);
+    selection.select(Route::Home);
+    crate::ui::delivery::flush(&mut app.world).unwrap();
+    assert_eq!((offset(&app, home), offset(&app, details)), positions);
+    assert_eq!(
+        transition::running(&app.world, container)
+            .unwrap()
+            .destination(),
+        home
+    );
+    advance(&mut app, 48);
+    assert!(offset(&app, home) > positions.0 && offset(&app, details) > positions.1);
+    finish_pair(&mut app, container);
+    assert_eq!(mounted(&app.world, container), home);
+    assert!(
+        app.world
+            .get::<WidgetTransform>(home)
+            .unwrap()
+            .0
+            .is_identity()
+    );
+    assert!(!app.world.has::<crate::ui::widgets::TransformOrigin>(home));
+}
+
+#[test]
+fn custom_opacity_requests_only_its_own_output_and_fails_atomically_for_two() {
+    use crate::anim::SNAPPY;
+    use crate::ui::{OffscreenRender, offscreen::CompositeFallback};
+    let enter = SNAPPY.scale(Fixed::HALF).fade();
+    for both in [false, true] {
+        let exit = if both {
+            SNAPPY.fade()
+        } else {
+            SNAPPY.slide_px(-10, 0)
+        };
+        let (mut app, container, selection) =
+            colors(80 * 60 * 4, PageTransition::custom(enter, exit));
+        let from = mounted(&app.world, container);
+        selection.select(Route::Details);
+        app.render_dirty().unwrap();
+        let to = mounted(&app.world, container);
+        assert_eq!(
+            app.world.get::<CompositeFallback>(to).unwrap().required,
+            if both { from } else { to }
+        );
+        assert_eq!(app.world.has::<OffscreenRender>(from), both);
+        if both {
+            assert_eq!(
+                app.world.get::<CompositeFallback>(from).unwrap().required,
+                to
+            );
+            // The two opacity channels switch together, even with just one buffer.
+            assert_eq!(pixel(&mut app, 35, 35), Color::rgb(0, 255, 0));
+        }
+        advance(&mut app, 16);
+        assert_eq!(transition::running(&app.world, container).is_none(), both);
+        if both {
+            assert_eq!(pixel(&mut app, 20, 20), Color::rgb(0, 255, 0));
+        }
+        if !both {
+            selection.select(Route::Home);
+            crate::ui::delivery::flush(&mut app.world).unwrap();
+            assert_eq!(app.world.get::<CompositeFallback>(to).unwrap().opacity, 0);
+            transition::cancel(&mut app.world, container);
+            for page in [from, to] {
+                assert!(
+                    app.world
+                        .get::<WidgetTransform>(page)
+                        .unwrap()
+                        .0
+                        .is_identity()
+                );
+                assert!(!app.world.has::<CompositeFallback>(page));
+                assert!(!app.world.has::<OffscreenRender>(page));
+            }
+        }
+    }
+}
+
+#[test]
+fn custom_reduced_motion_bypasses_new_pairs_and_completes_running_pairs() {
+    use crate::anim::{MotionPolicy, SNAPPY};
+    let pose = SNAPPY.scale(Fixed::HALF).fade();
+    let (mut app, container, selection) = colors(80 * 60 * 8, PageTransition::custom(pose, pose));
+    app.world.insert_resource(MotionPolicy::Reduced);
+    selection.select(Route::Details);
+    app.render().unwrap();
+    assert!(transition::running(&app.world, container).is_none());
+    assert_eq!(
+        app.world
+            .query::<crate::ui::OffscreenRender>()
+            .iter()
+            .count(),
+        0
+    );
+    app.world.insert_resource(MotionPolicy::Normal);
+    selection.select(Route::Home);
+    app.render().unwrap();
+    assert!(transition::running(&app.world, container).is_some());
+    app.world.insert_resource(MotionPolicy::Reduced);
+    advance(&mut app, 16);
+    assert!(transition::running(&app.world, container).is_none());
+    assert_eq!(
+        app.world
+            .query::<crate::ui::OffscreenRender>()
+            .iter()
+            .count(),
+        0
+    );
+    let home = mounted(&app.world, container);
+    assert!(
+        app.world
+            .get::<WidgetTransform>(home)
+            .unwrap()
+            .0
+            .is_identity()
+    );
+}

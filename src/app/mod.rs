@@ -1053,6 +1053,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         };
         self.world.is_alive(focused)
             && !crate::ui::branch::is_hidden_in_tree(&self.world, focused)
+            && !crate::anim::is_exiting_in_tree(&self.world, focused)
             && crate::ui::retained::enabled(&self.world, focused)
     }
 

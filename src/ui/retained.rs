@@ -97,6 +97,9 @@ fn wake_matching(
 }
 
 pub(crate) fn display_enabled(world: &World, mut entity: Entity) -> bool {
+    if crate::anim::is_exiting_in_tree(world, entity) {
+        return false;
+    }
     let branches = world.storage::<super::branch::CachedBranchVisibility>();
     let parents = world.storage::<Parent>();
     for _ in 0..=world.live_entity_count() {
@@ -150,7 +153,7 @@ fn enabled_at(world: &World, mut entity: Entity, issued: u64) -> bool {
     false
 }
 
-pub(super) fn ancestry_depth(world: &World) -> impl Fn(Entity) -> usize + '_ {
+pub(crate) fn ancestry_depth(world: &World) -> impl Fn(Entity) -> usize + '_ {
     let parents = world.storage::<Parent>();
     let limit = world.live_entity_count();
     move |mut entity| {

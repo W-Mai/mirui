@@ -107,11 +107,11 @@ fn hiding_and_retirement_preserve_border_gaps_and_erase_visible_pixels() {
         let branches = [alloc::vec![container]];
         if operation == 0 {
             crate::ui::branch::prepare(&mut app.world, host, &branches);
-            crate::ui::branch::select(&mut app.world, &branches, None, Some(0));
+            crate::ui::branch::select(&mut app.world, &branches, None, Some(0), true);
         }
         app.render().unwrap();
         match operation {
-            0 => crate::ui::branch::select(&mut app.world, &branches, Some(0), None),
+            0 => crate::ui::branch::select(&mut app.world, &branches, Some(0), None, false),
             1 => {
                 crate::ui::property::apply_to_world::<crate::ui::property::prop::Visible>(
                     &mut app.world,

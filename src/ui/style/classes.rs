@@ -347,6 +347,7 @@ struct Membership {
     written: u64,
     released: u64,
     pending: bool,
+    deferred_for_exit: bool,
     diagnose: bool,
     initial_reconcile: bool,
     pending_override: TransitionOverride,
@@ -397,6 +398,7 @@ pub fn install_classes(
             written: 0,
             released: 0,
             pending: false,
+            deferred_for_exit: false,
             diagnose: true,
             initial_reconcile: true,
             pending_override: TransitionOverride::Inherit,
@@ -572,6 +574,22 @@ fn prepare_rules(world: &mut World) {
     }
 }
 
+pub(crate) fn remove_class_membership(world: &mut World, entity: Entity) {
+    world.remove::<Membership>(entity);
+}
+
+pub(crate) fn resume_class_reconciliation(world: &mut World, entity: Entity) {
+    if let Some(member) = world.get_mut::<Membership>(entity)
+        && core::mem::take(&mut member.deferred_for_exit)
+        && !member.pending
+    {
+        member.pending = true;
+        if let Some(sheet) = world.resource_mut::<StyleSheet>() {
+            sheet.members_pending.push(entity);
+        }
+    }
+}
+
 pub(crate) fn reconcile_classes(world: &mut World) {
     let Some(sheet) = world.resource::<StyleSheet>() else {
         return;
@@ -600,6 +618,25 @@ pub(crate) fn reconcile_classes(world: &mut World) {
             let Some(member) = world.get::<Membership>(entity) else {
                 continue;
             };
+            let (order, transition) = member
+                .names
+                .iter()
+                .filter_map(|name| sheet.index(name).ok())
+                .map(|index| &sheet.rules[index])
+                .filter(|rule| rule.changed && rule.pending_order > member.pending_order)
+                .max_by_key(|rule| rule.pending_order)
+                .map_or((member.pending_order, member.pending_override), |rule| {
+                    (rule.pending_order, rule.pending_override)
+                });
+            if crate::anim::is_exiting(world, entity) {
+                if let Some(member) = world.get_mut::<Membership>(entity) {
+                    member.deferred_for_exit = true;
+                    member.pending = false;
+                    member.pending_order = order;
+                    member.pending_override = transition;
+                }
+                continue;
+            }
             let explicit = member.explicit | member.inline;
             let previous = member.written | member.released;
             let base = member.base;
@@ -608,14 +645,7 @@ pub(crate) fn reconcile_classes(world: &mut World) {
             let transition = if initial {
                 TransitionOverride::Suppress
             } else {
-                member
-                    .names
-                    .iter()
-                    .filter_map(|name| sheet.index(name).ok())
-                    .map(|index| &sheet.rules[index])
-                    .filter(|rule| rule.changed && rule.pending_order > member.pending_order)
-                    .max_by_key(|rule| rule.pending_order)
-                    .map_or(member.pending_override, |rule| rule.pending_override)
+                transition
             };
             let _transition = TransitionOverrideGuard::enter(transition);
             install_class_transitions(world, entity, core::mem::take(&mut value.transitions));
@@ -725,6 +755,48 @@ mod transition_tests {
             widget: RuleWidget::Any,
             transitions: Cow::Borrowed(&[]),
         }
+    }
+
+    #[test]
+    fn class_changes_wait_for_exit_and_keep_their_transition_scope() {
+        use crate::anim::{EntityPresence, ExitCompletion, PresencePhase, begin_enter, begin_exit};
+        use crate::ui::ComputedRect;
+
+        let mut world = World::new();
+        let entity = world.spawn_empty();
+        world.insert(entity, Style::default());
+        world.insert(entity, ComputedRect(crate::types::Rect::new(0, 0, 24, 24)));
+        install_classes(&mut world, entity, "card", 0, StyleDefaults::default());
+        world
+            .resource_mut::<StyleSheet>()
+            .unwrap()
+            .set("card", radius(3));
+        reconcile_classes(&mut world);
+
+        let mut presence = EntityPresence::default();
+        presence.upsert_ui(PresencePhase::Exit, SNAPPY.slide_px(20, 0));
+        world.insert(entity, presence);
+        assert!(begin_exit(&mut world, entity, ExitCompletion::HideVisible));
+        with_transition(SNAPPY, || {
+            world
+                .resource_mut::<StyleSheet>()
+                .unwrap()
+                .set("card", radius(8))
+        });
+        reconcile_classes(&mut world);
+        assert_eq!(world.get::<Style>(entity).unwrap().border_radius, 3);
+
+        begin_enter(&mut world, entity);
+        reconcile_classes(&mut world);
+        assert_eq!(world.get::<Style>(entity).unwrap().border_radius, 3);
+        assert_eq!(
+            PropertyAnimationPool::effective_target_for(
+                &world,
+                entity,
+                crate::anim::AnimSlot::BorderRadius
+            ),
+            Some(crate::anim::AnimValue::Fixed(8.into()))
+        );
     }
 
     #[test]

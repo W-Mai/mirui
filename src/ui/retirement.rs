@@ -43,6 +43,34 @@ fn contains_active_root(world: &World, target: Entity) -> bool {
     false
 }
 
+/// Retire a subtree after its exit transition, if one can run.
+#[doc(hidden)]
+pub fn retire_or_despawn_subtree(world: &mut World, entity: Entity) {
+    if contains_active_root(world, entity)
+        || !crate::anim::begin_exit(world, entity, crate::anim::ExitCompletion::Despawn)
+    {
+        despawn_subtree(world, entity);
+    }
+}
+
+pub(crate) fn isolate_subtree(world: &mut World, entity: Entity) {
+    world.visit_attached_subtree(entity, |world, node| {
+        crate::core::reactive::cleanup_effects_for(world, node);
+        remove_named_id(world, node);
+        world.remove::<super::layout_binding::LayoutBinding>(node);
+        super::style::remove_class_membership(world, node);
+    });
+}
+
+fn remove_named_id(world: &mut World, entity: Entity) {
+    if let Some(name) = world.remove::<NamedId>(entity)
+        && let Some(map) = world.resource_mut::<IdMap>()
+        && map.get(name.as_str()) == Some(entity)
+    {
+        map.remove(name.as_str());
+    }
+}
+
 pub fn despawn_subtree(world: &mut World, entity: Entity) {
     if !world.is_alive(entity) {
         return;
@@ -76,12 +104,7 @@ pub fn despawn_subtree(world: &mut World, entity: Entity) {
 
         let parent = world.get::<Parent>(current).map(|parent| parent.0);
         world.invalidate_painted_coverage(current);
-        if let Some(name) = world.remove::<NamedId>(current)
-            && let Some(map) = world.resource_mut::<IdMap>()
-            && map.get(name.as_str()) == Some(current)
-        {
-            map.remove(name.as_str());
-        }
+        remove_named_id(world, current);
         crate::core::reactive::cleanup_effects_for(world, current);
         crate::anim::PropertyAnimationPool::retire_entity(world, current);
         world.despawn(current);

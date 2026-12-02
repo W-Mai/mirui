@@ -1,5 +1,7 @@
 use super::mount;
-use crate::anim::{Motion, MotionComponent, Transition};
+use crate::anim::{
+    Animatable, Motion, MotionComponent, MotionPolicy, Presence, TransformState, Transition,
+};
 use crate::ecs::{Entity, World};
 use crate::types::Fixed;
 
@@ -22,6 +24,10 @@ pub enum PageTransition {
         direction: Option<PageDirection>,
     },
     Fade(Transition),
+    Custom {
+        enter: Presence,
+        exit: Presence,
+    },
 }
 
 impl PageTransition {
@@ -33,7 +39,7 @@ impl PageTransition {
         }
     }
 
-    /// Override the container's slide direction. Fade and None have no spatial direction.
+    /// Override the container's horizontal slide direction.
     ///
     /// Without an override, NavigationStack derives direction from its path and PageView enters forward. An active page pair keeps its original direction, including when it reverses.
     pub const fn with_direction(mut self, direction: PageDirection) -> Self {
@@ -44,6 +50,11 @@ impl PageTransition {
             *value = Some(direction);
         }
         self
+    }
+
+    /// Animate each page using its own pose and motion.
+    pub const fn custom(enter: Presence, exit: Presence) -> Self {
+        Self::Custom { enter, exit }
     }
 
     /// Cross-fade complete page groups using the configured offscreen pixel budget.
@@ -63,6 +74,7 @@ pub(crate) struct PagePair {
     direction: Fixed,
     reversed: bool,
     fade: bool,
+    custom: Option<CustomMotion>,
     complete: bool,
 }
 impl crate::ecs::Component for PagePair {}
@@ -71,15 +83,36 @@ impl MotionComponent for PagePair {
     fn motion(&self) -> &Motion {
         &self.motion
     }
-
     fn motion_mut(&mut self) -> &mut Motion {
         &mut self.motion
     }
 }
 
+#[derive(Clone, Copy)]
+struct CustomMotion {
+    enter: Presence,
+    exit: Presence,
+    enter_motion: Motion,
+}
+
+// A wider progress domain preserves the useful range of fixed-point springs.
+const CUSTOM_PROGRESS: Fixed = Fixed::from_int(100);
+
+fn pose_transition(pose: Presence) -> Transition {
+    if pose.has_any() {
+        pose.transition
+    } else {
+        Transition::immediate()
+    }
+}
+
 impl PagePair {
     fn finished(self) -> bool {
-        self.complete || self.motion.is_done()
+        self.complete
+            || (self.motion.is_done()
+                && self
+                    .custom
+                    .is_none_or(|custom| custom.enter_motion.is_done()))
     }
 
     fn progress(self) -> Fixed {
@@ -107,38 +140,69 @@ pub(crate) fn begin(
     transition: PageTransition,
     forward: bool,
 ) -> bool {
-    let (config, forward) = match transition {
-        PageTransition::None => return false,
-        PageTransition::Slide { motion, direction } => (
-            motion,
-            direction.map_or(forward, |direction| direction == PageDirection::Forward),
-        ),
-        PageTransition::Fade(config) => (config, forward),
-    };
-    if config.is_immediate()
-        || from == to
+    if from == to
+        || world.resource::<MotionPolicy>() == Some(&MotionPolicy::Reduced)
         || !mount::attached(world, container, from)
         || !mount::attached(world, container, to)
         || world.get::<crate::ui::ComputedRect>(from).is_none()
     {
         return false;
     }
+    let (config, forward, custom) = match transition {
+        PageTransition::None => return false,
+        PageTransition::Slide { motion, direction } => (
+            motion,
+            direction.map_or(forward, |direction| direction == PageDirection::Forward),
+            None,
+        ),
+        PageTransition::Fade(config) => (config, forward, None),
+        PageTransition::Custom { enter, exit } => {
+            let enter_config = pose_transition(enter);
+            (
+                pose_transition(exit),
+                forward,
+                Some(CustomMotion {
+                    enter,
+                    exit,
+                    enter_motion: enter_config.motion(Fixed::ZERO, CUSTOM_PROGRESS),
+                }),
+            )
+        }
+    };
+    if config.is_immediate()
+        && custom.is_none_or(|custom| pose_transition(custom.enter).is_immediate())
+    {
+        return false;
+    }
     let motion = PagePair {
         from,
         to,
-        motion: config.motion(Fixed::ZERO, Fixed::ONE),
+        motion: config.motion(
+            Fixed::ZERO,
+            if custom.is_some() {
+                CUSTOM_PROGRESS
+            } else {
+                Fixed::ONE
+            },
+        ),
         transition: config,
         direction: if forward { Fixed::ONE } else { -Fixed::ONE },
         reversed: false,
         fade: matches!(transition, PageTransition::Fade(_)),
+        custom,
         complete: false,
     };
     world.insert(container, motion);
     mount::present(world, from);
     mount::present(world, to);
     if world.is_alive(container) {
-        if motion.fade {
-            prepare_fade(world, motion);
+        prepare_fade(world, motion);
+        if let Some(custom) = motion.custom {
+            for (page, pose) in [(from, custom.exit), (to, custom.enter)] {
+                if pose.has_transform() && world.is_alive(page) {
+                    world.insert(page, crate::ui::widgets::TransformOrigin::CENTRE);
+                }
+            }
         }
         apply(world, motion);
         world.invalidate(container);
@@ -147,14 +211,18 @@ pub(crate) fn begin(
 }
 
 fn prepare_fade(world: &mut World, motion: PagePair) {
-    for (page, required, opacity) in [(motion.from, motion.to, 0), (motion.to, motion.from, 255)] {
-        if !world.is_alive(page) {
+    let [from, to] = offscreen_pages(motion);
+    for (page, required, opacity) in [(from, to, 0), (to, from, 255)] {
+        let Some(page) = page.filter(|&page| world.is_alive(page)) else {
             continue;
-        }
+        };
         world.insert(page, crate::ui::OffscreenRender::new());
         world.insert(
             page,
-            crate::ui::offscreen::CompositeFallback { required, opacity },
+            crate::ui::offscreen::CompositeFallback {
+                required: required.unwrap_or(page),
+                opacity,
+            },
         );
     }
 }
@@ -178,19 +246,23 @@ pub(crate) fn redirect(world: &mut World, container: Entity, target: Option<Enti
         return false;
     }
     motion.reversed = reversed;
-    motion.transition.retarget(
-        &mut motion.motion,
-        if reversed { Fixed::ZERO } else { Fixed::ONE },
-    );
-    if motion.fade {
-        let motion = *motion;
-        redirect_fade(world, motion);
+    let mut target = if reversed { Fixed::ZERO } else { Fixed::ONE };
+    if let Some(custom) = &mut motion.custom {
+        target = if reversed {
+            Fixed::ZERO
+        } else {
+            CUSTOM_PROGRESS
+        };
+        pose_transition(custom.enter).retarget(&mut custom.enter_motion, target);
     }
+    motion.transition.retarget(&mut motion.motion, target);
+    let motion = *motion;
+    redirect_fade(world, motion);
     true
 }
 
 fn redirect_fade(world: &mut World, motion: PagePair) {
-    for page in [motion.from, motion.to] {
+    for page in offscreen_pages(motion).into_iter().flatten() {
         if let Some(fallback) = world.get_mut::<crate::ui::offscreen::CompositeFallback>(page) {
             fallback.opacity = if page == motion.destination() { 255 } else { 0 };
         }
@@ -216,16 +288,42 @@ pub(crate) fn cancel(world: &mut World, container: Entity) {
     if let Some(motion) = world.remove::<PagePair>(container) {
         mount::offset(world, motion.from, Fixed::ZERO);
         mount::offset(world, motion.to, Fixed::ZERO);
-        if motion.fade {
-            for page in [motion.from, motion.to] {
-                world.remove::<crate::ui::OffscreenRender>(page);
-                world.remove::<crate::ui::offscreen::CompositeFallback>(page);
+        if let Some(custom) = motion.custom {
+            for (page, pose) in [(motion.from, custom.exit), (motion.to, custom.enter)] {
+                if pose.has_transform() {
+                    world.remove::<crate::ui::widgets::TransformOrigin>(page);
+                }
             }
+        }
+        for page in offscreen_pages(motion).into_iter().flatten() {
+            world.remove::<crate::ui::OffscreenRender>(page);
+            world.remove::<crate::ui::offscreen::CompositeFallback>(page);
         }
     }
 }
 
 fn apply(world: &mut World, motion: PagePair) {
+    if let Some(custom) = motion.custom {
+        let progress = |value: Motion| {
+            if motion.complete {
+                if motion.reversed {
+                    Fixed::ZERO
+                } else {
+                    Fixed::ONE
+                }
+            } else {
+                value.value() / CUSTOM_PROGRESS
+            }
+        };
+        apply_pose(world, motion.from, custom.exit, progress(motion.motion));
+        apply_pose(
+            world,
+            motion.to,
+            custom.enter,
+            Fixed::ONE - progress(custom.enter_motion),
+        );
+        return;
+    }
     let progress = motion.progress();
     if motion.fade {
         let opacity = ((progress * 255).to_int()).clamp(0, 255) as u8;
@@ -242,6 +340,32 @@ fn apply(world: &mut World, motion: PagePair) {
     }
     mount::offset(world, motion.from, -progress * motion.direction);
     mount::offset(world, motion.to, (Fixed::ONE - progress) * motion.direction);
+}
+
+fn apply_pose(world: &mut World, page: Entity, pose: Presence, progress: Fixed) {
+    if pose.has_transform() {
+        let resting = TransformState::default();
+        let target = pose.transform_pose(resting);
+        let state = TransformState {
+            tx: Fixed::lerp(resting.tx, target.tx, progress),
+            ty: Fixed::lerp(resting.ty, target.ty, progress),
+            sx: Fixed::lerp(resting.sx, target.sx, progress),
+            sy: Fixed::lerp(resting.sy, target.sy, progress),
+            rotate_deg: Fixed::lerp(resting.rotate_deg, target.rotate_deg, progress),
+        };
+        if let Some(mut widget) = world.widget_mut(page) {
+            widget.set::<crate::ui::property::prop::Transform>(state.compose().0);
+        }
+    }
+    if let Some(opacity) = pose.opacity_value()
+        && let Some(offscreen) = world.get_mut::<crate::ui::OffscreenRender>(page)
+    {
+        let opacity = u8::lerp(255, opacity, progress);
+        if offscreen.opacity != opacity {
+            offscreen.opacity = opacity;
+            world.invalidate_visual(page);
+        }
+    }
 }
 
 pub(crate) fn advance<T: crate::ecs::Component>(
@@ -275,21 +399,39 @@ fn step(world: &World, container: Entity, mut motion: PagePair, dt: u16) -> Opti
     } else if !mount::attached(world, container, motion.from) {
         motion.reversed = false;
         motion.complete = true;
+    } else if world.resource::<MotionPolicy>() == Some(&MotionPolicy::Reduced) {
+        motion.complete = true;
     } else if world.get::<crate::ui::ComputedRect>(motion.to).is_none() {
         return None;
-    } else if motion.fade && !fade_ready(world, motion) {
+    } else if !fade_ready(world, motion) {
         crate::warn!("page fade outputs are unavailable; completing the switch without animation");
         motion.complete = true;
     } else {
         crate::anim::generated::advance_motion(&mut motion, dt);
+        if let Some(custom) = &mut motion.custom {
+            custom.enter_motion.tick(dt);
+        }
     }
     Some(motion)
 }
 
+fn offscreen_pages(motion: PagePair) -> [Option<Entity>; 2] {
+    if let Some(custom) = motion.custom {
+        [
+            custom.exit.opacity_value().map(|_| motion.from),
+            custom.enter.opacity_value().map(|_| motion.to),
+        ]
+    } else if motion.fade {
+        [Some(motion.from), Some(motion.to)]
+    } else {
+        [None, None]
+    }
+}
+
 fn fade_ready(world: &World, motion: PagePair) -> bool {
-    world
-        .resource::<crate::ui::Outputs<crate::ui::WidgetTexture>>()
-        .is_some_and(|outputs| {
-            outputs.get(motion.from).is_some() && outputs.get(motion.to).is_some()
-        })
+    let outputs = world.resource::<crate::ui::Outputs<crate::ui::WidgetTexture>>();
+    offscreen_pages(motion)
+        .into_iter()
+        .flatten()
+        .all(|page| outputs.is_some_and(|outputs| outputs.get(page).is_some()))
 }

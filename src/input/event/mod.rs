@@ -370,6 +370,9 @@ pub(crate) fn retire_subtree_interaction(world: &mut World, root: Entity) {
 }
 
 pub(crate) fn entity_or_ancestor_disabled(world: &World, entity: Entity) -> bool {
+    if crate::anim::is_exiting_in_tree(world, entity) {
+        return true;
+    }
     let mut cur = Some(entity);
     while let Some(e) = cur {
         if matches!(world.get::<UserState>(e), Some(UserState::Disabled))
