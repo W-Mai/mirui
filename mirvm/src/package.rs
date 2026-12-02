@@ -37,6 +37,17 @@ pub enum PackageError {
     InvalidImage(&'static str),
     AlreadyBundled,
     DuplicateAsset(String),
+    UnexpectedAssetChunk {
+        name: String,
+        expected: mirx::ChunkType,
+        actual: Option<mirx::ChunkType>,
+    },
+    AmbiguousAssetChunk {
+        name: String,
+        expected: mirx::ChunkType,
+        count: usize,
+    },
+    UnsupportedIndexedImage(String),
 }
 
 impl fmt::Display for PackageError {
@@ -54,6 +65,32 @@ impl fmt::Display for PackageError {
                 "MRVM module already contains BundleAssets entries; pass unbundled bytecode to ModulePackage"
             ),
             Self::DuplicateAsset(name) => write!(f, "duplicate bundled asset name: {name}"),
+            Self::UnexpectedAssetChunk {
+                name,
+                expected,
+                actual,
+            } => match actual {
+                Some(actual) => write!(
+                    f,
+                    "MIRX asset `{name}` expected {expected:?} chunk, found {actual:?}"
+                ),
+                None => write!(
+                    f,
+                    "MIRX asset `{name}` does not contain a {expected:?} chunk"
+                ),
+            },
+            Self::AmbiguousAssetChunk {
+                name,
+                expected,
+                count,
+            } => write!(
+                f,
+                "MIRX asset `{name}` contains {count} {expected:?} chunks; expected exactly 1"
+            ),
+            Self::UnsupportedIndexedImage(name) => write!(
+                f,
+                "MIRX image asset `{name}` uses an indexed color format, which is not yet supported in ModulePackage"
+            ),
         }
     }
 }
@@ -176,6 +213,97 @@ enum PackagedAsset {
         name: String,
         scene: mirx::scene::Scene,
     },
+    MirxImage {
+        name: String,
+        mirx_bytes: Vec<u8>,
+    },
+    MirxFont {
+        name: String,
+        size_hint: u16,
+        mirx_bytes: Vec<u8>,
+    },
+    MirxVector {
+        name: String,
+        mirx_bytes: Vec<u8>,
+    },
+}
+
+enum ResolvedMirxAsset<'a> {
+    Chunk(mirx::ChunkRef<'a>),
+    FlatImage(mirx::image::ImageView<'a>),
+}
+
+fn resolve_mirx_asset<'a>(
+    name: &str,
+    expected: mirx::ChunkType,
+    mirx_bytes: &'a [u8],
+) -> Result<ResolvedMirxAsset<'a>, PackageError> {
+    let reader = mirx::Reader::open(mirx_bytes)?;
+    if let Some(flat) = reader.flat_image() {
+        if expected != mirx::ChunkType::IMAGE {
+            return Err(PackageError::UnexpectedAssetChunk {
+                name: String::from(name),
+                expected,
+                actual: Some(mirx::ChunkType::IMAGE),
+            });
+        }
+        if flat.format().indexed_bit_depth().is_some() {
+            return Err(PackageError::UnsupportedIndexedImage(String::from(name)));
+        }
+        return Ok(ResolvedMirxAsset::FlatImage(flat));
+    }
+
+    let mut matched: Option<mirx::ChunkRef<'a>> = None;
+    let mut match_count: usize = 0;
+    for chunk in reader.chunks() {
+        if chunk.chunk_type() == expected {
+            match_count += 1;
+            if matched.is_none() {
+                matched = Some(chunk);
+            }
+        }
+    }
+
+    match match_count {
+        0 => {
+            let actual = reader
+                .primary()?
+                .map(|c| c.chunk_type())
+                .or_else(|| reader.chunks().next().map(|c| c.chunk_type()));
+            Err(PackageError::UnexpectedAssetChunk {
+                name: String::from(name),
+                expected,
+                actual,
+            })
+        }
+        1 => {
+            let chunk = matched.expect("match_count == 1");
+            if expected == mirx::ChunkType::IMAGE {
+                let image = chunk
+                    .image()
+                    .map_err(|_| PackageError::InvalidImage("invalid MIRX image payload"))?
+                    .ok_or_else(|| PackageError::UnexpectedAssetChunk {
+                        name: String::from(name),
+                        expected,
+                        actual: Some(chunk.chunk_type()),
+                    })?;
+                if image
+                    .surface()
+                    .sample_layout()
+                    .color_format()
+                    .is_some_and(|fmt| fmt.indexed_bit_depth().is_some())
+                {
+                    return Err(PackageError::UnsupportedIndexedImage(String::from(name)));
+                }
+            }
+            Ok(ResolvedMirxAsset::Chunk(chunk))
+        }
+        count => Err(PackageError::AmbiguousAssetChunk {
+            name: String::from(name),
+            expected,
+            count,
+        }),
+    }
 }
 
 /// Builder that packages compiled `MRVM` bytecode and optional co-packaged `mirx`
@@ -294,6 +422,42 @@ impl ModulePackage {
         self.with_vector(name, mirx::scene::Scene::from_ops(alloc::vec![op]))
     }
 
+    /// Graft a pre-encoded `.mirx` image container (flat or chunked) directly
+    /// into this bundle as `ChunkType::IMAGE` without decoding or re-encoding.
+    pub fn with_mirx_image(mut self, name: impl Into<String>, mirx_bytes: Vec<u8>) -> Self {
+        self.assets.push(PackagedAsset::MirxImage {
+            name: name.into(),
+            mirx_bytes,
+        });
+        self
+    }
+
+    /// Graft a pre-encoded `.mirx` font container directly into this bundle as
+    /// `ChunkType::FONT` with nominal pixel `size_hint` without re-encoding.
+    pub fn with_mirx_font(
+        mut self,
+        name: impl Into<String>,
+        size_hint: u16,
+        mirx_bytes: Vec<u8>,
+    ) -> Self {
+        self.assets.push(PackagedAsset::MirxFont {
+            name: name.into(),
+            size_hint,
+            mirx_bytes,
+        });
+        self
+    }
+
+    /// Graft a pre-encoded `.mirx` vector container directly into this bundle
+    /// as `ChunkType::VECTOR` without decoding or re-encoding.
+    pub fn with_mirx_vector(mut self, name: impl Into<String>, mirx_bytes: Vec<u8>) -> Self {
+        self.assets.push(PackagedAsset::MirxVector {
+            name: name.into(),
+            mirx_bytes,
+        });
+        self
+    }
+
     /// Encode this module and all attached assets into a complete `.mirx` file
     /// with `ChunkType::MODULE` as its primary chunk.
     pub fn encode_mirx(self) -> Result<Vec<u8>, PackageError> {
@@ -315,6 +479,29 @@ impl ModulePackage {
             return Err(PackageError::AlreadyBundled);
         }
 
+        // Pre-resolve and validate grafted `.mirx` assets before writing `BundleAssets`.
+        let mut resolved_mirx: Vec<Option<ResolvedMirxAsset<'_>>> =
+            Vec::with_capacity(self.assets.len());
+        for asset in &self.assets {
+            let resolved = match asset {
+                PackagedAsset::MirxImage { name, mirx_bytes } => Some(resolve_mirx_asset(
+                    name,
+                    mirx::ChunkType::IMAGE,
+                    mirx_bytes,
+                )?),
+                PackagedAsset::MirxFont {
+                    name, mirx_bytes, ..
+                } => Some(resolve_mirx_asset(name, mirx::ChunkType::FONT, mirx_bytes)?),
+                PackagedAsset::MirxVector { name, mirx_bytes } => Some(resolve_mirx_asset(
+                    name,
+                    mirx::ChunkType::VECTOR,
+                    mirx_bytes,
+                )?),
+                _ => None,
+            };
+            resolved_mirx.push(resolved);
+        }
+
         // Chunk 0 is MODULE; subsequent chunks are numbered 1, 2, ... in push order.
         let mut entries: Vec<(BundleAssetKind, &str, u16, u16)> = Vec::new();
         let mut next_chunk_idx: u16 = 1;
@@ -328,9 +515,16 @@ impl ModulePackage {
             let (kind, name, size_hint) = match asset {
                 PackagedAsset::Font {
                     name, size_hint, ..
+                }
+                | PackagedAsset::MirxFont {
+                    name, size_hint, ..
                 } => (BundleAssetKind::Font, name.as_str(), *size_hint),
-                PackagedAsset::Image { name, .. } => (BundleAssetKind::Image, name.as_str(), 0),
-                PackagedAsset::Vector { name, .. } => (BundleAssetKind::Vector, name.as_str(), 0),
+                PackagedAsset::Image { name, .. } | PackagedAsset::MirxImage { name, .. } => {
+                    (BundleAssetKind::Image, name.as_str(), 0)
+                }
+                PackagedAsset::Vector { name, .. } | PackagedAsset::MirxVector { name, .. } => {
+                    (BundleAssetKind::Vector, name.as_str(), 0)
+                }
             };
             if entries.iter().any(|(k, n, _, _)| *k == kind && *n == name) {
                 return Err(PackageError::DuplicateAsset(String::from(name)));
@@ -356,7 +550,7 @@ impl ModulePackage {
             doc.push_meta(&Meta::from_entries(meta_entries))?;
         }
 
-        for asset in &self.assets {
+        for (asset, grafted) in self.assets.iter().zip(resolved_mirx) {
             match asset {
                 PackagedAsset::Font { font, .. } => {
                     doc.push_font(font)?;
@@ -382,6 +576,18 @@ impl ModulePackage {
                 }
                 PackagedAsset::Vector { scene, .. } => {
                     doc.push_vector(scene)?;
+                }
+                PackagedAsset::MirxImage { .. }
+                | PackagedAsset::MirxFont { .. }
+                | PackagedAsset::MirxVector { .. } => {
+                    match grafted.expect("pre-resolved MIRX asset") {
+                        ResolvedMirxAsset::Chunk(chunk) => {
+                            doc.push_chunk_ref(chunk)?;
+                        }
+                        ResolvedMirxAsset::FlatImage(flat) => {
+                            doc.push_image(&flat)?;
+                        }
+                    }
                 }
             }
         }

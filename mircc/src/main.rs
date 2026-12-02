@@ -2,12 +2,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use mircc::Compiler;
+use mircc::pack::{DirectPackRequest, PackOptions, pack_direct, pack_manifest};
 use mirvm::{CapabilityMask, ModulePackage, inspect_mirx, inspect_mrvm};
 
 fn print_usage() {
     eprintln!(
         "Usage:\n  \
          mircc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
+         mircc pack <mirvm.toml> [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--icu <bin>] [--cache-dir <dir>] [--no-cache] [--offline]\n  \
+         mircc pack <input.rs> [--image <name>=<file.mirx>]... [--font <name>:<size>=<file.mirx>]... [--vector <name>=<file.mirx>]... [--i18n <locale>=<file.toml|json>]... [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
          mircc check <input.rs>\n  \
          mircc inspect <input.mirx|input.mrvm>\n  \
          mircc --version"
@@ -23,6 +26,7 @@ fn main() -> ExitCode {
 
     match cmd {
         "compile" => run_compile(&args[1..]),
+        "pack" => run_pack(&args[1..]),
         "check" => run_check(&args[1..]),
         "inspect" => run_inspect(&args[1..]),
         "-V" | "--version" => {
@@ -195,6 +199,200 @@ fn run_compile(args: &[String]) -> ExitCode {
                 written.join(" + "),
                 output.summary.function_count,
                 output.summary.blueprint_count,
+            );
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse_kv_path(raw: &str, flag: &str) -> Result<(String, PathBuf), String> {
+    let Some((key, val)) = raw.split_once('=') else {
+        return Err(format!("`{flag}` expects `<name>=<path>`, got `{raw}`"));
+    };
+    if key.is_empty() || val.is_empty() {
+        return Err(format!(
+            "`{flag}` expects non-empty `<name>=<path>`, got `{raw}`"
+        ));
+    }
+    Ok((key.to_string(), PathBuf::from(val)))
+}
+
+fn parse_font_arg(raw: &str) -> Result<(String, u16, PathBuf), String> {
+    let Some((lhs, path)) = raw.split_once('=') else {
+        return Err(format!(
+            "`--font` expects `<name>:<size>=<file.mirx>`, got `{raw}`"
+        ));
+    };
+    let Some((name, size_str)) = lhs.split_once(':') else {
+        return Err(format!(
+            "`--font` expects `<name>:<size>=<file.mirx>`, got `{raw}`"
+        ));
+    };
+    let size = size_str
+        .parse::<u16>()
+        .map_err(|_| format!("`--font` size must be a positive integer, got `{size_str}`"))?;
+    if name.is_empty() || size == 0 || path.is_empty() {
+        return Err(format!(
+            "`--font` expects non-empty `<name>:<size>=<file.mirx>`, got `{raw}`"
+        ));
+    }
+    Ok((name.to_string(), size, PathBuf::from(path)))
+}
+
+fn run_pack(args: &[String]) -> ExitCode {
+    let Some(input) = args.first() else {
+        eprintln!("mircc pack requires <mirvm.toml> or <input.rs>");
+        return ExitCode::FAILURE;
+    };
+    if input.starts_with('-') {
+        eprintln!("mircc pack requires <mirvm.toml> or <input.rs> before options");
+        return ExitCode::FAILURE;
+    }
+    let input_path = PathBuf::from(input);
+    let is_manifest = input_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("toml"));
+
+    let mut opts = PackOptions::default();
+    let mut images: Vec<(String, PathBuf)> = Vec::new();
+    let mut fonts: Vec<(String, u16, PathBuf)> = Vec::new();
+    let mut vectors: Vec<(String, PathBuf)> = Vec::new();
+    let mut i18n: Vec<(String, PathBuf)> = Vec::new();
+
+    let mut i = 1;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        match flag {
+            "--out-mirx" => match take_flag_value(args, &mut i, flag) {
+                Ok(v) => opts.out_mirx = Some(PathBuf::from(v)),
+                Err(msg) => {
+                    eprintln!("error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            "--out-bind" => match take_flag_value(args, &mut i, flag) {
+                Ok(v) => opts.out_bind = Some(PathBuf::from(v)),
+                Err(msg) => {
+                    eprintln!("error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            "--no-bind" => opts.no_bind = true,
+            "--name" => match take_flag_value(args, &mut i, flag) {
+                Ok(v) => opts.module_name_override = Some(v.to_string()),
+                Err(msg) => {
+                    eprintln!("error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            "--icu" => match take_flag_value(args, &mut i, flag) {
+                Ok(v) => opts.icu_bin = Some(PathBuf::from(v)),
+                Err(msg) => {
+                    eprintln!("error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            "--cache-dir" => match take_flag_value(args, &mut i, flag) {
+                Ok(v) => opts.cache_dir = Some(PathBuf::from(v)),
+                Err(msg) => {
+                    eprintln!("error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            "--no-cache" => opts.no_cache = true,
+            "--offline" => opts.offline = true,
+            "--image" => {
+                match take_flag_value(args, &mut i, flag).and_then(|v| parse_kv_path(v, flag)) {
+                    Ok(pair) => images.push(pair),
+                    Err(msg) => {
+                        eprintln!("error: {msg}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            "--vector" => {
+                match take_flag_value(args, &mut i, flag).and_then(|v| parse_kv_path(v, flag)) {
+                    Ok(pair) => vectors.push(pair),
+                    Err(msg) => {
+                        eprintln!("error: {msg}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            "--font" => match take_flag_value(args, &mut i, flag).and_then(parse_font_arg) {
+                Ok(triple) => fonts.push(triple),
+                Err(msg) => {
+                    eprintln!("error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            "--i18n" => {
+                match take_flag_value(args, &mut i, flag).and_then(|v| parse_kv_path(v, flag)) {
+                    Ok(pair) => i18n.push(pair),
+                    Err(msg) => {
+                        eprintln!("error: {msg}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            unknown => {
+                eprintln!("unknown option `{unknown}`");
+                return ExitCode::FAILURE;
+            }
+        }
+        i += 1;
+    }
+
+    let result = if is_manifest {
+        if !images.is_empty() || !fonts.is_empty() || !vectors.is_empty() || !i18n.is_empty() {
+            eprintln!(
+                "error: `--image`/`--font`/`--vector`/`--i18n` are only valid in direct `<input.rs>` mode; declare assets in `{}`",
+                input_path.display()
+            );
+            return ExitCode::FAILURE;
+        }
+        pack_manifest(&input_path, &opts)
+    } else {
+        if opts.icu_bin.is_some() || opts.cache_dir.is_some() || opts.no_cache || opts.offline {
+            eprintln!(
+                "error: `--icu`/`--cache-dir`/`--no-cache`/`--offline` require a manifest `<mirvm.toml>`"
+            );
+            return ExitCode::FAILURE;
+        }
+        pack_direct(&DirectPackRequest {
+            entry: input_path.clone(),
+            images,
+            fonts,
+            vectors,
+            i18n,
+            options: opts,
+        })
+    };
+
+    match result {
+        Ok(out) => {
+            let mut written = vec![format!(
+                "{} ({} B)",
+                out.out_mirx.display(),
+                out.mirx_bytes_len
+            )];
+            if let Some(bind) = &out.out_bind {
+                written.push(bind.display().to_string());
+            }
+            println!(
+                "packed {} -> {} ({} fns, {} blueprints, {} assets, icu: {} runs / {} cache hits)",
+                input_path.display(),
+                written.join(" + "),
+                out.summary.function_count,
+                out.summary.blueprint_count,
+                out.asset_count,
+                out.icu_invocations,
+                out.cache_hits,
             );
             ExitCode::SUCCESS
         }

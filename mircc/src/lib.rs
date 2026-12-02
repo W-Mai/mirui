@@ -19,6 +19,8 @@ pub mod bindgen;
 pub mod error;
 pub mod graph;
 pub mod lower;
+#[cfg(feature = "pack")]
+pub mod pack;
 pub mod subset;
 
 use std::collections::BTreeMap;

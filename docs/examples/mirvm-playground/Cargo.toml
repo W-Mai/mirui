@@ -10,7 +10,7 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 mirui = { path = "../../..", features = ["std"] }
 mirvm = { path = "../../../mirvm", features = ["std"] }
-mircc = { path = "../../../mircc" }
+mircc = { path = "../../../mircc", default-features = false }
 mirx = { path = "../../../mirx" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

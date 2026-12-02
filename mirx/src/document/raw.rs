@@ -249,6 +249,19 @@ impl<'a> Document<'a> {
         self.replace_raw_at(index, payload, policy)
     }
 
+    /// Appends one validated chunk from a [`crate::ChunkRef`] without decoding
+    /// or re-encoding its payload, preserving its exact payload bytes and flags.
+    ///
+    /// A FLAT document is promoted atomically before the append.
+    pub fn push_chunk_ref(&mut self, chunk: crate::ChunkRef<'a>) -> Result<ChunkId, EditError> {
+        self.push_raw(RawChunkInput {
+            chunk_type: chunk.chunk_type(),
+            flags: chunk.flags(),
+            payload: PayloadInput::Borrowed(chunk.payload()),
+            policy: RawChunkPolicy::infer(),
+        })
+    }
+
     /// Appends one encoded chunk without copying its payload bytes.
     ///
     /// A FLAT document is promoted atomically before the append. The returned

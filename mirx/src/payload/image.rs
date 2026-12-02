@@ -357,6 +357,13 @@ impl crate::image::ImageSource for ImageAsset<'_> {
     }
 }
 
+impl crate::image::ImageSource for ImageView<'_> {
+    fn view(&self) -> Result<SurfaceView<'_>, ImagePayloadError> {
+        let planes = ImagePlanes::new(self.meta, self.main, self.extra)?;
+        Ok(ImagePayloadPlan::from_planes(planes)?.surface())
+    }
+}
+
 /// Borrowed view over validated MIRX image planes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ImageView<'a> {

@@ -1,0 +1,485 @@
+//! `mircc pack`: declarative `.mirx` module bundling with zero-reencode asset
+//! grafting, automatic charset extraction, and optional `W-Mai/icu` transcoding.
+
+mod icu;
+pub mod manifest;
+mod sha256;
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use mirui::core::i18n::Locale;
+use mirvm::format::{CapabilityMask, VerifyLimits, verify_module};
+use mirvm::{ModulePackage, PackageError};
+
+use crate::{CompileError, CompiledSummary, Compiler};
+use icu::IcuRunner;
+use manifest::{Manifest, load_i18n_file, parse_locale, resolve_rel};
+
+/// Options controlling `mircc pack` output paths, cache directory, and `icu` binary discovery.
+#[derive(Clone, Debug, Default)]
+pub struct PackOptions {
+    pub out_mirx: Option<PathBuf>,
+    pub out_bind: Option<PathBuf>,
+    pub no_bind: bool,
+    pub icu_bin: Option<PathBuf>,
+    pub cache_dir: Option<PathBuf>,
+    pub no_cache: bool,
+    pub offline: bool,
+    pub module_name_override: Option<String>,
+}
+
+/// Direct (non-manifest) single-file packaging request for pre-encoded `.mirx` assets.
+#[derive(Clone, Debug)]
+pub struct DirectPackRequest {
+    pub entry: PathBuf,
+    pub images: Vec<(String, PathBuf)>,
+    pub fonts: Vec<(String, u16, PathBuf)>,
+    pub vectors: Vec<(String, PathBuf)>,
+    pub i18n: Vec<(String, PathBuf)>,
+    pub options: PackOptions,
+}
+
+/// Summary returned after successfully packing a `.mirx` module bundle.
+#[derive(Debug)]
+pub struct PackOutput {
+    pub out_mirx: PathBuf,
+    pub out_bind: Option<PathBuf>,
+    pub mrvm_bytes_len: usize,
+    pub mirx_bytes_len: usize,
+    pub asset_count: usize,
+    pub icu_invocations: usize,
+    pub cache_hits: usize,
+    pub summary: CompiledSummary,
+}
+
+/// Errors produced by `mircc pack`.
+#[derive(Debug)]
+pub enum PackError {
+    Io {
+        path: PathBuf,
+        message: String,
+    },
+    Manifest(String),
+    Compile(CompileError),
+    Package(PackageError),
+    MissingIcu,
+    OfflineCacheMiss {
+        asset: String,
+    },
+    IcuFailed {
+        asset: String,
+        command: String,
+        exit_code: Option<i32>,
+        stderr: String,
+    },
+}
+
+impl fmt::Display for PackError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, message } => write!(f, "I/O error on `{}`: {message}", path.display()),
+            Self::Manifest(msg) => write!(f, "invalid pack manifest: {msg}"),
+            Self::Compile(err) => write!(f, "compile failed: {err}"),
+            Self::Package(err) => write!(f, "MIRX packaging failed: {err}"),
+            Self::MissingIcu => write!(
+                f,
+                "`icu` binary not found in PATH (required to transcode raw media assets). \
+                 Install via `cargo install icu_tool`, pass `--icu <path>` (or set `MIRCC_ICU`), \
+                 or reference pre-encoded `mirx = \"...\"` assets instead."
+            ),
+            Self::OfflineCacheMiss { asset } => write!(
+                f,
+                "offline mode enabled and no cached `.mirx` found for raw asset `{asset}`"
+            ),
+            Self::IcuFailed {
+                asset,
+                command,
+                exit_code,
+                stderr,
+            } => {
+                write!(
+                    f,
+                    "`icu` failed for asset `{asset}` (exit {:?}, cmd: {command})",
+                    exit_code
+                )?;
+                if !stderr.is_empty() {
+                    write!(f, ": {stderr}")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl std::error::Error for PackError {}
+
+impl From<CompileError> for PackError {
+    fn from(value: CompileError) -> Self {
+        Self::Compile(value)
+    }
+}
+
+impl From<PackageError> for PackError {
+    fn from(value: PackageError) -> Self {
+        Self::Package(value)
+    }
+}
+
+/// Extract a sorted, deduplicated UTF-8 character set from a compiled `MRVM`
+/// module's string pool, co-packaged i18n entries, and optional `extra_chars`.
+pub fn extract_auto_charset(
+    mrvm_bytes: &[u8],
+    i18n_entries: &[(Locale, String, String)],
+    extra_chars: Option<&str>,
+) -> Result<String, PackError> {
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    let view = verify_module(mrvm_bytes, &limits).map_err(PackageError::Verify)?;
+
+    let mut chars = BTreeSet::new();
+    for idx in 0..view.string_count() {
+        if let Some(s) = view.get_str(idx) {
+            for ch in s.chars() {
+                if !matches!(ch, '\r' | '\n') {
+                    chars.insert(ch);
+                }
+            }
+        }
+    }
+    for (_, _, val) in i18n_entries {
+        for ch in val.chars() {
+            if !matches!(ch, '\r' | '\n') {
+                chars.insert(ch);
+            }
+        }
+    }
+    if let Some(extra) = extra_chars {
+        for ch in extra.chars() {
+            if !matches!(ch, '\r' | '\n') {
+                chars.insert(ch);
+            }
+        }
+    }
+    if chars.is_empty() {
+        chars.insert(' ');
+    }
+    Ok(chars.into_iter().collect())
+}
+
+fn normalize_charset(raw: &str, extra: Option<&str>) -> String {
+    let mut chars = BTreeSet::new();
+    for ch in raw.chars() {
+        if !matches!(ch, '\r' | '\n') {
+            chars.insert(ch);
+        }
+    }
+    if let Some(extra) = extra {
+        for ch in extra.chars() {
+            if !matches!(ch, '\r' | '\n') {
+                chars.insert(ch);
+            }
+        }
+    }
+    if chars.is_empty() {
+        chars.insert(' ');
+    }
+    chars.into_iter().collect()
+}
+
+fn write_output_file(path: &Path, bytes: &[u8]) -> Result<(), PackError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|err| PackError::Io {
+            path: parent.to_path_buf(),
+            message: err.to_string(),
+        })?;
+    }
+    std::fs::write(path, bytes).map_err(|err| PackError::Io {
+        path: path.to_path_buf(),
+        message: err.to_string(),
+    })
+}
+
+/// Pack a declarative `mirvm.toml` manifest into a self-contained `.mirx` module bundle.
+pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOutput, PackError> {
+    if opts.no_bind && opts.out_bind.is_some() {
+        return Err(PackError::Manifest(
+            "`--no-bind` cannot be combined with `--out-bind`".to_string(),
+        ));
+    }
+
+    let manifest = Manifest::from_file(manifest_path)?;
+    let base_dir = manifest_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+
+    let entry_path = resolve_rel(base_dir, &manifest.module.entry);
+    let module_name = opts
+        .module_name_override
+        .clone()
+        .or_else(|| manifest.module.name.clone());
+
+    let mut compiler = Compiler::new();
+    if let Some(name) = module_name {
+        compiler = compiler.with_module_name(name);
+    }
+    let compiled = compiler.compile_file(&entry_path)?;
+    let mrvm_bytes_len = compiled.mrvm_bytes.len();
+
+    // 1. Load i18n tables in deterministic locale + key order.
+    let mut i18n_entries: Vec<(Locale, String, String)> = Vec::new();
+    for (loc_tag, rel_path) in &manifest.i18n {
+        let locale = parse_locale(loc_tag)?;
+        let full_path = resolve_rel(base_dir, rel_path);
+        let map = load_i18n_file(&full_path)?;
+        for (k, v) in map {
+            i18n_entries.push((locale, k, v));
+        }
+    }
+
+    // 2. Prepare lazy `icu` runner only when raw sources exist.
+    let cache_dir = if opts.no_cache {
+        None
+    } else {
+        Some(
+            opts.cache_dir
+                .clone()
+                .unwrap_or_else(|| base_dir.join(".mircc-cache")),
+        )
+    };
+    let mut icu = IcuRunner::new(opts.icu_bin.clone(), cache_dir, opts.offline);
+
+    // 3. Assemble ModulePackage in deterministic BTreeMap order: i18n, images, vectors, fonts.
+    let mut pkg = ModulePackage::new(compiled.mrvm_bytes.clone());
+    let mut asset_count = 0usize;
+    if !i18n_entries.is_empty() {
+        pkg = pkg.with_i18n_entries(i18n_entries.clone());
+        asset_count += 1;
+    }
+
+    for (name, spec) in &manifest.assets.images {
+        let bytes = if let Some(mirx_rel) = &spec.mirx {
+            let full = resolve_rel(base_dir, mirx_rel);
+            std::fs::read(&full).map_err(|err| PackError::Io {
+                path: full,
+                message: err.to_string(),
+            })?
+        } else {
+            let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
+            icu.convert_image(name, &src_full, spec)?
+        };
+        pkg = pkg.with_mirx_image(name.clone(), bytes);
+        asset_count += 1;
+    }
+
+    for (name, spec) in &manifest.assets.vectors {
+        let bytes = if let Some(mirx_rel) = &spec.mirx {
+            let full = resolve_rel(base_dir, mirx_rel);
+            std::fs::read(&full).map_err(|err| PackError::Io {
+                path: full,
+                message: err.to_string(),
+            })?
+        } else {
+            let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
+            icu.convert_vector(name, &src_full)?
+        };
+        pkg = pkg.with_mirx_vector(name.clone(), bytes);
+        asset_count += 1;
+    }
+
+    for (name, spec) in &manifest.assets.fonts {
+        let bytes = if let Some(mirx_rel) = &spec.mirx {
+            let full = resolve_rel(base_dir, mirx_rel);
+            std::fs::read(&full).map_err(|err| PackError::Io {
+                path: full,
+                message: err.to_string(),
+            })?
+        } else {
+            let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
+            let resolved_charset = if let Some(cf_rel) = &spec.charset_file {
+                let cf_full = resolve_rel(base_dir, cf_rel);
+                let text = std::fs::read_to_string(&cf_full).map_err(|err| PackError::Io {
+                    path: cf_full,
+                    message: err.to_string(),
+                })?;
+                normalize_charset(&text, spec.extra_chars.as_deref())
+            } else {
+                match spec.charset.as_deref() {
+                    None | Some("auto") => extract_auto_charset(
+                        &compiled.mrvm_bytes,
+                        &i18n_entries,
+                        spec.extra_chars.as_deref(),
+                    )?,
+                    Some(explicit) => normalize_charset(explicit, spec.extra_chars.as_deref()),
+                }
+            };
+            icu.bake_font(name, &src_full, spec, &resolved_charset)?
+        };
+        pkg = pkg.with_mirx_font(name.clone(), spec.size, bytes);
+        asset_count += 1;
+    }
+
+    let mirx_bytes = pkg.encode_mirx()?;
+    let stem = manifest
+        .module
+        .name
+        .as_deref()
+        .or_else(|| entry_path.file_stem().and_then(|s| s.to_str()))
+        .unwrap_or("module");
+
+    let out_mirx = opts
+        .out_mirx
+        .clone()
+        .or_else(|| {
+            manifest
+                .module
+                .out_mirx
+                .as_ref()
+                .map(|p| resolve_rel(base_dir, p))
+        })
+        .unwrap_or_else(|| base_dir.join(format!("{stem}.mirx")));
+
+    let out_bind = if opts.no_bind {
+        None
+    } else {
+        opts.out_bind
+            .clone()
+            .or_else(|| {
+                manifest
+                    .module
+                    .out_bind
+                    .as_ref()
+                    .map(|p| resolve_rel(base_dir, p))
+            })
+            .or_else(|| {
+                let mut p = out_mirx.clone();
+                let bind_stem = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(stem)
+                    .to_string();
+                p.set_file_name(format!("{bind_stem}.bind.rs"));
+                Some(p)
+            })
+    };
+
+    write_output_file(&out_mirx, &mirx_bytes)?;
+    if let Some(bind_path) = &out_bind {
+        write_output_file(bind_path, compiled.bind_rs.as_bytes())?;
+    }
+
+    Ok(PackOutput {
+        out_mirx,
+        out_bind,
+        mrvm_bytes_len,
+        mirx_bytes_len: mirx_bytes.len(),
+        asset_count,
+        icu_invocations: icu.invocations,
+        cache_hits: icu.cache_hits,
+        summary: compiled.summary,
+    })
+}
+
+/// Pack a single `.rs` entry directly with pre-encoded `.mirx` assets and i18n files.
+pub fn pack_direct(req: &DirectPackRequest) -> Result<PackOutput, PackError> {
+    if req.options.no_bind && req.options.out_bind.is_some() {
+        return Err(PackError::Manifest(
+            "`--no-bind` cannot be combined with `--out-bind`".to_string(),
+        ));
+    }
+    let mut compiler = Compiler::new();
+    if let Some(name) = &req.options.module_name_override {
+        compiler = compiler.with_module_name(name.clone());
+    }
+    let compiled = compiler.compile_file(&req.entry)?;
+    let mrvm_bytes_len = compiled.mrvm_bytes.len();
+
+    let mut i18n_entries: Vec<(Locale, String, String)> = Vec::new();
+    for (loc_tag, path) in &req.i18n {
+        let locale = parse_locale(loc_tag)?;
+        let map = load_i18n_file(path)?;
+        for (k, v) in map {
+            i18n_entries.push((locale, k, v));
+        }
+    }
+
+    let mut pkg = ModulePackage::new(compiled.mrvm_bytes);
+    let mut asset_count = 0usize;
+    if !i18n_entries.is_empty() {
+        pkg = pkg.with_i18n_entries(i18n_entries);
+        asset_count += 1;
+    }
+
+    for (name, path) in &req.images {
+        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
+            path: path.clone(),
+            message: err.to_string(),
+        })?;
+        pkg = pkg.with_mirx_image(name.clone(), bytes);
+        asset_count += 1;
+    }
+    for (name, path) in &req.vectors {
+        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
+            path: path.clone(),
+            message: err.to_string(),
+        })?;
+        pkg = pkg.with_mirx_vector(name.clone(), bytes);
+        asset_count += 1;
+    }
+    for (name, size_hint, path) in &req.fonts {
+        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
+            path: path.clone(),
+            message: err.to_string(),
+        })?;
+        pkg = pkg.with_mirx_font(name.clone(), *size_hint, bytes);
+        asset_count += 1;
+    }
+
+    let mirx_bytes = pkg.encode_mirx()?;
+    let stem = req
+        .entry
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("module");
+    let out_mirx = req
+        .options
+        .out_mirx
+        .clone()
+        .unwrap_or_else(|| req.entry.with_extension("mirx"));
+    let out_bind = if req.options.no_bind {
+        None
+    } else {
+        req.options.out_bind.clone().or_else(|| {
+            let mut p = out_mirx.clone();
+            let bind_stem = p
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(stem)
+                .to_string();
+            p.set_file_name(format!("{bind_stem}.bind.rs"));
+            Some(p)
+        })
+    };
+
+    write_output_file(&out_mirx, &mirx_bytes)?;
+    if let Some(bind_path) = &out_bind {
+        write_output_file(bind_path, compiled.bind_rs.as_bytes())?;
+    }
+
+    Ok(PackOutput {
+        out_mirx,
+        out_bind,
+        mrvm_bytes_len,
+        mirx_bytes_len: mirx_bytes.len(),
+        asset_count,
+        icu_invocations: 0,
+        cache_hits: 0,
+        summary: compiled.summary,
+    })
+}

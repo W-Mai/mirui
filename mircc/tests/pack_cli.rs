@@ -1,0 +1,819 @@
+//! Layer 2 integration & CLI contract tests for `mircc pack`:
+//! - Pure `.mirx` manifest + direct single-file bundling (zero `icu` dependency)
+//! - Deterministic output byte equality
+//! - `App::headless` mount, render, and i18n switch verification
+//! - Mock `icu` CLI argument contract, `charset = "auto"`, `.mircc-cache` hit/invalidation,
+//!   and explicit error diagnostics
+
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use mircc::pack::{PackError, PackOptions, pack_manifest};
+use mirui::app::App;
+use mirui::core::i18n::{I18n, Locale};
+use mirui::core::resource::ResourceManager;
+use mirui::render::FillRule;
+use mirui::render::font::FontManager;
+use mirui::render::path::Path as MiruiPath;
+use mirui::render::scene::{MirxColor, Paint, SceneOp};
+use mirui::render::texture::Texture;
+use mirui::types::{Fixed, Point, Transform};
+use mirui::ui::IdMap;
+use mirui::ui::widgets::Text;
+use mirvm::{Module, VmRuntime, inspect_mirx};
+use mirx::coding::Rle;
+use mirx::document::EncodeOptions;
+use mirx::image::{
+    ColorDescription, ColorFormat, EncodedImageAsset, ImageAsset, SampleLayout, SurfaceDescriptor,
+};
+use mirx::scene::Scene;
+use mirx::{ChunkFlags, Document};
+
+static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct TempWorkspace {
+    root: PathBuf,
+}
+
+impl TempWorkspace {
+    fn new(tag: &str) -> Self {
+        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "mircc-pack-test-{tag}-{}-{seq}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        Self { root }
+    }
+
+    fn path(&self, rel: &str) -> PathBuf {
+        self.root.join(rel)
+    }
+
+    fn write(&self, rel: &str, bytes: &[u8]) -> PathBuf {
+        let p = self.path(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+}
+
+impl Drop for TempWorkspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn sample_module_rs() -> &'static str {
+    r#"
+#[model(export)]
+pub struct Hud {
+    #[observe]
+    pub rpm: i32,
+}
+
+#[model]
+impl Hud {
+    pub fn new() -> Self {
+        Self { rpm: 3000 }
+    }
+
+    pub fn boost(&mut self) {
+        self.rpm += 400;
+    }
+}
+
+#[compose(export)]
+pub fn panel(hud: model!(Hud)) {
+    ui! {
+        Column (id: "root_box", width: Dimension::px(180), height: Dimension::px(90)) {
+            Image (id: "bg_img", src: "gauge_bg", frame: (4, 2))
+            Image (id: "bolt_w", src: "bolt_icon", frame: (12, 12), color: ColorToken::Primary)
+            Text (id: "title_w", font: FontToken::dynamic("hud_mono"), t!("hud.title"))
+            Text (id: "rpm_w", text: ${ format!("RPM {}", hud.rpm()) })
+        }
+    }
+}
+"#
+}
+
+fn rle_image_mirx_bytes() -> Vec<u8> {
+    let surface =
+        SurfaceDescriptor::new(4, 2, SampleLayout::RGB888, ColorDescription::SRGB).unwrap();
+    let samples = [
+        40, 120, 240, 40, 120, 240, 40, 120, 240, 40, 120, 240, //
+        10, 220, 80, 10, 220, 80, 10, 220, 80, 10, 220, 80, //
+    ];
+    let rle = Rle::new().with_element_size(3).unwrap();
+    let mut stream = [0u8; 64];
+    let len = rle.encode_into(&samples, &mut stream).unwrap();
+
+    let mut doc = Document::new();
+    let id = doc
+        .push_encoded_image_with_flags(
+            &EncodedImageAsset::new(surface, rle.record(), &stream[..len]),
+            ChunkFlags::CRITICAL,
+        )
+        .unwrap();
+    doc.set_primary(id).unwrap();
+    doc.encode(&EncodeOptions::default()).unwrap()
+}
+
+fn flat_image_mirx_bytes() -> Vec<u8> {
+    let pixels = vec![0xab; 2 * 2 * 4];
+    let asset = ImageAsset::new(2, 2, ColorFormat::RGBA8888, 8, Cow::Borrowed(&pixels));
+    Document::new_flat(asset)
+        .unwrap()
+        .encode(&EncodeOptions::default())
+        .unwrap()
+}
+
+fn vector_mirx_bytes() -> Vec<u8> {
+    let mut path = MiruiPath::new();
+    path.move_to(Point::new(Fixed::ZERO, Fixed::ZERO))
+        .line_to(Point::new(Fixed::from_int(12), Fixed::ZERO))
+        .line_to(Point::new(Fixed::from_int(12), Fixed::from_int(12)))
+        .close();
+    let op: mirx::scene::SceneOp = SceneOp::FillPath {
+        path,
+        transform: Transform::IDENTITY,
+        paint: Paint::Color(MirxColor::rgba(255, 220, 40, 255)),
+        opa: 255,
+        fill_rule: FillRule::NonZero,
+    }
+    .into();
+    let scene = Scene::from_ops(vec![op]);
+    let mut doc = Document::new();
+    let id = doc
+        .push_vector_with_flags(&scene, ChunkFlags::CRITICAL)
+        .unwrap();
+    doc.set_primary(id).unwrap();
+    doc.encode(&EncodeOptions::default()).unwrap()
+}
+
+fn default_font_mirx_bytes() -> Vec<u8> {
+    include_bytes!("../../src/render/font/assets/default.mirx").to_vec()
+}
+
+fn mircc_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_mircc")
+}
+
+#[test]
+fn pure_mirx_manifest_pack_is_deterministic_and_runs_in_headless_app() {
+    let ws = TempWorkspace::new("pure-mirx");
+    ws.write("src/module.rs", sample_module_rs().as_bytes());
+    ws.write("assets/gauge_bg.mirx", &rle_image_mirx_bytes());
+    ws.write("assets/bolt.mirx", &vector_mirx_bytes());
+    ws.write("assets/hud_mono.mirx", &default_font_mirx_bytes());
+    ws.write("i18n/en.toml", b"[hud]\ntitle = \"Telemetry EN\"\n");
+    ws.write(
+        "i18n/zh.json",
+        r#"{"hud": {"title": "遥测中文"}}"#.as_bytes(),
+    );
+    let manifest_path = ws.write(
+        "mirvm.toml",
+        br#"
+[module]
+name = "telemetry_hud"
+entry = "src/module.rs"
+out_mirx = "dist/telemetry_hud.mirx"
+out_bind = "dist/telemetry_hud.bind.rs"
+
+[i18n]
+en = "i18n/en.toml"
+zh = "i18n/zh.json"
+
+[assets.images.gauge_bg]
+mirx = "assets/gauge_bg.mirx"
+
+[assets.vectors.bolt_icon]
+mirx = "assets/bolt.mirx"
+
+[assets.fonts.hud_mono]
+mirx = "assets/hud_mono.mirx"
+size = 12
+"#,
+    );
+
+    // Run via real `mircc` CLI binary with empty PATH to prove zero `icu` dependency.
+    let status = Command::new(mircc_bin())
+        .arg("pack")
+        .arg(&manifest_path)
+        .env("PATH", "")
+        .env_remove("MIRCC_ICU")
+        .output()
+        .expect("run mircc pack");
+    assert!(
+        status.status.success(),
+        "mircc pack failed: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+
+    let first_mirx = std::fs::read(ws.path("dist/telemetry_hud.mirx")).unwrap();
+    let first_bind = std::fs::read(ws.path("dist/telemetry_hud.bind.rs")).unwrap();
+
+    // Run a second time -> byte-for-byte deterministic output.
+    let status2 = Command::new(mircc_bin())
+        .arg("pack")
+        .arg(&manifest_path)
+        .env("PATH", "")
+        .output()
+        .expect("run mircc pack 2nd time");
+    assert!(status2.status.success());
+    assert_eq!(
+        first_mirx,
+        std::fs::read(ws.path("dist/telemetry_hud.mirx")).unwrap()
+    );
+    assert_eq!(
+        first_bind,
+        std::fs::read(ws.path("dist/telemetry_hud.bind.rs")).unwrap()
+    );
+
+    let report = inspect_mirx(&first_mirx).expect("inspect packed mirx");
+    assert_eq!(report.module_name.as_deref(), Some("telemetry_hud"));
+    assert_eq!(report.bundle_asset_count, 4); // i18n + image + vector + font
+
+    // Mount into App::headless, render, and verify assets + i18n switch.
+    let mut app = App::headless(200, 100);
+    app.world.insert_resource(I18n::new(Locale::EnUs));
+    let root = app.spawn_root().id();
+    let module = Module::from_mirx(Rc::from(first_mirx)).expect("load packed module");
+    let mod_id =
+        VmRuntime::instantiate_module(&mut app.world, &module).expect("instantiate packed module");
+    VmRuntime::mount(&mut app.world, root, mod_id, "panel", &[]).expect("mount panel");
+    app.step();
+
+    let imgs = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap();
+    assert_eq!(imgs.load("gauge_bg").get().width(), 4);
+    assert!(
+        app.world
+            .resource::<VmRuntime>()
+            .unwrap()
+            .find_vector_asset("bolt_icon")
+            .is_some()
+    );
+    let fallback_face = app
+        .world
+        .resource::<FontManager>()
+        .unwrap()
+        .load("__missing__")
+        .get()
+        .face_id();
+    assert_ne!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .load("hud_mono")
+            .get()
+            .face_id(),
+        fallback_face
+    );
+
+    let title_entity = app
+        .world
+        .resource::<IdMap>()
+        .unwrap()
+        .get("title_w")
+        .unwrap();
+    assert_eq!(
+        app.world
+            .get::<Text>(title_entity)
+            .unwrap()
+            .resolve(app.world.resource::<I18n>()),
+        "Telemetry EN"
+    );
+    app.world
+        .resource_mut::<I18n>()
+        .unwrap()
+        .set_locale(Locale::ZhCn);
+    assert_eq!(
+        app.world
+            .get::<Text>(title_entity)
+            .unwrap()
+            .resolve(app.world.resource::<I18n>()),
+        "遥测中文"
+    );
+}
+
+#[test]
+fn direct_pack_cli_supports_preencoded_mirx_without_manifest() {
+    let ws = TempWorkspace::new("direct-cli");
+    let entry = ws.write("hud.rs", sample_module_rs().as_bytes());
+    let img = ws.write("bg.mirx", &flat_image_mirx_bytes());
+    let vec = ws.write("bolt.mirx", &vector_mirx_bytes());
+    let font = ws.write("mono.mirx", &default_font_mirx_bytes());
+    let en = ws.write("en.toml", b"[hud]\ntitle = \"Direct Mode\"\n");
+    let out_mirx = ws.path("out/hud.mirx");
+
+    let output = Command::new(mircc_bin())
+        .arg("pack")
+        .arg(&entry)
+        .arg("--image")
+        .arg(format!("gauge_bg={}", img.display()))
+        .arg("--vector")
+        .arg(format!("bolt_icon={}", vec.display()))
+        .arg("--font")
+        .arg(format!("hud_mono:12={}", font.display()))
+        .arg("--i18n")
+        .arg(format!("en={}", en.display()))
+        .arg("--out-mirx")
+        .arg(&out_mirx)
+        .arg("--no-bind")
+        .output()
+        .expect("run direct mircc pack");
+    assert!(
+        output.status.success(),
+        "direct pack failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(out_mirx.is_file());
+    assert!(!ws.path("out/hud.bind.rs").exists());
+
+    let report = inspect_mirx(&std::fs::read(&out_mirx).unwrap()).unwrap();
+    assert_eq!(report.bundle_asset_count, 4);
+}
+
+#[cfg(unix)]
+fn write_mock_icu(ws: &TempWorkspace, version: &str) -> (PathBuf, PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture_img = ws.write("fixtures/img.mirx", &rle_image_mirx_bytes());
+    let fixture_vec = ws.write("fixtures/vec.mirx", &vector_mirx_bytes());
+    let fixture_font = ws.write("fixtures/font.mirx", &default_font_mirx_bytes());
+    let log_file = ws.path("mock_icu.log");
+    let charset_capture = ws.path("captured_charset.txt");
+    let script_path = ws.path("mock_icu.sh");
+
+    let script = format!(
+        r#"#!/bin/sh
+set -eu
+if [ "$1" = "--version" ]; then
+  echo "{version}"
+  exit 0
+fi
+printf '%s\n' "$*" >> "{log}"
+sub="$1"
+shift
+out_dir=""
+src=""
+charset_file=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -O) out_dir="$2"; shift 2 ;;
+    --charset-file) charset_file="$2"; shift 2 ;;
+    -F|--output-color-format|--mirx-coding|--mirx-quality|--output-stride-align|--dither|--size|--format|--bit-depth|--spread|--min-ppem|--max-ppem) shift 2 ;;
+    -r|--override-output) shift ;;
+    *) if [ -z "$src" ]; then src="$1"; fi; shift ;;
+  esac
+done
+
+case "${{MOCK_ICU_MODE:-ok}}" in
+  fail)
+    echo "simulated icu failure" >&2
+    exit 42
+    ;;
+  empty)
+    exit 0
+    ;;
+  corrupt)
+    printf 'NOT_MIRX' > "$out_dir/out.mirx"
+    exit 0
+    ;;
+esac
+
+if [ "$sub" = "bake-font" ]; then
+  if [ -n "$charset_file" ]; then
+    cp "$charset_file" "{charset_capture}"
+  fi
+  cp "{fixture_font}" "$out_dir/baked_font.mirx"
+elif [ "$sub" = "convert" ]; then
+  case "$src" in
+    *.svg) cp "{fixture_vec}" "$out_dir/out_vec.mirx" ;;
+    *) cp "{fixture_img}" "$out_dir/out_img.mirx" ;;
+  esac
+fi
+"#,
+        version = version,
+        log = log_file.display(),
+        charset_capture = charset_capture.display(),
+        fixture_font = fixture_font.display(),
+        fixture_vec = fixture_vec.display(),
+        fixture_img = fixture_img.display(),
+    );
+
+    std::fs::write(&script_path, script).unwrap();
+    let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&script_path, perms).unwrap();
+    (script_path, log_file, charset_capture)
+}
+
+#[cfg(unix)]
+#[test]
+fn mock_icu_contract_auto_charset_cache_hit_and_invalidation() {
+    let ws = TempWorkspace::new("mock-icu");
+    ws.write("src/module.rs", sample_module_rs().as_bytes());
+    ws.write("assets/logo.png", b"FAKE_PNG_V1");
+    ws.write("assets/bolt.svg", b"<svg/>");
+    ws.write("assets/mono.ttf", b"FAKE_TTF_V1");
+    ws.write("i18n/zh.toml", "hud.title = \"遥测仪\"\n".as_bytes());
+
+    let manifest_text = r#"
+[module]
+name = "mock_hud"
+entry = "src/module.rs"
+
+[i18n]
+zh = "i18n/zh.toml"
+
+[assets.images.gauge_bg]
+src = "assets/logo.png"
+format = "rgb565"
+coding = "lz4"
+stride_align = 4
+
+[assets.vectors.bolt_icon]
+src = "assets/bolt.svg"
+
+[assets.fonts.hud_mono]
+src = "assets/mono.ttf"
+size = 16
+format = "gray"
+bit_depth = 4
+charset = "auto"
+extra_chars = "0123456789%"
+"#;
+    let manifest_path = ws.write("mirvm.toml", manifest_text.as_bytes());
+    let (mock_v1, log_file, charset_capture) = write_mock_icu(&ws, "icu 0.12.0");
+
+    // 1. Cold run: invokes mock `icu` 3 times (image, vector, font)
+    let opts = PackOptions {
+        icu_bin: Some(mock_v1.clone()),
+        ..PackOptions::default()
+    };
+    let out1 = pack_manifest(&manifest_path, &opts).expect("cold mock pack");
+    assert_eq!(out1.icu_invocations, 3);
+    assert_eq!(out1.cache_hits, 0);
+
+    // Check CLI flags forwarded to mock `icu`
+    let log = std::fs::read_to_string(&log_file).unwrap();
+    assert!(log.contains("--output-color-format rgb565"));
+    assert!(log.contains("--mirx-coding lz4"));
+    assert!(log.contains("--output-stride-align 4"));
+    assert!(log.contains("bake-font"));
+    assert!(log.contains("--size 16"));
+    assert!(log.contains("--format gray"));
+    assert!(log.contains("--bit-depth 4"));
+
+    // Check auto-extracted charset: sorted, deduped, includes Rust literal + ZH i18n + extra_chars
+    let captured = std::fs::read_to_string(&charset_capture).unwrap();
+    let chars: Vec<char> = captured.chars().collect();
+    let mut sorted_dedup = chars.clone();
+    sorted_dedup.sort_unstable();
+    sorted_dedup.dedup();
+    assert_eq!(
+        chars, sorted_dedup,
+        "charset must be sorted and deduplicated"
+    );
+    assert!(captured.contains('R') && captured.contains('P') && captured.contains('M'));
+    assert!(captured.contains('遥') && captured.contains('测') && captured.contains('仪'));
+    assert!(captured.contains('%') && captured.contains('9'));
+
+    // 2. Warm run + `--offline`: 0 invocations, 3 cache hits!
+    let offline_opts = PackOptions {
+        icu_bin: Some(mock_v1.clone()),
+        offline: true,
+        ..PackOptions::default()
+    };
+    let out2 = pack_manifest(&manifest_path, &offline_opts).expect("warm offline pack");
+    assert_eq!(out2.icu_invocations, 0);
+    assert_eq!(out2.cache_hits, 3);
+
+    // 3. Invalidation A: edit source PNG -> exactly 1 asset re-converted
+    ws.write("assets/logo.png", b"FAKE_PNG_V2");
+    let out3 = pack_manifest(&manifest_path, &opts).expect("source edit invalidates 1 asset");
+    assert_eq!(out3.icu_invocations, 1);
+    assert_eq!(out3.cache_hits, 2);
+
+    // 4. Invalidation B: change image coding option -> 1 asset re-converted
+    let manifest_v2 = manifest_text.replace("coding = \"lz4\"", "coding = \"rle\"");
+    ws.write("mirvm.toml", manifest_v2.as_bytes());
+    let out4 = pack_manifest(&manifest_path, &opts).expect("option edit invalidates 1 asset");
+    assert_eq!(out4.icu_invocations, 1);
+    assert_eq!(out4.cache_hits, 2);
+
+    // 5. Invalidation C: change mock `icu --version` -> all 3 assets re-converted
+    let (mock_v2, _, _) = write_mock_icu(&ws, "icu 0.13.0");
+    let opts_v2 = PackOptions {
+        icu_bin: Some(mock_v2),
+        ..PackOptions::default()
+    };
+    let out5 = pack_manifest(&manifest_path, &opts_v2).expect("version change invalidates all 3");
+    assert_eq!(out5.icu_invocations, 3);
+    assert_eq!(out5.cache_hits, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn mock_icu_error_paths_and_manifest_validation() {
+    let ws = TempWorkspace::new("errors");
+    ws.write("src/module.rs", sample_module_rs().as_bytes());
+    ws.write("assets/logo.png", b"FAKE_PNG");
+    let manifest_path = ws.write(
+        "mirvm.toml",
+        br#"
+[module]
+entry = "src/module.rs"
+
+[assets.images.logo]
+src = "assets/logo.png"
+"#,
+    );
+
+    // 1. Missing icu binary -> MissingIcu with actionable guidance
+    let missing_err = pack_manifest(
+        &manifest_path,
+        &PackOptions {
+            icu_bin: Some(Path::new("/nonexistent/path/to/icu").to_path_buf()),
+            ..PackOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(missing_err, PackError::MissingIcu));
+    assert!(missing_err.to_string().contains("cargo install icu_tool"));
+
+    // 2. Offline cold cache -> OfflineCacheMiss
+    let (mock_ok, _, _) = write_mock_icu(&ws, "icu 0.12.0");
+    let offline_err = pack_manifest(
+        &manifest_path,
+        &PackOptions {
+            icu_bin: Some(mock_ok.clone()),
+            offline: true,
+            ..PackOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(offline_err, PackError::OfflineCacheMiss { ref asset } if asset == "logo"));
+
+    // 3. Mock non-zero exit -> CLI returns non-zero & propagates stderr
+    let out_fail = Command::new(mircc_bin())
+        .arg("pack")
+        .arg(&manifest_path)
+        .arg("--icu")
+        .arg(&mock_ok)
+        .arg("--no-cache")
+        .env("MOCK_ICU_MODE", "fail")
+        .output()
+        .unwrap();
+    assert!(!out_fail.status.success());
+    let stderr = String::from_utf8_lossy(&out_fail.stderr);
+    assert!(stderr.contains("simulated icu failure"));
+
+    // 4. Mock exit-0 without output -> fails cleanly instead of silent pass
+    let out_empty = Command::new(mircc_bin())
+        .arg("pack")
+        .arg(&manifest_path)
+        .arg("--icu")
+        .arg(&mock_ok)
+        .arg("--no-cache")
+        .env("MOCK_ICU_MODE", "empty")
+        .output()
+        .unwrap();
+    assert!(!out_empty.status.success());
+    assert!(String::from_utf8_lossy(&out_empty.stderr).contains("without producing a .mirx"));
+
+    // 5. Mock outputs corrupt `.mirx` -> rejected at graft time
+    let out_corrupt = Command::new(mircc_bin())
+        .arg("pack")
+        .arg(&manifest_path)
+        .arg("--icu")
+        .arg(&mock_ok)
+        .arg("--no-cache")
+        .env("MOCK_ICU_MODE", "corrupt")
+        .output()
+        .unwrap();
+    assert!(!out_corrupt.status.success());
+    assert!(String::from_utf8_lossy(&out_corrupt.stderr).contains("invalid MIRX container"));
+
+    // 6. Manifest validation: unknown field & mutually exclusive mirx/src
+    let bad_unknown = ws.write(
+        "bad_unknown.toml",
+        b"[module]\nentry = \"src/module.rs\"\nunknown_key = 1\n",
+    );
+    assert!(matches!(
+        pack_manifest(&bad_unknown, &PackOptions::default()).unwrap_err(),
+        PackError::Manifest(_)
+    ));
+
+    let bad_both = ws.write(
+        "bad_both.toml",
+        b"[module]\nentry = \"src/module.rs\"\n[assets.images.x]\nmirx = \"a.mirx\"\nsrc = \"a.png\"\n",
+    );
+    assert!(matches!(
+        pack_manifest(&bad_both, &PackOptions::default()).unwrap_err(),
+        PackError::Manifest(_)
+    ));
+}
+
+/// Minimal uncompressed RGBA PNG generator (valid IHDR + stored IDAT + IEND) for Layer 3 tests.
+fn minimal_rgba_png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if (crc & 1) != 0 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn adler32(data: &[u8]) -> u32 {
+        let (mut a, mut b) = (1u32, 0u32);
+        for &byte in data {
+            a = (a + u32::from(byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        (b << 16) | a
+    }
+    fn push_chunk(out: &mut Vec<u8>, tag: &[u8; 4], payload: &[u8]) {
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(tag);
+        out.extend_from_slice(payload);
+        let crc = crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+
+    let mut raw = Vec::with_capacity((height * (1 + width * 4)) as usize);
+    for _ in 0..height {
+        raw.push(0); // filter type None
+        for _ in 0..width {
+            raw.extend_from_slice(&rgba);
+        }
+    }
+    let mut zlib = Vec::with_capacity(2 + 5 + raw.len() + 4);
+    zlib.extend_from_slice(&[0x78, 0x01]); // zlib header (deflate, no dict)
+    let len = raw.len() as u16;
+    zlib.push(0x01); // BFINAL=1, BTYPE=00 (stored)
+    zlib.extend_from_slice(&len.to_le_bytes());
+    zlib.extend_from_slice(&(!len).to_le_bytes());
+    zlib.extend_from_slice(&raw);
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut png = Vec::new();
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+    push_chunk(&mut png, b"IHDR", &ihdr);
+    push_chunk(&mut png, b"IDAT", &zlib);
+    push_chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+/// Layer 3 end-to-end integration test against a real `W-Mai/icu` binary.
+///
+/// Run with:
+/// `MIRCC_ICU=/path/to/icu cargo test -p mircc --test pack_cli real_icu_e2e -- --ignored --nocapture`
+#[test]
+#[ignore = "requires a real W-Mai/icu binary (>= mirui 0.59) via MIRCC_ICU or PATH"]
+fn real_icu_e2e_png_svg_ttf_pack_and_headless_render() {
+    let ws = TempWorkspace::new("real-icu-e2e");
+    ws.write("src/module.rs", sample_module_rs().as_bytes());
+    ws.write(
+        "assets/gauge_bg.png",
+        &minimal_rgba_png(8, 8, [0x22, 0x99, 0xee, 0xff]),
+    );
+    ws.write(
+        "assets/bolt.svg",
+        br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M8 1 L3 9 H8 L7 15 L13 7 H8 Z" fill="#ffcc00"/></svg>"##,
+    );
+    ws.write("i18n/en.toml", b"[hud]\ntitle = \"Real ICU HUD\"\n");
+
+    let ttf_path = std::env::var("MIRCC_TEST_TTF")
+        .map(PathBuf::from)
+        .ok()
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            [
+                "/System/Library/Fonts/Supplemental/Arial.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            ]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+        })
+        .expect(
+            "real TTF font required (set MIRCC_TEST_TTF or run on macOS/Linux with system fonts)",
+        );
+    let ttf_bytes = std::fs::read(&ttf_path).expect("read test TTF");
+    ws.write("assets/hud_mono.ttf", &ttf_bytes);
+
+    let manifest = ws.write(
+        "mirvm.toml",
+        br#"
+[module]
+name = "real_icu_hud"
+entry = "src/module.rs"
+
+[i18n]
+en = "i18n/en.toml"
+
+[assets.images.gauge_bg]
+src = "assets/gauge_bg.png"
+format = "rgb565"
+coding = "lz4"
+stride_align = 4
+
+[assets.vectors.bolt_icon]
+src = "assets/bolt.svg"
+
+[assets.fonts.hud_mono]
+src = "assets/hud_mono.ttf"
+size = 14
+format = "gray"
+bit_depth = 4
+charset = "auto"
+extra_chars = "0123456789 "
+"#,
+    );
+
+    let out = pack_manifest(&manifest, &PackOptions::default()).expect("real icu pack");
+    assert_eq!(out.icu_invocations, 3);
+    assert_eq!(out.cache_hits, 0);
+
+    // Second run hits `.mircc-cache` cleanly without invoking `icu`.
+    let out2 = pack_manifest(
+        &manifest,
+        &PackOptions {
+            offline: true,
+            ..PackOptions::default()
+        },
+    )
+    .expect("real icu warm offline pack");
+    assert_eq!(out2.icu_invocations, 0);
+    assert_eq!(out2.cache_hits, 3);
+
+    let mirx_bytes = std::fs::read(&out.out_mirx).expect("read packed mirx");
+    let report = inspect_mirx(&mirx_bytes).expect("inspect packed mirx");
+    assert_eq!(report.bundle_asset_count, 4);
+
+    let mut app = App::headless(200, 100);
+    app.world.insert_resource(I18n::new(Locale::EnUs));
+    let root = app.spawn_root().id();
+    let module = Module::from_mirx(Rc::from(mirx_bytes)).expect("load real icu module");
+    let mod_id = VmRuntime::instantiate_module(&mut app.world, &module)
+        .expect("instantiate real icu module");
+    VmRuntime::mount(&mut app.world, root, mod_id, "panel", &[]).expect("mount panel");
+    app.step();
+
+    let imgs = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap();
+    assert_eq!(
+        (
+            imgs.load("gauge_bg").get().width(),
+            imgs.load("gauge_bg").get().height()
+        ),
+        (8, 8)
+    );
+    assert!(
+        app.world
+            .resource::<VmRuntime>()
+            .unwrap()
+            .find_vector_asset("bolt_icon")
+            .is_some()
+    );
+    let fallback_face = app
+        .world
+        .resource::<FontManager>()
+        .unwrap()
+        .load("__missing__")
+        .get()
+        .face_id();
+    assert_ne!(
+        app.world
+            .resource::<FontManager>()
+            .unwrap()
+            .load("hud_mono")
+            .get()
+            .face_id(),
+        fallback_face
+    );
+}

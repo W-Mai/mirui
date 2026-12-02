@@ -17,6 +17,10 @@ let out = cc.compile_file("panel.rs")?;
 
 ```bash
 mircc compile panel.rs --out-mirx panel.mirx --out-bind panel.bind.rs
+mircc pack mirvm.toml
+mircc pack panel.rs --image bg=bg.mirx --font hud:16=hud.mirx --i18n en=en.toml
 mircc check panel.rs
 mircc inspect panel.mirx
 ```
+
+`mircc pack` compiles module source, grafts pre-encoded `.mirx` chunks without re-encoding, merges i18n tables, and optionally invokes external `icu` CLI (`icu_tool`) with content-hash caching when raw media sources (`.png`, `.svg`, `.ttf`) are declared in `mirvm.toml`.
