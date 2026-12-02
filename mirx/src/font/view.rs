@@ -136,6 +136,9 @@ impl FontViewIndex {
 }
 
 impl<'a> FontView<'a> {
+    pub(crate) const fn payload_bytes(self) -> &'a [u8] {
+        self.media.payload_bytes()
+    }
     /// Captures a pre-validated [`FontViewIndex`] so owned font providers can reopen
     /// this view in `O(1)` without re-running full untrusted validation.
     pub fn index(self) -> FontViewIndex {

@@ -26,7 +26,9 @@ pub(super) struct MappedTexture {
     layout: PlaneLayout,
     indexed: Option<IndexedSource>,
     bytes: usize,
-    pub(super) _identity: TextureIdentity,
+    #[allow(dead_code)]
+    // Read by TextureKey when upload-cache capability is active (ZST otherwise).
+    pub(super) identity: TextureIdentity,
 }
 
 impl MappedTexture {
@@ -109,7 +111,7 @@ impl MappedTexture {
                 indexed: image.indexed,
                 layout,
                 bytes,
-                _identity: TextureIdentity::new(),
+                identity: TextureIdentity::new(),
             })),
             layout,
             false,

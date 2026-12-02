@@ -1,4 +1,5 @@
 use super::payload::resolve_node_payload;
+use super::raw::{PayloadInput, RawChunkInput, RawChunkPolicy};
 use super::{Document, DocumentChunkRef, DocumentState, EditError};
 use crate::font::{Font, FontAccessError, FontError, FontView};
 use crate::payload::image::ImagePayloadError;
@@ -32,6 +33,29 @@ impl<'a> DocumentChunkRef<'a> {
             .bytes()
             .ok_or(FontAccessError::NonContiguousPayload)?;
         Font::decode_with_limits(bytes, &self.document().payload_limits).map_err(Into::into)
+    }
+}
+
+impl<'a> Document<'a> {
+    /// Appends a typed borrowed [`FontView`] without decoding or re-encoding
+    /// its payload.
+    pub fn push_font_view(&mut self, font: FontView<'a>) -> Result<ChunkId, EditError> {
+        self.push_font_view_with_flags(font, ChunkFlags::NONE)
+    }
+
+    /// Appends a typed borrowed [`FontView`] with explicit chunk flags without
+    /// decoding or re-encoding its payload.
+    pub fn push_font_view_with_flags(
+        &mut self,
+        font: FontView<'a>,
+        flags: ChunkFlags,
+    ) -> Result<ChunkId, EditError> {
+        self.push_raw(RawChunkInput {
+            chunk_type: ChunkType::FONT,
+            flags,
+            payload: PayloadInput::Borrowed(font.payload_bytes()),
+            policy: RawChunkPolicy::infer(),
+        })
     }
 }
 

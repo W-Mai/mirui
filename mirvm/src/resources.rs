@@ -1014,6 +1014,68 @@ impl ModuleResourcesPlugin {
         self
     }
 
+    /// Load a `.mirx` module from `path` on disk under `token` and automatically
+    /// hot-reload whenever the file changes.
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    pub fn with_watched_file(
+        self,
+        token: impl Into<Cow<'static, str>>,
+        path: impl Into<std::path::PathBuf>,
+    ) -> Self {
+        let token_cow = token.into();
+        let token_owned = token_cow.into_owned();
+        let path = path.into();
+        let loader_token = token_owned.clone();
+        let loader_path = path.clone();
+        self.with_byte_loader(move |requested| {
+            if requested == loader_token {
+                Some(
+                    std::fs::read(&loader_path).map_err(|err| {
+                        format!("failed to read `{}`: {err}", loader_path.display())
+                    }),
+                )
+            } else {
+                None
+            }
+        })
+        .watch_file(token_owned, path)
+    }
+
+    /// Load a `.mirx` module from `path` on disk under `token` with automatic
+    /// hot-reload, falling back to `fallback` (e.g. `include_bytes!(...)`) when
+    /// `path` does not exist yet on disk.
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    pub fn with_watched_file_fallback(
+        self,
+        token: impl Into<Cow<'static, str>>,
+        path: impl Into<std::path::PathBuf>,
+        fallback: impl Into<ModuleBytes>,
+    ) -> Self {
+        let token_cow = token.into();
+        let token_owned = token_cow.into_owned();
+        let path = path.into();
+        let fallback = fallback.into();
+        let loader_token = token_owned.clone();
+        let loader_path = path.clone();
+        self.with_byte_loader(move |requested| {
+            if requested == loader_token {
+                match std::fs::read(&loader_path) {
+                    Ok(bytes) => Some(Ok(ModuleBytes::from(bytes))),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        Some(Ok(fallback.clone()))
+                    }
+                    Err(err) => Some(Err(format!(
+                        "failed to read `{}`: {err}",
+                        loader_path.display()
+                    ))),
+                }
+            } else {
+                None
+            }
+        })
+        .watch_file(token_owned, path)
+    }
+
     /// Register a callback notified whenever a managed token instantiates,
     /// hot-reloads, or reports a loader error.
     pub fn on_sync(mut self, callback: impl Fn(&ModuleSyncEvent) + 'static) -> Self {

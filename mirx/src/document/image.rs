@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 #[cfg(test)]
 use super::DocumentState;
 use super::payload::resolve_node_payload;
+use super::raw::{PayloadInput, RawChunkInput, RawChunkPolicy};
 use super::{Document, DocumentChunkRef, EditError};
 use crate::payload::image::ImageAssetEncodeError;
 use crate::{ChunkFlags, ChunkId, ChunkType, image::ImageAccessError};
@@ -22,6 +23,32 @@ impl<'a> DocumentChunkRef<'a> {
         resolve_node_payload(self.document(), self.node())?
             .image_view()
             .map_err(Into::into)
+    }
+}
+
+impl<'a> Document<'a> {
+    /// Appends a typed borrowed [`ImageRef`] without decoding or re-encoding
+    /// encoded image storage.
+    pub fn push_image_ref(&mut self, image: ImageRef<'a>) -> Result<ChunkId, EditError> {
+        self.push_image_ref_with_flags(image, ChunkFlags::NONE)
+    }
+
+    /// Appends a typed borrowed [`ImageRef`] with explicit chunk flags without
+    /// decoding or re-encoding encoded image storage.
+    pub fn push_image_ref_with_flags(
+        &mut self,
+        image: ImageRef<'a>,
+        flags: ChunkFlags,
+    ) -> Result<ChunkId, EditError> {
+        match image {
+            ImageRef::Raw(surface) => self.push_image_with_flags(&surface, flags),
+            ImageRef::Encoded(encoded) => self.push_raw(RawChunkInput {
+                chunk_type: ChunkType::IMAGE,
+                flags,
+                payload: PayloadInput::Borrowed(encoded.payload_bytes()),
+                policy: RawChunkPolicy::infer(),
+            }),
+        }
     }
 }
 

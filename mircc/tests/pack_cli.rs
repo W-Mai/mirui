@@ -658,12 +658,14 @@ fn minimal_rgba_png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
         out.extend_from_slice(&crc.to_be_bytes());
     }
 
-    let mut raw = Vec::with_capacity((height * (1 + width * 4)) as usize);
+    let mut row = Vec::with_capacity(1 + (width * 4) as usize);
+    row.push(0); // filter type None
+    for _ in 0..width {
+        row.extend_from_slice(&rgba);
+    }
+    let mut raw = Vec::with_capacity(height as usize * row.len());
     for _ in 0..height {
-        raw.push(0); // filter type None
-        for _ in 0..width {
-            raw.extend_from_slice(&rgba);
-        }
+        raw.extend_from_slice(&row);
     }
     let mut zlib = Vec::with_capacity(2 + 5 + raw.len() + 4);
     zlib.extend_from_slice(&[0x78, 0x01]); // zlib header (deflate, no dict)

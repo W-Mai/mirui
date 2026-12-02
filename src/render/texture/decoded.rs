@@ -288,7 +288,9 @@ pub(super) struct DecodedTexture {
     layout: PlaneLayout,
     indexed: Option<IndexedPixels>,
     _storage: Allocation,
-    pub(super) _identity: TextureIdentity,
+    #[allow(dead_code)]
+    // Read by TextureKey when upload-cache capability is active (ZST otherwise).
+    pub(super) identity: TextureIdentity,
 }
 
 impl DecodedTexture {
@@ -328,7 +330,7 @@ impl DecodedTexture {
                 layout,
                 indexed,
                 _storage: allocation,
-                _identity: TextureIdentity::new(),
+                identity: TextureIdentity::new(),
             })),
             layout,
             false,

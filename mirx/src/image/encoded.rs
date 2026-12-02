@@ -56,6 +56,10 @@ pub(crate) struct EncodedSections<'a> {
 }
 
 impl<'a> EncodedImageView<'a> {
+    pub(crate) const fn payload_bytes(self) -> &'a [u8] {
+        self.media.payload_bytes()
+    }
+
     pub fn open(payload: &'a [u8]) -> Result<Self, EncodedImageError> {
         let media = MediaPayload::open(payload).map_err(EncodedImageError::Media)?;
         Self::from_media(media, None)

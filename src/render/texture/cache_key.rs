@@ -26,7 +26,7 @@ impl TextureKey {
         let index = src.indexed_plane().map(|(_, index)| index);
         let (ptr, len, owner) = match &src.buf {
             super::TexBuf::Decoded(source) => {
-                let owner = source._identity.token();
+                let owner = source.identity.token();
                 (
                     Shared::as_ptr(&owner) as usize,
                     source.layout().required_bytes(),
@@ -34,7 +34,7 @@ impl TextureKey {
                 )
             }
             super::TexBuf::Mapped(source) => {
-                let owner = source._identity.token();
+                let owner = source.identity.token();
                 (
                     Shared::as_ptr(&owner) as usize,
                     source.cache_size(),
@@ -42,7 +42,7 @@ impl TextureKey {
                 )
             }
             super::TexBuf::Native(native) => {
-                let owner = native._identity.token();
+                let owner = native.identity.token();
                 (
                     Shared::as_ptr(&owner) as usize,
                     native.layout().required_bytes(),

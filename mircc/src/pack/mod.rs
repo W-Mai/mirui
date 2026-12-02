@@ -1,5 +1,6 @@
-//! `mircc pack`: declarative `.mirx` module bundling with zero-reencode asset
-//! grafting, automatic charset extraction, and optional `W-Mai/icu` transcoding.
+//! `mircc pack`: declarative `.mirx` module bundling with typed zero-reencode
+//! MIRX asset grafting, automatic charset extraction, and optional `W-Mai/icu`
+//! transcoding.
 
 mod icu;
 pub mod manifest;
@@ -11,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 use mirui::core::i18n::Locale;
 use mirvm::format::{CapabilityMask, VerifyLimits, verify_module};
-use mirvm::{ModulePackage, PackageError};
+use mirvm::{BundleFont, BundleImage, BundleVector, ModulePackage, PackageError};
+use mirx::reader::PayloadLimits;
+use mirx::{ChunkType, Reader};
 
 use crate::{CompileError, CompiledSummary, Compiler};
 use icu::IcuRunner;
@@ -64,6 +67,10 @@ pub enum PackError {
     Manifest(String),
     Compile(CompileError),
     Package(PackageError),
+    AssetContainer {
+        asset: String,
+        message: String,
+    },
     MissingIcu,
     OfflineCacheMiss {
         asset: String,
@@ -83,6 +90,9 @@ impl fmt::Display for PackError {
             Self::Manifest(msg) => write!(f, "invalid pack manifest: {msg}"),
             Self::Compile(err) => write!(f, "compile failed: {err}"),
             Self::Package(err) => write!(f, "MIRX packaging failed: {err}"),
+            Self::AssetContainer { asset, message } => {
+                write!(f, "invalid MIRX container for asset `{asset}`: {message}")
+            }
             Self::MissingIcu => write!(
                 f,
                 "`icu` binary not found in PATH (required to transcode raw media assets). \
@@ -205,6 +215,96 @@ fn write_output_file(path: &Path, bytes: &[u8]) -> Result<(), PackError> {
     })
 }
 
+fn open_single_chunk<'a>(
+    asset: &str,
+    expected: ChunkType,
+    bytes: &'a [u8],
+) -> Result<mirx::ChunkRef<'a>, PackError> {
+    let reader = Reader::open(bytes).map_err(|err| PackError::AssetContainer {
+        asset: asset.to_string(),
+        message: format!("{err:?}"),
+    })?;
+    if reader.flat_image().is_some() {
+        return Err(PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!("expected {expected:?} chunk, found FLAT IMAGE"),
+        });
+    }
+    let mut matched = None;
+    let mut count = 0usize;
+    for chunk in reader.chunks() {
+        if chunk.chunk_type() == expected {
+            count += 1;
+            if matched.is_none() {
+                matched = Some(chunk);
+            }
+        }
+    }
+    match count {
+        0 => Err(PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!("missing {expected:?} chunk"),
+        }),
+        1 => Ok(matched.expect("count == 1")),
+        n => Err(PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!("expected 1 {expected:?} chunk, found {n}"),
+        }),
+    }
+}
+
+fn open_bundle_image<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleImage<'a>, PackError> {
+    let reader = Reader::open(bytes).map_err(|err| PackError::AssetContainer {
+        asset: asset.to_string(),
+        message: format!("{err:?}"),
+    })?;
+    if let Some(flat) = reader.flat_image() {
+        return Ok(BundleImage::from(flat));
+    }
+    let chunk = open_single_chunk(asset, ChunkType::IMAGE, bytes)?;
+    let img = chunk
+        .image()
+        .map_err(|err| PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!("invalid IMAGE payload: {err:?}"),
+        })?
+        .ok_or_else(|| PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: "missing IMAGE payload".to_string(),
+        })?;
+    Ok(BundleImage::from(img).with_flags(chunk.flags()))
+}
+
+fn open_bundle_font<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleFont<'a>, PackError> {
+    let chunk = open_single_chunk(asset, ChunkType::FONT, bytes)?;
+    let font = chunk
+        .font(&PayloadLimits::EMBEDDED)
+        .map_err(|err| PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!("invalid FONT payload: {err:?}"),
+        })?
+        .ok_or_else(|| PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: "missing FONT payload".to_string(),
+        })?;
+    Ok(BundleFont::from(font).with_flags(chunk.flags()))
+}
+
+fn open_bundle_vector<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleVector<'a>, PackError> {
+    let chunk = open_single_chunk(asset, ChunkType::VECTOR, bytes)?;
+    let vector = chunk
+        .vector(&PayloadLimits::EMBEDDED)
+        .map_err(|err| PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!("invalid VECTOR payload: {err:?}"),
+        })?
+        .ok_or_else(|| PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: "missing VECTOR payload".to_string(),
+        })?;
+    Ok(BundleVector::from(vector).with_flags(chunk.flags()))
+}
+
 /// Pack a declarative `mirvm.toml` manifest into a self-contained `.mirx` module bundle.
 pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOutput, PackError> {
     if opts.no_bind && opts.out_bind.is_some() {
@@ -243,7 +343,8 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
         }
     }
 
-    // 2. Prepare lazy `icu` runner only when raw sources exist.
+    // 2. Collect or transcode all MIRX asset buffers first (so auto-charset reads
+    //    `&compiled.mrvm_bytes` before moving it into `ModulePackage` with zero clone).
     let cache_dir = if opts.no_cache {
         None
     } else {
@@ -255,14 +356,7 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
     };
     let mut icu = IcuRunner::new(opts.icu_bin.clone(), cache_dir, opts.offline);
 
-    // 3. Assemble ModulePackage in deterministic BTreeMap order: i18n, images, vectors, fonts.
-    let mut pkg = ModulePackage::new(compiled.mrvm_bytes.clone());
-    let mut asset_count = 0usize;
-    if !i18n_entries.is_empty() {
-        pkg = pkg.with_i18n_entries(i18n_entries.clone());
-        asset_count += 1;
-    }
-
+    let mut image_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(manifest.assets.images.len());
     for (name, spec) in &manifest.assets.images {
         let bytes = if let Some(mirx_rel) = &spec.mirx {
             let full = resolve_rel(base_dir, mirx_rel);
@@ -274,10 +368,10 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
             let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
             icu.convert_image(name, &src_full, spec)?
         };
-        pkg = pkg.with_mirx_image(name.clone(), bytes);
-        asset_count += 1;
+        image_bufs.push((name.clone(), bytes));
     }
 
+    let mut vector_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(manifest.assets.vectors.len());
     for (name, spec) in &manifest.assets.vectors {
         let bytes = if let Some(mirx_rel) = &spec.mirx {
             let full = resolve_rel(base_dir, mirx_rel);
@@ -289,10 +383,11 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
             let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
             icu.convert_vector(name, &src_full)?
         };
-        pkg = pkg.with_mirx_vector(name.clone(), bytes);
-        asset_count += 1;
+        vector_bufs.push((name.clone(), bytes));
     }
 
+    let mut font_bufs: Vec<(String, u16, Vec<u8>)> =
+        Vec::with_capacity(manifest.assets.fonts.len());
     for (name, spec) in &manifest.assets.fonts {
         let bytes = if let Some(mirx_rel) = &spec.mirx {
             let full = resolve_rel(base_dir, mirx_rel);
@@ -321,7 +416,26 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
             };
             icu.bake_font(name, &src_full, spec, &resolved_charset)?
         };
-        pkg = pkg.with_mirx_font(name.clone(), spec.size, bytes);
+        font_bufs.push((name.clone(), spec.size, bytes));
+    }
+
+    // 3. Open typed zero-copy MIRX views at the boundary and graft into ModulePackage.
+    let mut pkg = ModulePackage::new(compiled.mrvm_bytes);
+    let mut asset_count = 0usize;
+    if !i18n_entries.is_empty() {
+        pkg = pkg.with_i18n_entries(i18n_entries);
+        asset_count += 1;
+    }
+    for (name, bytes) in &image_bufs {
+        pkg = pkg.with_image(name.clone(), open_bundle_image(name, bytes)?);
+        asset_count += 1;
+    }
+    for (name, bytes) in &vector_bufs {
+        pkg = pkg.with_vector(name.clone(), open_bundle_vector(name, bytes)?);
+        asset_count += 1;
+    }
+    for (name, size, bytes) in &font_bufs {
+        pkg = pkg.with_font(name.clone(), *size, open_bundle_font(name, bytes)?);
         asset_count += 1;
     }
 
@@ -409,35 +523,47 @@ pub fn pack_direct(req: &DirectPackRequest) -> Result<PackOutput, PackError> {
         }
     }
 
+    let mut image_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.images.len());
+    for (name, path) in &req.images {
+        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
+            path: path.clone(),
+            message: err.to_string(),
+        })?;
+        image_bufs.push((name.clone(), bytes));
+    }
+    let mut vector_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.vectors.len());
+    for (name, path) in &req.vectors {
+        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
+            path: path.clone(),
+            message: err.to_string(),
+        })?;
+        vector_bufs.push((name.clone(), bytes));
+    }
+    let mut font_bufs: Vec<(String, u16, Vec<u8>)> = Vec::with_capacity(req.fonts.len());
+    for (name, size_hint, path) in &req.fonts {
+        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
+            path: path.clone(),
+            message: err.to_string(),
+        })?;
+        font_bufs.push((name.clone(), *size_hint, bytes));
+    }
+
     let mut pkg = ModulePackage::new(compiled.mrvm_bytes);
     let mut asset_count = 0usize;
     if !i18n_entries.is_empty() {
         pkg = pkg.with_i18n_entries(i18n_entries);
         asset_count += 1;
     }
-
-    for (name, path) in &req.images {
-        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
-            path: path.clone(),
-            message: err.to_string(),
-        })?;
-        pkg = pkg.with_mirx_image(name.clone(), bytes);
+    for (name, bytes) in &image_bufs {
+        pkg = pkg.with_image(name.clone(), open_bundle_image(name, bytes)?);
         asset_count += 1;
     }
-    for (name, path) in &req.vectors {
-        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
-            path: path.clone(),
-            message: err.to_string(),
-        })?;
-        pkg = pkg.with_mirx_vector(name.clone(), bytes);
+    for (name, bytes) in &vector_bufs {
+        pkg = pkg.with_vector(name.clone(), open_bundle_vector(name, bytes)?);
         asset_count += 1;
     }
-    for (name, size_hint, path) in &req.fonts {
-        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
-            path: path.clone(),
-            message: err.to_string(),
-        })?;
-        pkg = pkg.with_mirx_font(name.clone(), *size_hint, bytes);
+    for (name, size_hint, bytes) in &font_bufs {
+        pkg = pkg.with_font(name.clone(), *size_hint, open_bundle_font(name, bytes)?);
         asset_count += 1;
     }
 

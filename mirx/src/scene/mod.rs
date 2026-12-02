@@ -2,6 +2,7 @@ mod codec;
 mod header;
 mod op;
 mod paint;
+mod view;
 
 pub use crate::error::{VectorAccessError, VectorLoadError};
 pub use crate::path::{Path, PathCmd};
@@ -12,3 +13,4 @@ pub use op::{
     SceneOp,
 };
 pub use paint::{GradientStop, GradientUnits, LinearGradient, Paint, RadialGradient, SpreadMode};
+pub use view::VectorView;

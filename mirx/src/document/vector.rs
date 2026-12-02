@@ -1,7 +1,8 @@
 use super::payload::resolve_node_payload;
+use super::raw::{PayloadInput, RawChunkInput, RawChunkPolicy};
 use super::{Document, DocumentChunkRef, DocumentState, EditError};
 use crate::payload::image::ImagePayloadError;
-use crate::scene::{Scene, VectorAccessError, VectorEncodeError, VectorReadError};
+use crate::scene::{Scene, VectorAccessError, VectorEncodeError, VectorReadError, VectorView};
 use crate::{ChunkFlags, ChunkId, ChunkType};
 
 #[cfg(test)]
@@ -21,6 +22,29 @@ impl<'a> DocumentChunkRef<'a> {
             .bytes()
             .ok_or(VectorAccessError::NonContiguousPayload)?;
         Scene::decode_with_limits(bytes, &self.document().payload_limits).map_err(Into::into)
+    }
+}
+
+impl<'a> Document<'a> {
+    /// Appends a typed borrowed [`VectorView`] without decoding or re-encoding
+    /// its payload.
+    pub fn push_vector_view(&mut self, vector: VectorView<'a>) -> Result<ChunkId, EditError> {
+        self.push_vector_view_with_flags(vector, ChunkFlags::NONE)
+    }
+
+    /// Appends a typed borrowed [`VectorView`] with explicit chunk flags without
+    /// decoding or re-encoding its payload.
+    pub fn push_vector_view_with_flags(
+        &mut self,
+        vector: VectorView<'a>,
+        flags: ChunkFlags,
+    ) -> Result<ChunkId, EditError> {
+        self.push_raw(RawChunkInput {
+            chunk_type: ChunkType::VECTOR,
+            flags,
+            payload: PayloadInput::Borrowed(vector.payload()),
+            policy: RawChunkPolicy::infer(),
+        })
     }
 }
 

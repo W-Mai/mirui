@@ -231,6 +231,18 @@ impl<'a> ChunkRef<'a> {
             .map(Some)
     }
 
+    /// Returns a zero-copy, preflight-validated `VECTOR` view when this record
+    /// has the `VECTOR` type. Other chunk types return `Ok(None)`.
+    pub fn vector(
+        &self,
+        limits: &PayloadLimits,
+    ) -> Result<Option<crate::scene::VectorView<'a>>, VectorReadError> {
+        if self.chunk_type != ChunkType::VECTOR {
+            return Ok(None);
+        }
+        crate::scene::VectorView::open(self.payload, limits).map(Some)
+    }
+
     /// Returns a zero-copy `MODULE` view when this record has the MODULE type.
     /// Other chunk types return `Ok(None)` without interpreting their payload.
     pub fn module(

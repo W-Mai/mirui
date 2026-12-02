@@ -138,7 +138,7 @@ fn source_sized(width: u16, height: u16) -> (Rc<NativeTexture>, Rc<Device>, Memo
         #[cfg(not(feature = "sync"))]
         readback,
         cache_bytes: storage_bytes + mirror_bytes,
-        _identity: super::TextureIdentity::new(),
+        identity: super::TextureIdentity::new(),
         layout,
         workspace_bytes: 0,
         completed: true,

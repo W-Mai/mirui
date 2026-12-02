@@ -1,5 +1,6 @@
-//! Layer 1 contract tests for zero-reencode `.mirx` asset grafting via
-//! `mirx::Document::push_chunk_ref` and `mirvm::ModulePackage::with_mirx_*`.
+//! Layer 1 contract tests for zero-reencode typed MIRX asset grafting via
+//! `mirx::Document::push_{image_ref,font_view,vector_view}_with_flags` and
+//! `mirvm::ModulePackage<'a>`, plus `ModuleResourcesPlugin::with_watched_file_fallback`.
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -14,30 +15,38 @@ use mirui::render::scene::{MirxColor, Paint, SceneOp};
 use mirui::render::texture::Texture;
 use mirui::types::{Fixed, Point, Transform};
 use mirvm::format::{FunctionFlags, Inst, ModuleBuilder, Op};
-use mirvm::{CapabilityMask, Module, ModulePackage, PackageError, Val, VmRuntime, inspect_mirx};
+use mirvm::{
+    BundleFont, BundleImage, BundleVector, CapabilityMask, MirvmAppExt, Module, ModulePackage,
+    ModuleResourcesPlugin, PackageError, Val, VmRuntime, inspect_mirx,
+};
 use mirx::coding::{Lz4, Rle};
 use mirx::document::EncodeOptions;
 use mirx::image::{
     ColorDescription, ColorFormat, EncodedImageAsset, ImageAsset, SampleLayout, SurfaceDescriptor,
 };
 use mirx::meta::{Meta, MetaEntry};
+use mirx::reader::PayloadLimits;
 use mirx::scene::Scene;
 use mirx::{ChunkFlags, ChunkType, Document, Layout, Reader};
 
-fn minimal_mrvm(name: &str) -> Vec<u8> {
+fn minimal_mrvm_returning(name: &str, answer: i32) -> Vec<u8> {
     let mut b = ModuleBuilder::new()
         .with_module_name(name)
         .with_capabilities(CapabilityMask::MODELS);
-    let c7 = b.add_const(Val::i32(7));
+    let c = b.add_const(Val::i32(answer));
     let _f = b.add_function(
         "answer",
         FunctionFlags::NONE,
         0,
         0,
         2,
-        vec![Inst::new(Op::PushConst, 0, c7), Inst::op(Op::ReturnVal)],
+        vec![Inst::new(Op::PushConst, 0, c), Inst::op(Op::ReturnVal)],
     );
     b.encode()
+}
+
+fn minimal_mrvm(name: &str) -> Vec<u8> {
+    minimal_mrvm_returning(name, 7)
 }
 
 fn encoded_rle_image_mirx() -> Vec<u8> {
@@ -59,7 +68,6 @@ fn encoded_rle_image_mirx() -> Vec<u8> {
         )
         .unwrap();
     doc.set_primary(id).unwrap();
-    // Attach an auxiliary META chunk to verify non-matching chunks are ignored cleanly.
     doc.push_meta(&Meta::from_entries(vec![MetaEntry::text(
         "tool", "icu-test",
     )]))
@@ -126,11 +134,11 @@ fn vector_mirx() -> Vec<u8> {
 }
 
 #[test]
-fn grafted_assets_preserve_exact_bytes_flags_and_load_into_headless_app() {
+fn typed_mirx_views_preserve_exact_bytes_flags_and_load_into_headless_app() {
     let rle_img_mirx = encoded_rle_image_mirx();
     let lz4_img_mirx = encoded_lz4_image_mirx();
     let flat_img_mirx = flat_rgb565_image_mirx();
-    let font_mirx = include_bytes!("../../src/render/font/assets/default.mirx").to_vec();
+    let font_mirx: &'static [u8] = include_bytes!("../../src/render/font/assets/default.mirx");
     let vec_mirx = vector_mirx();
 
     let src_rle_chunk = Reader::open(&rle_img_mirx)
@@ -143,7 +151,11 @@ fn grafted_assets_preserve_exact_bytes_flags_and_load_into_headless_app() {
         .chunks()
         .find(|c| c.chunk_type() == ChunkType::IMAGE)
         .unwrap();
-    let src_font_chunk = Reader::open(&font_mirx)
+    let flat_view = Reader::open(&flat_img_mirx)
+        .unwrap()
+        .flat_image()
+        .expect("flat image view");
+    let src_font_chunk = Reader::open(font_mirx)
         .unwrap()
         .chunks()
         .find(|c| c.chunk_type() == ChunkType::FONT)
@@ -154,51 +166,72 @@ fn grafted_assets_preserve_exact_bytes_flags_and_load_into_headless_app() {
         .find(|c| c.chunk_type() == ChunkType::VECTOR)
         .unwrap();
 
-    let bundled = ModulePackage::new(minimal_mrvm("graft_e2e"))
+    // Open typed zero-copy views right from the validated readers.
+    let rle_view = src_rle_chunk.image().unwrap().unwrap();
+    let lz4_view = src_lz4_chunk.image().unwrap().unwrap();
+    let font_view = src_font_chunk
+        .font(&PayloadLimits::EMBEDDED)
+        .unwrap()
+        .unwrap();
+    let vec_view = src_vec_chunk
+        .vector(&PayloadLimits::EMBEDDED)
+        .unwrap()
+        .unwrap();
+
+    let mrvm = minimal_mrvm("graft_e2e");
+    let bundled = ModulePackage::new(mrvm.as_slice())
         .with_i18n(Locale::EnUs, "hud.title", "Grafted HUD")
-        .with_mirx_image("rle_img", rle_img_mirx.clone())
-        .with_mirx_image("lz4_img", lz4_img_mirx.clone())
-        .with_mirx_image("flat_img", flat_img_mirx)
-        .with_mirx_font("hud_font", 12, font_mirx.clone())
-        .with_mirx_vector("badge_vec", vec_mirx.clone())
+        .with_image(
+            "rle_img",
+            BundleImage::from(rle_view).with_flags(src_rle_chunk.flags()),
+        )
+        .with_image(
+            "lz4_img",
+            BundleImage::from(lz4_view).with_flags(src_lz4_chunk.flags()),
+        )
+        .with_image("flat_img", flat_view)
+        .with_font(
+            "hud_font",
+            12,
+            BundleFont::from(font_view).with_flags(src_font_chunk.flags()),
+        )
+        .with_vector(
+            "badge_vec",
+            BundleVector::from(vec_view).with_flags(src_vec_chunk.flags()),
+        )
         .encode_mirx()
-        .expect("grafted bundle encodes");
+        .expect("typed grafted bundle encodes");
 
     // 1. Inspect report and chunk table alignment
     let report = inspect_mirx(&bundled).expect("inspect grafted bundle");
     assert_eq!(report.module_name.as_deref(), Some("graft_e2e"));
-    assert_eq!(report.bundle_asset_count, 6); // 1 i18n + 3 images + 1 font + 1 vector
+    assert_eq!(report.bundle_asset_count, 6);
     assert_ne!(report.capabilities.0 & CapabilityMask::BUNDLE_ASSETS.0, 0);
 
     // 2. Verify zero-reencode byte-for-byte payload and flags preservation
     let reader = Reader::open(&bundled).expect("open bundled mirx");
     let chunks: Vec<_> = reader.chunks().collect();
-    assert_eq!(chunks.len(), 7); // chunk 0 = MODULE, 1 = META(i18n), 2..=6 = assets
+    assert_eq!(chunks.len(), 7);
     assert_eq!(chunks[0].chunk_type(), ChunkType::MODULE);
     assert_eq!(chunks[1].chunk_type(), ChunkType::META);
 
-    // RLE image
     assert_eq!(chunks[2].chunk_type(), ChunkType::IMAGE);
     assert_eq!(chunks[2].flags(), src_rle_chunk.flags());
     assert_eq!(chunks[2].payload(), src_rle_chunk.payload());
 
-    // LZ4 image
     assert_eq!(chunks[3].chunk_type(), ChunkType::IMAGE);
     assert_eq!(chunks[3].flags(), src_lz4_chunk.flags());
     assert_eq!(chunks[3].payload(), src_lz4_chunk.payload());
 
-    // Promoted FLAT image
     assert_eq!(chunks[4].chunk_type(), ChunkType::IMAGE);
     let promoted = chunks[4].image().unwrap().unwrap();
     assert_eq!(promoted.surface().width(), 2);
     assert_eq!(promoted.surface().height(), 2);
 
-    // Font
     assert_eq!(chunks[5].chunk_type(), ChunkType::FONT);
     assert_eq!(chunks[5].flags(), src_font_chunk.flags());
     assert_eq!(chunks[5].payload(), src_font_chunk.payload());
 
-    // Vector
     assert_eq!(chunks[6].chunk_type(), ChunkType::VECTOR);
     assert_eq!(chunks[6].flags(), src_vec_chunk.flags());
     assert_eq!(chunks[6].payload(), src_vec_chunk.payload());
@@ -229,12 +262,27 @@ fn grafted_assets_preserve_exact_bytes_flags_and_load_into_headless_app() {
             .world
             .resource::<ResourceManager<Texture<'static>>>()
             .unwrap();
-        let rle_tex = imgs.load("rle_img");
-        assert_eq!((rle_tex.get().width(), rle_tex.get().height()), (4, 2));
-        let lz4_tex = imgs.load("lz4_img");
-        assert_eq!((lz4_tex.get().width(), lz4_tex.get().height()), (4, 2));
-        let flat_tex = imgs.load("flat_img");
-        assert_eq!((flat_tex.get().width(), flat_tex.get().height()), (2, 2));
+        assert_eq!(
+            (
+                imgs.load("rle_img").get().width(),
+                imgs.load("rle_img").get().height()
+            ),
+            (4, 2)
+        );
+        assert_eq!(
+            (
+                imgs.load("lz4_img").get().width(),
+                imgs.load("lz4_img").get().height()
+            ),
+            (4, 2)
+        );
+        assert_eq!(
+            (
+                imgs.load("flat_img").get().width(),
+                imgs.load("flat_img").get().height()
+            ),
+            (2, 2)
+        );
     }
     assert!(
         app.world
@@ -250,7 +298,6 @@ fn grafted_assets_preserve_exact_bytes_flags_and_load_into_headless_app() {
             .world
             .resource::<ResourceManager<Texture<'static>>>()
             .unwrap();
-        // After unload, lookup falls back to the 1x1 fallback texture.
         assert_eq!(imgs.load("rle_img").get().width(), 1);
     }
     assert!(
@@ -263,97 +310,39 @@ fn grafted_assets_preserve_exact_bytes_flags_and_load_into_headless_app() {
 }
 
 #[test]
-fn grafting_rejects_mismatched_ambiguous_indexed_duplicate_and_corrupt_inputs() {
-    let rle_img = encoded_rle_image_mirx();
-    let flat_img = flat_rgb565_image_mirx();
-    let font_mirx = include_bytes!("../../src/render/font/assets/default.mirx").to_vec();
-
-    // 1. IMAGE passed to with_mirx_font -> UnexpectedAssetChunk
-    let err = ModulePackage::new(minimal_mrvm("bad_kind"))
-        .with_mirx_font("oops", 12, rle_img.clone())
-        .encode_mirx()
-        .unwrap_err();
-    assert!(matches!(
-        err,
-        PackageError::UnexpectedAssetChunk {
-            expected: ChunkType::FONT,
-            actual: Some(ChunkType::IMAGE),
-            ..
-        }
-    ));
-
-    // 2. FLAT image passed to with_mirx_vector -> UnexpectedAssetChunk
-    let err = ModulePackage::new(minimal_mrvm("bad_flat"))
-        .with_mirx_vector("oops", flat_img)
-        .encode_mirx()
-        .unwrap_err();
-    assert!(matches!(
-        err,
-        PackageError::UnexpectedAssetChunk {
-            expected: ChunkType::VECTOR,
-            actual: Some(ChunkType::IMAGE),
-            ..
-        }
-    ));
-
-    // 3. Ambiguous container (2 FONT chunks) -> AmbiguousAssetChunk
-    let src_font = Reader::open(&font_mirx)
+fn package_rejects_duplicate_indexed_and_already_bundled_inputs() {
+    let rle_img_mirx = encoded_rle_image_mirx();
+    let rle_view = Reader::open(&rle_img_mirx)
         .unwrap()
         .chunks()
-        .find(|c| c.chunk_type() == ChunkType::FONT)
+        .find(|c| c.chunk_type() == ChunkType::IMAGE)
+        .unwrap()
+        .image()
+        .unwrap()
         .unwrap();
-    let mut multi_doc = Document::new();
-    let id1 = multi_doc.push_chunk_ref(src_font).unwrap();
-    multi_doc.set_primary(id1).unwrap();
-    multi_doc.push_chunk_ref(src_font).unwrap();
-    let multi_font = multi_doc.encode(&EncodeOptions::default()).unwrap();
 
-    let err = ModulePackage::new(minimal_mrvm("ambiguous"))
-        .with_mirx_font("dup_font", 12, multi_font)
-        .encode_mirx()
-        .unwrap_err();
-    assert!(matches!(
-        err,
-        PackageError::AmbiguousAssetChunk {
-            expected: ChunkType::FONT,
-            count: 2,
-            ..
-        }
-    ));
-
-    // 4. Duplicate asset name -> DuplicateAsset
+    // 1. Duplicate asset name -> DuplicateAsset
     let err = ModulePackage::new(minimal_mrvm("dup_name"))
-        .with_mirx_image("same", rle_img.clone())
-        .with_mirx_image("same", rle_img.clone())
+        .with_image("same", rle_view)
+        .with_image("same", rle_view)
         .encode_mirx()
         .unwrap_err();
     assert!(matches!(err, PackageError::DuplicateAsset(ref n) if n == "same"));
 
-    // 5. Indexed image -> UnsupportedIndexedImage
+    // 2. Indexed image -> UnsupportedIndexedImage
     let indexed_pixels = vec![0u8; 2];
-    let palette = vec![0xffu8; 4 * 2]; // I1 => 2 RGBA entries
+    let palette = vec![0xffu8; 4 * 2];
     let indexed_asset = ImageAsset::new(2, 2, ColorFormat::I1, 1, Cow::Borrowed(&indexed_pixels))
         .with_extra(Cow::Borrowed(&palette));
-    let indexed_mirx = Document::new_flat(indexed_asset)
-        .unwrap()
-        .encode(&EncodeOptions::default())
-        .unwrap();
     let err = ModulePackage::new(minimal_mrvm("indexed"))
-        .with_mirx_image("pal", indexed_mirx)
+        .with_image("pal", indexed_asset)
         .encode_mirx()
         .unwrap_err();
     assert!(matches!(err, PackageError::UnsupportedIndexedImage(ref n) if n == "pal"));
 
-    // 6. Corrupt container bytes -> Container
-    let err = ModulePackage::new(minimal_mrvm("corrupt"))
-        .with_mirx_image("broken", b"NOT_A_MIRX_FILE".to_vec())
-        .encode_mirx()
-        .unwrap_err();
-    assert!(matches!(err, PackageError::Container(_)));
-
-    // 7. Already-bundled MRVM -> AlreadyBundled
+    // 3. Already-bundled MRVM -> AlreadyBundled
     let once = ModulePackage::new(minimal_mrvm("once"))
-        .with_mirx_image("img", rle_img.clone())
+        .with_image("img", rle_view)
         .encode_mirx()
         .unwrap();
     let bundled_mrvm = Reader::open(&once)
@@ -367,8 +356,54 @@ fn grafting_rejects_mismatched_ambiguous_indexed_duplicate_and_corrupt_inputs() 
         .bytes()
         .to_vec();
     let err = ModulePackage::new(bundled_mrvm)
-        .with_mirx_image("img2", rle_img)
+        .with_image("img2", rle_view)
         .encode_mirx()
         .unwrap_err();
     assert!(matches!(err, PackageError::AlreadyBundled));
+}
+
+#[test]
+fn watched_file_fallback_loads_fallback_then_reloads_from_disk() {
+    let mirx_v1 = ModulePackage::new(minimal_mrvm_returning("watched_v1", 11))
+        .encode_mirx()
+        .unwrap();
+    let mirx_v2 = ModulePackage::new(minimal_mrvm_returning("watched_v2", 22))
+        .encode_mirx()
+        .unwrap();
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "mirvm-watched-file-test-{}.mirx",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let mut app = App::headless(120, 80);
+    app.add_plugin(ModuleResourcesPlugin::new().with_watched_file_fallback(
+        "watched",
+        tmp_path.clone(),
+        mirx_v1,
+    ));
+
+    // File does not exist yet -> loads fallback cleanly.
+    let mod_id = app
+        .module_id("watched")
+        .expect("fallback module resolves when disk file is absent");
+    assert_eq!(
+        VmRuntime::call(&mut app.world, mod_id, mirvm::FnId(0), &[])
+            .unwrap()
+            .as_i32(),
+        Ok(11)
+    );
+
+    // Write v2 to disk -> reload resolves the on-disk bytes.
+    std::fs::write(&tmp_path, &mirx_v2).unwrap();
+    app.reload_module_token("watched").expect("reload watched");
+    app.step();
+    assert_eq!(
+        VmRuntime::call(&mut app.world, mod_id, mirvm::FnId(0), &[])
+            .unwrap()
+            .as_i32(),
+        Ok(22)
+    );
+    let _ = std::fs::remove_file(&tmp_path);
 }

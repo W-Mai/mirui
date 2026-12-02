@@ -76,6 +76,7 @@ struct VmRuntimeCheckedOut(bool);
 #[derive(Default)]
 struct PendingAppListeners(Vec<(ModuleId, Entity, ListenerId)>);
 
+#[cfg(feature = "builtins")]
 pub(crate) fn record_app_listener(
     world: &mut World,
     module_id: ModuleId,

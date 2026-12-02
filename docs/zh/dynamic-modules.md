@@ -142,6 +142,54 @@ let mirx_bytes: Vec<u8> = ModulePackage::new(out.mrvm_bytes)
 
 模块热更新或卸载时，其专属字体、纹理、矢量与词表会自动替换或回收，不会污染宿主或其他模块。
 
+### 使用 `mircc pack` 与 `icu` 声明式打包 {#mircc-pack}
+
+在命令行工作流中，`mircc pack` 负责编译模块源码、合并 `.toml`/`.json` 国际化词表，并将预编码的 `.mirx` 资产以零解码、零重编码方式嫁接进模块容器：
+
+```sh
+# 直接打包预编码 .mirx 资产（零外部工具依赖）：
+mircc pack src/hud.rs \
+  --image gauge_bg=assets/gauge_bg.mirx \
+  --vector bolt_icon=assets/bolt.mirx \
+  --font hud_mono:14=assets/hud_mono.mirx \
+  --i18n en=i18n/en.toml
+
+# 使用声明式清单打包（声明原始 .png/.svg/.ttf 时按需调用外部 `icu`）：
+mircc pack mirvm.toml
+```
+
+`mirvm.toml` 清单可声明模块产物路径、i18n 词表、预编码 `mirx` 资产以及原始媒体源文件（`src`）；原始媒体通过外部 [`icu`](https://github.com/W-Mai/icu)（`cargo install icu_tool`）转码，并按内容哈希缓存在 `.mircc-cache/`：
+
+```toml
+[module]
+name = "telemetry_hud"
+entry = "src/module.rs"
+out_mirx = "dist/telemetry_hud.mirx"
+
+[i18n]
+en = "i18n/en.toml"
+zh = "i18n/zh.json"
+
+[assets.images.gauge_bg]
+src = "assets/gauge_bg.png"
+format = "rgb565"
+coding = "lz4"
+stride_align = 4
+
+[assets.vectors.bolt_icon]
+src = "assets/bolt.svg"
+
+[assets.fonts.hud_mono]
+src = "assets/font.ttf"
+size = 14
+format = "gray"
+bit_depth = 4
+charset = "auto" # 自动从编译后的 MRVM 字符串池与 i18n 词表提取字集
+extra_chars = "0123456789 "
+```
+
+清单仅引用预编码 `mirx = "..."` 资产时不会探测或调用 `icu`，完全离线可用。
+
 ## 在 `App` 中加载、热更新与挂载 {#mounting}
 
 在 `App` 上安装 `ModuleResourcesPlugin`，即可通过纯高级 `App` 接口统一接入 `ResourceManager<Module>`、`VmRuntime`、静态/动态 `.mirx` 加载器、文件监听与同步回调（全程无需直接触碰 `World`）：
@@ -154,8 +202,10 @@ app.add_plugin(
     ModuleResourcesPlugin::new()
         // 静态 Flash 或内嵌 .mirx（传入 &'static [u8] 时零拷贝借用）
         .with_mirx("hud", include_bytes!("../dist/hud.mirx").as_slice())
-        // 桌面开发期可直接监听磁盘文件自动热重载（std 且非 wasm32）：
-        // .watch_file("hud", "dist/hud.mirx")
+        // 桌面开发期一行接入磁盘加载与自动热重载（std 且非 wasm32）：
+        // .with_watched_file("hud", "dist/hud.mirx")
+        // 磁盘文件尚未生成时回退到内嵌 .mirx，落盘后自动热重载：
+        // .with_watched_file_fallback("hud", "dist/hud.mirx", include_bytes!("../dist/hud.mirx").as_slice())
         // 也可接入自定义字节加载器（网络下发、Flash 分区、虚拟文件系统）：
         // .with_byte_loader(|token| load_from_storage(token))
         .on_sync(|ev| {
@@ -190,7 +240,7 @@ fn host_shell() -> Entity {
 
 ### 保状态的原子热重载 {#atomic-hot-reload}
 
-触发热重载（通过 `.watch_file(...)` 或 `app.reload_module_token("hud")`）时按原子事务执行：
+触发热重载（通过 `.with_watched_file(...)`、`.watch_file(...)` 或 `app.reload_module_token("hud")`）时按原子事务执行：
 
 1. 新 `.mirx` 字节流在触及线上状态前完成容器解析、CRC32 与单遍字节码校验。
 2. 校验或挂载失败时完整回滚：旧模块字节码、UI 子树、事件监听与活跃 Model 数据保持原样，不留半销毁残片。

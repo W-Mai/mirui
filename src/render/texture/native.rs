@@ -29,7 +29,9 @@ pub(super) struct NativeTexture {
     #[cfg(not(feature = "sync"))]
     readback: Reservation,
     cache_bytes: usize,
-    pub(super) _identity: TextureIdentity,
+    #[allow(dead_code)]
+    // Read by TextureKey when upload-cache capability is active (ZST otherwise).
+    pub(super) identity: TextureIdentity,
     layout: PlaneLayout,
     workspace_bytes: usize,
     completed: bool,
@@ -99,7 +101,7 @@ impl NativeTexture {
             #[cfg(not(feature = "sync"))]
             readback,
             cache_bytes,
-            _identity: TextureIdentity::new(),
+            identity: TextureIdentity::new(),
             layout,
             workspace_bytes: plan.workspace_bytes,
             completed: false,

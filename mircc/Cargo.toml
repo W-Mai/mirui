@@ -12,13 +12,14 @@ publish = true
 
 [features]
 default = ["pack"]
-pack = ["dep:serde", "dep:toml", "dep:serde_json"]
+pack = ["dep:mirx", "dep:serde", "dep:toml", "dep:serde_json"]
 
 [dependencies]
 mirui-schema = { version = "0.59.0", path = "../mirui-schema" }
 miril = { version = "0.59.0", path = "../miril" }
 mirvm = { version = "0.59.0", path = "../mirvm", features = ["std"] }
 mirui = { version = "0.59.0", path = "..", features = ["std"] }
+mirx = { version = "0.59.0", path = "../mirx", optional = true }
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full", "extra-traits", "visit"] }

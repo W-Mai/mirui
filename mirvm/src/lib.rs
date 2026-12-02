@@ -26,7 +26,10 @@ pub use error::{VerifyError, VmError};
 pub use format::{CapabilityMask, VerifyLimits, verify_module};
 pub use linker::{HostComposeBridge, HostFnBridge, HostModelBridge, ModuleRegistry};
 pub use model::ModelSlotId;
-pub use package::{InspectReport, ModulePackage, PackageError, inspect_mirx, inspect_mrvm};
+pub use package::{
+    BundleFont, BundleImage, BundleVector, InspectReport, ModulePackage, PackageError,
+    inspect_mirx, inspect_mrvm,
+};
 pub use resources::{
     ComposeTarget, Module, ModuleBytes, ModuleLoader, ModuleMeta, ModuleResourcesPlugin,
     ModuleSyncEvent, MountSpec, SourceModuleLoader, mount, try_mount,

@@ -142,6 +142,54 @@ Inside the module's `ui!`, those assets resolve automatically in the module's ow
 
 When the module reloads or unloads, its scoped fonts, textures, vector scenes, and i18n entries are replaced or cleaned up automatically without leaking into other modules or the host app.
 
+### Declarative packaging with `mircc pack` and `icu` {#mircc-pack}
+
+For CLI workflows, `mircc pack` compiles Rust module source, merges `.toml`/`.json` i18n tables, and grafts pre-encoded `.mirx` assets without decoding or re-encoding:
+
+```sh
+# Direct single-file packaging with pre-encoded .mirx assets (zero external tools):
+mircc pack src/hud.rs \
+  --image gauge_bg=assets/gauge_bg.mirx \
+  --vector bolt_icon=assets/bolt.mirx \
+  --font hud_mono:14=assets/hud_mono.mirx \
+  --i18n en=i18n/en.toml
+
+# Declarative manifest packaging (supports raw .png/.svg/.ttf via external `icu`):
+mircc pack mirvm.toml
+```
+
+A `mirvm.toml` manifest declares module outputs, i18n tables, pre-encoded `mirx` assets, and optional raw media sources (`src`) transcoded on demand through external [`icu`](https://github.com/W-Mai/icu) (`cargo install icu_tool`) with content-hash caching under `.mircc-cache/`:
+
+```toml
+[module]
+name = "telemetry_hud"
+entry = "src/module.rs"
+out_mirx = "dist/telemetry_hud.mirx"
+
+[i18n]
+en = "i18n/en.toml"
+zh = "i18n/zh.json"
+
+[assets.images.gauge_bg]
+src = "assets/gauge_bg.png"
+format = "rgb565"
+coding = "lz4"
+stride_align = 4
+
+[assets.vectors.bolt_icon]
+src = "assets/bolt.svg"
+
+[assets.fonts.hud_mono]
+src = "assets/font.ttf"
+size = 14
+format = "gray"
+bit_depth = 4
+charset = "auto" # extracts characters from compiled MRVM strings + i18n tables
+extra_chars = "0123456789 "
+```
+
+Manifests referencing only pre-encoded `mirx = "..."` assets never invoke `icu` and run offline.
+
 ## Loading, hot-reloading, and mounting in an `App` {#mounting}
 
 Install `ModuleResourcesPlugin` on `App` to wire `ResourceManager<Module>`, `VmRuntime`, static or dynamic `.mirx` loaders, file watching, and reload notifications—using only high-level `App` APIs (no direct `World` manipulation):
@@ -154,9 +202,11 @@ app.add_plugin(
     ModuleResourcesPlugin::new()
         // Static flash-resident or embedded .mirx (zero-copy borrow on &'static [u8])
         .with_mirx("hud", include_bytes!("../dist/hud.mirx").as_slice())
-        // Or live disk hot-reload during desktop development (std, non-wasm32):
-        // .watch_file("hud", "dist/hud.mirx")
-        // Optional byte loader (network, flash partition, custom VFS):
+        // Or one-line desktop disk load + live hot-reload (std, non-wasm32):
+        // .with_watched_file("hud", "dist/hud.mirx")
+        // Or disk hot-reload with embedded fallback when the file is absent:
+        // .with_watched_file_fallback("hud", "dist/hud.mirx", include_bytes!("../dist/hud.mirx").as_slice())
+        // Optional custom byte loader (network, flash partition, custom VFS):
         // .with_byte_loader(|token| load_from_storage(token))
         .on_sync(|ev| {
             if let Some(err) = &ev.error {
@@ -190,7 +240,7 @@ fn host_shell() -> Entity {
 
 ### Atomic hot-reload with state preservation {#atomic-hot-reload}
 
-Triggering a reload (via `.watch_file(...)` or `app.reload_module_token("hud")`) executes atomically:
+Triggering a reload (via `.with_watched_file(...)`, `.watch_file(...)`, or `app.reload_module_token("hud")`) executes atomically:
 
 1. The incoming `.mirx` payload is parsed, CRC32-checked, and single-pass verified before touching live state.
 2. If verification or mount fails, the previous module bytecode, UI subtree, and model values stay intact—zero half-torn UI or orphaned event listeners.

@@ -49,6 +49,20 @@ macro_rules! if_not_texture_upload_cache {
     };
 }
 
+macro_rules! if_texture_upload_cache_or_test {
+    ($($item:item)*) => {
+        $(
+            #[cfg(any(
+                feature = "sdl-gpu",
+                feature = "wgpu",
+                all(feature = "web-canvas", target_arch = "wasm32"),
+                test,
+            ))]
+            $item
+        )*
+    };
+}
+
 /// Single-source capability gate: RGBA8 upload conversion is only used by
 /// `wgpu`, the wasm32 `web-canvas` backend, and unit tests.
 macro_rules! if_rgba8_upload {
@@ -65,13 +79,9 @@ macro_rules! if_rgba8_upload {
 }
 
 mod access;
-#[cfg(any(
-    feature = "sdl-gpu",
-    feature = "wgpu",
-    all(feature = "web-canvas", target_arch = "wasm32"),
-    test,
-))]
-mod coverage;
+if_texture_upload_cache_or_test! {
+    mod coverage;
+}
 mod decoded;
 mod identity;
 mod indexed;
