@@ -1,5 +1,6 @@
 pub mod ease;
 mod property;
+pub use mirui_schema::anim::AnimSlot;
 pub use property::*;
 
 #[cfg(test)]

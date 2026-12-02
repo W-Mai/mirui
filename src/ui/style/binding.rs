@@ -1,5 +1,6 @@
 use core::{cell::Cell, marker::PhantomData};
 
+use crate::anim::{AnimSlot, AnimValue, PropertyAnimationPool};
 use crate::core::reactive::BindingRole;
 use crate::ecs::world::ComponentChangeKind;
 use crate::ecs::{Entity, World};
@@ -54,6 +55,7 @@ pub fn prepare_style_binding<W: 'static, S: StyleInput<W>>(
     read: impl Fn() -> S + 'static,
 ) -> impl FnOnce(&mut World, bool) {
     let applied = Cell::new(0);
+    let mounted = Cell::new(false);
     let effect = prepare_widget_effect(entity, BindingRole::Display, move || {
         let style = read();
         crate::core::reactive::with_world(|world| {
@@ -65,8 +67,17 @@ pub fn prepare_style_binding<W: 'static, S: StyleInput<W>>(
                     explicit,
                     applied.get(),
                 );
+                let mut transitions = super::TransitionList::default();
+                style.collect_transitions(&mut transitions);
+                super::install_inline_transitions(world, entity, transitions);
                 applied.set(reconcile_style::<W, S>(
-                    world, entity, style, explicit, defaults, previous,
+                    world,
+                    entity,
+                    style,
+                    explicit,
+                    defaults,
+                    previous,
+                    !mounted.replace(true),
                 ));
             }
         });
@@ -87,9 +98,10 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
     explicit: u64,
     base: StyleDefaults,
     previous: u64,
+    initial: bool,
 ) -> u64 {
     let declared = style.declared() & StyleField::COMMON & !explicit;
-    let widget_fields = style.update_widget(world, entity, explicit, previous);
+    let widget_fields = style.update_widget(world, entity, explicit, previous, initial);
     let mut fields = style.fields();
     let removed = previous & StyleField::COMMON & !declared & !explicit;
     let affected = declared | removed;
@@ -97,9 +109,12 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
         return widget_fields;
     }
 
-    let Some(current) = world.get::<Style>(entity) else {
+    if !world.has::<Style>(entity) {
         return widget_fields;
-    };
+    }
+    fields
+        .transform
+        .reconcile(world, entity, explicit, removed, initial);
     let mut defaults = Style::default();
     defaults.layout.direction = base.direction;
     defaults.clip_children = base.clip_children;
@@ -118,7 +133,19 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
         let next_height = if removed & height != 0 {
             Dimension::Auto
         } else {
-            fields.height.unwrap_or(current.layout.height)
+            fields
+                .height
+                .filter(|_| explicit & height == 0)
+                .unwrap_or_else(|| {
+                    match PropertyAnimationPool::effective_target_for(
+                        world,
+                        entity,
+                        AnimSlot::Height,
+                    ) {
+                        Some(AnimValue::Dimension(height)) => height,
+                        _ => Dimension::Auto,
+                    }
+                })
         };
         defaults.layout.height = next_height;
         button
@@ -130,7 +157,10 @@ pub(super) fn reconcile_style<W: 'static, S: StyleInput<W>>(
         }
     }
     fields.restore(removed, defaults);
-    if let Some(change) = fields.change(current, explicit) {
+    fields.reconcile_animated(world, entity, explicit, initial);
+    if let Some(current) = world.get::<Style>(entity)
+        && let Some(change) = fields.change(current, explicit)
+    {
         let layout = match change {
             ComponentChangeKind::InheritedStyle(fields) => {
                 metrics_changed(fields) || fields & ComponentChangeKind::LOCAL_LAYOUT != 0

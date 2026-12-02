@@ -146,7 +146,7 @@ impl<P, B, R, C> ButtonBuilder<P, B, R, C> {
     pub fn style<S: StyleInput<Button>>(mut self, mut style: S) -> Self {
         if S::COMPLETE {
             self.layout_fields = 0;
-            self.explicit |= StyleField::COMMON;
+            self.explicit |= StyleField::PLAIN;
         }
         self.explicit |= style.apply_widget(&mut self.button, 0);
         let fields = style.apply_style(self.style.get_or_insert_default(), 0);

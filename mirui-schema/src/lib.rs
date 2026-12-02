@@ -6,6 +6,7 @@
 
 #![no_std]
 
+pub mod anim;
 pub mod binding;
 pub mod color;
 pub mod ease;
@@ -73,6 +74,22 @@ pub const fn schema_abi_fingerprint() -> u64 {
             style::StyleBinding::Both(name) => fnv_str(fnv_u8(hash, 3), name),
         };
         hash = fnv_u8(hash, field.change as u8);
+        i += 1;
+    }
+
+    hash = fnv_str(hash, "ANIM_SLOTS");
+    hash = fnv_u16(hash, anim::ANIM_SLOTS.len() as u16);
+    let mut i = 0;
+    while i < anim::ANIM_SLOTS.len() {
+        let (slot, key, aliases) = anim::ANIM_SLOTS[i];
+        hash = fnv_u8(hash, slot as u8);
+        hash = fnv_str(hash, key);
+        hash = fnv_u16(hash, aliases.len() as u16);
+        let mut a = 0;
+        while a < aliases.len() {
+            hash = fnv_str(hash, aliases[a]);
+            a += 1;
+        }
         i += 1;
     }
 

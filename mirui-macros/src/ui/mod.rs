@@ -121,7 +121,10 @@ fn reactive_property(widget: &str, attr: &str) -> Option<&'static str> {
 pub(super) fn binding_role(property: &syn::Ident) -> proc_macro2::TokenStream {
     let name = property.to_string();
     let role = syn::Ident::new(
-        effect_role_for_property(&name).as_rust_ident(),
+        match name.as_str() {
+            "Scale" | "Translate" | "Origin" => "Display",
+            _ => effect_role_for_property(&name).as_rust_ident(),
+        },
         property.span(),
     );
     quote! { ::mirui::__macro_support::BindingRole::#role }
@@ -151,6 +154,7 @@ struct WidgetCmd {
     layout_fields: Vec<proc_macro2::TokenStream>,
     preset: Option<StyleAttr>,
     classes: Option<StyleAttr>,
+    transitions: Option<proc_macro2::TokenStream>,
     style_fields: std::collections::BTreeSet<&'static str>,
     errors: Vec<proc_macro2::TokenStream>,
     enchants: Vec<proc_macro2::TokenStream>,
@@ -175,6 +179,7 @@ pub(super) struct ParsedAttrs {
     layout_fields: Vec<proc_macro2::TokenStream>,
     preset: Option<StyleAttr>,
     classes: Option<StyleAttr>,
+    transitions: Option<proc_macro2::TokenStream>,
     style_fields: std::collections::BTreeSet<&'static str>,
     pub(super) errors: Vec<proc_macro2::TokenStream>,
     component_inserts: Vec<proc_macro2::TokenStream>,
@@ -534,6 +539,7 @@ impl DsRune for MiruiRune {
             layout_fields: parsed.layout_fields,
             preset: parsed.preset,
             classes: parsed.classes,
+            transitions: parsed.transitions,
             style_fields: parsed.style_fields,
             errors: parsed.errors,
             enchants: enchant_tokens,

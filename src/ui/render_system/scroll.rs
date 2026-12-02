@@ -143,6 +143,30 @@ mod damage_tests {
     use super::*;
 
     #[test]
+    fn visual_border_radius_changes_scroll_transfer_eligibility() {
+        use crate::ui::property::{PropertyChange, apply_to_world, prop};
+
+        let mut world = World::new();
+        let entity = world.spawn_empty();
+        world.insert(
+            entity,
+            Style {
+                clip_children: true,
+                ..Style::default()
+            },
+        );
+
+        assert!(children_are_transferable(&world, entity));
+        for (radius, transferable) in [(Fixed::from_int(8), false), (Fixed::ZERO, true)] {
+            assert_eq!(
+                apply_to_world::<prop::BorderRadius>(&mut world, entity, radius),
+                PropertyChange::Visual,
+            );
+            assert_eq!(children_are_transferable(&world, entity), transferable);
+        }
+    }
+
+    #[test]
     fn later_fixed_siblings_restore_pixels_displaced_by_scroll_transfers() {
         use crate::prelude::*;
         use crate::surface::FramebufferAccess;

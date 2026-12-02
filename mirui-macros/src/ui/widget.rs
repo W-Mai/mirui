@@ -314,10 +314,13 @@ impl MiruiRune {
             quote!(())
         };
         let static_preset = cmd.preset.as_ref().filter(|preset| !preset.reactive);
+        let preset_value =
+            syn::Ident::new("__mirui_static_preset", proc_macro2::Span::mixed_site());
         let applied = if let Some(preset) = static_preset {
             let preset = &preset.value;
+            tokens.extend(quote!(let #preset_value = #preset;));
             quote! {
-                ::mirui::ui::style::apply_preset::<#widget, _>(#world, #var, #preset, #explicit)
+                ::mirui::ui::style::apply_preset::<#widget, _>(#world, #var, #preset_value, #explicit)
             }
         } else {
             explicit.clone()
@@ -326,16 +329,9 @@ impl MiruiRune {
             "__mirui_authored_style_fields",
             proc_macro2::Span::mixed_site(),
         );
-        if cmd.name == "Button" || cmd.classes.is_some() {
+        if let Some(transitions) = &cmd.transitions {
             tokens.extend(quote! {
-                let #fields = #applied;
-            });
-        } else if static_preset.is_some() {
-            tokens.extend(quote! { #applied; });
-        }
-        if cmd.name == "Button" {
-            tokens.extend(quote! {
-                ::mirui::ui::style::mark_button_layout(#world, #var, #fields);
+                ::mirui::ui::style::install_ui_transitions(#world, #var, #transitions);
             });
         }
 
@@ -414,6 +410,7 @@ impl MiruiRune {
             });
             let role = binding_role(property);
             let expr = &binding.expr;
+            let mounted = quote::format_ident!("{prepared}_mounted");
             let body = if property == "Page" || property == "PageTransition" {
                 let kind = quote::format_ident!("{var}_kind");
                 let field = quote::format_ident!(
@@ -454,10 +451,23 @@ impl MiruiRune {
                 };
                 quote! {
                     let __v = #expr;
-                    mirui::ui::property::apply::<mirui::ui::property::prop::#property>(#var, #value);
+                    mirui::ui::property::apply_binding::<mirui::ui::property::prop::#property>(
+                        #var, #value, &#mounted,
+                    );
                 }
             };
+            let mount_state = if property == "Page"
+                || property == "PageTransition"
+                || (property == "TextContent"
+                    && (cmd.name == "Text" || cmd.name == "Button")
+                    && cmd.capacity.is_some())
+            {
+                quote!()
+            } else {
+                quote!(let #mounted = ::core::cell::Cell::new(false);)
+            };
             tokens.extend(quote! {
+                #mount_state
                 let #prepared = mirui::__macro_support::prepare_widget_effect(#var, #role, move || {
                     #body
                 });
@@ -471,6 +481,19 @@ impl MiruiRune {
                 (#world).insert(#var, #enchant);
             });
         }
+        if cmd.name == "Button" || cmd.classes.is_some() {
+            tokens.extend(quote! {
+                let #fields = #applied;
+            });
+        } else if static_preset.is_some() {
+            tokens.extend(quote! { #applied; });
+        }
+        if cmd.name == "Button" {
+            tokens.extend(quote! {
+                ::mirui::ui::style::mark_button_layout(#world, #var, #fields);
+            });
+        }
+
         if let Some(id_lit) = &cmd.id {
             tokens.extend(quote! {
                 (#world).insert(#var, mirui::ui::NamedId::new(#id_lit));

@@ -116,6 +116,7 @@ pub struct WidgetNodeIr {
     pub id: Option<Expr>,
     pub style_preset: Option<AttrExprIr>,
     pub classes: Option<AttrExprIr>,
+    pub transitions: Vec<crate::anim::TransitionIr>,
     pub attrs: Vec<WidgetAttrIr>,
     pub events: Vec<EventHandlerIr>,
     pub enchants: Vec<Expr>,
@@ -261,6 +262,7 @@ impl UiLowerer {
                 .map_or_else(|| attr.value.span(), Ident::span);
 
             match name.as_str() {
+                "animate" => continue,
                 "id" => {
                     if id.is_some() {
                         self.record_error(syn::Error::new(span, "duplicate `id` attribute"));
@@ -501,6 +503,35 @@ impl DsRune for UiLowerer {
 
         let widget_name = name.to_string();
         let widget_id = widget_by_name(&widget_name).map(|d| d.id);
+        if let Err(error) = crate::anim::validate_transform_attributes(attrs) {
+            self.record_error(error);
+        }
+        let mut transitions = None;
+        for attr in attrs
+            .iter()
+            .filter(|attr| attr.name.as_ref().is_some_and(|name| name == "animate"))
+        {
+            let result = if transitions.is_some() {
+                Err(syn::Error::new(
+                    attr.value.span(),
+                    "duplicate `animate` attribute",
+                ))
+            } else if attr.reactive {
+                Err(syn::Error::new(
+                    attr.value.span(),
+                    "`animate` requires static declarations",
+                ))
+            } else {
+                crate::anim::parse_transitions(
+                    &attr.value,
+                    widget_id.is_none() && kind == UiWidgetKind::Component,
+                )
+            };
+            match result {
+                Ok(value) => transitions = Some(value),
+                Err(error) => self.record_error(error),
+            }
+        }
         let (id, style_preset, classes, parsed_attrs) =
             self.lower_widget_attrs(&widget_name, attrs);
 
@@ -543,6 +574,7 @@ impl DsRune for UiLowerer {
                 id,
                 style_preset,
                 classes,
+                transitions: transitions.unwrap_or_default(),
                 attrs: parsed_attrs,
                 events,
                 enchants: enchants.to_vec(),

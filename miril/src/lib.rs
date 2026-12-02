@@ -5,6 +5,7 @@
 //! `mirui-schema` — never on `proc_macro` — so compilers, linters, and build
 //! tools can invoke the exact same parser outside procedural macros.
 
+pub mod anim;
 pub mod compose;
 pub mod layout;
 pub mod model;

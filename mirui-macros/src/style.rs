@@ -1,4 +1,4 @@
-use miril::style::{StyleEntryIr, parse_style};
+use miril::style::{StyleEntryIr, TransformStyleEntry, parse_style};
 use mirui_schema::style::{
     STYLE_FIELDS as FIELDS, StyleBinding as Binding, StyleChange as Change,
     StyleConvert as Convert, StyleFieldSpec,
@@ -177,18 +177,52 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         None
     };
 
+    let transforms: Vec<_> = ir
+        .transforms
+        .iter()
+        .map(|entry| match entry {
+            TransformStyleEntry::Field(key, value) => {
+                let field = format_ident!("{key}");
+                let converted = match *key {
+                    "origin" | "opacity" => quote!(#value),
+                    _ => fixed(value),
+                };
+                quote!(#field: Some(#converted),)
+            }
+            TransformStyleEntry::UniformScale(value) => {
+                let local = syn::Ident::new("__mirui_style_scale", proc_macro2::Span::mixed_site());
+                locals.push((local.clone(), fixed(value)));
+                quote!(scale_x: Some(#local), scale_y: Some(#local),)
+            }
+        })
+        .collect();
+    let transitions = if ir.transitions.is_empty() {
+        quote!(&[])
+    } else {
+        let values = transition_array(&ir.transitions)?;
+        quote!(const { &#values })
+    };
     let common = quote! {
-        ::mirui::ui::style::StyleFields { #(#common,)* ..::mirui::ui::style::StyleFields::EMPTY }
+        ::mirui::ui::style::StyleFields {
+            transform: ::mirui::ui::style::TransformStyleFields {
+                #(#transforms)*
+                ..::mirui::ui::style::TransformStyleFields::EMPTY
+            },
+            #(#common,)*
+            ..::mirui::ui::style::StyleFields::EMPTY
+        }
     };
     let preset = match (paragraph, button.is_empty()) {
-        (None, true) => quote! { ::mirui::ui::StylePreset::from_common(#common) },
+        (None, true) => {
+            quote! { ::mirui::ui::StylePreset::from_common_parts(#common, #transitions) }
+        }
         (Some(paragraph), true) => {
-            quote! { ::mirui::ui::StylePreset::from_text(#common, #paragraph) }
+            quote! { ::mirui::ui::StylePreset::from_text_parts(#common, #paragraph, #transitions) }
         }
         (None, false) => quote! {
-            ::mirui::ui::StylePreset::from_button(#common, ::mirui::ui::style::ButtonStyleFields {
+            ::mirui::ui::StylePreset::from_button_parts(#common, ::mirui::ui::style::ButtonStyleFields {
                 #(#button,)* ..::mirui::ui::style::ButtonStyleFields::EMPTY
-            })
+            }, #transitions)
         },
         (Some(_), false) => unreachable!("miril already rejects mixed text/button fields"),
     };
@@ -200,6 +234,29 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             .map(|(ident, expr)| quote! { let #ident = #expr; });
         quote! {{ #(#bindings)* #preset }}
     })
+}
+
+pub(crate) fn transition_array(entries: &[miril::anim::TransitionIr]) -> syn::Result<TokenStream> {
+    let mut locals = Vec::new();
+    let mut pairs = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.slots.is_empty() {
+            return Err(syn::Error::new(entry.key.span(), "unknown animation key"));
+        }
+        let name = syn::Ident::new(
+            &format!("__mirui_transition_{index}"),
+            proc_macro2::Span::mixed_site(),
+        );
+        let value = &entry.value;
+        locals.push(quote!(let #name: ::mirui::anim::Transition = #value;));
+        for &slot in &entry.slots {
+            let variant = format_ident!("{slot:?}");
+            pairs.push((slot, quote!((::mirui::anim::AnimSlot::#variant, #name))));
+        }
+    }
+    pairs.sort_by_key(|(slot, _)| *slot);
+    let pairs = pairs.into_iter().map(|(_, pair)| pair);
+    Ok(quote!({ #(#locals)* [#(#pairs),*] }))
 }
 
 pub(crate) fn padding(value: &Expr) -> syn::Result<TokenStream> {
@@ -265,6 +322,21 @@ fn dimension(value: &Expr) -> TokenStream {
 
 fn fixed(value: &Expr) -> TokenStream {
     match value {
+        Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_)) => match unary.expr.as_ref() {
+            Expr::Lit(ExprLit {
+                lit: Lit::Int(number),
+                ..
+            }) if matches!(number.suffix(), "" | "i32") => {
+                quote!(::mirui::types::Fixed::from_int(-#number))
+            }
+            Expr::Lit(ExprLit {
+                lit: Lit::Float(number),
+                ..
+            }) if matches!(number.suffix(), "" | "f32") => {
+                quote!(::mirui::types::Fixed::from_f32(-#number))
+            }
+            _ => quote!(::mirui::types::Fixed::from(#value)),
+        },
         Expr::Lit(ExprLit {
             lit: Lit::Int(number),
             ..

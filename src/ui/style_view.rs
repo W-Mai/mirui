@@ -79,6 +79,35 @@ mod tests {
     use crate::ui::{ColorToken, Theme};
     use core::any::TypeId;
 
+    #[test]
+    fn border_radius_visual_write_updates_border_coverage() {
+        use crate::ui::property::{PropertyChange, apply_to_world, prop};
+        use crate::ui::theme::ThemedColor;
+
+        let mut world = World::new();
+        let entity = world.spawn_empty();
+        world.insert(
+            entity,
+            Style {
+                border_color: Some(ThemedColor::Raw(Color::rgb(255, 255, 255))),
+                border_width: Fixed::from_int(2),
+                ..Style::default()
+            },
+        );
+        let rect = Rect::new(0, 0, 40, 40);
+        let measure = |world: &World| {
+            style_measurement(world, entity, rect, &|_| None)
+                .unwrap()
+                .coverage
+        };
+        let square = measure(&world);
+        assert_eq!(
+            apply_to_world::<prop::BorderRadius>(&mut world, entity, Fixed::from_int(6)),
+            PropertyChange::Visual,
+        );
+        assert_ne!(square, measure(&world));
+    }
+
     #[derive(Default)]
     struct Trace {
         colors: [Option<Color>; 2],

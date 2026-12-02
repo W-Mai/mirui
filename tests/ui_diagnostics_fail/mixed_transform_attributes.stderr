@@ -1,0 +1,5 @@
+error: `transform` cannot be combined with decomposed transform attributes
+ --> tests/ui_diagnostics_fail/mixed_transform_attributes.rs:8:65
+  |
+8 |             View (transform: mirui::types::Transform::IDENTITY, scale: 0.95)
+  |                                                                 ^^^^^

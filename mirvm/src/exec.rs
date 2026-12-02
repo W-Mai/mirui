@@ -1258,13 +1258,18 @@ pub(crate) fn apply_val_to_prop(
             DynamicPropValue::Bool(val.as_bool()?)
         }
         PropId::RenderKey => DynamicPropValue::U64(u64::from(val.as_u32()?)),
-        PropId::LazyListItems | PropId::AlignItems | PropId::JustifyContent => {
+        PropId::Opacity | PropId::LazyListItems | PropId::AlignItems | PropId::JustifyContent => {
             DynamicPropValue::U32(val.as_u32()?)
         }
         PropId::ProgressValue
         | PropId::SliderValue
         | PropId::LazyListExtent
         | PropId::BorderWidth
+        | PropId::TranslateX
+        | PropId::TranslateY
+        | PropId::ScaleX
+        | PropId::ScaleY
+        | PropId::RotateDeg
         | PropId::BorderRadius => DynamicPropValue::Fixed(val.as_fixed()?),
         PropId::BackgroundColor
         | PropId::BorderColor

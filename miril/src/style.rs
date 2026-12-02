@@ -54,8 +54,16 @@ impl ParagraphOverridesIr {
 }
 
 #[derive(Clone)]
+pub enum TransformStyleEntry {
+    Field(&'static str, Expr),
+    UniformScale(Expr),
+}
+
+#[derive(Clone)]
 pub struct StyleIr {
     pub common: Vec<StyleEntryIr>,
+    pub transitions: Vec<crate::anim::TransitionIr>,
+    pub transforms: Vec<TransformStyleEntry>,
     pub button: Vec<(&'static StyleFieldSpec, String, Expr)>,
     pub paragraph: ParagraphOverridesIr,
     pub implies_absolute_position: bool,
@@ -64,6 +72,8 @@ pub struct StyleIr {
 pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
     let attrs: DsAttrs = syn::parse2(quote::quote! { (#input) })?;
     let mut common = Vec::new();
+    let mut transitions = Vec::new();
+    let mut transforms = Vec::new();
     let mut button = Vec::new();
     let mut paragraph = ParagraphOverridesIr::default();
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -80,6 +90,42 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
             ));
         }
         let key = name.to_string();
+        if key == "animate" {
+            if !seen.insert(key) {
+                return Err(syn::Error::new(
+                    name.span(),
+                    "duplicate `animate` attribute",
+                ));
+            }
+            transitions = crate::anim::parse_transitions(&value, false)?;
+            continue;
+        }
+        let fields = crate::anim::transform_fields(&key);
+        if !fields.is_empty() {
+            if fields.iter().any(|field| !seen.insert((*field).to_owned())) {
+                return Err(syn::Error::new(
+                    name.span(),
+                    "duplicate transform style field",
+                ));
+            }
+            match (&value, fields) {
+                (Expr::Tuple(pair), [x, y]) if pair.elems.len() == 2 => {
+                    transforms.push(TransformStyleEntry::Field(x, pair.elems[0].clone()));
+                    transforms.push(TransformStyleEntry::Field(y, pair.elems[1].clone()));
+                }
+                (_, [field]) => transforms.push(TransformStyleEntry::Field(field, value)),
+                (_, [_, _]) if key == "scale" && !matches!(value, Expr::Tuple(_)) => {
+                    transforms.push(TransformStyleEntry::UniformScale(value));
+                }
+                _ => {
+                    return Err(syn::Error::new(
+                        value.span(),
+                        format!("`{key}` expects a two-element tuple"),
+                    ));
+                }
+            }
+            continue;
+        }
         if key == "frame" {
             if !seen.insert("width".to_string()) || !seen.insert("height".to_string()) {
                 return Err(syn::Error::new(name.span(), "duplicate style field"));
@@ -185,6 +231,8 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
 
     Ok(StyleIr {
         common,
+        transitions,
+        transforms,
         button,
         paragraph,
         implies_absolute_position,

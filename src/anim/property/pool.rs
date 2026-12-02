@@ -1,3 +1,4 @@
+use super::slots::SlotAccess;
 use alloc::vec::Vec;
 use core::any::{Any, TypeId};
 
@@ -194,7 +195,7 @@ impl StyleTrack {
         } else {
             self.presented(world)
         };
-        self.slot.write(world, self.entity, value);
+        self.slot.present(world, self.entity, value);
     }
 }
 
@@ -444,6 +445,36 @@ impl PropertyAnimationPool {
             .or_else(|| slot.read(world, entity))
     }
 
+    pub(crate) fn reconcile_slot(
+        world: &mut World,
+        entity: Entity,
+        slot: AnimSlot,
+        target: AnimValue,
+        initial: bool,
+    ) {
+        if initial {
+            let change = Self::snap_style_slot(world, entity, slot, target);
+            invalidate_for_change(world, entity, change);
+        } else if Self::effective_target_for(world, entity, slot) != Some(slot.clamp_value(target))
+        {
+            Self::set_style_slot(world, entity, slot, target);
+        }
+    }
+
+    pub(crate) fn snap_style_slot(
+        world: &mut World,
+        entity: Entity,
+        slot: AnimSlot,
+        target: AnimValue,
+    ) -> PropertyChange {
+        let target = slot.clamp_value(target);
+        if let Some(pool) = world.resource_mut::<Self>() {
+            pool.style_tracks
+                .retain(|track| (track.entity, track.slot) != (entity, slot));
+        }
+        slot.write(world, entity, target)
+    }
+
     /// Apply an authored slot value, consulting the current transaction and
     /// entity declaration layers. Transform slots start from the default state
     /// when it is absent. Other slots require their backing component.
@@ -459,7 +490,7 @@ impl PropertyAnimationPool {
         {
             return;
         }
-        let target = slot.clamp(target);
+        let target = slot.clamp_value(target);
         let declared = world
             .get::<EntityTransitions>(entity)
             .and_then(|layers| layers.get(slot));
@@ -483,7 +514,7 @@ impl PropertyAnimationPool {
                     .style_tracks
                     .remove(index);
             }
-            slot.write(world, entity, target);
+            slot.present(world, entity, target);
             return;
         }
         if let Some((index, _)) = existing {

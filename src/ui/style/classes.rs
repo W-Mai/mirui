@@ -1,6 +1,6 @@
 use alloc::{borrow::Cow, boxed::Box, vec::Vec};
 
-use crate::anim::TransitionOverride;
+use crate::anim::{PropertyAnimationPool, TransitionOverride};
 use crate::core::reactive::{
     BindingRole, Effect, TransitionOverrideGuard, active_transition_override, with_world,
     with_world_scope,
@@ -10,7 +10,8 @@ use crate::ui::recipe::PropertyBindings;
 
 use super::{
     Button, ButtonStyleFields, ParagraphStyle, StyleDefaults, StyleFields, StyleInput, StylePreset,
-    Text, binding::reconcile_style, update_paragraph,
+    Text, TransitionList, Transitions, binding::reconcile_style,
+    transitions::install_class_transitions, update_paragraph,
 };
 
 mod list;
@@ -22,6 +23,7 @@ pub use list::ClassList;
 pub struct ClassRule {
     common: StyleFields,
     widget: RuleWidget,
+    transitions: Transitions,
 }
 
 #[derive(PartialEq, Eq)]
@@ -35,6 +37,7 @@ impl From<StylePreset> for ClassRule {
     fn from(style: StylePreset) -> Self {
         Self {
             common: style.common,
+            transitions: style.transitions,
             widget: RuleWidget::Any,
         }
     }
@@ -44,6 +47,7 @@ impl From<StylePreset<Button>> for ClassRule {
     fn from(style: StylePreset<Button>) -> Self {
         Self {
             common: style.common,
+            transitions: style.transitions,
             widget: RuleWidget::Button(style.specific),
         }
     }
@@ -53,6 +57,7 @@ impl From<StylePreset<Text>> for ClassRule {
     fn from(style: StylePreset<Text>) -> Self {
         Self {
             common: style.common,
+            transitions: style.transitions,
             widget: style.specific.map_or(RuleWidget::Any, RuleWidget::Text),
         }
     }
@@ -63,6 +68,7 @@ struct ResolvedClasses {
     common_declared: u64,
     button: ButtonStyleFields,
     paragraph: Option<ParagraphStyle>,
+    transitions: TransitionList,
 }
 
 impl StyleInput<()> for ResolvedClasses {
@@ -89,8 +95,10 @@ impl StyleInput<()> for ResolvedClasses {
         entity: Entity,
         explicit: u64,
         previous: u64,
+        initial: bool,
     ) -> u64 {
-        self.button.update(world, entity, explicit, previous)
+        self.button
+            .update(world, entity, explicit, previous, initial)
             | update_paragraph(self.paragraph.take(), world, entity, explicit, previous)
     }
 }
@@ -222,9 +230,13 @@ impl StyleSheet {
             common_declared: 0,
             button: ButtonStyleFields::EMPTY,
             paragraph: None,
+            transitions: TransitionList::default(),
         };
         let mut claimed = explicit;
         let current = world.get::<super::Style>(entity);
+        let active = world
+            .resource::<PropertyAnimationPool>()
+            .is_some_and(|pool| pool.has_tracks_for(entity));
         for name in names.iter().rev() {
             let Ok(index) = self.index(name) else {
                 continue;
@@ -248,10 +260,11 @@ impl StyleSheet {
                     continue;
                 }
             }
+            resolved.transitions.add(&value.transitions);
             if let Some(current) = current {
                 resolved
                     .common
-                    .fill_changes_from(&value.common, current, &mut claimed);
+                    .fill_changes_from(&value.common, current, &mut claimed, active);
             }
         }
         resolved.common_declared = claimed & !explicit;
@@ -590,8 +603,9 @@ pub(crate) fn reconcile_classes(world: &mut World) {
             let explicit = member.explicit | member.inline;
             let previous = member.written | member.released;
             let base = member.base;
-            let value = sheet.resolve(world, entity, &member.names, explicit, member.diagnose);
-            let transition = if member.initial_reconcile {
+            let mut value = sheet.resolve(world, entity, &member.names, explicit, member.diagnose);
+            let initial = member.initial_reconcile;
+            let transition = if initial {
                 TransitionOverride::Suppress
             } else {
                 member
@@ -604,7 +618,9 @@ pub(crate) fn reconcile_classes(world: &mut World) {
                     .map_or(member.pending_override, |rule| rule.pending_override)
             };
             let _transition = TransitionOverrideGuard::enter(transition);
-            let written = reconcile_style::<(), _>(world, entity, value, explicit, base, previous);
+            install_class_transitions(world, entity, core::mem::take(&mut value.transitions));
+            let written =
+                reconcile_style::<(), _>(world, entity, value, explicit, base, previous, initial);
             if let Some(member) = world.get_mut::<Membership>(entity) {
                 member.written = written;
                 member.released = 0;
@@ -707,6 +723,7 @@ mod transition_tests {
                 ..StyleFields::EMPTY
             },
             widget: RuleWidget::Any,
+            transitions: Cow::Borrowed(&[]),
         }
     }
 
@@ -775,5 +792,104 @@ mod transition_tests {
             TransitionOverride::Inherit
         );
         assert!(world.resource::<StyleSheet>().unwrap().rules.is_empty());
+    }
+    #[test]
+    fn class_reverts_to_presented_value_and_warm_reconciliation_reuses_layers() {
+        use crate::anim::{AnimSlot, AnimValue, Transition, ease};
+        use crate::prelude::*;
+        use crate::test_support::tracked_allocations;
+
+        const TWEEN: Transition = Transition::tween(300, &ease::LINEAR);
+        const INLINE: StylePreset = style!(animate: (rotate = TWEEN));
+        let mut app = App::headless(40, 40);
+        app.with_default_widgets().add_plugin(
+            StyleSheetPlugin::new()
+                .class(
+                    "base",
+                    style!(
+                        border_radius: 4,
+                        animate: (border_radius = TWEEN),
+                    ),
+                )
+                .class(
+                    "lifted",
+                    style!(
+                        border_radius: 12,
+                        translate: (0, -4),
+                        animate: (translate = TWEEN),
+                    ),
+                ),
+        );
+        let root = app.spawn_root().id();
+        let on = Signal::new(false);
+        let read_classes = on.clone();
+        let read_style = on.clone();
+        let read_rotate = on.clone();
+        app.compose(root, move |cx| {
+            ui! {
+                View (
+                    id: "animated",
+                    class: ${ ("base", read_classes.get().then_some("lifted")) },
+                    style: ${
+                        (
+                            INLINE,
+                            style!(
+                                scale : if read_style.get() { 0.95 } else { 1.0 }, animate : (scale = TWEEN)
+                            ),
+                        )
+                    },
+                    rotate: ${ if read_rotate.get() { 15 } else { 0 } },
+                    animate: (rotate = TWEEN)
+                )
+            }
+        });
+        let entity = app.world.find_by_id("animated").unwrap();
+        reconcile_classes(&mut app.world);
+        assert_eq!(
+            app.world.get::<Style>(entity).unwrap().border_radius,
+            Fixed::from_int(4)
+        );
+
+        let reconcile = |world: &mut World, value| {
+            on.set(value);
+            flush_signal_dirty(world);
+            reconcile_classes(world);
+        };
+        reconcile(&mut app.world, true);
+        assert_eq!(
+            app.world.get::<Style>(entity).unwrap().border_radius,
+            Fixed::from_int(4)
+        );
+        assert_eq!(
+            PropertyAnimationPool::effective_target_for(&app.world, entity, AnimSlot::BorderRadius),
+            Some(AnimValue::Fixed(Fixed::from_int(12))),
+        );
+        reconcile(&mut app.world, false);
+        assert!(
+            !app.world
+                .resource::<PropertyAnimationPool>()
+                .unwrap()
+                .has_tracks_for(entity)
+        );
+        let mut scheduler = crate::ecs::system::SystemScheduler::new();
+        scheduler.add(PropertyAnimationPool::system());
+        let frame =
+            |scheduler: &mut crate::ecs::system::SystemScheduler, world: &mut World, value| {
+                reconcile(world, value);
+                assert!(scheduler.run_all(world).is_ok());
+            };
+        for _ in 0..8 {
+            frame(&mut scheduler, &mut app.world, true);
+            frame(&mut scheduler, &mut app.world, false);
+        }
+        assert_eq!(
+            tracked_allocations(|| {
+                for _ in 0..8 {
+                    frame(&mut scheduler, &mut app.world, true);
+                    frame(&mut scheduler, &mut app.world, false);
+                }
+            }),
+            0,
+        );
     }
 }

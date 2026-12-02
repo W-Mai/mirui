@@ -795,7 +795,7 @@ pub struct TextBuilder<P = (), B = (), S = (), C = ()> {
 impl<P, B, R, C> TextBuilder<P, B, R, C> {
     pub fn style<S: crate::ui::style::StyleInput<Text>>(mut self, mut style: S) -> Self {
         if S::COMPLETE {
-            self.explicit |= crate::ui::style::StyleField::COMMON;
+            self.explicit |= crate::ui::style::StyleField::PLAIN;
         }
         self.explicit |= style.apply_widget(&mut self.text, 0);
         self.explicit |= style.apply_style(self.style.get_or_insert_default(), 0);

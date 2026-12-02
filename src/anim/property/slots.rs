@@ -1,6 +1,6 @@
 use alloc::borrow::Cow;
 
-use super::{Animatable, Transition};
+use super::{AnimSlot, Animatable, Transition};
 use crate::ecs::{Component, Entity, World, world::ComponentChangeKind};
 use crate::types::{Dimension, Fixed, Transform};
 use crate::ui::offscreen::OffscreenRender;
@@ -9,35 +9,6 @@ use crate::ui::style::{FONT_SIZE, TEXT_COLOR};
 use crate::ui::theme::{Theme, ThemedColor};
 use crate::ui::widgets::{Button, transform::WidgetTransform};
 use crate::ui::{FontSize, Style};
-
-/// An animatable built-in widget field.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum AnimSlot {
-    BgColor,
-    BorderColor,
-    BorderWidth,
-    BorderRadius,
-    TextColor,
-    ButtonNormalColor,
-    TranslateX,
-    TranslateY,
-    ScaleX,
-    ScaleY,
-    RotateDeg,
-    Width,
-    Height,
-    MinWidth,
-    MaxWidth,
-    MinHeight,
-    MaxHeight,
-    Left,
-    Top,
-    RowGap,
-    ColumnGap,
-    FontSize,
-    Opacity,
-}
 
 /// The authored or presented value of a built-in field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,8 +112,13 @@ impl TransformState {
 
     /// Apply the decomposed state and its affine transform.
     pub fn apply(self, world: &mut World, entity: Entity) {
+        let change = self.apply_state(world, entity);
+        invalidate_for_change(world, entity, change);
+    }
+
+    fn apply_state(self, world: &mut World, entity: Entity) -> PropertyChange {
         if !world.is_alive(entity) {
-            return;
+            return PropertyChange::Unchanged;
         }
         let transform = self.compose();
         if let Some(state) =
@@ -160,7 +136,9 @@ impl TransformState {
             } else {
                 world.insert(entity, transform);
             }
-            invalidate_for_change(world, entity, PropertyChange::Transform);
+            PropertyChange::Transform
+        } else {
+            PropertyChange::Unchanged
         }
     }
 }
@@ -175,21 +153,21 @@ macro_rules! style_slots {
             }
         }
 
-        fn write_style(slot: AnimSlot, value: AnimValue, world: &mut World, entity: Entity) {
+        fn write_style(slot: AnimSlot, value: AnimValue, world: &mut World, entity: Entity) -> PropertyChange {
             use ComponentChangeKind::*;
             let kind = match (slot, value) {
                 $((AnimSlot::$slot, AnimValue::$variant(_)) => $kind,)*
-                _ => return,
+                _ => return PropertyChange::Unchanged,
             };
             let style = world.get_mut_with_change::<Style>(entity, kind).expect("style slot");
             match (slot, value) {
                 $((AnimSlot::$slot, AnimValue::$variant(v)) => style.$($field).+ = v,)*
                 _ => unreachable!(),
             }
-            invalidate_for_change(world, entity, match kind {
+            match kind {
                 InheritedStyle(FONT_SIZE) | Layout => PropertyChange::Layout,
                 _ => PropertyChange::Visual,
-            });
+            }
         }
     };
 }
@@ -213,8 +191,22 @@ style_slots! {
     FontSize => FontSize(font_size), InheritedStyle(FONT_SIZE);
 }
 
-impl AnimSlot {
-    pub(super) fn read(self, world: &World, entity: Entity) -> Option<AnimValue> {
+pub(super) trait SlotAccess {
+    fn read(self, world: &World, entity: Entity) -> Option<AnimValue>;
+    fn clamp_value(self, value: AnimValue) -> AnimValue;
+    fn write(self, world: &mut World, entity: Entity, value: AnimValue) -> PropertyChange;
+
+    fn present(self, world: &mut World, entity: Entity, value: AnimValue)
+    where
+        Self: Sized,
+    {
+        let change = self.write(world, entity, value);
+        invalidate_for_change(world, entity, change);
+    }
+}
+
+impl SlotAccess for AnimSlot {
+    fn read(self, world: &World, entity: Entity) -> Option<AnimValue> {
         Some(match self {
             Self::ButtonNormalColor => {
                 AnimValue::Color(Some(world.get::<Button>(entity)?.normal_color))
@@ -241,7 +233,7 @@ impl AnimSlot {
         })
     }
 
-    pub(super) fn clamp(self, value: AnimValue) -> AnimValue {
+    fn clamp_value(self, value: AnimValue) -> AnimValue {
         use AnimSlot::*;
         match (self, value) {
             (BorderRadius | BorderWidth, AnimValue::Fixed(v)) => {
@@ -262,13 +254,13 @@ impl AnimSlot {
         }
     }
 
-    pub(super) fn write(self, world: &mut World, entity: Entity, value: AnimValue) {
-        let value = self.clamp(value);
+    fn write(self, world: &mut World, entity: Entity, value: AnimValue) -> PropertyChange {
+        let value = self.clamp_value(value);
         let Some(current) = self.read(world, entity) else {
-            return;
+            return PropertyChange::Unchanged;
         };
         if current == value {
-            return;
+            return PropertyChange::Unchanged;
         }
         match (self, value) {
             (Self::ButtonNormalColor, AnimValue::Color(Some(color))) => {
@@ -276,16 +268,18 @@ impl AnimSlot {
                     world.get_mut_with_change::<Button>(entity, ComponentChangeKind::Visual)
                 {
                     button.normal_color = color;
-                    world.invalidate_visual(entity);
+                    return PropertyChange::Visual;
                 }
+                PropertyChange::Unchanged
             }
             (Self::Opacity, AnimValue::Opacity(opacity)) => {
                 if let Some(offscreen) = world
                     .get_mut_with_change::<OffscreenRender>(entity, ComponentChangeKind::Transform)
                 {
                     offscreen.opacity = opacity;
-                    world.invalidate_transform(entity);
+                    return PropertyChange::Transform;
                 }
+                PropertyChange::Unchanged
             }
             (
                 Self::TranslateX | Self::TranslateY | Self::ScaleX | Self::ScaleY | Self::RotateDeg,
@@ -303,7 +297,7 @@ impl AnimSlot {
                     Self::RotateDeg => state.rotate_deg = value,
                     _ => unreachable!(),
                 }
-                state.apply(world, entity);
+                state.apply_state(world, entity)
             }
             _ => write_style(self, value, world, entity),
         }

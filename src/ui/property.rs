@@ -12,11 +12,16 @@ impl<T: alloc::string::ToString> IntoText for T {
     }
 }
 
-pub trait Property: 'static {
+pub trait Property: Sized + 'static {
     type Value;
 
     /// Applies the value and classifies the invalidation it requires.
     fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange;
+
+    #[doc(hidden)]
+    fn apply_binding(world: &mut World, entity: Entity, value: Self::Value, _initial: bool) {
+        apply_to_world::<Self>(world, entity, value);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -110,6 +115,19 @@ pub fn apply<P: Property>(entity: Entity, value: P::Value) {
     crate::core::reactive::with_world(|world| {
         if world.is_alive(entity) && world.has::<crate::ui::Widget>(entity) {
             apply_to_world::<P>(world, entity, value);
+        }
+    });
+}
+
+#[doc(hidden)]
+pub fn apply_binding<P: Property>(
+    entity: Entity,
+    value: P::Value,
+    mounted: &core::cell::Cell<bool>,
+) {
+    crate::core::reactive::with_world(|world| {
+        if world.is_alive(entity) && world.has::<crate::ui::Widget>(entity) {
+            P::apply_binding(world, entity, value, !mounted.replace(true));
         }
     });
 }
@@ -239,6 +257,16 @@ pub mod prop {
     pub struct TextColor;
     pub struct BorderColor;
     pub struct BorderWidth;
+    pub struct BorderRadius;
+    pub struct TranslateX;
+    pub struct TranslateY;
+    pub struct ScaleX;
+    pub struct ScaleY;
+    pub struct RotateDeg;
+    pub struct Opacity;
+    pub struct Origin;
+    pub struct Translate;
+    pub struct Scale;
     pub struct ButtonNormalColor;
     pub struct RenderKey;
     pub struct Transform;
@@ -358,113 +386,136 @@ pub mod prop {
         }
     }
 
-    macro_rules! style_property {
-        ($name:ident, $value:ty, $field:ident) => {
+    use crate::anim::{AnimSlot, AnimValue, PropertyAnimationPool};
+
+    macro_rules! slot_binding {
+        ($slot:ident, $target:expr) => {
+            fn apply_binding(world: &mut World, entity: Entity, value: Self::Value, initial: bool) {
+                let target = ($target)(value);
+                PropertyAnimationPool::reconcile_slot(
+                    world,
+                    entity,
+                    AnimSlot::$slot,
+                    target,
+                    initial,
+                );
+            }
+        };
+    }
+
+    macro_rules! slot_property {
+        ($name:ident, $slot:ident, $ty:ty, $target:expr) => {
             impl Property for $name {
-                type Value = $value;
+                type Value = $ty;
 
                 fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-                    if !world
-                        .get::<crate::ui::Style>(entity)
-                        .is_some_and(|style| style.$field != value)
-                    {
-                        return PropertyChange::Unchanged;
-                    }
-                    let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-                        entity,
-                        crate::ecs::world::ComponentChangeKind::Visual,
-                    ) else {
-                        return PropertyChange::Unchanged;
-                    };
-                    style.$field = value;
-                    PropertyChange::Visual
+                    let target = ($target)(value);
+                    PropertyAnimationPool::snap_style_slot(world, entity, AnimSlot::$slot, target)
+                }
+
+                slot_binding!($slot, $target);
+            }
+        };
+    }
+
+    use crate::types::{Dimension, Fixed};
+    use crate::ui::theme::ThemedColor;
+
+    slot_property!(BackgroundColor, BgColor, ThemedColor, |v| AnimValue::Color(
+        Some(v)
+    ));
+    slot_property!(TextColor, TextColor, ThemedColor, |v| AnimValue::Color(
+        Some(v)
+    ));
+    slot_property!(BorderColor, BorderColor, ThemedColor, |v| AnimValue::Color(
+        Some(v)
+    ));
+    slot_property!(ButtonNormalColor, ButtonNormalColor, ThemedColor, |v| {
+        AnimValue::Color(Some(v))
+    });
+    slot_property!(BorderWidth, BorderWidth, Fixed, AnimValue::Fixed);
+    slot_property!(BorderRadius, BorderRadius, Fixed, AnimValue::Fixed);
+    slot_property!(TranslateX, TranslateX, Fixed, AnimValue::Fixed);
+    slot_property!(TranslateY, TranslateY, Fixed, AnimValue::Fixed);
+    slot_property!(ScaleX, ScaleX, Fixed, AnimValue::Fixed);
+    slot_property!(ScaleY, ScaleY, Fixed, AnimValue::Fixed);
+    slot_property!(RotateDeg, RotateDeg, Fixed, AnimValue::Fixed);
+    slot_property!(Width, Width, Dimension, AnimValue::Dimension);
+    slot_property!(Height, Height, Dimension, AnimValue::Dimension);
+    slot_property!(MinWidth, MinWidth, Dimension, AnimValue::Dimension);
+    slot_property!(MaxWidth, MaxWidth, Dimension, AnimValue::Dimension);
+    slot_property!(MinHeight, MinHeight, Dimension, AnimValue::Dimension);
+    slot_property!(MaxHeight, MaxHeight, Dimension, AnimValue::Dimension);
+    slot_property!(Left, Left, Dimension, AnimValue::Dimension);
+    slot_property!(Top, Top, Dimension, AnimValue::Dimension);
+    slot_property!(RowGap, RowGap, Dimension, AnimValue::Dimension);
+    slot_property!(ColumnGap, ColumnGap, Dimension, AnimValue::Dimension);
+    slot_property!(FontSize, FontSize, crate::ui::FontSize, AnimValue::FontSize);
+    slot_property!(Opacity, Opacity, u8, AnimValue::Opacity);
+
+    impl Property for Origin {
+        type Value = crate::ui::widgets::TransformOrigin;
+
+        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            if world
+                .get::<Self::Value>(entity)
+                .copied()
+                .unwrap_or_default()
+                == value
+            {
+                return PropertyChange::Unchanged;
+            }
+            world.insert(entity, value);
+            PropertyChange::Transform
+        }
+    }
+
+    #[doc(hidden)]
+    pub struct TransformPair(Fixed, Fixed);
+
+    impl<X: Into<Fixed>, Y: Into<Fixed>> From<(X, Y)> for TransformPair {
+        fn from((x, y): (X, Y)) -> Self {
+            Self(x.into(), y.into())
+        }
+    }
+
+    macro_rules! uniform_scale {
+        ($($ty:ty),*) => {$(
+            impl From<$ty> for TransformPair {
+                fn from(value: $ty) -> Self {
+                    let value = Fixed::from(value);
+                    Self(value, value)
+                }
+            }
+        )*};
+    }
+
+    uniform_scale!(Fixed, f32, i32, u16, u32);
+
+    macro_rules! transform_pair {
+        ($name:ident, $x:ident, $y:ident) => {
+            impl Property for $name {
+                type Value = TransformPair;
+
+                fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+                    $x::apply(world, entity, value.0).merge($y::apply(world, entity, value.1))
+                }
+
+                fn apply_binding(
+                    world: &mut World,
+                    entity: Entity,
+                    value: Self::Value,
+                    initial: bool,
+                ) {
+                    $x::apply_binding(world, entity, value.0, initial);
+                    $y::apply_binding(world, entity, value.1, initial);
                 }
             }
         };
     }
 
-    impl Property for BackgroundColor {
-        type Value = crate::ui::theme::ThemedColor;
-
-        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            if !world
-                .get::<crate::ui::Style>(entity)
-                .is_some_and(|style| style.bg_color != Some(value))
-            {
-                return PropertyChange::Unchanged;
-            }
-            let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-                entity,
-                crate::ecs::world::ComponentChangeKind::Visual,
-            ) else {
-                return PropertyChange::Unchanged;
-            };
-            style.bg_color = Some(value);
-            PropertyChange::Visual
-        }
-    }
-
-    impl Property for TextColor {
-        type Value = crate::ui::theme::ThemedColor;
-
-        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            if !world
-                .get::<crate::ui::Style>(entity)
-                .is_some_and(|style| style.text_color != Some(value))
-            {
-                return PropertyChange::Unchanged;
-            }
-            let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-                entity,
-                crate::ecs::world::ComponentChangeKind::InheritedStyle(
-                    crate::ui::style::TEXT_COLOR,
-                ),
-            ) else {
-                return PropertyChange::Unchanged;
-            };
-            style.text_color = Some(value);
-            PropertyChange::Visual
-        }
-    }
-
-    impl Property for BorderColor {
-        type Value = crate::ui::theme::ThemedColor;
-
-        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            if !world
-                .get::<crate::ui::Style>(entity)
-                .is_some_and(|style| style.border_color != Some(value))
-            {
-                return PropertyChange::Unchanged;
-            }
-            let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-                entity,
-                crate::ecs::world::ComponentChangeKind::Visual,
-            ) else {
-                return PropertyChange::Unchanged;
-            };
-            style.border_color = Some(value);
-            PropertyChange::Visual
-        }
-    }
-
-    style_property!(BorderWidth, crate::types::Fixed, border_width);
-
-    impl Property for ButtonNormalColor {
-        type Value = crate::ui::theme::ThemedColor;
-
-        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            if let Some(button) = world.get_mut::<crate::ui::widgets::Button>(entity) {
-                if button.normal_color == value {
-                    return PropertyChange::Unchanged;
-                }
-                button.normal_color = value;
-            } else {
-                return PropertyChange::Unchanged;
-            }
-            PropertyChange::Visual
-        }
-    }
+    transform_pair!(Translate, TranslateX, TranslateY);
+    transform_pair!(Scale, ScaleX, ScaleY);
 
     impl Property for ProgressValue {
         type Value = f32;
@@ -560,27 +611,6 @@ pub mod prop {
         }
     }
 
-    impl Property for FontSize {
-        type Value = crate::ui::FontSize;
-
-        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            if !world
-                .get::<crate::ui::Style>(entity)
-                .is_some_and(|style| style.font_size != value)
-            {
-                return PropertyChange::Unchanged;
-            }
-            let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-                entity,
-                crate::ecs::world::ComponentChangeKind::InheritedStyle(crate::ui::style::FONT_SIZE),
-            ) else {
-                return PropertyChange::Unchanged;
-            };
-            style.set_font_size(value);
-            PropertyChange::Layout
-        }
-    }
-
     impl Property for Paragraph {
         type Value = crate::ui::widgets::ParagraphStyle;
 
@@ -616,83 +646,6 @@ pub mod prop {
             PropertyChange::Layout
         }
     }
-
-    impl Property for Width {
-        type Value = crate::types::Dimension;
-
-        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            if !world
-                .get::<crate::ui::Style>(entity)
-                .is_some_and(|style| style.layout.width != value)
-            {
-                return PropertyChange::Unchanged;
-            }
-            let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-                entity,
-                crate::ecs::world::ComponentChangeKind::Layout,
-            ) else {
-                return PropertyChange::Unchanged;
-            };
-            style.layout.width = value;
-            PropertyChange::Layout
-        }
-    }
-
-    macro_rules! layout_property {
-        ($name:ident, $field:ident) => {
-            impl Property for $name {
-                type Value = crate::types::Dimension;
-
-                fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-                    if !world
-                        .get::<crate::ui::Style>(entity)
-                        .is_some_and(|style| style.layout.$field != value)
-                    {
-                        return PropertyChange::Unchanged;
-                    }
-                    let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-                        entity,
-                        crate::ecs::world::ComponentChangeKind::Layout,
-                    ) else {
-                        return PropertyChange::Unchanged;
-                    };
-                    style.layout.$field = value;
-                    PropertyChange::Layout
-                }
-            }
-        };
-    }
-
-    layout_property!(MinWidth, min_width);
-    layout_property!(MaxWidth, max_width);
-
-    impl Property for Height {
-        type Value = crate::types::Dimension;
-
-        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
-            if !world
-                .get::<crate::ui::Style>(entity)
-                .is_some_and(|style| style.layout.height != value)
-            {
-                return PropertyChange::Unchanged;
-            }
-            let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-                entity,
-                crate::ecs::world::ComponentChangeKind::Layout,
-            ) else {
-                return PropertyChange::Unchanged;
-            };
-            style.layout.height = value;
-            PropertyChange::Layout
-        }
-    }
-
-    layout_property!(MinHeight, min_height);
-    layout_property!(MaxHeight, max_height);
-    layout_property!(RowGap, row_gap);
-    layout_property!(ColumnGap, column_gap);
-    layout_property!(Left, left);
-    layout_property!(Top, top);
 
     impl Property for Padding {
         type Value = crate::ui::layout::Padding;
@@ -1342,32 +1295,19 @@ pub mod schema_dispatch {
         Ok(PropertyChange::Unchanged)
     }
 
-    fn apply_border_radius(
-        world: &mut World,
-        entity: Entity,
-        value: DynamicPropValue<'_>,
-    ) -> Result<PropertyChange, PropDispatchError> {
-        let DynamicPropValue::Fixed(radius) = value else {
-            return Err(PropDispatchError::TypeMismatch {
-                prop: PropId::BorderRadius,
-            });
-        };
-        if !world
-            .get::<crate::ui::Style>(entity)
-            .is_some_and(|style| style.border_radius != radius)
-        {
-            return Ok(PropertyChange::Unchanged);
-        }
-        let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
-            entity,
-            crate::ecs::world::ComponentChangeKind::Visual,
-        ) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        style.border_radius = radius;
-        super::invalidate_for_change(world, entity, PropertyChange::Visual);
-        Ok(PropertyChange::Visual)
-    }
+    prop_fn!(apply_border_radius, BorderRadius, prop::BorderRadius, Fixed);
+    prop_fn!(apply_translate_x, TranslateX, prop::TranslateX, Fixed);
+    prop_fn!(apply_translate_y, TranslateY, prop::TranslateY, Fixed);
+    prop_fn!(apply_scale_x, ScaleX, prop::ScaleX, Fixed);
+    prop_fn!(apply_scale_y, ScaleY, prop::ScaleY, Fixed);
+    prop_fn!(apply_rotate_deg, RotateDeg, prop::RotateDeg, Fixed);
+    prop_fn!(
+        apply_opacity,
+        Opacity,
+        prop::Opacity,
+        U32,
+        |v| v.min(u32::from(u8::MAX)) as u8
+    );
 
     fn apply_align_items(
         world: &mut World,
@@ -1517,6 +1457,12 @@ pub mod schema_dispatch {
         apply_align_items,          // 40: AlignItems
         apply_justify_content,      // 41: JustifyContent
         apply_button_pressed_color, // 42: ButtonPressedColor
+        apply_translate_x,
+        apply_translate_y,
+        apply_scale_x,
+        apply_scale_y,
+        apply_rotate_deg,
+        apply_opacity,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

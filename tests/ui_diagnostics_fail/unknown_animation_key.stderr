@@ -1,0 +1,5 @@
+error: unknown animation key `rounded`
+ --> tests/ui_diagnostics_fail/unknown_animation_key.rs:8:29
+  |
+8 |             View (animate: (rounded = mirui::anim::SNAPPY))
+  |                             ^^^^^^^

@@ -13,11 +13,16 @@ impl MiruiRune {
         let mut layout_fields = Vec::new();
         let mut preset = None;
         let mut classes = None;
+        let mut transitions = None;
+        let mut transform_names = std::collections::BTreeSet::new();
         let mut style_fields = std::collections::BTreeSet::new();
         let mut frame_set = false;
         let mut border_set = false;
         let mut static_border_color: Option<proc_macro2::TokenStream> = None;
         let mut errors = Vec::new();
+        if let Err(error) = miril::anim::validate_transform_attributes(attrs) {
+            errors.push(error.to_compile_error());
+        }
         let mut component_inserts = Vec::new();
         let mut component_fields = Vec::new();
         let mut field_bindings = Vec::new();
@@ -99,6 +104,65 @@ impl MiruiRune {
                 .as_ref()
                 .map(|n| n.span())
                 .unwrap_or_else(|| syn::spanned::Spanned::span(&attr.value));
+
+            if name == "animate" {
+                let parsed = if transitions.is_some() || attr.reactive {
+                    Err(syn::Error::new(
+                        attr_span,
+                        "expected a single static `animate` declaration",
+                    ))
+                } else {
+                    miril::anim::parse_transitions(value, false)
+                        .and_then(|entries| style::transition_array(&entries))
+                };
+                match parsed {
+                    Ok(entries) => transitions = Some(entries),
+                    Err(error) => errors.push(error.to_compile_error()),
+                }
+                continue;
+            }
+
+            let channels = miril::anim::transform_fields(&name);
+            if !channels.is_empty() {
+                if channels.iter().any(|field| !transform_names.insert(*field)) {
+                    errors.push(
+                        syn::Error::new(attr_span, "duplicate transform attribute")
+                            .to_compile_error(),
+                    );
+                    continue;
+                }
+                if crate::layout_reactive::is_layout_placeholder(value) {
+                    errors.push(
+                        syn::Error::new(
+                            attr_span,
+                            "transform attributes do not support `@` binding",
+                        )
+                        .to_compile_error(),
+                    );
+                    continue;
+                }
+                style_fields.extend(channels.iter().copied());
+                let property = match name.as_str() {
+                    "scale" => "Scale",
+                    "translate" => "Translate",
+                    "rotate" => "RotateDeg",
+                    "origin" => "Origin",
+                    _ => reactive_property(widget_name, &name).expect("transform property"),
+                };
+                let property = syn::Ident::new(property, attr_span);
+                let tokens = quote!(#value);
+                if attr.reactive {
+                    reactive_binds.push(ReactiveBind {
+                        property,
+                        expr: reactive_read(value),
+                        format_expr: value.clone(),
+                        static_input: compose_input::direct_prop(&attr.value, &self.props).cloned(),
+                    });
+                } else {
+                    property_values.push((property, tokens));
+                }
+                continue;
+            }
 
             if matches!(name.as_str(), "style" | "class") {
                 let target = if name == "style" {
@@ -332,9 +396,13 @@ impl MiruiRune {
                 continue;
             }
 
-            if name == "scroll_offset" && !attr.reactive {
+            if !attr.reactive
+                && (name == "scroll_offset"
+                    || (name == "transform"
+                        && mirui_schema::widget::widget_by_name(widget_name).is_some()))
+            {
                 let property = syn::Ident::new(
-                    reactive_property(widget_name, &name).expect("scroll offset property"),
+                    reactive_property(widget_name, &name).expect("built-in property"),
                     attr_span,
                 );
                 property_values.push((property, quote! { #value }));
@@ -599,6 +667,7 @@ impl MiruiRune {
             layout_fields,
             preset,
             classes,
+            transitions,
             style_fields,
             errors,
             component_inserts,

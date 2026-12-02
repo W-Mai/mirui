@@ -3,13 +3,13 @@
 mod pool;
 mod slots;
 
-use super::Transition;
+use super::{AnimSlot, Transition};
 use crate::core::reactive::TransitionOverrideGuard;
 use crate::types::{Color, Dimension, Fixed};
 use crate::ui::FontSize;
 
 pub use pool::{ProjectionId, ProjectionTrack, PropertyAnimationPool};
-pub use slots::{AnimSlot, AnimValue, EntityTransitions, TransformState};
+pub use slots::{AnimValue, EntityTransitions, TransformState};
 
 /// A copyable value with a well-defined interpolation domain.
 pub trait Animatable: Copy + PartialEq + 'static {
