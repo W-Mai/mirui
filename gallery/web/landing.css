@@ -2463,7 +2463,8 @@ html.site-motion-off .sticker-burst,
 html.site-motion-off .build-route-connector,
 html.site-motion-off .build-route-branches i { animation-play-state: paused; }
 html.site-motion-off .demo-card:hover::after,
-html.site-motion-off .catalog-card:hover::after { animation: none; }
+html.site-motion-off .catalog-card:hover::after,
+html.site-motion-off .showcase-card:hover::after { animation: none; }
 
 ::view-transition-old(root) { animation: site-fade-out 180ms ease both; }
 ::view-transition-new(root) { animation: site-fade-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
@@ -2791,6 +2792,7 @@ html[data-mode="focus"] .stage { view-transition-name: live-stage; }
   .stage-placeholder svg,
   .demo-card:hover::after,
   .catalog-card:hover::after,
+  .showcase-card:hover::after,
   .signal-track,
   .sticker-burst,
   .build-route-connector,
@@ -2833,14 +2835,47 @@ html[data-mode="focus"] .stage { view-transition-name: live-stage; }
 }
 
 .showcase-card {
+  position: relative;
   display: block;
+  overflow: hidden;
   border-radius: 16px;
   text-decoration: none;
-  transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.22, 1), filter 0.22s ease;
+  box-shadow: 0 2px 8px -4px rgba(0, 0, 0, 0.32);
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.28s ease;
 }
 
 .showcase-card:hover {
   transform: translateY(-3px);
+  box-shadow: 0 22px 44px -26px rgba(0, 0, 0, 0.65), 0 8px 20px -10px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="light"] .showcase-card {
+  box-shadow: 0 2px 10px -6px rgba(20, 30, 46, 0.16);
+}
+
+:root[data-theme="light"] .showcase-card:hover {
+  box-shadow: 0 22px 44px -26px rgba(20, 30, 46, 0.34), 0 8px 18px -10px rgba(20, 30, 46, 0.14);
+}
+
+.showcase-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: conic-gradient(from var(--edge-a), transparent 0 64%, color-mix(in srgb, var(--card-accent, var(--site-blue)) 80%, #fff) 76%, transparent 88%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+
+.showcase-card:hover::after {
+  opacity: 0.85;
+  animation: edge-flow 3s linear infinite;
 }
 
 .showcase-card:focus-visible {

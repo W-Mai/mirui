@@ -1921,7 +1921,7 @@ fn counter_panel(counter: model!(Counter)) {
             "targets.browser": "Browser", "targets.browserSpec": "WebAssembly. This page is one",
             "targets.template": "Template", "targets.show": "Show",
             "showcase.kicker": "Built with mirui", "showcase.title": 'In the wild<i class="dot-ui">.</i>',
-            "showcase.intro": "Hardware and applications powered by mirui in production.",
+            "showcase.intro": "Open-source hardware and desktop projects built with mirui.",
             "start.kicker": "Getting started", "start.title1": "Open a terminal.", "start.title2": 'Make it yours<i class="dot-ui">.</i>',
             "start.intro": "Add mirui to an existing crate, or generate a project for desktop, browser, mobile or an embedded board.",
             "start.crateTitle": "Add to a crate", "start.crateBody": "Use the library directly when the runtime and window integration already exist.",
@@ -1982,8 +1982,8 @@ fn counter_panel(counter: model!(Counter)) {
             "targets.mobile": "Android · iOS", "targets.mobileSpec": "手机与平板", "targets.desktop": "桌面",
             "targets.browser": "浏览器", "targets.browserSpec": "WebAssembly，本页就是",
             "targets.template": "模板", "targets.show": "查看",
-            "showcase.kicker": "生态案例", "showcase.title": '真实落地<i class="dot-ui">。</i>',
-            "showcase.intro": "正在真实硬件与应用中运行的 mirui 项目。",
+            "showcase.kicker": "社区项目", "showcase.title": '谁在用<i class="dot-ui">。</i>',
+            "showcase.intro": "基于 mirui 构建的开源硬件与桌面应用。",
             "start.kicker": "开始使用", "start.title1": "打开终端。", "start.title2": '开始构建<i class="dot-ui">。</i>',
             "start.intro": "把 mirui 加入现有 crate，或者生成桌面、浏览器、移动端与嵌入式开发板工程。",
             "start.crateTitle": "加入现有 crate", "start.crateBody": "已经有运行时和窗口集成时，直接把 mirui 作为依赖接入。",
@@ -4992,124 +4992,126 @@ fn counter_panel(counter: model!(Counter)) {
           link.addEventListener("click", () => setSiteMenu(false));
         }
 
-        (() => {
-          const grid = document.getElementById("showcase-grid");
-          if (!grid) return;
-          let projects = [];
+        const showcaseGrid = document.getElementById("showcase-grid");
+        let showcaseProjects = [];
 
-          const esc = (s) => String(s ?? "")
+        function escapeShowcaseXml(value) {
+          return String(value ?? "")
             .replaceAll("&", "&amp;")
             .replaceAll("<", "&lt;")
             .replaceAll(">", "&gt;")
             .replaceAll('"', "&quot;")
             .replaceAll("'", "&apos;");
+        }
 
-          const formatStars = (count) => {
-            const n = Number(count);
-            if (!Number.isFinite(n) || n < 0) return "0";
-            if (n >= 10000) return `${Math.round(n / 1000)}k`;
-            if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k`;
-            return String(Math.round(n));
-          };
+        function formatShowcaseStars(count) {
+          const numeric = Number(count);
+          if (!Number.isFinite(numeric) || numeric < 0) return "0";
+          if (numeric >= 10000) return `${Math.round(numeric / 1000)}k`;
+          if (numeric >= 1000) return `${(numeric / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+          return String(Math.round(numeric));
+        }
 
-          const logoUrl = (project) => {
-            const file = String(project?.logo?.file || "");
-            const base = file.split("/").pop();
-            return base ? `/showcase/${encodeURIComponent(base)}` : "";
-          };
+        function showcaseLogoHref(project) {
+          const filePath = String(project?.logo?.file || "");
+          const fileName = filePath.split("/").pop();
+          return fileName ? `/showcase/${encodeURIComponent(fileName)}` : "";
+        }
 
-          const renderCard = (project, lang) => {
-            const isZh = lang === "zh";
-            const accent = esc(project.accent || "#00a38c");
-            const summary = isZh ? project.summaryZh : project.summaryEn;
-            const line1 = esc(summary?.[0] ?? "");
-            const line2 = esc(summary?.[1] ?? "");
-            const title = esc(project.name);
-            const zhTag = isZh && project.nameZh
-              ? `<tspan class="sc-sub" font-size="12.5" font-weight="500"> · ${esc(project.nameZh)}</tspan>`
-              : "";
-            const repo = esc(project.repo);
-            const stars = formatStars(project.github?.stars ?? 0);
-            const starPillW = Math.max(54, Math.round(stars.length * 6.4 + 30));
-            const starPillX = 398 - starPillW;
-            const uid = esc(`web-${project.id}-${lang}`);
+        function buildShowcaseCard(project, language) {
+          const isZh = language === "zh";
+          const accentColor = project.accent || "#00a38c";
+          const accent = escapeShowcaseXml(accentColor);
+          const summary = isZh ? project.summaryZh : project.summaryEn;
+          const line1 = escapeShowcaseXml(summary?.[0] ?? "");
+          const line2 = escapeShowcaseXml(summary?.[1] ?? "");
+          const title = escapeShowcaseXml(project.name);
+          const zhTag = isZh && project.nameZh
+            ? `<tspan class="sc-sub" font-size="12.5" font-weight="500"> · ${escapeShowcaseXml(project.nameZh)}</tspan>`
+            : "";
+          const repo = escapeShowcaseXml(project.repo);
+          const stars = formatShowcaseStars(project.github?.stars ?? 0);
+          const starPillWidth = Math.max(54, Math.round(stars.length * 6.4 + 30));
+          const starPillX = 398 - starPillWidth;
+          const uid = escapeShowcaseXml(`web-${project.id}-${language}`);
 
-            let chipX = 20;
-            const chips = (project.tags || []).map((tag) => {
-              const label = String(tag.label);
-              const w = Math.max(76, Math.round(label.length * 6.05 + 27));
-              const x = chipX;
-              chipX += w + 8;
-              return `<g transform="translate(${x} 134)">
-                <rect class="sc-chip" width="${w}" height="22" rx="6" stroke-width="1"/>
-                <circle cx="10" cy="11" r="3" fill="${esc(tag.color || project.accent || "#00a38c")}"/>
-                <text class="sc-chip-t" x="18.5" y="14.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600">${esc(label)}</text>
-              </g>`;
-            }).join("");
+          let chipX = 20;
+          const chips = (project.tags || []).map((tag) => {
+            const label = String(tag.label);
+            const width = Math.max(76, Math.round(label.length * 6.05 + 27));
+            const x = chipX;
+            chipX += width + 8;
+            const dotColor = escapeShowcaseXml(tag.color || accentColor);
+            return `<g transform="translate(${x} 134)">
+              <rect class="sc-chip" width="${width}" height="22" rx="6" stroke-width="1"/>
+              <circle cx="10" cy="11" r="3" fill="${dotColor}"/>
+              <text class="sc-chip-t" x="18.5" y="14.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600">${escapeShowcaseXml(label)}</text>
+            </g>`;
+          }).join("");
 
-            const href = /^https?:\/\//i.test(project.url || "") ? project.url : `https://github.com/${project.repo}`;
-            const a = document.createElement("a");
-            a.className = "showcase-card";
-            a.href = href;
-            a.target = "_blank";
-            a.rel = "noopener noreferrer";
-            a.setAttribute("aria-label", `${project.name} — ${project.repo}`);
-            a.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 172" role="img" aria-hidden="true">
-              <defs>
-                <linearGradient id="bg-${uid}" x1="0" y1="0" x2="1" y2="1">
-                  <stop class="sc-bg-a" offset="0"/>
-                  <stop class="sc-bg-b" offset="1"/>
-                </linearGradient>
-                <radialGradient id="cs-${uid}" cx="8" cy="8" r="88" gradientUnits="userSpaceOnUse">
-                  <stop class="sc-corner-a" offset="0" stop-color="${accent}"/>
-                  <stop class="sc-corner-b" offset="0.45" stop-color="${accent}"/>
-                  <stop offset="1" stop-color="${accent}" stop-opacity="0"/>
-                </radialGradient>
-                <radialGradient id="cw-${uid}" cx="24" cy="24" r="96" gradientUnits="userSpaceOnUse">
-                  <stop offset="0" stop-color="${accent}" stop-opacity="1"/>
-                  <stop offset="1" stop-color="${accent}" stop-opacity="0"/>
-                </radialGradient>
-                <clipPath id="cl-${uid}"><rect x="1" y="1" width="438" height="170" rx="16"/></clipPath>
-                <clipPath id="lc-${uid}"><rect x="20" y="18" width="40" height="40" rx="10"/></clipPath>
-              </defs>
-              <rect class="sc-frame" fill="url(#bg-${uid})" x="1" y="1" width="438" height="170" rx="16" stroke-width="1.2"/>
-              <g clip-path="url(#cl-${uid})"><circle class="sc-wash" cx="24" cy="24" r="96" fill="url(#cw-${uid})"/></g>
-              <path d="M 1 92 L 1 17 A 16 16 0 0 1 17 1 L 106 1" fill="none" stroke="url(#cs-${uid})" stroke-width="1.6" stroke-linecap="round"/>
-              <image href="${esc(logoUrl(project))}" x="20" y="18" width="40" height="40" clip-path="url(#lc-${uid})" preserveAspectRatio="xMidYMid slice"/>
-              <text class="sc-title" x="72" y="36" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="16.5" font-weight="700" letter-spacing="-0.25">${title}${zhTag}</text>
-              <text class="sc-sub" x="72" y="53" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="500">${repo}</text>
-              <g transform="translate(${starPillX} 20)">
-                <rect class="sc-star-bg" width="${starPillW}" height="22" rx="11" stroke-width="1"/>
-                <path class="sc-star-ico" d="M13.5 6.4l1.35 2.74 3.02.44-2.18 2.13.51 3.01-2.7-1.42-2.7 1.42.51-3.01-2.18-2.13 3.02-.44z"/>
-                <text class="sc-star-t" x="23" y="14.7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">${esc(stars)}</text>
-              </g>
-              <text class="sc-ext" x="419" y="36" text-anchor="end" font-family="-apple-system, system-ui, sans-serif" font-size="13.5" font-weight="600">↗</text>
-              <text class="sc-copy" x="20" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="12.5" font-weight="500">${line1}</text>
-              <text class="sc-copy" x="20" y="105" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="12.5" font-weight="500">${line2}</text>
-              <line class="sc-line" x1="20" y1="122" x2="420" y2="122" stroke-width="1"/>
-              ${chips}
-            </svg>`;
-            return a;
-          };
+          const href = /^https?:\/\//i.test(project.url || "") ? project.url : `https://github.com/${project.repo}`;
+          const anchor = document.createElement("a");
+          anchor.className = "showcase-card";
+          anchor.href = href;
+          anchor.target = "_blank";
+          anchor.rel = "noopener noreferrer";
+          anchor.style.setProperty("--card-accent", accentColor);
+          anchor.setAttribute("aria-label", `${project.name} — ${project.repo}`);
+          anchor.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 172" role="img" aria-hidden="true">
+            <defs>
+              <linearGradient id="bg-${uid}" x1="0" y1="0" x2="1" y2="1">
+                <stop class="sc-bg-a" offset="0"/>
+                <stop class="sc-bg-b" offset="1"/>
+              </linearGradient>
+              <radialGradient id="cs-${uid}" cx="8" cy="8" r="88" gradientUnits="userSpaceOnUse">
+                <stop class="sc-corner-a" offset="0" stop-color="${accent}"/>
+                <stop class="sc-corner-b" offset="0.45" stop-color="${accent}"/>
+                <stop offset="1" stop-color="${accent}" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="cw-${uid}" cx="24" cy="24" r="96" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="${accent}" stop-opacity="1"/>
+                <stop offset="1" stop-color="${accent}" stop-opacity="0"/>
+              </radialGradient>
+              <clipPath id="cl-${uid}"><rect x="1" y="1" width="438" height="170" rx="16"/></clipPath>
+              <clipPath id="lc-${uid}"><rect x="20" y="18" width="40" height="40" rx="10"/></clipPath>
+            </defs>
+            <rect class="sc-frame" fill="url(#bg-${uid})" x="1" y="1" width="438" height="170" rx="16" stroke-width="1.2"/>
+            <g clip-path="url(#cl-${uid})"><circle class="sc-wash" cx="24" cy="24" r="96" fill="url(#cw-${uid})"/></g>
+            <path d="M 1 92 L 1 17 A 16 16 0 0 1 17 1 L 106 1" fill="none" stroke="url(#cs-${uid})" stroke-width="1.6" stroke-linecap="round"/>
+            <image href="${escapeShowcaseXml(showcaseLogoHref(project))}" x="20" y="18" width="40" height="40" clip-path="url(#lc-${uid})" preserveAspectRatio="xMidYMid slice"/>
+            <text class="sc-title" x="72" y="36" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="16.5" font-weight="700" letter-spacing="-0.25">${title}${zhTag}</text>
+            <text class="sc-sub" x="72" y="53" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="500">${repo}</text>
+            <g transform="translate(${starPillX} 20)">
+              <rect class="sc-star-bg" width="${starPillWidth}" height="22" rx="11" stroke-width="1"/>
+              <path class="sc-star-ico" d="M13.5 6.4l1.35 2.74 3.02.44-2.18 2.13.51 3.01-2.7-1.42-2.7 1.42.51-3.01-2.18-2.13 3.02-.44z"/>
+              <text class="sc-star-t" x="23" y="14.7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">${escapeShowcaseXml(stars)}</text>
+            </g>
+            <text class="sc-ext" x="419" y="36" text-anchor="end" font-family="-apple-system, system-ui, sans-serif" font-size="13.5" font-weight="600">↗</text>
+            <text class="sc-copy" x="20" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="12.5" font-weight="500">${line1}</text>
+            <text class="sc-copy" x="20" y="105" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="12.5" font-weight="500">${line2}</text>
+            <line class="sc-line" x1="20" y1="122" x2="420" y2="122" stroke-width="1"/>
+            ${chips}
+          </svg>`;
+          return anchor;
+        }
 
-          const paint = () => {
-            const lang = window.miruiLanguage ? window.miruiLanguage.current() : "en";
-            grid.replaceChildren(...projects.map((p) => renderCard(p, lang)));
-          };
+        function renderShowcaseCards() {
+          if (!showcaseGrid || showcaseProjects.length === 0) return;
+          const language = window.miruiLanguage ? window.miruiLanguage.current() : "en";
+          showcaseGrid.replaceChildren(...showcaseProjects.map((project) => buildShowcaseCard(project, language)));
+        }
 
+        if (showcaseGrid) {
           fetch("/showcase.json")
-            .then((r) => (r.ok ? r.json() : null))
+            .then((response) => (response.ok ? response.json() : null))
             .then((data) => {
               if (!data || !Array.isArray(data.projects)) return;
-              projects = data.projects;
-              paint();
+              showcaseProjects = data.projects;
+              renderShowcaseCards();
             })
             .catch(() => {});
-
-          document.addEventListener("mirui-language-change", () => {
-            if (projects.length > 0) paint();
-          });
-        })();
+          document.addEventListener("mirui-language-change", renderShowcaseCards);
+        }
         for (const link of document.querySelectorAll(".site-nav a[href^='#'], .site-mobile-menu a[href^='#']")) {
           link.addEventListener("click", (event) => {
             const id = link.getAttribute("href").slice(1);
