@@ -972,16 +972,19 @@ pub mod schema_dispatch {
         let Some(current) = world.get::<crate::ui::Style>(entity) else {
             return Ok(PropertyChange::Unchanged);
         };
+        let target_token = match token {
+            "default" => crate::render::font::FontToken::Default,
+            "heading" => crate::render::font::FontToken::Heading,
+            "mono" => crate::render::font::FontToken::Mono,
+            other => crate::render::font::FontToken::dynamic(alloc::string::String::from(other)),
+        };
         if let Some(existing) = current.font_stack.as_ref()
             && existing.fallbacks().is_empty()
-            && let crate::render::font::FontToken::Custom(name) = existing.primary()
-            && name.as_ref() == token
+            && existing.primary() == &target_token
         {
             return Ok(PropertyChange::Unchanged);
         }
-        let stack = crate::render::font::FontStack::new(crate::render::font::FontToken::dynamic(
-            alloc::string::String::from(token),
-        ));
+        let stack = crate::render::font::FontStack::new(target_token);
         let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
             entity,
             crate::ecs::world::ComponentChangeKind::InheritedStyle(crate::ui::style::FONT_STACK),

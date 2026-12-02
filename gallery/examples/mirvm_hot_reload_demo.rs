@@ -13,7 +13,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use mircc::CompileOptions;
+use mircc::Compiler;
 use mirui::core::i18n::{I18n, Locale};
 use mirui::core::resource::ResourceManager;
 use mirui::gallery::showcase_theme;
@@ -510,23 +510,23 @@ impl ActiveSource {
 
     fn compile(&self) -> Result<Vec<u8>, String> {
         let source_path = panel_source_path();
-        let opts = CompileOptions {
-            module_name: Some(String::from("telemetry_panel")),
-            ..CompileOptions::default()
-        };
+        let compiler = Compiler::new().with_module_name("telemetry_panel");
         match self.0.get() {
             SwapAction::DefaultFromDisk => {
-                let out =
-                    mircc::compile_file(&source_path, &opts).map_err(|err| err.to_string())?;
+                let out = compiler
+                    .compile_file(&source_path)
+                    .map_err(|err| err.to_string())?;
                 package_bundle(out.mrvm_bytes, BundleTheme::Telemetry)
             }
             SwapAction::TrackHudVariant => {
-                let out = mircc::compile_str(TRACK_HUD_VARIANT_SRC, &opts)
+                let out = compiler
+                    .compile_str(TRACK_HUD_VARIANT_SRC)
                     .map_err(|err| err.to_string())?;
                 package_bundle(out.mrvm_bytes, BundleTheme::TrackHud)
             }
             SwapAction::TestDenylistGuard => {
-                let out = mircc::compile_str("pub fn forbidden() { unsafe { } }", &opts)
+                let out = compiler
+                    .compile_str("pub fn forbidden() { unsafe { } }")
                     .map_err(|err| err.to_string())?;
                 ModulePackage::new(out.mrvm_bytes)
                     .encode_mirx()

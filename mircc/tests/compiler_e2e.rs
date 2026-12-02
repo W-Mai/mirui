@@ -10,7 +10,7 @@ use mirvm::runtime::{FnId, VmRuntime};
 use mirvm::val::Val;
 use mirvm::{ModulePackage, inspect_mirx};
 
-use mircc::{CompileError, CompileOptions, check_str, compile_str, compile_virtual};
+use mircc::{CompileError, Compiler};
 
 fn text_of(world: &mirui::ecs::World, name: &str) -> Option<String> {
     let entity = world.resource::<IdMap>()?.get(name)?;
@@ -25,7 +25,7 @@ fn compiles_and_executes_counter_with_style_format_and_hot_reload() {
         const CARD: StylePreset = style! {
             padding: 8,
             gap: 4,
-            bg: ColorToken::SurfaceVariant,
+            bg_color: ColorToken::SurfaceVariant,
         };
 
         #[model(export)]
@@ -68,14 +68,8 @@ fn compiles_and_executes_counter_with_style_format_and_hot_reload() {
         }
     "#;
 
-    let out_v1 = compile_str(
-        src_v1,
-        &CompileOptions {
-            module_name: Some("counter_panel".into()),
-            ..Default::default()
-        },
-    )
-    .expect("compile v1");
+    let cc = Compiler::new().with_module_name("counter_panel");
+    let out_v1 = cc.compile_str(src_v1).expect("compile v1");
 
     // Generated .bind.rs must parse as valid Rust and contain typed Module & CounterHandle
     let parsed_bind = syn::parse_file(&out_v1.bind_rs).expect("valid generated bind.rs");
@@ -142,14 +136,7 @@ fn compiles_and_executes_counter_with_style_format_and_hot_reload() {
 
     // Hot-reload with v2 source changing text format prefix; count=16 must be preserved!
     let src_v2 = src_v1.replace("Count: {:04}", "Value: {:04}");
-    let out_v2 = compile_str(
-        &src_v2,
-        &CompileOptions {
-            module_name: Some("counter_panel".into()),
-            ..Default::default()
-        },
-    )
-    .expect("compile v2");
+    let out_v2 = cc.compile_str(&src_v2).expect("compile v2");
     VmRuntime::reload_module(&mut app.world, module_id, &load_mrvm_mod(out_v2.mrvm_bytes))
         .expect("reload v2");
     app.step();
@@ -226,7 +213,9 @@ fn compiles_multifile_module_graph_control_flow_enums_and_walk() {
     let mut subs = BTreeMap::new();
     subs.insert("helpers.rs".to_string(), helpers_src.to_string());
 
-    let out = compile_virtual("gauge_app", root_src, &subs, &CompileOptions::default())
+    let out = Compiler::new()
+        .with_module_name("gauge_app")
+        .compile_sources(root_src, &subs)
         .expect("compile virtual module graph");
     assert_eq!(out.summary.source_files.len(), 2);
 
@@ -276,7 +265,9 @@ fn compiles_responsive_layout_binding_from_ui_macro() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile responsive ui");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile responsive ui");
     let mut app = App::headless(320, 200);
     let root = app.spawn_root().id();
     let module_id = VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(out.mrvm_bytes))
@@ -317,7 +308,9 @@ fn denylist_rejects_forbidden_rust_constructs() {
     ];
 
     for (label, code) in forbidden {
-        let err = check_str(code).expect_err(&format!("expected denylist error for {label}"));
+        let err = Compiler::new()
+            .check_str(code)
+            .expect_err(&format!("expected denylist error for {label}"));
         assert!(
             matches!(err, CompileError::Denylist { .. }),
             "expected Denylist for {label}, got: {err}"
@@ -363,7 +356,9 @@ fn multi_model_slot_routing_keeps_each_model_isolated() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile multi-model");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile multi-model");
     let alpha_add = out.summary.models[0].methods[0].fn_idx;
     let beta_add = out.summary.models[1].methods[0].fn_idx;
 
@@ -443,7 +438,7 @@ fn for_loop_continue_and_left_int_fixed_arithmetic() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile calc");
+    let out = Compiler::new().compile_str(src).expect("compile calc");
     let run_fn = out.summary.models[0].methods[0].fn_idx;
 
     let mut app = App::headless(120, 60);
@@ -479,7 +474,9 @@ fn multi_dependency_responsive_layout_evaluates_all_dependencies() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile multi-dep layout");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile multi-dep layout");
     let mut app = App::headless(320, 200);
     let root = app.spawn_root().id();
     let module_id = VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(out.mrvm_bytes))
@@ -539,7 +536,9 @@ fn reactive_if_and_match_branches_toggle_visibility_without_remount() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile reactive branches");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile reactive branches");
     let set_mode_fn = out.summary.models[0].methods[0].fn_idx;
 
     let mut app = App::headless(240, 160);
@@ -665,14 +664,10 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
         }
     "#;
 
-    let out_v1 = compile_str(
-        src,
-        &CompileOptions {
-            module_name: Some("bundle_v1".into()),
-            ..Default::default()
-        },
-    )
-    .expect("compile v1");
+    let out_v1 = Compiler::new()
+        .with_module_name("bundle_v1")
+        .compile_str(src)
+        .expect("compile v1");
     let mirx_v1 = ModulePackage::new(out_v1.mrvm_bytes)
         .with_i18n(Locale::EnUs, "bundle.tag", "EN PACK")
         .with_i18n(Locale::ZhCn, "bundle.tag", "ZH PACK")
@@ -759,14 +754,10 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
 
     // Reload to v2 keeping `emblem_img` & `hud_mono`, dropping `obsolete_img`:
     // same-named retained assets must NOT be clobbered, while obsolete ones ARE removed.
-    let out_v2 = compile_str(
-        src,
-        &CompileOptions {
-            module_name: Some("bundle_v2".into()),
-            ..Default::default()
-        },
-    )
-    .expect("compile v2");
+    let out_v2 = Compiler::new()
+        .with_module_name("bundle_v2")
+        .compile_str(src)
+        .expect("compile v2");
     let mirx_v2 = ModulePackage::new(out_v2.mrvm_bytes)
         .with_i18n(Locale::EnUs, "bundle.tag", "EN V2")
         .with_font("hud_mono", 8, bundled_font)
@@ -885,7 +876,9 @@ fn host_model_method_call_forwards_arguments() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile host method args");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile host method args");
     let calls = Rc::new(RefCell::new(Vec::new()));
 
     let mut app = App::headless(200, 100);
@@ -1037,11 +1030,10 @@ fn extension_schema_widget_prop_and_event_compile_via_mircc() {
         }
     "#;
 
-    let opts = CompileOptions {
-        extensions: vec![&COMPASS_EXT],
-        ..CompileOptions::default()
-    };
-    let out = compile_str(src, &opts).expect("compile extension widget via mircc");
+    let out = Compiler::new()
+        .with_extension(&COMPASS_EXT)
+        .compile_str(src)
+        .expect("compile extension widget via mircc");
     let turn_fn = out.summary.models[0].methods[0].fn_idx;
 
     let mut app = App::headless(200, 100);
@@ -1118,7 +1110,9 @@ fn class_attribute_and_runtime_compose_plain_params_work_end_to_end() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile class + plain_params");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile class + plain_params");
     // Verify generated .bind.rs exposes pure App API with plain_params
     assert!(out.bind_rs.contains("code: i32, width_px: i32"));
     assert!(!out.bind_rs.contains("World"));
@@ -1201,7 +1195,9 @@ fn bare_signal_in_compose_prologue_is_reactive_and_cleans_up() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile Signal::new compose");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile Signal::new compose");
     let mirx_bytes: Rc<[u8]> = Rc::from(pack_mirx(out.mrvm_bytes));
 
     let mut app = App::headless(240, 120);
@@ -1316,7 +1312,9 @@ fn option_type_in_models_methods_and_reactive_ui() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile Option<i32>");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile Option<i32>");
     let pick_fn = out.summary.models[0]
         .methods
         .iter()
@@ -1387,7 +1385,9 @@ fn dynamic_reactive_walk_grows_and_shrinks_children_in_place() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile reactive walk");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile reactive walk");
     let set_count_fn = out.summary.models[0].methods[0].fn_idx;
 
     let mut app = App::headless(240, 120);
@@ -1467,7 +1467,9 @@ fn page_view_create_page_event_and_paragraph_style_work_end_to_end() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile PageView + CreatePage");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile PageView + CreatePage");
     let go_fn = out.summary.models[0].methods[0].fn_idx;
 
     let mut app = App::headless(240, 120);
@@ -1551,7 +1553,9 @@ fn niche_slot_declaration_and_override_in_local_compose() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile Niche slots");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile Niche slots");
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
@@ -1573,7 +1577,8 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
             pub items: Vec<i32>,
         }
     "#;
-    let err = compile_str(bad_model, &CompileOptions::default()).unwrap_err();
+    let cc = Compiler::new();
+    let err = cc.compile_str(bad_model).unwrap_err();
     assert!(
         matches!(err, CompileError::Unsupported { .. }),
         "expected Unsupported for Vec<i32> model field, got {err:?}"
@@ -1588,7 +1593,7 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
             }
         }
     "#;
-    let err = compile_str(bad_attr, &CompileOptions::default()).unwrap_err();
+    let err = cc.compile_str(bad_attr).unwrap_err();
     assert!(
         matches!(err, CompileError::Unsupported { .. }),
         "expected Unsupported for unknown widget attribute, got {err:?}"
@@ -1603,7 +1608,7 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
             }
         }
     "#;
-    let err = compile_str(bad_enchant, &CompileOptions::default()).unwrap_err();
+    let err = cc.compile_str(bad_enchant).unwrap_err();
     assert!(
         matches!(err, CompileError::Unsupported { .. }),
         "expected Unsupported for unknown [enchant], got {err:?}"
@@ -1618,7 +1623,7 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
             }
         }
     "#;
-    let err = compile_str(bad_tap_opt, &CompileOptions::default()).unwrap_err();
+    let err = cc.compile_str(bad_tap_opt).unwrap_err();
     assert!(
         matches!(err, CompileError::Unsupported { .. }),
         "expected Unsupported for Tap(3), got {err:?}"
@@ -1632,7 +1637,7 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
             }
         }
     "#;
-    let err = compile_str(bad_event, &CompileOptions::default()).unwrap_err();
+    let err = cc.compile_str(bad_event).unwrap_err();
     assert!(
         matches!(err, CompileError::Unsupported { .. }),
         "expected Unsupported for Swipe, got {err:?}"
@@ -1647,7 +1652,7 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
             }
         }
     "#;
-    let err = compile_str(bad_fmt, &CompileOptions::default()).unwrap_err();
+    let err = cc.compile_str(bad_fmt).unwrap_err();
     assert!(
         matches!(err, CompileError::Unsupported { .. }),
         "expected Unsupported for {{:?}}, got {err:?}"
@@ -1742,7 +1747,9 @@ fn extended_events_gestures_scroll_submitted_and_app_lifecycle() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile extended events");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile extended events");
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
@@ -1881,7 +1888,8 @@ fn paragraph_style_chains_page_transition_and_mirror_of_forward_target() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default())
+    let out = Compiler::new()
+        .compile_str(src)
         .expect("compile ParagraphStyle chains + PageTransition + MirrorOf");
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
@@ -1945,7 +1953,9 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile extended format_args");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile extended format_args");
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
@@ -2042,7 +2052,9 @@ fn pooled_string_model_fields_and_text_input_binding() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile pooled String model");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile pooled String model");
     let append_fn = out.summary.models[0]
         .methods
         .iter()
@@ -2169,7 +2181,9 @@ fn result_type_in_models_methods_and_reactive_ui() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile Result<i32, i32>");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile Result<i32, i32>");
     let succeed_fn = out.summary.models[0]
         .methods
         .iter()
@@ -2264,7 +2278,9 @@ fn single_scalar_payload_enum_in_models_and_match() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile payload enum");
+    let out = Compiler::new()
+        .compile_str(src)
+        .expect("compile payload enum");
     let find_fn = |name: &str| {
         out.summary.models[0]
             .methods
@@ -2364,7 +2380,7 @@ fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
         }
     "#;
 
-    let out = compile_str(src, &CompileOptions::default()).expect("compile #[timer]");
+    let out = Compiler::new().compile_str(src).expect("compile #[timer]");
     let mut app = App::headless(240, 120);
     app.with_default_systems();
     app.add_resource(mirui::ecs::MonoClock::manual(0));

@@ -4,6 +4,14 @@
 //! compiles single-file or multi-file (`rs <-> rs`) Rust modules into verified
 //! `MRVM` bytecode, and emits typed `<name>.bind.rs` Rust bindings.
 //!
+//! Configure a reusable [`Compiler`] once and invoke any terminal method (`compile_str`,
+//! `compile_file`, `compile_sources`, `check_str`, `check_file`) repeatedly:
+//! ```ignore
+//! let cc = mircc::Compiler::new().with_extension(&MY_EXT);
+//! let panel = cc.compile_file("panel.rs")?;
+//! let badge = cc.compile_str(BADGE_SRC)?;
+//! ```
+//!
 //! Packaging `MRVM` bytecode (alone or with co-packaged `mirx` assets) into a
 //! `.mirx` container is handled separately by [`mirvm::ModulePackage`].
 
@@ -21,16 +29,7 @@ use mirui_schema::extension::ExtensionSchema;
 pub use error::CompileError;
 pub use lower::CompiledSummary;
 
-/// Options controlling Rust-subset compilation to `MRVM` bytecode.
-#[derive(Clone, Debug, Default)]
-pub struct CompileOptions {
-    /// Override the module namespace written into the `MRVM` header.
-    pub module_name: Option<String>,
-    /// Optional host plugin extension schemas enabling custom widget, prop, and event lowering.
-    pub extensions: Vec<&'static ExtensionSchema>,
-}
-
-/// Output of compiling a Rust module with `mircc`.
+/// Output of compiling a Rust module with [`Compiler`].
 #[derive(Debug)]
 pub struct CompileOutput {
     /// Verified `MRVM` bytecode ready to load directly or package via [`mirvm::ModulePackage`].
@@ -41,58 +40,86 @@ pub struct CompileOutput {
     pub summary: CompiledSummary,
 }
 
-/// Compile a single in-memory Rust module string into verified `MRVM` bytecode + `.bind.rs`.
-pub fn compile_str(source: &str, opts: &CompileOptions) -> Result<CompileOutput, CompileError> {
-    let name = opts.module_name.as_deref().unwrap_or("module");
-    let program = graph::load_program_str(name, source)?;
-    finish_compile(&program, opts)
+/// Reusable, chainable compiler configuration for mirui dynamic Rust modules.
+#[derive(Clone, Debug, Default)]
+pub struct Compiler {
+    module_name: Option<String>,
+    extensions: Vec<&'static ExtensionSchema>,
 }
 
-/// Compile a virtual multi-file module graph (`rs <-> rs`) in memory.
-pub fn compile_virtual(
-    root_name: &str,
-    root_source: &str,
-    submodules: &BTreeMap<String, String>,
-    opts: &CompileOptions,
-) -> Result<CompileOutput, CompileError> {
-    let mut program = graph::load_program_virtual(root_name, root_source, submodules)?;
-    if let Some(name) = &opts.module_name {
-        program.root_name = name.clone();
+impl Compiler {
+    /// Create a compiler with default settings (no explicit module name override or extensions).
+    pub fn new() -> Self {
+        Self::default()
     }
-    finish_compile(&program, opts)
-}
 
-/// Compile a root `.rs` file (resolving `mod sub;` files on disk) into `MRVM` + `.bind.rs`.
-pub fn compile_file(path: &Path, opts: &CompileOptions) -> Result<CompileOutput, CompileError> {
-    let mut program = graph::load_program_file(path)?;
-    if let Some(name) = &opts.module_name {
-        program.root_name = name.clone();
+    /// Override the module namespace written into the compiled `MRVM` header.
+    pub fn with_module_name(mut self, name: impl Into<String>) -> Self {
+        self.module_name = Some(name.into());
+        self
     }
-    finish_compile(&program, opts)
-}
 
-/// Parse and check a source string against the V1 subset allowlist/denylist without writing files.
-pub fn check_str(source: &str) -> Result<CompiledSummary, CompileError> {
-    let out = compile_str(source, &CompileOptions::default())?;
-    Ok(out.summary)
-}
+    /// Register one host plugin [`ExtensionSchema`] enabling custom widget, prop, and event lowering.
+    pub fn with_extension(mut self, extension: &'static ExtensionSchema) -> Self {
+        self.extensions.push(extension);
+        self
+    }
 
-/// Parse and check a root `.rs` file (and its submodules) against the V1 subset.
-pub fn check_file(path: &Path) -> Result<CompiledSummary, CompileError> {
-    let out = compile_file(path, &CompileOptions::default())?;
-    Ok(out.summary)
-}
+    /// Register multiple host plugin [`ExtensionSchema`] descriptors.
+    pub fn with_extensions<I>(mut self, extensions: I) -> Self
+    where
+        I: IntoIterator<Item = &'static ExtensionSchema>,
+    {
+        self.extensions.extend(extensions);
+        self
+    }
 
-fn finish_compile(
-    program: &graph::ProgramIr,
-    opts: &CompileOptions,
-) -> Result<CompileOutput, CompileError> {
-    let lowered = lower::lower_program_with_extensions(program, &opts.extensions)?;
-    let bind_rs = bindgen::generate_bind_rs(&lowered.summary);
+    /// Compile a single in-memory Rust module string into verified `MRVM` bytecode + `.bind.rs`.
+    pub fn compile_str(&self, source: &str) -> Result<CompileOutput, CompileError> {
+        let name = self.module_name.as_deref().unwrap_or("module");
+        let program = graph::load_program_str(name, source)?;
+        self.finish_compile(&program)
+    }
 
-    Ok(CompileOutput {
-        mrvm_bytes: lowered.mrvm_bytes,
-        bind_rs,
-        summary: lowered.summary,
-    })
+    /// Compile a root `.rs` file (resolving `mod sub;` files on disk) into `MRVM` + `.bind.rs`.
+    pub fn compile_file(&self, path: impl AsRef<Path>) -> Result<CompileOutput, CompileError> {
+        let mut program = graph::load_program_file(path.as_ref())?;
+        if let Some(name) = &self.module_name {
+            program.root_name = name.clone();
+        }
+        self.finish_compile(&program)
+    }
+
+    /// Compile an in-memory multi-file module graph (`rs <-> rs`) into `MRVM` + `.bind.rs`.
+    pub fn compile_sources(
+        &self,
+        root_source: &str,
+        submodules: &BTreeMap<String, String>,
+    ) -> Result<CompileOutput, CompileError> {
+        let name = self.module_name.as_deref().unwrap_or("module");
+        let program = graph::load_program_virtual(name, root_source, submodules)?;
+        self.finish_compile(&program)
+    }
+
+    /// Parse, verify subset compliance, and check a source string without writing files.
+    pub fn check_str(&self, source: &str) -> Result<CompiledSummary, CompileError> {
+        let out = self.compile_str(source)?;
+        Ok(out.summary)
+    }
+
+    /// Parse, verify subset compliance, and check a root `.rs` file (and its submodules).
+    pub fn check_file(&self, path: impl AsRef<Path>) -> Result<CompiledSummary, CompileError> {
+        let out = self.compile_file(path)?;
+        Ok(out.summary)
+    }
+
+    fn finish_compile(&self, program: &graph::ProgramIr) -> Result<CompileOutput, CompileError> {
+        let lowered = lower::lower_program_with_extensions(program, &self.extensions)?;
+        let bind_rs = bindgen::generate_bind_rs(&lowered.summary);
+        Ok(CompileOutput {
+            mrvm_bytes: lowered.mrvm_bytes,
+            bind_rs,
+            summary: lowered.summary,
+        })
+    }
 }

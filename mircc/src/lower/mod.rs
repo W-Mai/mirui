@@ -1,0 +1,741 @@
+//! Lowering pass from `miril` [`ProgramIr`] to verified `MRVM` bytecode and
+//! `BlueprintOp` streams via [`mirvm::format::ModuleBuilder`].
+
+mod blueprint;
+mod const_eval;
+mod expr;
+mod types;
+
+use std::collections::BTreeMap;
+
+use miril::compose::{ComposeFnIr, ComposeParamKind};
+use mirui_schema::extension::{
+    EXTENSION_ID_BASE, ExtensionEventDesc, ExtensionPropDesc, ExtensionSchema, ExtensionWidgetDesc,
+};
+use mirui_schema::schema_abi_fingerprint;
+use mirvm::format::{
+    BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, ImportKind, Inst, ModelFieldSchema,
+    ModuleBuilder, Op, VerifyLimits, verify_module,
+};
+use mirvm::val::Val;
+use syn::{FnArg, Pat, ReturnType};
+
+use self::expr::FnCompiler;
+use self::types::{
+    ConstValue, EnumMeta, ExprTy, FnMeta, ModelMeta, collect_use_compose_aliases,
+    default_val_for_ty, fnv1a64, return_type_short_name, type_short_name,
+};
+use crate::error::CompileError;
+use crate::graph::ProgramIr;
+
+#[derive(Clone, Debug)]
+pub struct CompiledModelFieldInfo {
+    pub name: String,
+    pub ty_name: String,
+    pub observed: bool,
+    pub export_skipped: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledMethodInfo {
+    pub name: String,
+    pub fn_idx: u16,
+    pub mut_self: bool,
+    pub is_effects: bool,
+    pub params: Vec<(String, String)>,
+    pub ret_ty_name: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledModelInfo {
+    pub name: String,
+    pub exported: bool,
+    pub fields: Vec<CompiledModelFieldInfo>,
+    pub methods: Vec<CompiledMethodInfo>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledComposeInfo {
+    pub name: String,
+    pub exported: bool,
+    pub fn_idx: u16,
+    pub plain_params: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct CompiledSummary {
+    pub module_name: String,
+    pub schema_abi_fingerprint: u64,
+    pub capabilities: CapabilityMask,
+    pub source_files: Vec<String>,
+    pub models: Vec<CompiledModelInfo>,
+    pub composes: Vec<CompiledComposeInfo>,
+    pub function_count: usize,
+    pub blueprint_count: usize,
+    pub mrvm_bytes_len: usize,
+}
+
+pub struct LowerResult {
+    pub mrvm_bytes: Vec<u8>,
+    pub summary: CompiledSummary,
+}
+
+struct Lowerer {
+    builder: ModuleBuilder,
+    capabilities: CapabilityMask,
+    extensions: Vec<&'static ExtensionSchema>,
+    consts: BTreeMap<String, ConstValue>,
+    enums: BTreeMap<String, EnumMeta>,
+    models: BTreeMap<String, ModelMeta>,
+    host_model_imports: BTreeMap<String, u16>,
+    host_compose_imports: BTreeMap<String, u16>,
+    module_compose_imports: BTreeMap<(String, String), u16>,
+    use_compose_aliases: BTreeMap<String, (String, String)>,
+    fns: BTreeMap<String, FnMeta>,
+    composes_by_name: BTreeMap<String, ComposeFnIr>,
+    compiled_models: Vec<CompiledModelInfo>,
+    compiled_composes: Vec<CompiledComposeInfo>,
+    synth_counter: u32,
+    bp_count: usize,
+    fn_count: usize,
+}
+
+impl Lowerer {
+    pub(super) fn new(extensions: &[&'static ExtensionSchema]) -> Self {
+        Self {
+            builder: ModuleBuilder::new(),
+            capabilities: CapabilityMask::NONE,
+            extensions: extensions.to_vec(),
+            consts: BTreeMap::new(),
+            enums: BTreeMap::new(),
+            models: BTreeMap::new(),
+            host_model_imports: BTreeMap::new(),
+            host_compose_imports: BTreeMap::new(),
+            module_compose_imports: BTreeMap::new(),
+            use_compose_aliases: BTreeMap::new(),
+            fns: BTreeMap::new(),
+            composes_by_name: BTreeMap::new(),
+            compiled_models: Vec::new(),
+            compiled_composes: Vec::new(),
+            synth_counter: 0,
+            bp_count: 0,
+            fn_count: 0,
+        }
+    }
+
+    pub(super) fn find_ext_widget(
+        &self,
+        name: &str,
+    ) -> Option<(u16, &'static ExtensionWidgetDesc)> {
+        for ext in &self.extensions {
+            if let Some(w) = ext.widgets.iter().find(|w| w.name == name) {
+                return Some((EXTENSION_ID_BASE.wrapping_add(w.local_id), w));
+            }
+        }
+        None
+    }
+
+    pub(super) fn find_ext_prop(
+        widget: &'static ExtensionWidgetDesc,
+        attr_name: &str,
+    ) -> Option<(u16, &'static ExtensionPropDesc)> {
+        widget
+            .props
+            .iter()
+            .find(|p| p.attr_name == attr_name)
+            .map(|p| (EXTENSION_ID_BASE.wrapping_add(p.local_id), p))
+    }
+
+    pub(super) fn find_ext_event(
+        widget: &'static ExtensionWidgetDesc,
+        ev_name: &str,
+    ) -> Option<(u16, &'static ExtensionEventDesc)> {
+        widget
+            .events
+            .iter()
+            .find(|e| e.name == ev_name)
+            .map(|e| (EXTENSION_ID_BASE.wrapping_add(e.local_id), e))
+    }
+
+    pub(super) fn next_synth_name(&mut self, prefix: &str) -> String {
+        let id = self.synth_counter;
+        self.synth_counter += 1;
+        format!("__mirvm_{prefix}_{id}")
+    }
+
+    pub(super) fn lower_program(
+        mut self,
+        program: &ProgramIr,
+    ) -> Result<LowerResult, CompileError> {
+        self.builder.set_module_name(&program.root_name);
+        collect_use_compose_aliases(&program.uses, &mut self.use_compose_aliases);
+
+        // 1. Register enums (unit enums AND single-scalar-payload enums)
+        // First pass: register enum type names so self-referential/cross-enum payload types resolve.
+        for (idx, (prefix, item_enum)) in program.enums.iter().enumerate() {
+            let type_id = idx as u16;
+            let enum_name = item_enum.ident.to_string();
+            let empty = EnumMeta {
+                type_id,
+                has_payloads: false,
+                variants: BTreeMap::new(),
+            };
+            if !prefix.is_empty() {
+                self.enums
+                    .insert(format!("{prefix}::{enum_name}"), empty.clone());
+            }
+            self.enums.insert(enum_name, empty);
+        }
+        for (idx, (prefix, item_enum)) in program.enums.iter().enumerate() {
+            let type_id = idx as u16;
+            let enum_name = item_enum.ident.to_string();
+            let mut variants = BTreeMap::new();
+            let mut has_payloads = false;
+            for (disc, variant) in item_enum.variants.iter().enumerate() {
+                let payload_ty = match &variant.fields {
+                    syn::Fields::Unit => None,
+                    syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+                        has_payloads = true;
+                        let fty_name = type_short_name(&fields.unnamed[0].ty);
+                        let resolved = self.resolve_expr_ty(&fty_name);
+                        if !matches!(
+                            resolved,
+                            ExprTy::Unit
+                                | ExprTy::Bool
+                                | ExprTy::I32
+                                | ExprTy::U32
+                                | ExprTy::Fixed
+                                | ExprTy::Str
+                                | ExprTy::Enum(_)
+                        ) {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "unsupported payload type `{fty_name}` on enum variant `{enum_name}::{}`",
+                                    variant.ident
+                                ),
+                            });
+                        }
+                        Some(resolved)
+                    }
+                    _ => {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "enum variant `{enum_name}::{}` supports only unit or single-scalar tuple payloads",
+                                variant.ident
+                            ),
+                        });
+                    }
+                };
+                variants.insert(variant.ident.to_string(), (disc as u32, payload_ty));
+            }
+            let meta = EnumMeta {
+                type_id,
+                has_payloads,
+                variants,
+            };
+            if !prefix.is_empty() {
+                self.enums
+                    .insert(format!("{prefix}::{enum_name}"), meta.clone());
+            }
+            self.enums.insert(enum_name, meta);
+        }
+
+        // 2. Evaluate consts (including `style! { ... }` presets & const arrays)
+        for (prefix, item_const) in &program.consts {
+            let is_style_macro = matches!(
+                item_const.expr.as_ref(),
+                syn::Expr::Macro(m) if m.mac.path.is_ident("style")
+            );
+            let val = match self.eval_const_expr(&item_const.expr) {
+                Ok(v) => v,
+                Err(err) if is_style_macro => return Err(err),
+                Err(_) => continue,
+            };
+            let name = item_const.ident.to_string();
+            if !prefix.is_empty() {
+                self.consts.insert(format!("{prefix}::{name}"), val.clone());
+            }
+            self.consts.insert(name, val);
+        }
+
+        // 3. Register local #[model] structs & extract defaults from `fn new()` if present
+        let mut new_defaults: BTreeMap<String, BTreeMap<String, Val>> = BTreeMap::new();
+        for imp in &program.model_impls {
+            let model_name = type_short_name(&imp.self_ty);
+            for method in &imp.methods {
+                if method.name == "new"
+                    && let Some(map) = self.extract_struct_lit_defaults(&method.body)?
+                {
+                    new_defaults.insert(model_name.clone(), map);
+                }
+            }
+        }
+
+        for (slot_idx, model) in program.models.iter().enumerate() {
+            self.capabilities = self.capabilities.union(CapabilityMask::MODELS);
+            let mname = model.name.to_string();
+            let defaults_override = new_defaults.get(&mname);
+            let mut schema_fields: Vec<(&str, u16, Val)> = Vec::new();
+            let mut field_names_owned: Vec<String> = Vec::new();
+            let mut field_map = BTreeMap::new();
+            let mut field_infos = Vec::new();
+
+            for (fidx, field) in model.fields.iter().enumerate() {
+                let fname = field.name.to_string();
+                let ty_name = type_short_name(&field.ty);
+                let expr_ty = self.resolve_expr_ty(&ty_name);
+                if expr_ty == ExprTy::Unknown {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "unsupported model field `{mname}.{fname}: {ty_name}` (use bool/i32/u32/Fixed/Color/ColorToken/Dimension/Enum/Option/Signal, or format_args! with bounded Text)"
+                        ),
+                    });
+                }
+                field_map.insert(fname.clone(), (fidx as u16, expr_ty));
+                field_infos.push(CompiledModelFieldInfo {
+                    name: fname.clone(),
+                    ty_name,
+                    observed: field.observed,
+                    export_skipped: field.export_skipped,
+                });
+                field_names_owned.push(fname);
+            }
+            for (i, field) in model.fields.iter().enumerate() {
+                let mut flags = 0u16;
+                if field.observed {
+                    flags |= ModelFieldSchema::FLAG_OBSERVED;
+                }
+                if field.export_skipped {
+                    flags |= ModelFieldSchema::FLAG_EXPORT_SKIPPED;
+                }
+                let fname = &field_names_owned[i];
+                let expr_ty = field_map[fname].1;
+                let default_val = defaults_override
+                    .and_then(|m| m.get(fname).copied())
+                    .unwrap_or_else(|| {
+                        if expr_ty == ExprTy::Str {
+                            let empty_idx = self.builder.add_str("");
+                            Val::const_str(empty_idx)
+                        } else {
+                            default_val_for_ty(expr_ty)
+                        }
+                    });
+                schema_fields.push((fname.as_str(), flags, default_val));
+            }
+            let model_idx = self
+                .builder
+                .add_model(&mname, model.exported, &schema_fields);
+            if model.exported {
+                self.builder.add_export(
+                    ExportKind::Model,
+                    &mname,
+                    model_idx,
+                    fnv1a64(mname.as_bytes()),
+                );
+            }
+            self.models.insert(
+                mname.clone(),
+                ModelMeta {
+                    slot_index: slot_idx as u8,
+                    fields: field_map,
+                    methods: BTreeMap::new(),
+                },
+            );
+            self.compiled_models.push(CompiledModelInfo {
+                name: mname,
+                exported: model.exported,
+                fields: field_infos,
+                methods: Vec::new(),
+            });
+        }
+
+        // 4. Two-pass function & model-method registration so forward and recursive calls resolve!
+        let mut pending_helpers: Vec<(u16, String, String, syn::ItemFn, ExprTy)> = Vec::new();
+        let mut next_reserved_fn: u16 =
+            u16::try_from(self.fn_count).map_err(|_| CompileError::Unsupported {
+                detail: "module exceeds maximum function count".into(),
+            })?;
+        for (prefix, func) in &program.helper_fns {
+            let short = func.sig.ident.to_string();
+            let full = if prefix.is_empty() {
+                short.clone()
+            } else {
+                format!("{prefix}::{short}")
+            };
+            let ret_ty = self.resolve_return_ty(&func.sig.output);
+            let fn_idx = next_reserved_fn;
+            next_reserved_fn =
+                next_reserved_fn
+                    .checked_add(1)
+                    .ok_or_else(|| CompileError::Unsupported {
+                        detail: "module exceeds maximum function count".into(),
+                    })?;
+            self.fns.insert(full.clone(), FnMeta { fn_idx, ret_ty });
+            self.fns
+                .entry(short.clone())
+                .or_insert(FnMeta { fn_idx, ret_ty });
+            pending_helpers.push((fn_idx, short, full, func.clone(), ret_ty));
+        }
+
+        struct PendingMethod {
+            expected_idx: u16,
+            mname: String,
+            slot_index: u8,
+            method_name: String,
+            full_name: String,
+            method: miril::model::ModelMethodIr,
+            ret_ty: ExprTy,
+            ret_ty_name: String,
+        }
+        let mut pending_methods: Vec<PendingMethod> = Vec::new();
+        for imp in &program.model_impls {
+            let mname = type_short_name(&imp.self_ty);
+            let Some(slot_index) = self.models.get(&mname).map(|m| m.slot_index) else {
+                continue;
+            };
+            for method in &imp.methods {
+                let method_name = method.name.to_string();
+                if method_name == "new" {
+                    continue;
+                }
+                let ret_ty_name = return_type_short_name(&method.return_ty);
+                let ret_ty = self.resolve_expr_ty(&ret_ty_name);
+                let full_name = format!("{mname}::{method_name}");
+                let fn_idx = next_reserved_fn;
+                next_reserved_fn =
+                    next_reserved_fn
+                        .checked_add(1)
+                        .ok_or_else(|| CompileError::Unsupported {
+                            detail: "module exceeds maximum function count".into(),
+                        })?;
+                if let Some(meta) = self.models.get_mut(&mname) {
+                    meta.methods
+                        .insert(method_name.clone(), (fn_idx, method.mut_self, ret_ty));
+                }
+                pending_methods.push(PendingMethod {
+                    expected_idx: fn_idx,
+                    mname: mname.clone(),
+                    slot_index,
+                    method_name,
+                    full_name,
+                    method: method.clone(),
+                    ret_ty,
+                    ret_ty_name,
+                });
+            }
+        }
+
+        // Pass 2a: Compile helper functions in exact reserved index order.
+        for (expected_idx, _short, full, func, ret_ty) in pending_helpers {
+            let fn_idx = self.compile_plain_fn(&full, &func, ret_ty)?;
+            debug_assert_eq!(fn_idx, expected_idx);
+        }
+
+        // Pass 2b: Compile #[model] impl methods in exact reserved index order.
+        for pm in pending_methods {
+            let fn_idx = self.compile_model_method(
+                &pm.mname,
+                pm.slot_index,
+                &pm.full_name,
+                &pm.method,
+                pm.ret_ty,
+            )?;
+            debug_assert_eq!(fn_idx, pm.expected_idx);
+            if let Some(info) = self.compiled_models.iter_mut().find(|m| m.name == pm.mname) {
+                info.methods.push(CompiledMethodInfo {
+                    name: pm.method_name,
+                    fn_idx,
+                    mut_self: pm.method.mut_self,
+                    is_effects: pm.method.is_effects,
+                    params: pm
+                        .method
+                        .params
+                        .iter()
+                        .map(|p| (p.name.to_string(), type_short_name(&p.ty)))
+                        .collect(),
+                    ret_ty_name: pm.ret_ty_name,
+                });
+            }
+        }
+
+        // 6. Store compose IRs for local inlining, then compile each #[compose]
+        for (prefix, compose) in &program.composes {
+            let short = compose.name.to_string();
+            if !prefix.is_empty() {
+                self.composes_by_name
+                    .insert(format!("{prefix}::{short}"), compose.clone());
+            }
+            self.composes_by_name.insert(short, compose.clone());
+        }
+
+        for (prefix, compose) in &program.composes {
+            self.capabilities = self.capabilities.union(CapabilityMask::UI_TREE);
+            let name = compose.name.to_string();
+            let export_name = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}::{name}")
+            };
+            let fn_idx = self.compile_compose_fn(&export_name, compose)?;
+            self.builder.add_export(
+                ExportKind::Compose,
+                &export_name,
+                fn_idx,
+                fnv1a64(export_name.as_bytes()),
+            );
+            let plain_params = compose
+                .params
+                .iter()
+                .filter_map(|p| match &p.kind {
+                    ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty) => {
+                        Some((p.name.to_string(), type_short_name(ty)))
+                    }
+                    _ => None,
+                })
+                .collect();
+            self.compiled_composes.push(CompiledComposeInfo {
+                name: export_name,
+                exported: compose.exported,
+                fn_idx,
+                plain_params,
+            });
+        }
+
+        // 7. Lower `#[timer(...)]` functions and export their packed schedules
+        for (prefix, timer) in &program.timers {
+            let short = timer.name.to_string();
+            let export_name = if prefix.is_empty() {
+                short
+            } else {
+                format!("{prefix}::{short}")
+            };
+            let (fn_idx, packed_schedule) = self.lower_timer_fn(&export_name, timer)?;
+            self.builder
+                .add_export(ExportKind::Timer, &export_name, fn_idx, packed_schedule);
+        }
+
+        self.builder.set_capabilities(self.capabilities);
+        let mrvm_bytes = self.builder.encode();
+
+        // Mandatory self-verification gate before returning bytecode!
+        let limits = VerifyLimits {
+            allowed_capabilities: CapabilityMask::ALL,
+            ..VerifyLimits::default()
+        };
+        verify_module(&mrvm_bytes, &limits)?;
+
+        let summary = CompiledSummary {
+            module_name: program.root_name.clone(),
+            schema_abi_fingerprint: schema_abi_fingerprint(),
+            capabilities: self.capabilities,
+            source_files: program.files.clone(),
+            models: self.compiled_models,
+            composes: self.compiled_composes,
+            function_count: self.fn_count,
+            blueprint_count: self.bp_count,
+            mrvm_bytes_len: mrvm_bytes.len(),
+        };
+
+        Ok(LowerResult {
+            mrvm_bytes,
+            summary,
+        })
+    }
+
+    pub(super) fn add_function_checked(
+        &mut self,
+        name: &str,
+        flags: FunctionFlags,
+        arity: u8,
+        locals: u8,
+        max_stack: u8,
+        code: Vec<Inst>,
+    ) -> u16 {
+        self.fn_count += 1;
+        self.builder
+            .add_function(name, flags, arity, locals, max_stack, code)
+    }
+
+    pub(super) fn add_blueprint_checked(&mut self, ops: Vec<BlueprintOp>) -> u16 {
+        self.bp_count += 1;
+        self.builder.add_blueprint(ops)
+    }
+
+    fn resolve_expr_ty(&self, ty_name: &str) -> ExprTy {
+        match ty_name {
+            "()" => ExprTy::Unit,
+            "" => ExprTy::Unknown,
+            "bool" => ExprTy::Bool,
+            "i8" | "i16" | "i32" | "isize" => ExprTy::I32,
+            "u8" | "u16" | "u32" | "usize" => ExprTy::U32,
+            "Fixed" => ExprTy::Fixed,
+            "Color" => ExprTy::Color,
+            "ColorToken" => ExprTy::ColorToken,
+            "Dimension" => ExprTy::Dimension,
+            "str" | "&str" | "String" => ExprTy::Str,
+            "Entity" => ExprTy::Entity,
+            "Option" => ExprTy::Option,
+            "Result" => ExprTy::Result,
+            "Signal" => ExprTy::Signal,
+            other => {
+                if let Some(meta) = self.enums.get(other) {
+                    ExprTy::Enum(meta.type_id)
+                } else {
+                    ExprTy::Unknown
+                }
+            }
+        }
+    }
+
+    fn resolve_return_ty(&self, ret: &ReturnType) -> ExprTy {
+        self.resolve_expr_ty(&return_type_short_name(ret))
+    }
+
+    fn ensure_host_model_import(&mut self, model_name: &str) -> u16 {
+        if let Some(&idx) = self.host_model_imports.get(model_name) {
+            return idx;
+        }
+        self.capabilities = self.capabilities.union(CapabilityMask::HOST_READ);
+        let idx = self.builder.add_import(
+            ImportKind::HostModel,
+            "host",
+            model_name,
+            fnv1a64(model_name.as_bytes()),
+        );
+        self.host_model_imports.insert(model_name.to_string(), idx);
+        idx
+    }
+
+    pub(super) fn ensure_host_compose_import(&mut self, compose_name: &str) -> u16 {
+        if let Some(&idx) = self.host_compose_imports.get(compose_name) {
+            return idx;
+        }
+        self.capabilities = self.capabilities.union(CapabilityMask::HOST_READ);
+        let idx = self.builder.add_import(
+            ImportKind::HostCompose,
+            "host",
+            compose_name,
+            fnv1a64(compose_name.as_bytes()),
+        );
+        self.host_compose_imports
+            .insert(compose_name.to_string(), idx);
+        idx
+    }
+
+    pub(super) fn ensure_module_compose_import(
+        &mut self,
+        namespace: &str,
+        compose_name: &str,
+    ) -> u16 {
+        let key = (namespace.to_string(), compose_name.to_string());
+        if let Some(&idx) = self.module_compose_imports.get(&key) {
+            return idx;
+        }
+        self.capabilities = self.capabilities.union(CapabilityMask::HOST_READ);
+        let sig_input = format!("{namespace}::{compose_name}");
+        let idx = self.builder.add_import(
+            ImportKind::ModuleCompose,
+            namespace,
+            compose_name,
+            fnv1a64(sig_input.as_bytes()),
+        );
+        self.module_compose_imports.insert(key, idx);
+        idx
+    }
+
+    fn compile_plain_fn(
+        &mut self,
+        full_name: &str,
+        func: &syn::ItemFn,
+        ret_ty: ExprTy,
+    ) -> Result<u16, CompileError> {
+        let mut fc = FnCompiler::new(self, None, false, ret_ty);
+        let mut arity = 0u8;
+        for arg in &func.sig.inputs {
+            let FnArg::Typed(pt) = arg else {
+                continue;
+            };
+            let Pat::Ident(pi) = pt.pat.as_ref() else {
+                return Err(CompileError::Unsupported {
+                    detail: "complex parameter pattern".into(),
+                });
+            };
+            let ty_name = type_short_name(&pt.ty);
+            let ty = fc.lowerer.resolve_expr_ty(&ty_name);
+            fc.alloc_local(pi.ident.to_string(), ty)?;
+            arity += 1;
+        }
+        let body_ty = fc.compile_block_value(&func.block)?;
+        if ret_ty == ExprTy::Unit {
+            if body_ty != ExprTy::Unit {
+                fc.emit(Inst::op(Op::Pop));
+            }
+            fc.emit(Inst::op(Op::Return));
+        } else {
+            if body_ty != ExprTy::Unit {
+                fc.coerce_top_to(body_ty, ret_ty);
+            }
+            fc.emit(Inst::op(Op::ReturnVal));
+        }
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(full_name, FunctionFlags::NONE, arity, locals, 32, code))
+    }
+
+    fn compile_model_method(
+        &mut self,
+        model_name: &str,
+        slot_index: u8,
+        full_name: &str,
+        method: &miril::model::ModelMethodIr,
+        ret_ty: ExprTy,
+    ) -> Result<u16, CompileError> {
+        let mut fc = FnCompiler::new(
+            self,
+            Some((model_name.to_string(), slot_index)),
+            method.mut_self,
+            ret_ty,
+        );
+        let mut arity = 0u8;
+        for param in &method.params {
+            let ty_name = type_short_name(&param.ty);
+            let ty = fc.lowerer.resolve_expr_ty(&ty_name);
+            fc.alloc_local(param.name.to_string(), ty)?;
+            arity += 1;
+        }
+        let body_ty = fc.compile_block_value(&method.body)?;
+        if method.mut_self {
+            fc.emit(Inst::new(Op::ModelCommit, slot_index, 0));
+        }
+        if ret_ty == ExprTy::Unit {
+            if body_ty != ExprTy::Unit {
+                fc.emit(Inst::op(Op::Pop));
+            }
+            fc.emit(Inst::op(Op::Return));
+        } else {
+            if body_ty != ExprTy::Unit {
+                fc.coerce_top_to(body_ty, ret_ty);
+            }
+            fc.emit(Inst::op(Op::ReturnVal));
+        }
+        let locals = fc.local_count();
+        let code = fc.finish();
+        let flags = if method.is_effects {
+            FunctionFlags::EFFECT
+        } else {
+            FunctionFlags::NONE
+        };
+        Ok(self.add_function_checked(full_name, flags, arity, locals, 32, code))
+    }
+}
+
+pub fn lower_program(program: &ProgramIr) -> Result<LowerResult, CompileError> {
+    Lowerer::new(&[]).lower_program(program)
+}
+
+pub fn lower_program_with_extensions(
+    program: &ProgramIr,
+    extensions: &[&'static ExtensionSchema],
+) -> Result<LowerResult, CompileError> {
+    Lowerer::new(extensions).lower_program(program)
+}

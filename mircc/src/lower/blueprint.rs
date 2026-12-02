@@ -1,0 +1,1577 @@
+//! UI blueprint, compose, timer, widget, style, and event handler lowering.
+
+use miril::compose::{ComposeFnIr, ComposeParamKind};
+use miril::module::{TimerFnIr, TimerScheduleIr};
+use miril::style::{StyleEntryIr, StyleIr};
+use miril::ui::{EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui};
+use mirui::types::Fixed;
+use mirui_schema::event::EventId;
+use mirui_schema::extension::ExtensionWidgetDesc;
+use mirui_schema::prop::{PropId, PropValueKind};
+use mirui_schema::widget::WidgetId;
+use mirvm::format::{
+    BlueprintOp, FunctionFlags, Inst, Op, TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT,
+    TIMER_MODE_UNTIL, pack_timer_schedule,
+};
+use mirvm::val::Val;
+use syn::{Block, Expr, ExprClosure, Pat, Stmt};
+
+use super::Lowerer;
+use super::expr::FnCompiler;
+use super::types::{
+    ComposeEnv, ConstValue, ExprTy, ModelBinding, coerce_const_for_prop,
+    coerce_const_for_value_kind, encode_layout_dep, expected_ty_for_prop,
+    expected_ty_for_value_kind, extract_font_token_name, extract_localized_key,
+    extract_str_or_ident, path_tail, path_to_string, type_short_name, unwrap_expr_wrappers,
+};
+use crate::error::CompileError;
+
+impl Lowerer {
+    pub(super) fn compile_compose_fn(
+        &mut self,
+        export_name: &str,
+        compose: &ComposeFnIr,
+    ) -> Result<u16, CompileError> {
+        // Bind parameter names -> model/host/plain env
+        let mut env = ComposeEnv::default();
+        for param in &compose.params {
+            let pname = param.name.to_string();
+            match &param.kind {
+                ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty) => {
+                    let mname = type_short_name(ty);
+                    if self.models.contains_key(&mname) {
+                        env.model_params.insert(pname, ModelBinding::Local(mname));
+                    } else {
+                        let imp_idx = self.ensure_host_model_import(&mname);
+                        env.model_params
+                            .insert(pname, ModelBinding::Host(mname, imp_idx));
+                    }
+                }
+                ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty) => {
+                    let ty_name = type_short_name(ty);
+                    env.plain_params
+                        .push((pname, self.resolve_expr_ty(&ty_name)));
+                }
+                _ => {}
+            }
+        }
+
+        // Collect optional prologue `let name = expr;` bindings (e.g. `let count = Signal::new(0);`)
+        // written before `ui! { ... }` inside the compose body.
+        let arity = (1 + env.plain_params.len()) as u8;
+        let mut prologue_stmts: Vec<(String, Expr)> = Vec::new();
+        for stmt in &compose.body.stmts {
+            match stmt {
+                Stmt::Local(local) => {
+                    let Some(init) = &local.init else {
+                        return Err(CompileError::Unsupported {
+                            detail: "`let` binding in `#[compose]` requires an initializer".into(),
+                        });
+                    };
+                    let ident_name = match &local.pat {
+                        Pat::Ident(pi) => pi.ident.to_string(),
+                        Pat::Type(pt) => match pt.pat.as_ref() {
+                            Pat::Ident(pi) => pi.ident.to_string(),
+                            _ => {
+                                return Err(CompileError::Unsupported {
+                                    detail: "unsupported `let` pattern in `#[compose]` prologue"
+                                        .into(),
+                                });
+                            }
+                        },
+                        _ => {
+                            return Err(CompileError::Unsupported {
+                                detail: "unsupported `let` pattern in `#[compose]` prologue".into(),
+                            });
+                        }
+                    };
+                    prologue_stmts.push((ident_name, (*init.expr).clone()));
+                }
+                Stmt::Macro(m) if m.mac.path.is_ident("ui") => break,
+                _ => {}
+            }
+        }
+
+        // Compile compose prologue in entry function:
+        // local 0 = parent Entity, locals 1..arity = plain params, locals arity.. = prologue locals.
+        let mut fc = FnCompiler::new(self, None, false, ExprTy::Entity);
+        fc.compose_env = Some(env.clone());
+        fc.alloc_local("__parent".into(), ExprTy::Entity)?;
+        for (pname, pty) in &env.plain_params {
+            fc.alloc_local(pname.clone(), *pty)?;
+        }
+        let mut new_plain_params = env.plain_params.clone();
+        for (lname, init_expr) in &prologue_stmts {
+            if new_plain_params.len() >= 8 {
+                return Err(CompileError::Unsupported {
+                    detail: "`#[compose]` supports at most 8 combined plain parameters and prologue bindings".into(),
+                });
+            }
+            let init_ty = fc.compile_expr(init_expr)?;
+            let slot = fc.alloc_local(lname.clone(), init_ty)?;
+            fc.emit(Inst::new(Op::StoreLocal, slot, 0));
+            new_plain_params.push((lname.clone(), init_ty));
+        }
+        let fwd_count = new_plain_params.len() as u8;
+        let prologue_locals = fc.local_count();
+        let mut code = fc.finish();
+        env.plain_params = new_plain_params;
+
+        // Find `ui! { ... }` inside compose body
+        let ui_tree =
+            find_ui_macro_in_block(&compose.body)?.ok_or_else(|| CompileError::Unsupported {
+                detail: format!(
+                    "`#[compose] fn {export_name}` must contain a `ui! {{ ... }}` block"
+                ),
+            })?;
+
+        let mut ops = Vec::new();
+        self.lower_ui_nodes(&ui_tree.nodes, &env, &mut ops)?;
+        ops.push(BlueprintOp::End);
+        let bp_idx = self.add_blueprint_checked(ops);
+
+        code.push(Inst::new(Op::LoadLocal, 0, 0));
+        code.push(Inst::new(Op::MountBlueprint, fwd_count, bp_idx));
+        code.push(Inst::op(Op::ReturnVal));
+        Ok(self.add_function_checked(
+            export_name,
+            FunctionFlags::COMPOSE,
+            arity,
+            prologue_locals.max(arity),
+            16,
+            code,
+        ))
+    }
+
+    pub(super) fn lower_timer_fn(
+        &mut self,
+        export_name: &str,
+        timer: &TimerFnIr,
+    ) -> Result<(u16, u64), CompileError> {
+        let eval_u32 = |expr: &Expr| -> Result<u32, CompileError> {
+            match self.eval_const_expr(expr)? {
+                ConstValue::Scalar(v, _) => Ok(v.as_i32().unwrap_or(0).max(0) as u32),
+                _ => Err(CompileError::Unsupported {
+                    detail: "`#[timer]` schedule argument must be a constant integer".into(),
+                }),
+            }
+        };
+        let packed = match &timer.schedule {
+            TimerScheduleIr::After(ms) => pack_timer_schedule(TIMER_MODE_AFTER, 0, eval_u32(ms)?),
+            TimerScheduleIr::Every(ms) => pack_timer_schedule(TIMER_MODE_EVERY, 0, eval_u32(ms)?),
+            TimerScheduleIr::Repeat { count, period } => {
+                pack_timer_schedule(TIMER_MODE_REPEAT, eval_u32(count)?, eval_u32(period)?)
+            }
+            TimerScheduleIr::Until { deadline, period } => {
+                pack_timer_schedule(TIMER_MODE_UNTIL, eval_u32(deadline)?, eval_u32(period)?)
+            }
+        };
+
+        let mut env = ComposeEnv::default();
+        for param in &timer.params {
+            let pname = param.name.to_string();
+            match &param.kind {
+                ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty) => {
+                    let mname = type_short_name(ty);
+                    if self.models.contains_key(&mname) {
+                        env.model_params.insert(pname, ModelBinding::Local(mname));
+                    } else {
+                        let imp_idx = self.ensure_host_model_import(&mname);
+                        env.model_params
+                            .insert(pname, ModelBinding::Host(mname, imp_idx));
+                    }
+                }
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "unsupported parameter `{pname}` on `#[timer]` function `{export_name}` (only `model!(...)` parameters are supported)"
+                        ),
+                    });
+                }
+            }
+        }
+
+        let mut fc = FnCompiler::new(self, None, false, ExprTy::Unit);
+        fc.compose_env = Some(env);
+        fc.compile_block_value(&timer.body)?;
+        fc.emit(Inst::op(Op::Return));
+        let locals = fc.local_count();
+        let code = fc.finish();
+        let fn_idx =
+            self.add_function_checked(export_name, FunctionFlags::NONE, 0, locals, 32, code);
+        Ok((fn_idx, packed))
+    }
+
+    pub(super) fn lower_ui_nodes(
+        &mut self,
+        nodes: &[UiNodeIr],
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        for node in nodes {
+            match node {
+                UiNodeIr::Widget(w) => self.lower_widget_node(w, env, ops)?,
+                UiNodeIr::Compose(call) => {
+                    let fname = call.function.to_string();
+                    if let Some(target_compose) = self.composes_by_name.get(&fname).cloned() {
+                        // Inline local compose blueprint with bound model/const env
+                        let mut sub_env = env.clone();
+                        for (param, arg_expr) in target_compose.params.iter().zip(call.args.iter())
+                        {
+                            let pname = param.name.to_string();
+                            if let Expr::Path(p) = arg_expr {
+                                let arg_name = path_to_string(&p.path);
+                                if let Some(binding) = env.model_params.get(&arg_name).cloned() {
+                                    sub_env.model_params.insert(pname, binding);
+                                    continue;
+                                }
+                            }
+                            if let Ok(val) = self.eval_const_expr(arg_expr) {
+                                sub_env.const_overrides.insert(pname, val);
+                            }
+                        }
+                        for child in &call.children {
+                            if let UiNodeIr::Niche(n) = child
+                                && !n.is_declaration
+                            {
+                                sub_env
+                                    .niche_overrides
+                                    .insert(n.name.to_string(), n.body.clone());
+                            }
+                        }
+                        if let Some(sub_tree) = find_ui_macro_in_block(&target_compose.body)? {
+                            self.lower_ui_nodes(&sub_tree.nodes, &sub_env, ops)?;
+                        }
+                    } else {
+                        if !call.children.is_empty() {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "cross-module compose `{fname}` does not support slot/child blocks"
+                                ),
+                            });
+                        }
+                        if call.args.len() > 4 {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "cross-module compose `{fname}` supports at most 4 arguments"
+                                ),
+                            });
+                        }
+                        let imp_idx = if let Some((ns, export_name)) =
+                            self.use_compose_aliases.get(&fname).cloned()
+                        {
+                            self.ensure_module_compose_import(&ns, &export_name)
+                        } else {
+                            self.ensure_host_compose_import(&fname)
+                        };
+                        let mut arg_fns = [0u16; 4];
+                        for (i, arg_expr) in call.args.iter().enumerate() {
+                            arg_fns[i] = self.compile_expr_fn(
+                                &format!("{fname}_arg_{i}"),
+                                arg_expr,
+                                env,
+                                ExprTy::Unknown,
+                                None,
+                            )?;
+                        }
+                        ops.push(BlueprintOp::MountHostCompose {
+                            import_idx: imp_idx,
+                            arg_count: call.args.len() as u8,
+                            arg_fns,
+                        });
+                    }
+                }
+                UiNodeIr::Walk(walk) => {
+                    let var_name = walk.variable.to_string();
+                    if !walk.reactive
+                        && let Ok(items) = self.eval_walk_iterable(&walk.iterable)
+                    {
+                        for item in items {
+                            let mut sub_env = env.clone();
+                            sub_env.const_overrides.insert(var_name.clone(), item);
+                            self.lower_ui_nodes(&walk.body, &sub_env, ops)?;
+                        }
+                    } else {
+                        self.lower_reactive_walk(walk, env, ops)?;
+                    }
+                }
+                UiNodeIr::If(if_node) => {
+                    self.lower_if_node(if_node, env, ops)?;
+                }
+                UiNodeIr::Match(m) => {
+                    self.lower_match_node(m, env, ops)?;
+                }
+                UiNodeIr::Niche(n) => {
+                    let slot_name = n.name.to_string();
+                    if n.is_declaration {
+                        if let Some(override_body) = env.niche_overrides.get(&slot_name).cloned() {
+                            self.lower_ui_nodes(&override_body, env, ops)?;
+                        } else {
+                            self.lower_ui_nodes(&n.body, env, ops)?;
+                        }
+                    } else {
+                        self.lower_ui_nodes(&n.body, env, ops)?;
+                    }
+                }
+                UiNodeIr::CodeBlock(_) => {
+                    return Err(CompileError::Unsupported {
+                        detail: "raw code blocks inside `ui!` are not supported in dynamic modules"
+                            .into(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn lower_reactive_walk(
+        &mut self,
+        walk: &miril::ui::WalkNodeIr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        let Expr::Range(range) = unwrap_expr_wrappers(&walk.iterable) else {
+            return Err(CompileError::Unsupported {
+                detail: "reactive `walk` requires an integer range `0..count` or `0..=last`".into(),
+            });
+        };
+        if let Some(start) = &range.start {
+            let start_val = self
+                .eval_const_expr(start)
+                .ok()
+                .and_then(|c| match c {
+                    ConstValue::Scalar(v, _) => v.as_i32().ok(),
+                    _ => None,
+                })
+                .unwrap_or(-1);
+            if start_val != 0 {
+                return Err(CompileError::Unsupported {
+                    detail: "reactive `walk` range must start at `0`".into(),
+                });
+            }
+        }
+        let end_expr = range
+            .end
+            .as_ref()
+            .ok_or_else(|| CompileError::Unsupported {
+                detail: "reactive `walk` range requires an upper bound".into(),
+            })?;
+        let count_expr: Expr = match range.limits {
+            syn::RangeLimits::HalfOpen(_) => *end_expr.clone(),
+            syn::RangeLimits::Closed(_) => syn::parse_quote!((#end_expr) + 1),
+        };
+        let count_fn_idx =
+            self.compile_expr_fn("walk_count", &count_expr, env, ExprTy::I32, None)?;
+        let var_arg_idx = env.plain_params.len();
+        if var_arg_idx >= 8 {
+            return Err(CompileError::Unsupported {
+                detail: "reactive `walk` exceeds 8 compose argument slots".into(),
+            });
+        }
+        let mut item_env = env.clone();
+        item_env
+            .plain_params
+            .push((walk.variable.to_string(), ExprTy::I32));
+        let mut item_ops = Vec::new();
+        self.lower_ui_nodes(&walk.body, &item_env, &mut item_ops)?;
+        item_ops.push(BlueprintOp::End);
+        let item_bp_idx = self.add_blueprint_checked(item_ops);
+        ops.push(BlueprintOp::BindReactiveWalk {
+            count_fn_idx,
+            item_bp_idx,
+            var_arg_idx: var_arg_idx as u8,
+        });
+        Ok(())
+    }
+
+    pub(super) fn lower_if_node(
+        &mut self,
+        if_node: &miril::ui::IfNodeIr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        // Static constant folding when the branch is not marked reactive and every
+        // tested condition up to the matching branch is a compile-time constant.
+        if !if_node.reactive {
+            let mut all_const = true;
+            let mut chosen: Option<&[UiNodeIr]> = None;
+            for branch in &if_node.branches {
+                match &branch.condition {
+                    None => {
+                        chosen = Some(&branch.body);
+                        break;
+                    }
+                    Some(cond) => {
+                        if let Ok(ConstValue::Scalar(v, ExprTy::Bool)) = self.eval_const_expr(cond)
+                        {
+                            if v.as_bool().unwrap_or(false) {
+                                chosen = Some(&branch.body);
+                                break;
+                            }
+                        } else {
+                            all_const = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if all_const {
+                if let Some(body) = chosen {
+                    self.lower_ui_nodes(body, env, ops)?;
+                }
+                return Ok(());
+            }
+        }
+
+        // Dynamic / reactive `if` chain: lower every branch gated by `PropId::Visible`.
+        for (idx, branch) in if_node.branches.iter().enumerate() {
+            if branch.body.is_empty() {
+                continue;
+            }
+            let vis_fn = self.compile_if_branch_visible_fn(&if_node.branches, idx, env)?;
+            self.lower_conditional_branch(&branch.body, vis_fn, env, ops)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn lower_match_node(
+        &mut self,
+        m: &miril::ui::MatchNodeIr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        for (idx, arm) in m.arms.iter().enumerate() {
+            if arm.body.is_empty() {
+                continue;
+            }
+            let vis_fn = self.compile_match_arm_visible_fn(m, idx, env)?;
+            self.lower_conditional_branch(&arm.body, vis_fn, env, ops)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn lower_conditional_branch(
+        &mut self,
+        body: &[UiNodeIr],
+        vis_fn_idx: u16,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        if body.len() == 1
+            && let UiNodeIr::Widget(w) = &body[0]
+            && (w.widget_id.is_some() || self.find_ext_widget(&w.name.to_string()).is_some())
+        {
+            self.lower_widget_node(w, env, ops)?;
+            // Attach `Visible` directly to the single root widget before its `PopWidget`
+            // so no extra wrapper node perturbs flex layout.
+            if matches!(ops.last(), Some(BlueprintOp::PopWidget)) {
+                ops.pop();
+                ops.push(BlueprintOp::BindReactiveProp {
+                    prop_id: PropId::Visible as u16,
+                    fn_idx: vis_fn_idx,
+                });
+                ops.push(BlueprintOp::PopWidget);
+                return Ok(());
+            }
+        }
+        ops.push(BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Column as u16,
+        });
+        ops.push(BlueprintOp::BindReactiveProp {
+            prop_id: PropId::Visible as u16,
+            fn_idx: vis_fn_idx,
+        });
+        self.lower_ui_nodes(body, env, ops)?;
+        ops.push(BlueprintOp::PopWidget);
+        Ok(())
+    }
+
+    pub(super) fn compile_if_branch_visible_fn(
+        &mut self,
+        branches: &[miril::ui::BranchIr],
+        target_idx: usize,
+        env: &ComposeEnv,
+    ) -> Result<u16, CompileError> {
+        let name = self.next_synth_name(&format!("if_vis_{target_idx}"));
+        let mut fc = FnCompiler::new(self, None, false, ExprTy::Bool);
+        fc.compose_env = Some(env.clone());
+        let mut false_jumps = Vec::new();
+        for prev in &branches[..target_idx] {
+            if let Some(prev_cond) = &prev.condition {
+                fc.compile_expr(prev_cond)?;
+                false_jumps.push(fc.emit(Inst::new(Op::JumpIfTrue, 0, 0)));
+            } else {
+                // An earlier unconditional `else` shadows all later branches.
+                false_jumps.push(fc.emit(Inst::new(Op::Jump, 0, 0)));
+            }
+        }
+        if let Some(cond) = &branches[target_idx].condition {
+            fc.compile_expr(cond)?;
+            fc.emit(Inst::op(Op::ReturnVal));
+        } else {
+            fc.emit(Inst::op(Op::PushTrue));
+            fc.emit(Inst::op(Op::ReturnVal));
+        }
+        let false_pc = fc.code.len();
+        for j in false_jumps {
+            fc.patch_jump(j, false_pc);
+        }
+        fc.emit(Inst::op(Op::PushFalse));
+        fc.emit(Inst::op(Op::ReturnVal));
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
+    }
+
+    pub(super) fn compile_match_arm_visible_fn(
+        &mut self,
+        m: &miril::ui::MatchNodeIr,
+        target_idx: usize,
+        env: &ComposeEnv,
+    ) -> Result<u16, CompileError> {
+        let name = self.next_synth_name(&format!("match_vis_{target_idx}"));
+        let mut fc = FnCompiler::new(self, None, false, ExprTy::Bool);
+        fc.compose_env = Some(env.clone());
+        let scrut_ty = fc.compile_expr(&m.scrutinee)?;
+        let scrut_slot = fc.alloc_local("__match_vis_scrut".into(), scrut_ty)?;
+        fc.emit(Inst::new(Op::StoreLocal, scrut_slot, 0));
+
+        let mut ret_false_jumps = Vec::new();
+        for (j, arm) in m.arms.iter().enumerate().take(target_idx + 1) {
+            let saved_locals = fc.locals.clone();
+            let mut fail_jumps = Vec::new();
+            let is_wildcard = fc.emit_pat_check(scrut_slot, scrut_ty, &arm.pat, &mut fail_jumps)?;
+            fc.locals = saved_locals;
+            if j < target_idx {
+                // Earlier arm matched -> target arm must be hidden.
+                ret_false_jumps.push(fc.emit(Inst::new(Op::Jump, 0, 0)));
+                let next_pc = fc.code.len();
+                for fj in fail_jumps {
+                    fc.patch_jump(fj, next_pc);
+                }
+                if is_wildcard {
+                    break;
+                }
+            } else {
+                // Target arm matched -> visible!
+                fc.emit(Inst::op(Op::PushTrue));
+                fc.emit(Inst::op(Op::ReturnVal));
+                for fj in fail_jumps {
+                    ret_false_jumps.push(fj);
+                }
+            }
+        }
+
+        let false_pc = fc.code.len();
+        for j in ret_false_jumps {
+            fc.patch_jump(j, false_pc);
+        }
+        fc.emit(Inst::op(Op::PushFalse));
+        fc.emit(Inst::op(Op::ReturnVal));
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
+    }
+
+    fn lower_widget_node(
+        &mut self,
+        node: &WidgetNodeIr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        let node_name = node.name.to_string();
+        if node.widget_id.is_none()
+            && let Some(target_compose) = self.composes_by_name.get(&node_name).cloned()
+        {
+            let mut sub_env = env.clone();
+            for child in &node.children {
+                if let UiNodeIr::Niche(n) = child
+                    && !n.is_declaration
+                {
+                    sub_env
+                        .niche_overrides
+                        .insert(n.name.to_string(), n.body.clone());
+                }
+            }
+            if let Some(sub_tree) = find_ui_macro_in_block(&target_compose.body)? {
+                self.lower_ui_nodes(&sub_tree.nodes, &sub_env, ops)?;
+            }
+            return Ok(());
+        }
+        let (widget_id_raw, builtin_wid, ext_widget) = if let Some(wid) = node.widget_id {
+            (wid as u16, Some(wid), None)
+        } else if let Some((ext_id, desc)) = self.find_ext_widget(&node_name) {
+            (ext_id, None, Some(desc))
+        } else {
+            return Err(CompileError::Unsupported {
+                detail: format!("unknown widget `{}` in ui! blueprint", node.name),
+            });
+        };
+        ops.push(BlueprintOp::SpawnWidget {
+            widget_id: widget_id_raw,
+        });
+
+        // 1. Named ID (`id: "name"` or `id: id(name)`)
+        if let Some(id_expr) = &node.id {
+            let id_str =
+                extract_str_or_ident(id_expr).ok_or_else(|| CompileError::Unsupported {
+                    detail: format!(
+                        "widget `id:` must be a string literal or `id(ident)`, got `{}`",
+                        quote::quote!(#id_expr)
+                    ),
+                })?;
+            let str_idx = self.builder.add_str(&id_str);
+            ops.push(BlueprintOp::SetNamedId { str_idx });
+        }
+
+        // 2. Style preset expansion (`style: CARD`)
+        if let Some(preset_attr) = &node.style_preset {
+            let resolved = if let Expr::Path(p) = unwrap_expr_wrappers(&preset_attr.expr) {
+                self.consts.get(&path_to_string(&p.path)).cloned()
+            } else {
+                None
+            };
+            match resolved {
+                Some(ConstValue::StylePreset(style_ir)) => {
+                    self.lower_style_ir(&style_ir, ops)?;
+                }
+                _ => {
+                    let expr = &preset_attr.expr;
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "unresolved or non-preset `style:` expression `{}`",
+                            quote::quote!(#expr)
+                        ),
+                    });
+                }
+            }
+        }
+
+        // 2b. Style classes (`class: "btn primary"`, `class: ["a", "b"]`, or `class: ${ ... }`)
+        if let Some(classes_attr) = &node.classes {
+            if classes_attr.reactive {
+                let fn_idx =
+                    self.compile_expr_fn("class", &classes_attr.expr, env, ExprTy::Str, None)?;
+                ops.push(BlueprintOp::BindReactiveProp {
+                    prop_id: PropId::Class as u16,
+                    fn_idx,
+                });
+            } else if let Some(raw) = self.eval_class_list_str(&classes_attr.expr, env) {
+                let sidx = self.builder.add_str(&raw);
+                let c = self.builder.add_const(Val::const_str(sidx));
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: PropId::Class as u16,
+                    const_idx: c,
+                });
+            }
+        }
+
+        // 3. Scan explicit `capacity: N` first for bounded text
+        let mut text_capacity: u16 = 0;
+        for attr in &node.attrs {
+            if let WidgetAttrIr::Capacity(cap_expr) = attr
+                && let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(cap_expr)
+            {
+                text_capacity = v.as_i32().unwrap_or(0).clamp(0, u16::MAX as i32) as u16;
+            }
+        }
+
+        // 4. Widget attributes
+        for attr in &node.attrs {
+            match attr {
+                WidgetAttrIr::Capacity(_) | WidgetAttrIr::PreeditCapacity(_) => {}
+                WidgetAttrIr::PrimaryText { expr, reactive } => {
+                    if !*reactive && let Some(i18n_key) = extract_localized_key(expr) {
+                        let str_idx = self.builder.add_str(&i18n_key);
+                        ops.push(BlueprintOp::SetLocalizedText { str_idx });
+                    } else if !*reactive && let Some(s) = self.try_eval_str(expr, env) {
+                        let str_idx = self.builder.add_str(&s);
+                        ops.push(BlueprintOp::SetStaticText {
+                            str_idx,
+                            capacity: text_capacity,
+                        });
+                    } else {
+                        let fn_idx = self.compile_expr_fn("text", expr, env, ExprTy::Str, None)?;
+                        let cap = if text_capacity > 0 { text_capacity } else { 64 };
+                        ops.push(BlueprintOp::BindReactiveText {
+                            fn_idx,
+                            capacity: cap,
+                        });
+                    }
+                }
+                WidgetAttrIr::Gap(expr) => {
+                    if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(expr) {
+                        let px = v
+                            .as_i32()
+                            .unwrap_or(0)
+                            .clamp(i16::MIN as i32, i16::MAX as i32)
+                            as i16;
+                        ops.push(BlueprintOp::SetGapPx { gap_px: px });
+                    }
+                }
+                WidgetAttrIr::FrameSingle(expr) => {
+                    let val = self.eval_dimension_val(expr)?;
+                    let c = self.builder.add_const(val);
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Width as u16,
+                        const_idx: c,
+                    });
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Height as u16,
+                        const_idx: c,
+                    });
+                }
+                WidgetAttrIr::FramePair(w_expr, h_expr) => {
+                    let w = self.eval_dimension_val(w_expr)?;
+                    let h = self.eval_dimension_val(h_expr)?;
+                    let cw = self.builder.add_const(w);
+                    let ch = self.builder.add_const(h);
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Width as u16,
+                        const_idx: cw,
+                    });
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Height as u16,
+                        const_idx: ch,
+                    });
+                }
+                WidgetAttrIr::Border(color_expr, width_expr) => {
+                    if let Ok(ConstValue::Scalar(cval, _)) = self.eval_const_expr(color_expr) {
+                        let cc = self.builder.add_const(cval);
+                        ops.push(BlueprintOp::SetConstProp {
+                            prop_id: PropId::BorderColor as u16,
+                            const_idx: cc,
+                        });
+                    }
+                    if let Ok(ConstValue::Scalar(wval, _)) = self.eval_const_expr(width_expr) {
+                        let fixed = match wval.as_fixed() {
+                            Ok(f) => f,
+                            Err(_) => Fixed::from_int(wval.as_i32().unwrap_or(1)),
+                        };
+                        let wc = self.builder.add_const(Val::fixed(fixed));
+                        ops.push(BlueprintOp::SetConstProp {
+                            prop_id: PropId::BorderWidth as u16,
+                            const_idx: wc,
+                        });
+                    }
+                }
+                WidgetAttrIr::StyleField {
+                    attr_name, expr, ..
+                } => {
+                    self.lower_static_style_attr(attr_name, expr, env, ops)?;
+                }
+                WidgetAttrIr::ComponentField {
+                    name,
+                    expr,
+                    reactive,
+                } => {
+                    let prop_id = match (builtin_wid, name.as_str()) {
+                        (Some(WidgetId::Image | WidgetId::Icon), "src") => {
+                            Some(PropId::ImageSource)
+                        }
+                        (Some(WidgetId::Image | WidgetId::Icon), "color") => {
+                            Some(PropId::TextColor)
+                        }
+                        (Some(WidgetId::Slider), "value") => Some(PropId::SliderValue),
+                        (Some(WidgetId::ProgressBar), "value") => Some(PropId::ProgressValue),
+                        (Some(WidgetId::Switch), "checked" | "on") => Some(PropId::SwitchOn),
+                        (Some(WidgetId::Checkbox), "checked") => Some(PropId::CheckboxChecked),
+                        (Some(WidgetId::LazyList), "items") => Some(PropId::LazyListItems),
+                        (Some(WidgetId::LazyList), "item_extent" | "extent") => {
+                            Some(PropId::LazyListExtent)
+                        }
+                        (Some(WidgetId::PageView), "page") => Some(PropId::Page),
+                        (Some(WidgetId::PageView | WidgetId::NavigationStack), "transition") => {
+                            Some(PropId::PageTransition)
+                        }
+                        (Some(WidgetId::Text | WidgetId::Button), "paragraph") => {
+                            Some(PropId::Paragraph)
+                        }
+                        (Some(WidgetId::MirrorOf), "source" | "target") => {
+                            Some(PropId::MirrorSource)
+                        }
+                        (Some(WidgetId::MirrorOf), "fade") => Some(PropId::MirrorFade),
+                        (Some(WidgetId::TextInput), "text" | "value") => Some(PropId::TextContent),
+                        _ => None,
+                    };
+                    if let Some(pid) = prop_id {
+                        if *reactive {
+                            let expected = expected_ty_for_prop(pid);
+                            let fn_idx = self.compile_expr_fn(name, expr, env, expected, None)?;
+                            ops.push(BlueprintOp::BindReactiveProp {
+                                prop_id: pid as u16,
+                                fn_idx,
+                            });
+                        } else if pid == PropId::Paragraph {
+                            let token = if let Some(s) = self.try_eval_str(expr, env) {
+                                s
+                            } else if let Some(spec) = self.extract_paragraph_style_spec(expr)? {
+                                spec
+                            } else {
+                                return Err(CompileError::Unsupported {
+                                    detail: "unsupported `paragraph` expression in dynamic module"
+                                        .into(),
+                                });
+                            };
+                            let sidx = self.builder.add_str(&token);
+                            let c = self.builder.add_const(Val::const_str(sidx));
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: pid as u16,
+                                const_idx: c,
+                            });
+                        } else if pid == PropId::PageTransition {
+                            let token = if let Some(s) = self.try_eval_str(expr, env) {
+                                s
+                            } else if let Some(spec) = self.extract_page_transition_spec(expr)? {
+                                spec
+                            } else {
+                                return Err(CompileError::Unsupported {
+                                    detail: "unsupported `transition` expression in dynamic module"
+                                        .into(),
+                                });
+                            };
+                            let sidx = self.builder.add_str(&token);
+                            let c = self.builder.add_const(Val::const_str(sidx));
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: pid as u16,
+                                const_idx: c,
+                            });
+                        } else if (pid == PropId::ImageSource
+                            || pid == PropId::MirrorSource
+                            || pid == PropId::TextContent)
+                            && let Some(token) = self.try_eval_str(expr, env)
+                        {
+                            let sidx = self.builder.add_str(&token);
+                            let c = self.builder.add_const(Val::const_str(sidx));
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: pid as u16,
+                                const_idx: c,
+                            });
+                        } else if let Ok(ConstValue::Scalar(val, _)) = self.eval_const_expr(expr) {
+                            let val = coerce_const_for_prop(pid, val);
+                            let c = self.builder.add_const(val);
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: pid as u16,
+                                const_idx: c,
+                            });
+                        } else {
+                            let expected = expected_ty_for_prop(pid);
+                            let fn_idx = self.compile_expr_fn(name, expr, env, expected, None)?;
+                            ops.push(BlueprintOp::BindReactiveProp {
+                                prop_id: pid as u16,
+                                fn_idx,
+                            });
+                        }
+                    } else if let Some(ext) = ext_widget
+                        && let Some((ext_prop_id, pdesc)) = Self::find_ext_prop(ext, name)
+                    {
+                        if *reactive {
+                            let expected = expected_ty_for_value_kind(pdesc.value_kind);
+                            let fn_idx = self.compile_expr_fn(name, expr, env, expected, None)?;
+                            ops.push(BlueprintOp::BindReactiveProp {
+                                prop_id: ext_prop_id,
+                                fn_idx,
+                            });
+                        } else if pdesc.value_kind == PropValueKind::Str
+                            && let Some(s) = self.try_eval_str(expr, env)
+                        {
+                            let sidx = self.builder.add_str(&s);
+                            let c = self.builder.add_const(Val::const_str(sidx));
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: ext_prop_id,
+                                const_idx: c,
+                            });
+                        } else if let Ok(ConstValue::Scalar(val, _)) =
+                            self.eval_const_with_env(expr, env)
+                        {
+                            let val = coerce_const_for_value_kind(pdesc.value_kind, val);
+                            let c = self.builder.add_const(val);
+                            ops.push(BlueprintOp::SetConstProp {
+                                prop_id: ext_prop_id,
+                                const_idx: c,
+                            });
+                        } else {
+                            let expected = expected_ty_for_value_kind(pdesc.value_kind);
+                            let fn_idx = self.compile_expr_fn(name, expr, env, expected, None)?;
+                            ops.push(BlueprintOp::BindReactiveProp {
+                                prop_id: ext_prop_id,
+                                fn_idx,
+                            });
+                        }
+                    } else {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "unsupported widget attribute `{name}` on `{}`",
+                                node.name
+                            ),
+                        });
+                    }
+                }
+                WidgetAttrIr::ReactiveProp {
+                    attr_name,
+                    prop_id,
+                    expr,
+                    ..
+                } => {
+                    let Some(pid) = prop_id else {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "unsupported reactive attribute `{attr_name}` on `{}`",
+                                node.name
+                            ),
+                        });
+                    };
+                    if *pid == PropId::TextContent {
+                        let fn_idx =
+                            self.compile_expr_fn(attr_name, expr, env, ExprTy::Str, None)?;
+                        let cap = if text_capacity > 0 { text_capacity } else { 64 };
+                        ops.push(BlueprintOp::BindReactiveText {
+                            fn_idx,
+                            capacity: cap,
+                        });
+                    } else {
+                        let expected = expected_ty_for_prop(*pid);
+                        let fn_idx = self.compile_expr_fn(attr_name, expr, env, expected, None)?;
+                        ops.push(BlueprintOp::BindReactiveProp {
+                            prop_id: *pid as u16,
+                            fn_idx,
+                        });
+                    }
+                }
+                WidgetAttrIr::ResponsiveProp {
+                    attr_name,
+                    prop_id,
+                    value,
+                    ..
+                } => {
+                    let Some(pid) = prop_id else {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "unsupported responsive attribute `{attr_name}` on `{}`",
+                                node.name
+                            ),
+                        });
+                    };
+                    if value.dependencies.is_empty() {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "responsive attribute `{attr_name}` must reference at least one layout dependency"
+                            ),
+                        });
+                    }
+                    if value.dependencies.len() > 4 {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "responsive attribute `{attr_name}` has {} layout dependencies (maximum is 4)",
+                                value.dependencies.len()
+                            ),
+                        });
+                    }
+                    let dep_count = value.dependencies.len();
+                    let mut dep_axes = [0u8; 4];
+                    let mut dep_named_strs = [u16::MAX; 4];
+                    for (i, dep) in value.dependencies.iter().enumerate() {
+                        let (axis, named_str) = encode_layout_dep(&mut self.builder, dep);
+                        dep_axes[i] = axis;
+                        dep_named_strs[i] = named_str;
+                    }
+                    let expected = expected_ty_for_prop(*pid);
+                    let fn_idx = self.compile_responsive_fn(attr_name, value, env, expected)?;
+                    ops.push(BlueprintOp::BindResponsiveProp {
+                        prop_id: *pid as u16,
+                        fn_idx,
+                        dep_count: dep_count as u8,
+                        dep_axes,
+                        dep_named_strs,
+                    });
+                }
+            }
+        }
+
+        // 5. Enchants (`[IgnoreHitTest]`, `[HitTarget]`, etc.) — support built-in markers, fail-fast on others
+        for enchant in &node.enchants {
+            match path_tail(enchant).as_deref() {
+                Some("IgnoreHitTest") => {
+                    let c = self.builder.add_const(Val::bool(false));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Interactive as u16,
+                        const_idx: c,
+                    });
+                }
+                Some("HitTarget") => {
+                    let c = self.builder.add_const(Val::bool(true));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Interactive as u16,
+                        const_idx: c,
+                    });
+                }
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "unsupported component enchant on `{}` in dynamic module",
+                            node.name
+                        ),
+                    });
+                }
+            }
+        }
+
+        // 6. Events (`on Tap`, `on DoubleTap`, `on Pinch`, `on Submitted`, `on ScrollChanged`, etc.)
+        for ev in &node.events {
+            self.lower_event_handler(ev, ext_widget, env, ops)?;
+        }
+
+        // 7. Children
+        self.lower_ui_nodes(&node.children, env, ops)?;
+
+        ops.push(BlueprintOp::PopWidget);
+        Ok(())
+    }
+
+    pub(super) fn lower_style_ir(
+        &mut self,
+        style_ir: &StyleIr,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        let empty_env = ComposeEnv::default();
+        for entry in &style_ir.common {
+            match entry {
+                StyleEntryIr::Field {
+                    attr_name, value, ..
+                } => {
+                    self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
+                }
+                StyleEntryIr::Gap { value } => {
+                    if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(value) {
+                        let px = v
+                            .as_i32()
+                            .unwrap_or(0)
+                            .clamp(i16::MIN as i32, i16::MAX as i32)
+                            as i16;
+                        ops.push(BlueprintOp::SetGapPx { gap_px: px });
+                    }
+                }
+                StyleEntryIr::FrameSingle { value } => {
+                    let val = self.eval_dimension_val(value)?;
+                    let c = self.builder.add_const(val);
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Width as u16,
+                        const_idx: c,
+                    });
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Height as u16,
+                        const_idx: c,
+                    });
+                }
+                StyleEntryIr::FramePair { width, height } => {
+                    let cw = self.builder.add_const(self.eval_dimension_val(width)?);
+                    let ch = self.builder.add_const(self.eval_dimension_val(height)?);
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Width as u16,
+                        const_idx: cw,
+                    });
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::Height as u16,
+                        const_idx: ch,
+                    });
+                }
+                StyleEntryIr::Border { color, width } => {
+                    if let Ok(ConstValue::Scalar(cval, _)) = self.eval_const_expr(color) {
+                        let cc = self.builder.add_const(cval);
+                        ops.push(BlueprintOp::SetConstProp {
+                            prop_id: PropId::BorderColor as u16,
+                            const_idx: cc,
+                        });
+                    }
+                    if let Ok(ConstValue::Scalar(wval, _)) = self.eval_const_expr(width) {
+                        let fixed = wval
+                            .as_fixed()
+                            .unwrap_or_else(|_| Fixed::from_int(wval.as_i32().unwrap_or(1)));
+                        let wc = self.builder.add_const(Val::fixed(fixed));
+                        ops.push(BlueprintOp::SetConstProp {
+                            prop_id: PropId::BorderWidth as u16,
+                            const_idx: wc,
+                        });
+                    }
+                }
+            }
+        }
+        for (_, attr_name, value) in &style_ir.button {
+            self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn lower_static_style_attr(
+        &mut self,
+        attr_name: &str,
+        expr: &Expr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        match attr_name {
+            "padding" | "pad" => {
+                if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(expr) {
+                    let px =
+                        v.as_i32()
+                            .unwrap_or(0)
+                            .clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                    ops.push(BlueprintOp::SetPaddingPx { all_px: px });
+                } else if let Expr::Call(call) = expr
+                    && let Expr::Path(p) = call.func.as_ref()
+                {
+                    let name = path_to_string(&p.path);
+                    if (name.ends_with("Padding::hv") || name.ends_with("Padding::hv_px"))
+                        && call.args.len() == 2
+                    {
+                        let h = self.eval_i16(&call.args[0])?;
+                        let v = self.eval_i16(&call.args[1])?;
+                        ops.push(BlueprintOp::SetPaddingHvPx { h_px: h, v_px: v });
+                    } else if (name.ends_with("Padding::all") || name.ends_with("Padding::px"))
+                        && call.args.len() == 1
+                    {
+                        let px = self.eval_i16(&call.args[0])?;
+                        ops.push(BlueprintOp::SetPaddingPx { all_px: px });
+                    }
+                }
+                return Ok(());
+            }
+            "grow" => {
+                if let Ok(ConstValue::Scalar(v, ty)) = self.eval_const_expr(expr) {
+                    let fixed = match ty {
+                        ExprTy::Fixed => v.as_fixed().unwrap_or(Fixed::ZERO),
+                        _ => Fixed::from_int(v.as_i32().unwrap_or(0)),
+                    };
+                    ops.push(BlueprintOp::SetGrow {
+                        fixed_raw: fixed.to_bits(),
+                    });
+                }
+                return Ok(());
+            }
+            "font" | "font_family" => {
+                if let Some(token) = self
+                    .try_eval_str(expr, env)
+                    .or_else(|| extract_font_token_name(expr))
+                {
+                    let sidx = self.builder.add_str(&token);
+                    let c = self.builder.add_const(Val::const_str(sidx));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::FontFamily as u16,
+                        const_idx: c,
+                    });
+                }
+                return Ok(());
+            }
+            "paragraph" => {
+                let token = if let Some(s) = self.try_eval_str(expr, env) {
+                    s
+                } else if let Some(spec) = self.extract_paragraph_style_spec(expr)? {
+                    spec
+                } else {
+                    return Err(CompileError::Unsupported {
+                        detail: "unsupported `paragraph` expression in dynamic module".into(),
+                    });
+                };
+                let sidx = self.builder.add_str(&token);
+                let c = self.builder.add_const(Val::const_str(sidx));
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: PropId::Paragraph as u16,
+                    const_idx: c,
+                });
+                return Ok(());
+            }
+            "transition" => {
+                let token = if let Some(s) = self.try_eval_str(expr, env) {
+                    s
+                } else if let Some(spec) = self.extract_page_transition_spec(expr)? {
+                    spec
+                } else {
+                    return Err(CompileError::Unsupported {
+                        detail: "unsupported `transition` expression in dynamic module".into(),
+                    });
+                };
+                let sidx = self.builder.add_str(&token);
+                let c = self.builder.add_const(Val::const_str(sidx));
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: PropId::PageTransition as u16,
+                    const_idx: c,
+                });
+                return Ok(());
+            }
+            "align" => {
+                let code = match path_tail(expr).as_deref() {
+                    Some("FlexStart" | "Start") => Some(0u32),
+                    Some("FlexEnd" | "End") => Some(1u32),
+                    Some("Center") => Some(2u32),
+                    Some("Stretch") => Some(3u32),
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    let c = self.builder.add_const(Val::u32(code));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::AlignItems as u16,
+                        const_idx: c,
+                    });
+                }
+                return Ok(());
+            }
+            "justify" => {
+                let code = match path_tail(expr).as_deref() {
+                    Some("FlexStart" | "Start") => Some(0u32),
+                    Some("FlexEnd" | "End") => Some(1u32),
+                    Some("Center") => Some(2u32),
+                    Some("SpaceBetween") => Some(3u32),
+                    Some("SpaceAround") => Some(4u32),
+                    Some("SpaceEvenly") => Some(5u32),
+                    _ => None,
+                };
+                if let Some(code) = code {
+                    let c = self.builder.add_const(Val::u32(code));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::JustifyContent as u16,
+                        const_idx: c,
+                    });
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+
+        let prop_id = match attr_name {
+            "bg" | "bg_color" | "background" => Some(PropId::BackgroundColor),
+            "color" | "text_color" => Some(PropId::TextColor),
+            "border_color" => Some(PropId::BorderColor),
+            "border_width" => Some(PropId::BorderWidth),
+            "border_radius" | "radius" => Some(PropId::BorderRadius),
+            "normal_color" => Some(PropId::ButtonNormalColor),
+            "pressed_color" => Some(PropId::ButtonPressedColor),
+            "font_size" => Some(PropId::FontSize),
+            "width" | "w" => Some(PropId::Width),
+            "height" | "h" => Some(PropId::Height),
+            "min_width" => Some(PropId::MinWidth),
+            "min_height" => Some(PropId::MinHeight),
+            "max_width" => Some(PropId::MaxWidth),
+            "max_height" => Some(PropId::MaxHeight),
+            "left" => Some(PropId::Left),
+            "top" => Some(PropId::Top),
+            "row_gap" => Some(PropId::RowGap),
+            "column_gap" => Some(PropId::ColumnGap),
+            _ => None,
+        };
+        if let Some(pid) = prop_id {
+            let val = match pid {
+                PropId::Width
+                | PropId::Height
+                | PropId::MinWidth
+                | PropId::MinHeight
+                | PropId::MaxWidth
+                | PropId::MaxHeight
+                | PropId::Left
+                | PropId::Top
+                | PropId::RowGap
+                | PropId::ColumnGap => self.eval_dimension_val(expr)?,
+                _ => match self.eval_const_with_env(expr, env) {
+                    Ok(ConstValue::Scalar(v, _)) => coerce_const_for_prop(pid, v),
+                    _ => return Ok(()),
+                },
+            };
+            let c = self.builder.add_const(val);
+            ops.push(BlueprintOp::SetConstProp {
+                prop_id: pid as u16,
+                const_idx: c,
+            });
+        }
+        Ok(())
+    }
+
+    fn compile_expr_fn(
+        &mut self,
+        prefix: &str,
+        expr: &Expr,
+        env: &ComposeEnv,
+        expected_ty: ExprTy,
+        event_param: Option<String>,
+    ) -> Result<u16, CompileError> {
+        let name = self.next_synth_name(prefix);
+        let mut fc = FnCompiler::new(self, None, false, expected_ty);
+        fc.compose_env = Some(env.clone());
+        fc.event_param = event_param;
+        let ty = fc.compile_expr(expr)?;
+        if expected_ty == ExprTy::Dimension && ty == ExprTy::Fixed {
+            fc.emit(Inst::op(Op::MakeDimensionPx));
+        } else if expected_ty == ExprTy::Dimension && ty == ExprTy::I32 {
+            fc.emit(Inst::op(Op::FixedFromInt));
+            fc.emit(Inst::op(Op::MakeDimensionPx));
+        } else if expected_ty == ExprTy::Fixed && ty == ExprTy::I32 {
+            fc.emit(Inst::op(Op::FixedFromInt));
+        }
+        if expected_ty == ExprTy::Unit {
+            fc.emit(Inst::op(Op::Return));
+        } else {
+            fc.emit(Inst::op(Op::ReturnVal));
+        }
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
+    }
+
+    pub(super) fn compile_responsive_fn(
+        &mut self,
+        prefix: &str,
+        value: &miril::layout::LayoutValue,
+        env: &ComposeEnv,
+        expected_ty: ExprTy,
+    ) -> Result<u16, CompileError> {
+        let name = self.next_synth_name(prefix);
+        let mut rewritten = value.clone();
+        let mut replacements = Vec::with_capacity(value.dependencies.len());
+        let mut dep_keys = Vec::with_capacity(value.dependencies.len());
+        for (idx, dep) in value.dependencies.iter().enumerate() {
+            let ident_name = format!("__mirui_layout_dep_{idx}");
+            let ident = syn::Ident::new(&ident_name, dep.span);
+            replacements.push((dep.binding_key(), ident));
+            dep_keys.push((ident_name, idx as u8));
+        }
+        rewritten
+            .rewrite_body(&replacements)
+            .map_err(|e| CompileError::Unsupported {
+                detail: e.to_string(),
+            })?;
+        let mut fc = FnCompiler::new(self, None, false, expected_ty);
+        fc.compose_env = Some(env.clone());
+        fc.layout_dep_keys = dep_keys;
+        let ty = fc.compile_block_value(&rewritten.body)?;
+        if expected_ty == ExprTy::Dimension && ty == ExprTy::Fixed {
+            fc.emit(Inst::op(Op::MakeDimensionPx));
+        } else if expected_ty == ExprTy::Dimension && ty == ExprTy::I32 {
+            fc.emit(Inst::op(Op::FixedFromInt));
+            fc.emit(Inst::op(Op::MakeDimensionPx));
+        }
+        fc.emit(Inst::op(Op::ReturnVal));
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
+    }
+
+    fn lower_event_handler(
+        &mut self,
+        ev: &EventHandlerIr,
+        ext_widget: Option<&'static ExtensionWidgetDesc>,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        if let Some(qual) = &ev.qualifier {
+            let q = qual.to_string();
+            let allowed = matches!(
+                q.as_str(),
+                "TextEditing"
+                    | "PageView"
+                    | "NavigationStack"
+                    | "LazyList"
+                    | "Slider"
+                    | "Switch"
+                    | "Checkbox"
+                    | "Button"
+                    | "Scroll"
+                    | "App"
+            );
+            if !allowed {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "unsupported event qualifier `{q}::{}` in dynamic modules",
+                        ev.name
+                    ),
+                });
+            }
+        }
+        let event_id_raw = if let Some(eid) = ev.event_id {
+            if matches!(eid, EventId::Swipe | EventId::PageChanged) {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "event `{}` is not yet supported in dynamic modules",
+                        ev.name
+                    ),
+                });
+            }
+            if eid == EventId::CreateCell {
+                if !ev.options.is_empty() {
+                    return Err(CompileError::Unsupported {
+                        detail: "`CreateCell` does not accept event options".into(),
+                    });
+                }
+                let fn_idx = self.compile_construction_handler("create_cell", &ev.callback, env)?;
+                ops.push(BlueprintOp::BindCreateCell { fn_idx });
+                return Ok(());
+            }
+            if eid == EventId::CreatePage {
+                if !ev.options.is_empty() {
+                    return Err(CompileError::Unsupported {
+                        detail: "`CreatePage` does not accept event options".into(),
+                    });
+                }
+                let fn_idx = self.compile_construction_handler("create_page", &ev.callback, env)?;
+                ops.push(BlueprintOp::BindEvent {
+                    event_id: EventId::CreatePage as u16,
+                    fn_idx,
+                });
+                return Ok(());
+            }
+            if !ev.options.is_empty() {
+                if eid == EventId::Tap && ev.options.len() == 1 {
+                    let count = self
+                        .eval_const_expr(&ev.options[0])
+                        .ok()
+                        .and_then(|c| match c {
+                            ConstValue::Scalar(v, _) => v.as_i32().ok(),
+                            _ => None,
+                        });
+                    match count {
+                        Some(1) => EventId::Tap as u16,
+                        Some(2) => EventId::DoubleTap as u16,
+                        _ => {
+                            return Err(CompileError::Unsupported {
+                                detail: "only `Tap(1)` and `Tap(2)` options are supported in dynamic modules".into(),
+                            });
+                        }
+                    }
+                } else {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "event options on `{}` are not supported in dynamic modules",
+                            ev.name
+                        ),
+                    });
+                }
+            } else {
+                eid as u16
+            }
+        } else if let Some(ext) = ext_widget
+            && let Some((ext_ev_id, _)) = Self::find_ext_event(ext, &ev.name.to_string())
+        {
+            if !ev.options.is_empty() {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "event options on extension event `{}` are not supported",
+                        ev.name
+                    ),
+                });
+            }
+            ext_ev_id
+        } else {
+            return Err(CompileError::Unsupported {
+                detail: format!("unknown event `{}`", ev.name),
+            });
+        };
+        let (event_param, body_expr) = match &ev.callback {
+            Expr::Closure(ExprClosure { inputs, body, .. }) => {
+                let param = inputs.first().and_then(|pat| match pat {
+                    Pat::Ident(pi) => Some(pi.ident.to_string()),
+                    _ => None,
+                });
+                (param, body.as_ref())
+            }
+            other => (None, other),
+        };
+        let fn_idx = self.compile_expr_fn(
+            &ev.name.to_string(),
+            body_expr,
+            env,
+            ExprTy::Unit,
+            event_param,
+        )?;
+        ops.push(BlueprintOp::BindEvent {
+            event_id: event_id_raw,
+            fn_idx,
+        });
+        Ok(())
+    }
+
+    pub(super) fn compile_construction_handler(
+        &mut self,
+        prefix: &str,
+        callback: &Expr,
+        env: &ComposeEnv,
+    ) -> Result<u16, CompileError> {
+        let (event_param, body_expr) = match callback {
+            Expr::Closure(ExprClosure { inputs, body, .. }) => {
+                let param = inputs.first().and_then(|pat| match pat {
+                    Pat::Ident(pi) => Some(pi.ident.to_string()),
+                    _ => None,
+                });
+                (param, body.as_ref())
+            }
+            other => (None, other),
+        };
+        let ui_tree =
+            find_ui_macro_in_expr(body_expr)?.ok_or_else(|| CompileError::Unsupported {
+                detail: format!("`on {prefix}` handler must contain a `ui! {{ ... }}` block"),
+            })?;
+        let mut sub_env = env.clone();
+        let mut code = Vec::new();
+        let mut fwd_count = env.plain_params.len();
+        let mut locals: u8 = 1;
+        // Preserve existing compose_args in locals 1..=fwd_count if we also forward an event arg
+        if let Some(ev_name) = event_param {
+            if fwd_count >= 8 {
+                return Err(CompileError::Unsupported {
+                    detail: "construction handler exceeds 8 compose argument slots".into(),
+                });
+            }
+            for i in 0..fwd_count {
+                code.push(Inst::new(Op::LoadComposeArg, i as u8, 0));
+                code.push(Inst::new(Op::StoreLocal, (1 + i) as u8, 0));
+            }
+            let ev_local = (1 + fwd_count) as u8;
+            code.push(Inst::new(Op::LoadEventField, 0, 0));
+            code.push(Inst::new(Op::StoreLocal, ev_local, 0));
+            sub_env.plain_params.push((ev_name, ExprTy::U32));
+            fwd_count += 1;
+            locals = (1 + fwd_count) as u8;
+        }
+        let mut cell_ops = Vec::new();
+        self.lower_ui_nodes(&ui_tree.nodes, &sub_env, &mut cell_ops)?;
+        cell_ops.push(BlueprintOp::End);
+        let bp_idx = self.add_blueprint_checked(cell_ops);
+        let name = self.next_synth_name(prefix);
+        let mount_aux = if locals > 1 { fwd_count as u8 } else { 0 };
+        code.push(Inst::new(Op::LoadLocal, 0, 0));
+        code.push(Inst::new(Op::MountBlueprint, mount_aux, bp_idx));
+        code.push(Inst::op(Op::ReturnVal));
+        Ok(self.add_function_checked(&name, FunctionFlags::NONE, 1, locals, 8, code))
+    }
+}
+
+pub(super) fn find_ui_macro_in_block(block: &Block) -> Result<Option<UiTreeIr>, CompileError> {
+    for stmt in &block.stmts {
+        match stmt {
+            Stmt::Macro(m) if m.mac.path.is_ident("ui") => {
+                let tree = parse_ui(m.mac.tokens.clone()).map_err(|e| CompileError::Parse {
+                    file: "ui!".into(),
+                    message: e.to_string(),
+                })?;
+                return Ok(Some(tree));
+            }
+            Stmt::Expr(expr, _) => {
+                if let Some(tree) = find_ui_macro_in_expr(expr)? {
+                    return Ok(Some(tree));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn find_ui_macro_in_expr(expr: &Expr) -> Result<Option<UiTreeIr>, CompileError> {
+    match expr {
+        Expr::Macro(m) if m.mac.path.is_ident("ui") => {
+            let tree = parse_ui(m.mac.tokens.clone()).map_err(|e| CompileError::Parse {
+                file: "ui!".into(),
+                message: e.to_string(),
+            })?;
+            Ok(Some(tree))
+        }
+        Expr::Block(b) => find_ui_macro_in_block(&b.block),
+        _ => Ok(None),
+    }
+}

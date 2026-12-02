@@ -1,0 +1,722 @@
+//! Compile-time constant, style preset, dimension, and widget-spec evaluation.
+
+use std::collections::BTreeMap;
+
+use miril::style::parse_style;
+use mirui::types::{Color, Fixed};
+use mirui_schema::color::color_token_by_name;
+use mirvm::val::Val;
+use syn::{
+    Block, Expr, ExprCall, ExprLit, ExprMacro, ExprPath, ExprUnary, FieldValue, Lit, Stmt, UnOp,
+};
+
+use super::Lowerer;
+use super::types::{
+    ComposeEnv, ConstValue, ExprTy, path_tail, path_to_string, unwrap_expr_wrappers,
+};
+use crate::error::CompileError;
+
+impl Lowerer {
+    pub(super) fn extract_struct_lit_defaults(
+        &mut self,
+        block: &Block,
+    ) -> Result<Option<BTreeMap<String, Val>>, CompileError> {
+        let Some(last) = block.stmts.last() else {
+            return Ok(None);
+        };
+        let expr = match last {
+            Stmt::Expr(e, _) => e,
+            _ => return Ok(None),
+        };
+        let Expr::Struct(struct_expr) = expr else {
+            return Ok(None);
+        };
+        let mut map = BTreeMap::new();
+        for FieldValue { member, expr, .. } in &struct_expr.fields {
+            let syn::Member::Named(ident) = member else {
+                continue;
+            };
+            let val = self
+                .eval_model_default_val(expr)
+                .ok_or_else(|| CompileError::Unsupported {
+                    detail: format!(
+                        "model `new()` field `{ident}` initializer `{}` must be a compile-time constant",
+                        quote::quote!(#expr)
+                    ),
+                })?;
+            map.insert(ident.to_string(), val);
+        }
+        Ok(Some(map))
+    }
+
+    pub(super) fn eval_model_default_val(&mut self, expr: &Expr) -> Option<Val> {
+        let e = unwrap_expr_wrappers(expr);
+        if let Ok(c) = self.eval_const_expr(e) {
+            return match c {
+                ConstValue::Scalar(val, _) => Some(val),
+                ConstValue::Str(s) => {
+                    let sidx = self.builder.add_str(&s);
+                    Some(Val::const_str(sidx))
+                }
+                _ => None,
+            };
+        }
+        // Handle `String::new()`, `String::from("...")`, `"..." .to_string()` / `.into()` / `.to_owned()`,
+        // `Some(...)`, `Ok(...)`, `Err(...)`, and payload enum `MyEnum::Var(...)` in `Model::new()`!
+        match e {
+            Expr::Call(call) => {
+                let Expr::Path(p) = call.func.as_ref() else {
+                    return None;
+                };
+                let name = path_to_string(&p.path);
+                if (name == "String::new" || name.ends_with("::String::new"))
+                    && call.args.is_empty()
+                {
+                    let sidx = self.builder.add_str("");
+                    return Some(Val::const_str(sidx));
+                }
+                if (name == "String::from" || name.ends_with("::String::from"))
+                    && call.args.len() == 1
+                {
+                    return self.eval_model_default_val(&call.args[0]);
+                }
+                if (name == "Some"
+                    || name == "Option::Some"
+                    || name == "Ok"
+                    || name == "Result::Ok")
+                    && call.args.len() == 1
+                {
+                    return self.eval_model_default_val(&call.args[0]);
+                }
+                if (name == "Err" || name == "Result::Err") && call.args.len() == 1 {
+                    return self
+                        .eval_model_default_val(&call.args[0])
+                        .map(Val::wrap_err);
+                }
+                if let Some((ty, var)) = name.rsplit_once("::")
+                    && let Some(&(disc, Some(_))) =
+                        self.enums.get(ty).and_then(|m| m.variants.get(var))
+                    && call.args.len() == 1
+                {
+                    let inner = self.eval_model_default_val(&call.args[0])?;
+                    return Val::enum_payload(disc as u16, inner).ok();
+                }
+                None
+            }
+            Expr::MethodCall(mc)
+                if mc.args.is_empty()
+                    && matches!(
+                        mc.method.to_string().as_str(),
+                        "to_string" | "to_owned" | "into"
+                    ) =>
+            {
+                self.eval_model_default_val(&mc.receiver)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn eval_const_expr(&self, expr: &Expr) -> Result<ConstValue, CompileError> {
+        match expr {
+            Expr::Lit(ExprLit { lit, .. }) => match lit {
+                Lit::Int(i) => {
+                    let v = i
+                        .base10_parse::<i32>()
+                        .map_err(|e| CompileError::Unsupported {
+                            detail: e.to_string(),
+                        })?;
+                    Ok(ConstValue::Scalar(Val::i32(v), ExprTy::I32))
+                }
+                Lit::Float(f) => {
+                    let v = f
+                        .base10_parse::<f32>()
+                        .map_err(|e| CompileError::Unsupported {
+                            detail: e.to_string(),
+                        })?;
+                    Ok(ConstValue::Scalar(
+                        Val::fixed(Fixed::from_f32(v)),
+                        ExprTy::Fixed,
+                    ))
+                }
+                Lit::Bool(b) => Ok(ConstValue::Scalar(Val::bool(b.value), ExprTy::Bool)),
+                Lit::Str(s) => Ok(ConstValue::Str(s.value())),
+                _ => Err(CompileError::Unsupported {
+                    detail: "unsupported literal in const".into(),
+                }),
+            },
+            Expr::Unary(ExprUnary {
+                op: UnOp::Neg(_),
+                expr,
+                ..
+            }) => match self.eval_const_expr(expr)? {
+                ConstValue::Scalar(v, ExprTy::I32) => {
+                    let n = v.as_i32().unwrap_or(0);
+                    Ok(ConstValue::Scalar(Val::i32(-n), ExprTy::I32))
+                }
+                ConstValue::Scalar(v, ExprTy::Fixed) => {
+                    let n = v.as_fixed().unwrap_or(Fixed::ZERO);
+                    Ok(ConstValue::Scalar(Val::fixed(-n), ExprTy::Fixed))
+                }
+                _ => Err(CompileError::Unsupported {
+                    detail: "unsupported unary negation in const".into(),
+                }),
+            },
+            Expr::Path(p) => self.eval_const_path(p),
+            Expr::Call(call) => self.eval_const_call(call),
+            Expr::Array(arr) => {
+                let mut items = Vec::with_capacity(arr.elems.len());
+                for elem in &arr.elems {
+                    items.push(self.eval_const_expr(elem)?);
+                }
+                Ok(ConstValue::Array(items))
+            }
+            Expr::Macro(ExprMacro { mac, .. }) => {
+                if mac.path.is_ident("style") {
+                    let ir = parse_style(mac.tokens.clone()).map_err(|e| CompileError::Parse {
+                        file: "style!".into(),
+                        message: e.to_string(),
+                    })?;
+                    Ok(ConstValue::StylePreset(Box::new(ir)))
+                } else {
+                    Err(CompileError::Unsupported {
+                        detail: "unsupported macro in const".into(),
+                    })
+                }
+            }
+            Expr::Paren(p) => self.eval_const_expr(&p.expr),
+            Expr::Group(g) => self.eval_const_expr(&g.expr),
+            _ => Err(CompileError::Unsupported {
+                detail: "non-constant expression".into(),
+            }),
+        }
+    }
+
+    pub(super) fn eval_const_path(&self, path: &ExprPath) -> Result<ConstValue, CompileError> {
+        let joined = path_to_string(&path.path);
+        if joined == "None" || joined == "Option::None" || joined.ends_with("::Option::None") {
+            return Ok(ConstValue::Scalar(Val::NONE, ExprTy::Option));
+        }
+        if let Some(c) = self.consts.get(&joined) {
+            return Ok(c.clone());
+        }
+        if let Some((ty, var)) = joined.rsplit_once("::") {
+            if ty.ends_with("ColorToken")
+                && let Some(tok) = color_token_by_name(var)
+            {
+                return Ok(ConstValue::Scalar(
+                    Val::builtin_color_token(tok),
+                    ExprTy::ColorToken,
+                ));
+            }
+            if ty.ends_with("Fixed") {
+                match var {
+                    "ZERO" => {
+                        return Ok(ConstValue::Scalar(Val::fixed(Fixed::ZERO), ExprTy::Fixed));
+                    }
+                    "ONE" => return Ok(ConstValue::Scalar(Val::fixed(Fixed::ONE), ExprTy::Fixed)),
+                    _ => {}
+                }
+            }
+            if ty.ends_with("Dimension") {
+                match var {
+                    "AUTO" => {
+                        return Ok(ConstValue::Scalar(Val::dimension_auto(), ExprTy::Dimension));
+                    }
+                    "ZERO" => {
+                        return Ok(ConstValue::Scalar(
+                            Val::dimension_px_fixed(Fixed::ZERO),
+                            ExprTy::Dimension,
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(meta) = self.enums.get(ty)
+                && let Some(&(disc, None)) = meta.variants.get(var)
+            {
+                let val = if meta.has_payloads {
+                    Val::enum_payload(disc as u16, Val::UNIT).expect("unit payload")
+                } else {
+                    Val::enum_val(meta.type_id, disc)
+                };
+                return Ok(ConstValue::Scalar(val, ExprTy::Enum(meta.type_id)));
+            }
+        }
+        Err(CompileError::UndefinedSymbol { name: joined })
+    }
+
+    pub(super) fn eval_const_call(&self, call: &ExprCall) -> Result<ConstValue, CompileError> {
+        let Expr::Path(func_path) = call.func.as_ref() else {
+            return Err(CompileError::Unsupported {
+                detail: "non-path call in const".into(),
+            });
+        };
+        let name = path_to_string(&func_path.path);
+        let args: Vec<ConstValue> = call
+            .args
+            .iter()
+            .map(|a| self.eval_const_expr(a))
+            .collect::<Result<_, _>>()?;
+        let as_i32 = |c: &ConstValue| -> Result<i32, CompileError> {
+            match c {
+                ConstValue::Scalar(v, ExprTy::I32) => {
+                    v.as_i32().map_err(|_| CompileError::TypeMismatch {
+                        detail: "expected i32".into(),
+                    })
+                }
+                ConstValue::Scalar(v, ExprTy::U32) => Ok(v.as_u32().unwrap_or(0) as i32),
+                _ => Err(CompileError::TypeMismatch {
+                    detail: "expected integer".into(),
+                }),
+            }
+        };
+        let as_fixed = |c: &ConstValue| -> Result<Fixed, CompileError> {
+            match c {
+                ConstValue::Scalar(v, ExprTy::Fixed) => Ok(v.as_fixed().unwrap_or(Fixed::ZERO)),
+                ConstValue::Scalar(v, ExprTy::I32) => Ok(Fixed::from_int(v.as_i32().unwrap_or(0))),
+                _ => Err(CompileError::TypeMismatch {
+                    detail: "expected Fixed".into(),
+                }),
+            }
+        };
+
+        if name.ends_with("Fixed::from_int") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::fixed(Fixed::from_int(as_i32(&args[0])?)),
+                ExprTy::Fixed,
+            ));
+        }
+        if name.ends_with("Fixed::from_f32") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::fixed(as_fixed(&args[0])?),
+                ExprTy::Fixed,
+            ));
+        }
+        if name.ends_with("Dimension::px") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::dimension_px_fixed(as_fixed(&args[0])?),
+                ExprTy::Dimension,
+            ));
+        }
+        if name.ends_with("Dimension::percent") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::dimension_percent(as_fixed(&args[0])?),
+                ExprTy::Dimension,
+            ));
+        }
+        if name.ends_with("Color::rgba") && args.len() == 4 {
+            let c = Color::rgba(
+                as_i32(&args[0])? as u8,
+                as_i32(&args[1])? as u8,
+                as_i32(&args[2])? as u8,
+                as_i32(&args[3])? as u8,
+            );
+            return Ok(ConstValue::Scalar(Val::color(c), ExprTy::Color));
+        }
+        if name.ends_with("Color::rgb") && args.len() == 3 {
+            let c = Color::rgb(
+                as_i32(&args[0])? as u8,
+                as_i32(&args[1])? as u8,
+                as_i32(&args[2])? as u8,
+            );
+            return Ok(ConstValue::Scalar(Val::color(c), ExprTy::Color));
+        }
+        if name.ends_with("Color::hex") && args.len() == 1 {
+            let h = as_i32(&args[0])? as u32;
+            let c = Color::rgb(
+                ((h >> 16) & 0xff) as u8,
+                ((h >> 8) & 0xff) as u8,
+                (h & 0xff) as u8,
+            );
+            return Ok(ConstValue::Scalar(Val::color(c), ExprTy::Color));
+        }
+        Err(CompileError::Unsupported {
+            detail: format!("unsupported const call `{name}`"),
+        })
+    }
+
+    pub(super) fn eval_walk_iterable(&self, expr: &Expr) -> Result<Vec<ConstValue>, CompileError> {
+        match unwrap_expr_wrappers(expr) {
+            Expr::Range(range) => {
+                let start = range
+                    .start
+                    .as_ref()
+                    .map(|e| self.eval_const_expr(e))
+                    .transpose()?
+                    .and_then(|c| match c {
+                        ConstValue::Scalar(v, _) => v.as_i32().ok(),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                let end = range
+                    .end
+                    .as_ref()
+                    .map(|e| self.eval_const_expr(e))
+                    .transpose()?
+                    .and_then(|c| match c {
+                        ConstValue::Scalar(v, _) => v.as_i32().ok(),
+                        _ => None,
+                    })
+                    .ok_or_else(|| CompileError::Unsupported {
+                        detail: "walk range requires constant upper bound".into(),
+                    })?;
+                let iter_end = match range.limits {
+                    syn::RangeLimits::Closed(_) => end + 1,
+                    syn::RangeLimits::HalfOpen(_) => end,
+                };
+                Ok((start..iter_end)
+                    .map(|i| ConstValue::Scalar(Val::i32(i), ExprTy::I32))
+                    .collect())
+            }
+            _ => match self.eval_const_expr(expr)? {
+                ConstValue::Array(items) => Ok(items),
+                _ => Err(CompileError::Unsupported {
+                    detail: "walk iterable must be a constant range or const array".into(),
+                }),
+            },
+        }
+    }
+
+    pub(super) fn eval_const_with_env(
+        &self,
+        expr: &Expr,
+        env: &ComposeEnv,
+    ) -> Result<ConstValue, CompileError> {
+        if let Expr::Path(p) = expr
+            && let Some(val) = env.const_overrides.get(&path_to_string(&p.path))
+        {
+            return Ok(val.clone());
+        }
+        self.eval_const_expr(expr)
+    }
+
+    pub(super) fn eval_dimension_val(&self, expr: &Expr) -> Result<Val, CompileError> {
+        match self.eval_const_expr(expr)? {
+            ConstValue::Scalar(v, ExprTy::Dimension) => Ok(v),
+            ConstValue::Scalar(v, ExprTy::Fixed) => {
+                Ok(Val::dimension_px_fixed(v.as_fixed().unwrap_or(Fixed::ZERO)))
+            }
+            ConstValue::Scalar(v, ExprTy::I32) => Ok(Val::dimension_px_fixed(Fixed::from_int(
+                v.as_i32().unwrap_or(0),
+            ))),
+            _ => Err(CompileError::TypeMismatch {
+                detail: "expected Dimension or numeric pixel value".into(),
+            }),
+        }
+    }
+
+    pub(super) fn eval_i16(&self, expr: &Expr) -> Result<i16, CompileError> {
+        match self.eval_const_expr(expr)? {
+            ConstValue::Scalar(v, ExprTy::I32) => {
+                Ok(v.as_i32()
+                    .unwrap_or(0)
+                    .clamp(i16::MIN as i32, i16::MAX as i32) as i16)
+            }
+            ConstValue::Scalar(v, ExprTy::Fixed) => {
+                Ok(v.as_fixed()
+                    .unwrap_or(Fixed::ZERO)
+                    .to_int()
+                    .clamp(i16::MIN as i32, i16::MAX as i32) as i16)
+            }
+            _ => Err(CompileError::TypeMismatch {
+                detail: "expected integer".into(),
+            }),
+        }
+    }
+
+    pub(super) fn try_eval_str(&self, expr: &Expr, env: &ComposeEnv) -> Option<String> {
+        match self.eval_const_with_env(expr, env) {
+            Ok(ConstValue::Str(s)) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub(super) fn eval_class_list_str(&self, expr: &Expr, env: &ComposeEnv) -> Option<String> {
+        if let Some(s) = self.try_eval_str(expr, env) {
+            return Some(s);
+        }
+        if let Expr::Array(arr) = expr {
+            let mut parts = Vec::with_capacity(arr.elems.len());
+            for elem in &arr.elems {
+                if let Some(s) = self.try_eval_str(elem, env) {
+                    parts.push(s);
+                }
+            }
+            if !parts.is_empty() {
+                return Some(parts.join(" "));
+            }
+        }
+        None
+    }
+
+    pub(super) fn extract_paragraph_style_spec(
+        &self,
+        expr: &Expr,
+    ) -> Result<Option<String>, CompileError> {
+        let mut chain: Vec<(&str, Vec<&Expr>)> = Vec::new();
+        let mut cur = unwrap_expr_wrappers(expr);
+        loop {
+            match cur {
+                Expr::MethodCall(mc) => {
+                    let mname = mc.method.to_string();
+                    let static_mname = match mname.as_str() {
+                        "with_wrap" => "with_wrap",
+                        "with_align" => "with_align",
+                        "with_vertical_align" => "with_vertical_align",
+                        "with_overflow" => "with_overflow",
+                        "with_max_lines" => "with_max_lines",
+                        "with_line_height" => "with_line_height",
+                        "with_direction" => "with_direction",
+                        other => {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "unsupported `ParagraphStyle::{other}` modifier in dynamic module"
+                                ),
+                            });
+                        }
+                    };
+                    chain.push((static_mname, mc.args.iter().collect()));
+                    cur = unwrap_expr_wrappers(&mc.receiver);
+                }
+                Expr::Call(call) => {
+                    let Expr::Path(p) = call.func.as_ref() else {
+                        return Ok(None);
+                    };
+                    let name = path_to_string(&p.path);
+                    let base = if name.ends_with("ParagraphStyle::label") {
+                        "label"
+                    } else if name.ends_with("ParagraphStyle::label_start") {
+                        "label_start"
+                    } else if name.ends_with("ParagraphStyle::label_end") {
+                        "label_end"
+                    } else if name.ends_with("ParagraphStyle::default")
+                        || name.ends_with("ParagraphStyle::new")
+                    {
+                        "default"
+                    } else {
+                        return Ok(None);
+                    };
+                    let mut spec = String::from(base);
+                    for (method, args) in chain.into_iter().rev() {
+                        let Some(arg0) = args.first().copied() else {
+                            return Err(CompileError::Unsupported {
+                                detail: format!("`ParagraphStyle::{method}` requires 1 argument"),
+                            });
+                        };
+                        match method {
+                            "with_wrap" => {
+                                let v = match path_tail(arg0).as_deref() {
+                                    Some("NoWrap") => "nowrap",
+                                    Some("Word") => "word",
+                                    Some("Grapheme") => "grapheme",
+                                    _ => {
+                                        return Err(CompileError::Unsupported {
+                                            detail: "unsupported `TextWrap` variant in `with_wrap`"
+                                                .into(),
+                                        });
+                                    }
+                                };
+                                spec.push_str(";wrap=");
+                                spec.push_str(v);
+                            }
+                            "with_align" => {
+                                let v = match path_tail(arg0).as_deref() {
+                                    Some("Start") => "start",
+                                    Some("Center") => "center",
+                                    Some("End") => "end",
+                                    Some("Justify") => "justify",
+                                    _ => {
+                                        return Err(CompileError::Unsupported {
+                                            detail:
+                                                "unsupported `TextAlign` variant in `with_align`"
+                                                    .into(),
+                                        });
+                                    }
+                                };
+                                spec.push_str(";align=");
+                                spec.push_str(v);
+                            }
+                            "with_vertical_align" => {
+                                let v = match path_tail(arg0).as_deref() {
+                                    Some("Start") => "start",
+                                    Some("Center") => "center",
+                                    Some("End") => "end",
+                                    _ => {
+                                        return Err(CompileError::Unsupported {
+                                            detail: "unsupported `TextVerticalAlign` variant in `with_vertical_align`"
+                                                .into(),
+                                        });
+                                    }
+                                };
+                                spec.push_str(";valign=");
+                                spec.push_str(v);
+                            }
+                            "with_overflow" => {
+                                let v = match path_tail(arg0).as_deref() {
+                                    Some("Clip") => "clip",
+                                    Some("Ellipsis") => "ellipsis",
+                                    _ => {
+                                        return Err(CompileError::Unsupported {
+                                            detail: "unsupported `TextOverflow` variant in `with_overflow`"
+                                                .into(),
+                                        });
+                                    }
+                                };
+                                spec.push_str(";overflow=");
+                                spec.push_str(v);
+                            }
+                            "with_max_lines" => {
+                                let Ok(ConstValue::Scalar(val, _)) = self.eval_const_expr(arg0)
+                                else {
+                                    return Err(CompileError::Unsupported {
+                                        detail: "`with_max_lines` requires a constant integer"
+                                            .into(),
+                                    });
+                                };
+                                let lines = val.as_i32().unwrap_or(0).clamp(0, u16::MAX as i32);
+                                spec.push_str(&format!(";max_lines={lines}"));
+                            }
+                            "with_line_height" => {
+                                let Ok(ConstValue::Scalar(val, ty)) = self.eval_const_expr(arg0)
+                                else {
+                                    return Err(CompileError::Unsupported {
+                                        detail: "`with_line_height` requires a constant number"
+                                            .into(),
+                                    });
+                                };
+                                let fixed = match ty {
+                                    ExprTy::Fixed => val.as_fixed().unwrap_or(Fixed::ZERO),
+                                    _ => Fixed::from_int(val.as_i32().unwrap_or(0)),
+                                };
+                                spec.push_str(&format!(";line_height={}", fixed.to_bits()));
+                            }
+                            "with_direction" => {
+                                let v = match path_tail(arg0).as_deref() {
+                                    Some("Auto") => "auto",
+                                    Some("LeftToRight") => "ltr",
+                                    Some("RightToLeft") => "rtl",
+                                    _ => {
+                                        return Err(CompileError::Unsupported {
+                                            detail: "unsupported `TextDirection` variant in `with_direction`"
+                                                .into(),
+                                        });
+                                    }
+                                };
+                                spec.push_str(";dir=");
+                                spec.push_str(v);
+                            }
+                            _ => {}
+                        }
+                    }
+                    return Ok(Some(spec));
+                }
+                _ => return Ok(None),
+            }
+        }
+    }
+
+    pub(super) fn extract_page_transition_spec(
+        &self,
+        expr: &Expr,
+    ) -> Result<Option<String>, CompileError> {
+        let mut dir_override: Option<&str> = None;
+        let mut cur = unwrap_expr_wrappers(expr);
+        if let Expr::MethodCall(mc) = cur
+            && mc.method == "with_direction"
+            && let Some(arg0) = mc.args.first()
+        {
+            dir_override = Some(match path_tail(arg0).as_deref() {
+                Some("Forward") => "forward",
+                Some("Backward") => "backward",
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: "unsupported `PageDirection` variant in `with_direction`".into(),
+                    });
+                }
+            });
+            cur = unwrap_expr_wrappers(&mc.receiver);
+        }
+        match cur {
+            Expr::Path(p) if path_to_string(&p.path).ends_with("PageTransition::None") => {
+                Ok(Some(String::from("none")))
+            }
+            Expr::Call(call) => {
+                let Expr::Path(p) = call.func.as_ref() else {
+                    return Ok(None);
+                };
+                let name = path_to_string(&p.path);
+                let kind = if name.ends_with("PageTransition::slide") {
+                    "slide"
+                } else if name.ends_with("PageTransition::fade") {
+                    "fade"
+                } else {
+                    return Ok(None);
+                };
+                let (ms, ease) = if let Some(arg0) = call.args.first() {
+                    self.extract_tween_ms_and_ease(arg0)?
+                } else {
+                    (200, "out_cubic")
+                };
+                let mut spec = format!("{kind}:{ms}:{ease}");
+                if let Some(dir) = dir_override {
+                    spec.push(':');
+                    spec.push_str(dir);
+                }
+                Ok(Some(spec))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn extract_tween_ms_and_ease(
+        &self,
+        expr: &Expr,
+    ) -> Result<(u16, &'static str), CompileError> {
+        let e = unwrap_expr_wrappers(expr);
+        if let Expr::Call(call) = e
+            && let Expr::Path(p) = call.func.as_ref()
+            && path_to_string(&p.path).ends_with("TweenConfig::new")
+            && call.args.len() == 2
+        {
+            let ms = match self.eval_const_expr(&call.args[0]) {
+                Ok(ConstValue::Scalar(v, _)) => {
+                    v.as_i32().unwrap_or(200).clamp(0, u16::MAX as i32) as u16
+                }
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: "`TweenConfig::new` duration must be a constant integer".into(),
+                    });
+                }
+            };
+            let ease_expr = match unwrap_expr_wrappers(&call.args[1]) {
+                Expr::Reference(r) => &r.expr,
+                other => other,
+            };
+            let ease = match path_tail(ease_expr).as_deref() {
+                Some("LINEAR") => "linear",
+                Some("IN_QUAD") => "in_quad",
+                Some("OUT_QUAD") => "out_quad",
+                Some("IN_OUT_QUAD") => "in_out_quad",
+                Some("IN_CUBIC") => "in_cubic",
+                Some("OUT_CUBIC") => "out_cubic",
+                Some("IN_OUT_CUBIC") => "in_out_cubic",
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: "unsupported easing constant in `TweenConfig::new`".into(),
+                    });
+                }
+            };
+            return Ok((ms, ease));
+        }
+        if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(e) {
+            return Ok((
+                v.as_i32().unwrap_or(200).clamp(0, u16::MAX as i32) as u16,
+                "out_cubic",
+            ));
+        }
+        Err(CompileError::Unsupported {
+            detail: "unsupported transition argument; expected `TweenConfig::new(ms, &ease::...)`"
+                .into(),
+        })
+    }
+}

@@ -1,17 +1,36 @@
 //! Typed `.bind.rs` Rust binding generator for compiled `.mirx` modules.
 //!
-//! Emits zero-string-lookup typed wrappers aligned with mirui's `.mirx` resource
-//! and `UiScope` composition model:
-//! - [`Module`] instance handle (`from_mirx` / `from_mirx_owned` / `from_module`
-//!   / `from_handle`, `reload`, `unload`, typed `<Model>Handle` accessors, and
+//! Emits compilable, hot-reload-safe typed wrappers aligned with mirui's `.mirx`
+//! resource and `UiScope` composition model:
+//! - [`Module`] instance handle (`from_mirx` / `from_token` / `from_module` /
+//!   `from_handle`, `reload`, `unload`, name-routed `<Model>Handle` accessors, and
 //!   instance compose methods returning `impl FnOnce(&mut UiScope<'_>) -> Entity`).
-//! - Module-level free compose functions returning `impl FnOnce(&mut UiScope<'_>) -> Entity`
-//!   resolved by `(MODULE_NAME, export_name)` so single-instance modules mount
-//!   directly by name inside `ui! { ... }` (100% compatible with `xrune-fmt`).
+//! - Module-level free compose functions (nested inside `pub mod <submod>` for
+//!   multi-file submodules so every emitted `.bind.rs` is guaranteed valid Rust).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::lower::{CompiledComposeInfo, CompiledModelInfo, CompiledSummary};
+
+#[derive(Default)]
+struct ModNode<'a> {
+    composes: Vec<(&'a str, &'a CompiledComposeInfo)>,
+    children: BTreeMap<&'a str, ModNode<'a>>,
+}
+
+impl<'a> ModNode<'a> {
+    fn insert(&mut self, segments: &[&'a str], compose: &'a CompiledComposeInfo) {
+        if let [leaf] = segments {
+            self.composes.push((*leaf, compose));
+        } else if let [head, rest @ ..] = segments {
+            self.children
+                .entry(*head)
+                .or_default()
+                .insert(rest, compose);
+        }
+    }
+}
 
 pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let mut out = String::with_capacity(2048);
@@ -22,8 +41,6 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     );
     let _ = writeln!(out, "#![allow(dead_code, unused_imports, clippy::all)]");
     let _ = writeln!(out);
-    let _ = writeln!(out, "extern crate alloc;");
-    let _ = writeln!(out, "use alloc::rc::Rc;");
     let _ = writeln!(out, "use mirui::app::{{App, RendererFactory}};");
     let _ = writeln!(out, "use mirui::core::cache::Handle;");
     let _ = writeln!(out, "use mirui::ecs::Entity;");
@@ -51,10 +68,13 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     );
     let _ = writeln!(out);
 
-    // Module-level free compose functions (single-instance, direct name in `ui!`).
+    // Module-level free compose functions (root functions + nested `pub mod` for submodules).
+    let mut tree = ModNode::default();
     for compose in &summary.composes {
-        write_free_compose_fn(&mut out, compose);
+        let segs: Vec<&str> = compose.name.split("::").collect();
+        tree.insert(&segs, compose);
     }
+    write_mod_node(&mut out, &tree, 0, "MODULE_NAME");
 
     // Typed Module instance handle (multi-instance safe).
     let _ = writeln!(out, "#[derive(Clone, Copy, Debug, PartialEq, Eq)]");
@@ -65,82 +85,101 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let _ = writeln!(out, "impl Module {{");
     let _ = writeln!(
         out,
-        "    pub fn from_mirx<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, bytes: impl Into<ModuleBytes>) -> Result<Self, VmError> {{"
+        "    pub fn from_mirx<B: Surface, F: RendererFactory<B>>(__mirvm_app: &mut App<B, F>, bytes: impl Into<ModuleBytes>) -> Result<Self, VmError> {{"
     );
     let _ = writeln!(out, "        let module = MirvmModule::from_mirx(bytes)?;");
-    let _ = writeln!(out, "        Self::from_module(app, &module)");
+    let _ = writeln!(out, "        Self::from_module(__mirvm_app, &module)");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn from_token<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, token: &str) -> Result<Self, VmError> {{"
+        "    pub fn from_token<B: Surface, F: RendererFactory<B>>(__mirvm_app: &mut App<B, F>, token: &str) -> Result<Self, VmError> {{"
     );
     let _ = writeln!(
         out,
-        "        let module_id = app.module_id(token).ok_or(VmError::ModuleNotFound)?;"
+        "        let module_id = __mirvm_app.module_id(token).ok_or(VmError::ModuleNotFound)?;"
     );
     let _ = writeln!(out, "        Ok(Self {{ module_id }})");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn from_handle<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, handle: &Handle<MirvmModule>) -> Result<Self, VmError> {{"
+        "    pub fn from_handle<B: Surface, F: RendererFactory<B>>(__mirvm_app: &mut App<B, F>, handle: &Handle<MirvmModule>) -> Result<Self, VmError> {{"
     );
-    let _ = writeln!(out, "        Self::from_module(app, handle)");
+    let _ = writeln!(out, "        Self::from_module(__mirvm_app, handle)");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn from_module<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, module: &MirvmModule) -> Result<Self, VmError> {{"
+        "    pub fn from_module<B: Surface, F: RendererFactory<B>>(__mirvm_app: &mut App<B, F>, module: &MirvmModule) -> Result<Self, VmError> {{"
     );
     let _ = writeln!(
         out,
-        "        let module_id = app.instantiate_module(module)?;"
+        "        let module_id = __mirvm_app.instantiate_module(module)?;"
     );
     let _ = writeln!(out, "        Ok(Self {{ module_id }})");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn reload<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>, new_module: &MirvmModule) -> Result<(), VmError> {{"
+        "    pub fn reload<B: Surface, F: RendererFactory<B>>(&mut self, __mirvm_app: &mut App<B, F>, new_module: &MirvmModule) -> Result<(), VmError> {{"
     );
-    let _ = writeln!(out, "        app.reload_module(self.module_id, new_module)");
+    let _ = writeln!(
+        out,
+        "        __mirvm_app.reload_module(self.module_id, new_module)"
+    );
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn reload_mirx<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>, new_bytes: impl Into<ModuleBytes>) -> Result<(), VmError> {{"
+        "    pub fn reload_mirx<B: Surface, F: RendererFactory<B>>(&mut self, __mirvm_app: &mut App<B, F>, new_bytes: impl Into<ModuleBytes>) -> Result<(), VmError> {{"
     );
     let _ = writeln!(
         out,
         "        let module = MirvmModule::from_mirx(new_bytes)?;"
     );
-    let _ = writeln!(out, "        self.reload(app, &module)");
+    let _ = writeln!(out, "        self.reload(__mirvm_app, &module)");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn unload<B: Surface, F: RendererFactory<B>>(self, app: &mut App<B, F>) -> bool {{"
+        "    pub fn unload<B: Surface, F: RendererFactory<B>>(self, __mirvm_app: &mut App<B, F>) -> bool {{"
     );
-    let _ = writeln!(out, "        app.unload_module(self.module_id)");
+    let _ = writeln!(out, "        __mirvm_app.unload_module(self.module_id)");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(out, "    pub const fn module_id(&self) -> ModuleId {{");
     let _ = writeln!(out, "        self.module_id");
     let _ = writeln!(out, "    }}");
 
+    // Track used method names on `impl Module` to avoid collisions.
+    let mut used_mod_methods: Vec<String> = vec![
+        "from_mirx".into(),
+        "from_token".into(),
+        "from_handle".into(),
+        "from_module".into(),
+        "reload".into(),
+        "reload_mirx".into(),
+        "unload".into(),
+        "module_id".into(),
+    ];
+
     // Typed model accessors
     for model in &summary.models {
-        let accessor = to_snake_case(&model.name);
+        let mut accessor = to_snake_case(&model.name);
+        if used_mod_methods.contains(&accessor) {
+            accessor = format!("model_{accessor}");
+        }
+        used_mod_methods.push(accessor.clone());
         let handle_ty = format!("{}Handle", model.name);
         let _ = writeln!(out);
         let _ = writeln!(
             out,
-            "    pub fn {accessor}<B: Surface, F: RendererFactory<B>>(&self, app: &App<B, F>) -> Option<{handle_ty}> {{"
+            "    pub fn {accessor}<B: Surface, F: RendererFactory<B>>(&self, __mirvm_app: &App<B, F>) -> Option<{handle_ty}> {{"
         );
         let _ = writeln!(
             out,
-            "        let slot_id = app.module_model_slot(self.module_id, {:?})?;",
+            "        let slot_id = __mirvm_app.module_model_slot(self.module_id, {:?})?;",
             model.name
         );
         let _ = writeln!(
@@ -152,7 +191,12 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
 
     // Typed instance compose methods returning standard `impl FnOnce(&mut UiScope<'_>) -> Entity`
     for compose in &summary.composes {
-        write_instance_compose_method(&mut out, compose);
+        let mut method_name = compose.name.replace("::", "_");
+        if used_mod_methods.contains(&method_name) {
+            method_name = format!("compose_{method_name}");
+        }
+        used_mod_methods.push(method_name.clone());
+        write_instance_compose_method(&mut out, &method_name, compose);
     }
 
     let _ = writeln!(out, "}}");
@@ -165,63 +209,88 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     out
 }
 
-fn write_free_compose_fn(out: &mut String, compose: &CompiledComposeInfo) {
+fn write_mod_node(out: &mut String, node: &ModNode<'_>, depth: usize, module_name_path: &str) {
+    let indent = "    ".repeat(depth);
+    for &(fn_name, compose) in &node.composes {
+        write_free_compose_fn(out, &indent, fn_name, compose, module_name_path);
+    }
+    for (&sub_name, child) in &node.children {
+        let _ = writeln!(out, "{indent}pub mod {sub_name} {{");
+        let _ = writeln!(out, "{indent}    use super::*;");
+        let _ = writeln!(out);
+        let child_mod_name_path = format!("super::{module_name_path}");
+        write_mod_node(out, child, depth + 1, &child_mod_name_path);
+        let _ = writeln!(out, "{indent}}}");
+        let _ = writeln!(out);
+    }
+}
+
+fn write_free_compose_fn(
+    out: &mut String,
+    indent: &str,
+    fn_name: &str,
+    compose: &CompiledComposeInfo,
+    module_name_path: &str,
+) {
     let mut sig_args = Vec::new();
     let mut val_exprs = Vec::new();
+    let mut clean_names = Vec::new();
     for (param_name, param_ty) in &compose.plain_params {
+        let safe = sanitize_param_ident(param_name);
         let rust_ty = scalar_rust_type(param_ty);
-        sig_args.push(format!("{param_name}: {rust_ty}"));
-        val_exprs.push(rust_to_val_expr(param_name, param_ty));
+        sig_args.push(format!("{safe}: {rust_ty}"));
+        val_exprs.push(rust_to_val_expr(&safe, param_ty));
+        clean_names.push(safe);
     }
     let params = sig_args.join(", ");
     let _ = writeln!(
         out,
-        "pub fn {}({params}) -> impl FnOnce(&mut UiScope<'_>) -> Entity {{",
-        compose.name
+        "{indent}pub fn {fn_name}({params}) -> impl FnOnce(&mut UiScope<'_>) -> Entity {{"
     );
     if val_exprs.is_empty() {
         let _ = writeln!(
             out,
-            "    mirvm::mount(ComposeTarget::named(MODULE_NAME, {:?}))",
+            "{indent}    mirvm::mount(ComposeTarget::named({module_name_path}, {:?}))",
             compose.name
         );
     } else if compose.plain_params.len() <= 4 {
-        let raw_params: Vec<&str> = compose
-            .plain_params
-            .iter()
-            .map(|(n, _)| n.as_str())
-            .collect();
         let _ = writeln!(
             out,
-            "    mirvm::mount((ComposeTarget::named(MODULE_NAME, {:?}), {}))",
+            "{indent}    mirvm::mount((ComposeTarget::named({module_name_path}, {:?}), {}))",
             compose.name,
-            raw_params.join(", ")
+            clean_names.join(", ")
         );
     } else {
         let _ = writeln!(
             out,
-            "    mirvm::mount((ComposeTarget::named(MODULE_NAME, {:?}), [{}]))",
+            "{indent}    mirvm::mount((ComposeTarget::named({module_name_path}, {:?}), [{}]))",
             compose.name,
             val_exprs.join(", ")
         );
     }
-    let _ = writeln!(out, "}}");
+    let _ = writeln!(out, "{indent}}}");
     let _ = writeln!(out);
 }
 
-fn write_instance_compose_method(out: &mut String, compose: &CompiledComposeInfo) {
+fn write_instance_compose_method(
+    out: &mut String,
+    method_name: &str,
+    compose: &CompiledComposeInfo,
+) {
     let _ = writeln!(out);
     let mut sig_args = String::new();
     let mut val_exprs = Vec::new();
+    let mut clean_names = Vec::new();
     for (param_name, param_ty) in &compose.plain_params {
+        let safe = sanitize_param_ident(param_name);
         let rust_ty = scalar_rust_type(param_ty);
-        let _ = write!(sig_args, ", {param_name}: {rust_ty}");
-        val_exprs.push(rust_to_val_expr(param_name, param_ty));
+        let _ = write!(sig_args, ", {safe}: {rust_ty}");
+        val_exprs.push(rust_to_val_expr(&safe, param_ty));
+        clean_names.push(safe);
     }
     let _ = writeln!(
         out,
-        "    pub fn {}(&self{sig_args}) -> impl FnOnce(&mut UiScope<'_>) -> Entity {{",
-        compose.name
+        "    pub fn {method_name}(&self{sig_args}) -> impl FnOnce(&mut UiScope<'_>) -> Entity {{"
     );
     if val_exprs.is_empty() {
         let _ = writeln!(
@@ -230,16 +299,11 @@ fn write_instance_compose_method(out: &mut String, compose: &CompiledComposeInfo
             compose.name
         );
     } else if compose.plain_params.len() <= 4 {
-        let raw_params: Vec<&str> = compose
-            .plain_params
-            .iter()
-            .map(|(n, _)| n.as_str())
-            .collect();
         let _ = writeln!(
             out,
             "        mirvm::mount((self.module_id, {:?}, {}))",
             compose.name,
-            raw_params.join(", ")
+            clean_names.join(", ")
         );
     } else {
         let _ = writeln!(
@@ -266,21 +330,27 @@ fn write_model_handle(out: &mut String, model: &CompiledModelInfo) {
     let _ = writeln!(out, "        self.slot_id");
     let _ = writeln!(out, "    }}");
 
+    let mut used_names: Vec<String> = vec!["slot_id".into()];
+
     for field in &model.fields {
         if field.export_skipped {
             continue;
         }
+        let mut getter = field.name.clone();
+        if used_names.contains(&getter) {
+            getter = format!("field_{getter}");
+        }
+        used_names.push(getter.clone());
         let rust_ty = scalar_rust_type(&field.ty_name);
         let extract = val_to_rust_expr("val", &field.ty_name);
         let _ = writeln!(out);
         let _ = writeln!(
             out,
-            "    pub fn {}<B: Surface, F: RendererFactory<B>>(&self, app: &App<B, F>) -> Result<{rust_ty}, VmError> {{",
-            field.name
+            "    pub fn {getter}<B: Surface, F: RendererFactory<B>>(&self, __mirvm_app: &App<B, F>) -> Result<{rust_ty}, VmError> {{"
         );
         let _ = writeln!(
             out,
-            "        let val = app.read_model_field(self.slot_id, {:?})?;",
+            "        let val = __mirvm_app.read_model_field(self.slot_id, {:?})?;",
             field.name
         );
         let _ = writeln!(out, "        {extract}");
@@ -288,12 +358,18 @@ fn write_model_handle(out: &mut String, model: &CompiledModelInfo) {
     }
 
     for method in &model.methods {
+        let mut fn_name = method.name.clone();
+        if used_names.contains(&fn_name) {
+            fn_name = format!("call_{fn_name}");
+        }
+        used_names.push(fn_name.clone());
         let mut sig_args = String::new();
         let mut val_exprs = Vec::new();
         for (pname, pty) in &method.params {
+            let safe = sanitize_param_ident(pname);
             let rust_ty = scalar_rust_type(pty);
-            let _ = write!(sig_args, ", {pname}: {rust_ty}");
-            val_exprs.push(rust_to_val_expr(pname, pty));
+            let _ = write!(sig_args, ", {safe}: {rust_ty}");
+            val_exprs.push(rust_to_val_expr(&safe, pty));
         }
         let ret_ty = scalar_rust_type(&method.ret_ty_name);
         let ret_extract = val_to_rust_expr("val", &method.ret_ty_name);
@@ -305,12 +381,11 @@ fn write_model_handle(out: &mut String, model: &CompiledModelInfo) {
         let _ = writeln!(out);
         let _ = writeln!(
             out,
-            "    pub fn {}<B: Surface, F: RendererFactory<B>>(&self, app: &mut App<B, F>{sig_args}) -> Result<{ret_ty}, VmError> {{",
-            method.name
+            "    pub fn {fn_name}<B: Surface, F: RendererFactory<B>>(&self, __mirvm_app: &mut App<B, F>{sig_args}) -> Result<{ret_ty}, VmError> {{"
         );
         let _ = writeln!(
             out,
-            "        let val = app.call_model_method(self.module_id, self.slot_id, {:?}, {args_slice})?;",
+            "        let val = __mirvm_app.call_model_method(self.module_id, self.slot_id, {:?}, {args_slice})?;",
             method.name
         );
         let _ = writeln!(out, "        {ret_extract}");
@@ -318,6 +393,14 @@ fn write_model_handle(out: &mut String, model: &CompiledModelInfo) {
     }
 
     let _ = writeln!(out, "}}");
+}
+
+fn sanitize_param_ident(name: &str) -> String {
+    if name == "__mirvm_app" || name == "self" {
+        format!("arg_{name}")
+    } else {
+        name.to_string()
+    }
 }
 
 fn scalar_rust_type(ty_name: &str) -> &'static str {

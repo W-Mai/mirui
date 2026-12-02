@@ -1,14 +1,16 @@
 //! V1 Rust subset denylist checker.
 //!
 //! Rejects constructs that cannot execute inside the `mirvm` sandbox (`unsafe`,
-//! raw pointers, FFI, custom traits, `async`/`await`, `macro_rules!`, direct
-//! `ecs::World` access, custom `#[view]` renderers, explicit lifetimes) with
-//! actionable diagnostics pointing to `#[model(export)]` / `#[resource(export)]`.
+//! raw pointers, FFI, custom traits, `async`/`await`, `macro_rules!`, `static`,
+//! `union`, `dyn`/`impl Trait`, bare `fn` pointers, generics, direct `ecs::World`
+//! access, custom `#[view]` renderers) with actionable diagnostics pointing to
+//! `#[model(export)]` / `#[resource(export)]`.
 
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, ExprAsync, ExprAwait, ExprUnsafe, File, Generics, ItemFn, ItemForeignMod, ItemImpl,
-    ItemMacro, ItemTrait, Path, TypePtr,
+    Attribute, ExprAsync, ExprAwait, ExprClosure, ExprUnsafe, File, Generics, ItemForeignMod,
+    ItemImpl, ItemMacro, ItemStatic, ItemTrait, ItemUnion, ItemUse, Path, Signature, TypeBareFn,
+    TypeImplTrait, TypePtr, TypeTraitObject, UseTree,
 };
 
 use crate::error::CompileError;
@@ -56,6 +58,47 @@ impl<'a> SubsetVisitor<'a> {
             }
         }
     }
+
+    fn check_use_tree(&mut self, tree: &UseTree, prefix: &mut Vec<String>) {
+        match tree {
+            UseTree::Path(p) => {
+                prefix.push(p.ident.to_string());
+                self.check_use_tree(&p.tree, prefix);
+                prefix.pop();
+            }
+            UseTree::Name(n) => {
+                let seg = n.ident.to_string();
+                if seg == "World" && prefix.iter().any(|p| p == "ecs") {
+                    self.deny(
+                        "ecs::World",
+                        "dynamic modules cannot import or access ecs::World directly; use #[model] and #[compose]",
+                    );
+                }
+            }
+            UseTree::Rename(r) => {
+                let seg = r.ident.to_string();
+                if seg == "World" && prefix.iter().any(|p| p == "ecs") {
+                    self.deny(
+                        "ecs::World",
+                        "dynamic modules cannot import or access ecs::World directly; use #[model] and #[compose]",
+                    );
+                }
+            }
+            UseTree::Group(g) => {
+                for item in &g.items {
+                    self.check_use_tree(item, prefix);
+                }
+            }
+            UseTree::Glob(_) => {
+                if prefix.last().is_some_and(|p| p == "ecs") {
+                    self.deny(
+                        "ecs::*",
+                        "dynamic modules cannot glob-import mirui::ecs; use #[model] and #[compose]",
+                    );
+                }
+            }
+        }
+    }
 }
 
 impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
@@ -80,6 +123,30 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
         let _ = node;
     }
 
+    fn visit_type_bare_fn(&mut self, node: &'ast TypeBareFn) {
+        self.deny(
+            "bare fn pointer",
+            "function pointers are outside the V1 dynamic subset; use concrete functions or host bridges",
+        );
+        let _ = node;
+    }
+
+    fn visit_type_trait_object(&mut self, node: &'ast TypeTraitObject) {
+        self.deny(
+            "dyn Trait object",
+            "trait objects are outside the V1 dynamic subset; use concrete enums or host bridges",
+        );
+        let _ = node;
+    }
+
+    fn visit_type_impl_trait(&mut self, node: &'ast TypeImplTrait) {
+        self.deny(
+            "impl Trait type",
+            "impl Trait types are outside the V1 dynamic subset; use concrete types",
+        );
+        let _ = node;
+    }
+
     fn visit_item_foreign_mod(&mut self, node: &'ast ItemForeignMod) {
         self.deny(
             "extern FFI block",
@@ -88,29 +155,62 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
         let _ = node;
     }
 
-    fn visit_item_fn(&mut self, node: &'ast ItemFn) {
-        if node.sig.unsafety.is_some() {
+    fn visit_item_static(&mut self, node: &'ast ItemStatic) {
+        self.deny(
+            "static item",
+            "global statics are disallowed in sandboxed modules (breaks multi-App isolation); use `const` or `#[model]`",
+        );
+        let _ = node;
+    }
+
+    fn visit_item_union(&mut self, node: &'ast ItemUnion) {
+        self.deny(
+            "union item",
+            "unions require unsafe field access and are outside the V1 dynamic subset",
+        );
+        let _ = node;
+    }
+
+    fn visit_item_use(&mut self, node: &'ast ItemUse) {
+        let mut prefix = Vec::new();
+        self.check_use_tree(&node.tree, &mut prefix);
+        visit::visit_item_use(self, node);
+    }
+
+    fn visit_signature(&mut self, sig: &'ast Signature) {
+        if sig.unsafety.is_some() {
             self.deny(
                 "unsafe fn",
                 "move unsafe functions to native host Rust and expose a safe #[resource(export)]",
             );
             return;
         }
-        if node.sig.asyncness.is_some() {
+        if sig.asyncness.is_some() {
             self.deny(
                 "async fn",
                 "async execution belongs on the host; push results into a #[model(export)]",
             );
             return;
         }
-        if node.sig.abi.is_some() {
+        if sig.abi.is_some() {
             self.deny(
                 "extern ABI function",
                 "extern ABI functions must live in native host Rust",
             );
             return;
         }
-        visit::visit_item_fn(self, node);
+        visit::visit_signature(self, sig);
+    }
+
+    fn visit_expr_closure(&mut self, node: &'ast ExprClosure) {
+        if node.asyncness.is_some() {
+            self.deny(
+                "async closure",
+                "async execution belongs on the host; push results into a #[model(export)]",
+            );
+            return;
+        }
+        visit::visit_expr_closure(self, node);
     }
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
@@ -176,6 +276,20 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
             self.deny(
                 "explicit lifetime parameter",
                 "dynamic module types must be self-contained values without borrowed lifetimes",
+            );
+            return;
+        }
+        if node.type_params().next().is_some() {
+            self.deny(
+                "generic type parameter",
+                "generic type parameters are outside the V1 dynamic subset; use concrete types",
+            );
+            return;
+        }
+        if node.const_params().next().is_some() {
+            self.deny(
+                "const generic parameter",
+                "const generic parameters are outside the V1 dynamic subset",
             );
             return;
         }
