@@ -222,6 +222,12 @@ impl Lowerer {
                     "AUTO" => {
                         return Ok(ConstValue::Scalar(Val::dimension_auto(), ExprTy::Dimension));
                     }
+                    "FULL" => {
+                        return Ok(ConstValue::Scalar(
+                            Val::dimension_percent(Fixed::from_int(100)),
+                            ExprTy::Dimension,
+                        ));
+                    }
                     "ZERO" => {
                         return Ok(ConstValue::Scalar(
                             Val::dimension_px_fixed(Fixed::ZERO),

@@ -85,8 +85,14 @@ impl Telemetry {
 #[compose(export)]
 pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
-        Column (style: PANEL_CARD, frame: (332, 232)) {
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+        Column (
+            id: "hud",
+            style: PANEL_CARD,
+            width: Dimension::FULL,
+            grow: 1,
+            justify: JustifyContent::SpaceBetween
+        ) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 8, align: AlignItems::Center) {
                     Image (src: "emblem_img", frame: (22, 22))
                     Column (gap: 1) {
@@ -124,11 +130,15 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::FlexEnd) {
                     Text (
                         capacity: 12,
-                        font_size: 34,
+                        font_size: @(id(hud).width) {
+                            if hud.width < Fixed::from_int(280) { 24_u16 }
+                            else if hud.width > Fixed::from_int(440) { 44_u16 }
+                            else { 34_u16 }
+                        },
                         text_color: ColorToken::OnSurface,
                         ${ format_args!("{:04}", state.rpm()) }
                     )
@@ -150,11 +160,12 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Column (style: GAUGE_WELL, width: 304, height: 24) {
-                Row (gap: 3, align: AlignItems::Center) {
+            Column (style: GAUGE_WELL, width: Dimension::FULL, height: 26) {
+                Row (width: Dimension::FULL, height: Dimension::FULL, gap: 3, align: AlignItems::Center) {
                     walk 0..14 with idx {
                         Column (
-                            frame: (18, 14),
+                            grow: 1,
+                            height: Dimension::FULL,
                             border_radius: 3,
                             bg_color: ${
                                 if state.rpm() >= (idx + 1) * 600 {
@@ -168,19 +179,19 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: 304, gap: 8) {
-                Button (style: BTN_PRIMARY, frame: (116, 30), capacity: 16, "+400 RPM") on Tap {
+            Row (width: Dimension::FULL, gap: 8) {
+                Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+400 RPM") on Tap {
                     state.rev(400);
                 }
-                Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Mode") on Tap {
+                Button (style: BTN_NEUTRAL, grow: 1.0, height: 32, capacity: 12, "Mode") on Tap {
                     state.cycle_mode();
                 }
-                Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Reset") on Tap {
+                Button (style: BTN_GHOST, grow: 0.9, height: 32, capacity: 12, "Reset") on Tap {
                     state.reset();
                 }
             }
 
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::Center) {
                     Image (src: "bolt_vec", frame: (14, 14), color: ColorToken::Primary)
                     Text (font: FontToken::custom("hud_mono"), font_size: 10, text_color: ColorToken::OnSurfaceVariant, "hud_mono + bolt_vec")
@@ -279,8 +290,14 @@ impl Telemetry {
 #[compose(export)]
 pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
-        Column (style: PANEL_CARD, frame: (332, 232)) {
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+        Column (
+            id: "hud",
+            style: PANEL_CARD,
+            width: Dimension::FULL,
+            grow: 1,
+            justify: JustifyContent::SpaceBetween
+        ) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 8, align: AlignItems::Center) {
                     Image (src: "track_emblem", frame: (22, 22))
                     Column (gap: 1) {
@@ -310,11 +327,15 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::FlexEnd) {
                     Text (
                         capacity: 12,
-                        font_size: 34,
+                        font_size: @(id(hud).width) {
+                            if hud.width < Fixed::from_int(280) { 24_u16 }
+                            else if hud.width > Fixed::from_int(440) { 44_u16 }
+                            else { 34_u16 }
+                        },
                         text_color: ColorToken::OnSurface,
                         ${ format_args!("{:04}", state.rpm()) }
                     )
@@ -336,11 +357,12 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Column (style: GAUGE_WELL, width: 304, height: 24) {
-                Row (gap: 3, align: AlignItems::Center) {
+            Column (style: GAUGE_WELL, width: Dimension::FULL, height: 26) {
+                Row (width: Dimension::FULL, height: Dimension::FULL, gap: 3, align: AlignItems::Center) {
                     walk 0..14 with idx {
                         Column (
-                            frame: (18, 14),
+                            grow: 1,
+                            height: Dimension::FULL,
                             border_radius: 3,
                             bg_color: ${
                                 if state.rpm() >= (idx + 1) * 600 {
@@ -354,19 +376,19 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: 304, gap: 8) {
-                Button (style: BTN_PRIMARY, frame: (116, 30), capacity: 16, "+600 REV") on Tap {
+            Row (width: Dimension::FULL, gap: 8) {
+                Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+600 REV") on Tap {
                     state.rev(600);
                 }
-                Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Map") on Tap {
+                Button (style: BTN_NEUTRAL, grow: 1.0, height: 32, capacity: 12, "Map") on Tap {
                     state.cycle_mode();
                 }
-                Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Zero") on Tap {
+                Button (style: BTN_GHOST, grow: 0.9, height: 32, capacity: 12, "Zero") on Tap {
                     state.reset();
                 }
             }
 
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::Center) {
                     Image (src: "bolt_vec", frame: (14, 14), color: ColorToken::Success)
                     Text (font: FontToken::custom("hud_mono"), font_size: 10, text_color: ColorToken::OnSurfaceVariant, "Apex Crest + hud_mono")

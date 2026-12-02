@@ -102,8 +102,14 @@ impl Telemetry {
 #[compose(export)]
 pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
-        Column (style: PANEL_CARD, frame: (332, 232)) {
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+        Column (
+            id: "hud",
+            style: PANEL_CARD,
+            width: Dimension::FULL,
+            grow: 1,
+            justify: JustifyContent::SpaceBetween
+        ) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 8, align: AlignItems::Center) {
                     Image (src: "emblem_img", frame: (22, 22))
                     Column (gap: 1) {
@@ -141,11 +147,15 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::FlexEnd) {
                     Text (
                         capacity: 12,
-                        font_size: 34,
+                        font_size: @(id(hud).width) {
+                            if hud.width < Fixed::from_int(280) { 24_u16 }
+                            else if hud.width > Fixed::from_int(440) { 44_u16 }
+                            else { 34_u16 }
+                        },
                         text_color: ColorToken::OnSurface,
                         \${ format_args!("{:04}", state.rpm()) }
                     )
@@ -167,11 +177,12 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Column (style: GAUGE_WELL, width: 304, height: 24) {
-                Row (gap: 3, align: AlignItems::Center) {
+            Column (style: GAUGE_WELL, width: Dimension::FULL, height: 26) {
+                Row (width: Dimension::FULL, height: Dimension::FULL, gap: 3, align: AlignItems::Center) {
                     walk 0..14 with idx {
                         Column (
-                            frame: (18, 14),
+                            grow: 1,
+                            height: Dimension::FULL,
                             border_radius: 3,
                             bg_color: \${
                                 if state.rpm() >= (idx + 1) * 600 {
@@ -185,19 +196,19 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: 304, gap: 8) {
-                Button (style: BTN_PRIMARY, frame: (116, 30), capacity: 16, "+400 RPM") on Tap {
+            Row (width: Dimension::FULL, gap: 8) {
+                Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+400 RPM") on Tap {
                     state.rev(400);
                 }
-                Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Mode") on Tap {
+                Button (style: BTN_NEUTRAL, grow: 1.0, height: 32, capacity: 12, "Mode") on Tap {
                     state.cycle_mode();
                 }
-                Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Reset") on Tap {
+                Button (style: BTN_GHOST, grow: 0.9, height: 32, capacity: 12, "Reset") on Tap {
                     state.reset();
                 }
             }
 
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::Center) {
                     Image (src: "bolt_vec", frame: (14, 14), color: ColorToken::Primary)
                     Text (font: FontToken::custom("hud_mono"), font_size: 10, text_color: ColorToken::OnSurfaceVariant, "hud_mono + bolt_vec")
@@ -302,8 +313,14 @@ impl Telemetry {
 #[compose(export)]
 pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
-        Column (style: PANEL_CARD, frame: (332, 232)) {
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+        Column (
+            id: "hud",
+            style: PANEL_CARD,
+            width: Dimension::FULL,
+            grow: 1,
+            justify: JustifyContent::SpaceBetween
+        ) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 8, align: AlignItems::Center) {
                     Image (src: "track_emblem", frame: (22, 22))
                     Column (gap: 1) {
@@ -333,11 +350,15 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::FlexEnd) {
                     Text (
                         capacity: 12,
-                        font_size: 34,
+                        font_size: @(id(hud).width) {
+                            if hud.width < Fixed::from_int(280) { 24_u16 }
+                            else if hud.width > Fixed::from_int(440) { 44_u16 }
+                            else { 34_u16 }
+                        },
                         text_color: ColorToken::OnSurface,
                         \${ format_args!("{:04}", state.rpm()) }
                     )
@@ -359,11 +380,12 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Column (style: GAUGE_WELL, width: 304, height: 24) {
-                Row (gap: 3, align: AlignItems::Center) {
+            Column (style: GAUGE_WELL, width: Dimension::FULL, height: 26) {
+                Row (width: Dimension::FULL, height: Dimension::FULL, gap: 3, align: AlignItems::Center) {
                     walk 0..14 with idx {
                         Column (
-                            frame: (18, 14),
+                            grow: 1,
+                            height: Dimension::FULL,
                             border_radius: 3,
                             bg_color: \${
                                 if state.rpm() >= (idx + 1) * 600 {
@@ -377,19 +399,19 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
 
-            Row (width: 304, gap: 8) {
-                Button (style: BTN_PRIMARY, frame: (116, 30), capacity: 16, "+600 REV") on Tap {
+            Row (width: Dimension::FULL, gap: 8) {
+                Button (style: BTN_PRIMARY, grow: 1.4, height: 32, capacity: 16, "+600 REV") on Tap {
                     state.rev(600);
                 }
-                Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Map") on Tap {
+                Button (style: BTN_NEUTRAL, grow: 1.0, height: 32, capacity: 12, "Map") on Tap {
                     state.cycle_mode();
                 }
-                Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Zero") on Tap {
+                Button (style: BTN_GHOST, grow: 0.9, height: 32, capacity: 12, "Zero") on Tap {
                     state.reset();
                 }
             }
 
-            Row (width: 304, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::Center) {
                     Image (src: "bolt_vec", frame: (14, 14), color: ColorToken::Success)
                     Text (font: FontToken::custom("hud_mono"), font_size: 10, text_color: ColorToken::OnSurfaceVariant, "Apex Crest + hud_mono")
@@ -432,7 +454,9 @@ impl Counter {
 pub fn panel(state: model!(Counter)) -> Entity {
     ui! {
         Column (
-            frame: (332, 232),
+            id: "counter_card",
+            width: Dimension::FULL,
+            grow: 1,
             padding: 18,
             gap: 14,
             align: AlignItems::Center,
@@ -444,13 +468,18 @@ pub fn panel(state: model!(Counter)) -> Entity {
             Text (font_size: 12, text_color: ColorToken::OnSurfaceVariant, "LIVE MIRVM COUNTER")
             Text (
                 capacity: 12,
-                font_size: 42,
+                font_size: @(id(counter_card).width) {
+                    if counter_card.width < Fixed::from_int(260) { 30_u16 }
+                    else if counter_card.width > Fixed::from_int(420) { 54_u16 }
+                    else { 42_u16 }
+                },
                 text_color: \${ if state.count() < 0 { ColorToken::Error } else { ColorToken::Primary } },
                 \${ format_args!("{:+}", state.count()) }
             )
-            Row (gap: 8) {
+            Row (width: Dimension::FULL, gap: 8) {
                 Button (
-                    frame: (86, 32),
+                    grow: 1,
+                    height: 34,
                     border_radius: 8,
                     normal_color: ColorToken::SurfaceVariant,
                     pressed_color: ColorToken::Outline,
@@ -460,7 +489,8 @@ pub fn panel(state: model!(Counter)) -> Entity {
                     state.add(-1);
                 }
                 Button (
-                    frame: (96, 32),
+                    grow: 1.3,
+                    height: 34,
                     border_radius: 8,
                     normal_color: ColorToken::Primary,
                     pressed_color: ColorToken::Secondary,
@@ -470,7 +500,8 @@ pub fn panel(state: model!(Counter)) -> Entity {
                     state.add(5);
                 }
                 Button (
-                    frame: (76, 32),
+                    grow: 1,
+                    height: 34,
                     border_radius: 8,
                     normal_color: ColorToken::Surface,
                     pressed_color: ColorToken::SurfaceVariant,
@@ -549,6 +580,7 @@ const canvas = ref(null);
 const editorEl = ref(null);
 
 const expanded = ref(false);
+const placeholderHeight = ref(0);
 const split = ref(54);
 const activePreset = ref('telemetry');
 const activeTab = ref('code'); // 'code' | 'bind' | 'inspect'
@@ -591,6 +623,7 @@ let rafId;
 let generation = 0;
 let detachFrame;
 let dividerPointer;
+let expandAnim;
 
 const currentPresetObj = computed(() => PRESETS.find(p => p.id === activePreset.value) || PRESETS[0]);
 const sourceLines = computed(() => source.value.split('\n'));
@@ -718,20 +751,72 @@ function toggleLocale() {
   }
 }
 
-function setExpanded(next) {
+async function setExpanded(next, animate = true) {
+  if (expanded.value === next) return;
+  const el = workspace.value;
+  const reduced = typeof window !== 'undefined'
+    && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  const shouldAnimate = animate && !reduced && el && typeof el.animate === 'function';
+
+  expandAnim?.cancel();
+  expandAnim = undefined;
+
+  const first = el ? el.getBoundingClientRect() : null;
+  if (next && first) {
+    placeholderHeight.value = Math.round(first.height);
+  }
+
   expanded.value = next;
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('mv-lock-scroll', next);
   }
-  if (next && workspace.value) {
-    workspace.value.style.removeProperty('--preview-width');
-    workspace.value.style.removeProperty('--preview-height');
+  if (el) {
+    el.style.removeProperty('--preview-width');
+    el.style.removeProperty('--preview-height');
   }
+
+  await nextTick();
   if (playground && rafId === undefined) draw();
+
+  if (shouldAnimate && first && el) {
+    const last = el.getBoundingClientRect();
+    const dx = first.left - last.left;
+    const dy = first.top - last.top;
+    const sx = first.width / Math.max(1, last.width);
+    const sy = first.height / Math.max(1, last.height);
+    el.style.transformOrigin = 'top left';
+    el.style.willChange = 'transform, border-radius';
+    expandAnim = el.animate(
+      [
+        {
+          transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
+          borderRadius: next ? '16px' : '0px',
+          opacity: 0.94,
+        },
+        {
+          transform: 'translate(0px, 0px) scale(1, 1)',
+          borderRadius: next ? '0px' : '16px',
+          opacity: 1,
+        },
+      ],
+      {
+        duration: next ? 320 : 260,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      },
+    );
+    expandAnim.onfinish = expandAnim.oncancel = () => {
+      el.style.transformOrigin = '';
+      el.style.willChange = '';
+      expandAnim = undefined;
+      if (!expanded.value) placeholderHeight.value = 0;
+    };
+  } else if (!next) {
+    placeholderHeight.value = 0;
+  }
 }
 
 function toggleExpanded() {
-  setExpanded(!expanded.value);
+  setExpanded(!expanded.value, true);
 }
 
 // Split pane divider dragging (same interaction as TutorialWorkspace)
@@ -940,7 +1025,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  setExpanded(false);
+  expandAnim?.cancel();
+  setExpanded(false, false);
   document.removeEventListener('visibilitychange', onVisibilityChange);
   window.removeEventListener('keydown', onGlobalKeydown);
   detachFrame?.();
@@ -949,12 +1035,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section
-    ref="workspace"
-    class="lesson-workspace mv-studio"
-    :class="{ 'mv-expanded': expanded }"
-    :aria-label="zh ? 'mircc + mirvm 交互式沙箱' : 'Interactive mircc + mirvm Playground'"
-  >
+  <div class="mv-host" :style="{ minHeight: placeholderHeight ? placeholderHeight + 'px' : undefined }">
+    <Transition name="mv-scrim">
+      <div v-if="expanded" class="mv-scrim" aria-hidden="true"></div>
+    </Transition>
+    <section
+      ref="workspace"
+      class="lesson-workspace mv-studio"
+      :class="{ 'mv-expanded': expanded }"
+      :aria-label="zh ? 'mircc + mirvm 交互式沙箱' : 'Interactive mircc + mirvm Playground'"
+    >
     <header class="lesson-tools mv-tools">
       <div class="lesson-meta">
         <span class="lesson-badge">LIVE WASM · mircc → mirvm</span>
@@ -1254,7 +1344,8 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </footer>
-  </section>
+    </section>
+  </div>
 </template>
 
 <style>
@@ -1264,11 +1355,34 @@ html.mv-lock-scroll {
 </style>
 
 <style scoped>
+.mv-host {
+  position: relative;
+  margin: 22px 0 30px;
+}
+
+.mv-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 199;
+  background: rgba(10, 12, 18, 0.52);
+  backdrop-filter: blur(6px);
+}
+
+.mv-scrim-enter-active,
+.mv-scrim-leave-active {
+  transition: opacity 260ms ease;
+}
+
+.mv-scrim-enter-from,
+.mv-scrim-leave-to {
+  opacity: 0;
+}
+
 .mv-studio {
   --preview-height: clamp(320px, 46vh, 420px);
   display: flex;
   flex-direction: column;
-  margin: 22px 0 30px;
+  margin: 0;
 }
 
 .mv-studio.mv-expanded {

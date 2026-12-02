@@ -227,8 +227,8 @@ fn stage_shell(target: String) -> Entity {
         Column (
             width: Dimension::FULL,
             height: Dimension::FULL,
-            padding: 16,
-            align: AlignItems::Center,
+            padding: 14,
+            align: AlignItems::Stretch,
             justify: JustifyContent::Center,
             bg_color: ColorToken::SurfaceVariant
         ) {
@@ -597,5 +597,71 @@ mod tests {
         let json = recovered.to_json();
         assert!(json.contains("\"ok\":true"));
         assert!(json.contains("\"UI_TREE\""));
+    }
+
+    #[test]
+    fn hud_panel_adapts_layout_and_font_size_to_viewport_width() {
+        use mirui::ui::{ComputedRect, FontSize};
+
+        let mut narrow_host =
+            PlaygroundHost::new(App::headless(260, 240), false).expect("narrow boot");
+        let mut wide_host = PlaygroundHost::new(App::headless(540, 360), false).expect("wide boot");
+        // Second step settles responsive @(id(hud).width) bindings after initial layout pass.
+        narrow_host.app.step();
+        wide_host.app.step();
+
+        let narrow_hud = narrow_host.app.world.find_by_id("hud").expect("narrow hud");
+        let wide_hud = wide_host.app.world.find_by_id("hud").expect("wide hud");
+
+        let narrow_w = narrow_host
+            .app
+            .world
+            .get::<ComputedRect>(narrow_hud)
+            .expect("narrow rect")
+            .0
+            .w
+            .to_int();
+        let wide_w = wide_host
+            .app
+            .world
+            .get::<ComputedRect>(wide_hud)
+            .expect("wide rect")
+            .0
+            .w
+            .to_int();
+
+        assert!(
+            (210..=240).contains(&narrow_w),
+            "narrow_w={narrow_w} should fill 260px viewport minus padding"
+        );
+        assert!(
+            (490..=520).contains(&wide_w),
+            "wide_w={wide_w} should fill 540px viewport minus padding"
+        );
+
+        let find_rpm_font = |world: &mirui::ecs::World, root: Entity| -> Option<FontSize> {
+            let i18n = world.resource::<I18n>();
+            let mut stack = vec![root];
+            while let Some(e) = stack.pop() {
+                if let Some(t) = world.get::<Text>(e)
+                    && t.resolve(i18n) == "4800"
+                {
+                    return world.get::<Style>(e).map(|s| s.font_size);
+                }
+                if let Some(children) = world.get::<Children>(e) {
+                    stack.extend(children.0.iter().copied());
+                }
+            }
+            None
+        };
+
+        assert_eq!(
+            find_rpm_font(&narrow_host.app.world, narrow_host.root),
+            Some(FontSize::pixels(24))
+        );
+        assert_eq!(
+            find_rpm_font(&wide_host.app.world, wide_host.root),
+            Some(FontSize::pixels(44))
+        );
     }
 }
