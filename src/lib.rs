@@ -245,6 +245,10 @@ pub use mirui_macros::{
 /// - [`prelude::draw`] for emitting [`DrawCommand`][render::DrawCommand]s
 ///   from a custom widget view
 pub mod prelude {
+    pub use crate::anim::{
+        Animatable, BOUNCY, INTERACTIVE, MotionPolicy, SMOOTH, SNAPPY, Transition, with_transition,
+        without_animation,
+    };
     pub use crate::app::{App, EventCapacity, RendererFactory};
     pub use crate::core::reactive::{Computed, Effect, Signal};
     pub use crate::ecs::{CommandCapacity, Component, Entity, IntoBundle, MonoClock};

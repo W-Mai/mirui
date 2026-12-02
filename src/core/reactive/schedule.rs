@@ -8,6 +8,7 @@ use super::{
     VisualInvalidation, WorldGuard, reclaim_dead_effects, register_graph_owner,
     release_graph_owner, run_effect, with_reactive,
 };
+use crate::anim::TransitionOverride;
 use crate::ecs::world::WorldId;
 use crate::ecs::{Entity, World};
 
@@ -209,6 +210,7 @@ pub(crate) fn wake_entity_effects(
     world: &World,
     contains: impl Fn(Entity) -> bool,
     accepts: impl Fn(BindingRole) -> bool,
+    transition: TransitionOverride,
 ) {
     with_reactive(|runtime| {
         if let Some(effects) = runtime.effect_index.entity_effects(world.id()) {
@@ -223,7 +225,7 @@ pub(crate) fn wake_entity_effects(
                 if included {
                     let effect = runtime.effects[&id].borrow();
                     if accepts(effect.role) {
-                        PendingEffect::enqueue(&mut runtime.dirty_effects, id, &effect);
+                        PendingEffect::enqueue(&mut runtime.dirty_effects, id, &effect, transition);
                     }
                 }
             }
@@ -240,7 +242,7 @@ pub(crate) fn wake_entity_effects(
                 && accepts(effect.role)
                 && effect.owner_entity.is_some_and(&contains)
             {
-                PendingEffect::enqueue(&mut runtime.dirty_effects, id, &effect);
+                PendingEffect::enqueue(&mut runtime.dirty_effects, id, &effect, transition);
             }
         }
     });

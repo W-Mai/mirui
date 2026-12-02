@@ -8,7 +8,7 @@ use crate::ui::{Hidden, Style};
 #[test]
 fn position_motion_reuses_layout_without_losing_children_or_painted_damage() {
     for config in [
-        Transition::from(BOUNCY),
+        BOUNCY,
         crate::anim::TweenConfig::new(160, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, root, source, follower) = fixture();
@@ -61,7 +61,7 @@ fn size_motion_keeps_layout_invalidation_and_resolves_percentage_children() {
     app.world
         .get_mut::<FollowBounds>(follower)
         .unwrap()
-        .transition = Some(SMOOTH.into());
+        .transition = Some(SMOOTH);
     app.render().unwrap();
     app.world.get_mut::<Style>(source).unwrap().layout.width = Dimension::px(12);
     app.world.invalidate(source);
@@ -92,7 +92,7 @@ fn scheduler_follows_motion_storage_presence_without_spurious_completions() {
     app.world
         .get_mut::<FollowBounds>(follower)
         .unwrap()
-        .transition = Some(SMOOTH.into());
+        .transition = Some(SMOOTH);
     for expected in [1, 2] {
         assert!(prepare(&mut app.world, follower));
         scheduler.run_all(&mut app.world).unwrap();
@@ -155,10 +155,7 @@ fn tween_following_preserves_progress_across_layout_preparations_and_reconfigura
     app.world.get_mut::<Style>(source).unwrap().layout.left = Dimension::px(4);
     app.world.invalidate(source);
     app.render_dirty().unwrap();
-    for config in [
-        Transition::from(BOUNCY),
-        TweenConfig::new(250, &ease::IN_OUT_CUBIC).into(),
-    ] {
+    for config in [BOUNCY, TweenConfig::new(250, &ease::IN_OUT_CUBIC).into()] {
         app.tick();
         app.render_dirty().unwrap();
         let before = rect(&app, follower);
@@ -190,14 +187,14 @@ fn first_placement_is_immediate_and_registered_motion_matches_shared_spring() {
     app.world
         .get_mut::<FollowBounds>(follower)
         .unwrap()
-        .transition = Some(SMOOTH.into());
+        .transition = Some(SMOOTH);
     app.render().unwrap();
     assert_eq!(rect(&app, follower), rect(&app, source));
     app.world.get_mut::<Style>(source).unwrap().layout.left = Dimension::px(24);
     app.world.invalidate(source);
     app.render_dirty().unwrap();
     assert_eq!(rect(&app, follower).x, Fixed::from_int(16));
-    let mut expected = Spring::preset((-54).into(), (-34).into(), SMOOTH);
+    let mut expected = Spring::preset((-54).into(), (-34).into(), SMOOTH.as_spring().unwrap());
     for _ in 0..160 {
         app.tick();
         expected.tick(16);
@@ -220,7 +217,7 @@ fn retarget_keeps_velocity_and_dirty_pixels_match_full_frames() {
     app.world
         .get_mut::<FollowBounds>(follower)
         .unwrap()
-        .transition = Some(BOUNCY.into());
+        .transition = Some(BOUNCY);
     app.render().unwrap();
     app.world.get_mut::<Style>(source).unwrap().layout.left = Dimension::px(24);
     app.world.invalidate(source);
@@ -242,7 +239,7 @@ fn retarget_keeps_velocity_and_dirty_pixels_match_full_frames() {
         panic!("expected spring")
     };
     assert_eq!(actual.velocity, expected.velocity);
-    expected.retarget((-62).into(), Some(BOUNCY));
+    expected.retarget((-62).into(), Some(BOUNCY.as_spring().unwrap()));
     for _ in 0..120 {
         app.tick();
         expected.tick(16);
@@ -270,7 +267,7 @@ fn retarget_keeps_velocity_and_dirty_pixels_match_full_frames() {
 #[test]
 fn hidden_recovery_and_disabling_motion_do_not_replay_stale_bounds() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, _, source, follower) = fixture();
@@ -292,7 +289,7 @@ fn hidden_recovery_and_disabling_motion_do_not_replay_stale_bounds() {
             None,
             Some(Transition::from(SpringConfig {
                 duration_ms: 0,
-                ..SMOOTH
+                ..SMOOTH.as_spring().unwrap()
             })),
             Some(crate::anim::TweenConfig::new(0, &crate::anim::ease::LINEAR).into()),
         ] {
@@ -313,7 +310,7 @@ fn hidden_recovery_and_disabling_motion_do_not_replay_stale_bounds() {
 #[test]
 fn prepared_animation_reuses_storage_and_static_followers_have_no_motion_state() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, _, source, follower) = fixture();
@@ -349,7 +346,7 @@ fn bouncy_sizes_remain_nonnegative_and_input_uses_displayed_bounds() {
     app.world
         .get_mut::<FollowBounds>(follower)
         .unwrap()
-        .transition = Some(BOUNCY.into());
+        .transition = Some(BOUNCY);
     app.render().unwrap();
     app.world.get_mut::<Style>(source).unwrap().layout.width = Dimension::px(1);
     app.world.invalidate(source);

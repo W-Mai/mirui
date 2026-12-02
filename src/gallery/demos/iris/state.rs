@@ -195,7 +195,7 @@ pub(super) fn opening(stop: Fixed) -> Fixed {
 
 /// A motion already resting at `value`.
 fn resting(value: Fixed) -> Motion {
-    Spring::preset(value, value, SMOOTH).into()
+    Spring::preset(value, value, SMOOTH.as_spring().unwrap()).into()
 }
 
 #[crate::model]
@@ -302,7 +302,7 @@ impl IrisState {
         ];
         for kind in kinds {
             if let Some(cue) = latest(now, kind) {
-                self.apply(cue, Some(SMOOTH.into()));
+                self.apply(cue, Some(SMOOTH));
             }
         }
     }
@@ -348,7 +348,7 @@ impl IrisState {
             self.exposure_mode = ExposureMode::Aperture;
         }
         let target = value.max(Fixed::ZERO).min(Fixed::from_int(MAX_STOP));
-        Transition::from(INTERACTIVE).retarget(&mut self.aperture, target);
+        INTERACTIVE.retarget(&mut self.aperture, target);
     }
 
     pub fn select_exposure(&mut self, mode: ExposureMode) {
@@ -403,13 +403,13 @@ impl IrisState {
             self.closing = false;
             self.shots = self.shots.wrapping_add(1);
             self.shutter = Tween::preset(Fixed::ONE, Fixed::ZERO, SHUTTER_OPEN).into();
-            Transition::from(BOUNCY).retarget(&mut self.notice_motion, Fixed::ZERO);
+            BOUNCY.retarget(&mut self.notice_motion, Fixed::ZERO);
             self.notice_hold = NOTICE_HOLD_MS;
         }
         if self.notice_hold > 0 {
             self.notice_hold = self.notice_hold.saturating_sub(dt);
             if self.notice_hold == 0 {
-                Transition::from(SMOOTH).retarget(&mut self.notice_motion, NOTICE_PARKED);
+                SMOOTH.retarget(&mut self.notice_motion, NOTICE_PARKED);
             }
         }
         self.notice_motion.tick(dt);

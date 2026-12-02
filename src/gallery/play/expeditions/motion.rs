@@ -86,7 +86,7 @@ impl BoardMotion {
         commands.insert(
             board,
             Bump(
-                Spring::preset(Fixed::ZERO, Fixed::ZERO, SNAPPY)
+                Spring::preset(Fixed::ZERO, Fixed::ZERO, SNAPPY.as_spring().unwrap())
                     .with_velocity(Fixed::from_int(BUMP_SPEED))
                     .into(),
             ),
@@ -161,7 +161,7 @@ impl ResultStars {
 }
 
 fn star_pop() -> Motion {
-    Spring::preset(Fixed::ZERO, Fixed::ONE, BOUNCY).into()
+    Spring::preset(Fixed::ZERO, Fixed::ONE, BOUNCY.as_spring().unwrap()).into()
 }
 
 /// Pops the stars of a result card in, one after another, `earned` of them

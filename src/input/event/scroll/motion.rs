@@ -80,7 +80,7 @@ impl ScrollAnimation {
         let steps = dt_ms.div_ceil(16).max(1);
         let dt = Fixed64::from_ratio(i64::from(dt_ms), 1000 * i64::from(steps));
         let omega = Fixed64::from_fixed(Fixed::PI) * Fixed64::from_int(2000)
-            / Fixed64::from_int(i64::from(SMOOTH.duration_ms));
+            / Fixed64::from_int(i64::from(SMOOTH.duration_ms()));
         let decay = Self::decay(omega, dt);
         for _ in 0..steps {
             let region = Region::at(self.position, max);

@@ -7,7 +7,7 @@ use crate::anim::{Spring, SpringConfig, Tween, TweenConfig, ease};
 use crate::types::Fixed;
 
 /// A quarter turn that clicks into place.
-const TURN: SpringConfig = crate::anim::SNAPPY;
+const TURN: SpringConfig = crate::anim::SNAPPY.as_spring().unwrap();
 /// A short, hard wobble.
 const SHAKE: SpringConfig = SpringConfig {
     duration_ms: 240,

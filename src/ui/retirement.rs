@@ -83,6 +83,7 @@ pub fn despawn_subtree(world: &mut World, entity: Entity) {
             map.remove(name.as_str());
         }
         crate::core::reactive::cleanup_effects_for(world, current);
+        crate::anim::PropertyAnimationPool::retire_entity(world, current);
         world.despawn(current);
         if current == entity {
             break;

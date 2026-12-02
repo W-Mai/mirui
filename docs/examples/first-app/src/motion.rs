@@ -64,7 +64,7 @@ pub(crate) fn indicator_transition(reduced: bool) -> Transition {
     if reduced {
         progress_transition(true)
     } else {
-        INTERACTIVE.into()
+        INTERACTIVE
     }
 }
 

@@ -106,6 +106,7 @@ fn clear_hidden_root(
 /// Main application entry point — ties World + Surface + Renderer factory together
 pub struct App<B: Surface, F: RendererFactory<B> = SwRendererFactory> {
     pub world: World,
+    property_animation_registered: bool,
     pub backend: B,
     pub factory: F,
     pub root: Option<Entity>,
@@ -266,6 +267,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         #[cfg(feature = "std")]
         install_default_log_sink_once();
         let mut world = World::new();
+        world.insert_resource(crate::anim::MotionPolicy::default());
         world.insert_resource(alloc::rc::Rc::new(crate::core::reactive::PaintWake::new()));
         crate::input::event::hit_test::prepare_geometry_tracking(&mut world);
         world.insert_resource(ScrollDragState::default());
@@ -296,6 +298,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         crate::input::event::runtime::initialize(&mut world);
         Self {
             world,
+            property_animation_registered: false,
             backend,
             factory,
             root: None,
@@ -746,7 +749,37 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.with_widgets(ViewRegistry::with_builtins())
     }
 
+    pub fn set_motion_policy(&mut self, policy: crate::anim::MotionPolicy) {
+        if let Some(installed) = self.world.resource_mut::<crate::anim::MotionPolicy>() {
+            *installed = policy;
+        } else {
+            self.world.insert_resource(policy);
+        }
+        if policy == crate::anim::MotionPolicy::Reduced {
+            crate::anim::PropertyAnimationPool::snap_reduced(&mut self.world);
+        }
+    }
+
+    pub fn motion_policy(&self) -> crate::anim::MotionPolicy {
+        self.world
+            .resource::<crate::anim::MotionPolicy>()
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub fn with_default_systems(&mut self) -> &mut Self {
+        if !self.property_animation_registered {
+            if self
+                .world
+                .resource::<crate::anim::PropertyAnimationPool>()
+                .is_none()
+            {
+                self.world
+                    .insert_resource(crate::anim::PropertyAnimationPool::default());
+            }
+            self.add_system(crate::anim::PropertyAnimationPool::system());
+            self.property_animation_registered = true;
+        }
         self.add_system(crate::anim::sync_delta_time_ms::system());
         self.add_system(crate::core::timer::timer_system::system());
         self.add_system(crate::core::i18n::i18n_dirty_system::system());

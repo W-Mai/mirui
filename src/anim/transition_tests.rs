@@ -24,10 +24,7 @@ fn transition_dispatches_to_the_existing_tween() {
 
 #[test]
 fn kind_switches_start_at_the_displayed_value_and_finish() {
-    for configs in [
-        [Transition::from(TWEEN), BOUNCY.into()],
-        [BOUNCY.into(), TWEEN.into()],
-    ] {
+    for configs in [[Transition::from(TWEEN), BOUNCY], [BOUNCY, TWEEN.into()]] {
         let mut motion = configs[0].motion(Fixed::ZERO, 100.into());
         motion.tick(80);
         let value = motion.value();
@@ -51,7 +48,7 @@ fn immediate_configs_finish_at_construction_and_redirection() {
         Transition::from(TweenConfig::new(0, &ease::LINEAR)),
         SpringConfig {
             duration_ms: 0,
-            ..BOUNCY
+            ..BOUNCY.as_spring().unwrap()
         }
         .into(),
     ] {
@@ -59,7 +56,7 @@ fn immediate_configs_finish_at_construction_and_redirection() {
         let direct = config.motion(Fixed::ZERO, 100.into());
         assert!(direct.is_done());
         assert_eq!(direct.value(), 100);
-        for initial in [Transition::from(TWEEN), BOUNCY.into()] {
+        for initial in [Transition::from(TWEEN), BOUNCY] {
             let mut motion = initial.motion(Fixed::ZERO, 100.into());
             motion.tick(16);
             config.retarget(&mut motion, (-40).into());
@@ -74,9 +71,10 @@ fn immediate_configs_finish_at_construction_and_redirection() {
 
 #[test]
 fn spring_reconfiguration_retains_motion_even_at_a_target_crossing() {
-    let spring = Spring::preset(Fixed::ONE, Fixed::ONE, BOUNCY).with_velocity(10.into());
+    let spring = Spring::preset(Fixed::ONE, Fixed::ONE, BOUNCY.as_spring().unwrap())
+        .with_velocity(10.into());
     let mut motion: Motion = spring.into();
-    Transition::from(SMOOTH).retarget(&mut motion, Fixed::ONE);
+    SMOOTH.retarget(&mut motion, Fixed::ONE);
     assert!(!motion.is_done());
     let Motion::Spring(actual) = motion else {
         panic!("expected spring")
@@ -85,7 +83,7 @@ fn spring_reconfiguration_retains_motion_even_at_a_target_crossing() {
     assert_eq!(actual.velocity, spring.velocity);
     assert_eq!(actual.integrated_position, spring.integrated_position);
     assert_eq!(actual.integrated_velocity, spring.integrated_velocity);
-    assert_eq!(actual.perceptual_duration(), SMOOTH.duration_ms);
+    assert_eq!(actual.perceptual_duration(), SMOOTH.duration_ms());
 }
 
 #[test]
@@ -98,11 +96,11 @@ fn finite_transitions_do_not_inherit_looping_runtime_modes() {
         PlayMode::Loop,
     )
     .into();
-    let mut spring: Motion = Spring::preset(Fixed::ZERO, Fixed::ONE, BOUNCY)
+    let mut spring: Motion = Spring::preset(Fixed::ZERO, Fixed::ONE, BOUNCY.as_spring().unwrap())
         .repeat()
         .into();
     Transition::from(TWEEN).retarget(&mut tween, Fixed::ONE);
-    Transition::from(BOUNCY).retarget(&mut spring, Fixed::ONE);
+    BOUNCY.retarget(&mut spring, Fixed::ONE);
     for _ in 0..300 {
         tween.tick(16);
         spring.tick(16);

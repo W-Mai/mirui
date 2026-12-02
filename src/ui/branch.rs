@@ -122,6 +122,7 @@ fn set_selected(world: &mut World, root: Entity, selected: bool) {
         crate::ui::retained::wake_display(world, root);
         world.mark_subtree_dirty(root);
     } else {
+        crate::anim::PropertyAnimationPool::snap_subtree(world, root);
         crate::input::event::retire_subtree_interaction(world, root);
         world.clear_subtree_dirty(root);
     }
@@ -139,6 +140,50 @@ mod tests {
     use crate::types::{Fixed, Rect};
     use crate::ui::Children;
     use crate::ui::dirty::{ExactDirtyRegions, PaintedCoverage};
+
+    #[test]
+    fn hiding_a_branch_snaps_the_descendants_to_their_authored_targets() {
+        use crate::anim::{AnimSlot, AnimValue, PropertyAnimationPool, SNAPPY, with_transition};
+        use crate::ui::Style;
+
+        let mut world = World::new();
+        let parent = world.spawn_empty();
+        let root = world.spawn_empty();
+        let child = world.spawn_empty();
+        world.insert(parent, Children(alloc::vec![root]));
+        world.insert(root, Parent(parent));
+        world.insert(root, Children(alloc::vec![child]));
+        world.insert(child, Parent(root));
+        world.insert(child, Style::default());
+        let branches = [alloc::vec![root]];
+        prepare(&mut world, parent, &branches);
+        select(&mut world, &branches, None, Some(0));
+        with_transition(SNAPPY, || {
+            PropertyAnimationPool::set_style_slot(
+                &mut world,
+                child,
+                AnimSlot::BorderRadius,
+                AnimValue::Fixed(20.into()),
+            )
+        });
+        assert!(
+            world
+                .resource::<PropertyAnimationPool>()
+                .unwrap()
+                .has_tracks_for(child)
+        );
+        select(&mut world, &branches, Some(0), None);
+        assert_eq!(
+            world.get::<Style>(child).unwrap().border_radius,
+            Fixed::from_int(20)
+        );
+        assert!(
+            !world
+                .resource::<PropertyAnimationPool>()
+                .unwrap()
+                .has_tracks_for(child)
+        );
+    }
 
     #[test]
     fn selection_does_not_remove_an_independent_hidden_gate() {

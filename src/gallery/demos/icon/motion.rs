@@ -22,16 +22,24 @@ pub(super) fn beat() -> IconScale {
 
 pub(super) fn breathe() -> IconScale {
     IconScale(
-        Spring::preset(Fixed::ONE, Fixed::from_f32(1.25), SMOOTH)
-            .repeat()
-            .into(),
+        Spring::preset(
+            Fixed::ONE,
+            Fixed::from_f32(1.25),
+            SMOOTH.as_spring().unwrap(),
+        )
+        .repeat()
+        .into(),
     )
 }
 
 pub(super) fn bounce() -> IconScale {
     IconScale(
-        Spring::preset(Fixed::from_f32(0.8), Fixed::from_f32(1.2), BOUNCY)
-            .repeat()
-            .into(),
+        Spring::preset(
+            Fixed::from_f32(0.8),
+            Fixed::from_f32(1.2),
+            BOUNCY.as_spring().unwrap(),
+        )
+        .repeat()
+        .into(),
     )
 }

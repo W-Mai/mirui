@@ -86,8 +86,7 @@ pub(super) fn transition_config(motion: MotionKind, preset: u8) -> Transition {
             1 => SNAPPY,
             2 => BOUNCY,
             _ => INTERACTIVE,
-        }
-        .into(),
+        },
     }
 }
 

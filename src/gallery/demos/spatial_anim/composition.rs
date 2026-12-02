@@ -92,7 +92,11 @@ pub fn build_widgets() {
                     border_radius: 11
                 ) [
                     SpringBall {
-                        spring: Spring::preset(Fixed::from_int(48), Fixed::from_int(220), SMOOTH)
+                        spring: Spring::preset(
+                                Fixed::from_int(48),
+                                Fixed::from_int(220),
+                                SMOOTH.as_spring().unwrap(),
+                            )
                             .repeat(),
                         x: Fixed::from_int(160),
                     },
@@ -105,7 +109,11 @@ pub fn build_widgets() {
                     border_radius: 11
                 ) [
                     SpringBall {
-                        spring: Spring::preset(Fixed::from_int(48), Fixed::from_int(220), BOUNCY)
+                        spring: Spring::preset(
+                                Fixed::from_int(48),
+                                Fixed::from_int(220),
+                                BOUNCY.as_spring().unwrap(),
+                            )
                             .repeat(),
                         x: Fixed::from_int(272),
                     },

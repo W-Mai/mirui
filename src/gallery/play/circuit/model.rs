@@ -4,7 +4,7 @@ use super::types::{
     GATE_GAP_Y, GATE_X, GATE_Y, GateKind, GateSet, MAX_GATES, MAX_TRACE, MAX_UNDO, SignalSource,
     TraceSample, TruthRow, VerifyResult, stars_for,
 };
-use crate::anim::{Motion, PlayMode, SNAPPY, Spring, Transition, Tween, ease};
+use crate::anim::{Motion, PlayMode, SNAPPY, Spring, Tween, ease};
 use crate::gallery::play::change::ChangeSet;
 use crate::gallery::play::clock::BoundedClock;
 #[cfg(any(feature = "persistence", test))]
@@ -87,7 +87,7 @@ fn settled_wave() -> Tween {
 }
 
 fn resting_star() -> Motion {
-    Spring::preset(Fixed::ZERO, Fixed::ZERO, SNAPPY).into()
+    Spring::preset(Fixed::ZERO, Fixed::ZERO, SNAPPY.as_spring().unwrap()).into()
 }
 
 #[crate::model(
@@ -917,8 +917,7 @@ impl CircuitModel {
             self.pop_ms = self.pop_ms.saturating_add(elapsed_ms);
             let earned = self.verify.map_or(0, |result| result.stars);
             while self.popped < earned && self.pop_ms >= u16::from(self.popped) * POP_STAGGER_MS {
-                Transition::from(SNAPPY)
-                    .retarget(&mut self.pop[usize::from(self.popped)], Fixed::ONE);
+                SNAPPY.retarget(&mut self.pop[usize::from(self.popped)], Fixed::ONE);
                 self.popped += 1;
             }
             for star in &mut self.pop {

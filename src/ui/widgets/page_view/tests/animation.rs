@@ -17,7 +17,7 @@ fn explicit_slide_direction_is_frozen_until_the_next_page_pair() {
     use crate::anim::{MotionComponent, TweenConfig, ease};
     use crate::ui::widgets::navigation::PageDirection;
     for config in [
-        crate::anim::Transition::from(crate::anim::BOUNCY),
+        crate::anim::BOUNCY,
         TweenConfig::new(300, &ease::LINEAR).into(),
     ] {
         let (mut app, container, selection) = animated();
@@ -200,7 +200,7 @@ fn page_motion_matches_the_shared_spring_and_retargets_without_losing_velocity()
         let home = mounted(&app.world, container);
         selection.select(Route::Details);
         app.render().unwrap();
-        let mut expected = Spring::preset(Fixed::ZERO, Fixed::ONE, config);
+        let mut expected = Spring::preset(Fixed::ZERO, Fixed::ONE, config.as_spring().unwrap());
         for (index, dt) in [16, 24, 8, 16, 32, 16, 4, 16].into_iter().enumerate() {
             if index == 3 || index == 5 {
                 let route = if index == 3 {
@@ -238,7 +238,7 @@ fn page_motion_matches_the_shared_spring_and_retargets_without_losing_velocity()
 #[test]
 fn slide_keeps_both_pages_and_reverses_without_rebuilding() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, container, selection) = animated();
@@ -272,7 +272,7 @@ fn slide_keeps_both_pages_and_reverses_without_rebuilding() {
 #[test]
 fn reversing_twice_near_the_destination_still_completes() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, container, selection) = animated();
@@ -301,7 +301,7 @@ fn reversing_twice_near_the_destination_still_completes() {
 #[test]
 fn rapid_requests_keep_only_the_latest_destination_and_a_single_transition_pair() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, container, selection) = animated();
@@ -365,7 +365,7 @@ fn motion_frames_reuse_storage_and_zero_duration_has_no_retained_departure() {
 #[test]
 fn transition_locks_input_without_disabling_the_visual_theme_or_reactive_effects() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, container, selection) = animated();
@@ -403,7 +403,7 @@ fn transition_locks_input_without_disabling_the_visual_theme_or_reactive_effects
 #[test]
 fn resizing_during_slide_updates_translation_in_the_same_layout_settle() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, container, selection) = animated();
@@ -434,7 +434,7 @@ fn resizing_during_slide_updates_translation_in_the_same_layout_settle() {
 #[test]
 fn slide_width_uses_the_padded_content_viewport() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, container, selection) = animated();
@@ -519,7 +519,7 @@ fn pixel(app: &mut TestApp, x: i32, y: i32) -> Color {
 #[test]
 fn fade_composes_complete_groups_and_does_not_flash_before_outputs_are_ready() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, container, selection) = colors(80 * 60 * 8, PageTransition::fade(config));
@@ -554,7 +554,7 @@ fn fade_composes_complete_groups_and_does_not_flash_before_outputs_are_ready() {
 #[test]
 fn unavailable_fade_buffers_present_the_complete_destination_on_the_first_frame() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         for budget in [0, 80 * 60 * 4] {
@@ -579,7 +579,7 @@ fn unavailable_fade_buffers_present_the_complete_destination_on_the_first_frame(
 #[test]
 fn fade_reverses_without_reallocation_and_matches_dirty_composition() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         use crate::surface::FramebufferAccess;
@@ -628,7 +628,7 @@ fn fade_reverses_without_reallocation_and_matches_dirty_composition() {
 #[test]
 fn a_renderer_without_offscreen_support_draws_the_destination_inline() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         use crate::render::renderer::Renderer;
@@ -680,7 +680,7 @@ fn a_renderer_without_offscreen_support_draws_the_destination_inline() {
 #[test]
 fn slide_is_clipped_and_dirty_frames_match_full_frames() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         use crate::surface::FramebufferAccess;
@@ -722,7 +722,7 @@ fn registered_animation_system_advances_once_per_tick_and_clamps_fade_overshoot(
     let (mut app, container, selection) = colors(80 * 60 * 8, PageTransition::fade(BOUNCY));
     selection.select(Route::Details);
     app.render().unwrap();
-    let mut expected = Spring::preset(Fixed::ZERO, Fixed::ONE, BOUNCY);
+    let mut expected = Spring::preset(Fixed::ZERO, Fixed::ONE, BOUNCY.as_spring().unwrap());
     let mut overshot = false;
     for _ in 0..120 {
         app.tick();

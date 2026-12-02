@@ -1,4 +1,7 @@
-use crate::core::reactive::{BindingRole, schedule::wake_entity_effects};
+use crate::anim::TransitionOverride;
+use crate::core::reactive::{
+    BindingRole, active_transition_override, schedule::wake_entity_effects,
+};
 use crate::ecs::{Entity, World};
 
 use super::Parent;
@@ -71,19 +74,29 @@ impl InputLease {
 }
 
 pub(crate) fn wake(world: &World, root: Entity) {
-    wake_matching(world, root, |_| true);
+    wake_matching(world, root, |_| true, active_transition_override());
 }
 
 pub(crate) fn wake_display(world: &World, root: Entity) {
-    wake_matching(world, root, |role| role == BindingRole::Display);
+    wake_matching(
+        world,
+        root,
+        |role| role == BindingRole::Display,
+        TransitionOverride::Suppress,
+    );
 }
 
-fn wake_matching(world: &World, root: Entity, accepts: impl Fn(BindingRole) -> bool) {
+fn wake_matching(
+    world: &World,
+    root: Entity,
+    accepts: impl Fn(BindingRole) -> bool,
+    transition: TransitionOverride,
+) {
     let contains = super::branch::subtree_membership(world, root);
-    wake_entity_effects(world, contains, accepts);
+    wake_entity_effects(world, contains, accepts, transition);
 }
 
-pub(super) fn display_enabled(world: &World, mut entity: Entity) -> bool {
+pub(crate) fn display_enabled(world: &World, mut entity: Entity) -> bool {
     let branches = world.storage::<super::branch::CachedBranchVisibility>();
     let parents = world.storage::<Parent>();
     for _ in 0..=world.live_entity_count() {

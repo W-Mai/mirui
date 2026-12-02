@@ -21,10 +21,7 @@ fn tick(app: &mut TestApp) {
 
 #[test]
 fn both_transition_kinds_match_shared_motion_and_queries_do_not_advance_them() {
-    for config in [
-        Transition::from(BOUNCY),
-        TweenConfig::new(160, &ease::OUT_QUAD).into(),
-    ] {
+    for config in [BOUNCY, TweenConfig::new(160, &ease::OUT_QUAD).into()] {
         let (mut app, _, container, row) = setup();
         enable(&mut app, container, config);
         let mut queue = queue();
@@ -57,7 +54,7 @@ fn both_transition_kinds_match_shared_motion_and_queries_do_not_advance_them() {
 #[test]
 fn spring_retarget_preserves_velocity_and_warmed_animation_does_not_allocate() {
     let (mut app, _, container, row) = setup();
-    enable(&mut app, container, SNAPPY.into());
+    enable(&mut app, container, SNAPPY);
     let mut queue = queue();
     let mut batch = queue.begin();
     batch.commands().scroll_to(container, row);
@@ -98,7 +95,7 @@ fn spring_retarget_preserves_velocity_and_warmed_animation_does_not_allocate() {
 #[test]
 fn cancellation_resize_and_boundary_contact_do_not_leave_old_motion_running() {
     let (mut app, _, container, row) = setup();
-    enable(&mut app, container, BOUNCY.into());
+    enable(&mut app, container, BOUNCY);
     let mut queue = queue();
     let mut batch = queue.begin();
     batch.commands().scroll_to(container, row);

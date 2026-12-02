@@ -12,6 +12,7 @@ use core::cell::{Cell, RefCell};
 use core::num::NonZeroU64;
 use core::ptr::NonNull;
 
+use crate::anim::TransitionOverride;
 use crate::ecs::world::WorldId;
 use crate::ecs::{Entity, World};
 pub use crate::ui::bindings::{effect_with_role, effect_with_widget, flush_signal_dirty};
@@ -52,7 +53,13 @@ struct PendingEffect {
 }
 
 impl PendingEffect {
-    fn enqueue(queue: &mut VecDeque<Self>, id: EffectId, effect: &EffectInner) {
+    fn enqueue(
+        queue: &mut VecDeque<Self>,
+        id: EffectId,
+        effect: &EffectInner,
+        transition: TransitionOverride,
+    ) {
+        effect.pending_override.set(transition);
         if !effect.queued.get() {
             queue.push_back(Self { id, order: 0 });
             effect.queued.set(true);
@@ -106,6 +113,8 @@ impl VisualInvalidation {
 }
 
 struct Reactive {
+    override_stack: [TransitionOverride; 8],
+    override_depth: u8,
     scope: Option<Subscriber>,
     scope_graph_consumer: Option<ConsumerKey>,
     // The structural window belongs to WorldGuard, not to owner-only scopes.
@@ -133,6 +142,8 @@ struct Reactive {
 impl Reactive {
     const fn new() -> Self {
         Reactive {
+            override_stack: [TransitionOverride::Inherit; 8],
+            override_depth: 0,
             scope: None,
             scope_graph_consumer: None,
             world_window: None,
@@ -154,6 +165,13 @@ impl Reactive {
             computed_slots: SlotAllocator::new(),
             source_slots: SlotAllocator::new(),
             graph: ReactiveGraph::new(),
+        }
+    }
+
+    fn transition_override(&self) -> TransitionOverride {
+        match self.override_depth {
+            0 => TransitionOverride::Inherit,
+            depth => self.override_stack[usize::from(depth - 1)],
         }
     }
 
@@ -200,6 +218,33 @@ fn with_reactive<R>(f: impl FnOnce(&mut Reactive) -> R) -> R {
                 f(&mut RT)
             }
         })
+    }
+}
+
+pub(crate) fn active_transition_override() -> TransitionOverride {
+    with_reactive(|runtime| runtime.transition_override())
+}
+
+pub(crate) struct TransitionOverrideGuard;
+
+impl TransitionOverrideGuard {
+    pub(crate) fn enter(transition: TransitionOverride) -> Self {
+        with_reactive(|runtime| {
+            let depth = usize::from(runtime.override_depth);
+            assert!(
+                depth < runtime.override_stack.len(),
+                "animation transaction nesting limit exceeded"
+            );
+            runtime.override_stack[depth] = transition;
+            runtime.override_depth += 1;
+        });
+        Self
+    }
+}
+
+impl Drop for TransitionOverrideGuard {
+    fn drop(&mut self) {
+        with_reactive(|runtime| runtime.override_depth -= 1);
     }
 }
 
@@ -519,8 +564,9 @@ impl Drop for PaintRequestScope {
 
 fn enqueue_effect(id: EffectId) {
     with_reactive(|r| {
+        let transition = r.transition_override();
         if let Some(effect) = r.effects.get(&id) {
-            PendingEffect::enqueue(&mut r.dirty_effects, id, &effect.borrow());
+            PendingEffect::enqueue(&mut r.dirty_effects, id, &effect.borrow(), transition);
         }
     });
 }
@@ -593,6 +639,7 @@ fn subscribe_automatic_graph(source: SourceKey, subscriber: Subscriber) -> bool 
 // closures remain lazy and run only from Computed::get.
 fn publish_graph_source(source: SourceKey) {
     with_reactive(|r| {
+        let transition = r.transition_override();
         r.graph
             .publish(source)
             .expect("reactive graph publication failed");
@@ -601,7 +648,12 @@ fn publish_graph_source(source: SourceKey) {
             match target {
                 Subscriber::Effect(effect) => {
                     if let Some(inner) = r.effects.get(&effect) {
-                        PendingEffect::enqueue(&mut r.dirty_effects, effect, &inner.borrow());
+                        PendingEffect::enqueue(
+                            &mut r.dirty_effects,
+                            effect,
+                            &inner.borrow(),
+                            transition,
+                        );
                     }
                 }
                 Subscriber::Widget(entity) => {
@@ -1479,7 +1531,7 @@ fn invalidate_computed_source(source: SourceKey) {
             });
             continue;
         };
-        if !node.mark_dirty_take_was_dirty() {
+        if !node.mark_dirty_for(active_transition_override()) {
             queue_computed_invalidation(node.graph_source());
         }
     }
@@ -1507,7 +1559,7 @@ fn mark_computed_dirty(id: ComputedId) {
         });
         return;
     };
-    let already_dirty = node.mark_dirty_take_was_dirty();
+    let already_dirty = node.mark_dirty_for(active_transition_override());
     if already_dirty {
         return;
     }
@@ -1524,6 +1576,7 @@ struct EffectInner {
     role: BindingRole,
     // Tracks the full EffectId's membership in dirty_effects, including foreign entries.
     queued: Cell<bool>,
+    pending_override: Cell<TransitionOverride>,
 }
 
 /// Execution responsibility assigned by framework-generated bindings.
@@ -1645,6 +1698,7 @@ impl Effect {
                 model_consumer: None,
                 role,
                 queued: Cell::new(false),
+                pending_override: Cell::new(r.transition_override()),
             }));
             r.effects.insert(id, inner);
             if let Some(world) = owner_world {
@@ -1745,13 +1799,14 @@ pub(crate) fn register_entity_effect(entity: Entity, role: BindingRole, f: impl 
 fn run_effect(id: EffectId) {
     let run = with_reactive(|r| {
         let effect = r.effects.get(&id)?;
-        let (consumer, model_consumer, ownerless, run) = {
+        let (consumer, model_consumer, ownerless, run, transition) = {
             let effect = effect.borrow();
             (
                 effect.graph_consumer,
                 effect.model_consumer,
                 effect.owner_world.is_none(),
                 Rc::clone(&effect.run),
+                effect.pending_override.take(),
             )
         };
         r.graph
@@ -1762,9 +1817,11 @@ fn run_effect(id: EffectId) {
                 .clear_consumer(model_consumer)
                 .expect("live model Effect consumer missing before run");
         }
-        Some((run, ownerless))
+        Some((run, ownerless, transition))
     });
-    if let Some((run, ownerless)) = run {
+    if let Some((run, ownerless, transition)) = run {
+        let _transition = (active_transition_override() != transition)
+            .then(|| TransitionOverrideGuard::enter(transition));
         let _worldless = ownerless.then(WorldlessEffectGuard::enter);
         with_scope(Subscriber::Effect(id), || run());
     }
@@ -1773,7 +1830,7 @@ fn run_effect(id: EffectId) {
 // Type-erased view of a Computed so the runtime registry can hold mixed `T`
 // without a generic. Only the non-generic propagation hooks are exposed.
 trait ComputedNode {
-    fn mark_dirty_take_was_dirty(&self) -> bool;
+    fn mark_dirty_for(&self, transition: TransitionOverride) -> bool;
     fn propagate_subscribers(&self);
     fn graph_source(&self) -> SourceKey;
     fn graph_consumer(&self) -> ConsumerKey;
@@ -1784,6 +1841,7 @@ struct ComputedInner<T> {
     compute: alloc::boxed::Box<dyn Fn() -> T>,
     subscribers: Vec<OwnedSubscriber>,
     dirty: bool,
+    dirty_override: Cell<TransitionOverride>,
     owner_world: Option<WorldId>,
     owner_lifetime: Option<Weak<()>>,
     graph_source: SourceKey,
@@ -1791,10 +1849,11 @@ struct ComputedInner<T> {
 }
 
 impl<T> ComputedNode for RefCell<ComputedInner<T>> {
-    fn mark_dirty_take_was_dirty(&self) -> bool {
-        let was = self.borrow().dirty;
-        self.borrow_mut().dirty = true;
-        was
+    fn mark_dirty_for(&self, transition: TransitionOverride) -> bool {
+        let mut inner = self.borrow_mut();
+        let previous = inner.dirty_override.replace(transition);
+        let was_dirty = core::mem::replace(&mut inner.dirty, true);
+        was_dirty && previous == transition
     }
 
     fn propagate_subscribers(&self) {
@@ -1883,6 +1942,7 @@ impl<T: 'static> Computed<T> {
             compute: alloc::boxed::Box::new(f),
             subscribers: Vec::new(),
             dirty: true,
+            dirty_override: Cell::default(),
             owner_world,
             owner_lifetime,
             graph_source,

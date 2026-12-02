@@ -5,7 +5,7 @@
 use crate::anim::{Spring, SpringConfig, Tween, TweenConfig, ease};
 use crate::types::Fixed;
 
-const LEVER: SpringConfig = crate::anim::SNAPPY;
+const LEVER: SpringConfig = crate::anim::SNAPPY.as_spring().unwrap();
 const RING: TweenConfig = TweenConfig::new(400, &ease::OUT_CUBIC);
 /// A star landing with a little overshoot.
 const POP: SpringConfig = SpringConfig {

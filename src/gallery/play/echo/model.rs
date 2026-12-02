@@ -3,7 +3,7 @@ use super::types::{
     BEAT_LIMIT, BOARD_HEIGHT, BOARD_WIDTH, CELL_COUNT, Direction, EchoCommand, EchoMessage,
     EchoModal, EchoResult, EchoRoom, HISTORY_CAPACITY, MAX_GHOSTS, PackedRoute, ROOM_COUNT,
 };
-use crate::anim::{Motion, PlayMode, SNAPPY, Transition, Tween, TweenConfig, ease};
+use crate::anim::{Motion, PlayMode, SNAPPY, Tween, TweenConfig, ease};
 use crate::gallery::play::change::ChangeSet;
 #[cfg(feature = "persistence")]
 use crate::gallery::play::storage::{EchoReplayLog, ReplayKind};
@@ -42,7 +42,7 @@ impl EchoMotion {
             slide: Tween::preset(Fixed::ONE, Fixed::ONE, SLIDE),
             slide_from: 0,
             slide_tick: 0,
-            nudge: Transition::from(SNAPPY).motion(Fixed::ZERO, Fixed::ZERO),
+            nudge: SNAPPY.motion(Fixed::ZERO, Fixed::ZERO),
             nudge_direction: Direction::Wait,
             rewind: Tween::preset(Fixed::ONE, Fixed::ONE, SLIDE),
             rewind_route: PackedRoute::EMPTY,
@@ -94,7 +94,7 @@ impl EchoMotion {
     fn nudge(&mut self, direction: Direction) {
         self.settle();
         self.nudge_direction = direction;
-        self.nudge = Transition::from(SNAPPY).motion(Fixed::ONE, Fixed::ZERO);
+        self.nudge = SNAPPY.motion(Fixed::ONE, Fixed::ZERO);
     }
 
     fn replay(&mut self, beats: u8) {

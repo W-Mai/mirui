@@ -18,6 +18,14 @@ impl Easing {
     }
 }
 
+impl core::fmt::Debug for Easing {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("Easing")
+            .field(&(self as *const Self))
+            .finish()
+    }
+}
+
 impl PartialEq for Easing {
     fn eq(&self, other: &Self) -> bool {
         core::ptr::eq(self, other)

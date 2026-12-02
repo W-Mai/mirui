@@ -24,7 +24,7 @@ fn finish_pair(app: &mut TestApp, stack: Entity) {
 #[test]
 fn animated_push_reverses_to_the_retained_root_and_pop_uses_the_opposite_direction() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, stack, path) = setup(0);
@@ -60,7 +60,7 @@ fn animated_push_reverses_to_the_retained_root_and_pop_uses_the_opposite_directi
 #[test]
 fn animated_path_changes_keep_the_latest_goal_and_prune_departed_entries() {
     for config in [
-        crate::anim::Transition::from(crate::anim::INTERACTIVE),
+        crate::anim::INTERACTIVE,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, stack, path) = setup(0);
@@ -104,7 +104,7 @@ enum Route {
 #[test]
 fn rapid_pop_clear_and_new_push_use_entry_identity_and_preserve_current_positions() {
     for config in [
-        crate::anim::Transition::from(crate::anim::BOUNCY),
+        crate::anim::BOUNCY,
         crate::anim::TweenConfig::new(300, &crate::anim::ease::OUT_CUBIC).into(),
     ] {
         let (mut app, stack, path) = setup(3);

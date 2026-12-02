@@ -12,7 +12,7 @@ impl From<Transform3D> for WidgetTransform3D {
     }
 }
 
-/// Pivot for `WidgetTransform3D`, expressed as fractions of the widget rect (`Fixed::ZERO` = top / left edge, `Fixed::ONE` = bottom / right edge). Absent defaults to center `(0.5, 0.5)`.
+/// Pivot for 2D and 3D widget transforms, expressed as fractions of the widget rect (`Fixed::ZERO` = top / left edge, `Fixed::ONE` = bottom / right edge). Absent defaults to center `(0.5, 0.5)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransformOrigin {
     pub x: Fixed,

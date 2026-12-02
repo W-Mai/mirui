@@ -155,7 +155,7 @@ fn selected_page(document: model!(Document), transition: navigation::PageTransit
 #[test]
 fn removing_an_animated_container_releases_both_pages_and_the_selection_binding() {
     for transition in [
-        mirui::anim::Transition::from(mirui::anim::BOUNCY),
+        mirui::anim::BOUNCY,
         mirui::anim::TweenConfig::new(300, &mirui::anim::ease::OUT_CUBIC).into(),
     ] {
         let mut app = App::headless(80, 80);

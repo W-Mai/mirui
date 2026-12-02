@@ -6,7 +6,7 @@ use crate::types::{Fixed, Rect, Transform, Transform3D};
 use crate::ui::widgets::transform::WidgetTransform;
 use crate::ui::widgets::transform_3d::{TransformOrigin, WidgetTransform3D};
 
-/// Compose the parent transform with the local transform around the widget's center.
+/// Compose the parent transform with the local transform around the widget's transform origin.
 pub(super) fn effective_transform(
     parent: &Transform,
     world: &World,
@@ -25,8 +25,7 @@ pub(super) fn effective_transform(
     {
         return local;
     }
-    let cx = rect.x + rect.w / Fixed::from_int(2);
-    let cy = rect.y + rect.h / Fixed::from_int(2);
+    let (cx, cy) = origin_point(world, entity, rect);
     let to_origin = Transform::translate(Fixed::ZERO - cx, Fixed::ZERO - cy);
     let from_origin = Transform::translate(cx, cy);
     parent
@@ -167,6 +166,28 @@ pub(crate) fn transformed_clip_bounds(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn two_dimensional_transform_uses_explicit_origin() {
+        let mut world = World::new();
+        let entity = world.spawn_empty();
+        world.insert(
+            entity,
+            WidgetTransform(Transform::scale(2.into(), 2.into())),
+        );
+        let rect = Rect::new(10, 20, 30, 40);
+        let centered = effective_transform(&Transform::IDENTITY, &world, entity, rect);
+        assert_eq!((centered.tx, centered.ty), ((-25).into(), (-40).into()));
+        world.insert(
+            entity,
+            TransformOrigin {
+                x: Fixed::ZERO,
+                y: Fixed::ONE,
+            },
+        );
+        let explicit = effective_transform(&Transform::IDENTITY, &world, entity, rect);
+        assert_eq!((explicit.tx, explicit.ty), ((-10).into(), (-60).into()));
+    }
+
     use super::*;
 
     #[test]

@@ -1,4 +1,6 @@
 pub mod ease;
+mod property;
+pub use property::*;
 
 #[cfg(test)]
 mod transition_tests;
@@ -107,7 +109,7 @@ impl Tween {
 }
 
 /// Duration and easing for a finite tween, independent of its endpoints and progress.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TweenConfig {
     pub duration_ms: u16,
     pub ease: &'static Easing,
@@ -119,20 +121,50 @@ impl TweenConfig {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpringConfig {
     pub duration_ms: u16,
     pub bounce: Fixed,
 }
 
 /// Configuration for motion between changing values.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transition {
     Tween(TweenConfig),
     Spring(SpringConfig),
 }
 
 impl Transition {
+    pub const fn spring(duration_ms: u16, bounce: Fixed) -> Self {
+        Self::Spring(SpringConfig {
+            duration_ms,
+            bounce,
+        })
+    }
+
+    pub const fn tween(duration_ms: u16, ease: &'static Easing) -> Self {
+        Self::Tween(TweenConfig::new(duration_ms, ease))
+    }
+
+    pub const fn immediate() -> Self {
+        Self::tween(0, &ease::LINEAR)
+    }
+
+    /// Duration for a tween or perceptual duration for a spring.
+    pub const fn duration_ms(self) -> u16 {
+        match self {
+            Self::Tween(config) => config.duration_ms,
+            Self::Spring(config) => config.duration_ms,
+        }
+    }
+
+    pub const fn as_spring(self) -> Option<SpringConfig> {
+        match self {
+            Self::Spring(config) => Some(config),
+            Self::Tween(_) => None,
+        }
+    }
+
     /// Whether the destination should be applied without animation.
     pub const fn is_immediate(self) -> bool {
         match self {
@@ -179,22 +211,10 @@ impl From<SpringConfig> for Transition {
     }
 }
 
-pub const SMOOTH: SpringConfig = SpringConfig {
-    duration_ms: 500,
-    bounce: Fixed::ZERO,
-};
-pub const SNAPPY: SpringConfig = SpringConfig {
-    duration_ms: 300,
-    bounce: Fixed::from_ratio(38, 256),
-};
-pub const BOUNCY: SpringConfig = SpringConfig {
-    duration_ms: 500,
-    bounce: Fixed::from_ratio(77, 256),
-};
-pub const INTERACTIVE: SpringConfig = SpringConfig {
-    duration_ms: 200,
-    bounce: Fixed::ZERO,
-};
+pub const SMOOTH: Transition = Transition::spring(500, Fixed::ZERO);
+pub const SNAPPY: Transition = Transition::spring(300, Fixed::from_ratio(38, 256));
+pub const BOUNCY: Transition = Transition::spring(500, Fixed::from_ratio(77, 256));
+pub const INTERACTIVE: Transition = Transition::spring(200, Fixed::ZERO);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SpringMode {
@@ -490,8 +510,8 @@ mod tests {
 
     #[test]
     fn transition_reuses_motion_state_when_redirected() {
-        for preset in [SMOOTH, SNAPPY, BOUNCY, INTERACTIVE] {
-            let transition = Transition::from(preset);
+        for transition in [SMOOTH, SNAPPY, BOUNCY, INTERACTIVE] {
+            let preset = transition.as_spring().unwrap();
             assert!(!transition.is_immediate());
             let mut motion = transition.motion(Fixed::ZERO, 100.into());
             let mut expected = Spring::preset(Fixed::ZERO, 100.into(), preset);
@@ -517,7 +537,7 @@ mod tests {
         assert!(
             Transition::from(SpringConfig {
                 duration_ms: 0,
-                ..SMOOTH
+                ..SMOOTH.as_spring().unwrap()
             })
             .is_immediate()
         );
@@ -617,10 +637,7 @@ mod tests {
 
     #[test]
     fn generated_motion_system_uses_both_transition_algorithms_and_retires_at_completion() {
-        for config in [
-            Transition::from(BOUNCY),
-            TweenConfig::new(300, &ease::OUT_CUBIC).into(),
-        ] {
+        for config in [BOUNCY, TweenConfig::new(300, &ease::OUT_CUBIC).into()] {
             let mut world = crate::ecs::World::new();
             world.insert_resource(DeltaTimeMs(16));
             let entity = world.spawn_empty();
@@ -769,7 +786,8 @@ mod tests {
     #[test]
     fn bouncy_motion_completes_its_overshoot_before_settling() {
         for dt in [8, 16, 17, 33] {
-            let mut motion: Motion = Spring::preset(Fixed::ZERO, Fixed::ONE, BOUNCY).into();
+            let mut motion: Motion =
+                Spring::preset(Fixed::ZERO, Fixed::ONE, BOUNCY.as_spring().unwrap()).into();
             let mut peak = Fixed::ZERO;
             for _ in 0..1000 {
                 motion.tick(dt);
@@ -789,7 +807,7 @@ mod tests {
     #[test]
     fn settled_motion_stays_at_rest_until_retargeted() {
         for target in [Fixed::ONE, Fixed::from_int(400), Fixed::from_int(-37)] {
-            let mut spring = Spring::preset(Fixed::ZERO, target, BOUNCY);
+            let mut spring = Spring::preset(Fixed::ZERO, target, BOUNCY.as_spring().unwrap());
             for _ in 0..1000 {
                 spring.tick(16);
                 if spring.is_settled() {
@@ -832,7 +850,12 @@ mod tests {
 
     #[test]
     fn motion_spring_works() {
-        let mut m: Motion = Spring::preset(Fixed::ZERO, Fixed::from_int(80), SMOOTH).into();
+        let mut m: Motion = Spring::preset(
+            Fixed::ZERO,
+            Fixed::from_int(80),
+            SMOOTH.as_spring().unwrap(),
+        )
+        .into();
         for _ in 0..200 {
             m.tick(16);
         }
@@ -878,7 +901,8 @@ mod settle_threshold_check {
         for config in [INTERACTIVE, SMOOTH, BOUNCY] {
             for dt in [1, 8, 16, 33] {
                 for target in [Fixed::ONE, -Fixed::ONE, Fixed::from_ratio(1, 16)] {
-                    let mut spring = Spring::preset(Fixed::ZERO, target, config);
+                    let mut spring =
+                        Spring::preset(Fixed::ZERO, target, config.as_spring().unwrap());
                     for _ in 0..(8000 / dt) {
                         spring.tick(dt);
                         if (spring.position - target).abs() < Fixed::from_ratio(1, 32) {
@@ -910,12 +934,13 @@ mod settle_threshold_check {
 
     #[test]
     fn explicit_spring_state_writes_override_retained_integration() {
-        let mut spring = Spring::preset(Fixed::ZERO, Fixed::ONE, SMOOTH);
+        let mut spring = Spring::preset(Fixed::ZERO, Fixed::ONE, SMOOTH.as_spring().unwrap());
         spring.tick(16);
         spring.position = Fixed::from_int(10);
         spring.velocity = Fixed::from_int(-3);
         let mut expected =
-            Spring::preset(spring.position, spring.target, SMOOTH).with_velocity(spring.velocity);
+            Spring::preset(spring.position, spring.target, SMOOTH.as_spring().unwrap())
+                .with_velocity(spring.velocity);
         spring.tick(16);
         expected.tick(16);
         assert_eq!(spring.precise_position(), expected.precise_position());
@@ -987,14 +1012,14 @@ mod settle_threshold_check {
         let mut s = Spring::preset(
             Fixed::from_int(-10),
             Fixed::from_int(-50),
-            crate::anim::SMOOTH,
+            crate::anim::SMOOTH.as_spring().unwrap(),
         )
         .with_velocity(Fixed::from_int(-5));
         let mut elapsed = 0u32;
         while !s.is_settled() && elapsed < 5000 {
             s.tick(16);
             if s.position < Fixed::ZERO {
-                s.retarget(Fixed::ZERO, Some(crate::anim::SMOOTH));
+                s.retarget(Fixed::ZERO, Some(crate::anim::SMOOTH.as_spring().unwrap()));
             }
             elapsed += 16;
         }

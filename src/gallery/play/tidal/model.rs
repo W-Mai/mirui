@@ -3,7 +3,7 @@ use super::types::{
     BOARD_SIZE, Forecast, Goal, HISTORY_CAPACITY, ISLAND_COUNT, IslandResult, Perk, TideCommand,
     TideLevel, TideMessage, TideModal, Tile, Weather,
 };
-use crate::anim::{Motion, SMOOTH, SNAPPY, Spring, Transition};
+use crate::anim::{Motion, SMOOTH, SNAPPY, Spring};
 use crate::gallery::play::change::ChangeSet;
 #[cfg(feature = "persistence")]
 use crate::gallery::play::storage::{ReplayKind, TidalReplayLog};
@@ -18,7 +18,7 @@ const NO_CELL: u8 = u8::MAX;
 
 /// A motion already resting at `value`.
 fn resting(value: Fixed) -> Motion {
-    Spring::preset(value, value, SMOOTH).into()
+    Spring::preset(value, value, SMOOTH.as_spring().unwrap()).into()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -313,7 +313,7 @@ impl TideModel {
             self.gain_hold = self.gain_hold.saturating_sub(elapsed_ms);
             if self.gain_hold == 0 {
                 self.gain_fading = true;
-                Transition::from(SMOOTH).retarget(&mut self.gain_motion, Fixed::ZERO);
+                SMOOTH.retarget(&mut self.gain_motion, Fixed::ZERO);
             }
         }
         self.gain_motion.tick(elapsed_ms);
@@ -678,7 +678,7 @@ impl TideModel {
         self.message = TideMessage::Placed(tile);
         self.clear_gains();
         self.drop_cell = index;
-        self.drop = Transition::from(SNAPPY).motion(Fixed::ZERO, Fixed::ONE);
+        self.drop = SNAPPY.motion(Fixed::ZERO, Fixed::ONE);
         if self.state.turn % 6 == 0 {
             let season = usize::from(self.state.turn / 6 - 1);
             let forecast = self.state.forecasts[season];
@@ -688,7 +688,7 @@ impl TideModel {
                 self.gains[cell] = score.min(u16::from(u8::MAX)) as u8;
                 gained = gained.saturating_add(score);
             }
-            Transition::from(SNAPPY).retarget(&mut self.gain_motion, Fixed::ONE);
+            SNAPPY.retarget(&mut self.gain_motion, Fixed::ONE);
             self.gain_hold = GAIN_HOLD_MS;
             self.state.score = self.state.score.saturating_add(gained);
             self.state.harvests[season] = gained;

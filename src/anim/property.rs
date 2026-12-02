@@ -1,0 +1,115 @@
+//! Presentation tracks for authored widget properties.
+
+mod pool;
+mod slots;
+
+use super::Transition;
+use crate::core::reactive::TransitionOverrideGuard;
+use crate::types::{Color, Dimension, Fixed};
+use crate::ui::FontSize;
+
+pub use pool::{ProjectionId, ProjectionTrack, PropertyAnimationPool};
+pub use slots::{AnimSlot, AnimValue, EntityTransitions, TransformState};
+
+/// A copyable value with a well-defined interpolation domain.
+pub trait Animatable: Copy + PartialEq + 'static {
+    /// Interpolate using Q24.8 progress. Springs can overshoot either endpoint.
+    fn lerp(from: Self, to: Self, t: Fixed) -> Self;
+
+    fn can_interpolate(_from: Self, _to: Self) -> bool {
+        true
+    }
+}
+
+fn interpolate_int(from: i32, to: i32, t: Fixed) -> i64 {
+    let one = i64::from(Fixed::ONE.to_bits());
+    let delta = (i64::from(to) - i64::from(from)) * i64::from(t.to_bits());
+    i64::from(from) + (delta + one / 2).div_euclid(one)
+}
+
+impl Animatable for Fixed {
+    fn lerp(from: Self, to: Self, t: Fixed) -> Self {
+        Fixed::from_bits(i32::lerp(from.to_bits(), to.to_bits(), t))
+    }
+}
+
+impl Animatable for u8 {
+    fn lerp(from: Self, to: Self, t: Fixed) -> Self {
+        interpolate_int(i32::from(from), i32::from(to), t).clamp(0, 255) as u8
+    }
+}
+
+impl Animatable for i32 {
+    fn lerp(from: Self, to: Self, t: Fixed) -> Self {
+        interpolate_int(from, to, t).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    }
+}
+
+impl Animatable for Color {
+    fn lerp(from: Self, to: Self, t: Fixed) -> Self {
+        Color::lerp(from, to, t)
+    }
+}
+
+impl Animatable for Dimension {
+    fn lerp(from: Self, to: Self, t: Fixed) -> Self {
+        match (from, to) {
+            (Self::Px(a), Self::Px(b)) => Self::Px(Fixed::lerp(a, b, t)),
+            (Self::Percent(a), Self::Percent(b)) => Self::Percent(Fixed::lerp(a, b, t)),
+            _ => to,
+        }
+    }
+
+    fn can_interpolate(from: Self, to: Self) -> bool {
+        matches!(
+            (from, to),
+            (Self::Px(_), Self::Px(_)) | (Self::Percent(_), Self::Percent(_))
+        )
+    }
+}
+
+impl Animatable for FontSize {
+    fn lerp(from: Self, to: Self, t: Fixed) -> Self {
+        match (from, to) {
+            (Self::Pixels(a), Self::Pixels(b)) => Self::Pixels(
+                interpolate_int(i32::from(a), i32::from(b), t).clamp(1, i64::from(u16::MAX)) as u16,
+            ),
+            _ => to,
+        }
+    }
+
+    fn can_interpolate(from: Self, to: Self) -> bool {
+        matches!((from, to), (Self::Pixels(_), Self::Pixels(_)))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MotionPolicy {
+    #[default]
+    Normal,
+    /// Snap animated properties to their authored targets.
+    Reduced,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TransitionOverride {
+    #[default]
+    Inherit,
+    Suppress,
+    Override(Transition),
+}
+
+/// Snap property edits from this transaction, including deferred effects.
+pub fn without_animation<R>(f: impl FnOnce() -> R) -> R {
+    let _scope = TransitionOverrideGuard::enter(TransitionOverride::Suppress);
+    f()
+}
+
+/// Supply a transition for property edits from this transaction, including deferred effects.
+pub fn with_transition<R>(transition: Transition, f: impl FnOnce() -> R) -> R {
+    let _scope = TransitionOverrideGuard::enter(TransitionOverride::Override(transition));
+    f()
+}
+
+#[cfg(test)]
+mod transaction_tests;

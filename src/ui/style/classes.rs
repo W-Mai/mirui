@@ -1,6 +1,10 @@
 use alloc::{borrow::Cow, boxed::Box, vec::Vec};
 
-use crate::core::reactive::{BindingRole, Effect, with_world, with_world_scope};
+use crate::anim::TransitionOverride;
+use crate::core::reactive::{
+    BindingRole, Effect, TransitionOverrideGuard, active_transition_override, with_world,
+    with_world_scope,
+};
 use crate::ecs::{Component, Entity, World};
 use crate::ui::recipe::PropertyBindings;
 
@@ -99,6 +103,8 @@ struct Rule {
     changed: bool,
     type_changed: bool,
     generation: u64,
+    pending_override: TransitionOverride,
+    pending_order: u64,
 }
 
 enum Definition {
@@ -116,18 +122,29 @@ pub struct StyleSheet {
     rules_pending: bool,
     rules_changed: bool,
     generation: u64,
+    change_order: u64,
 }
 
 impl StyleSheet {
+    fn next_change_order(&mut self) -> u64 {
+        self.change_order = self
+            .change_order
+            .checked_add(1)
+            .expect("stylesheet change order exhausted");
+        self.change_order
+    }
+
     /// Add or replace a class rule.
     pub fn set(&mut self, name: impl Into<Cow<'static, str>>, style: impl Into<ClassRule>) {
         let style = style.into();
+        let order = self.next_change_order();
         let rule = self.rule_mut(name.into());
         if rule.value.as_ref() == Some(&style) && rule.effect.is_none() && rule.pending.is_none() {
             return;
         }
         rule.set_value(style);
         rule.pending = Some(Definition::Value);
+        rule.stamp(order);
         self.rules_pending = true;
     }
 
@@ -137,8 +154,10 @@ impl StyleSheet {
         name: impl Into<Cow<'static, str>>,
         read: impl Fn() -> S + 'static,
     ) {
+        let order = self.next_change_order();
         let rule = self.rule_mut(name.into());
         rule.pending = Some(Definition::Getter(Box::new(move || read().into())));
+        rule.stamp(order);
         self.rules_pending = true;
     }
 
@@ -147,11 +166,13 @@ impl StyleSheet {
         let Ok(index) = self.index(name) else {
             return false;
         };
+        let order = self.next_change_order();
         let rule = &mut self.rules[index];
         if matches!(rule.pending, Some(Definition::Removed)) {
             return false;
         }
         rule.pending = Some(Definition::Removed);
+        rule.stamp(order);
         self.rules_pending = true;
         true
     }
@@ -173,6 +194,8 @@ impl StyleSheet {
                     changed: false,
                     type_changed: false,
                     generation: 0,
+                    pending_override: TransitionOverride::Inherit,
+                    pending_order: 0,
                 },
             );
             index
@@ -237,6 +260,11 @@ impl StyleSheet {
 }
 
 impl Rule {
+    fn stamp(&mut self, order: u64) {
+        self.pending_order = order;
+        self.pending_override = active_transition_override();
+    }
+
     fn set_value(&mut self, value: ClassRule) {
         self.type_changed |= self.value.as_ref().is_none_or(|active| {
             core::mem::discriminant(&active.widget) != core::mem::discriminant(&value.widget)
@@ -279,9 +307,14 @@ impl StyleSheetPlugin {
     pub(crate) fn install(&mut self, world: &mut World) {
         let configured = core::mem::take(&mut self.0);
         if let Some(sheet) = world.resource_mut::<StyleSheet>() {
-            for rule in configured.rules {
+            let mut rules = configured.rules;
+            rules.sort_unstable_by_key(|rule| rule.pending_order);
+            for rule in rules {
+                let order = sheet.next_change_order();
                 let entry = sheet.rule_mut(rule.name);
                 entry.pending = rule.pending;
+                entry.pending_order = order;
+                entry.pending_override = rule.pending_override;
                 if let Some(value) = rule.value {
                     entry.set_value(value);
                 }
@@ -302,20 +335,31 @@ struct Membership {
     released: u64,
     pending: bool,
     diagnose: bool,
+    initial_reconcile: bool,
+    pending_override: TransitionOverride,
+    pending_order: u64,
 }
 
 impl Component for Membership {}
 
 fn queue_member(world: &mut World, entity: Entity) {
-    let Some(member) = world.get_mut::<Membership>(entity) else {
+    let Some(member) = world.get::<Membership>(entity) else {
         return;
     };
-    if !member.pending {
-        member.pending = true;
-        if let Some(sheet) = world.resource_mut::<StyleSheet>() {
-            sheet.members_pending.push(entity);
-        }
+    let already_pending = member.pending;
+    let Some(sheet) = world.resource_mut::<StyleSheet>() else {
+        return;
+    };
+    let order = sheet.next_change_order();
+    if !already_pending {
+        sheet.members_pending.push(entity);
     }
+    let member = world
+        .get_mut::<Membership>(entity)
+        .expect("class membership");
+    member.pending = true;
+    member.pending_order = order;
+    member.pending_override = active_transition_override();
 }
 
 /// Install a class list alongside the widget's direct and inline declarations.
@@ -341,6 +385,9 @@ pub fn install_classes(
             released: 0,
             pending: false,
             diagnose: true,
+            initial_reconcile: true,
+            pending_override: TransitionOverride::Inherit,
+            pending_order: 0,
         },
     );
     queue_member(world, entity);
@@ -465,7 +512,9 @@ fn prepare_rules(world: &mut World) {
                 drop(old_effect);
             }
             Definition::Getter(read) => {
+                let _transition = TransitionOverrideGuard::enter(rule.pending_override);
                 drop(old_effect);
+                let first = core::cell::Cell::new(true);
                 let effect = with_world_scope(world, || {
                     Effect::new(move || {
                         let current = with_world(|world| {
@@ -478,14 +527,24 @@ fn prepare_rules(world: &mut World) {
                             return;
                         }
                         let value = read();
+                        let initial = first.replace(false);
                         with_world(|world| {
-                            if let Some(sheet) = world.resource_mut::<StyleSheet>()
-                                && let Some(rule) = sheet.active_rule(generation)
-                                && rule.value.as_ref() != Some(&value)
-                            {
-                                rule.set_value(value);
-                                rule.changed = true;
-                                sheet.rules_changed = true;
+                            if let Some(sheet) = world.resource_mut::<StyleSheet>() {
+                                let order = if initial {
+                                    0
+                                } else {
+                                    sheet.next_change_order()
+                                };
+                                if let Some(rule) = sheet.active_rule(generation)
+                                    && rule.value.as_ref() != Some(&value)
+                                {
+                                    rule.set_value(value);
+                                    if !initial {
+                                        rule.stamp(order);
+                                    }
+                                    rule.changed = true;
+                                    sheet.rules_changed = true;
+                                }
                             }
                         });
                     })
@@ -532,11 +591,27 @@ pub(crate) fn reconcile_classes(world: &mut World) {
             let previous = member.written | member.released;
             let base = member.base;
             let value = sheet.resolve(world, entity, &member.names, explicit, member.diagnose);
+            let transition = if member.initial_reconcile {
+                TransitionOverride::Suppress
+            } else {
+                member
+                    .names
+                    .iter()
+                    .filter_map(|name| sheet.index(name).ok())
+                    .map(|index| &sheet.rules[index])
+                    .filter(|rule| rule.changed && rule.pending_order > member.pending_order)
+                    .max_by_key(|rule| rule.pending_order)
+                    .map_or(member.pending_override, |rule| rule.pending_override)
+            };
+            let _transition = TransitionOverrideGuard::enter(transition);
             let written = reconcile_style::<(), _>(world, entity, value, explicit, base, previous);
             if let Some(member) = world.get_mut::<Membership>(entity) {
                 member.written = written;
                 member.released = 0;
                 member.pending = false;
+                member.pending_order = 0;
+                member.pending_override = TransitionOverride::Inherit;
+                member.initial_reconcile = false;
                 member.diagnose = false;
             }
         }
@@ -544,6 +619,10 @@ pub(crate) fn reconcile_classes(world: &mut World) {
         if core::mem::take(&mut sheet.rules_changed) {
             sheet.rules.retain_mut(|rule| {
                 rule.changed = false;
+                if rule.pending.is_none() {
+                    rule.pending_order = 0;
+                    rule.pending_override = TransitionOverride::Inherit;
+                }
                 rule.type_changed = false;
                 rule.value.is_some() || rule.pending.is_some() || rule.effect.is_some()
             });
@@ -610,5 +689,91 @@ impl<L: Into<ClassList>, F: Fn() -> L + 'static> PropertyBindings for ClassBindi
 
     fn set_explicit_style(&mut self, fields: u64) {
         self.explicit = fields;
+    }
+}
+
+#[cfg(test)]
+mod transition_tests {
+    use super::*;
+    use crate::anim::{BOUNCY, SNAPPY, with_transition, without_animation};
+    use crate::core::reactive::{Signal, flush_signal_dirty};
+    use crate::types::Fixed;
+    use crate::ui::Style;
+
+    fn radius(value: i32) -> ClassRule {
+        ClassRule {
+            common: StyleFields {
+                border_radius: Some(Fixed::from_int(value)),
+                ..StyleFields::EMPTY
+            },
+            widget: RuleWidget::Any,
+        }
+    }
+
+    #[test]
+    fn deferred_members_and_rules_keep_their_latest_scope_until_reconcile() {
+        let mut world = World::new();
+        let entity = world.spawn_empty();
+        world.insert(entity, Style::default());
+        install_classes(&mut world, entity, "first", 0, StyleDefaults::default());
+        let source = Signal::new(3);
+        let read = source.clone();
+        with_transition(SNAPPY, || {
+            world
+                .resource_mut::<StyleSheet>()
+                .unwrap()
+                .bind_class("first", move || radius(read.get()));
+        });
+        assert!(world.get::<Membership>(entity).unwrap().initial_reconcile);
+        prepare_rules(&mut world);
+        assert_eq!(
+            world.resource::<StyleSheet>().unwrap().rules[0].pending_override,
+            TransitionOverride::Override(SNAPPY)
+        );
+        reconcile_classes(&mut world);
+        assert!(!world.get::<Membership>(entity).unwrap().initial_reconcile);
+
+        with_transition(BOUNCY, || source.set(4));
+        without_animation(|| source.set(5));
+        flush_signal_dirty(&mut world);
+        assert_eq!(
+            world.resource::<StyleSheet>().unwrap().rules[0].pending_override,
+            TransitionOverride::Suppress
+        );
+        reconcile_classes(&mut world);
+        assert_eq!(
+            world.get::<Style>(entity).unwrap().border_radius,
+            Fixed::from_int(5)
+        );
+        assert_eq!(
+            world.resource::<StyleSheet>().unwrap().rules[0].pending_override,
+            TransitionOverride::Inherit
+        );
+
+        with_transition(SNAPPY, || {
+            replace_classes(&mut world, entity, "other".into())
+        });
+        without_animation(|| replace_classes(&mut world, entity, "first".into()));
+        assert_eq!(
+            world.get::<Membership>(entity).unwrap().pending_override,
+            TransitionOverride::Suppress
+        );
+        let sheet = world.resource_mut::<StyleSheet>().unwrap();
+        with_transition(BOUNCY, || sheet.set("first", radius(6)));
+        assert_eq!(
+            sheet.rules[0].pending_override,
+            TransitionOverride::Override(BOUNCY)
+        );
+        without_animation(|| assert!(sheet.remove("first")));
+        assert_eq!(
+            sheet.rules[0].pending_override,
+            TransitionOverride::Suppress
+        );
+        reconcile_classes(&mut world);
+        assert_eq!(
+            world.get::<Membership>(entity).unwrap().pending_override,
+            TransitionOverride::Inherit
+        );
+        assert!(world.resource::<StyleSheet>().unwrap().rules.is_empty());
     }
 }

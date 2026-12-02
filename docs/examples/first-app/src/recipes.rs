@@ -3513,7 +3513,7 @@ fn sprite_stack_scene(state: model!(VoxelStackState), reduced: bool) {
     let transition: Transition = if reduced {
         TweenConfig::new(0, &ease::LINEAR).into()
     } else {
-        SNAPPY.into()
+        SNAPPY
     };
     ui! {
         Column (padding: 14, gap: 10, text_color: ColorToken::OnSurface) {
