@@ -230,6 +230,91 @@ async function readLogoDataUrl(project) {
   return `data:${mimeTypeFor(logoPath)};base64,${bytes.toString('base64')}`;
 }
 
+export function renderMarkdownShowcaseBlock(
+  projects,
+  { lang = 'en', assetPrefix = 'docs/assets/showcase', openInNewTab = false, tag = null } = {},
+) {
+  const isZh = lang === 'zh';
+  const filtered = tag
+    ? projects.filter((project) => (project.tags ?? []).some((item) => item.label === tag))
+    : projects;
+  const suffix = isZh ? '-zh.svg' : '.svg';
+  const linkAttrs = openInNewTab ? ' target="_blank" rel="noopener"' : '';
+  const items = filtered.map((project) => {
+    const href = escapeXml(project.url || `https://github.com/${project.repo}`);
+    const src = escapeXml(`${assetPrefix}/${project.id}${suffix}`);
+    const label = isZh && project.nameZh ? `${project.name}（${project.nameZh}）` : project.name;
+    const summary = (isZh ? project.summaryZh : project.summaryEn)?.[0] ?? '';
+    const alt = escapeXml(summary ? `${label} — ${summary}` : label);
+    return `  <a href="${href}"${linkAttrs}><img src="${src}" width="49%" alt="${alt}" /></a>`;
+  });
+  return `<p>\n${items.join('\n')}\n</p>`;
+}
+
+export function renderEmbeddedShowcaseScript(config, { indent = '        ' } = {}) {
+  const json = JSON.stringify(config, null, 2).replaceAll('</', '<\\/');
+  const indented = json
+    .split('\n')
+    .map((line) => `${indent}  ${line}`)
+    .join('\n');
+  return `${indent}<script type="application/json" id="showcase-data">\n${indented}\n${indent}</script>`;
+}
+
+export function replaceMarkedBlock(content, startMarker, endMarker, replacement) {
+  const startIndex = content.indexOf(startMarker);
+  const endIndex = content.indexOf(endMarker);
+  if (startIndex === -1 || endIndex === -1 || endIndex < startIndex) {
+    throw new Error(`Missing showcase markers ${startMarker} .. ${endMarker}`);
+  }
+  const before = content.slice(0, startIndex + startMarker.length);
+  const after = content.slice(endIndex);
+  return `${before}\n${replacement}\n${after}`;
+}
+
+const syncTargets = [
+  {
+    file: resolve(root, 'README.md'),
+    startMarker: '<!-- showcase:start -->',
+    endMarker: '<!-- showcase:end -->',
+    render: (config) =>
+      renderMarkdownShowcaseBlock(config.projects, {
+        lang: 'en',
+        assetPrefix: 'docs/assets/showcase',
+        openInNewTab: false,
+      }),
+  },
+  {
+    file: resolve(root, 'docs/sprite-stack.md'),
+    startMarker: '<!-- showcase:start -->',
+    endMarker: '<!-- showcase:end -->',
+    render: (config) =>
+      renderMarkdownShowcaseBlock(config.projects, {
+        lang: 'en',
+        assetPrefix: './assets/showcase',
+        openInNewTab: true,
+        tag: 'mirui-sprite-stack',
+      }),
+  },
+  {
+    file: resolve(root, 'docs/zh/sprite-stack.md'),
+    startMarker: '<!-- showcase:start -->',
+    endMarker: '<!-- showcase:end -->',
+    render: (config) =>
+      renderMarkdownShowcaseBlock(config.projects, {
+        lang: 'zh',
+        assetPrefix: '../assets/showcase',
+        openInNewTab: true,
+        tag: 'mirui-sprite-stack',
+      }),
+  },
+  {
+    file: resolve(root, 'gallery/web/index.html'),
+    startMarker: '          <!-- showcase:data:start -->',
+    endMarker: '          <!-- showcase:data:end -->',
+    render: (config) => renderEmbeddedShowcaseScript(config, { indent: '          ' }),
+  },
+];
+
 export async function generateAll({
   fetchLive = false,
   soft = false,
@@ -286,9 +371,24 @@ export async function generateAll({
     }
   }
 
+  for (const target of syncTargets) {
+    const current = await readFile(target.file, 'utf8');
+    const updated = replaceMarkedBlock(
+      current,
+      target.startMarker,
+      target.endMarker,
+      target.render(config),
+    );
+    if (check) {
+      if (current !== updated) stale.push(target.file);
+    } else if (current !== updated) {
+      await writeFile(target.file, updated, 'utf8');
+    }
+  }
+
   if (check && stale.length > 0) {
     throw new Error(
-      `Showcase SVG cards are out of sync with docs/data/showcase.json:\n${stale.join('\n')}\nRun: node docs/scripts/showcase.mjs`,
+      `Showcase outputs are out of sync with docs/data/showcase.json:\n${stale.join('\n')}\nRun: node docs/scripts/showcase.mjs`,
     );
   }
 }

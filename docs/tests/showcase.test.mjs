@@ -4,7 +4,10 @@ import {
   formatStars,
   generateAll,
   loadShowcaseConfig,
+  renderEmbeddedShowcaseScript,
+  renderMarkdownShowcaseBlock,
   renderShowcaseCardSvg,
+  replaceMarkedBlock,
 } from '../scripts/showcase.mjs';
 
 describe('showcase cards', () => {
@@ -61,9 +64,58 @@ describe('showcase cards', () => {
     expect(svg).toContain('prefers-color-scheme: dark');
   });
 
-  test('committed SVG cards match docs/data/showcase.json', async () => {
+  test('renders markdown showcase blocks with optional tag filtering', () => {
+    const projects = [
+      {
+        id: 'a',
+        repo: 'org/a',
+        url: 'https://github.com/org/a',
+        name: 'Alpha',
+        nameZh: '阿尔法',
+        summaryEn: ['Alpha summary'],
+        summaryZh: ['阿尔法简介'],
+        tags: [{ label: 'mirui-sprite-stack', color: '#00a38c' }],
+      },
+      {
+        id: 'b',
+        repo: 'org/b',
+        url: 'https://github.com/org/b',
+        name: 'Beta',
+        nameZh: '',
+        summaryEn: ['Beta summary'],
+        summaryZh: ['贝塔简介'],
+        tags: [{ label: 'no_std', color: '#ff6700' }],
+      },
+    ];
+    const allEn = renderMarkdownShowcaseBlock(projects);
+    expect(allEn).toContain('docs/assets/showcase/a.svg');
+    expect(allEn).toContain('docs/assets/showcase/b.svg');
+
+    const filteredZh = renderMarkdownShowcaseBlock(projects, {
+      lang: 'zh',
+      assetPrefix: '../assets/showcase',
+      openInNewTab: true,
+      tag: 'mirui-sprite-stack',
+    });
+    expect(filteredZh).toContain('../assets/showcase/a-zh.svg');
+    expect(filteredZh).toContain('target="_blank" rel="noopener"');
+    expect(filteredZh).toContain('Alpha（阿尔法） — 阿尔法简介');
+    expect(filteredZh).not.toContain('b-zh.svg');
+  });
+
+  test('embeds showcase JSON safely and replaces marked blocks', () => {
+    const script = renderEmbeddedShowcaseScript({ projects: [{ name: '</script>' }] }, { indent: '  ' });
+    expect(script).toContain('<script type="application/json" id="showcase-data">');
+    expect(script).toContain('<\\/script>');
+
+    const replaced = replaceMarkedBlock('before\n<!-- s -->\nold\n<!-- e -->\nafter', '<!-- s -->', '<!-- e -->', 'new');
+    expect(replaced).toBe('before\n<!-- s -->\nnew\n<!-- e -->\nafter');
+    expect(() => replaceMarkedBlock('no markers', '<!-- s -->', '<!-- e -->', 'new')).toThrow();
+  });
+
+  test('committed SVG cards and synced docs/website match docs/data/showcase.json', async () => {
     const config = await loadShowcaseConfig();
-    expect(config.projects.length).toBeGreaterThanOrEqual(2);
+    expect(config.projects.length).toBeGreaterThanOrEqual(5);
     await expect(generateAll({ check: true })).resolves.toBeUndefined();
   });
 });

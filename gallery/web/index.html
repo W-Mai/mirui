@@ -1672,10 +1672,216 @@ fn counter_panel(counter: model!(Counter)) {
             <div>
               <div class="section-kicker" data-i18n="showcase.kicker">Built with mirui</div>
               <h2 class="section-title"><span data-i18n-html="showcase.title">In the wild<i class="dot-ui">.</i></span></h2>
-              <p class="section-intro" data-i18n="showcase.intro">Hardware and applications powered by mirui in production.</p>
+              <p class="section-intro" data-i18n="showcase.intro">Open-source hardware and desktop projects built with mirui.</p>
+            </div>
+            <div class="showcase-head-meta">
+              <span class="showcase-count" id="showcase-count" aria-live="polite"></span>
             </div>
           </div>
           <div class="showcase-grid" id="showcase-grid" aria-live="polite"></div>
+          <!-- showcase:data:start -->
+          <script type="application/json" id="showcase-data">
+            {
+              "projects": [
+                {
+                  "id": "hachimodock",
+                  "repo": "ai-maker-lab/HachimoDock",
+                  "url": "https://github.com/ai-maker-lab/HachimoDock",
+                  "name": "HachimoDock",
+                  "nameZh": "哈基米机",
+                  "accent": "#ff6700",
+                  "logo": {
+                    "file": "docs/assets/showcase/hachimodock-mark.png",
+                    "source": "assets/hachimodock-mark.png"
+                  },
+                  "summaryEn": [
+                    "ESP32-P4 AI Agent desktop companion (480×640 · keys & joystick).",
+                    "Links mirui sprite-stack into its WAMR host for 2.5D/3D RGB565."
+                  ],
+                  "summaryZh": [
+                    "ESP32-P4 AI Agent 桌面伴侣（480×640 屏 · 按键与摇杆）。",
+                    "将 mirui sprite-stack 编为 RISC-V 静态库接入 WAMR 渲染 2.5D/3D。"
+                  ],
+                  "tags": [
+                    {
+                      "label": "mirui-sprite-stack",
+                      "color": "#00a38c"
+                    },
+                    {
+                      "label": "ESP32-P4 · no_std",
+                      "color": "#ff6700"
+                    },
+                    {
+                      "label": "WAMR · RGB565",
+                      "color": "#2479c4"
+                    }
+                  ],
+                  "github": {
+                    "stars": 1115,
+                    "forks": 141,
+                    "updatedAt": "2026-12-02T03:03:00Z"
+                  }
+                },
+                {
+                  "id": "cardputer-zero-pixel-flight",
+                  "repo": "zzxzzk115/cardputer-zero-pixel-flight",
+                  "url": "https://github.com/zzxzzk115/cardputer-zero-pixel-flight",
+                  "name": "Cardputer Zero Pixel Flight",
+                  "nameZh": "像素飞行",
+                  "accent": "#2f95d6",
+                  "logo": {
+                    "file": "docs/assets/showcase/cardputer-zero-pixel-flight-mark.png",
+                    "source": "store/icon.png"
+                  },
+                  "summaryEn": [
+                    "Tilt-controlled Pixel Flight on M5Stack Cardputer Zero (320×170).",
+                    "Single-buffer Linux DRM rendering, 3 camera views & SDL2 audio."
+                  ],
+                  "summaryZh": [
+                    "M5Stack Cardputer Zero（320×170 屏）上的体感像素空战游戏。",
+                    "基于 mirui Linux DRM 单缓冲与 sprite-stack 渲染，支持三视角与音效。"
+                  ],
+                  "tags": [
+                    {
+                      "label": "mirui-sprite-stack",
+                      "color": "#00a38c"
+                    },
+                    {
+                      "label": "linux-drm · 320×170",
+                      "color": "#2f95d6"
+                    },
+                    {
+                      "label": "Cardputer Zero",
+                      "color": "#f59e0b"
+                    }
+                  ],
+                  "github": {
+                    "stars": 1,
+                    "forks": 0,
+                    "updatedAt": "2026-12-02T03:05:00Z"
+                  }
+                },
+                {
+                  "id": "mirui-kit",
+                  "repo": "smart-foundation/mirui-kit",
+                  "url": "https://github.com/smart-foundation/mirui-kit",
+                  "name": "mirui-kit",
+                  "nameZh": "",
+                  "accent": "#dc6b55",
+                  "logo": {
+                    "file": "docs/assets/showcase/mirui-kit-mark.png",
+                    "source": "https://avatars.githubusercontent.com/u/318358905?v=4"
+                  },
+                  "summaryEn": [
+                    "Desktop-class #![no_std] UI kit, file manager & Studio prototype.",
+                    "Virtualized lists, menus, palette, drag & drop on SDL2 and RISC-V."
+                  ],
+                  "summaryZh": [
+                    "基于 mirui 的 #![no_std] 桌面级 UI 套件、文件管理器与 Studio。",
+                    "含虚拟列表、右键菜单、命令面板与拖拽，覆盖 SDL2 与裸机 RISC-V。"
+                  ],
+                  "tags": [
+                    {
+                      "label": "no_std + alloc",
+                      "color": "#dc6b55"
+                    },
+                    {
+                      "label": "MIRX · path!",
+                      "color": "#00a38c"
+                    },
+                    {
+                      "label": "SDL2 · RISC-V",
+                      "color": "#2479c4"
+                    }
+                  ],
+                  "github": {
+                    "stars": 0,
+                    "forks": 0,
+                    "updatedAt": "2026-12-02T03:38:00Z"
+                  }
+                },
+                {
+                  "id": "mirui-atk-dnesp32s3",
+                  "repo": "tricorelife/mirui-atk-dnesp32s3",
+                  "url": "https://github.com/tricorelife/mirui-atk-dnesp32s3",
+                  "name": "ATK-DNESP32S3",
+                  "nameZh": "正点原子",
+                  "accent": "#e5a422",
+                  "logo": {
+                    "file": "docs/assets/showcase/mirui-atk-dnesp32s3-mark.png",
+                    "source": "https://avatars.githubusercontent.com/u/227138413?v=4"
+                  },
+                  "summaryEn": [
+                    "no_std Rust firmware on ALIENTEK ESP32-S3 (8 MB PSRAM).",
+                    "ST7789V 320×240 SPI display, ES8388 audio & weather/BTC UI."
+                  ],
+                  "summaryZh": [
+                    "正点原子 ATK-DNESP32S3（ESP32-S3 · PSRAM）上的 no_std 固件。",
+                    "驱动 ST7789V 320×240 SPI 屏与 ES8388 音频，含天气/BTC 仪表盘。"
+                  ],
+                  "tags": [
+                    {
+                      "label": "ESP32-S3 · no_std",
+                      "color": "#e5a422"
+                    },
+                    {
+                      "label": "ST7789V · 320×240",
+                      "color": "#2f95d6"
+                    },
+                    {
+                      "label": "ES8388 · Wi-Fi",
+                      "color": "#00a38c"
+                    }
+                  ],
+                  "github": {
+                    "stars": 1,
+                    "forks": 0,
+                    "updatedAt": "2026-12-02T03:54:00Z"
+                  }
+                },
+                {
+                  "id": "howff",
+                  "repo": "W-Mai/howff",
+                  "url": "https://github.com/W-Mai/howff",
+                  "name": "Howff",
+                  "nameZh": "R36S 联机首页",
+                  "accent": "#42664c",
+                  "logo": {
+                    "file": "docs/assets/showcase/howff-mark.png",
+                    "source": "docs/assets/logo.svg"
+                  },
+                  "summaryEn": [
+                    "R36S handheld game launcher & Wi-Fi Direct nearby netplay UI.",
+                    "Gamepad navigation, MIRX fonts, saves, themes & pinyin search."
+                  ],
+                  "summaryZh": [
+                    "R36S 掌机游戏首页与 Wi-Fi Direct 附近联机图形界面。",
+                    "支持手柄焦点、MIRX 字体、主题切换、存档管理与拼音搜索。"
+                  ],
+                  "tags": [
+                    {
+                      "label": "R36S · ArkOS",
+                      "color": "#42664c"
+                    },
+                    {
+                      "label": "MIRX · audio",
+                      "color": "#ad573b"
+                    },
+                    {
+                      "label": "Wi-Fi Direct",
+                      "color": "#c68c3d"
+                    }
+                  ],
+                  "github": {
+                    "stars": 8,
+                    "forks": 1,
+                    "updatedAt": "2026-12-02T05:09:00Z"
+                  }
+                }
+              ]
+            }
+          </script>
+          <!-- showcase:data:end -->
         </section>
 
         <section class="start-section" id="start">
@@ -4993,16 +5199,9 @@ fn counter_panel(counter: model!(Counter)) {
         }
 
         const showcaseGrid = document.getElementById("showcase-grid");
+        const showcaseCount = document.getElementById("showcase-count");
+        const showcaseDataElement = document.getElementById("showcase-data");
         let showcaseProjects = [];
-
-        function escapeShowcaseXml(value) {
-          return String(value ?? "")
-            .replaceAll("&", "&amp;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;")
-            .replaceAll('"', "&quot;")
-            .replaceAll("'", "&apos;");
-        }
 
         function formatShowcaseStars(count) {
           const numeric = Number(count);
@@ -5018,98 +5217,171 @@ fn counter_panel(counter: model!(Counter)) {
           return fileName ? `/showcase/${encodeURIComponent(fileName)}` : "";
         }
 
-        function buildShowcaseCard(project, language) {
+        function readEmbeddedShowcaseProjects() {
+          if (!showcaseDataElement) return null;
+          try {
+            const parsed = JSON.parse(showcaseDataElement.textContent || "");
+            return Array.isArray(parsed?.projects) && parsed.projects.length > 0 ? parsed.projects : null;
+          } catch {
+            return null;
+          }
+        }
+
+        function attachShowcaseCardMotion(card) {
+          card.addEventListener("pointermove", (event) => {
+            if (event.pointerType === "touch") return;
+            if (!motionEnabled || document.documentElement.classList.contains("site-motion-off")) return;
+            const rect = card.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+            const px = (event.clientX - rect.left) / rect.width;
+            const py = (event.clientY - rect.top) / rect.height;
+            const tiltY = ((px - 0.5) * 4.4).toFixed(2);
+            const tiltX = ((0.5 - py) * 3.8).toFixed(2);
+            card.style.setProperty("--mx", `${(px * 100).toFixed(1)}%`);
+            card.style.setProperty("--my", `${(py * 100).toFixed(1)}%`);
+            card.style.setProperty("--rx", `${tiltX}deg`);
+            card.style.setProperty("--ry", `${tiltY}deg`);
+          });
+          const resetTilt = () => {
+            card.style.setProperty("--rx", "0deg");
+            card.style.setProperty("--ry", "0deg");
+          };
+          card.addEventListener("pointerleave", resetTilt);
+          card.addEventListener("pointercancel", resetTilt);
+        }
+
+        function buildShowcaseCard(project, language, index) {
           const isZh = language === "zh";
           const accentColor = project.accent || "#00a38c";
-          const accent = escapeShowcaseXml(accentColor);
-          const summary = isZh ? project.summaryZh : project.summaryEn;
-          const line1 = escapeShowcaseXml(summary?.[0] ?? "");
-          const line2 = escapeShowcaseXml(summary?.[1] ?? "");
-          const title = escapeShowcaseXml(project.name);
-          const zhTag = isZh && project.nameZh
-            ? `<tspan class="sc-sub" font-size="12.5" font-weight="500"> · ${escapeShowcaseXml(project.nameZh)}</tspan>`
-            : "";
-          const repo = escapeShowcaseXml(project.repo);
-          const stars = formatShowcaseStars(project.github?.stars ?? 0);
-          const starPillWidth = Math.max(54, Math.round(stars.length * 6.4 + 30));
-          const starPillX = 398 - starPillWidth;
-          const uid = escapeShowcaseXml(`web-${project.id}-${language}`);
-
-          let chipX = 20;
-          const chips = (project.tags || []).map((tag) => {
-            const label = String(tag.label);
-            const width = Math.max(76, Math.round(label.length * 6.05 + 27));
-            const x = chipX;
-            chipX += width + 8;
-            const dotColor = escapeShowcaseXml(tag.color || accentColor);
-            return `<g transform="translate(${x} 134)">
-              <rect class="sc-chip" width="${width}" height="22" rx="6" stroke-width="1"/>
-              <circle cx="10" cy="11" r="3" fill="${dotColor}"/>
-              <text class="sc-chip-t" x="18.5" y="14.5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600">${escapeShowcaseXml(label)}</text>
-            </g>`;
-          }).join("");
-
+          const summaryLines = (isZh ? project.summaryZh : project.summaryEn) || [];
           const href = /^https?:\/\//i.test(project.url || "") ? project.url : `https://github.com/${project.repo}`;
-          const anchor = document.createElement("a");
-          anchor.className = "showcase-card";
-          anchor.href = href;
-          anchor.target = "_blank";
-          anchor.rel = "noopener noreferrer";
-          anchor.style.setProperty("--card-accent", accentColor);
-          anchor.setAttribute("aria-label", `${project.name} — ${project.repo}`);
-          anchor.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 172" role="img" aria-hidden="true">
-            <defs>
-              <linearGradient id="bg-${uid}" x1="0" y1="0" x2="1" y2="1">
-                <stop class="sc-bg-a" offset="0"/>
-                <stop class="sc-bg-b" offset="1"/>
-              </linearGradient>
-              <radialGradient id="cs-${uid}" cx="8" cy="8" r="88" gradientUnits="userSpaceOnUse">
-                <stop class="sc-corner-a" offset="0" stop-color="${accent}"/>
-                <stop class="sc-corner-b" offset="0.45" stop-color="${accent}"/>
-                <stop offset="1" stop-color="${accent}" stop-opacity="0"/>
-              </radialGradient>
-              <radialGradient id="cw-${uid}" cx="24" cy="24" r="96" gradientUnits="userSpaceOnUse">
-                <stop offset="0" stop-color="${accent}" stop-opacity="1"/>
-                <stop offset="1" stop-color="${accent}" stop-opacity="0"/>
-              </radialGradient>
-              <clipPath id="cl-${uid}"><rect x="1" y="1" width="438" height="170" rx="16"/></clipPath>
-              <clipPath id="lc-${uid}"><rect x="20" y="18" width="40" height="40" rx="10"/></clipPath>
-            </defs>
-            <rect class="sc-frame" fill="url(#bg-${uid})" x="1" y="1" width="438" height="170" rx="16" stroke-width="1.2"/>
-            <g clip-path="url(#cl-${uid})"><circle class="sc-wash" cx="24" cy="24" r="96" fill="url(#cw-${uid})"/></g>
-            <path d="M 1 92 L 1 17 A 16 16 0 0 1 17 1 L 106 1" fill="none" stroke="url(#cs-${uid})" stroke-width="1.6" stroke-linecap="round"/>
-            <image href="${escapeShowcaseXml(showcaseLogoHref(project))}" x="20" y="18" width="40" height="40" clip-path="url(#lc-${uid})" preserveAspectRatio="xMidYMid slice"/>
-            <text class="sc-title" x="72" y="36" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="16.5" font-weight="700" letter-spacing="-0.25">${title}${zhTag}</text>
-            <text class="sc-sub" x="72" y="53" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="500">${repo}</text>
-            <g transform="translate(${starPillX} 20)">
-              <rect class="sc-star-bg" width="${starPillWidth}" height="22" rx="11" stroke-width="1"/>
-              <path class="sc-star-ico" d="M13.5 6.4l1.35 2.74 3.02.44-2.18 2.13.51 3.01-2.7-1.42-2.7 1.42.51-3.01-2.18-2.13 3.02-.44z"/>
-              <text class="sc-star-t" x="23" y="14.7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700">${escapeShowcaseXml(stars)}</text>
-            </g>
-            <text class="sc-ext" x="419" y="36" text-anchor="end" font-family="-apple-system, system-ui, sans-serif" font-size="13.5" font-weight="600">↗</text>
-            <text class="sc-copy" x="20" y="84" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="12.5" font-weight="500">${line1}</text>
-            <text class="sc-copy" x="20" y="105" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', system-ui, sans-serif" font-size="12.5" font-weight="500">${line2}</text>
-            <line class="sc-line" x1="20" y1="122" x2="420" y2="122" stroke-width="1"/>
-            ${chips}
-          </svg>`;
-          return anchor;
+
+          const card = document.createElement("a");
+          card.className = "showcase-card";
+          card.href = href;
+          card.target = "_blank";
+          card.rel = "noopener noreferrer";
+          card.style.setProperty("--card-accent", accentColor);
+          card.style.setProperty("--stagger", `${Math.min(index, 7) * 55}ms`);
+          card.setAttribute("aria-label", `${project.name} — ${project.repo}`);
+
+          const aura = document.createElement("span");
+          aura.className = "showcase-aura";
+          aura.setAttribute("aria-hidden", "true");
+
+          const rim = document.createElement("span");
+          rim.className = "showcase-corner-rim";
+          rim.setAttribute("aria-hidden", "true");
+
+          const spotlight = document.createElement("span");
+          spotlight.className = "showcase-spotlight";
+          spotlight.setAttribute("aria-hidden", "true");
+
+          const head = document.createElement("div");
+          head.className = "showcase-card-top";
+
+          const logoWrap = document.createElement("div");
+          logoWrap.className = "showcase-logo-wrap";
+          const logoImg = document.createElement("img");
+          logoImg.className = "showcase-logo";
+          logoImg.src = showcaseLogoHref(project);
+          logoImg.alt = "";
+          logoImg.width = 48;
+          logoImg.height = 48;
+          logoImg.loading = "lazy";
+          logoImg.decoding = "async";
+          logoWrap.appendChild(logoImg);
+
+          const identity = document.createElement("div");
+          identity.className = "showcase-identity";
+
+          const nameRow = document.createElement("div");
+          nameRow.className = "showcase-name-row";
+          const nameEl = document.createElement("span");
+          nameEl.className = "showcase-name";
+          nameEl.textContent = project.name || "";
+          nameRow.appendChild(nameEl);
+          if (isZh && project.nameZh) {
+            const zhEl = document.createElement("span");
+            zhEl.className = "showcase-name-zh";
+            zhEl.textContent = project.nameZh;
+            nameRow.appendChild(zhEl);
+          }
+
+          const repoEl = document.createElement("span");
+          repoEl.className = "showcase-repo";
+          repoEl.textContent = project.repo || "";
+          identity.append(nameRow, repoEl);
+
+          const topMeta = document.createElement("div");
+          topMeta.className = "showcase-top-meta";
+
+          const starPill = document.createElement("span");
+          starPill.className = "showcase-stars";
+          starPill.innerHTML = `<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M8 1.5l1.98 4.02 4.44.65-3.21 3.13.76 4.42L8 11.63l-3.97 2.09.76-4.42L1.58 6.17l4.44-.65z"/></svg>`;
+          const starNum = document.createElement("span");
+          starNum.textContent = formatShowcaseStars(project.github?.stars ?? 0);
+          starPill.appendChild(starNum);
+
+          const arrow = document.createElement("span");
+          arrow.className = "showcase-arrow";
+          arrow.setAttribute("aria-hidden", "true");
+          arrow.textContent = "↗";
+
+          topMeta.append(starPill, arrow);
+          head.append(logoWrap, identity, topMeta);
+
+          const summary = document.createElement("p");
+          summary.className = "showcase-summary";
+          summaryLines.forEach((line, lineIndex) => {
+            if (lineIndex > 0) summary.appendChild(document.createElement("br"));
+            summary.appendChild(document.createTextNode(String(line)));
+          });
+
+          const footer = document.createElement("div");
+          footer.className = "showcase-tags";
+          for (const tag of project.tags || []) {
+            const chip = document.createElement("span");
+            chip.className = "showcase-chip";
+            const dot = document.createElement("i");
+            dot.style.setProperty("--dot-color", tag.color || accentColor);
+            chip.append(dot, document.createTextNode(String(tag.label || "")));
+            footer.appendChild(chip);
+          }
+
+          card.append(aura, rim, spotlight, head, summary, footer);
+          attachShowcaseCardMotion(card);
+          return card;
         }
 
         function renderShowcaseCards() {
           if (!showcaseGrid || showcaseProjects.length === 0) return;
           const language = window.miruiLanguage ? window.miruiLanguage.current() : "en";
-          showcaseGrid.replaceChildren(...showcaseProjects.map((project) => buildShowcaseCard(project, language)));
+          if (showcaseCount) {
+            showcaseCount.textContent = language === "zh"
+              ? `${showcaseProjects.length} 个项目`
+              : `${showcaseProjects.length} projects`;
+          }
+          showcaseGrid.replaceChildren(
+            ...showcaseProjects.map((project, index) => buildShowcaseCard(project, language, index)),
+          );
         }
 
         if (showcaseGrid) {
-          fetch("/showcase.json")
-            .then((response) => (response.ok ? response.json() : null))
-            .then((data) => {
-              if (!data || !Array.isArray(data.projects)) return;
-              showcaseProjects = data.projects;
-              renderShowcaseCards();
-            })
-            .catch(() => {});
+          const embeddedProjects = readEmbeddedShowcaseProjects();
+          if (embeddedProjects) {
+            showcaseProjects = embeddedProjects;
+            renderShowcaseCards();
+          } else {
+            fetch("/showcase.json", { cache: "no-cache" })
+              .then((response) => (response.ok ? response.json() : null))
+              .then((data) => {
+                if (!data || !Array.isArray(data.projects)) return;
+                showcaseProjects = data.projects;
+                renderShowcaseCards();
+              })
+              .catch(() => {});
+          }
           document.addEventListener("mirui-language-change", renderShowcaseCards);
         }
         for (const link of document.querySelectorAll(".site-nav a[href^='#'], .site-mobile-menu a[href^='#']")) {
