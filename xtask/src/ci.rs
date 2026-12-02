@@ -118,7 +118,29 @@ pub(super) fn run(args: &[String]) -> Result {
         result?;
     }
     println!("\n✅ Selected CI checks passed.");
+    if args.is_empty()
+        && std::env::var_os("GITHUB_ACTIONS").is_none()
+        && std::env::var_os("CI").is_none()
+    {
+        suggest_showcase_updates();
+    }
     Ok(())
+}
+
+fn suggest_showcase_updates() {
+    let script = format!("{}/docs/scripts/showcase.mjs", super::project_root());
+    if !std::path::Path::new(&script).exists() {
+        return;
+    }
+    if let Ok(output) = Command::new("node")
+        .args([script.as_str(), "--suggest"])
+        .output()
+    {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !stdout.trim().is_empty() {
+            print!("{stdout}");
+        }
+    }
 }
 
 pub(super) fn timed_output(name: &str, command: &mut Command) -> std::io::Result<Output> {

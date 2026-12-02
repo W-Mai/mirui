@@ -1,0 +1,64 @@
+{
+  "projects": [
+    {
+      "id": "hachimodock",
+      "repo": "ai-maker-lab/HachimoDock",
+      "url": "https://github.com/ai-maker-lab/HachimoDock",
+      "name": "HachimoDock",
+      "nameZh": "哈基米机",
+      "accent": "#ff6700",
+      "logo": {
+        "file": "docs/assets/showcase/hachimodock-mark.png",
+        "source": "assets/hachimodock-mark.png"
+      },
+      "summaryEn": [
+        "ESP32-P4 AI Agent desktop companion (480×640 · keys & joystick).",
+        "Links mirui sprite-stack into its WAMR host for 2.5D/3D RGB565."
+      ],
+      "summaryZh": [
+        "ESP32-P4 AI Agent 桌面伴侣（480×640 屏 · 按键与摇杆）。",
+        "将 mirui sprite-stack 编为 RISC-V 静态库接入 WAMR 渲染 2.5D/3D。"
+      ],
+      "tags": [
+        { "label": "mirui-sprite-stack", "color": "#00a38c" },
+        { "label": "ESP32-P4 · no_std", "color": "#ff6700" },
+        { "label": "WAMR · RGB565", "color": "#2479c4" }
+      ],
+      "github": {
+        "stars": 1115,
+        "forks": 141,
+        "updatedAt": "2026-12-02T03:03:00Z"
+      }
+    },
+    {
+      "id": "cardputer-zero-pixel-flight",
+      "repo": "zzxzzk115/cardputer-zero-pixel-flight",
+      "url": "https://github.com/zzxzzk115/cardputer-zero-pixel-flight",
+      "name": "Cardputer Zero Pixel Flight",
+      "nameZh": "像素飞行",
+      "accent": "#2f95d6",
+      "logo": {
+        "file": "docs/assets/showcase/cardputer-zero-pixel-flight-mark.png",
+        "source": "store/icon.png"
+      },
+      "summaryEn": [
+        "Tilt-controlled Pixel Flight on M5Stack Cardputer Zero (320×170).",
+        "Single-buffer Linux DRM rendering, 3 camera views & SDL2 audio."
+      ],
+      "summaryZh": [
+        "M5Stack Cardputer Zero（320×170 屏）上的体感像素空战游戏。",
+        "基于 mirui Linux DRM 单缓冲与 sprite-stack 渲染，支持三视角与音效。"
+      ],
+      "tags": [
+        { "label": "mirui-sprite-stack", "color": "#00a38c" },
+        { "label": "linux-drm · 320×170", "color": "#2f95d6" },
+        { "label": "Cardputer Zero", "color": "#f59e0b" }
+      ],
+      "github": {
+        "stars": 1,
+        "forks": 0,
+        "updatedAt": "2026-12-02T03:05:00Z"
+      }
+    }
+  ]
+}

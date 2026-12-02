@@ -75,3 +75,13 @@ ui! {
 | `Resolution::Native` | 1:1 逻辑像素配合分块输出 | 嵌入式小屏（`128×128` ST7735S、`240×240` 圆屏手表） |
 
 将 `SolidStack` / `SpriteStackAsset` 保持在启动期构建并复用阶段缓冲，即可保证稳态帧零堆分配。
+
+## 真实硬件案例 {#in-the-wild}
+
+- **[HachimoDock（哈基米机）](https://github.com/ai-maker-lab/HachimoDock)** 将 `mirui-sprite-stack` 交叉编译为 `no_std` RISC-V 静态库（`riscv32imafc-unknown-none-elf`）链接进 ESP32-P4 固件的 WAMR 宿主，为设备端 C/C++ WASM 小组件与小游戏提供原生 2.5D/3D Sprite Stack、高度场地形、贴图墙网格、广告牌与程序化太空背景的 RGB565 渲染。
+- **[Cardputer Zero Pixel Flight（像素飞行）](https://github.com/zzxzzk115/cardputer-zero-pixel-flight)** 通过 mirui 的 Linux DRM 单缓冲后端在 M5Stack Cardputer Zero 的 `320×170` 内屏上直接运行体感像素空战游戏，支持三视角切换、空战拦截与 SDL2 芯片音乐。
+
+<p>
+  <a href="https://github.com/ai-maker-lab/HachimoDock" target="_blank" rel="noopener"><img src="../assets/showcase/hachimodock-zh.svg" width="49%" alt="HachimoDock（哈基米机）— 使用 mirui sprite-stack 的 ESP32-P4 桌面伴侣" /></a>
+  <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight" target="_blank" rel="noopener"><img src="../assets/showcase/cardputer-zero-pixel-flight-zh.svg" width="49%" alt="Cardputer Zero Pixel Flight（像素飞行）— 运行在 M5Stack Cardputer Zero 上的 mirui 像素空战游戏" /></a>
+</p>

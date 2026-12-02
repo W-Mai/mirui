@@ -152,6 +152,15 @@ Try interactive browser demos with live Rust source at [mirui.rs](https://mirui.
 
 ---
 
+## Built with mirui
+
+<p>
+  <a href="https://github.com/ai-maker-lab/HachimoDock"><img src="docs/assets/showcase/hachimodock.svg" width="49%" alt="HachimoDock — ESP32-P4 AI Agent desktop companion using mirui sprite-stack in its WAMR host" /></a>
+  <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight"><img src="docs/assets/showcase/cardputer-zero-pixel-flight.svg" width="49%" alt="Cardputer Zero Pixel Flight — tilt-controlled mirui Pixel Flight on M5Stack Cardputer Zero using Linux DRM" /></a>
+</p>
+
+---
+
 ## Authoring: DSL, Models & ECS
 
 <p align="center">

@@ -75,3 +75,13 @@ To apply depth-aware screen effects (such as ink outlines, cel shading, woodbloc
 | `Resolution::Native` | Renders at 1:1 logical pixels with tiled scanout | Small embedded screens (`128×128` ST7735S, `240×240` watch) |
 
 Keep `SolidStack` / `SpriteStackAsset` storage immutable after initialization and reuse stage scratch resources across frames so steady-state ticks stay allocation-free.
+
+## In the wild {#in-the-wild}
+
+- **[HachimoDock](https://github.com/ai-maker-lab/HachimoDock)** cross-compiles `mirui-sprite-stack` as a `no_std` RISC-V static archive (`riscv32imafc-unknown-none-elf`) and links it into its ESP32-P4 WAMR firmware host, giving device-side C/C++ WASM mini-apps and games native 2.5D/3D Sprite Stack, height-field terrain, textured walls, billboards, and procedural space rendering in RGB565.
+- **[Cardputer Zero Pixel Flight](https://github.com/zzxzzk115/cardputer-zero-pixel-flight)** runs a tilt-controlled Pixel Flight port directly on the M5Stack Cardputer Zero's `320×170` display via mirui's single-buffer Linux DRM backend, with three camera views, air combat, and SDL2 chiptune audio.
+
+<p>
+  <a href="https://github.com/ai-maker-lab/HachimoDock" target="_blank" rel="noopener"><img src="./assets/showcase/hachimodock.svg" width="49%" alt="HachimoDock — ESP32-P4 AI Agent desktop companion using mirui sprite-stack" /></a>
+  <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight" target="_blank" rel="noopener"><img src="./assets/showcase/cardputer-zero-pixel-flight.svg" width="49%" alt="Cardputer Zero Pixel Flight — tilt-controlled mirui Pixel Flight on M5Stack Cardputer Zero" /></a>
+</p>
