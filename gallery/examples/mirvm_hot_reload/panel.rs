@@ -237,7 +237,6 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
     }
 }
 
-#[allow(dead_code)]
 #[compose(export)]
 pub fn bundle_strip() -> Entity {
     ui! {

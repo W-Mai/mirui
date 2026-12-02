@@ -8,7 +8,7 @@ use syn::spanned::Spanned;
 use syn::visit_mut::VisitMut;
 
 pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
-    if !attr.is_empty() {
+    let is_export = if !attr.is_empty() {
         let is_export = syn::parse2::<syn::Ident>(attr.clone())
             .map(|ident| ident == "export")
             .unwrap_or(false);
@@ -19,7 +19,10 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
             )
             .to_compile_error();
         }
-    }
+        true
+    } else {
+        false
+    };
 
     let parsed: syn::Item = match syn::parse2(item) {
         Ok(item) => item,
@@ -255,6 +258,9 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
             move |cx| (#execution)(cx, #(#arguments),*)
         }
     };
+    if is_export {
+        function.attrs.push(syn::parse_quote!(#[allow(dead_code)]));
+    }
     quote! { #function }
 }
 
@@ -804,6 +810,11 @@ mod tests {
 
         let ok = expand(quote! { export }, quote! { fn build() {} });
         assert!(!contains_compile_error(&ok));
+        assert!(ok.to_string().contains("allow (dead_code)"));
+
+        let plain = expand(quote! {}, quote! { fn build() {} });
+        assert!(!contains_compile_error(&plain));
+        assert!(!plain.to_string().contains("allow (dead_code)"));
     }
 
     #[test]

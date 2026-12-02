@@ -552,15 +552,22 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
         .as_ref()
         .map(|options| persistence::expand(&item, &model_generics, &persisted, options));
 
+    let allow_dead_code = export_flag.then(|| quote!(#[allow(dead_code)]));
+    if export_flag {
+        item.attrs.push(syn::parse_quote!(#[allow(dead_code)]));
+    }
+
     Ok(quote! {
         #item
 
         #snapshot_definition
 
+        #allow_dead_code
         #owned_definition
 
         #persistence
 
+        #allow_dead_code
         #visibility struct #handle #generics #where_clause {
             access: ::mirui::core::model::ModelRef<#name #type_generics>,
         }
@@ -633,6 +640,7 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
             }
         }
 
+        #allow_dead_code
         impl #impl_generics #handle #type_generics #model_where {
             /// Register one borrowed effect consumer on this Model instance.
             pub fn on_effect<__MiruiEffect>(
@@ -663,6 +671,7 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
             }
         }
 
+        #allow_dead_code
         impl #impl_generics #handle #type_generics #model_where {
             #(#accessors)*
             #(#watch_getters)*
@@ -670,10 +679,12 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
             #(#watch_subscriptions)*
         }
 
+        #allow_dead_code
         impl #impl_generics #owned_name #type_generics #model_where {
             #(#owned_accessors)*
         }
 
+        #allow_dead_code
         impl #impl_generics #name #type_generics #model_where {
             #[doc(hidden)]
             pub const __MIRUI_EXPORTED_MODEL: bool = #export_flag;
