@@ -6,6 +6,7 @@ use crate::ecs::{Entity, World};
 pub struct UiScope<'w> {
     world: &'w mut World,
     parent: Entity,
+    projections: Option<alloc::vec::Vec<crate::core::reactive::EffectId>>,
     _owner_scope: crate::core::reactive::OwnerGuard,
 }
 
@@ -50,6 +51,37 @@ impl<'w> UiScope<'w> {
         crate::input::event::binding::install_entity_event(self.world, entity, key, callback);
     }
 
+    /// Present a reactive value through a transition owned by this composition.
+    ///
+    /// The initial value is available synchronously. Read the handle from
+    /// reactive bindings to subscribe to intermediate values.
+    pub fn animated_value<T: crate::anim::Animatable>(
+        &mut self,
+        transition: crate::anim::Transition,
+        getter: impl Fn() -> T + 'static,
+    ) -> crate::anim::AnimatedValue<T> {
+        let (value, effect) =
+            crate::anim::mount_projection(self.world, self.parent, transition, getter);
+        if let Some(projections) = &mut self.projections {
+            projections.push(effect);
+        }
+        value
+    }
+
+    #[doc(hidden)]
+    pub fn __begin_composed_root(&mut self) {
+        self.projections.get_or_insert_with(alloc::vec::Vec::new);
+    }
+
+    #[doc(hidden)]
+    pub fn __finish_composed_root(&mut self, root: Entity) {
+        if let Some(projections) = &mut self.projections {
+            for effect in projections.drain(..) {
+                crate::core::reactive::move_projection_effect(self.world.id(), effect, root);
+            }
+        }
+    }
+
     /// Bind a fresh `UiScope` to a specific world and parent entity.
     ///
     /// `App::compose` creates the scope for a prepared composition. Generated widget code uses the scope during that execution window.
@@ -58,6 +90,7 @@ impl<'w> UiScope<'w> {
         Self {
             world,
             parent,
+            projections: None,
             _owner_scope: scope,
         }
     }
@@ -178,6 +211,7 @@ impl<'w> UiScope<'w> {
         UiScope {
             world: self.world,
             parent: new_parent,
+            projections: None,
             _owner_scope: scope,
         }
     }

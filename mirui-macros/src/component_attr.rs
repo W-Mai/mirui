@@ -21,10 +21,8 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
             let clone_impl = match &mut item.fields {
                 Fields::Named(fields) => {
                     let mut model_fields = Vec::new();
-                    for field in &mut fields.named {
-                        if let Some(property) = lower_property(field)? {
-                            properties.push(property);
-                        }
+                    for (index, field) in fields.named.iter_mut().enumerate() {
+                        properties.extend(lower_property(field, Some(index))?);
                         if lower_model_field(field, &mut item.generics)? {
                             model_fields.push(field.ident.clone().expect("named field"));
                         }
@@ -90,6 +88,9 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
                     }
                 }
                 fields => {
+                    for field in fields.iter_mut() {
+                        lower_property(field, None)?;
+                    }
                     reject_model_roles(
                         fields,
                         "`model!(...)` fields require a component struct with named fields",
@@ -100,7 +101,20 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
             (item.ident.clone(), item.generics.clone(), clone_impl)
         }
         Item::Enum(item) => {
-            for variant in &item.variants {
+            for variant in &mut item.variants {
+                if let Some((meta, _)) = take_conditional_helpers(&mut variant.attrs, &|meta| {
+                    meta.path().is_ident("property")
+                })?
+                .first()
+                {
+                    return Err(syn::Error::new_spanned(
+                        meta,
+                        "`#[property]` requires a component struct with named fields",
+                    ));
+                }
+                for field in variant.fields.iter_mut() {
+                    lower_property(field, None)?;
+                }
                 reject_model_roles(
                     &variant.fields,
                     "`model!(...)` fields are not supported in component enums; use a named-field struct",
@@ -141,30 +155,83 @@ pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenS
     Ok(quote!(#component #property_impl))
 }
 
-fn lower_property(field: &mut Field) -> syn::Result<Option<TokenStream>> {
-    let Some(index) = field
-        .attrs
-        .iter()
-        .position(|a| a.path().is_ident("property"))
-    else {
-        return Ok(None);
-    };
-    let attr = field.attrs.remove(index);
-    let property: Type = attr.parse_args()?;
-    if let Some(other) = field.attrs.iter().find(|a| a.path().is_ident("property")) {
-        return Err(syn::Error::new_spanned(other, "duplicate field property"));
-    }
-    let name = field.ident.as_ref().expect("named component field");
-    let marker = quote::format_ident!("__mirui_property_{name}");
-    let vis = &field.vis;
+fn lower_property(field: &mut Field, index: Option<usize>) -> syn::Result<Vec<TokenStream>> {
+    let declarations =
+        take_conditional_helpers(&mut field.attrs, &|meta| meta.path().is_ident("property"))?;
     let cfg = cfg_attrs(&field.attrs);
-    Ok(Some(quote! {
-        #(#cfg)*
-        #[doc(hidden)]
-        #vis fn #marker(&self) -> ::mirui::__macro_support::FieldProperty<#property> {
-            ::mirui::__macro_support::FieldProperty::MARKER
+    let mut methods = Vec::new();
+    let mut conditions_seen = Vec::<String>::new();
+    for (meta, conditions) in declarations {
+        let Some(index) = index else {
+            return Err(syn::Error::new_spanned(
+                meta,
+                "`#[property]` requires a component struct with named fields",
+            ));
+        };
+        let cfg_key = quote!(#(#conditions),*).to_string();
+        if conditions_seen
+            .iter()
+            .any(|other| other.is_empty() || conditions.is_empty() || other == &cfg_key)
+        {
+            return Err(syn::Error::new_spanned(meta, "duplicate field property"));
         }
-    }))
+        let condition = (!conditions.is_empty()).then(|| quote!(#[cfg(all(#(#conditions),*))]));
+        conditions_seen.push(cfg_key);
+        let name = field.ident.as_ref().expect("named component field");
+        let marker = quote::format_ident!("__mirui_property_{name}");
+        let vis = &field.vis;
+        let property = match &meta {
+            Meta::Path(_) => None,
+            Meta::List(list) => Some(list.parse_args::<Type>()?),
+            Meta::NameValue(_) => {
+                return Err(syn::Error::new_spanned(
+                    meta,
+                    "expected `#[property]` or `#[property(...)]`",
+                ));
+            }
+        };
+        let change = match &property {
+            None => Some("Visual"),
+            Some(Type::Path(ty)) if ty.qself.is_none() => {
+                match ty.path.get_ident().map(ToString::to_string).as_deref() {
+                    Some("visual") => Some("Visual"),
+                    Some("layout") => Some("Layout"),
+                    Some("transform") => Some("Transform"),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let (descriptor, value) = if let Some(change) = change {
+            let slot = u16::try_from(index).map_err(|_| {
+                syn::Error::new_spanned(name, "component property slot exceeds u16")
+            })?;
+            let change = syn::Ident::new(change, meta.span());
+            let ty = &field.ty;
+            (
+                quote!(::mirui::__macro_support::DirectFieldProperty<Self, #ty>),
+                quote!(::mirui::__macro_support::DirectFieldProperty::new(
+                    #slot,
+                    |c: &Self| &c.#name,
+                    |c: &mut Self| &mut c.#name,
+                    ::mirui::ui::property::PropertyChange::#change,
+                )),
+            )
+        } else {
+            let property = property.expect("explicit property type");
+            (
+                quote!(::mirui::__macro_support::FieldProperty<#property>),
+                quote!(::mirui::__macro_support::FieldProperty::MARKER),
+            )
+        };
+        methods.push(quote! {
+            #(#cfg)*
+            #condition
+            #[doc(hidden)]
+            #vis fn #marker(&self) -> #descriptor { #value }
+        });
+    }
+    Ok(methods)
 }
 
 fn component_output(
@@ -292,39 +359,51 @@ fn take_output_declarations(
     attrs: &mut Vec<Attribute>,
     allow_previous: bool,
 ) -> syn::Result<Vec<OutputDeclaration>> {
+    let mut declarations = Vec::new();
+    for (meta, conditions) in take_conditional_helpers(attrs, &|meta| {
+        meta.path().is_ident("depends_on") || meta.path().is_ident("retain_previous")
+    })? {
+        let previous = meta.path().is_ident("retain_previous");
+        if previous && !allow_previous {
+            return Err(syn::Error::new_spanned(
+                meta,
+                "`retain_previous` describes the component owner and is only allowed on a component type",
+            ));
+        }
+        let Meta::List(list) = &meta else {
+            return Err(syn::Error::new_spanned(
+                meta,
+                "output declarations require a non-empty list of output types",
+            ));
+        };
+        let types = list.parse_args_with(Punctuated::<Type, syn::Token![,]>::parse_terminated)?;
+        if types.is_empty() {
+            return Err(syn::Error::new_spanned(
+                meta,
+                "output declarations require a non-empty list of output types",
+            ));
+        }
+        declarations.extend(types.into_iter().map(|ty| OutputDeclaration {
+            ty,
+            previous,
+            conditions: conditions.clone(),
+        }));
+    }
+    Ok(declarations)
+}
+
+fn take_conditional_helpers(
+    attrs: &mut Vec<Attribute>,
+    is_helper: &impl Fn(&Meta) -> bool,
+) -> syn::Result<Vec<(Meta, Vec<Meta>)>> {
     fn lower_meta(
         meta: Meta,
         conditions: &mut Vec<Meta>,
-        allow_previous: bool,
-        declarations: &mut Vec<OutputDeclaration>,
+        is_helper: &impl Fn(&Meta) -> bool,
+        declarations: &mut Vec<(Meta, Vec<Meta>)>,
     ) -> syn::Result<Option<Meta>> {
-        if meta.path().is_ident("depends_on") || meta.path().is_ident("retain_previous") {
-            let previous = meta.path().is_ident("retain_previous");
-            if previous && !allow_previous {
-                return Err(syn::Error::new_spanned(
-                    meta,
-                    "`retain_previous` describes the component owner and is only allowed on a component type",
-                ));
-            }
-            let Meta::List(list) = &meta else {
-                return Err(syn::Error::new_spanned(
-                    meta,
-                    "output declarations require a non-empty list of output types",
-                ));
-            };
-            let types =
-                list.parse_args_with(Punctuated::<Type, syn::Token![,]>::parse_terminated)?;
-            if types.is_empty() {
-                return Err(syn::Error::new_spanned(
-                    meta,
-                    "output declarations require a non-empty list of output types",
-                ));
-            }
-            declarations.extend(types.into_iter().map(|ty| OutputDeclaration {
-                ty,
-                previous,
-                conditions: conditions.clone(),
-            }));
+        if is_helper(&meta) {
+            declarations.push((meta, conditions.clone()));
             return Ok(None);
         }
         if !meta.path().is_ident("cfg_attr") {
@@ -345,7 +424,7 @@ fn take_output_declarations(
         conditions.push(condition.clone());
         let mut remaining = Vec::new();
         for meta in nested {
-            if let Some(meta) = lower_meta(meta, conditions, allow_previous, declarations)? {
+            if let Some(meta) = lower_meta(meta, conditions, is_helper, declarations)? {
                 remaining.push(meta);
             }
         }
@@ -357,12 +436,7 @@ fn take_output_declarations(
     let mut declarations = Vec::new();
     let mut retained = Vec::with_capacity(attrs.len());
     for mut attr in attrs.drain(..) {
-        if let Some(meta) = lower_meta(
-            attr.meta,
-            &mut Vec::new(),
-            allow_previous,
-            &mut declarations,
-        )? {
+        if let Some(meta) = lower_meta(attr.meta, &mut Vec::new(), is_helper, &mut declarations)? {
             attr.meta = meta;
             retained.push(attr);
         }
@@ -838,6 +912,36 @@ mod tests {
                 error
                     .to_string()
                     .contains("is not available in `#[component]`")
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_properties_outside_named_struct_fields() {
+        for item in [
+            quote!(
+                struct Tuple(#[property] u8);
+            ),
+            quote!(
+                enum Variant {
+                    Named {
+                        #[cfg_attr(all(), property)]
+                        value: u8,
+                    },
+                }
+            ),
+            quote!(
+                enum Variant {
+                    #[property]
+                    Unit,
+                }
+            ),
+        ] {
+            let error = expand(quote!(), item).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("requires a component struct with named fields")
             );
         }
     }

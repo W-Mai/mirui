@@ -447,17 +447,17 @@ fn steady_state_and_retargets_reuse_all_track_storage() {
     set(&mut world, Fixed::ONE);
     animate_test_field(&mut world, entity, Fixed::ONE);
 
-    #[derive(Default)]
-    struct Projection(Fixed);
-    fn sample(world: &mut World, _: ProjectionId, value: Fixed, _: bool) {
-        world.resource_mut::<Projection>().unwrap().0 = value;
-    }
-    world.insert_resource(Projection::default());
-    let id = PropertyAnimationPool::new_projection_id(&mut world);
-    PropertyAnimationPool::animate_projection(&mut world, id, Some(entity), SMOOTH, sample);
+    let target = crate::core::reactive::Signal::new(Fixed::ZERO);
+    let input = target.clone();
+    let projected =
+        crate::ui::UiScope::new(&mut world, entity).animated_value(SMOOTH, move || input.get());
+    let read =
+        |world: &mut World| crate::core::reactive::with_world_scope(world, || projected.get());
+    target.set(Fixed::ONE);
+    crate::ui::flush_bindings(&mut world);
     PropertyAnimationPool::advance(&mut world);
     assert_ne!(world.get::<TransformState>(entity).unwrap().sx, Fixed::ONE);
-    assert_ne!(world.resource::<Projection>().unwrap().0, Fixed::ONE);
+    assert_ne!(read(&mut world), Fixed::ONE);
 
     assert_eq!(
         tracked_allocations(|| {
@@ -477,7 +477,7 @@ fn steady_state_and_retargets_reuse_all_track_storage() {
     );
     assert_eq!(world.get::<TransformState>(entity).unwrap().sx, Fixed::ONE);
     assert_eq!(world.get::<ModelField>(entity).unwrap().0, Fixed::ONE);
-    assert_eq!(world.resource::<Projection>().unwrap().0, Fixed::ONE);
+    assert_eq!(read(&mut world), Fixed::ONE);
     assert!(
         !world
             .resource::<PropertyAnimationPool>()
@@ -487,7 +487,8 @@ fn steady_state_and_retargets_reuse_all_track_storage() {
 
     set(&mut world, start);
     animate_test_field(&mut world, entity, Fixed::ZERO);
-    PropertyAnimationPool::animate_projection(&mut world, id, Some(entity), SMOOTH, sample);
+    target.set(Fixed::ZERO);
+    crate::ui::flush_bindings(&mut world);
     crate::ui::retirement::despawn_subtree(&mut world, entity);
     assert!(world.resource::<PropertyAnimationPool>().unwrap().is_idle());
     assert_eq!(

@@ -1,6 +1,9 @@
 use super::slots::SlotAccess;
-use alloc::vec::Vec;
-use core::any::{Any, TypeId};
+use alloc::{rc::Rc, vec::Vec};
+use core::{
+    any::{Any, TypeId},
+    cell::RefCell,
+};
 
 use super::{
     AnimSlot, AnimValue, Animatable, EntityTransitions, MotionPolicy, Transition,
@@ -14,7 +17,7 @@ use crate::ui::property::{PropertyChange, invalidate_for_change};
 
 const PROGRESS_END: Fixed = Fixed::from_int(100);
 
-fn effective_transition(world: &World, declared: Option<Transition>) -> Transition {
+pub(super) fn effective_transition(world: &World, declared: Option<Transition>) -> Transition {
     if world.resource::<MotionPolicy>() == Some(&MotionPolicy::Reduced) {
         return Transition::immediate();
     }
@@ -200,7 +203,7 @@ impl StyleTrack {
 }
 
 #[derive(Clone, Copy)]
-enum Step {
+pub(super) enum Step {
     Tick(u16),
     Snap,
     Retire,
@@ -223,6 +226,15 @@ type Field<C, V> = (ReadField<C, V>, WriteField<C, V>);
 struct FieldTrack<C, V> {
     project: Field<C, V>,
     change: PropertyChange,
+    value: ValueTrack<V>,
+}
+
+// Typed payloads share one allocation per field type. The main pool stores
+// only copyable indices and static functions, with no per-track allocation.
+struct FieldTracks<C, V>(Vec<Option<FieldTrack<C, V>>>);
+
+#[derive(Clone, Copy)]
+pub(super) struct ValueTrack<V> {
     from: V,
     target: V,
     transition: Transition,
@@ -230,18 +242,8 @@ struct FieldTrack<C, V> {
     driver: Driver,
 }
 
-// Typed payloads share one allocation per field type. The main pool stores
-// only copyable indices and static functions, with no per-track allocation.
-struct FieldTracks<C, V>(Vec<Option<FieldTrack<C, V>>>);
-
-impl<C: Component, V: Animatable> FieldTrack<C, V> {
-    fn new(
-        project: Field<C, V>,
-        change: PropertyChange,
-        from: V,
-        target: V,
-        transition: Transition,
-    ) -> Self {
+impl<V: Animatable> ValueTrack<V> {
+    pub(super) fn new(from: V, target: V, transition: Transition) -> Self {
         let mut units = Units::Progress;
         let mut driver = Driver::progress(transition);
         if let (Some(&a), Some(&b)) = (
@@ -260,8 +262,6 @@ impl<C: Component, V: Animatable> FieldTrack<C, V> {
             driver = Driver::new(transition, units.encode(a), units.encode(b));
         }
         Self {
-            project,
-            change,
             from,
             target,
             transition,
@@ -282,6 +282,61 @@ impl<C: Component, V: Animatable> FieldTrack<C, V> {
         result
     }
 
+    pub(super) fn retarget(&mut self, from: V, target: V, transition: Transition) {
+        if self.target != target || self.transition != transition {
+            let mut new = Self::new(from, target, transition);
+            if new.units != Units::Progress {
+                let target = *(&target as &dyn Any)
+                    .downcast_ref::<Fixed>()
+                    .expect("scalar field");
+                if self.units == new.units {
+                    new.driver = self.driver;
+                    transition.retarget(&mut new.driver.motion, new.units.encode(target));
+                } else {
+                    new.driver.just_started = self.driver.just_started;
+                    if let (Motion::Spring(old), Motion::Spring(spring)) =
+                        (self.driver.motion, &mut new.driver.motion)
+                    {
+                        let convert = |value: Fixed64| {
+                            if new.units == Units::Scale {
+                                value * 100
+                            } else {
+                                value / 100
+                            }
+                        };
+                        spring.integrated_position = convert(old.precise_position());
+                        spring.integrated_velocity = convert(old.precise_velocity());
+                        spring.position = spring.integrated_position.to_fixed();
+                        spring.velocity = spring.integrated_velocity.to_fixed();
+                    }
+                }
+            } else {
+                new.driver.just_started = self.driver.just_started;
+                if target == self.from {
+                    let mut driver = self.driver;
+                    if driver.reverse_progress(transition) {
+                        new.driver = driver;
+                        new.from = self.target;
+                    }
+                }
+            }
+            *self = new;
+        }
+    }
+    pub(super) fn at_start(&self) -> bool {
+        self.driver.just_started
+    }
+
+    pub(super) fn sample(&mut self, step: Step) -> (V, bool) {
+        let done = match step {
+            Step::Tick(dt) => self.driver.tick(dt),
+            Step::Snap | Step::Retire => true,
+        };
+        (if done { self.target } else { self.presented() }, done)
+    }
+}
+
+impl<C: Component, V: Animatable> FieldTrack<C, V> {
     fn step(world: &mut World, entity: Entity, index: usize, step: Step) -> bool {
         let entries = &mut world
             .resource_mut::<FieldTracks<C, V>>()
@@ -289,15 +344,7 @@ impl<C: Component, V: Animatable> FieldTrack<C, V> {
             .0;
         let entry = &mut entries[index];
         let track = entry.as_mut().expect("active field track");
-        let done = match step {
-            Step::Tick(dt) => track.driver.tick(dt),
-            Step::Snap | Step::Retire => true,
-        };
-        let value = if done {
-            track.target
-        } else {
-            track.presented()
-        };
+        let (value, done) = track.value.sample(step);
         let (project, change) = (track.project, track.change);
         if matches!(step, Step::Retire) {
             *entry = None;
@@ -322,7 +369,7 @@ fn field_change_kind(change: PropertyChange) -> ComponentChangeKind {
     }
 }
 
-fn write_field<C: Component, V: Animatable>(
+pub(crate) fn write_field<C: Component, V: PartialEq>(
     world: &mut World,
     entity: Entity,
     project: Field<C, V>,
@@ -345,16 +392,56 @@ fn write_field<C: Component, V: Animatable>(
 
 /// Identity for an active presentation projection. IDs are local to a World.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ProjectionId(u64);
+pub(super) struct ProjectionId(pub(super) u64, pub(super) usize);
 
-/// An active normalized projection. The owner stores its typed endpoints and
-/// applies each progress sample through a static callback.
+// The typed slot owns interpolation state, as with custom fields.
 #[derive(Clone, Copy)]
-pub struct ProjectionTrack {
+struct ProjectionTrack {
     id: ProjectionId,
-    owner: Option<Entity>,
-    driver: Driver,
-    sample: fn(&mut World, ProjectionId, Fixed, bool),
+    owner: Entity,
+    step: fn(&mut World, ProjectionId, Step) -> bool,
+}
+
+// Shared with projection guards so either effect-retirement path can remove
+// an active track without borrowing the World.
+#[derive(Clone, Default)]
+pub(super) struct ProjectionTracks(Option<Rc<RefCell<Vec<ProjectionTrack>>>>);
+
+impl ProjectionTracks {
+    fn is_empty(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|tracks| tracks.borrow().is_empty())
+    }
+
+    fn any(&self, predicate: impl FnMut(&ProjectionTrack) -> bool) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|tracks| tracks.borrow().iter().any(predicate))
+    }
+
+    fn retain(&self, keep: impl FnMut(&ProjectionTrack) -> bool) {
+        if let Some(tracks) = &self.0 {
+            tracks.borrow_mut().retain(keep);
+        }
+    }
+
+    pub(super) fn start(
+        &self,
+        id: ProjectionId,
+        owner: Entity,
+        step: fn(&mut World, ProjectionId, Step) -> bool,
+    ) {
+        self.0
+            .as_ref()
+            .expect("projection registered")
+            .borrow_mut()
+            .push(ProjectionTrack { id, owner, step });
+    }
+
+    pub(super) fn retire(&self, id: ProjectionId) {
+        self.retain(|track| track.id != id);
+    }
 }
 
 /// Shared presentation tracks. Vector capacity is retained when tracks finish.
@@ -362,7 +449,7 @@ pub struct ProjectionTrack {
 pub struct PropertyAnimationPool {
     style_tracks: Vec<StyleTrack>,
     custom_tracks: Vec<CustomTrack>,
-    projections: Vec<ProjectionTrack>,
+    projections: ProjectionTracks,
     next_projection: u64,
 }
 
@@ -386,7 +473,7 @@ impl PropertyAnimationPool {
         Self::advance(world);
     }
 
-    fn advance(world: &mut World) {
+    pub(super) fn advance(world: &mut World) {
         if world.resource::<Self>().is_none_or(Self::is_idle) {
             return;
         }
@@ -409,8 +496,14 @@ impl PropertyAnimationPool {
                     if reduced { Step::Snap } else { Step::Tick(dt) },
                 )
             });
+            pool.projections.retain(|track| {
+                !(track.step)(
+                    world,
+                    track.id,
+                    if reduced { Step::Snap } else { Step::Tick(dt) },
+                )
+            });
         });
-        Self::advance_projections(world, dt, reduced);
     }
 
     fn is_idle(&self) -> bool {
@@ -423,10 +516,7 @@ impl PropertyAnimationPool {
                 .custom_tracks
                 .iter()
                 .any(|track| track.entity == entity)
-            || self
-                .projections
-                .iter()
-                .any(|track| track.owner == Some(entity))
+            || self.projections.any(|track| track.owner == entity)
     }
 
     pub fn effective_target_for(
@@ -567,8 +657,8 @@ impl PropertyAnimationPool {
                     .0[index]
                     .as_ref()
                     .expect("active field track")
-                    .driver
-                    .just_started
+                    .value
+                    .at_start()
             })
         };
         if transition.is_immediate()
@@ -580,7 +670,6 @@ impl PropertyAnimationPool {
             write_field(world, entity, project, target, change);
             return;
         }
-        let mut new = FieldTrack::new(project, change, from, target, transition);
         if let Some((_, index)) = existing {
             let track = world
                 .resource_mut::<FieldTracks<C, V>>()
@@ -588,31 +677,9 @@ impl PropertyAnimationPool {
                 .0[index]
                 .as_mut()
                 .expect("active field track");
-            if track.target != target || track.transition != transition {
-                if track.units == new.units && new.units != Units::Progress {
-                    let target = *(&target as &dyn Any)
-                        .downcast_ref::<Fixed>()
-                        .expect("scalar field");
-                    new.driver = track.driver;
-                    transition.retarget(&mut new.driver.motion, new.units.encode(target));
-                } else {
-                    new.driver.just_started = track.driver.just_started;
-                    if track.units == Units::Progress
-                        && new.units == Units::Progress
-                        && target == track.from
-                    {
-                        let mut driver = track.driver;
-                        if driver.reverse_progress(transition) {
-                            new.driver = driver;
-                            new.from = track.target;
-                        }
-                    }
-                }
-                *track = new;
-            } else {
-                track.project = project;
-                track.change = change;
-            }
+            track.value.retarget(from, target, transition);
+            track.project = project;
+            track.change = change;
         } else {
             if world.resource::<FieldTracks<C, V>>().is_none() {
                 world.insert_resource(FieldTracks::<C, V>(Vec::new()));
@@ -621,6 +688,11 @@ impl PropertyAnimationPool {
                 .resource_mut::<FieldTracks<C, V>>()
                 .expect("field tracks")
                 .0;
+            let new = FieldTrack {
+                project,
+                change,
+                value: ValueTrack::new(from, target, transition),
+            };
             let index = if let Some(index) = entries.iter().position(Option::is_none) {
                 entries[index] = Some(new);
                 index
@@ -666,7 +738,13 @@ impl PropertyAnimationPool {
                 (track.step)(world, entity, track.index, Step::Retire);
                 false
             });
-            pool.projections.retain(|track| track.owner != Some(entity));
+            pool.projections.retain(|track| {
+                if track.owner != entity {
+                    return true;
+                }
+                (track.step)(world, track.id, Step::Retire);
+                false
+            });
         });
     }
 
@@ -686,110 +764,29 @@ impl PropertyAnimationPool {
                 (track.step)(world, track.entity, track.index, Step::Snap);
                 false
             });
-        });
-        Self::sample_projections(world, |world, track| {
-            track
-                .owner
-                .is_some_and(|entity| crate::ui::branch::is_in_subtree(world, root, entity))
-                .then_some(true)
+            pool.projections.retain(|track| {
+                if !crate::ui::branch::is_in_subtree(world, root, track.owner) {
+                    return true;
+                }
+                (track.step)(world, track.id, Step::Snap);
+                false
+            });
         });
     }
 
     /// Reserve an identity for a view-owned projection.
-    pub fn new_projection_id(world: &mut World) -> ProjectionId {
+    pub(super) fn register_projection(
+        world: &mut World,
+        index: usize,
+    ) -> (ProjectionId, ProjectionTracks) {
         let pool = Self::get_or_insert(world);
-        let id = ProjectionId(pool.next_projection);
+        let id = ProjectionId(pool.next_projection, index);
         pool.next_projection = pool
             .next_projection
             .checked_add(1)
             .expect("projection IDs exhausted");
-        id
-    }
-
-    /// Animate normalized progress for a projection with caller-owned endpoints.
-    /// Reusing the ID restarts progress. Immediate transitions sample synchronously.
-    pub fn animate_projection(
-        world: &mut World,
-        id: ProjectionId,
-        owner: Option<Entity>,
-        transition: Transition,
-        sample: fn(&mut World, ProjectionId, Fixed, bool),
-    ) {
-        let transition = effective_transition(world, Some(transition));
-        if transition.is_immediate()
-            || owner.is_some_and(|entity| !crate::ui::retained::display_enabled(world, entity))
-        {
-            Self::retire_projection(world, id);
-            sample(world, id, Fixed::ONE, true);
-        } else {
-            let pool = Self::get_or_insert(world);
-            let entries = &mut pool.projections;
-            let track = ProjectionTrack {
-                id,
-                owner,
-                driver: Driver::progress(transition),
-                sample,
-            };
-            match entries.binary_search_by_key(&id.0, |entry| entry.id.0) {
-                Ok(index) => entries[index] = track,
-                Err(index) => entries.insert(index, track),
-            }
-        }
-    }
-
-    pub fn retire_projection(world: &mut World, id: ProjectionId) {
-        if let Some(pool) = world.resource_mut::<Self>() {
-            pool.projections.retain(|track| track.id != id);
-        }
-    }
-
-    fn advance_projections(world: &mut World, dt: u16, reduced: bool) {
-        Self::sample_projections(world, |_, track| Some(reduced || track.driver.tick(dt)));
-    }
-
-    fn sample_projections(
-        world: &mut World,
-        step: impl Fn(&World, &mut ProjectionTrack) -> Option<bool>,
-    ) {
-        // Each ID is sampled at most once per pass. Callbacks may
-        // retire other tracks or start new ones while publishing their values.
-        let Some(pool) = world.resource::<Self>() else {
-            return;
-        };
-        let end = pool.next_projection;
-        let mut index = 0;
-        while let Some(mut track) = world
-            .resource::<Self>()
-            .and_then(|pool| pool.projections.get(index))
-            .copied()
-        {
-            if track.id.0 >= end {
-                break;
-            }
-            let Some(done) = step(world, &mut track) else {
-                index += 1;
-                continue;
-            };
-            let entries = &mut world
-                .resource_mut::<Self>()
-                .expect("animation pool")
-                .projections;
-            if done {
-                entries.remove(index);
-            } else {
-                entries[index] = track;
-            }
-            let progress = if done {
-                Fixed::ONE
-            } else {
-                track.driver.motion.value() / PROGRESS_END
-            };
-            (track.sample)(world, track.id, progress, done);
-            index = world.resource::<Self>().map_or(0, |pool| {
-                pool.projections
-                    .partition_point(|entry| entry.id.0 <= track.id.0)
-            });
-        }
+        pool.projections.0.get_or_insert_with(Default::default);
+        (id, pool.projections.clone())
     }
 }
 

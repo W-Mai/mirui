@@ -17,7 +17,8 @@ use crate::ecs::world::WorldId;
 use crate::ecs::{Entity, World};
 pub use crate::ui::bindings::{effect_with_role, effect_with_widget, flush_signal_dirty};
 use effect_index::EffectIndex;
-use graph::{ConsumerKey, PartitionKey, PendingKind, ReactiveGraph, SourceKey};
+pub(crate) use graph::SourceKey;
+use graph::{ConsumerKey, PartitionKey, PendingKind, ReactiveGraph};
 use identity::{SlotAllocator, SlotId};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -992,6 +993,65 @@ fn reclaim_entity_consumers(world: &mut World) {
     with_reactive(|r| r.graph.acknowledge_reclamation(world.id(), stamp));
 }
 
+pub(crate) fn new_projection_source(world: WorldId) -> SourceKey {
+    with_reactive(|r| {
+        r.graph
+            .reserve_for_owner_source(world)
+            .expect("projection source capacity exhausted");
+        r.graph
+            .register_owner_source(world)
+            .expect("projection source registration failed")
+    })
+}
+
+pub(crate) fn projection_source_belongs_to(source: SourceKey, owner: WorldId) -> bool {
+    matches!(source.partition, PartitionKey::Owner { world, .. } if world == owner)
+}
+
+pub(crate) fn track_projection(source: SourceKey) {
+    if let Some(subscriber) = current_scope() {
+        subscribe_automatic_graph(source, subscriber);
+    }
+}
+
+pub(crate) fn publish_projection(source: SourceKey) {
+    publish_graph_source(source);
+}
+
+pub(crate) fn retire_projection_source(source: SourceKey) {
+    try_with_reactive(|r| {
+        let _ = r.graph.remove_source(source);
+    });
+}
+
+pub(crate) fn current_effect_entity() -> Entity {
+    let Some(Subscriber::Effect(id)) = current_scope() else {
+        panic!("projection watcher requires an Effect");
+    };
+    with_reactive(|r| {
+        r.effects[&id]
+            .borrow()
+            .owner_entity
+            .expect("projection owner")
+    })
+}
+
+pub(crate) fn move_projection_effect(world: WorldId, id: EffectId, entity: Entity) {
+    with_reactive(|r| {
+        let Some(effect) = r.effects.get(&id) else {
+            return;
+        };
+        let mut effect = effect.borrow_mut();
+        debug_assert_eq!(effect.owner_world, Some(world));
+        if effect.owner_entity == Some(entity) {
+            return;
+        }
+        let owner = effect.owner_entity.replace(entity);
+        assert!(r.effect_index.remove(world, owner, id));
+        r.effect_index.insert_owned(world, Some(entity), id);
+    });
+}
+
 /// Reclaim effects bound to `entity` in `world` during widget teardown.
 pub(crate) fn cleanup_effects_for(world: &World, entity: Entity) {
     loop {
@@ -1790,8 +1850,15 @@ pub fn with_owned_effects<T>(build: impl FnOnce() -> T) -> (T, OwnedEffects) {
     )
 }
 
-pub(crate) fn register_entity_effect(entity: Entity, role: BindingRole, f: impl Fn() + 'static) {
-    core::mem::forget(Effect::spawn(f, Some(entity), role));
+pub(crate) fn register_entity_effect(
+    entity: Entity,
+    role: BindingRole,
+    f: impl Fn() + 'static,
+) -> EffectId {
+    let effect = Effect::spawn(f, Some(entity), role);
+    let id = effect.id;
+    core::mem::forget(effect);
+    id
 }
 
 // Clone the closure Rc out under the lock, then run it OUTSIDE — running user

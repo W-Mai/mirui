@@ -45,6 +45,109 @@ impl<P: super::property::Property> FieldProperty<P> {
 }
 
 #[doc(hidden)]
+pub struct DirectFieldProperty<C, V> {
+    slot_id: u16,
+    read: fn(&C) -> &V,
+    write: fn(&mut C) -> &mut V,
+    change: super::property::PropertyChange,
+}
+
+impl<C, V> DirectFieldProperty<C, V> {
+    pub const fn new(
+        slot_id: u16,
+        read: fn(&C) -> &V,
+        write: fn(&mut C) -> &mut V,
+        change: super::property::PropertyChange,
+    ) -> Self {
+        Self {
+            slot_id,
+            read,
+            write,
+            change,
+        }
+    }
+}
+
+impl<C: crate::ecs::Component, V: PartialEq + 'static> DirectFieldProperty<C, V> {
+    pub fn __mirui_prepare_field<F: Fn() -> V + 'static>(
+        self,
+        _field: &mut V,
+        once: bool,
+        read: F,
+    ) -> impl FnOnce(&mut World, Entity) + use<C, V, F> {
+        prepare_direct_field(once, read, move |world, entity, value| {
+            crate::anim::write_field(world, entity, (self.read, self.write), value, self.change);
+        })
+    }
+}
+
+impl<C: crate::ecs::Component, V: crate::anim::Animatable> DirectFieldProperty<C, V> {
+    pub const fn with_transition(
+        self,
+        transition: crate::anim::Transition,
+    ) -> AnimatedFieldProperty<C, V> {
+        AnimatedFieldProperty {
+            field: self,
+            transition,
+        }
+    }
+}
+
+#[doc(hidden)]
+pub struct AnimatedFieldProperty<C, V> {
+    field: DirectFieldProperty<C, V>,
+    transition: crate::anim::Transition,
+}
+
+impl<C: crate::ecs::Component, V: crate::anim::Animatable> AnimatedFieldProperty<C, V> {
+    pub fn __mirui_prepare_field<F: Fn() -> V + 'static>(
+        self,
+        _field: &mut V,
+        once: bool,
+        read: F,
+    ) -> impl FnOnce(&mut World, Entity) + use<C, V, F> {
+        let mounted = core::cell::Cell::new(false);
+        let field = self.field;
+        let project = (field.read, field.write);
+        prepare_direct_field(once, read, move |world, entity, value| {
+            if mounted.replace(true) {
+                crate::anim::PropertyAnimationPool::animate_field(
+                    world,
+                    entity,
+                    field.slot_id,
+                    project,
+                    value,
+                    self.transition,
+                    field.change,
+                );
+            } else {
+                crate::anim::write_field(world, entity, project, value, field.change);
+            }
+        })
+    }
+}
+
+fn prepare_direct_field<V: 'static>(
+    once: bool,
+    read: impl Fn() -> V + 'static,
+    apply: impl Fn(&mut World, Entity, V) + 'static,
+) -> impl FnOnce(&mut World, Entity) {
+    move |world, entity| {
+        use crate::core::reactive::{BindingRole, with_world};
+        use crate::ui::bindings::widget_binding::prepare_widget_effect;
+        let effect = prepare_widget_effect(entity, BindingRole::Display, move || {
+            let value = read();
+            with_world(|world| apply(world, entity, value));
+        });
+        if once {
+            effect.install_once(world);
+        } else {
+            effect.install(world);
+        }
+    }
+}
+
+#[doc(hidden)]
 pub fn component_type<C: crate::ecs::Component>(_: &C) -> core::marker::PhantomData<fn() -> C> {
     core::marker::PhantomData
 }

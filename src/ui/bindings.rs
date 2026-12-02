@@ -62,13 +62,21 @@ pub fn effect_with_widget(entity: Entity, f: impl Fn() + 'static) {
 
 #[doc(hidden)]
 pub fn effect_with_role(entity: Entity, role: BindingRole, f: impl Fn() + 'static) {
+    register_display_effect(entity, role, f);
+}
+
+pub(crate) fn register_display_effect(
+    entity: Entity,
+    role: BindingRole,
+    f: impl Fn() + 'static,
+) -> crate::core::reactive::EffectId {
     if role != BindingRole::Ordinary {
         with_world(|world| {
             world.watch_component_revision::<super::Parent>();
             world.watch_component_revision::<super::Children>();
         });
     }
-    register_entity_effect(entity, role, f);
+    register_entity_effect(entity, role, f)
 }
 
 pub(crate) mod widget_binding {

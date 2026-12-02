@@ -1,0 +1,12 @@
+error[E0599]: the method `with_transition` exists for struct `mirui::__macro_support::DirectFieldProperty<CustomFlag, bool>`, but its trait bounds were not satisfied
+  --> tests/ui_diagnostics_fail/non_animatable_field.rs:12:5
+   |
+12 |       ui! {
+   |  _____^
+13 | |         CustomFlag (flag: ${ true }, animate: (flag = SNAPPY))
+14 | |     };
+   | |_____^ method cannot be called due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `bool: Animatable`
+   = note: this error originates in the macro `ui` (in Nightly builds, run with -Z macro-backtrace for more info)

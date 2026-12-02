@@ -359,7 +359,10 @@ impl MiruiRune {
                 let __compose_parent = #parent_var;
                 let __compose_factory = #function(#(#args),*);
                 let mut __compose_cx = mirui::__macro_support::new_scope(#world, __compose_parent);
-                __compose_factory(&mut __compose_cx)
+                __compose_cx.__begin_composed_root();
+                let __compose_root = __compose_factory(&mut __compose_cx);
+                __compose_cx.__finish_composed_root(__compose_root);
+                __compose_root
             };
         }
     }
@@ -761,7 +764,19 @@ pub(super) fn expand(input: proc_macro2::TokenStream) -> proc_macro2::TokenStrea
     rune.parent_expr = quote! { __mirui_parent };
 
     decipher(&tree, &mut rune);
+    let has_root = rune.stack[0]
+        .iter()
+        .any(|cmd| matches!(cmd, Cmd::Widget(_) | Cmd::Compose(_)));
     let body = rune.seal();
+    let body = if has_root {
+        quote! {
+            let __mirui_projection_root = #body;
+            cx.__finish_composed_root(__mirui_projection_root);
+            __mirui_projection_root
+        }
+    } else {
+        body
+    };
 
     let parent_bind = quote! {
         let __mirui_parent: ::mirui::ecs::Entity = cx.parent();

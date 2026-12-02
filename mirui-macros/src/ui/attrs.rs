@@ -13,13 +13,55 @@ impl MiruiRune {
         let mut layout_fields = Vec::new();
         let mut preset = None;
         let mut classes = None;
+        let mut errors = Vec::new();
         let mut transitions = None;
+        let mut custom_transitions = std::collections::BTreeMap::new();
+        let mut seen_animate = false;
+        let mut id_lookups: Vec<(syn::Ident, String)> = Vec::new();
+        for attr in attrs
+            .iter()
+            .filter(|attr| attr.name.as_ref().is_some_and(|name| name == "animate"))
+        {
+            let result = if seen_animate || attr.reactive {
+                Err(syn::Error::new_spanned(
+                    &attr.value,
+                    "expected a single static `animate` declaration",
+                ))
+            } else {
+                let mut value = attr.value.clone();
+                syn::visit_mut::VisitMut::visit_expr_mut(
+                    &mut crate::visit_id::IdRewriter {
+                        captured: &mut id_lookups,
+                    },
+                    &mut value,
+                );
+                miril::anim::parse_transitions(&value, widget_kind == WidgetKind::Component)
+            };
+            seen_animate = true;
+            match result {
+                Ok(entries) => {
+                    let (builtin, custom): (Vec<_>, Vec<_>) = entries
+                        .into_iter()
+                        .partition(|entry| !entry.slots.is_empty());
+                    if !builtin.is_empty() {
+                        transitions = Some(
+                            style::transition_array(&builtin).expect("built-in animation slots"),
+                        );
+                    }
+                    custom_transitions.extend(
+                        custom
+                            .into_iter()
+                            .map(|entry| (entry.key.to_string(), entry)),
+                    );
+                }
+                Err(error) => errors.push(error.to_compile_error()),
+            }
+        }
         let mut transform_names = std::collections::BTreeSet::new();
         let mut style_fields = std::collections::BTreeSet::new();
         let mut frame_set = false;
         let mut border_set = false;
         let mut static_border_color: Option<proc_macro2::TokenStream> = None;
-        let mut errors = Vec::new();
         if let Err(error) = miril::anim::validate_transform_attributes(attrs) {
             errors.push(error.to_compile_error());
         }
@@ -37,7 +79,6 @@ impl MiruiRune {
         let mut text_max_lines: Option<proc_macro2::TokenStream> = None;
         let mut text_line_height: Option<proc_macro2::TokenStream> = None;
         let mut id = None;
-        let mut id_lookups: Vec<(syn::Ident, String)> = Vec::new();
         let mut reactive_binds: Vec<ReactiveBind> = Vec::new();
         let mut property_values = Vec::new();
         let mut layout_binds = Vec::new();
@@ -49,6 +90,9 @@ impl MiruiRune {
 
         let mut positional_consumed = false;
         for attr in attrs {
+            if attr.name.as_ref().is_some_and(|name| name == "animate") {
+                continue;
+            }
             let mut rewritten = attr.value.clone();
             syn::visit_mut::VisitMut::visit_expr_mut(
                 &mut crate::visit_id::IdRewriter {
@@ -104,23 +148,6 @@ impl MiruiRune {
                 .as_ref()
                 .map(|n| n.span())
                 .unwrap_or_else(|| syn::spanned::Spanned::span(&attr.value));
-
-            if name == "animate" {
-                let parsed = if transitions.is_some() || attr.reactive {
-                    Err(syn::Error::new(
-                        attr_span,
-                        "expected a single static `animate` declaration",
-                    ))
-                } else {
-                    miril::anim::parse_transitions(value, false)
-                        .and_then(|entries| style::transition_array(&entries))
-                };
-                match parsed {
-                    Ok(entries) => transitions = Some(entries),
-                    Err(error) => errors.push(error.to_compile_error()),
-                }
-                continue;
-            }
 
             let channels = miril::anim::transform_fields(&name);
             if !channels.is_empty() {
@@ -437,6 +464,10 @@ impl MiruiRune {
                     let read = reactive_read(value);
                     let once = compose_input::direct_prop(&attr.value, &self.props)
                         .map_or_else(|| quote!(false), |input| quote!(#input.__mirui_is_static()));
+                    let transition = custom_transitions.remove(&name).map(|entry| {
+                        let value = entry.value;
+                        quote!(.with_transition(#value))
+                    });
                     component_fields.push(quote! {
                         let #install = {
                             // An inherent field declaration selects a typed property. Components
@@ -448,7 +479,7 @@ impl MiruiRune {
                                 }
                             }
                             impl<T> ForwardInput for T {}
-                            __c.#marker().__mirui_prepare_field(&mut __c.#field, #once, move || {
+                            __c.#marker() #transition .__mirui_prepare_field(&mut __c.#field, #once, move || {
                                 let #value_name = #read;
                                 ::core::convert::Into::into(#value_name)
                             })
@@ -660,6 +691,12 @@ impl MiruiRune {
                     .to_compile_error(),
                 );
             }
+        }
+        for entry in custom_transitions.into_values() {
+            let key = &entry.key;
+            errors.push(syn::Error::new(key.span(),
+                format!("animation key `{key}` requires a reactive field binding `{key}: ${{ ... }}` on this component")
+            ).to_compile_error());
         }
         ParsedAttrs {
             builder_calls,

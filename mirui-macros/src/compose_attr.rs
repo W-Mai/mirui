@@ -209,12 +209,19 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
         function.block.stmts.splice(0..0, checks);
     }
 
-    let mut resources = ResourceExpressions { error: None };
+    let mut resources = ResourceExpressions {
+        error: None,
+        lower_projections: true,
+        has_projection: false,
+    };
     resources.visit_block_mut(&mut function.block);
     if let Some(error) = resources.error {
         return error.to_compile_error();
     }
 
+    let begin_projections = resources
+        .has_projection
+        .then(|| quote!(cx.__begin_composed_root();));
     let inputs = function.sig.inputs.clone();
     let output = function.sig.output.clone();
     let block = &function.block;
@@ -252,10 +259,12 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     function.sig.output = syn::parse_quote! {
         -> impl ::core::ops::FnOnce(&mut ::mirui::ui::scope::UiScope<'_>) #output
     };
+    let run = quote!((#execution)(cx, #(#arguments),*));
+    let run = begin_projections.map_or_else(|| run.clone(), |begin| quote!({ #begin #run }));
     function.block = syn::parse_quote! {
         {
             #(#conversions)*
-            move |cx| (#execution)(cx, #(#arguments),*)
+            move |cx| #run
         }
     };
     if is_export {
@@ -292,6 +301,8 @@ impl VisitMut for ArgumentImplTraits {
 
 struct ResourceExpressions {
     error: Option<syn::Error>,
+    lower_projections: bool,
+    has_projection: bool,
 }
 
 pub(crate) fn prepare_event_composition(
@@ -305,7 +316,11 @@ pub(crate) fn prepare_event_composition(
         }
         .visit_block_mut(body);
     }
-    let mut resources = ResourceExpressions { error: None };
+    let mut resources = ResourceExpressions {
+        error: None,
+        lower_projections: false,
+        has_projection: false,
+    };
     resources.visit_block_mut(body);
     resources.error.map_or(Ok(()), Err)
 }
@@ -314,6 +329,34 @@ impl VisitMut for ResourceExpressions {
     fn visit_expr_mut(&mut self, expression: &mut syn::Expr) {
         if self.error.is_some() {
             return;
+        }
+        if self.lower_projections
+            && let syn::Expr::Macro(call) = expression
+            && call.mac.path.is_ident("animated")
+        {
+            let result = call.mac.parse_body_with(
+                syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+            );
+            match result {
+                Ok(args) if args.len() == 2 => {
+                    self.has_projection = true;
+                    let transition = &args[0];
+                    let getter = &args[1];
+                    let attrs = &call.attrs;
+                    *expression = syn::parse_quote!(#(#attrs)* cx.animated_value(#transition, move || { #getter }));
+                }
+                Ok(_) => {
+                    self.error = Some(syn::Error::new_spanned(
+                        call,
+                        "expected `animated!(transition, expr)`",
+                    ));
+                    return;
+                }
+                Err(error) => {
+                    self.error = Some(error);
+                    return;
+                }
+            }
         }
         if let syn::Expr::MethodCall(call) = expression
             && let Err(error) = lower_resource_receiver(&mut call.receiver)

@@ -212,19 +212,19 @@ Tap `Slide +18` to advance the text along the wave, or tap `Flip wave` to switch
 
 ### 2.5D voxel sprite stack with spring yaw {#sprite-stack}
 
-Render a 12-layer pixel-art starfighter in a fixed `96 × 54` offscreen buffer, rotate its yaw smoothly with `#[animate]` + `SNAPPY` `Spring`, and apply crisp post-pass pixel outlines.
+Render a 12-layer pixel-art starfighter in a fixed `96 × 54` offscreen buffer, animate its yaw with the `SNAPPY` spring, and apply crisp pixel outlines.
 
 <MiruiSnippet recipe="sprite-stack-demo" label="Sprite Stack + Spring" file="recipes.rs" height="230px">
 
 <template #exercise>
 
-Click `Yaw -45°` or `Yaw +45°` rapidly to see the `SNAPPY` spring retarget mid-flight, or click `Post Pass` to cycle `None`, `Ink Outline`, and `Woodblock`.
+Click `-45°` or `+45°` rapidly to see the `SNAPPY` spring retarget mid-flight. Click the button showing the angle and style to cycle `Normal`, `Ink Outline`, and `Woodblock`.
 
 </template>
 
 </MiruiSnippet>
 
-`#[animate(component = AnimateVoxelYaw)]` interpolates the yaw angle inside Mirui's `Animation` stage and marks the widget visually dirty automatically, keeping pixel rasterization decoupled from input handlers.
+The canvas declares `yaw` and `post_style` with `#[property]`. The reactive yaw binding supplies the target, and `animate: (yaw = SNAPPY)` interpolates the displayed angle. Changes to either field invalidate the canvas for repaint.
 
 ---
 

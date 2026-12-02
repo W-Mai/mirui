@@ -1,10 +1,9 @@
-use crate::anim::Spring;
+use crate::anim::{PropertyAnimationPool, Transition};
 use crate::ecs::{Entity, World};
 use crate::input::event::gesture::Tap;
 use crate::render::command::DrawCommand;
 use crate::types::{Color, Fixed, Rect};
 use crate::ui::ComputedRect;
-use crate::ui::dirty::Dirty;
 use crate::ui::property::PropertyChange;
 use crate::ui::theme::{ColorToken, ThemedColor};
 
@@ -112,84 +111,32 @@ impl<P: crate::__macro_support::PropertyBindings, B: crate::__macro_support::Ent
     }
 }
 
-// Track-color lerp factor 0..1 (off..on). Updated by AnimateSwitchBgT,
-// read by switch_render.
-pub(crate) struct SwitchBgT(pub(crate) Fixed);
-
-impl crate::ecs::Component for SwitchBgT {}
-
-// Current thumb x (entity-local). Updated by AnimateThumbX, read by
-// switch_render. Seeded by switch_init_system once layout has run.
-pub(crate) struct AnimatedThumbX(pub(crate) Fixed);
-
-impl crate::ecs::Component for AnimatedThumbX {}
-
-#[crate::animate(component = AnimateSwitchBgT)]
-pub(crate) fn apply_switch_bg_t(
-    entity: entity!(),
-    value: motion!(),
-    track: component!(mut SwitchBgT),
-    commands: commands!(),
-) {
-    track.0 = value;
-    commands.insert(entity, Dirty);
+#[crate::component]
+struct SwitchPresentation {
+    on: bool,
+    bg_t: Fixed,
+    thumb_t: Fixed,
 }
 
-#[crate::animate(component = AnimateThumbX)]
-pub(crate) fn apply_thumb_x(
-    entity: entity!(),
-    value: motion!(),
-    thumb: component!(mut AnimatedThumbX),
-    commands: commands!(),
-) {
-    thumb.0 = value;
-    commands.insert(entity, Dirty);
+fn endpoint(on: bool) -> Fixed {
+    if on { Fixed::ONE } else { Fixed::ZERO }
 }
 
 const SWITCH_THUMB_MARGIN: Fixed = Fixed::from_int(3);
-
-fn off_thumb_x(rect: &Rect) -> Fixed {
-    let _ = rect;
-    SWITCH_THUMB_MARGIN
-}
-
-fn on_thumb_x(rect: &Rect) -> Fixed {
-    let thumb_size = (rect.h - SWITCH_THUMB_MARGIN * Fixed::from_int(2)).max(Fixed::ZERO);
-    rect.w - thumb_size - SWITCH_THUMB_MARGIN
-}
-
-// Seed AnimatedThumbX once ComputedRect is available (post-layout).
-// Pre-layout we don't know rect yet, so attach can't compute it.
-#[crate::system(order = Animation, expect = Switch)]
-pub(crate) fn switch_init_system(
-    switches: query!(Entity, Switch, ComputedRect; without AnimatedThumbX;),
-    commands: commands!(),
-) {
-    for (entity, switch, rect) in switches {
-        let x = if switch.on {
-            on_thumb_x(&rect.0)
-        } else {
-            off_thumb_x(&rect.0)
-        };
-        commands.insert(entity, AnimatedThumbX(x));
-    }
-}
 
 #[crate::view(
     component = Switch,
     name = "Switch",
     priority = 60,
-    attach = switch_attach::callback(),
-    input = switch_tap::callback(),
-    systems = [switch_init_system::system(), AnimateSwitchBgT::system(), AnimateThumbX::system()]
+    input = switch_tap::callback()
 )]
 fn switch_render(
-    rows: query!(Switch, optional SwitchBgT, optional AnimatedThumbX, optional AnimateThumbX),
+    rows: query!(Switch, optional SwitchPresentation),
     entity: entity!(),
     theme: res!(crate::ui::Theme),
     paint: paint!(),
 ) {
-    let Some((s, background, animated_x, animation)) = rows.get(entity) else {
+    let Some((s, presentation)) = rows.get(entity) else {
         return;
     };
     let state = paint.state();
@@ -199,10 +146,13 @@ fn switch_render(
     let thumb_color = s.thumb_color.resolve_in(&theme, state);
     let cap_radius = rect.h / Fixed::from_int(2);
 
-    let t = background
-        .map(|x| x.0)
-        .unwrap_or_else(|| if s.on { Fixed::ONE } else { Fixed::ZERO });
-    let track_color = Color::lerp(off_color, on_color, t);
+    let end = endpoint(s.on);
+    let (bg_t, thumb_t) = presentation
+        .filter(|presentation| presentation.on == s.on)
+        .map_or((end, end), |presentation| {
+            (presentation.bg_t, presentation.thumb_t)
+        });
+    let track_color = Color::lerp(off_color, on_color, bg_t);
     paint.draw(&DrawCommand::Fill {
         area: rect,
         transform: paint.transform(),
@@ -213,21 +163,12 @@ fn switch_render(
     });
 
     let thumb_size = (rect.h - SWITCH_THUMB_MARGIN * Fixed::from_int(2)).max(Fixed::ZERO);
-    // Mid-animation the spring owns the position; at rest derive it from the
-    // live rect so a resize moves the ON knob to the new right edge instead
-    // of leaving it at the baked `AnimatedThumbX`.
-    let thumb_local_x = if animation.is_some() {
-        animated_x
-            .map(|x| x.0)
-            .unwrap_or_else(|| off_thumb_x(&rect))
-    } else if s.on {
-        on_thumb_x(&rect)
-    } else {
-        off_thumb_x(&rect)
-    };
+    let off_x = SWITCH_THUMB_MARGIN;
+    let on_x = rect.w - thumb_size - SWITCH_THUMB_MARGIN;
+    let thumb_x = off_x + (on_x - off_x) * thumb_t.clamp(Fixed::ZERO, Fixed::ONE);
     paint.draw(&DrawCommand::Fill {
         area: Rect {
-            x: rect.x + thumb_local_x,
+            x: rect.x + thumb_x,
             y: rect.y + SWITCH_THUMB_MARGIN,
             w: thumb_size,
             h: thumb_size,
@@ -261,64 +202,62 @@ pub(crate) fn set_switch_on(
     entity: Entity,
     on_now: bool,
 ) -> Option<PropertyChange> {
-    let old_on = {
-        let s = world.get_mut::<Switch>(entity)?;
-        if s.on == on_now {
-            return Some(PropertyChange::Unchanged);
-        }
-        let old = s.on;
-        s.on = on_now;
-        old
-    };
-
-    let target_t = if on_now { Fixed::ONE } else { Fixed::ZERO };
-    let cur_t = world
-        .get::<SwitchBgT>(entity)
-        .map(|t| t.0)
-        .unwrap_or_else(|| if old_on { Fixed::ONE } else { Fixed::ZERO });
-
-    if let Some(rect) = world.get::<ComputedRect>(entity).map(|r| r.0) {
+    let old_on = world.get::<Switch>(entity)?.on;
+    if old_on == on_now {
+        return Some(PropertyChange::Unchanged);
+    }
+    world
+        .get_mut_with_change::<Switch>(entity, crate::ecs::world::ComponentChangeKind::Visual)?
+        .on = on_now;
+    let target = endpoint(on_now);
+    let laid_out = world.has::<ComputedRect>(entity);
+    if world
+        .get::<SwitchPresentation>(entity)
+        .is_none_or(|presentation| presentation.on != old_on)
+    {
+        let initial = endpoint(if laid_out { old_on } else { on_now });
         world.insert(
             entity,
-            AnimateSwitchBgT(Spring::new(cur_t, target_t, 250, Fixed::ZERO).into()),
-        );
-        let target_x = if on_now {
-            on_thumb_x(&rect)
-        } else {
-            off_thumb_x(&rect)
-        };
-        let cur_x = world
-            .get::<AnimatedThumbX>(entity)
-            .map(|x| x.0)
-            .unwrap_or_else(|| {
-                if old_on {
-                    on_thumb_x(&rect)
-                } else {
-                    off_thumb_x(&rect)
-                }
-            });
-        world.insert(
-            entity,
-            AnimateThumbX(Spring::new(cur_x, target_x, 200, Fixed::ZERO).into()),
+            SwitchPresentation {
+                on: on_now,
+                bg_t: initial,
+                thumb_t: initial,
+            },
         );
     } else {
-        world.insert(entity, SwitchBgT(target_t));
-        world.remove::<AnimateSwitchBgT>(entity);
-        world.remove::<AnimateThumbX>(entity);
+        world
+            .get_mut_with_change::<SwitchPresentation>(
+                entity,
+                crate::ecs::world::ComponentChangeKind::Visual,
+            )?
+            .on = on_now;
     }
-    Some(PropertyChange::Visual)
-}
-
-#[crate::event]
-fn switch_attach(entity: entity!(), switches: query!(Switch), commands: commands!()) {
-    let Some(switch) = switches.get(entity) else {
-        return;
+    let transition = |duration| {
+        if laid_out {
+            Transition::spring(duration, Fixed::ZERO)
+        } else {
+            Transition::immediate()
+        }
     };
-    let on = switch.on;
-    let initial_t = if on { Fixed::ONE } else { Fixed::ZERO };
-    commands.insert(entity, SwitchBgT(initial_t));
-    // AnimatedThumbX seeded later by switch_init_system once
-    // ComputedRect exists.
+    PropertyAnimationPool::animate_field::<SwitchPresentation, Fixed>(
+        world,
+        entity,
+        0,
+        (|s| &s.bg_t, |s| &mut s.bg_t),
+        target,
+        transition(250),
+        PropertyChange::Visual,
+    );
+    PropertyAnimationPool::animate_field::<SwitchPresentation, Fixed>(
+        world,
+        entity,
+        1,
+        (|s| &s.thumb_t, |s| &mut s.thumb_t),
+        target,
+        transition(200),
+        PropertyChange::Visual,
+    );
+    Some(PropertyChange::Visual)
 }
 
 pub use switch_render::view;
@@ -421,39 +360,27 @@ mod tests {
                 WidgetState::Hovered,
                 WidgetState::Disabled,
             ] {
-                for (on, width, x, animating, background, expected_x, expected_t) in [
-                    (false, 54, Some(41), false, None, 3, Fixed::ZERO),
-                    (true, 54, Some(3), false, None, 33, Fixed::ONE),
-                    (true, 96, Some(3), false, None, 75, Fixed::ONE),
-                    (true, 54, Some(12), true, Some(half), 12, half),
-                    (true, 96, None, true, None, 3, Fixed::ONE),
-                    (false, 54, None, false, Some(Fixed::ONE), 3, Fixed::ONE),
-                    (true, 54, None, false, Some(Fixed::ZERO), 33, Fixed::ZERO),
+                for (on, width, presentation, expected_x, expected_t) in [
+                    (false, 54, None, 3, Fixed::ZERO),
+                    (true, 54, None, 33, Fixed::ONE),
+                    (true, 96, None, 75, Fixed::ONE),
+                    (true, 54, Some(half), 18, half),
+                    (true, 96, Some(half), 39, half),
                 ] {
                     let mut switch = Switch::new();
                     switch.on = on;
                     world.insert(entity, switch);
-                    match x {
-                        Some(x) => world.insert(entity, AnimatedThumbX(Fixed::from_int(x))),
-                        None => {
-                            world.remove::<AnimatedThumbX>(entity);
-                        }
-                    }
-                    if animating {
+                    if let Some(t) = presentation {
                         world.insert(
                             entity,
-                            AnimateThumbX(
-                                Spring::new(Fixed::ZERO, Fixed::ONE, 250, Fixed::ZERO).into(),
-                            ),
+                            SwitchPresentation {
+                                on,
+                                bg_t: t,
+                                thumb_t: t,
+                            },
                         );
                     } else {
-                        world.remove::<AnimateThumbX>(entity);
-                    }
-                    match background {
-                        Some(t) => world.insert(entity, SwitchBgT(t)),
-                        None => {
-                            world.remove::<SwitchBgT>(entity);
-                        }
+                        world.remove::<SwitchPresentation>(entity);
                     }
                     assert!(!world.has::<ComputedRect>(entity));
                     let theme = world.resource::<Theme>().unwrap();
@@ -660,55 +587,26 @@ mod tests {
         let first = set_switch_on(&mut world, entity, true).unwrap();
         assert!(world.get::<Switch>(entity).unwrap().on);
         assert_eq!(first, PropertyChange::Visual);
-        let spring = &mut world.get_mut::<AnimateSwitchBgT>(entity).unwrap().0;
-        spring.tick(16);
-        let progressed = spring.value();
+        let mut scheduler = crate::ecs::SystemScheduler::new();
+        scheduler.add(PropertyAnimationPool::system());
+        scheduler.run_all(&mut world).unwrap();
+        let progressed = world.get::<SwitchPresentation>(entity).unwrap().bg_t;
+        assert!(progressed > Fixed::ZERO && progressed < Fixed::ONE);
         let repeated = set_switch_on(&mut world, entity, true).unwrap();
         assert_eq!(repeated, PropertyChange::Unchanged);
         assert_eq!(
-            world.get::<AnimateSwitchBgT>(entity).unwrap().0.value(),
+            world.get::<SwitchPresentation>(entity).unwrap().bg_t,
             progressed
         );
-    }
-
-    #[test]
-    fn on_thumb_x_tracks_track_width() {
-        let narrow = Rect {
-            x: Fixed::ZERO,
-            y: Fixed::ZERO,
-            w: Fixed::from_int(40),
-            h: Fixed::from_int(20),
-        };
-        let wide = Rect {
-            w: Fixed::from_int(120),
-            ..narrow
-        };
-        assert!(
-            on_thumb_x(&wide) > on_thumb_x(&narrow),
-            "ON knob must move right as the track widens so resize tracks the edge",
-        );
-        assert_eq!(off_thumb_x(&wide), off_thumb_x(&narrow));
-    }
-
-    #[test]
-    fn init_seeds_switches_after_their_layout_is_available() {
-        let mut world = World::new();
-        let ready = world.spawn_empty();
-        let waiting = world.spawn_empty();
-        world.insert(ready, Switch::new());
-        world.insert(waiting, Switch::new());
-        world.insert(ready, ComputedRect(Rect::new(0, 0, 54, 24)));
-
-        let mut scheduler = crate::ecs::SystemScheduler::new();
-        scheduler.add(switch_init_system::system());
-        scheduler.run_all(&mut world).unwrap();
-        let first = world.get::<AnimatedThumbX>(ready).unwrap().0;
-        assert!(world.get::<AnimatedThumbX>(waiting).is_none());
-
-        world.insert(waiting, ComputedRect(Rect::new(0, 0, 72, 24)));
-        scheduler.run_all(&mut world).unwrap();
-        assert_eq!(world.get::<AnimatedThumbX>(ready).unwrap().0, first);
-        assert_eq!(world.get::<AnimatedThumbX>(waiting).unwrap().0, first);
+        crate::anim::without_animation(|| set_switch_on(&mut world, entity, false));
+        let presented = world.get::<SwitchPresentation>(entity).unwrap();
+        assert_eq!(presented.bg_t, Fixed::ZERO);
+        assert_eq!(presented.thumb_t, Fixed::ZERO);
+        world.insert_resource(crate::anim::MotionPolicy::Reduced);
+        set_switch_on(&mut world, entity, true);
+        let presented = world.get::<SwitchPresentation>(entity).unwrap();
+        assert_eq!(presented.bg_t, Fixed::ONE);
+        assert_eq!(presented.thumb_t, Fixed::ONE);
     }
 
     #[test]

@@ -148,7 +148,7 @@ impl MiruiRune {
         });
         quote! {
             {
-                let __mounted = mirui::__macro_support::__RefCell::new(mirui::__macro_support::__Vec::<mirui::ecs::Entity>::new());
+                let __mounted = mirui::__macro_support::__RefCell::new((mirui::__macro_support::__Vec::<mirui::ecs::Entity>::new(), None::<mirui::__macro_support::OwnedEffects>));
                 let __parent_e = #parent_var;
                 let __mount_index = (#world)
                     .get::<mirui::ui::Children>(__parent_e)
@@ -157,20 +157,25 @@ impl MiruiRune {
                     mirui::__macro_support::effect_with_role(__parent_e, mirui::__macro_support::BindingRole::Maintenance, move || {
                         let __sel = #read;
                         mirui::__macro_support::with_world(|__w| {
-                            let mut __mounted = __mounted.borrow_mut();
+                            let mut __mount = __mounted.borrow_mut();
+                            let (__mounted, __effects) = &mut *__mount;
                             let __idx = __mounted.first().and_then(|o| {
                                 __w.get::<mirui::ui::Children>(__parent_e)
                                     .and_then(|c| c.0.iter().position(|e| e == o))
                             }).unwrap_or(__mount_index);
+                            ::core::mem::drop(__effects.take());
                             for __o in __mounted.drain(..) {
                                 mirui::__macro_support::despawn_subtree(__w, __o);
                             }
                             let __start = __w
                                 .get::<mirui::ui::Children>(__parent_e)
                                 .map_or(0, |children| children.0.len());
-                            match __sel {
-                                #(#select_arms)*
-                            }
+                            let ((), __scope_effects) = mirui::__macro_support::with_owned_effects(|| {
+                                match __sel {
+                                    #(#select_arms)*
+                                }
+                            });
+                            *__effects = Some(__scope_effects);
                             if let Some(children) = __w.get_mut::<mirui::ui::Children>(__parent_e) {
                                 __mounted.extend(children.0.drain(__start..));
                                 let __pos = __idx.min(children.0.len());
@@ -358,7 +363,7 @@ impl MiruiRune {
     }
 
     fn walk_uses_forest(body: &[Cmd]) -> bool {
-        !matches!(body, [Cmd::Widget(_) | Cmd::Compose(_)])
+        !matches!(body, [Cmd::Widget(_)])
     }
 
     fn has_replacing_walk_roots(body: &[Cmd]) -> bool {
@@ -597,7 +602,7 @@ impl MiruiRune {
             mirui::__macro_support::despawn_subtree(__w, __e);
         };
         let retire = if forest {
-            quote! { for __e in __row.0 { #remove_root } }
+            quote! { ::core::mem::drop(__row.1); for __e in __row.0 { #remove_root } }
         } else {
             quote! { let __e = __row; #remove_root }
         };
@@ -675,6 +680,7 @@ impl MiruiRune {
         };
         let retire = if forest {
             quote! {
+                ::core::mem::drop(__row.1);
                 for __e in __row.0 {
                     mirui::__macro_support::despawn_subtree(__w, __e);
                 }

@@ -1,6 +1,7 @@
 //! Presentation tracks for authored widget properties.
 
 mod pool;
+mod projection;
 mod slots;
 
 use super::{AnimSlot, Transition};
@@ -8,7 +9,9 @@ use crate::core::reactive::TransitionOverrideGuard;
 use crate::types::{Color, Dimension, Fixed};
 use crate::ui::FontSize;
 
-pub use pool::{ProjectionId, ProjectionTrack, PropertyAnimationPool};
+pub use pool::PropertyAnimationPool;
+pub use projection::AnimatedValue;
+pub(crate) use projection::mount as mount_projection;
 pub use slots::{AnimValue, EntityTransitions, TransformState};
 
 /// A copyable value with a well-defined interpolation domain.
@@ -113,3 +116,5 @@ pub fn with_transition<R>(transition: Transition, f: impl FnOnce() -> R) -> R {
 
 #[cfg(test)]
 mod transaction_tests;
+
+pub(crate) use pool::write_field;

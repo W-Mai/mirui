@@ -212,19 +212,19 @@ title: 常用界面写法
 
 ### 2.5D 堆叠精灵与弹簧航向旋转 {#sprite-stack}
 
-在固定 `96 × 54` 离屏缓冲中实时光栅化 12 层像素星际战机，使用 `#[animate]` + `SNAPPY` 弹簧驱动偏航角旋转，并叠加像素级描边与木刻后处理。
+在固定的 `96 × 54` 离屏缓冲区中绘制 12 层像素星际战机，用 `SNAPPY` 弹簧过渡驱动偏航旋转，并应用清晰的像素描边。
 
 <MiruiSnippet recipe="sprite-stack-demo" label="堆叠精灵与弹簧" file="recipes.rs" height="230px">
 
 <template #exercise>
 
-连续快速点击 `Yaw -45°` 或 `Yaw +45°` 观察 `SNAPPY` 弹簧中途平滑折返，点击 `Post Pass` 切换 `None`、`Ink Outline` 与 `Woodblock`。
+快速连续点击 `-45°` 或 `+45°`，观察 `SNAPPY` 弹簧在旋转中改变目标。点击显示角度和样式的按钮，可在 `Normal`、`Ink Outline` 和 `Woodblock` 之间切换。
 
 </template>
 
 </MiruiSnippet>
 
-`#[animate(component = AnimateVoxelYaw)]` 在 `Animation` 系统阶段推进偏航角并自动标记视觉脏区，将像素光栅化与输入事件完全解耦。
+画布用 `#[property]` 声明 `yaw` 和 `post_style`。响应式绑定提供目标偏航角，`animate: (yaw = SNAPPY)` 插值计算显示角度。任一字段变化都会触发画布重绘。
 
 ---
 

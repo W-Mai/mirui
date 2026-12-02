@@ -385,10 +385,6 @@ fn framework_system_query_inventory_is_component_typed() {
     assert_component::<crate::ui::Hidden>();
     assert_component::<crate::ui::IgnoreHitTest>();
     assert_component::<crate::ui::InteractionFeedback>();
-    assert_component::<crate::ui::widgets::switch::SwitchBgT>();
-    assert_component::<crate::ui::widgets::switch::AnimatedThumbX>();
-    assert_component::<crate::ui::widgets::switch::AnimateSwitchBgT>();
-    assert_component::<crate::ui::widgets::switch::AnimateThumbX>();
     assert_component::<crate::ui::widgets::Switch>();
     assert_component::<crate::ui::widgets::LazyList>();
     assert_component::<crate::input::event::scroll::ScrollOffset>();

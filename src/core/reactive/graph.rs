@@ -18,9 +18,9 @@ pub(super) enum PartitionKey {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct SourceKey {
-    pub partition: PartitionKey,
-    pub slot: SlotId,
+pub(crate) struct SourceKey {
+    pub(super) partition: PartitionKey,
+    pub(super) slot: SlotId,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

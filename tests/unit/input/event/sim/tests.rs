@@ -1646,9 +1646,7 @@ fn cycle_2_switch_toggle_still_works() {
     let mut cycle2_toggles = 0u32;
     let mut last_on = false;
     let mut switch_systems = crate::ecs::SystemScheduler::new();
-    switch_systems.add(crate::ui::widgets::switch::switch_init_system::system());
-    switch_systems.add(crate::ui::widgets::switch::AnimateSwitchBgT::system());
-    switch_systems.add(crate::ui::widgets::switch::AnimateThumbX::system());
+    switch_systems.add(crate::anim::PropertyAnimationPool::system());
 
     for frame in 0..total_frames {
         sim_timeline_system(&mut world).unwrap();

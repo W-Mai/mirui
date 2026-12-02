@@ -1,0 +1,5 @@
+error: animation key `flag` requires a reactive field binding `flag: ${ ... }` on this component
+  --> tests/ui_diagnostics_fail/unbound_animation_field.rs:13:43
+   |
+13 |         CustomFlag (flag: true, animate: (flag = SNAPPY))
+   |                                           ^^^^

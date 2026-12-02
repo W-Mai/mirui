@@ -1,5 +1,5 @@
 use super::motion::indicator_transition;
-use mirui::anim::{SNAPPY, Transition, TweenConfig, ease};
+use mirui::anim::SNAPPY;
 use mirui::app::plugins::{AudioPlugin, ImageResourcesPlugin};
 use mirui::audio::{
     AudioBank, AudioCue, AudioHandle, AudioStateSignal, AudioTone, CueId, NoteEvent, Score,
@@ -334,12 +334,12 @@ pub fn install_recipe<B: Surface, F: RendererFactory<B>>(
             app.compose(root, audio_synth_scene(state));
         }
         Recipe::SpriteStackDemo => {
-            app.with_widget(
-                voxel_stack_view::view()
-                    .with_systems([aim_voxel_yaw::system(), AnimateVoxelYaw::system()]),
-            );
+            app.with_widget(voxel_stack_view::view());
+            if reduced {
+                app.set_motion_policy(MotionPolicy::Reduced);
+            }
             let state = app.add_model(VoxelStackState::default()).finish();
-            app.compose(root, sprite_stack_scene(state, reduced));
+            app.compose(root, sprite_stack_scene(state));
         }
         Recipe::ThemeI18n => {
             let i18n = I18n::new(Locale::EnUs).with_translations(DEMO_TRANSLATIONS);
@@ -3326,50 +3326,19 @@ fn voxel_craft_color(x: i32, y: i32, z: i32) -> Option<[u8; 3]> {
 }
 
 #[component]
+#[derive(Default)]
 struct VoxelStackCanvas {
-    state: model!(VoxelStackState),
+    #[property]
     yaw: Fixed,
-    target_yaw: i32,
-    transition: Transition,
-}
-
-#[system(order = Animation)]
-fn aim_voxel_yaw(
-    canvases: query!(Entity, mut VoxelStackCanvas),
-    motions: query!(mut AnimateVoxelYaw),
-    commands: commands!(),
-) {
-    for (entity, canvas) in canvases {
-        let target = canvas.state.yaw_deg();
-        if canvas.target_yaw != target {
-            canvas.target_yaw = target;
-            let goal = Fixed::from_int(target);
-            if let Some(motion) = motions.get(entity) {
-                canvas.transition.retarget(&mut motion.0, goal);
-            } else {
-                commands.insert(
-                    entity,
-                    AnimateVoxelYaw(canvas.transition.motion(canvas.yaw, goal)),
-                );
-            }
-        }
-    }
-}
-
-#[animate(component = AnimateVoxelYaw)]
-fn apply_voxel_yaw(value: motion!(), canvas: component!(mut VoxelStackCanvas)) {
-    canvas.yaw = value;
+    #[property]
+    post_style: u8,
 }
 
 #[view(component = VoxelStackCanvas, invalidation = Visual)]
-fn voxel_stack_view(
-    canvas: component!(),
-    state: model!(component.state, watch(post_style)),
-    paint: paint!(),
-) {
+fn voxel_stack_view(canvas: component!(), paint: paint!()) {
     let rect = paint.rect();
     let yaw_deg = canvas.yaw.to_f32();
-    let style_mode = state.post_style;
+    let style_mode = canvas.post_style;
 
     // Integer low-res sprite-stack viewport (96×54) upscaled crisply via Blit.
     const W: usize = 96;
@@ -3508,23 +3477,16 @@ fn voxel_stack_view(
 }
 
 #[compose]
-fn sprite_stack_scene(state: model!(VoxelStackState), reduced: bool) {
-    let view_state = state.clone();
-    let transition: Transition = if reduced {
-        TweenConfig::new(0, &ease::LINEAR).into()
-    } else {
-        SNAPPY
-    };
+fn sprite_stack_scene(state: model!(VoxelStackState)) {
     ui! {
         Column (padding: 14, gap: 10, text_color: ColorToken::OnSurface) {
-            View (grow: 1, width: Dimension::FULL) [
-                VoxelStackCanvas {
-                    state: view_state,
-                    yaw: Fixed::from_int(35),
-                    target_yaw: 35,
-                    transition,
-                },
-            ]
+            VoxelStackCanvas (
+                grow: 1,
+                width: Dimension::FULL,
+                yaw: ${ state.yaw_deg() },
+                post_style: ${ state.post_style() },
+                animate: (yaw = SNAPPY)
+            )
             Row (gap: 6, align: AlignItems::Center) {
                 Button ("-45°", style: AUDIO_CTRL) on Tap { state.rotate(-45); }
                 Button ("+45°", style: AUDIO_CTRL) on Tap { state.rotate(45); }

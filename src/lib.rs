@@ -133,7 +133,8 @@ macro_rules! __mirui_persistence {
 #[doc(hidden)]
 pub mod __macro_support {
     pub use crate::ui::construction::{
-        FieldProperty, ForwardProp, apply_component_field, component_event, component_type,
+        AnimatedFieldProperty, DirectFieldProperty, FieldProperty, ForwardProp,
+        apply_component_field, component_event, component_type,
     };
     pub fn despawn_subtree(world: &mut crate::ecs::World, entity: crate::ecs::Entity) {
         crate::ui::despawn_subtree(world, entity);
@@ -246,8 +247,8 @@ pub use mirui_macros::{
 ///   from a custom widget view
 pub mod prelude {
     pub use crate::anim::{
-        Animatable, BOUNCY, INTERACTIVE, MotionPolicy, SMOOTH, SNAPPY, Transition, with_transition,
-        without_animation,
+        Animatable, AnimatedValue, BOUNCY, INTERACTIVE, MotionPolicy, SMOOTH, SNAPPY, Transition,
+        with_transition, without_animation,
     };
     pub use crate::app::{App, EventCapacity, RendererFactory};
     pub use crate::core::reactive::{Computed, Effect, Signal};

@@ -1774,8 +1774,12 @@ mod tests {
             PropertyChange::Visual
         );
         assert!(world.get::<Switch>(entity).unwrap().on);
-        assert!(world.has::<crate::ui::widgets::switch::AnimateSwitchBgT>(entity));
-        assert!(world.has::<crate::ui::widgets::switch::AnimateThumbX>(entity));
+        assert!(
+            world
+                .resource::<crate::anim::PropertyAnimationPool>()
+                .unwrap()
+                .has_tracks_for(entity)
+        );
         assert_eq!(
             apply_to_world::<prop::SwitchOn>(&mut world, entity, true),
             PropertyChange::Unchanged
