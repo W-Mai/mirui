@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-12-02
+
+### Added
+
+- **Dynamic modules stack (`mirui-schema`, `miril`, `mirvm`, `mircc`)**: Write `#[model(export)]`, `#[compose(export)]`, `#[timer]`, `style!`, and `ui!` once in Rust to compile either natively via `mirui-macros` or dynamically into verified `MRVM` bytecode inside `.mirx` containers (`ChunkType::MODULE`).
+  - `mirui-schema`: `#![no_std]` canonical ID tables for built-in widgets, styles, properties, events, easings, color tokens, and host `ExtensionSchema` descriptors with deterministic 64-bit `schema_abi_fingerprint()`.
+  - `miril`: Shared `syn` + `xrune` DSL frontend used by both `mirui-macros` and `mircc` so AOT and VM semantics stay aligned.
+  - `mirvm`: `#![no_std]` zero-steady-state-allocation bytecode VM, CRC32 + single-pass verifier with opcode-derived `CapabilityMask`, cross-module isolation, bounded fuel/call depth, `ModulePackage` co-packaged asset bundler (`FONT`, `IMAGE`, `VECTOR`, `I18n`), `ModuleResourcesPlugin`, atomic state-preserving hot-reload, and non-panicking `mirvm::mount` (with high-contrast `[MRVM // MOUNT FAULT]` frame) / fallible `mirvm::try_mount`.
+  - `mircc`: Reusable chainable `mircc::Compiler` API + `mircc` CLI (`compile`, `check`, `inspect`) enforcing a fail-fast safe Rust subset denylist and emitting typed `.bind.rs` host bindings.
+- **Core UI & embedding seams**: Add `ColorToken::custom(...)`, dynamic `FontToken::custom(...)`, `OwnedMirxFontProvider` O(1) lookup, scoped `I18n` overlay layers, bounded zero-alloc runtime `Text` writes, dynamic `LayoutBinding` closures, `Cow<'static, str>` `NamedId`/`NicheMap`/`Placeholder`, automatic `#[allow(dead_code)]` on `#[model(export)]`/`#[compose(export)]`, and host embedding seams for input capture, manual clock, transparent root, and non-blocking `App::step()`.
+- **Layout & rendering**: Clamp auto-width `Text` and compressible containers to parent bounds; upgrade `DropShadow` and `DropGlow` to 3-pass Gaussian alpha blur and Q8 IIR.
+- **Gallery, documentation & live WASM playgrounds**:
+  - Add native `mirvm_hot_reload_demo` studio and interactive browser-compiled `mircc → .mirx → mirvm` WASM playground (`docs/dynamic-modules.md` & `docs/zh/dynamic-modules.md`) with fullscreen FLIP expand, resizable preview frame, fluid `@(id(...).width)` responsive presets, and Rust/DSL syntax highlighting + contextual autocomplete.
+  - Add bilingual reference guides for built-in widgets, effects/3D, vector drawing, testing, logging/features, and dynamic modules, plus interactive `ArchFlow` diagrams, `FeatureConfigurator`, `ThemeTokenStudio`, 12 Common Patterns recipes, and config-driven showcase marquee cards (`HachimoDock`, `cardputer-zero-pixel-flight`, `mirui-kit`, `mirui-atk-dnesp32s3`, `Howff`).
+
+### Fixed
+
+- Use `mirui::core::time::clock_now_ns()` as single-source clock in `mirvm` and encapsulate OS file watching behind a zero-sized `file_watcher` boundary on `no_std` and `wasm32`.
+- Keep quad `None` on projective prepared-output blits and enable `WebCanvas` `ProjectiveFallback` for live 3D manual previews.
+- Fix `OwnedMirxFontProvider` O(1) indexing, `ColorToken` equality, `Plugin::on_tick`, `scroll_claimed` / button interactions, and cache-bust `page-index.json` fetches in `VersionBar` for reliable EN/ZH locale switching on newly added manual pages.
+
 ## [0.58.0] - 2026-12-01
 
 ### Added

@@ -7,7 +7,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! mirui = { version = "0.58", features = ["sdl"] }
+//! mirui = { version = "0.59", features = ["sdl"] }
 //! ```
 //!
 //! The snippet below builds against mirui's default features and is
