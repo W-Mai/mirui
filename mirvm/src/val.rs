@@ -32,6 +32,7 @@ pub enum ValTag {
     Entity = 16,
     None = 17,
     EnumPayload = 18,
+    Transition = 19,
 }
 
 impl ValTag {
@@ -56,6 +57,7 @@ impl ValTag {
             16 => Some(Self::Entity),
             17 => Some(Self::None),
             18 => Some(Self::EnumPayload),
+            19 => Some(Self::Transition),
             _ => None,
         }
     }
@@ -75,6 +77,7 @@ pub enum DimKind {
 pub enum TempKind {
     Transform = 0,
     Padding = 1,
+    Origin = 2,
 }
 
 #[repr(u8)]
@@ -795,6 +798,7 @@ pub enum TempValue {
     Empty,
     Transform(Transform),
     Padding(Padding),
+    Origin(mirui::ui::widgets::TransformOrigin),
 }
 
 /// Fixed 8-slot stack arena for dynamic compound values (`Transform`, `Padding`)
@@ -841,6 +845,19 @@ impl TempArena {
         self.slots[usize::from(slot)] = TempValue::Transform(value);
         self.len += 1;
         Ok(Val::temp_arena(slot, TempKind::Transform))
+    }
+
+    pub fn alloc_origin(
+        &mut self,
+        origin: mirui::ui::widgets::TransformOrigin,
+    ) -> Result<Val, VmError> {
+        let slot = self.len;
+        *self
+            .slots
+            .get_mut(usize::from(slot))
+            .ok_or(VmError::TempArenaExhausted)? = TempValue::Origin(origin);
+        self.len += 1;
+        Ok(Val::temp_arena(slot, TempKind::Origin))
     }
 
     pub fn alloc_padding(&mut self, value: Padding) -> Result<Val, VmError> {
@@ -1095,5 +1112,43 @@ impl Write for BoundedBufWriter<'_> {
         }
         self.buf.extend_from_slice(s.as_bytes());
         Ok(())
+    }
+}
+
+impl Val {
+    pub const fn transition(spec: mirui_schema::anim::AnimTransitionSpec) -> Self {
+        Self {
+            tag: ValTag::Transition as u8,
+            aux: spec.kind_or_ease,
+            flags: spec.duration_ms,
+            data: spec.param_raw as u32,
+        }
+    }
+
+    pub fn transition_spec(self) -> Option<mirui_schema::anim::AnimTransitionSpec> {
+        (self.tag_enum() == Some(ValTag::Transition)).then_some(
+            mirui_schema::anim::AnimTransitionSpec {
+                kind_or_ease: self.aux,
+                pad: 0,
+                duration_ms: self.flags,
+                param_raw: self.data as i32,
+            },
+        )
+    }
+
+    pub fn as_transition(self) -> Result<mirui::anim::Transition, VmError> {
+        self.transition_spec()
+            .and_then(|spec| spec.try_into().ok())
+            .ok_or(VmError::TypeMismatch)
+    }
+}
+
+impl TryFrom<mirui::anim::Transition> for Val {
+    type Error = VmError;
+
+    fn try_from(transition: mirui::anim::Transition) -> Result<Self, Self::Error> {
+        Ok(Self::transition(
+            transition.try_into().map_err(|_| VmError::TypeMismatch)?,
+        ))
     }
 }

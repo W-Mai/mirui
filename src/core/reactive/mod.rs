@@ -226,20 +226,29 @@ pub(crate) fn active_transition_override() -> TransitionOverride {
     with_reactive(|runtime| runtime.transition_override())
 }
 
-pub(crate) struct TransitionOverrideGuard;
+#[doc(hidden)]
+pub struct TransitionOverrideGuard(core::marker::PhantomData<alloc::rc::Rc<()>>);
 
 impl TransitionOverrideGuard {
     pub(crate) fn enter(transition: TransitionOverride) -> Self {
+        Self::try_enter(transition).expect("animation transaction nesting limit exceeded")
+    }
+
+    /// Enter a VM animation scope, returning None when the stack is full.
+    #[doc(hidden)]
+    pub fn enter_vm(transition: Option<crate::anim::Transition>) -> Option<Self> {
+        Self::try_enter(
+            transition.map_or(TransitionOverride::Suppress, TransitionOverride::Override),
+        )
+    }
+
+    fn try_enter(transition: TransitionOverride) -> Option<Self> {
         with_reactive(|runtime| {
             let depth = usize::from(runtime.override_depth);
-            assert!(
-                depth < runtime.override_stack.len(),
-                "animation transaction nesting limit exceeded"
-            );
-            runtime.override_stack[depth] = transition;
+            *runtime.override_stack.get_mut(depth)? = transition;
             runtime.override_depth += 1;
-        });
-        Self
+            Some(Self(core::marker::PhantomData))
+        })
     }
 }
 
@@ -317,6 +326,16 @@ impl Drop for ScopeGuard {
             r.scope_graph_consumer = self.previous_graph_consumer;
         });
     }
+}
+
+/// Read values without subscribing the enclosing effect.
+#[doc(hidden)]
+pub fn without_tracking<R>(f: impl FnOnce() -> R) -> R {
+    let _guard = with_reactive(|runtime| ScopeGuard {
+        previous_scope: runtime.scope.take(),
+        previous_graph_consumer: runtime.scope_graph_consumer.take(),
+    });
+    f()
 }
 
 /// Run `f` with `scope` as the active reactive consumer, restoring the

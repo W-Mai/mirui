@@ -3,8 +3,13 @@
 use std::collections::BTreeMap;
 
 use miril::style::parse_style;
+use mirui::anim::{BOUNCY, INTERACTIVE, SMOOTH, SNAPPY, Transition};
 use mirui::types::{Color, Fixed};
 use mirui_schema::color::color_token_by_name;
+use mirui_schema::{
+    anim::AnimTransitionSpec,
+    ease::{EaseId, ease_by_name},
+};
 use mirvm::val::Val;
 use syn::{
     Block, Expr, ExprCall, ExprLit, ExprMacro, ExprPath, ExprUnary, FieldValue, Lit, Stmt, UnOp,
@@ -162,6 +167,12 @@ impl Lowerer {
                 }),
             },
             Expr::Path(p) => self.eval_const_path(p),
+            Expr::Call(_) if transition_parts(expr).is_some() => self
+                .eval_transition(expr)
+                .map(|v| ConstValue::Scalar(v, ExprTy::Transition)),
+            Expr::Struct(_) if transition_parts(expr).is_some() => self
+                .eval_transition(expr)
+                .map(|v| ConstValue::Scalar(v, ExprTy::Transition)),
             Expr::Call(call) => self.eval_const_call(call),
             Expr::Array(arr) => {
                 let mut items = Vec::with_capacity(arr.elems.len());
@@ -191,6 +202,40 @@ impl Lowerer {
         }
     }
 
+    pub(super) fn eval_transition(&self, expr: &Expr) -> Result<Val, CompileError> {
+        let Some(parts) = transition_parts(expr) else {
+            return match self.eval_const_expr(expr)? {
+                ConstValue::Scalar(val, ExprTy::Transition) => Ok(val),
+                _ => Err(invalid_transition()),
+            };
+        };
+        let ConstValue::Scalar(duration, _) = self.eval_const_expr(parts.duration)? else {
+            return Err(invalid_transition());
+        };
+        let duration_ms = duration
+            .as_u32()
+            .ok()
+            .and_then(|n| u16::try_from(n).ok())
+            .ok_or_else(invalid_transition)?;
+        let param_raw = if let Some(bounce) = parts.bounce {
+            let ConstValue::Scalar(bounce, _) = self.eval_const_expr(bounce)? else {
+                return Err(invalid_transition());
+            };
+            bounce
+                .as_fixed()
+                .map_err(|_| invalid_transition())?
+                .to_bits()
+        } else {
+            0
+        };
+        Ok(Val::transition(AnimTransitionSpec {
+            kind_or_ease: parts.kind,
+            pad: 0,
+            duration_ms,
+            param_raw,
+        }))
+    }
+
     pub(super) fn eval_const_path(&self, path: &ExprPath) -> Result<ConstValue, CompileError> {
         let joined = path_to_string(&path.path);
         if joined == "None" || joined == "Option::None" || joined.ends_with("::Option::None") {
@@ -198,6 +243,19 @@ impl Lowerer {
         }
         if let Some(c) = self.consts.get(&joined) {
             return Ok(c.clone());
+        }
+        let preset = match joined.rsplit("::").next() {
+            Some("SMOOTH") => Some(SMOOTH),
+            Some("SNAPPY") => Some(SNAPPY),
+            Some("BOUNCY") => Some(BOUNCY),
+            Some("INTERACTIVE") => Some(INTERACTIVE),
+            _ => None,
+        };
+        if let Some(transition) = preset {
+            return Ok(ConstValue::Scalar(
+                transition_val(transition),
+                ExprTy::Transition,
+            ));
         }
         if let Some((ty, var)) = joined.rsplit_once("::") {
             if ty.ends_with("ColorToken")
@@ -258,6 +316,12 @@ impl Lowerer {
             });
         };
         let name = path_to_string(&func_path.path);
+        if name.ends_with("Transition::immediate") && call.args.is_empty() {
+            return Ok(ConstValue::Scalar(
+                transition_val(Transition::immediate()),
+                ExprTy::Transition,
+            ));
+        }
         let args: Vec<ConstValue> = call
             .args
             .iter()
@@ -289,6 +353,18 @@ impl Lowerer {
         if name.ends_with("Fixed::from_int") && args.len() == 1 {
             return Ok(ConstValue::Scalar(
                 Val::fixed(Fixed::from_int(as_i32(&args[0])?)),
+                ExprTy::Fixed,
+            ));
+        }
+        if name.ends_with("Fixed::from_bits") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::fixed(Fixed::from_bits(as_i32(&args[0])?)),
+                ExprTy::Fixed,
+            ));
+        }
+        if name.ends_with("Fixed::from_ratio") && args.len() == 2 && as_i32(&args[1])? != 0 {
+            return Ok(ConstValue::Scalar(
+                Val::fixed(Fixed::from_ratio(as_i32(&args[0])?, as_i32(&args[1])?)),
                 ExprTy::Fixed,
             ));
         }
@@ -724,5 +800,88 @@ impl Lowerer {
             detail: "unsupported transition argument; expected `TweenConfig::new(ms, &ease::...)`"
                 .into(),
         })
+    }
+}
+
+fn transition_val(transition: Transition) -> Val {
+    Val::transition(transition.try_into().expect("built-in transition"))
+}
+
+pub(super) fn invalid_transition() -> CompileError {
+    CompileError::TypeMismatch {
+        detail: "expected a Transition using a built-in easing".into(),
+    }
+}
+
+pub(super) struct TransitionParts<'a> {
+    pub kind: u8,
+    pub duration: &'a Expr,
+    pub bounce: Option<&'a Expr>,
+}
+
+pub(super) fn transition_parts(expr: &Expr) -> Option<TransitionParts<'_>> {
+    match unwrap_expr_wrappers(expr) {
+        Expr::Struct(config)
+            if config
+                .path
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == "SpringConfig")
+                && config.fields.len() == 2
+                && config.rest.is_none() =>
+        {
+            let field = |name: &str| {
+                config.fields.iter().find_map(|field| {
+                    matches!(&field.member, syn::Member::Named(ident) if ident == name)
+                        .then_some(&field.expr)
+                })
+            };
+            Some(TransitionParts {
+                kind: AnimTransitionSpec::SPRING,
+                duration: field("duration_ms")?,
+                bounce: Some(field("bounce")?),
+            })
+        }
+        Expr::Call(call) if call.args.len() == 2 => {
+            let Expr::Path(path) = call.func.as_ref() else {
+                return None;
+            };
+            let name = path_to_string(&path.path);
+            let duration = &call.args[0];
+            let second = &call.args[1];
+            if name.ends_with("Transition::spring") {
+                return Some(TransitionParts {
+                    kind: AnimTransitionSpec::SPRING,
+                    duration,
+                    bounce: Some(second),
+                });
+            }
+            if name.ends_with("Transition::tween") || name.ends_with("TweenConfig::new") {
+                let second = if let Expr::Reference(r) = second {
+                    &r.expr
+                } else {
+                    second
+                };
+                let Expr::Path(path) = unwrap_expr_wrappers(second) else {
+                    return None;
+                };
+                let name = path.path.segments.last()?.ident.to_string();
+                let ease = ease_by_name(&name).or_else(|| {
+                    let lower = name.to_ascii_lowercase();
+                    if lower == "linear" {
+                        Some(EaseId::Linear)
+                    } else {
+                        ease_by_name(&format!("ease_{lower}"))
+                    }
+                })?;
+                return Some(TransitionParts {
+                    kind: ease as u8,
+                    duration,
+                    bounce: None,
+                });
+            }
+            None
+        }
+        _ => None,
     }
 }

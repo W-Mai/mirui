@@ -45,25 +45,24 @@ impl<T: Animatable> AnimatedValue<T> {
     ///
     /// Panics when read outside its App's binding scope or after retirement.
     pub fn get(self) -> T {
-        let value = reactive::with_world(|world| {
-            assert!(
-                reactive::projection_source_belongs_to(self.source, world.id()),
-                "animated value belongs to a different App"
-            );
-            let values = world
-                .resource::<ProjectionValues<T>>()
-                .expect("animated value has been retired");
-            let values = values.0.borrow();
-            let slot = values
-                .get(self.id.1)
-                .and_then(Option::as_ref)
-                .filter(|slot| slot.id == self.id)
-                .expect("animated value has been retired");
-            slot.presented.expect("animated value has not been seeded")
-        })
-        .expect("animated value requires an App binding scope");
+        reactive::with_world(|world| self.try_get_in(world))
+            .flatten()
+            .expect("animated value requires a live App binding scope")
+    }
+
+    #[doc(hidden)]
+    pub fn try_get_in(self, world: &World) -> Option<T> {
+        if !reactive::projection_source_belongs_to(self.source, world.id()) {
+            return None;
+        }
+        let values = world.resource::<ProjectionValues<T>>()?.0.borrow();
+        let slot = values
+            .get(self.id.1)?
+            .as_ref()
+            .filter(|slot| slot.id == self.id)?;
+        let value = slot.presented?;
         reactive::track_projection(self.source);
-        value
+        Some(value)
     }
 }
 
@@ -98,6 +97,17 @@ pub(crate) fn mount<T: Animatable>(
     owner: Entity,
     transition: Transition,
     getter: impl Fn() -> T + 'static,
+) -> (AnimatedValue<T>, EffectId) {
+    mount_projection(world, owner, transition, move || Some(getter()))
+}
+
+/// Register a view-owned projection whose getter can skip invalid samples.
+#[doc(hidden)]
+pub fn mount_projection<T: Animatable>(
+    world: &mut World,
+    owner: Entity,
+    transition: Transition,
+    getter: impl Fn() -> Option<T> + 'static,
 ) -> (AnimatedValue<T>, EffectId) {
     if world.resource::<ProjectionValues<T>>().is_none() {
         world.insert_resource(ProjectionValues::<T>(Rc::default()));
@@ -136,7 +146,7 @@ pub(crate) fn mount<T: Animatable>(
     let effect = reactive::with_world_scope(world, || {
         crate::ui::bindings::register_display_effect(owner, BindingRole::Display, move || {
             let guard = &guard;
-            let target = getter();
+            let Some(target) = getter() else { return };
             let owner = reactive::current_effect_entity();
             reactive::with_world(|world| retarget(world, owner, guard, transition, target));
         })

@@ -213,6 +213,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
         error: None,
         lower_projections: true,
         has_projection: false,
+        models,
     };
     resources.visit_block_mut(&mut function.block);
     if let Some(error) = resources.error {
@@ -303,6 +304,7 @@ struct ResourceExpressions {
     error: Option<syn::Error>,
     lower_projections: bool,
     has_projection: bool,
+    models: Vec<syn::Ident>,
 }
 
 pub(crate) fn prepare_event_composition(
@@ -320,12 +322,37 @@ pub(crate) fn prepare_event_composition(
         error: None,
         lower_projections: false,
         has_projection: false,
+        models: Vec::new(),
     };
     resources.visit_block_mut(body);
     resources.error.map_or(Ok(()), Err)
 }
 
 impl VisitMut for ResourceExpressions {
+    fn visit_block_mut(&mut self, block: &mut syn::Block) {
+        let saved = self.models.clone();
+        for statement in &mut block.stmts {
+            syn::visit_mut::visit_stmt_mut(self, statement);
+            if let syn::Stmt::Local(local) = statement {
+                self.models
+                    .retain(|name| !crate::FreeCaptureUse::bound_by(name, &local.pat));
+            }
+        }
+        self.models = saved;
+    }
+
+    fn visit_expr_closure_mut(&mut self, closure: &mut syn::ExprClosure) {
+        let saved = self.models.clone();
+        self.models.retain(|name| {
+            !closure
+                .inputs
+                .iter()
+                .any(|pat| crate::FreeCaptureUse::bound_by(name, pat))
+        });
+        syn::visit_mut::visit_expr_closure_mut(self, closure);
+        self.models = saved;
+    }
+
     fn visit_expr_mut(&mut self, expression: &mut syn::Expr) {
         if self.error.is_some() {
             return;
@@ -343,7 +370,15 @@ impl VisitMut for ResourceExpressions {
                     let transition = &args[0];
                     let getter = &args[1];
                     let attrs = &call.attrs;
-                    *expression = syn::parse_quote!(#(#attrs)* cx.animated_value(#transition, move || { #getter }));
+                    let models = self
+                        .models
+                        .iter()
+                        .filter(|name| crate::FreeCaptureUse::contains(getter, name));
+                    let capture = models.map(|name| quote!(let #name = ::mirui::core::model::SharedValue::share(&#name);));
+                    *expression = syn::parse_quote!(#(#attrs)* cx.animated_value(#transition, {
+                        #(#capture)*
+                        move || { #getter }
+                    }));
                 }
                 Ok(_) => {
                     self.error = Some(syn::Error::new_spanned(

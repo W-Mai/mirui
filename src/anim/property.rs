@@ -11,7 +11,9 @@ use crate::ui::FontSize;
 
 pub use pool::PropertyAnimationPool;
 pub use projection::AnimatedValue;
-pub(crate) use projection::mount as mount_projection;
+pub(crate) use projection::mount as mount_infallible_projection;
+#[doc(hidden)]
+pub use projection::mount_projection;
 pub use slots::{AnimValue, EntityTransitions, TransformState};
 
 /// A copyable value with a well-defined interpolation domain.

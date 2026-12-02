@@ -8,6 +8,8 @@ impl MiruiRune {
         widget_name: &str,
         widget_kind: WidgetKind,
     ) -> ParsedAttrs {
+        let formatted = miril::ui::formatted_text_attrs(widget_name, attrs);
+        let attrs = formatted.as_deref().unwrap_or(attrs);
         let mut builder_calls = Vec::new();
         let mut layout_preludes = Vec::new();
         let mut layout_fields = Vec::new();

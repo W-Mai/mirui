@@ -16,6 +16,7 @@ use crate::error::CompileError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ExprTy {
+    Transition,
     Unit,
     Bool,
     I32,
@@ -70,6 +71,7 @@ pub(super) enum ModelBinding {
 pub(super) struct ComposeEnv {
     pub(super) model_params: BTreeMap<String, ModelBinding>,
     pub(super) plain_params: Vec<(String, ExprTy)>,
+    pub(super) animated_params: BTreeMap<String, (u8, ExprTy)>,
     pub(super) const_overrides: BTreeMap<String, ConstValue>,
     pub(super) niche_overrides: BTreeMap<String, Vec<UiNodeIr>>,
 }
@@ -166,11 +168,21 @@ pub(super) fn expected_ty_for_prop(prop: PropId) -> ExprTy {
         | PropId::RowGap
         | PropId::ColumnGap => ExprTy::Dimension,
         PropId::BorderWidth
+        | PropId::BorderRadius
+        | PropId::TranslateX
+        | PropId::TranslateY
+        | PropId::ScaleX
+        | PropId::ScaleY
+        | PropId::RotateDeg
         | PropId::SliderValue
         | PropId::ProgressValue
         | PropId::LazyListExtent => ExprTy::Fixed,
         PropId::SwitchOn | PropId::CheckboxChecked | PropId::Visible => ExprTy::Bool,
-        PropId::LazyListItems | PropId::FontSize | PropId::Page | PropId::MirrorFade => ExprTy::U32,
+        PropId::Opacity
+        | PropId::LazyListItems
+        | PropId::FontSize
+        | PropId::Page
+        | PropId::MirrorFade => ExprTy::U32,
         PropId::BackgroundColor | PropId::BorderColor | PropId::TextColor => ExprTy::Color,
         PropId::TextContent
         | PropId::ImageSource
@@ -329,6 +341,11 @@ pub(super) fn coerce_const_for_prop(prop: PropId, val: Val) -> Val {
     match prop {
         PropId::BorderWidth
         | PropId::BorderRadius
+        | PropId::TranslateX
+        | PropId::TranslateY
+        | PropId::ScaleX
+        | PropId::ScaleY
+        | PropId::RotateDeg
         | PropId::SliderValue
         | PropId::ProgressValue
         | PropId::LazyListExtent => {

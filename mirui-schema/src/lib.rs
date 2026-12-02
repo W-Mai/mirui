@@ -78,6 +78,7 @@ pub const fn schema_abi_fingerprint() -> u64 {
     }
 
     hash = fnv_str(hash, "ANIM_SLOTS");
+    hash = fnv_u8(hash, anim::AnimTransitionSpec::SPRING);
     hash = fnv_u16(hash, anim::ANIM_SLOTS.len() as u16);
     let mut i = 0;
     while i < anim::ANIM_SLOTS.len() {

@@ -186,8 +186,8 @@ fn compiles_multifile_module_graph_control_flow_enums_and_walk() {
         #[compose(export)]
         pub fn view(g: model!(Gauge)) {
             ui! {
-                Column {
-                    header()
+                Column () {
+                    header ()
                     walk 0..2 with i {
                         Text ("row")
                     }
@@ -348,7 +348,7 @@ fn multi_model_slot_routing_keeps_each_model_isolated() {
         #[compose(export)]
         pub fn dual_panel(a: model!(Alpha), b: model!(Beta)) {
             ui! {
-                Column {
+                Column () {
                     Text (id: "alpha_lbl", capacity: 16, ${ format_args!("A={}", a.value()) })
                     Text (id: "beta_lbl", capacity: 16, ${ format_args!("B={}", b.value()) })
                 }
@@ -518,7 +518,7 @@ fn reactive_if_and_match_branches_toggle_visibility_without_remount() {
         #[compose(export)]
         pub fn branch_view(r: model!(Router)) {
             ui! {
-                Column {
+                Column () {
                     if ${ r.mode() == 0 } {
                         Text (id: "if_zero", "IF_0")
                     } elif ${ r.mode() == 1 } {
@@ -527,9 +527,15 @@ fn reactive_if_and_match_branches_toggle_visibility_without_remount() {
                         Text (id: "if_else", "IF_ELSE")
                     }
                     match ${ r.mode() } {
-                        0 => { Text (id: "m_zero", "M_0") }
-                        1 | 2 => { Text (id: "m_one_two", "M_12") }
-                        _ => { Text (id: "m_other", "M_OTHER") }
+                        0 => {
+                            Text (id: "m_zero", "M_0")
+                        }
+                        1 | 2 => {
+                            Text (id: "m_one_two", "M_12")
+                        }
+                        _ => {
+                            Text (id: "m_other", "M_OTHER")
+                        }
                     }
                 }
             }
@@ -550,7 +556,7 @@ fn reactive_if_and_match_branches_toggle_visibility_without_remount() {
 
     let is_visible = |world: &mirui::ecs::World, name: &str| {
         let e = world.resource::<IdMap>().unwrap().get(name).unwrap();
-        !world.has::<mirui::ui::Hidden>(e)
+        !mirui::ui::branch::is_hidden_in_tree(world, e)
     };
 
     // mode = 0
@@ -655,9 +661,14 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
         #[compose(export)]
         pub fn asset_view(_s: model!(AssetState)) {
             ui! {
-                Column {
+                Column () {
                     Image (id: "img_w", src: "emblem_img", frame: (16, 16))
-                    Image (id: "vec_w", src: "bolt_vec", frame: (20, 20), color: ColorToken::Primary)
+                    Image (
+                        id: "vec_w",
+                        src: "bolt_vec",
+                        frame: (20, 20),
+                        color: ColorToken::Primary
+                    )
                     Text (id: "i18n_w", font: FontToken::dynamic("hud_mono"), t!("bundle.tag"))
                 }
             }
@@ -867,10 +878,8 @@ fn host_model_method_call_forwards_arguments() {
         #[compose(export)]
         pub fn audio_panel(audio: model!(mut HostAudio)) {
             ui! {
-                Column {
-                    Button (id: "apply_btn", "APPLY") on Tap {
-                        audio.set_gain(42, Fixed::from_int(3));
-                    }
+                Column () {
+                    Button (id: "apply_btn", "APPLY") on Tap { audio.set_gain(42, Fixed::from_int(3)); }
                 }
             }
         }
@@ -1023,9 +1032,7 @@ fn extension_schema_widget_prop_and_event_compile_via_mircc() {
         #[compose(export)]
         pub fn nav_view(nav: model!(Nav)) {
             ui! {
-                CompassDial (id: "dial", heading: ${ nav.deg() }) on HeadingChanged {
-                    nav.ack();
-                }
+                CompassDial (id: "dial", heading: ${ nav.deg() }) on HeadingChanged { nav.ack(); }
             }
         }
     "#;
@@ -1182,14 +1189,10 @@ fn bare_signal_in_compose_prologue_is_reactive_and_cleans_up() {
         pub fn sig_counter(start: i32) {
             let count = Signal::new(start);
             ui! {
-                Column {
+                Column () {
                     Text (id: "s_txt", capacity: 16, ${ format_args!("S={}", count.get()) })
-                    Button (id: "s_inc", "+1") on Tap {
-                        count.update(|v| v + 1);
-                    }
-                    Button (id: "s_set", "=9") on Tap {
-                        count.set(9);
-                    }
+                    Button (id: "s_inc", "+1") on Tap { count.update(|v| v + 1); }
+                    Button (id: "s_set", "=9") on Tap { count.set(9); }
                 }
             }
         }
@@ -1296,11 +1299,11 @@ fn option_type_in_models_methods_and_reactive_ui() {
         #[compose(export)]
         pub fn selector_view(state: model!(Selector)) {
             ui! {
-                Column {
+                Column () {
                     Text (
                         id: "opt_txt",
                         capacity: 32,
-                        ${ format_args!("V={}", match state.selected() { Some(v) => v, None => -1 }) }
+                        ${ format_args!("V={}", match state.selected() { Some(v) => v, None => - 1 }) }
                     )
                     Text (
                         id: "sum_txt",
@@ -1454,13 +1457,10 @@ fn page_view_create_page_event_and_paragraph_style_work_end_to_end() {
             ui! {
                 Column (width: 240, height: 120) {
                     PageView (id: "pv", width: 240, height: 120, page: ${ state.tab() }) on CreatePage(|ev| {
-                        ui! {
-                            Text (
-                                capacity: 16,
-                                paragraph: ParagraphStyle::label(),
-                                ${ format_args!("PG={}", ev.route()) }
-                            )
-                        }
+                        ui!(
+                            Text(capacity : 16, paragraph : ParagraphStyle::label(), ${
+                            format_args!("PG={}", ev.route()) })
+                        )
                     })
                 }
             }
@@ -1528,7 +1528,7 @@ fn niche_slot_declaration_and_override_in_local_compose() {
         #[compose]
         fn card_shell() {
             ui! {
-                Column {
+                Column () {
                     @@header {
                         Text (id: "hdr", "DEFAULT_HDR")
                     }
@@ -1542,8 +1542,8 @@ fn niche_slot_declaration_and_override_in_local_compose() {
         #[compose(export)]
         pub fn niche_demo() {
             ui! {
-                Column {
-                    card_shell() {
+                Column () {
+                    card_shell () {
                         @header {
                             Text (id: "hdr", "CUSTOM_HDR")
                         }
@@ -1604,7 +1604,9 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
         #[compose(export)]
         pub fn bad_enchant_ui() {
             ui! {
-                View [CustomMarker]
+                View () [
+                    CustomMarker,
+                ]
             }
         }
     "#;
@@ -1727,22 +1729,19 @@ fn extended_events_gestures_scroll_submitted_and_app_lifecycle() {
         #[compose(export)]
         pub fn events_panel(log: model!(EventLog)) {
             ui! {
-                Column (id: "host")
-                    on Suspended { log.on_lifecycle(1); }
-                    on Resumed { log.on_lifecycle(10); }
-                {
-                    View (id: "pad", width: 100, height: 100)
-                        on Tap(2) { log.on_lifecycle(100); }
-                        on Pinch(|ev| { log.on_pinch(ev.scale_delta); })
-                        on Rotate(|ev| { log.on_rotate(ev.angle); })
-                        on DragMove(|ev| { log.on_drag(ev.dx, ev.dy); })
-                    TextInput (id: "editor") on TextEditing::Submitted {
-                        log.on_submit();
-                    }
+                Column (id: "host") {
+                    View (id: "pad", width: 100, height: 100) on Tap(2) { log.on_lifecycle(100); } on Pinch(|ev| {
+                        log.on_pinch(ev.scale_delta);
+                    }) on Rotate(|ev| {
+                        log.on_rotate(ev.angle);
+                    }) on DragMove(|ev| {
+                        log.on_drag(ev.dx, ev.dy);
+                    })
+                    TextInput (id: "editor") on TextEditing::Submitted { log.on_submit(); }
                     Scroll (id: "scroller") on ScrollChanged(|ev| {
                         log.on_scroll(ev.new.y);
                     })
-                }
+                } on Suspended { log.on_lifecycle(1); } on Resumed { log.on_lifecycle(10); }
             }
         }
     "#;
@@ -1861,7 +1860,7 @@ fn paragraph_style_chains_page_transition_and_mirror_of_forward_target() {
         #[compose(export)]
         pub fn rich_widgets() {
             ui! {
-                Column {
+                Column () {
                     MirrorOf (id: "refl", source: "later_card", fade: 180)
                     Column (id: "later_card", width: 80, height: 40) [
                         IgnoreHitTest,
@@ -1942,11 +1941,15 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
         #[compose(export)]
         pub fn fmt_panel(f_pos: Fixed, f_neg: Fixed, n: i32, hex_v: u32, bin_v: u32) {
             ui! {
-                Column {
+                Column () {
                     Text (
                         id: "fmt_out",
                         capacity: 64,
-                        ${ format_args!("{:.2}|{:.1}|{:+05}|{:04x}|{:X}|{:08b}", f_pos, f_neg, n, hex_v, hex_v, bin_v) }
+                        ${
+                            format_args!(
+                                "{:.2}|{:.1}|{:+05}|{:04x}|{:X}|{:08b}", f_pos, f_neg, n, hex_v, hex_v, bin_v
+                            )
+                        }
                     )
                 }
             }
@@ -2033,7 +2036,7 @@ fn pooled_string_model_fields_and_text_input_binding() {
         #[compose(export)]
         pub fn profile_view(state: model!(Profile)) {
             ui! {
-                Column {
+                Column () {
                     Text (
                         id: "greet",
                         capacity: 64,
@@ -2044,9 +2047,11 @@ fn pooled_string_model_fields_and_text_input_binding() {
                         capacity: 64,
                         ${ format_args!("SAVED={}", state.saved()) }
                     )
-                    TextInput (id: "inp", text: ${ state.name() })
-                        on TextEditing::Changed(|ev| { state.set_name(ev.text()); })
-                        on TextEditing::Submitted(|ev| { state.submit(ev.text()); })
+                    TextInput (id: "inp", text: ${ state.name() }) on TextEditing::Changed(|ev| {
+                        state.set_name(ev.text());
+                    }) on TextEditing::Submitted(|ev| {
+                        state.submit(ev.text());
+                    })
                 }
             }
         }
@@ -2162,14 +2167,16 @@ fn result_type_in_models_methods_and_reactive_ui() {
         #[compose(export)]
         pub fn result_view(state: model!(OutcomeModel)) {
             ui! {
-                Column {
+                Column () {
                     Text (
                         id: "res_txt",
                         capacity: 32,
-                        ${ match state.res() {
-                            Ok(v) => format_args!("OK={}", v),
-                            Err(e) => format_args!("ERR={}", e),
-                        } }
+                        ${
+                            match state.res() {
+                                Ok(v) => format_args!("OK={}", v),
+                                Err(e) => format_args!("ERR={}", e),
+                            }
+                        }
                     )
                     Text (
                         id: "code_txt",
@@ -2262,16 +2269,18 @@ fn single_scalar_payload_enum_in_models_and_match() {
         #[compose(export)]
         pub fn runner_view(r: model!(Runner)) {
             ui! {
-                Column {
+                Column () {
                     Text (
                         id: "job_txt",
                         capacity: 32,
-                        ${ match r.state() {
-                            JobState::Idle => format_args!("IDLE"),
-                            JobState::Progress(p) => format_args!("{}%", p),
-                            JobState::Failed(msg) => format_args!("ERR:{}", msg),
-                            JobState::Temp(t) => format_args!("T={:.1}", t),
-                        } }
+                        ${
+                            match r.state() {
+                                JobState::Idle => format_args!("IDLE"),
+                                JobState::Progress(p) => format_args!("{}%", p),
+                                JobState::Failed(msg) => format_args!("ERR:{}", msg),
+                                JobState::Temp(t) => format_args!("T={:.1}", t),
+                            }
+                        }
                     )
                 }
             }

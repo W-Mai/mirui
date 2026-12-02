@@ -923,3 +923,52 @@ fn zero_copy_static_mirx_module_borrows_original_slice_directly() {
         "Module::raw_bytes() must borrow directly inside the original static MIRX buffer"
     );
 }
+
+#[test]
+fn verifier_rejects_invalid_transition_descriptors_and_scope_paths() {
+    use mirui_schema::anim::AnimSlot;
+    use mirui_schema::ease::EaseId;
+
+    for (slot, kind, param_raw) in [
+        (u8::MAX, EaseId::Linear as u8, 0),
+        (AnimSlot::BgColor as u8, 127, 0),
+        (AnimSlot::BgColor as u8, EaseId::Linear as u8, 1),
+    ] {
+        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+        builder.add_blueprint(vec![
+            BlueprintOp::SpawnWidget {
+                widget_id: WidgetId::View as u16,
+            },
+            BlueprintOp::SetAnimSlot {
+                slot,
+                kind_or_ease: kind,
+                duration_ms: 100,
+                param_raw,
+            },
+            BlueprintOp::PopWidget,
+            BlueprintOp::End,
+        ]);
+        assert!(matches!(
+            verify_module(&builder.encode(), &VerifyLimits::default()),
+            Err(VerifyError::InvalidBlueprint)
+        ));
+    }
+    for code in [
+        vec![Inst::op(Op::PopAnimOverride), Inst::op(Op::Return)],
+        vec![Inst::op(Op::PushAnimOverride), Inst::op(Op::Return)],
+        vec![Inst::op(Op::PushAnimOverride); 9],
+        vec![
+            Inst::op(Op::PushTrue),
+            Inst::new(Op::JumpIfTrue, 0, 3),
+            Inst::op(Op::PushAnimOverride),
+            Inst::op(Op::Return),
+        ],
+    ] {
+        let mut builder = ModuleBuilder::new();
+        builder.add_function("scope", FunctionFlags::NONE, 0, 0, 4, code);
+        assert!(matches!(
+            verify_module(&builder.encode(), &VerifyLimits::default()),
+            Err(VerifyError::InvalidAnimationScope { .. })
+        ));
+    }
+}

@@ -20,6 +20,8 @@ The dynamic module stack shares one parser and one ABI table with statically com
 
 ## Dual-mode authoring {#dual-mode-authoring}
 
+Built-in widget properties use the same `animate: (property = transition)` declarations in `ui!` and `style!`. Compose prologues can use `animated!` for shared presented values, and event handlers can use `without_animation` or `with_transition` to control deferred updates. The host App's reduced-motion policy applies to dynamic modules. See [property transitions](./learn/motion#property-transitions).
+
 Dynamic modules use the same macros and layout DSL as ordinary mirui applications. Add `export` to mark the models and compose entry points visible across the module boundary—`#[model(export)]` and `#[compose(export)]` automatically emit `#[allow(dead_code)]` for native compilation when the same module is compiled directly into a host crate:
 
 ```rust,ignore

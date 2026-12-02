@@ -7,6 +7,61 @@ aside: false
 
 界面里的过渡动画经常会在中途被打断：进度条滑到一半时用户又点了一下，或者在宽度不同的筛选标签之间快速切换。这一章给顶部进度条加上可中途折返的补间（`Tween`），并用弹簧（`Spring`）驱动筛选栏的选中外框。
 
+## 属性过渡 {#property-transitions}
+
+把目标值保存在模型里，通过 `animate:` 声明控件如何过渡到目标。响应式属性首次挂载时立即取初始值，以后的更新从当前显示值出发。动画尚未结束时，也可以平滑转向新目标。
+
+```rust,ignore
+const CARD: StylePreset = style! {
+    bg_color: ColorToken::Surface,
+    border_radius: 8,
+    animate: (bg_color = SNAPPY, border_radius = INTERACTIVE),
+};
+
+#[compose]
+fn card(model: model!(CardModel)) {
+    ui! {
+        View (
+            style: CARD,
+            bg_color: ${ if model.active() { ColorToken::Primary } else { ColorToken::Surface } },
+            scale: ${ if model.active() { 1.0 } else { 0.95 } },
+            animate: (scale = BOUNCY),
+        )
+    }
+}
+```
+
+`StyleSheet` 的类可以通过 `style!` 预设或 `ClassRule` 提供过渡规则。用 `sheet.set("card", CARD)` 注册，再通过 `class: "card"` 或响应式 `class:` 绑定选用。对同一属性，元素上的 `animate:` 优先级最高，其次是内联 `style:`，再其次是最后一个为该属性声明过渡的匹配类。没有过渡规则时，属性立即取目标值。可以使用 `SMOOTH`、`SNAPPY`、`BOUNCY`、`INTERACTIVE` 或自定义 `Transition`。
+
+`translate: (x, y)` 同时设置两轴的平移。`scale` 接受统一倍数或 `(x, y)` 倍数对。需要单独设置某个轴时，使用 `translate_x`、`translate_y`、`scale_x`、`scale_y`。`rotate` 和 `rotate_deg` 都用角度制。局部变换矩阵为 `Translate * Rotate * Scale`。默认以中心为轴心，也可以设为 `origin: TransformOrigin::TOP_LEFT`，或用 `TransformOrigin::new(x, y)` 指定归一化坐标。原始 `transform:` 与分解变换通道应择一使用。带有 `OffscreenRender` 的控件可以用 0 到 255 的 `opacity` 控制透明度，过渡期间会复用离屏纹理。
+
+颜色、边框宽度和圆角只更新绘制。变换通道更新几何，不会重算布局。对 `width`、`height` 等布局属性声明过渡时，每次更新都会触发布局工作。`Dimension` 只在相同单位的像素值或百分比值之间插值，单位变化时立即取目标值。容器上可继承的 `text_color` 和 `font_size` 也可能使后代失效。
+
+自定义控件可以在 `#[component]` 上声明裸 `#[property]` 字段。字段类型实现 `Animatable` 后，即可用相同语法声明过渡，例如对 `yaw: Fixed` 使用 `Canvas (yaw: ${ model.yaw() }, animate: (yaw = SNAPPY))`。裸属性默认使绘制失效。需要更新布局或变换时，使用 `#[property(layout)]` 或 `#[property(transform)]`。
+
+## 共享动画值 {#animated-values}
+
+多个控件需要同一个显示值时，在 `#[compose]` 开头使用 `animated!`。它返回可复制的 `AnimatedValue<T>`，多个绑定可以同时捕获这个句柄，让滚动数字与进度条使用同一条动画。
+
+```rust,ignore
+#[compose]
+fn gauge(model: model!(GaugeModel)) {
+    let smooth = animated!(SNAPPY, model.percent());
+    ui! {
+        Column () {
+            Text ("{:04}", capacity: 8, smooth.get())
+            ProgressBar (value: ${ smooth.get() as f32 / 100.0 })
+        }
+    }
+}
+```
+
+## 动效策略与操作范围 {#motion-policy}
+
+单次操作中，用 `without_animation(|| { ... })` 包住模型修改可立即应用目标值，用 `with_transition(BOUNCY, || { ... })` 可以覆盖已声明的过渡。范围内产生的响应式更新会保留该设置，即使在闭包返回后才执行。嵌套时以内层设置为准。调用 `app.set_motion_policy(MotionPolicy::Reduced)` 可让整个应用的属性过渡和动画值立即到达目标，已经开始的过渡也会结束。
+
+持续循环或协调多个组件的程序化动效适合使用函数级的 `#[animate(component = ...)]`。
+
 ## 1. 最小演示：`FollowBounds` 弹簧跟随框 {#concept}
 
 先单独看筛选栏的跟随框是怎么工作的。下面这个例子里，三枚按钮宽度各不相同，最后一个 `View` 挂上了 `FollowBounds::new(id("spring_first")).with_transition(...)`。点击任意按钮时，`pick_tab` 事件只需把 `follower.target` 指向被点击的实体，临界阻尼弹簧就会自动算好位置与宽度的过渡：
@@ -39,9 +94,9 @@ aside: false
 
 </TutorialWorkspace>
 
-### 这一步做了什么 {#source}
+### 任务清单里的程序化动效 {#source}
 
-1. **从当前显示值起跳（Retargeting）**：在 `motion.rs` 的 `aim_progress` 系统里，每当 `goal` 改变，新的补间都是从**当前已经画在屏幕上的 `progress.0`** 出发（`settings.0.motion(progress.0, goal)`），而不是从 0 重新开始。
+1. **从当前显示值起跳（Retargeting）**：在 `motion.rs` 的 `aim_progress` 系统里，每当 `goal` 改变，新的补间都是从**当前已经画在屏幕上的 `progress.0`** 出发（`settings.0.motion(progress.0, goal)`）。
 2. **动画结束即卸载**：`#[animate(component = AnimateProgress)]` 在每一帧更新 `Progress`，一旦抵达终点就会自动从实体上移除 `AnimateProgress` 组件，静止帧零额外开销。
 
 ## 在本机运行 {#run}

@@ -8,6 +8,7 @@ use mirui_schema::prop::PropId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum VerifyError {
+    InvalidAnimationScope { fn_index: u16, pc: u32 },
     Truncated,
     BadMagic,
     UnsupportedVersion { major: u16, minor: u16 },
@@ -152,6 +153,10 @@ impl fmt::Display for VerifyError {
             } => write!(
                 f,
                 "invalid model field ({model_index}, {field_index}) in MRVM schema"
+            ),
+            Self::InvalidAnimationScope { fn_index, pc } => write!(
+                f,
+                "invalid animation scope in function {fn_index} at instruction {pc}"
             ),
             Self::InvalidBlueprint => f.write_str("invalid MRVM UI blueprint"),
             Self::BlueprintCycle { index } => {

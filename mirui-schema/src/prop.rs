@@ -54,6 +54,7 @@ pub enum PropId {
     ScaleY = 46,
     RotateDeg = 47,
     Opacity = 48,
+    Origin = 49,
 }
 
 impl PropId {
@@ -616,6 +617,16 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         attr_name: "opacity",
         widgets: &[],
         value_kind: PropValueKind::U32,
+        effect_role: Display,
+        supports_reactive: true,
+        supports_responsive: false,
+    },
+    PropDescriptor {
+        id: PropId::Origin,
+        rust_name: "Origin",
+        attr_name: "origin",
+        widgets: &[],
+        value_kind: PropValueKind::Transform,
         effect_role: Display,
         supports_reactive: true,
         supports_responsive: false,

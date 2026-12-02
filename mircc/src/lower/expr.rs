@@ -31,6 +31,7 @@ pub(super) struct FnCompiler<'a> {
     pub(super) next_local: u8,
     pub(super) code: Vec<Inst>,
     pub(super) loops: Vec<LoopTarget>,
+    animation_returns: Vec<Vec<(usize, ExprTy)>>,
 }
 
 impl<'a> FnCompiler<'a> {
@@ -52,6 +53,7 @@ impl<'a> FnCompiler<'a> {
             next_local: 0,
             code: Vec::new(),
             loops: Vec::new(),
+            animation_returns: Vec::new(),
         }
     }
 
@@ -225,6 +227,19 @@ impl<'a> FnCompiler<'a> {
     }
 
     pub(super) fn compile_expr(&mut self, expr: &Expr) -> Result<ExprTy, CompileError> {
+        if let Some(parts) = super::const_eval::transition_parts(expr) {
+            if let Ok(val) = self.lowerer.eval_transition(expr) {
+                return self.emit_const_value(&ConstValue::Scalar(val, ExprTy::Transition));
+            }
+            let duration = self.compile_expr(parts.duration)?;
+            self.coerce_top_to(duration, ExprTy::U32);
+            if let Some(bounce) = parts.bounce {
+                let ty = self.compile_expr(bounce)?;
+                self.coerce_top_to(ty, ExprTy::Fixed);
+            }
+            self.emit(Inst::new(Op::MakeTransition, parts.kind, 0));
+            return Ok(ExprTy::Transition);
+        }
         match expr {
             Expr::Lit(lit) => self.compile_lit(lit),
             Expr::Path(p) => self.compile_path(p),
@@ -283,6 +298,15 @@ impl<'a> FnCompiler<'a> {
                 Ok(ExprTy::Unit)
             }
             Expr::Return(ret) => {
+                if !self.animation_returns.is_empty() {
+                    let ty = match &ret.expr {
+                        Some(value) => self.compile_expr(value)?,
+                        None => ExprTy::Unit,
+                    };
+                    let jump = self.emit(Inst::new(Op::Jump, 0, 0));
+                    self.animation_returns.last_mut().unwrap().push((jump, ty));
+                    return Ok(ExprTy::Unit);
+                }
                 let self_slot = self.self_model.as_ref().map_or(0xff, |&(_, slot)| slot);
                 if let Some(val_expr) = &ret.expr {
                     let ty = self.compile_expr(val_expr)?;
@@ -437,6 +461,19 @@ impl<'a> FnCompiler<'a> {
             return Ok(ty);
         }
 
+        if name.ends_with("TransformOrigin::CENTRE") || name.ends_with("TransformOrigin::TOP_LEFT")
+        {
+            let half = name.ends_with("::CENTRE");
+            let constant = self.lowerer.builder.add_const(Val::fixed(if half {
+                Fixed::HALF
+            } else {
+                Fixed::ZERO
+            }));
+            self.emit(Inst::new(Op::PushConst, 0, constant));
+            self.emit(Inst::new(Op::PushConst, 0, constant));
+            self.emit(Inst::op(Op::MakeOrigin));
+            return Ok(ExprTy::Unknown);
+        }
         // 4. Module consts / enums / builtins
         if let Ok(c) = self.lowerer.eval_const_path(path) {
             return self.emit_const_value(&c);
@@ -867,6 +904,74 @@ impl<'a> FnCompiler<'a> {
         };
         let name = path_to_string(&p.path);
 
+        let is_scope = matches!(
+            p.path
+                .segments
+                .last()
+                .map(|s| s.ident.to_string())
+                .as_deref(),
+            Some("without_animation" | "with_transition")
+        );
+        if is_scope {
+            let override_value = p
+                .path
+                .segments
+                .last()
+                .map(|s| s.ident.to_string())
+                .as_deref()
+                == Some("with_transition");
+            let arg = usize::from(override_value);
+            let Some(Expr::Closure(closure)) = call.args.get(arg) else {
+                return Err(CompileError::Unsupported {
+                    detail: "animation scope requires an inline zero-argument closure".into(),
+                });
+            };
+            if call.args.len() != arg + 1 || !closure.inputs.is_empty() {
+                return Err(CompileError::Unsupported {
+                    detail: "animation scope requires an inline zero-argument closure".into(),
+                });
+            }
+            if override_value
+                && !matches!(
+                    self.compile_expr(&call.args[0])?,
+                    ExprTy::Transition | ExprTy::Unknown
+                )
+            {
+                return Err(super::const_eval::invalid_transition());
+            }
+            self.emit(Inst::new(Op::PushAnimOverride, arg as u8, 0));
+            let outer_loops = core::mem::take(&mut self.loops);
+            self.animation_returns.push(Vec::new());
+            let result = self.compile_expr(&closure.body);
+            let returns = self
+                .animation_returns
+                .pop()
+                .expect("inline animation scope");
+            self.loops = outer_loops;
+            let mut ty = result?;
+            let pop = self.code.len();
+            for (jump, return_ty) in returns {
+                if ty == ExprTy::Unit {
+                    ty = return_ty;
+                }
+                self.patch_jump(jump, pop);
+            }
+            self.emit(Inst::op(Op::PopAnimOverride));
+            return Ok(ty);
+        }
+        if name.ends_with("Transition::immediate") && call.args.is_empty() {
+            let val = self.lowerer.eval_const_call(call)?;
+            return self.emit_const_value(&val);
+        }
+
+        if name.ends_with("TransformOrigin::new") && call.args.len() == 2 {
+            for arg in &call.args {
+                let ty = self.compile_expr(arg)?;
+                self.coerce_top_to(ty, ExprTy::Fixed);
+            }
+            self.emit(Inst::op(Op::MakeOrigin));
+            return Ok(ExprTy::Unknown);
+        }
         // Builtin constructors (dynamic args supported!)
         if name.ends_with("Fixed::from_int") && call.args.len() == 1 {
             let t = self.compile_expr(&call.args[0])?;
@@ -1014,6 +1119,18 @@ impl<'a> FnCompiler<'a> {
         mc: &ExprMethodCall,
     ) -> Result<ExprTy, CompileError> {
         let mname = mc.method.to_string();
+        if mname == "get"
+            && mc.args.is_empty()
+            && let Expr::Path(path) = mc.receiver.as_ref()
+            && let Some((index, ty)) = self.compose_env.as_ref().and_then(|env| {
+                env.animated_params
+                    .get(&path_to_string(&path.path))
+                    .copied()
+            })
+        {
+            self.emit(Inst::new(Op::ReadAnimatedSignal, index, 0));
+            return Ok(ty);
+        }
 
         // 1. Model method call (`state.inc()`, `state.add(5)`, `self.helper()`)
         if let Expr::Path(p) = mc.receiver.as_ref() {

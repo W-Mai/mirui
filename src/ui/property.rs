@@ -723,6 +723,7 @@ pub mod schema_dispatch {
         FlexDirection(FlexDirection),
         FontSize(FontSize),
         Transform(Transform),
+        Origin(crate::ui::widgets::TransformOrigin),
         Str(&'a str),
     }
 
@@ -1413,6 +1414,8 @@ pub mod schema_dispatch {
         Ok(PropertyChange::Visual)
     }
 
+    prop_fn!(apply_origin, Origin, prop::Origin, Origin);
+
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
         apply_str_prop,             // 0: TextContent
         apply_image_source,         // 1: ImageSource
@@ -1463,6 +1466,7 @@ pub mod schema_dispatch {
         apply_scale_y,
         apply_rotate_deg,
         apply_opacity,
+        apply_origin,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

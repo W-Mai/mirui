@@ -3,10 +3,12 @@
 //! Execution state (`[Val; 64]` = 512 bytes, `[Val; 32]` locals, 8-slot `TempArena`)
 //! lives strictly on the Rust call stack. Steady-state execution performs 0 heap allocations.
 
+use mirui::core::reactive::TransitionOverrideGuard;
 use mirui::ecs::{Entity, World};
 use mirui::types::{Color, Fixed, Transform};
 use mirui::ui::layout::Padding;
 use mirui::ui::property::schema_dispatch::{DynamicPropValue, apply_prop};
+use mirui_schema::anim::AnimTransitionSpec;
 use mirui_schema::prop::PropId;
 
 use crate::error::VmError;
@@ -103,6 +105,8 @@ pub(crate) fn exec_function(
         frame.locals[idx] = arg;
     }
 
+    let mut override_guards = [const { None }; crate::format::MAX_ANIM_OVERRIDE_DEPTH as usize];
+    let mut override_depth = 0usize;
     let mut pc: usize = 0;
     while pc < inst_count {
         if *fuel == 0 {
@@ -117,6 +121,58 @@ pub(crate) fn exec_function(
 
         match inst.op {
             Op::Nop => {}
+            Op::ReadAnimatedSignal => {
+                let val = crate::runtime::read_animated_signal(
+                    world,
+                    module_id,
+                    &ctx.compose_args,
+                    inst.aux,
+                )?;
+                frame.push(val)?;
+            }
+            Op::MakeOrigin => {
+                let y = frame.pop()?.as_fixed()?;
+                let x = frame.pop()?.as_fixed()?;
+                frame.push(
+                    rt.arena
+                        .alloc_origin(mirui::ui::widgets::TransformOrigin { x, y })?,
+                )?;
+            }
+            Op::MakeTransition => {
+                let param_raw = if inst.aux == AnimTransitionSpec::SPRING {
+                    frame.pop()?.as_fixed()?.to_bits()
+                } else {
+                    0
+                };
+                let duration_ms =
+                    u16::try_from(frame.pop()?.as_u32()?).map_err(|_| VmError::TypeMismatch)?;
+                frame.push(Val::transition(AnimTransitionSpec {
+                    kind_or_ease: inst.aux,
+                    pad: 0,
+                    duration_ms,
+                    param_raw,
+                }))?;
+            }
+            Op::PushAnimOverride => {
+                let transition = if inst.aux == 0 {
+                    None
+                } else {
+                    Some(frame.pop()?.as_transition()?)
+                };
+                let slot = override_guards
+                    .get_mut(override_depth)
+                    .ok_or(VmError::StackOverflow)?;
+                *slot = Some(
+                    TransitionOverrideGuard::enter_vm(transition).ok_or(VmError::StackOverflow)?,
+                );
+                override_depth += 1;
+            }
+            Op::PopAnimOverride => {
+                override_depth = override_depth
+                    .checked_sub(1)
+                    .ok_or(VmError::StackUnderflow)?;
+                drop(override_guards[override_depth].take());
+            }
             Op::PushConst => {
                 let val = view.get_const(inst.imm).ok_or(VmError::TypeMismatch)?;
                 frame.push(val)?;
@@ -591,7 +647,9 @@ pub(crate) fn exec_function(
                 let val = frame.pop()?;
                 let target_val = frame.pop()?;
                 let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
-                rt.apply_prop_by_id(world, module_id, entity, inst.imm, val, view, &rt.arena)?;
+                rt.apply_prop_by_id(
+                    world, module_id, entity, inst.imm, val, view, &rt.arena, None,
+                )?;
             }
             Op::ApplyTextScratch => {
                 let text_val = frame.pop()?;
@@ -1213,7 +1271,51 @@ pub(crate) fn apply_val_to_prop(
     arena: &TempArena,
     scratch: &ScratchBuf,
     string_slots: &[Option<crate::runtime::DynamicStringSlot>],
+    initial: Option<bool>,
 ) -> Result<(), VmError> {
+    use mirui::ui::property::{Property, prop};
+    macro_rules! binding {
+        ($property:ident, $value:expr) => {{
+            if let Some(initial) = initial {
+                prop::$property::apply_binding(world, entity, $value, initial);
+                return Ok(());
+            }
+        }};
+    }
+    macro_rules! numeric_bindings {
+        ($convert:ident; $($property:ident),+) => {
+            match prop_id {
+                $(PropId::$property => binding!($property, val.$convert()?),)+
+                _ => {}
+            }
+        };
+    }
+    numeric_bindings!(as_fixed; BorderWidth, BorderRadius, TranslateX, TranslateY, ScaleX, ScaleY, RotateDeg);
+    numeric_bindings!(as_dimension; Width, Height, MinWidth, MaxWidth, MinHeight, MaxHeight, Left, Top, RowGap, ColumnGap);
+    match prop_id {
+        PropId::BackgroundColor => binding!(
+            BackgroundColor,
+            val.as_themed_color_with(|idx| view.get_str(idx))?
+        ),
+        PropId::BorderColor => binding!(
+            BorderColor,
+            val.as_themed_color_with(|idx| view.get_str(idx))?
+        ),
+        PropId::TextColor => binding!(
+            TextColor,
+            val.as_themed_color_with(|idx| view.get_str(idx))?
+        ),
+        PropId::ButtonNormalColor => binding!(
+            ButtonNormalColor,
+            val.as_themed_color_with(|idx| view.get_str(idx))?
+        ),
+        PropId::FontSize => binding!(
+            FontSize,
+            mirui::ui::FontSize::pixels(val.as_u32()?.min(u32::from(u16::MAX)) as u16)
+        ),
+        PropId::Opacity => binding!(Opacity, val.as_u32()?.min(255) as u8),
+        _ => {}
+    }
     let dyn_val = match prop_id {
         PropId::TextContent
         | PropId::ImageSource
@@ -1310,6 +1412,15 @@ pub(crate) fn apply_val_to_prop(
                 return Err(VmError::TypeMismatch);
             };
             DynamicPropValue::Transform(*t)
+        }
+        PropId::Origin => {
+            if val.tag_enum() != Some(ValTag::TempArena) {
+                return Err(VmError::TypeMismatch);
+            }
+            let Some(TempValue::Origin(origin)) = arena.get(val.aux) else {
+                return Err(VmError::TypeMismatch);
+            };
+            DynamicPropValue::Origin(*origin)
         }
         PropId::Padding => {
             if val.tag != ValTag::TempArena as u8 {

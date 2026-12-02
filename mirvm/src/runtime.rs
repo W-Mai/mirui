@@ -10,10 +10,13 @@ use core::cell::RefCell;
 use mirui::__macro_support::{
     LayoutBinding, ListenerId, remove_event_listener, with_world, with_world_scope,
 };
+use mirui::anim::{AnimatedValue, EntityTransitions, Transition, mount_projection};
 use mirui::app::{App, RendererFactory};
 use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale, Localized, TranslationLayerId};
-use mirui::core::reactive::{Signal, effect_with_widget};
+use mirui::core::reactive::{
+    BindingRole, Signal, effect_with_role, effect_with_widget, without_tracking,
+};
 use mirui::core::resource::ResourceManager;
 use mirui::ecs::{Component, Entity, World};
 use mirui::render::font::{Font, FontManager, FontToken};
@@ -21,11 +24,12 @@ use mirui::render::path::{Path, PathId, PathStore};
 use mirui::render::scene::{SceneOp, codec::decode_scene};
 use mirui::render::texture::{ColorFormat, MirxTextureOptions, Texture};
 use mirui::surface::Surface;
-use mirui::types::{Dimension, Fixed};
+use mirui::types::{Color, Dimension, Fixed};
 use mirui::ui::layout::Padding;
 use mirui::ui::property::{apply_to_world, prop};
 use mirui::ui::widgets::{Icon, Image, ImageSource, Text};
 use mirui::ui::{Children, LayoutAxis, LayoutDependency, NamedId, Style, despawn_subtree};
+use mirui_schema::anim::{AnimSlot, AnimTransitionSpec};
 use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
 
@@ -214,7 +218,60 @@ pub(crate) struct DynamicStringSlot {
 }
 
 #[derive(Clone, Copy)]
+enum VmAnimatedSignal {
+    I32(AnimatedValue<i32>),
+    U8(AnimatedValue<u8>),
+    Fixed(AnimatedValue<Fixed>),
+    Color(AnimatedValue<Color>),
+    Dimension(AnimatedValue<Dimension>),
+}
+
+#[derive(Default)]
+struct VmAnimatedSignals([Option<VmAnimatedSignal>; 8]);
+
+impl Component for VmAnimatedSignals {}
+
+pub(crate) fn read_animated_signal(
+    world: &World,
+    module_id: ModuleId,
+    args: &[Val; 8],
+    index: u8,
+) -> Result<Val, VmError> {
+    let index = usize::from(index);
+    let entity = args
+        .get(index)
+        .and_then(|arg| arg.as_entity())
+        .ok_or(VmError::TypeMismatch)?;
+    if !is_entity_owned_by_module(world, entity, module_id) {
+        return Err(VmError::InvalidEntity);
+    }
+    let signals = world
+        .get::<VmAnimatedSignals>(entity)
+        .ok_or(VmError::TypeMismatch)?;
+    let signal = signals.0[index].ok_or(VmError::TypeMismatch)?;
+    let value = match signal {
+        VmAnimatedSignal::I32(value) => value.try_get_in(world).map(Val::i32),
+        VmAnimatedSignal::U8(value) => value
+            .try_get_in(world)
+            .map(|value| Val::u32(u32::from(value))),
+        VmAnimatedSignal::Fixed(value) => value.try_get_in(world).map(Val::fixed),
+        VmAnimatedSignal::Color(value) => value.try_get_in(world).map(Val::color),
+        VmAnimatedSignal::Dimension(value) => value.try_get_in(world).map(Val::from),
+    };
+    value.ok_or(VmError::TypeMismatch)
+}
+
+#[derive(Clone, Copy)]
 enum PendingEffectKind {
+    BranchVisibility {
+        fn_id: FnId,
+        parent: Entity,
+    },
+    Animated {
+        arg_idx: u8,
+        transition: Transition,
+        fn_id: FnId,
+    },
     Prop {
         prop_id: u16,
         fn_id: FnId,
@@ -565,6 +622,7 @@ impl VmRuntime {
         val: Val,
         view: ModuleView<'_>,
         arena: &TempArena,
+        initial: Option<bool>,
     ) -> Result<(), VmError> {
         if let Some(applier) = self.registry.find_prop_applier(prop_id) {
             return applier(world, entity, val, view, arena, &self.scratch);
@@ -609,6 +667,7 @@ impl VmRuntime {
             arena,
             &self.scratch,
             &self.string_slots,
+            initial,
         )
     }
 
@@ -1411,7 +1470,7 @@ impl VmRuntime {
         module_id: ModuleId,
         parent: Entity,
         bp_idx: u16,
-        compose_args: [Val; 8],
+        mut compose_args: [Val; 8],
         fuel: &mut u32,
         depth: usize,
     ) -> Result<Entity, VmError> {
@@ -1483,6 +1542,126 @@ impl VmRuntime {
                     }
                     bp_depth -= 1;
                 }
+                BlueprintOp::BindBranchVisibility { fn_idx } => {
+                    self.pending_effects.push(PendingEffect {
+                        entity: current,
+                        module_id,
+                        default_model_slot,
+                        compose_args,
+                        kind: PendingEffectKind::BranchVisibility {
+                            fn_id: FnId(fn_idx),
+                            parent: parent_stack[bp_depth - 2],
+                        },
+                    });
+                }
+                BlueprintOp::MountLocalCompose {
+                    name_idx,
+                    arg_count,
+                    arg_fns,
+                } => {
+                    let name = view.get_str(name_idx).ok_or(VmError::FunctionNotFound)?;
+                    let mut args = [Val::UNIT; 4];
+                    let count = usize::from(arg_count);
+                    let ctx = ExecContext {
+                        compose_args,
+                        default_model_slot,
+                        self_entity: Some(current),
+                        ..ExecContext::default()
+                    };
+                    for (value, index) in args[..count].iter_mut().zip(arg_fns) {
+                        *value = exec_function(
+                            self,
+                            world,
+                            module_id,
+                            index,
+                            &[],
+                            ctx,
+                            fuel,
+                            depth + 1,
+                        )?;
+                    }
+                    let root = self.run_compose_into_nested(
+                        world,
+                        current,
+                        module_id,
+                        name,
+                        &args[..count],
+                        fuel,
+                        depth + 1,
+                    )?;
+                    if first_spawned.is_none() {
+                        first_spawned = root.as_entity();
+                    }
+                }
+                BlueprintOp::BindAnimatedSignal {
+                    arg_idx,
+                    transition_fn,
+                    value_fn,
+                } => {
+                    let ctx = ExecContext {
+                        compose_args,
+                        default_model_slot,
+                        self_entity: Some(current),
+                        ..ExecContext::default()
+                    };
+                    let transition = without_tracking(|| {
+                        exec_function(
+                            self,
+                            world,
+                            module_id,
+                            transition_fn,
+                            &[],
+                            ctx,
+                            fuel,
+                            depth + 1,
+                        )
+                    })?
+                    .as_transition()?;
+                    let arg = compose_args
+                        .get_mut(usize::from(arg_idx))
+                        .ok_or(VmError::TypeMismatch)?;
+                    *arg = Val::from_entity(current);
+                    self.pending_effects.push(PendingEffect {
+                        entity: current,
+                        module_id,
+                        default_model_slot,
+                        compose_args,
+                        kind: PendingEffectKind::Animated {
+                            arg_idx,
+                            transition,
+                            fn_id: FnId(value_fn),
+                        },
+                    });
+                }
+                BlueprintOp::SetAnimSlot {
+                    slot,
+                    kind_or_ease,
+                    duration_ms,
+                    param_raw,
+                } => {
+                    let spec = AnimTransitionSpec {
+                        kind_or_ease,
+                        pad: 0,
+                        duration_ms,
+                        param_raw,
+                    };
+                    let transition =
+                        Transition::try_from(spec).map_err(|_| VmError::TypeMismatch)?;
+                    set_anim_slot(world, current, slot, transition)?;
+                }
+                BlueprintOp::SetAnimSlotDynamic { slot, fn_idx } => {
+                    let ctx = ExecContext {
+                        compose_args,
+                        default_model_slot,
+                        self_entity: Some(current),
+                        ..ExecContext::default()
+                    };
+                    let transition = without_tracking(|| {
+                        exec_function(self, world, module_id, fn_idx, &[], ctx, fuel, depth + 1)
+                    })?
+                    .as_transition()?;
+                    set_anim_slot(world, current, slot, transition)?;
+                }
                 BlueprintOp::SetConstProp { prop_id, const_idx } => {
                     if bp_depth <= 1 {
                         return Err(VmError::InvalidEntity);
@@ -1496,6 +1675,7 @@ impl VmRuntime {
                         val,
                         view,
                         &empty_arena,
+                        None,
                     )?;
                     if prop_id == PropId::MirrorSource as u16 {
                         self.pending_effects.push(PendingEffect {
@@ -1865,6 +2045,7 @@ impl VmRuntime {
                                         val,
                                         view,
                                         &rt.arena,
+                                        None,
                                     )
                                     .is_ok()
                                 {
@@ -1925,6 +2106,27 @@ impl VmRuntime {
     }
 }
 
+fn set_anim_slot(
+    world: &mut World,
+    entity: Entity,
+    slot: u8,
+    transition: Transition,
+) -> Result<(), VmError> {
+    let slot = AnimSlot::from_u8(slot).ok_or(VmError::TypeMismatch)?;
+    if !world.has::<EntityTransitions>(entity) {
+        world.insert(entity, EntityTransitions::default());
+    }
+    let layers = world
+        .get_mut::<EntityTransitions>(entity)
+        .ok_or(VmError::InvalidEntity)?;
+    let rules = layers.ui_layer.to_mut();
+    match rules.binary_search_by_key(&slot, |rule| rule.0) {
+        Ok(index) => rules[index].1 = transition,
+        Err(index) => rules.insert(index, (slot, transition)),
+    }
+    Ok(())
+}
+
 fn slice_children_from(world: &World, parent: Entity, before: usize) -> Vec<Entity> {
     world
         .get::<Children>(parent)
@@ -1961,8 +2163,109 @@ pub(crate) fn install_pending_effects(world: &mut World) {
             let default_model_slot = pe.default_model_slot;
             let compose_args = pe.compose_args;
             match pe.kind {
+                PendingEffectKind::BranchVisibility { fn_id, parent } => {
+                    let branch = [alloc::vec![entity]];
+                    if !with_world(|world| {
+                        if !world.is_alive(entity) {
+                            return false;
+                        }
+                        mirui::ui::branch::prepare(world, parent, &branch);
+                        true
+                    })
+                    .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                    let selected = core::cell::Cell::new(None);
+                    effect_with_role(entity, BindingRole::Maintenance, move || {
+                        with_world(|world| {
+                            let ctx = ExecContext {
+                                compose_args,
+                                default_model_slot,
+                                self_entity: Some(entity),
+                                ..ExecContext::default()
+                            };
+                            let Ok(next) =
+                                VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                    rt.call_inner(world, module_id, fn_id, &[], ctx)?.as_bool()
+                                })
+                            else {
+                                return;
+                            };
+                            let next = next.then_some(0);
+                            mirui::ui::branch::select(world, &branch, selected.replace(next), next);
+                        });
+                    });
+                }
+                PendingEffectKind::Animated {
+                    arg_idx,
+                    transition,
+                    fn_id,
+                } => {
+                    with_world(|world| {
+                        if !world.is_alive(entity) {
+                            return;
+                        }
+                        let ctx = ExecContext {
+                            compose_args,
+                            default_model_slot,
+                            self_entity: Some(entity),
+                            ..ExecContext::default()
+                        };
+                        let get = move |world: &mut World| {
+                            VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                rt.call_inner(world, module_id, fn_id, &[], ctx)
+                            })
+                            .ok()
+                        };
+                        macro_rules! mount {
+                            ($variant:ident, $convert:expr) => {
+                                VmAnimatedSignal::$variant(
+                                    mount_projection(world, entity, transition, move || {
+                                        with_world(get).flatten().and_then($convert)
+                                    })
+                                    .0,
+                                )
+                            };
+                        }
+                        let signal = match without_tracking(|| get(world)).and_then(Val::tag_enum) {
+                            Some(ValTag::I32) => mount!(I32, |val: Val| val.as_i32().ok()),
+                            Some(ValTag::U32) => {
+                                mount!(U8, |val: Val| u8::try_from(val.as_u32().ok()?).ok())
+                            }
+                            Some(ValTag::Fixed) => mount!(Fixed, |val: Val| val.as_fixed().ok()),
+                            Some(ValTag::Color) => mount!(Color, |val: Val| val.as_color().ok()),
+                            Some(ValTag::Dimension) => {
+                                mount!(Dimension, |val: Val| val.as_dimension().ok())
+                            }
+                            _ => return,
+                        };
+                        if !world.has::<VmAnimatedSignals>(entity) {
+                            world.insert(entity, VmAnimatedSignals::default());
+                        }
+                        if let Some(signals) = world.get_mut::<VmAnimatedSignals>(entity) {
+                            signals.0[usize::from(arg_idx)] = Some(signal);
+                        }
+                    });
+                }
                 PendingEffectKind::Prop { prop_id, fn_id } => {
-                    effect_with_widget(entity, move || {
+                    let mounted = core::cell::Cell::new(false);
+                    let role = PropId::from_u16(prop_id)
+                        .and_then(mirui_schema::prop::prop_by_id)
+                        .map_or(BindingRole::Ordinary, |descriptor| {
+                            match descriptor.effect_role {
+                                mirui_schema::prop::PropertyEffectRole::Display => {
+                                    BindingRole::Display
+                                }
+                                mirui_schema::prop::PropertyEffectRole::Maintenance => {
+                                    BindingRole::Maintenance
+                                }
+                                mirui_schema::prop::PropertyEffectRole::Ordinary => {
+                                    BindingRole::Ordinary
+                                }
+                            }
+                        });
+                    effect_with_role(entity, role, move || {
                         with_world(|world| {
                             if !world.is_alive(entity) {
                                 return;
@@ -1980,7 +2283,14 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 {
                                     let view = loaded.view();
                                     let _ = rt.apply_prop_by_id(
-                                        world, module_id, entity, prop_id, val, view, &rt.arena,
+                                        world,
+                                        module_id,
+                                        entity,
+                                        prop_id,
+                                        val,
+                                        view,
+                                        &rt.arena,
+                                        Some(!mounted.replace(true)),
                                     );
                                 }
                                 Ok(())
@@ -1989,7 +2299,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                     });
                 }
                 PendingEffectKind::Text { fn_id } => {
-                    effect_with_widget(entity, move || {
+                    effect_with_role(entity, BindingRole::Display, move || {
                         with_world(|world| {
                             if !world.is_alive(entity) {
                                 return;
@@ -2138,6 +2448,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                         val,
                                         view,
                                         &empty_arena,
+                                        None,
                                     );
                                 }
                                 Ok(())

@@ -3,6 +3,91 @@ mod property;
 pub use mirui_schema::anim::AnimSlot;
 pub use property::*;
 
+use mirui_schema::{anim::AnimTransitionSpec, ease::EaseId};
+
+const WIRE_EASINGS: &[(EaseId, &Easing)] = &[
+    (EaseId::Linear, &ease::LINEAR),
+    (EaseId::EaseIn, &ease::IN),
+    (EaseId::EaseOut, &ease::OUT),
+    (EaseId::EaseInOut, &ease::IN_OUT),
+    (EaseId::EaseInQuad, &ease::IN_QUAD),
+    (EaseId::EaseOutQuad, &ease::OUT_QUAD),
+    (EaseId::EaseInOutQuad, &ease::IN_OUT_QUAD),
+    (EaseId::EaseInCubic, &ease::IN_CUBIC),
+    (EaseId::EaseOutCubic, &ease::OUT_CUBIC),
+    (EaseId::EaseInOutCubic, &ease::IN_OUT_CUBIC),
+    (EaseId::EaseOutBack, &ease::OUT_BACK),
+    (EaseId::EaseOutBounce, &ease::OUT_BOUNCE),
+];
+
+impl TryFrom<AnimTransitionSpec> for Transition {
+    type Error = ();
+
+    fn try_from(spec: AnimTransitionSpec) -> Result<Self, Self::Error> {
+        if !spec.is_valid() {
+            return Err(());
+        }
+        if spec.kind_or_ease == AnimTransitionSpec::SPRING {
+            return Ok(Self::spring(
+                spec.duration_ms,
+                Fixed::from_bits(spec.param_raw),
+            ));
+        }
+        WIRE_EASINGS
+            .iter()
+            .find_map(|&(id, ease)| {
+                (id as u8 == spec.kind_or_ease).then(|| Self::tween(spec.duration_ms, ease))
+            })
+            .ok_or(())
+    }
+}
+
+impl TryFrom<Transition> for AnimTransitionSpec {
+    type Error = ();
+
+    fn try_from(transition: Transition) -> Result<Self, Self::Error> {
+        let (kind_or_ease, duration_ms, param_raw) = match transition {
+            Transition::Spring(config) => {
+                (Self::SPRING, config.duration_ms, config.bounce.to_bits())
+            }
+            Transition::Tween(config) => {
+                let id = WIRE_EASINGS
+                    .iter()
+                    .find_map(|&(id, ease)| (ease == config.ease).then_some(id))
+                    .ok_or(())?;
+                (id as u8, config.duration_ms, 0)
+            }
+        };
+        Ok(Self {
+            kind_or_ease,
+            pad: 0,
+            duration_ms,
+            param_raw,
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wire_transitions_round_trip() {
+    for &(id, easing) in WIRE_EASINGS {
+        let transition = Transition::tween(123, easing);
+        let spec = AnimTransitionSpec::try_from(transition).unwrap();
+        assert_eq!(spec.kind_or_ease, id as u8);
+        assert_eq!(Transition::try_from(spec), Ok(transition));
+    }
+    for transition in [
+        Transition::immediate(),
+        BOUNCY,
+        Transition::spring(u16::MAX, Fixed::from_bits(i32::MIN)),
+    ] {
+        assert_eq!(
+            Transition::try_from(AnimTransitionSpec::try_from(transition).unwrap()),
+            Ok(transition)
+        );
+    }
+}
+
 #[cfg(test)]
 mod transition_tests;
 #[cfg(test)]

@@ -82,6 +82,37 @@ pub fn ease_in_out_cubic(t: Fixed) -> Fixed {
     }
 }
 
+pub static IN: Easing = Easing::new(ease_in_quad);
+pub static OUT: Easing = Easing::new(ease_out_quad);
+pub static IN_OUT: Easing = Easing::new(ease_in_out_quad);
+pub static OUT_BACK: Easing = Easing::new(ease_out_back);
+pub static OUT_BOUNCE: Easing = Easing::new(ease_out_bounce);
+
+fn ease_out_back(t: Fixed) -> Fixed {
+    if t == Fixed::ZERO || t == Fixed::ONE {
+        return t;
+    }
+    let x = t - Fixed::ONE;
+    Fixed::ONE + x * x * (Fixed::from_ratio(270158, 100000) * x + Fixed::from_ratio(170158, 100000))
+}
+
+fn ease_out_bounce(t: Fixed) -> Fixed {
+    if t <= Fixed::ZERO || t >= Fixed::ONE {
+        return t;
+    }
+    let (center, offset) = if t < Fixed::from_ratio(4, 11) {
+        (Fixed::ZERO, Fixed::ZERO)
+    } else if t < Fixed::from_ratio(8, 11) {
+        (Fixed::from_ratio(6, 11), Fixed::from_ratio(3, 4))
+    } else if t < Fixed::from_ratio(10, 11) {
+        (Fixed::from_ratio(9, 11), Fixed::from_ratio(15, 16))
+    } else {
+        (Fixed::from_ratio(21, 22), Fixed::from_ratio(63, 64))
+    };
+    let x = t - center;
+    Fixed::from_ratio(121, 16) * x * x + offset
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

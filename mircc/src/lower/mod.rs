@@ -93,6 +93,7 @@ struct Lowerer {
     use_compose_aliases: BTreeMap<String, (String, String)>,
     fns: BTreeMap<String, FnMeta>,
     composes_by_name: BTreeMap<String, ComposeFnIr>,
+    compose_function_names: BTreeMap<String, String>,
     compiled_models: Vec<CompiledModelInfo>,
     compiled_composes: Vec<CompiledComposeInfo>,
     synth_counter: u32,
@@ -115,6 +116,7 @@ impl Lowerer {
             use_compose_aliases: BTreeMap::new(),
             fns: BTreeMap::new(),
             composes_by_name: BTreeMap::new(),
+            compose_function_names: BTreeMap::new(),
             compiled_models: Vec::new(),
             compiled_composes: Vec::new(),
             synth_counter: 0,
@@ -461,10 +463,14 @@ impl Lowerer {
         // 6. Store compose IRs for local inlining, then compile each #[compose]
         for (prefix, compose) in &program.composes {
             let short = compose.name.to_string();
-            if !prefix.is_empty() {
-                self.composes_by_name
-                    .insert(format!("{prefix}::{short}"), compose.clone());
-            }
+            let qualified = if prefix.is_empty() {
+                short.clone()
+            } else {
+                format!("{prefix}::{short}")
+            };
+            self.compose_function_names
+                .insert(short.clone(), qualified.clone());
+            self.composes_by_name.insert(qualified, compose.clone());
             self.composes_by_name.insert(short, compose.clone());
         }
 
@@ -569,6 +575,7 @@ impl Lowerer {
             "i8" | "i16" | "i32" | "isize" => ExprTy::I32,
             "u8" | "u16" | "u32" | "usize" => ExprTy::U32,
             "Fixed" => ExprTy::Fixed,
+            "Transition" | "SpringConfig" | "TweenConfig" => ExprTy::Transition,
             "Color" => ExprTy::Color,
             "ColorToken" => ExprTy::ColorToken,
             "Dimension" => ExprTy::Dimension,

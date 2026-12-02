@@ -2,7 +2,7 @@
 
 use miril::compose::{ComposeFnIr, ComposeParamKind};
 use miril::module::{TimerFnIr, TimerScheduleIr};
-use miril::style::{StyleEntryIr, StyleIr};
+use miril::style::{StyleEntryIr, StyleIr, TransformStyleEntry};
 use miril::ui::{EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui};
 use mirui::types::Fixed;
 use mirui_schema::event::EventId;
@@ -101,13 +101,75 @@ impl Lowerer {
             fc.alloc_local(pname.clone(), *pty)?;
         }
         let mut new_plain_params = env.plain_params.clone();
+        let mut projection_ops = Vec::new();
         for (lname, init_expr) in &prologue_stmts {
             if new_plain_params.len() >= 8 {
                 return Err(CompileError::Unsupported {
                     detail: "`#[compose]` supports at most 8 combined plain parameters and prologue bindings".into(),
                 });
             }
-            let init_ty = fc.compile_expr(init_expr)?;
+            let init_ty = if let Expr::Macro(expr) = init_expr
+                && expr
+                    .mac
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|s| s.ident == "animated")
+            {
+                let args = expr
+                    .mac
+                    .parse_body_with(
+                        syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
+                    )
+                    .map_err(|error| CompileError::Parse {
+                        file: "animated!".into(),
+                        message: error.to_string(),
+                    })?;
+                if args.len() != 2 {
+                    return Err(CompileError::Unsupported {
+                        detail: "expected animated!(transition, value)".into(),
+                    });
+                }
+                env.plain_params = new_plain_params.clone();
+                let transition_fn = fc.lowerer.compile_expr_fn(
+                    "projection_transition",
+                    &args[0],
+                    &env,
+                    ExprTy::Transition,
+                    None,
+                )?;
+                let (value_fn, ty) = fc.lowerer.compile_typed_expr_fn(
+                    "projection_value",
+                    &args[1],
+                    &env,
+                    ExprTy::Unknown,
+                    None,
+                )?;
+                if !matches!(
+                    ty,
+                    ExprTy::I32
+                        | ExprTy::U32
+                        | ExprTy::Fixed
+                        | ExprTy::Color
+                        | ExprTy::Dimension
+                        | ExprTy::Unknown
+                ) {
+                    return Err(CompileError::Unsupported {
+                        detail: "animated! requires an i32, u8, Fixed, Color, or Dimension".into(),
+                    });
+                }
+                let arg_idx = new_plain_params.len() as u8;
+                projection_ops.push(BlueprintOp::BindAnimatedSignal {
+                    arg_idx,
+                    transition_fn,
+                    value_fn,
+                });
+                env.animated_params.insert(lname.clone(), (arg_idx, ty));
+                fc.emit(Inst::op(Op::PushUnit)); // replaced by the projection owner during mount
+                ExprTy::Unknown
+            } else {
+                fc.compile_expr(init_expr)?
+            };
             let slot = fc.alloc_local(lname.clone(), init_ty)?;
             fc.emit(Inst::new(Op::StoreLocal, slot, 0));
             new_plain_params.push((lname.clone(), init_ty));
@@ -127,6 +189,14 @@ impl Lowerer {
 
         let mut ops = Vec::new();
         self.lower_ui_nodes(&ui_tree.nodes, &env, &mut ops)?;
+        if !projection_ops.is_empty() {
+            if !matches!(ops.first(), Some(BlueprintOp::SpawnWidget { .. })) {
+                return Err(CompileError::Unsupported {
+                    detail: "animated! requires a widget at the composition root".into(),
+                });
+            }
+            ops.splice(1..1, projection_ops);
+        }
         ops.push(BlueprintOp::End);
         let bp_idx = self.add_blueprint_checked(ops);
 
@@ -214,6 +284,30 @@ impl Lowerer {
                 UiNodeIr::Compose(call) => {
                     let fname = call.function.to_string();
                     if let Some(target_compose) = self.composes_by_name.get(&fname).cloned() {
+                        if target_compose.body.stmts.iter().any(|stmt| {
+                            matches!(stmt, Stmt::Local(local) if local.init.as_ref().is_some_and(|init| {
+                                matches!(init.expr.as_ref(), Expr::Macro(expr) if expr.mac.path.segments.last().is_some_and(|s| s.ident == "animated"))
+                            }))
+                        }) {
+                            if !call.children.is_empty() {
+                                return Err(CompileError::Unsupported { detail: "composition with animated! cannot accept inline slot overrides in a dynamic module".into() });
+                            }
+                            let mut arg_fns = [0; 4];
+                            let mut arg_count = 0usize;
+                            for (parameter, expr) in target_compose.params.iter().zip(&call.args) {
+                                if matches!(parameter.kind, ComposeParamKind::Plain(_) | ComposeParamKind::Prop(_)) {
+                                    let slot = arg_fns.get_mut(arg_count).ok_or_else(|| CompileError::Unsupported {
+                                        detail: "nested dynamic composition supports at most four value arguments".into(),
+                                    })?;
+                                    *slot = self.compile_expr_fn("compose_arg", expr, env, ExprTy::Unknown, None)?;
+                                    arg_count += 1;
+                                }
+                            }
+                            let name = self.compose_function_names.get(&fname).unwrap_or(&fname);
+                            let name_idx = self.builder.add_str(name);
+                            ops.push(BlueprintOp::MountLocalCompose { name_idx, arg_count: arg_count as u8, arg_fns });
+                            continue;
+                        }
                         // Inline local compose blueprint with bound model/const env
                         let mut sub_env = env.clone();
                         for (param, arg_expr) in target_compose.params.iter().zip(call.args.iter())
@@ -423,7 +517,7 @@ impl Lowerer {
             }
         }
 
-        // Dynamic / reactive `if` chain: lower every branch gated by `PropId::Visible`.
+        // Lower each reactive branch with its own retained visibility binding.
         for (idx, branch) in if_node.branches.iter().enumerate() {
             if branch.body.is_empty() {
                 continue;
@@ -461,26 +555,18 @@ impl Lowerer {
             && let UiNodeIr::Widget(w) = &body[0]
             && (w.widget_id.is_some() || self.find_ext_widget(&w.name.to_string()).is_some())
         {
+            let start = ops.len();
             self.lower_widget_node(w, env, ops)?;
-            // Attach `Visible` directly to the single root widget before its `PopWidget`
-            // so no extra wrapper node perturbs flex layout.
-            if matches!(ops.last(), Some(BlueprintOp::PopWidget)) {
-                ops.pop();
-                ops.push(BlueprintOp::BindReactiveProp {
-                    prop_id: PropId::Visible as u16,
-                    fn_idx: vis_fn_idx,
-                });
-                ops.push(BlueprintOp::PopWidget);
-                return Ok(());
-            }
+            ops.insert(
+                start + 1,
+                BlueprintOp::BindBranchVisibility { fn_idx: vis_fn_idx },
+            );
+            return Ok(());
         }
         ops.push(BlueprintOp::SpawnWidget {
             widget_id: WidgetId::Column as u16,
         });
-        ops.push(BlueprintOp::BindReactiveProp {
-            prop_id: PropId::Visible as u16,
-            fn_idx: vis_fn_idx,
-        });
+        ops.push(BlueprintOp::BindBranchVisibility { fn_idx: vis_fn_idx });
         self.lower_ui_nodes(body, env, ops)?;
         ops.push(BlueprintOp::PopWidget);
         Ok(())
@@ -647,6 +733,8 @@ impl Lowerer {
             }
         }
 
+        self.lower_transitions(&node.transitions, Some(env), ops)?;
+
         // 2b. Style classes (`class: "btn primary"`, `class: ["a", "b"]`, or `class: ${ ... }`)
         if let Some(classes_attr) = &node.classes {
             if classes_attr.reactive {
@@ -765,6 +853,10 @@ impl Lowerer {
                     expr,
                     reactive,
                 } => {
+                    if !miril::anim::transform_fields(name).is_empty() {
+                        self.lower_transform_attr(name, expr, *reactive, env, ops)?;
+                        continue;
+                    }
                     let prop_id = match (builtin_wid, name.as_str()) {
                         (Some(WidgetId::Image | WidgetId::Icon), "src") => {
                             Some(PropId::ImageSource)
@@ -1099,6 +1191,106 @@ impl Lowerer {
         for (_, attr_name, value) in &style_ir.button {
             self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
         }
+        for transform in &style_ir.transforms {
+            let (name, expr) = match transform {
+                TransformStyleEntry::Field(name, expr) => (*name, expr),
+                TransformStyleEntry::UniformScale(expr) => ("scale", expr),
+            };
+            self.lower_transform_attr(name, expr, false, &empty_env, ops)?;
+        }
+        self.lower_transitions(&style_ir.transitions, None, ops)?;
+        Ok(())
+    }
+
+    fn lower_transitions(
+        &mut self,
+        transitions: &[miril::anim::TransitionIr],
+        env: Option<&ComposeEnv>,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        for declaration in transitions {
+            if declaration.slots.is_empty() {
+                return Err(CompileError::Unsupported {
+                    detail: format!("unknown dynamic animation key `{}`", declaration.key),
+                });
+            }
+            match self.eval_transition(&declaration.value) {
+                Ok(val) => {
+                    let spec = val.transition_spec().expect("transition value");
+                    for &slot in &declaration.slots {
+                        ops.push(BlueprintOp::SetAnimSlot {
+                            slot: slot as u8,
+                            kind_or_ease: spec.kind_or_ease,
+                            duration_ms: spec.duration_ms,
+                            param_raw: spec.param_raw,
+                        });
+                    }
+                }
+                Err(err) => {
+                    let env = env.ok_or(err)?;
+                    let fn_idx = self.compile_expr_fn(
+                        "transition",
+                        &declaration.value,
+                        env,
+                        ExprTy::Transition,
+                        None,
+                    )?;
+                    for &slot in &declaration.slots {
+                        ops.push(BlueprintOp::SetAnimSlotDynamic {
+                            slot: slot as u8,
+                            fn_idx,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn lower_transform_attr(
+        &mut self,
+        name: &str,
+        expr: &Expr,
+        reactive: bool,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        for (axis, &field) in miril::anim::transform_fields(name).iter().enumerate() {
+            let expr = if matches!(name, "translate" | "scale") {
+                transform_channel(expr, axis, name == "scale")?
+            } else {
+                expr.clone()
+            };
+            let prop = match field {
+                "translate_x" => PropId::TranslateX,
+                "translate_y" => PropId::TranslateY,
+                "scale_x" => PropId::ScaleX,
+                "scale_y" => PropId::ScaleY,
+                "rotate_deg" => PropId::RotateDeg,
+                "opacity" => PropId::Opacity,
+                "origin" => PropId::Origin,
+                _ => unreachable!(),
+            };
+            if reactive || prop == PropId::Origin {
+                let fn_idx =
+                    self.compile_expr_fn(field, &expr, env, expected_ty_for_prop(prop), None)?;
+                ops.push(BlueprintOp::BindReactiveProp {
+                    prop_id: prop as u16,
+                    fn_idx,
+                });
+            } else {
+                let ConstValue::Scalar(val, _) = self.eval_const_with_env(&expr, env)? else {
+                    return Err(CompileError::TypeMismatch {
+                        detail: format!("expected a numeric value for `{field}`"),
+                    });
+                };
+                let const_idx = self.builder.add_const(coerce_const_for_prop(prop, val));
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: prop as u16,
+                    const_idx,
+                });
+            }
+        }
         Ok(())
     }
 
@@ -1292,11 +1484,27 @@ impl Lowerer {
         expected_ty: ExprTy,
         event_param: Option<String>,
     ) -> Result<u16, CompileError> {
+        self.compile_typed_expr_fn(prefix, expr, env, expected_ty, event_param)
+            .map(|(index, _)| index)
+    }
+
+    fn compile_typed_expr_fn(
+        &mut self,
+        prefix: &str,
+        expr: &Expr,
+        env: &ComposeEnv,
+        expected_ty: ExprTy,
+        event_param: Option<String>,
+    ) -> Result<(u16, ExprTy), CompileError> {
         let name = self.next_synth_name(prefix);
         let mut fc = FnCompiler::new(self, None, false, expected_ty);
         fc.compose_env = Some(env.clone());
         fc.event_param = event_param;
         let ty = fc.compile_expr(expr)?;
+        if expected_ty == ExprTy::Transition && !matches!(ty, ExprTy::Transition | ExprTy::Unknown)
+        {
+            return Err(super::const_eval::invalid_transition());
+        }
         if expected_ty == ExprTy::Dimension && ty == ExprTy::Fixed {
             fc.emit(Inst::op(Op::MakeDimensionPx));
         } else if expected_ty == ExprTy::Dimension && ty == ExprTy::I32 {
@@ -1312,7 +1520,10 @@ impl Lowerer {
         }
         let locals = fc.local_count();
         let code = fc.finish();
-        Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
+        Ok((
+            self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code),
+            ty,
+        ))
     }
 
     pub(super) fn compile_responsive_fn(
@@ -1574,4 +1785,48 @@ pub(super) fn find_ui_macro_in_expr(expr: &Expr) -> Result<Option<UiTreeIr>, Com
         Expr::Block(b) => find_ui_macro_in_block(&b.block),
         _ => Ok(None),
     }
+}
+
+fn transform_channel(expr: &Expr, axis: usize, uniform: bool) -> Result<Expr, CompileError> {
+    let transform = |expr: &Expr| transform_channel(expr, axis, uniform);
+    match unwrap_expr_wrappers(expr) {
+        Expr::Tuple(pair) if pair.elems.len() == 2 => Ok(pair.elems[axis].clone()),
+        Expr::If(branch) => {
+            let mut branch = branch.clone();
+            transform_block_tail(&mut branch.then_branch, transform)?;
+            if let Some((_, other)) = &mut branch.else_branch {
+                **other = transform(other)?;
+            }
+            Ok(Expr::If(branch))
+        }
+        Expr::Block(block) => {
+            let mut block = block.clone();
+            transform_block_tail(&mut block.block, transform)?;
+            Ok(Expr::Block(block))
+        }
+        Expr::Match(matched) => {
+            let mut matched = matched.clone();
+            for arm in &mut matched.arms {
+                *arm.body = transform(&arm.body)?;
+            }
+            Ok(Expr::Match(matched))
+        }
+        _ if uniform => Ok(expr.clone()),
+        _ => Err(CompileError::Unsupported {
+            detail: "`translate` requires a two-element tuple".into(),
+        }),
+    }
+}
+
+fn transform_block_tail(
+    block: &mut Block,
+    transform: impl FnOnce(&Expr) -> Result<Expr, CompileError>,
+) -> Result<(), CompileError> {
+    let Some(Stmt::Expr(expr, None)) = block.stmts.last_mut() else {
+        return Err(CompileError::Unsupported {
+            detail: "transform binding requires a value".into(),
+        });
+    };
+    *expr = transform(expr)?;
+    Ok(())
 }

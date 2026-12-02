@@ -20,6 +20,8 @@
 
 ## 同源双模编写方式 {#dual-mode-authoring}
 
+动态模块中的内置控件可以在 `ui!` 和 `style!` 中使用相同的 `animate: (属性 = 过渡)` 声明，在 `#[compose]` 开头用 `animated!` 共享动画值，在事件处理函数中用 `without_animation` 或 `with_transition` 控制延迟执行的属性更新。宿主应用的减少动效策略同样适用。参见[属性过渡](./learn/motion#property-transitions)。
+
 动态模块直接沿用常规 mirui 应用的宏与布局语法。在需要暴露给宿主或外部挂载的 Model 与 Compose 上标注 `export` 即可——`#[model(export)]` 与 `#[compose(export)]` 会自动补齐 `#[allow(dead_code)]`，同一份文件静态编译到宿主工程时也无需手写额外属性：
 
 ```rust,ignore

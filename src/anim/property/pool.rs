@@ -473,7 +473,8 @@ impl PropertyAnimationPool {
         Self::advance(world);
     }
 
-    pub(super) fn advance(world: &mut World) {
+    #[doc(hidden)]
+    pub fn advance(world: &mut World) {
         if world.resource::<Self>().is_none_or(Self::is_idle) {
             return;
         }

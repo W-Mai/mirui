@@ -61,7 +61,7 @@ impl<'w> UiScope<'w> {
         getter: impl Fn() -> T + 'static,
     ) -> crate::anim::AnimatedValue<T> {
         let (value, effect) =
-            crate::anim::mount_projection(self.world, self.parent, transition, getter);
+            crate::anim::mount_infallible_projection(self.world, self.parent, transition, getter);
         if let Some(projections) = &mut self.projections {
             projections.push(effect);
         }

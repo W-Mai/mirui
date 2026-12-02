@@ -1122,3 +1122,130 @@ fn module_package_bundles_mrvm_and_mirx_assets_independently_of_mircc() {
 fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::Module {
     mirvm::Module::from_mirx(bytes).expect("valid mirx module")
 }
+
+#[test]
+fn vm_animation_retargets_without_allocations_and_recovers_from_scope_traps() {
+    use mirui::anim::{AnimValue, PropertyAnimationPool};
+    use mirui::ecs::DeltaTimeMs;
+    use mirui_schema::anim::{AnimSlot, AnimTransitionSpec};
+
+    let mut builder = ModuleBuilder::new()
+        .with_capabilities(CapabilityMask::UI_TREE.union(CapabilityMask::MODELS));
+    builder.add_model(
+        "Card",
+        false,
+        &[("radius", ModelFieldSchema::FLAG_OBSERVED, Val::i32(4))],
+    );
+    let read = builder.add_function(
+        "radius",
+        FunctionFlags::EFFECT,
+        0,
+        0,
+        1,
+        vec![
+            Inst::new(Op::ModelLoadField, 0xff, 0),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    let set = builder.add_function(
+        "set_radius",
+        FunctionFlags::NONE,
+        1,
+        1,
+        1,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::ModelStoreField, 0xff, 0),
+            Inst::new(Op::ModelCommit, 0xff, 0),
+            Inst::op(Op::Return),
+        ],
+    );
+    let exhausted = builder.add_function(
+        "exhausted",
+        FunctionFlags::NONE,
+        0,
+        0,
+        0,
+        vec![Inst::op(Op::PushAnimOverride), Inst::new(Op::Jump, 0, 1)],
+    );
+    let trapped = builder.add_function(
+        "trapped",
+        FunctionFlags::NONE,
+        0,
+        0,
+        2,
+        vec![
+            Inst::op(Op::PushAnimOverride),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            Inst::new(Op::PushSmallI32, 0, 0),
+            Inst::op(Op::Div),
+            Inst::op(Op::PopAnimOverride),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    let blueprint = builder.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::View as u16,
+        },
+        BlueprintOp::SetAnimSlot {
+            slot: AnimSlot::BorderRadius as u8,
+            kind_or_ease: AnimTransitionSpec::SPRING,
+            duration_ms: 200,
+            param_raw: 0,
+        },
+        BlueprintOp::BindReactiveProp {
+            prop_id: PropId::BorderRadius as u16,
+            fn_idx: read,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+    builder.add_function(
+        "card",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        1,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, blueprint),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    let mut app = App::headless(64, 64);
+    app.with_default_systems();
+    let root = app.spawn_root().id();
+    app.world.insert_resource(DeltaTimeMs(16));
+    let module = mirvm::Module::from_mrvm(builder.encode()).unwrap();
+    let module_id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
+    VmRuntime::mount(&mut app.world, root, module_id, "card", &[]).unwrap();
+    let card = app.world.get::<Children>(root).unwrap().0[0];
+    assert_eq!(
+        PropertyAnimationPool::effective_target_for(&app.world, card, AnimSlot::BorderRadius),
+        Some(AnimValue::Fixed(Fixed::from_int(4))),
+    );
+    assert!(matches!(
+        VmRuntime::call(&mut app.world, module_id, FnId(exhausted), &[]),
+        Err(VmError::OutOfFuel)
+    ));
+    assert!(VmRuntime::call(&mut app.world, module_id, FnId(trapped), &[]).is_err());
+    let update = |world: &mut mirui::ecs::World, value| {
+        VmRuntime::call(world, module_id, FnId(set), &[Val::i32(value)]).unwrap();
+        flush_signal_dirty(world);
+        PropertyAnimationPool::advance(world);
+        assert!(
+            world
+                .resource::<PropertyAnimationPool>()
+                .unwrap()
+                .has_tracks_for(card)
+        );
+    };
+    update(&mut app.world, 20);
+    update(&mut app.world, 6);
+    let (_, allocations) = count_allocs(|| {
+        for value in [20, 8, 18, 9].into_iter().cycle().take(48) {
+            update(&mut app.world, value);
+        }
+    });
+    assert_eq!(allocations, 0);
+}

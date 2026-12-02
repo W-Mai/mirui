@@ -171,6 +171,50 @@ pub struct NicheNodeIr {
     pub body: Vec<UiNodeIr>,
 }
 
+/// Normalize the positional format arguments of a Text widget into a reactive value.
+pub fn formatted_text_attrs(widget_name: &str, attrs: &[DsAttr]) -> Option<Vec<DsAttr>> {
+    if widget_name != "Text" {
+        return None;
+    }
+    let mut positional = attrs.iter().filter(|attr| attr.name.is_none());
+    let first = positional.next()?;
+    let Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(format),
+        ..
+    }) = &first.value
+    else {
+        return None;
+    };
+    let args: Vec<_> = positional.map(|attr| &attr.value).collect();
+    if first.reactive || args.is_empty() || !format.value().contains('{') {
+        return None;
+    }
+    let mut found_format = false;
+    Some(
+        attrs
+            .iter()
+            .filter_map(|attr| {
+                if attr.name.is_some() {
+                    return Some(DsAttr {
+                        name: attr.name.clone(),
+                        value: attr.value.clone(),
+                        reactive: attr.reactive,
+                    });
+                }
+                if found_format {
+                    return None;
+                }
+                found_format = true;
+                Some(DsAttr {
+                    name: None,
+                    value: syn::parse_quote!({ format_args!(#format, #(#args),*) }),
+                    reactive: true,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// Parse a `ui! { ... }` token stream via `xrune` into a normalized [`UiTreeIr`].
 pub fn parse_ui(input: TokenStream) -> syn::Result<UiTreeIr> {
     let preprocessed = layout::preprocess(input)?;
@@ -221,6 +265,8 @@ impl UiLowerer {
         Option<AttrExprIr>,
         Vec<WidgetAttrIr>,
     ) {
+        let formatted = formatted_text_attrs(widget_name, attrs);
+        let attrs = formatted.as_deref().unwrap_or(attrs);
         let mut id = None;
         let mut style_preset = None;
         let mut classes = None;

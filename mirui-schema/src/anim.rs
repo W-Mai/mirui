@@ -58,6 +58,10 @@ pub const ANIM_SLOTS: &[(AnimSlot, &str, &[&str])] = &[
 
 impl AnimSlot {
     pub const COUNT: usize = ANIM_SLOTS.len();
+
+    pub fn from_u8(id: u8) -> Option<Self> {
+        ANIM_SLOTS.get(usize::from(id)).map(|entry| entry.0)
+    }
 }
 
 /// Compact transition descriptor for the bytecode schema.
@@ -71,3 +75,16 @@ pub struct AnimTransitionSpec {
 }
 
 const _: () = assert!(core::mem::size_of::<AnimTransitionSpec>() == 8);
+
+impl AnimTransitionSpec {
+    pub const SPRING: u8 = u8::MAX;
+
+    pub fn is_valid(self) -> bool {
+        self.pad == 0
+            && (self.kind_or_ease == Self::SPRING
+                || (self.param_raw == 0
+                    && crate::ease::BUILTIN_EASES
+                        .iter()
+                        .any(|&(id, _)| id as u8 == self.kind_or_ease)))
+    }
+}
