@@ -321,11 +321,27 @@ fn cmd_riscv_clippy() -> Result {
             "--lib",
             "--no-default-features",
             "-p",
+            "mirui-schema",
+            "-p",
             "mirui",
             "-p",
             "mirui-pixel-flight",
             "-p",
             "mirui-flux-run",
+            "--target",
+            "riscv32imc-unknown-none-elf",
+            "--",
+            "-D",
+            "warnings",
+        ])?;
+        cargo(&[
+            "clippy",
+            "--lib",
+            "--no-default-features",
+            "--features",
+            "builtins",
+            "-p",
+            "mirvm",
             "--target",
             "riscv32imc-unknown-none-elf",
             "--",
@@ -697,6 +713,63 @@ fn cmd_bump(level: &str) -> Result {
     Ok(())
 }
 
+/// Returns whether a TOML table header opens a dependency section.
+fn is_dependency_section_header(trimmed: &str) -> bool {
+    if !trimmed.starts_with('[') || !trimmed.ends_with(']') {
+        return false;
+    }
+    let inner = trimmed[1..trimmed.len() - 1].trim();
+    inner == "dependencies"
+        || inner == "dev-dependencies"
+        || inner == "build-dependencies"
+        || inner.ends_with(".dependencies")
+        || inner.ends_with(".dev-dependencies")
+        || inner.ends_with(".build-dependencies")
+}
+
+/// Find the byte index of the `=` following an exact `version` key inside an inline TOML table,
+/// ignoring quoted string literals (so `path = "../version-foo"` is never misidentified).
+fn find_inline_version_eq(table: &str) -> Option<usize> {
+    let bytes = table.as_bytes();
+    let mut i = 0;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        if table[i..].starts_with("version") {
+            let left_ok = i == 0 || matches!(bytes[i - 1], b'{' | b',' | b' ' | b'\t');
+            let after_kw = i + "version".len();
+            if left_ok {
+                let mut j = after_kw;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'=' {
+                    return Some(j);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 /// In `[dependencies]` (or any nested dependency table) find a line
 /// like `<dep_name> = { version = "X.Y.Z", ... }` or `<dep_name> = "X.Y.Z"`
 /// and rewrite the version quoted string to `next`. Path-only or
@@ -706,12 +779,21 @@ fn patch_dep_version(path: &str, dep_name: &str, next: &str) -> Result<bool> {
     let Ok(content) = std::fs::read_to_string(path) else {
         return Ok(false);
     };
+    let mut in_dep_section = false;
     let mut changed = false;
     let updated: Vec<String> = content
         .lines()
         .map(|line| {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                in_dep_section = is_dependency_section_header(trimmed);
+                return line.to_string();
+            }
+            if !in_dep_section || trimmed.starts_with('#') {
+                return line.to_string();
+            }
             let trimmed = line.trim_start();
-            // First whitespace-or-`=`-delimited token must be the dep
+            // First whitespace-or-`=`-delimited token must be the exact dep
             // name to avoid misfiring on e.g. `mirui-macros-foo = ...`.
             let token_break = trimmed
                 .find(|c: char| c.is_whitespace() || c == '=')
@@ -728,12 +810,20 @@ fn patch_dep_version(path: &str, dep_name: &str, next: &str) -> Result<bool> {
             let Some(eq_idx) = line.find('=') else {
                 return line.to_string();
             };
-            let after_eq_trim = line[eq_idx + 1..].trim_start();
+            let after_eq = &line[eq_idx + 1..];
+            let after_eq_trim = after_eq.trim_start();
             let replaced = if after_eq_trim.starts_with('"') {
-                replace_first_quoted(line, next)
+                replace_first_quoted_after(line, eq_idx + 1, next)
             } else if after_eq_trim.starts_with('{') {
-                line.find("version")
-                    .and_then(|kw_pos| replace_first_quoted_after(line, kw_pos, next))
+                find_inline_version_eq(after_eq).and_then(|rel_eq| {
+                    let abs_eq = eq_idx + 1 + rel_eq;
+                    let rhs = line[abs_eq + 1..].trim_start();
+                    if rhs.starts_with('"') {
+                        replace_first_quoted_after(line, abs_eq + 1, next)
+                    } else {
+                        None
+                    }
+                })
             } else {
                 None
             };
@@ -834,6 +924,12 @@ fn replace_first_quoted_after(line: &str, from: usize, new: &str) -> Option<Stri
     ))
 }
 
+fn is_retryable_crates_io_index_lag(stderr: &str) -> bool {
+    stderr.contains("no matching package named")
+        || stderr.contains("failed to select a version")
+        || stderr.contains("429 Too Many Requests")
+}
+
 fn cmd_publish(dry_run: bool) -> Result {
     let root = project_root();
     let output = Command::new("git")
@@ -843,6 +939,8 @@ fn cmd_publish(dry_run: bool) -> Result {
     if !output.stdout.is_empty() {
         return Err("working tree not clean".into());
     }
+
+    const MAX_INDEX_RETRIES: u32 = 8;
 
     for package in [
         "mirx",
@@ -865,23 +963,40 @@ fn cmd_publish(dry_run: bool) -> Result {
         if dry_run {
             args.push("--dry-run");
         }
-        match cargo_capture(&args) {
-            Ok(()) => {
-                let verb = if dry_run { "dry-run" } else { "published" };
-                println!("  ✅ {verb} {package}");
+        let mut attempt = 0u32;
+        loop {
+            match cargo_capture(&args) {
+                Ok(()) => {
+                    let verb = if dry_run { "dry-run" } else { "published" };
+                    println!("  ✅ {verb} {package}");
+                    break;
+                }
+                // Re-running after a mid-release failure shouldn't crash here.
+                // cargo's wording also covers patch releases that don't bump
+                // mirui-macros: the unchanged version is already on the index.
+                Err(e)
+                    if {
+                        let msg = e.to_string();
+                        msg.contains("already uploaded") || msg.contains("already exists")
+                    } =>
+                {
+                    println!("  ⏭  {package} already on crates.io, skipping");
+                    break;
+                }
+                Err(e)
+                    if !dry_run
+                        && attempt < MAX_INDEX_RETRIES
+                        && is_retryable_crates_io_index_lag(&e.to_string()) =>
+                {
+                    attempt += 1;
+                    let wait_secs = (attempt * 5).min(30);
+                    println!(
+                        "  ⏳ crates.io index propagation lag for {package}; retrying in {wait_secs}s ({attempt}/{MAX_INDEX_RETRIES})..."
+                    );
+                    std::thread::sleep(std::time::Duration::from_secs(u64::from(wait_secs)));
+                }
+                Err(e) => return Err(e),
             }
-            // Re-running after a mid-release failure shouldn't crash here.
-            // cargo's wording also covers patch releases that don't bump
-            // mirui-macros: the unchanged version is already on the index.
-            Err(e)
-                if {
-                    let msg = e.to_string();
-                    msg.contains("already uploaded") || msg.contains("already exists")
-                } =>
-            {
-                println!("  ⏭  {package} already on crates.io, skipping");
-            }
-            Err(e) => return Err(e),
         }
     }
     Ok(())

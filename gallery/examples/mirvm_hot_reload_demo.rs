@@ -12,6 +12,7 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::UNIX_EPOCH;
 
 use mircc::Compiler;
 use mirui::core::i18n::{I18n, Locale};
@@ -20,9 +21,6 @@ use mirui::gallery::showcase_theme;
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
-use mirui::render::raster::FillRule;
-use mirui::render::scene::{Paint, SceneOp};
-use mirui::types::{Color, Transform};
 use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
 use mirui::ui::widgets::{Button, Text};
 use mirvm::{Module, ModulePackage, ModuleResourcesPlugin, ModuleSyncEvent, mount};
@@ -386,24 +384,13 @@ static APEX_CREST_PATH: VectorPath = path!(
     "M 12 3 L 21 12 L 17 12 L 12 7 L 7 12 L 3 12 Z M 12 11 L 21 20 L 17 20 L 12 15 L 7 20 L 3 20 Z"
 );
 
-fn build_vector_scene(theme: BundleTheme) -> mirx::scene::Scene {
-    let path = match theme {
-        BundleTheme::Telemetry => BOLT_PATH.clone(),
-        BundleTheme::TrackHud => APEX_CREST_PATH.clone(),
-    };
-    let op = SceneOp::FillPath {
-        path,
-        transform: Transform::IDENTITY,
-        paint: Paint::Color(Color::rgb(255, 255, 255).into()),
-        opa: 255,
-        fill_rule: FillRule::EvenOdd,
-    };
-    mirx::scene::Scene::from_ops(vec![op.into()])
-}
-
 fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, String> {
     let font = mirx::font::Font::from_mirx(EMBEDDED_BUNDLE_MONO_MIRX)
         .map_err(|err| format!("decode bundled font mirx: {err:?}"))?;
+    let icon_path = match theme {
+        BundleTheme::Telemetry => &BOLT_PATH,
+        BundleTheme::TrackHud => &APEX_CREST_PATH,
+    };
 
     let mut pkg = ModulePackage::new(mrvm_bytes)
         .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
@@ -415,7 +402,7 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
             24,
             build_emblem_rgba(BundleTheme::Telemetry),
         )
-        .with_vector("bolt_vec", build_vector_scene(theme));
+        .with_path("bolt_vec", icon_path);
 
     pkg = match theme {
         BundleTheme::Telemetry => pkg
@@ -497,21 +484,44 @@ enum SwapAction {
 }
 
 #[derive(Clone)]
-struct ActiveSource(Rc<Cell<SwapAction>>);
+struct ActiveSource {
+    action: Rc<Cell<SwapAction>>,
+    last_disk_stamp: Rc<Cell<Option<(u128, u64)>>>,
+}
+
+fn file_stamp(path: &Path) -> Option<(u128, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((mtime, meta.len()))
+}
 
 impl ActiveSource {
     fn new(initial: SwapAction) -> Self {
-        Self(Rc::new(Cell::new(initial)))
+        let initial_stamp = file_stamp(&panel_source_path());
+        Self {
+            action: Rc::new(Cell::new(initial)),
+            last_disk_stamp: Rc::new(Cell::new(initial_stamp)),
+        }
     }
 
     fn set(&self, action: SwapAction) {
-        self.0.set(action);
+        self.action.set(action);
     }
 
     fn compile(&self) -> Result<Vec<u8>, String> {
         let source_path = panel_source_path();
+        let current_stamp = file_stamp(&source_path);
+        if current_stamp.is_some() && current_stamp != self.last_disk_stamp.get() {
+            self.last_disk_stamp.set(current_stamp);
+            self.action.set(SwapAction::DefaultFromDisk);
+        }
         let compiler = Compiler::new().with_module_name("telemetry_panel");
-        match self.0.get() {
+        match self.action.get() {
             SwapAction::DefaultFromDisk => {
                 let out = compiler
                     .compile_file(&source_path)
@@ -718,6 +728,7 @@ fn main() {
     if let Some(pos) = args.iter().position(|a| a == "--snapshot") {
         let out_path = args
             .get(pos + 1)
+            .filter(|arg| !arg.starts_with('-'))
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(".local/screenshots/mirvm_hot_reload_demo.png"));
         let track_variant = args

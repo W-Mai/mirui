@@ -308,7 +308,7 @@ fn write_instance_compose_method(
     } else {
         let _ = writeln!(
             out,
-            "        mirvm::mount((self.module_id, {:?}, [{}]))",
+            "        mirvm::mount(((self.module_id, {:?}), [{}]))",
             compose.name,
             val_exprs.join(", ")
         );

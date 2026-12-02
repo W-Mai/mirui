@@ -6,6 +6,8 @@ authors = ["Benign X <1341398182@qq.com>"]
 license = "MIT"
 description = "Zero-allocation no_std bytecode virtual machine and runtime linker for mirui dynamic modules"
 repository = "https://github.com/W-Mai/mirui"
+readme = "README.md"
+rust-version = "1.85"
 publish = true
 
 [features]

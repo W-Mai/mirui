@@ -4,9 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{
     RELEASE_WORKFLOW_TIMEOUT, RELEASE_WORKFLOWS, RemoteTagState, WorkflowRun,
-    ensure_clean_worktree, parse_remote_tag_sha, parse_workflow_run, stage_changed_files,
-    update_workflow_progress, verify_local_tag, verify_release_branch, verify_release_head,
-    verify_remote_tag, workflow_run_list_args, workspace_manifests_from_metadata,
+    ensure_clean_worktree, is_retryable_crates_io_index_lag, parse_remote_tag_sha,
+    parse_workflow_run, patch_dep_version, stage_changed_files, update_workflow_progress,
+    verify_local_tag, verify_release_branch, verify_release_head, verify_remote_tag,
+    workflow_run_list_args, workspace_manifests_from_metadata,
 };
 
 struct TempRepo(PathBuf);
@@ -314,4 +315,53 @@ fn templates_bump_stages_only_changed_template_files() {
             .unwrap()
             .contains("?? unrelated.txt")
     );
+}
+
+#[test]
+fn patch_dep_version_respects_sections_and_inline_version_keys() {
+    let repo = TempRepo::new("patch-dep");
+    let manifest = repo.path().join("Cargo.toml");
+    std::fs::write(
+        &manifest,
+        r#"[package]
+name = "sample"
+version = "0.58.0"
+mirui = "do-not-touch-in-package"
+
+[dependencies]
+mirui = { version = "0.58.0", path = ".." }
+mirui-macros = { path = "../version-macros" }
+mirui-schema = "0.58.0"
+
+[dev-dependencies]
+mirui = { path = "../my-version-dir", version = "0.58.0" }
+"#,
+    )
+    .unwrap();
+
+    let manifest_str = manifest.to_string_lossy().into_owned();
+    assert!(patch_dep_version(&manifest_str, "mirui", "0.59.0").unwrap());
+    assert!(!patch_dep_version(&manifest_str, "mirui-macros", "0.59.0").unwrap());
+    assert!(patch_dep_version(&manifest_str, "mirui-schema", "0.59.0").unwrap());
+
+    let updated = std::fs::read_to_string(&manifest).unwrap();
+    assert!(updated.contains("mirui = \"do-not-touch-in-package\""));
+    assert!(updated.contains("mirui = { version = \"0.59.0\", path = \"..\" }"));
+    assert!(updated.contains("mirui-macros = { path = \"../version-macros\" }"));
+    assert!(updated.contains("mirui-schema = \"0.59.0\""));
+    assert!(updated.contains("mirui = { path = \"../my-version-dir\", version = \"0.59.0\" }"));
+}
+
+#[test]
+fn crates_io_index_lag_classifier_matches_transient_errors() {
+    assert!(is_retryable_crates_io_index_lag(
+        "error: no matching package named `mirvm` found"
+    ));
+    assert!(is_retryable_crates_io_index_lag(
+        "error: failed to select a version for the requirement `miril = \"^0.59.0\"`"
+    ));
+    assert!(is_retryable_crates_io_index_lag("429 Too Many Requests"));
+    assert!(!is_retryable_crates_io_index_lag(
+        "error: crate version `0.59.0` is already uploaded"
+    ));
 }

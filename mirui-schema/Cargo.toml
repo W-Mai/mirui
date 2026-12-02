@@ -6,6 +6,8 @@ authors = ["Benign X <1341398182@qq.com>"]
 license = "MIT"
 description = "Shared no_std widget, style, property, event, and extension schema for mirui, mirui-macros, miril, mircc, and mirvm"
 repository = "https://github.com/W-Mai/mirui"
+readme = "README.md"
+rust-version = "1.85"
 publish = true
 
 [dependencies]

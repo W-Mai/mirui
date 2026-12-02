@@ -6,6 +6,8 @@ authors = ["Benign X <1341398182@qq.com>"]
 license = "MIT"
 description = "Dual-mode Rust subset compiler and typed binding generator for mirui MRVM/.mirx modules"
 repository = "https://github.com/W-Mai/mirui"
+readme = "README.md"
+rust-version = "1.85"
 publish = true
 
 [dependencies]

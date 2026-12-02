@@ -1409,19 +1409,19 @@ pub fn verify_module<'a>(
     }
 
     // Validate exact table strides and non-truncating u16 counts.
-    if !const_pool.len().is_multiple_of(8) || u16::try_from(const_pool.len() / 8).is_err() {
+    if const_pool.len() % 8 != 0 || u16::try_from(const_pool.len() / 8).is_err() {
         return Err(VerifyError::InvalidSectionTable);
     }
-    if !functions.len().is_multiple_of(16) || u16::try_from(functions.len() / 16).is_err() {
+    if functions.len() % 16 != 0 || u16::try_from(functions.len() / 16).is_err() {
         return Err(VerifyError::InvalidSectionTable);
     }
-    if !imports.len().is_multiple_of(16) || u16::try_from(imports.len() / 16).is_err() {
+    if imports.len() % 16 != 0 || u16::try_from(imports.len() / 16).is_err() {
         return Err(VerifyError::InvalidSectionTable);
     }
-    if !exports.len().is_multiple_of(16) || u16::try_from(exports.len() / 16).is_err() {
+    if exports.len() % 16 != 0 || u16::try_from(exports.len() / 16).is_err() {
         return Err(VerifyError::InvalidSectionTable);
     }
-    if !bundle_assets.len().is_multiple_of(8) || u16::try_from(bundle_assets.len() / 8).is_err() {
+    if bundle_assets.len() % 8 != 0 || u16::try_from(bundle_assets.len() / 8).is_err() {
         return Err(VerifyError::InvalidSectionTable);
     }
     if (!strings.is_empty() && strings.len() < 2)

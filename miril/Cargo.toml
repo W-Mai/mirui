@@ -6,6 +6,8 @@ authors = ["Benign X <1341398182@qq.com>"]
 license = "MIT"
 description = "Shared syn + xrune DSL frontend and normalized intermediate language for mirui-macros and mircc (no proc_macro dependency)"
 repository = "https://github.com/W-Mai/mirui"
+readme = "README.md"
+rust-version = "1.85"
 publish = true
 
 [dependencies]
