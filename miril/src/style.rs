@@ -62,6 +62,8 @@ pub enum TransformStyleEntry {
 #[derive(Clone)]
 pub struct StyleIr {
     pub common: Vec<StyleEntryIr>,
+    pub enter: Option<Expr>,
+    pub exit: Option<Expr>,
     pub transitions: Vec<crate::anim::TransitionIr>,
     pub transforms: Vec<TransformStyleEntry>,
     pub button: Vec<(&'static StyleFieldSpec, String, Expr)>,
@@ -70,7 +72,9 @@ pub struct StyleIr {
 }
 
 pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
-    let attrs: DsAttrs = syn::parse2(quote::quote! { (#input) })?;
+    let input = crate::layout::preprocess(quote::quote! { (#input) })?;
+    let attrs: DsAttrs = syn::parse2(input)?;
+    let (enter, exit) = crate::anim::parse_presence(&attrs.attrs)?;
     let mut common = Vec::new();
     let mut transitions = Vec::new();
     let mut transforms = Vec::new();
@@ -83,13 +87,16 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
         let name = attr
             .name
             .ok_or_else(|| syn::Error::new(value.span(), "expected a named style field"))?;
-        if attr.reactive {
+        if attr.reactive || crate::layout::is_layout_placeholder(&value) {
             return Err(syn::Error::new(
                 name.span(),
                 "use a Rust expression for the style field",
             ));
         }
         let key = name.to_string();
+        if matches!(key.as_str(), "enter" | "exit") {
+            continue;
+        }
         if key == "animate" {
             if !seen.insert(key) {
                 return Err(syn::Error::new(
@@ -231,6 +238,8 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
 
     Ok(StyleIr {
         common,
+        enter,
+        exit,
         transitions,
         transforms,
         button,
@@ -242,7 +251,36 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quote::quote;
+    use quote::{ToTokens, quote};
+
+    #[test]
+    fn parses_static_presence_and_rejects_duplicate_and_bound_values() {
+        let style =
+            parse_style(quote!(enter: SNAPPY.slide_px(0, 12), exit: SNAPPY.fade())).unwrap();
+        assert_eq!(
+            style.enter.unwrap().into_token_stream().to_string(),
+            quote!(SNAPPY.slide_px(0, 12)).to_string()
+        );
+        assert_eq!(
+            style.exit.unwrap().into_token_stream().to_string(),
+            quote!(SNAPPY.fade()).to_string()
+        );
+        for (input, diagnostic) in [
+            (quote!(enter: a, enter: b), "duplicate `enter`"),
+            (quote!(exit: a, exit: b), "duplicate `exit`"),
+            (
+                quote!(enter: ${ a }),
+                "`enter` requires a static Rust expression",
+            ),
+            (
+                quote!(exit: @height { height }),
+                "`exit` requires a static Rust expression",
+            ),
+        ] {
+            let error = parse_style(input).err().unwrap().to_string();
+            assert!(error.contains(diagnostic), "{error}");
+        }
+    }
 
     #[test]
     fn parses_shorthands_and_absolute_position_inference() {

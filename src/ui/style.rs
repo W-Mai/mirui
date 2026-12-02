@@ -15,15 +15,20 @@ pub(crate) use typography::{
 };
 pub use typography::{FontSize, Typography};
 
-use crate::anim::{AnimSlot, AnimValue, PropertyAnimationPool, Transition};
+use crate::anim::{
+    AnimSlot, AnimValue, EntityPresence, Presence, PresencePhase, PropertyAnimationPool, Transition,
+};
 use crate::ui::property::{Property, prop};
 use crate::ui::widgets::TransformOrigin;
 use alloc::borrow::Cow;
 
 mod transitions;
 #[doc(hidden)]
-pub use transitions::{TransitionList, install_ui_transitions};
-use transitions::{Transitions, install_inline_transitions, merge_transitions};
+pub use transitions::{PresenceList, TransitionList, install_ui_presence, install_ui_transitions};
+use transitions::{
+    Presences, Transitions, install_inline_presence, install_inline_transitions, merge_presence,
+    merge_transitions,
+};
 
 macro_rules! transform_style_fields {
     ($($key:ident: $ty:ty => $prop:ident = $default:expr),+ $(,)?) => {
@@ -95,7 +100,9 @@ pub(crate) use classes::{
 pub use classes::{
     ClassList, ClassRule, StyleSheet, StyleSheetPlugin, install_classes, prepare_class_binding,
 };
-pub(crate) use classes::{remove_class_membership, resume_class_reconciliation};
+pub(crate) use classes::{
+    has_class_membership, remove_class_membership, resume_class_reconciliation,
+};
 pub use mirui_schema::style::StyleFieldMask;
 
 macro_rules! declare_styles {
@@ -317,6 +324,7 @@ pub struct StylePreset<W: StyleTarget = ()> {
     common: StyleFields,
     specific: W::Fields,
     transitions: Transitions,
+    presence: Presences,
 }
 
 impl<W: StyleTarget> Clone for StylePreset<W> {
@@ -325,6 +333,7 @@ impl<W: StyleTarget> Clone for StylePreset<W> {
             common: self.common.clone(),
             specific: self.specific.clone(),
             transitions: self.transitions.clone(),
+            presence: self.presence.clone(),
         }
     }
 }
@@ -335,6 +344,7 @@ impl<W: StyleTarget<Fields: Default>> Default for StylePreset<W> {
             common: StyleFields::EMPTY,
             specific: W::Fields::default(),
             transitions: Cow::Borrowed(&[]),
+            presence: Cow::Borrowed(&[]),
         }
     }
 }
@@ -409,18 +419,20 @@ impl StylePreset {
 
     #[doc(hidden)]
     pub const fn from_common(common: StyleFields) -> Self {
-        Self::from_common_parts(common, &[])
+        Self::from_common_parts(common, &[], &[])
     }
 
     #[doc(hidden)]
     pub const fn from_common_parts(
         common: StyleFields,
         transitions: &'static [(AnimSlot, Transition)],
+        presence: &'static [(PresencePhase, Presence)],
     ) -> Self {
         Self {
             common,
             specific: (),
             transitions: Cow::Borrowed(transitions),
+            presence: Cow::Borrowed(presence),
         }
     }
 }
@@ -439,6 +451,7 @@ impl<W: StyleTarget> StyleMerge<StylePreset<W>> for StylePreset {
         StylePreset {
             common: self.common.merge(other.common),
             transitions: merge_transitions(self.transitions, other.transitions),
+            presence: merge_presence(self.presence, other.presence),
             specific: other.specific,
         }
     }
@@ -451,6 +464,7 @@ impl StyleMerge<StylePreset> for StylePreset<Text> {
         StylePreset {
             common: self.common.merge(other.common),
             transitions: merge_transitions(self.transitions, other.transitions),
+            presence: merge_presence(self.presence, other.presence),
             specific: self.specific,
         }
     }
@@ -463,6 +477,7 @@ impl StyleMerge<StylePreset<Text>> for StylePreset<Text> {
         StylePreset {
             common: self.common.merge(other.common),
             transitions: merge_transitions(self.transitions, other.transitions),
+            presence: merge_presence(self.presence, other.presence),
             specific: other.specific.or(self.specific),
         }
     }
@@ -475,6 +490,7 @@ impl StyleMerge<StylePreset> for StylePreset<Button> {
         StylePreset {
             common: self.common.merge(other.common),
             transitions: merge_transitions(self.transitions, other.transitions),
+            presence: merge_presence(self.presence, other.presence),
             specific: self.specific,
         }
     }
@@ -487,12 +503,25 @@ impl StyleMerge<StylePreset<Button>> for StylePreset<Button> {
         StylePreset {
             common: self.common.merge(other.common),
             transitions: merge_transitions(self.transitions, other.transitions),
+            presence: merge_presence(self.presence, other.presence),
             specific: self.specific.merge(other.specific),
         }
     }
 }
 
 impl<W: StyleTarget> StylePreset<W> {
+    /// Set the pose used when a widget enters.
+    pub fn with_enter(mut self, presence: Presence) -> Self {
+        EntityPresence::upsert(&mut self.presence, PresencePhase::Enter, presence);
+        self
+    }
+
+    /// Set the pose used when a widget exits.
+    pub fn with_exit(mut self, presence: Presence) -> Self {
+        EntityPresence::upsert(&mut self.presence, PresencePhase::Exit, presence);
+        self
+    }
+
     /// Set one transition on a reusable preset.
     pub fn with_transition(mut self, slot: AnimSlot, transition: Transition) -> Self {
         let transitions = self.transitions.to_mut();
@@ -515,7 +544,7 @@ impl<W: StyleTarget> StylePreset<W> {
 impl StylePreset<Text> {
     #[doc(hidden)]
     pub const fn from_text(common: StyleFields, paragraph: ParagraphStyle) -> Self {
-        Self::from_text_parts(common, paragraph, &[])
+        Self::from_text_parts(common, paragraph, &[], &[])
     }
 
     #[doc(hidden)]
@@ -523,11 +552,13 @@ impl StylePreset<Text> {
         common: StyleFields,
         paragraph: ParagraphStyle,
         transitions: &'static [(AnimSlot, Transition)],
+        presence: &'static [(PresencePhase, Presence)],
     ) -> Self {
         Self {
             common,
             specific: Some(paragraph),
             transitions: Cow::Borrowed(transitions),
+            presence: Cow::Borrowed(presence),
         }
     }
 }
@@ -535,7 +566,7 @@ impl StylePreset<Text> {
 impl StylePreset<Button> {
     #[doc(hidden)]
     pub const fn from_button(common: StyleFields, button: ButtonStyleFields) -> Self {
-        Self::from_button_parts(common, button, &[])
+        Self::from_button_parts(common, button, &[], &[])
     }
 
     #[doc(hidden)]
@@ -543,11 +574,13 @@ impl StylePreset<Button> {
         common: StyleFields,
         button: ButtonStyleFields,
         transitions: &'static [(AnimSlot, Transition)],
+        presence: &'static [(PresencePhase, Presence)],
     ) -> Self {
         Self {
             common,
             specific: button,
             transitions: Cow::Borrowed(transitions),
+            presence: Cow::Borrowed(presence),
         }
     }
 }
@@ -565,6 +598,8 @@ pub trait StyleInput<W> {
     fn declared(&self) -> u64;
     fn fields(self) -> StyleFields;
     fn collect_transitions(&self, _transitions: &mut TransitionList) {}
+
+    fn collect_presence(&self, _presence: &mut PresenceList) {}
     fn transform_fields(&self) -> TransformStyleFields {
         TransformStyleFields::EMPTY
     }
@@ -591,6 +626,10 @@ impl<W> StyleInput<W> for StylePreset {
 
     fn collect_transitions(&self, transitions: &mut TransitionList) {
         transitions.add(&self.transitions);
+    }
+
+    fn collect_presence(&self, presence: &mut PresenceList) {
+        presence.add(&self.presence);
     }
 
     fn transform_fields(&self) -> TransformStyleFields {
@@ -648,6 +687,10 @@ impl StyleInput<Text> for StylePreset<Text> {
         transitions.add(&self.transitions);
     }
 
+    fn collect_presence(&self, presence: &mut PresenceList) {
+        presence.add(&self.presence);
+    }
+
     fn transform_fields(&self) -> TransformStyleFields {
         self.common.transform
     }
@@ -691,6 +734,10 @@ impl StyleInput<Button> for StylePreset<Button> {
 
     fn collect_transitions(&self, transitions: &mut TransitionList) {
         transitions.add(&self.transitions);
+    }
+
+    fn collect_presence(&self, presence: &mut PresenceList) {
+        presence.add(&self.presence);
     }
 
     fn transform_fields(&self) -> TransformStyleFields {
@@ -739,6 +786,11 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>> StyleInput<W> for (A, B) {
     fn collect_transitions(&self, transitions: &mut TransitionList) {
         self.1.collect_transitions(transitions);
         self.0.collect_transitions(transitions);
+    }
+
+    fn collect_presence(&self, presence: &mut PresenceList) {
+        self.1.collect_presence(presence);
+        self.0.collect_presence(presence);
     }
 
     fn transform_fields(&self) -> TransformStyleFields {
@@ -804,6 +856,12 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>, C: StyleInput<W>> StyleInput<W> for 
         self.2.collect_transitions(transitions);
         self.1.collect_transitions(transitions);
         self.0.collect_transitions(transitions);
+    }
+
+    fn collect_presence(&self, presence: &mut PresenceList) {
+        self.2.collect_presence(presence);
+        self.1.collect_presence(presence);
+        self.0.collect_presence(presence);
     }
 
     fn transform_fields(&self) -> TransformStyleFields {
@@ -888,6 +946,13 @@ impl<W, A: StyleInput<W>, B: StyleInput<W>, C: StyleInput<W>, D: StyleInput<W>> 
         self.2.collect_transitions(transitions);
         self.1.collect_transitions(transitions);
         self.0.collect_transitions(transitions);
+    }
+
+    fn collect_presence(&self, presence: &mut PresenceList) {
+        self.3.collect_presence(presence);
+        self.2.collect_presence(presence);
+        self.1.collect_presence(presence);
+        self.0.collect_presence(presence);
     }
 
     fn transform_fields(&self) -> TransformStyleFields {
@@ -983,6 +1048,12 @@ impl<W, S: StyleInput<W>, const N: usize> StyleInput<W> for [S; N] {
     fn collect_transitions(&self, transitions: &mut TransitionList) {
         for item in self.iter().rev() {
             item.collect_transitions(transitions);
+        }
+    }
+
+    fn collect_presence(&self, presence: &mut PresenceList) {
+        for item in self.iter().rev() {
+            item.collect_presence(presence);
         }
     }
 
@@ -1108,6 +1179,9 @@ pub fn apply_preset<W: 'static, S: StyleInput<W>>(
     let mut transitions = TransitionList::default();
     preset.collect_transitions(&mut transitions);
     install_inline_transitions(world, entity, transitions);
+    let mut presence = PresenceList::default();
+    preset.collect_presence(&mut presence);
+    install_inline_presence(world, entity, presence);
     transform.reconcile(world, entity, explicit, 0, true);
     authored |= transform.declared() & !explicit;
     let Some(style) = world.get_mut::<Style>(entity) else {

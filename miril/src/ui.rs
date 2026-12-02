@@ -116,6 +116,8 @@ pub struct WidgetNodeIr {
     pub id: Option<Expr>,
     pub style_preset: Option<AttrExprIr>,
     pub classes: Option<AttrExprIr>,
+    pub enter: Option<Expr>,
+    pub exit: Option<Expr>,
     pub transitions: Vec<crate::anim::TransitionIr>,
     pub attrs: Vec<WidgetAttrIr>,
     pub events: Vec<EventHandlerIr>,
@@ -308,7 +310,7 @@ impl UiLowerer {
                 .map_or_else(|| attr.value.span(), Ident::span);
 
             match name.as_str() {
-                "animate" => continue,
+                "animate" | "enter" | "exit" => continue,
                 "id" => {
                     if id.is_some() {
                         self.record_error(syn::Error::new(span, "duplicate `id` attribute"));
@@ -552,6 +554,13 @@ impl DsRune for UiLowerer {
         if let Err(error) = crate::anim::validate_transform_attributes(attrs) {
             self.record_error(error);
         }
+        let (enter, exit) = match crate::anim::parse_presence(attrs) {
+            Ok(presence) => presence,
+            Err(error) => {
+                self.record_error(error);
+                (None, None)
+            }
+        };
         let mut transitions = None;
         for attr in attrs
             .iter()
@@ -620,6 +629,8 @@ impl DsRune for UiLowerer {
                 id,
                 style_preset,
                 classes,
+                enter,
+                exit,
                 transitions: transitions.unwrap_or_default(),
                 attrs: parsed_attrs,
                 events,
@@ -725,7 +736,40 @@ impl DsRune for UiLowerer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quote::quote;
+    use quote::{ToTokens, quote};
+
+    #[test]
+    fn parses_static_widget_presence_and_rejects_duplicate_and_bound_values() {
+        let ir =
+            parse_ui(quote!(View(enter: SNAPPY.fade(), exit: SNAPPY.slide_px(0, 12)))).unwrap();
+        let UiNodeIr::Widget(view) = &ir.nodes[0] else {
+            panic!("expected a View");
+        };
+        assert_eq!(
+            view.enter.as_ref().unwrap().to_token_stream().to_string(),
+            quote!(SNAPPY.fade()).to_string()
+        );
+        assert_eq!(
+            view.exit.as_ref().unwrap().to_token_stream().to_string(),
+            quote!(SNAPPY.slide_px(0, 12)).to_string()
+        );
+        assert!(view.attrs.is_empty());
+        for (input, diagnostic) in [
+            (quote!(View(enter: a, enter: b)), "duplicate `enter`"),
+            (quote!(View(exit: a, exit: b)), "duplicate `exit`"),
+            (
+                quote!(View(exit: ${ a })),
+                "`exit` requires a static Rust expression",
+            ),
+            (
+                quote!(View(enter: @width { width })),
+                "`enter` requires a static Rust expression",
+            ),
+        ] {
+            let error = parse_ui(input).err().unwrap().to_string();
+            assert!(error.contains(diagnostic), "{error}");
+        }
+    }
 
     #[test]
     fn parses_nested_widgets_reactive_props_layout_and_events() {

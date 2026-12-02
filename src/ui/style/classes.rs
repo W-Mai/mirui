@@ -9,9 +9,11 @@ use crate::ecs::{Component, Entity, World};
 use crate::ui::recipe::PropertyBindings;
 
 use super::{
-    Button, ButtonStyleFields, ParagraphStyle, StyleDefaults, StyleFields, StyleInput, StylePreset,
-    Text, TransitionList, Transitions, binding::reconcile_style,
-    transitions::install_class_transitions, update_paragraph,
+    Button, ButtonStyleFields, ParagraphStyle, PresenceList, Presences, StyleDefaults, StyleFields,
+    StyleInput, StylePreset, Text, TransitionList, Transitions,
+    binding::reconcile_style,
+    transitions::{install_class_presence, install_class_transitions},
+    update_paragraph,
 };
 
 mod list;
@@ -24,6 +26,7 @@ pub struct ClassRule {
     common: StyleFields,
     widget: RuleWidget,
     transitions: Transitions,
+    presence: Presences,
 }
 
 #[derive(PartialEq, Eq)]
@@ -38,6 +41,7 @@ impl From<StylePreset> for ClassRule {
         Self {
             common: style.common,
             transitions: style.transitions,
+            presence: style.presence,
             widget: RuleWidget::Any,
         }
     }
@@ -48,6 +52,7 @@ impl From<StylePreset<Button>> for ClassRule {
         Self {
             common: style.common,
             transitions: style.transitions,
+            presence: style.presence,
             widget: RuleWidget::Button(style.specific),
         }
     }
@@ -58,6 +63,7 @@ impl From<StylePreset<Text>> for ClassRule {
         Self {
             common: style.common,
             transitions: style.transitions,
+            presence: style.presence,
             widget: style.specific.map_or(RuleWidget::Any, RuleWidget::Text),
         }
     }
@@ -69,6 +75,7 @@ struct ResolvedClasses {
     button: ButtonStyleFields,
     paragraph: Option<ParagraphStyle>,
     transitions: TransitionList,
+    presence: PresenceList,
 }
 
 impl StyleInput<()> for ResolvedClasses {
@@ -231,6 +238,7 @@ impl StyleSheet {
             button: ButtonStyleFields::EMPTY,
             paragraph: None,
             transitions: TransitionList::default(),
+            presence: PresenceList::default(),
         };
         let mut claimed = explicit;
         let current = world.get::<super::Style>(entity);
@@ -261,6 +269,7 @@ impl StyleSheet {
                 }
             }
             resolved.transitions.add(&value.transitions);
+            resolved.presence.add(&value.presence);
             if let Some(current) = current {
                 resolved
                     .common
@@ -355,6 +364,10 @@ struct Membership {
 }
 
 impl Component for Membership {}
+
+pub(crate) fn has_class_membership(world: &World, entity: Entity) -> bool {
+    world.has::<Membership>(entity)
+}
 
 fn queue_member(world: &mut World, entity: Entity) {
     let Some(member) = world.get::<Membership>(entity) else {
@@ -649,6 +662,7 @@ pub(crate) fn reconcile_classes(world: &mut World) {
             };
             let _transition = TransitionOverrideGuard::enter(transition);
             install_class_transitions(world, entity, core::mem::take(&mut value.transitions));
+            install_class_presence(world, entity, core::mem::take(&mut value.presence));
             let written =
                 reconcile_style::<(), _>(world, entity, value, explicit, base, previous, initial);
             if let Some(member) = world.get_mut::<Membership>(entity) {
@@ -754,6 +768,7 @@ mod transition_tests {
             },
             widget: RuleWidget::Any,
             transitions: Cow::Borrowed(&[]),
+            presence: Cow::Borrowed(&[]),
         }
     }
 

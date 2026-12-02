@@ -209,11 +209,21 @@ impl TryFrom<Presence> for PresenceSpec {
 type Layer = Cow<'static, [(PresencePhase, Presence)]>;
 
 /// Presence declarations ordered from most to least specific.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntityPresence {
     ui: Layer,
-    inline: Layer,
-    class: Layer,
+    pub(crate) inline: Layer,
+    pub(crate) class: Layer,
+}
+
+impl Default for EntityPresence {
+    fn default() -> Self {
+        Self {
+            ui: Cow::Borrowed(&[]),
+            inline: Cow::Borrowed(&[]),
+            class: Cow::Borrowed(&[]),
+        }
+    }
 }
 
 impl Component for EntityPresence {}
@@ -239,7 +249,7 @@ impl EntityPresence {
         Self::upsert(&mut self.inline, phase, presence);
     }
 
-    fn upsert(layer: &mut Layer, phase: PresencePhase, presence: Presence) {
+    pub(crate) fn upsert(layer: &mut Layer, phase: PresencePhase, presence: Presence) {
         let entries = layer.to_mut();
         if let Some(entry) = entries.iter_mut().rfind(|entry| entry.0 == phase) {
             entry.1 = presence;

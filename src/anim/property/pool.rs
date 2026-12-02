@@ -11,7 +11,7 @@ use super::{
     TransitionOverride,
 };
 use crate::anim::{DeltaTimeMs, Motion, Spring};
-use crate::core::reactive::active_transition_override;
+use crate::core::reactive::{TransitionOverrideGuard, active_transition_override};
 use crate::ecs::{Component, Entity, System, SystemSlot, World, world::ComponentChangeKind};
 use crate::types::{Fixed, Fixed64};
 use crate::ui::property::{PropertyChange, invalidate_for_change};
@@ -452,7 +452,7 @@ impl ProjectionTracks {
 pub struct PropertyAnimationPool {
     style_tracks: Vec<StyleTrack>,
     completed_exits: Vec<Entity>,
-    pending_enters: Vec<Entity>,
+    pending_enters: Vec<(Entity, TransitionOverride)>,
     custom_tracks: Vec<CustomTrack>,
     projections: ProjectionTracks,
     next_projection: u64,
@@ -532,9 +532,12 @@ impl PropertyAnimationPool {
 
     #[doc(hidden)]
     pub fn queue_pending_enter(world: &mut World, entity: Entity) {
+        let transition = active_transition_override();
         let pending = &mut Self::get_or_insert(world).pending_enters;
-        if !pending.contains(&entity) {
-            pending.push(entity);
+        if let Some((_, queued)) = pending.iter_mut().find(|(queued, _)| *queued == entity) {
+            *queued = transition;
+        } else {
+            pending.push((entity, transition));
         }
     }
 
@@ -547,10 +550,11 @@ impl PropertyAnimationPool {
         }
         let mut pending =
             core::mem::take(&mut world.resource_mut::<Self>().unwrap().pending_enters);
-        for entity in pending.drain(..) {
+        for (entity, transition) in pending.drain(..) {
             if !crate::ui::branch::is_hidden_in_tree(world, entity)
                 && !super::is_exiting_in_tree(world, entity)
             {
+                let _transition = TransitionOverrideGuard::enter(transition);
                 begin_enter(world, entity);
             }
         }

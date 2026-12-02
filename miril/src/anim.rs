@@ -4,6 +4,38 @@ use mirui_schema::anim::{ANIM_SLOTS, AnimSlot};
 use syn::{Expr, Ident, spanned::Spanned};
 use xrune::ds_node::ds_attr::DsAttr;
 
+/// Read the two static presence declarations shared by both UI backends.
+pub fn parse_presence(attrs: &[DsAttr]) -> syn::Result<(Option<Expr>, Option<Expr>)> {
+    let mut enter = None;
+    let mut exit = None;
+    for attr in attrs {
+        let Some(name) = &attr.name else { continue };
+        let target = if name == "enter" {
+            &mut enter
+        } else if name == "exit" {
+            &mut exit
+        } else {
+            continue;
+        };
+        if target.is_some() {
+            return Err(syn::Error::new(
+                name.span(),
+                format!("duplicate `{name}` attribute"),
+            ));
+        }
+        if attr.reactive || crate::layout::is_layout_placeholder(&attr.value) {
+            return Err(syn::Error::new(
+                attr.value.span(),
+                format!(
+                    "`{name}` requires a static Rust expression without reactive or layout-responsive binding"
+                ),
+            ));
+        }
+        *target = Some(attr.value.clone());
+    }
+    Ok((enter, exit))
+}
+
 #[derive(Clone)]
 pub struct TransitionIr {
     pub slots: Vec<AnimSlot>,

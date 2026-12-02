@@ -132,6 +132,23 @@ macro_rules! __mirui_persistence {
 /// Runtime types used only by generated authoring macros.
 #[doc(hidden)]
 pub mod __macro_support {
+    pub use crate::anim::is_exiting;
+    pub use crate::ui::retirement::{
+        order_exiting_children, order_keyed_children, retire_or_despawn_subtree,
+    };
+    pub use crate::ui::style::install_ui_presence;
+
+    pub fn queue_pending_enter(world: &mut crate::ecs::World, entity: crate::ecs::Entity) {
+        use crate::anim::{EntityPresence, PresencePhase, PropertyAnimationPool};
+        if world
+            .get::<EntityPresence>(entity)
+            .is_some_and(|layers| layers.get(PresencePhase::Enter).is_some())
+            || crate::ui::style::has_class_membership(world, entity)
+        {
+            PropertyAnimationPool::queue_pending_enter(world, entity);
+        }
+    }
+
     pub use crate::ui::construction::{
         AnimatedFieldProperty, DirectFieldProperty, FieldProperty, ForwardProp,
         apply_component_field, component_event, component_type,

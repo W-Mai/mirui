@@ -196,6 +196,8 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             }
         })
         .collect();
+    let presence = presence_array(ir.enter.as_ref(), ir.exit.as_ref());
+    let presence = presence.map_or_else(|| quote!(&[]), |entries| quote!(const { &#entries }));
     let transitions = if ir.transitions.is_empty() {
         quote!(&[])
     } else {
@@ -214,15 +216,15 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     };
     let preset = match (paragraph, button.is_empty()) {
         (None, true) => {
-            quote! { ::mirui::ui::StylePreset::from_common_parts(#common, #transitions) }
+            quote! { ::mirui::ui::StylePreset::from_common_parts(#common, #transitions, #presence) }
         }
         (Some(paragraph), true) => {
-            quote! { ::mirui::ui::StylePreset::from_text_parts(#common, #paragraph, #transitions) }
+            quote! { ::mirui::ui::StylePreset::from_text_parts(#common, #paragraph, #transitions, #presence) }
         }
         (None, false) => quote! {
             ::mirui::ui::StylePreset::from_button_parts(#common, ::mirui::ui::style::ButtonStyleFields {
                 #(#button,)* ..::mirui::ui::style::ButtonStyleFields::EMPTY
-            }, #transitions)
+            }, #transitions, #presence)
         },
         (Some(_), false) => unreachable!("miril already rejects mixed text/button fields"),
     };
@@ -234,6 +236,18 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             .map(|(ident, expr)| quote! { let #ident = #expr; });
         quote! {{ #(#bindings)* #preset }}
     })
+}
+
+pub(crate) fn presence_array(
+    enter: Option<&syn::Expr>,
+    exit: Option<&syn::Expr>,
+) -> Option<TokenStream> {
+    if enter.is_none() && exit.is_none() {
+        return None;
+    }
+    let enter = enter.map(|value| quote!((::mirui::anim::PresencePhase::Enter, #value),));
+    let exit = exit.map(|value| quote!((::mirui::anim::PresencePhase::Exit, #value),));
+    Some(quote!([#enter #exit]))
 }
 
 pub(crate) fn transition_array(entries: &[miril::anim::TransitionIr]) -> syn::Result<TokenStream> {

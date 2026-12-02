@@ -16,10 +16,27 @@ impl MiruiRune {
         let mut preset = None;
         let mut classes = None;
         let mut errors = Vec::new();
+        let mut id_lookups: Vec<(syn::Ident, String)> = Vec::new();
+        let presence = match miril::anim::parse_presence(attrs) {
+            Ok((mut enter, mut exit)) => {
+                for value in enter.iter_mut().chain(exit.iter_mut()) {
+                    syn::visit_mut::VisitMut::visit_expr_mut(
+                        &mut crate::visit_id::IdRewriter {
+                            captured: &mut id_lookups,
+                        },
+                        value,
+                    );
+                }
+                style::presence_array(enter.as_ref(), exit.as_ref())
+            }
+            Err(error) => {
+                errors.push(error.to_compile_error());
+                None
+            }
+        };
         let mut transitions = None;
         let mut custom_transitions = std::collections::BTreeMap::new();
         let mut seen_animate = false;
-        let mut id_lookups: Vec<(syn::Ident, String)> = Vec::new();
         for attr in attrs
             .iter()
             .filter(|attr| attr.name.as_ref().is_some_and(|name| name == "animate"))
@@ -92,7 +109,11 @@ impl MiruiRune {
 
         let mut positional_consumed = false;
         for attr in attrs {
-            if attr.name.as_ref().is_some_and(|name| name == "animate") {
+            if attr
+                .name
+                .as_ref()
+                .is_some_and(|name| name == "animate" || name == "enter" || name == "exit")
+            {
                 continue;
             }
             let mut rewritten = attr.value.clone();
@@ -706,6 +727,7 @@ impl MiruiRune {
             layout_fields,
             preset,
             classes,
+            presence,
             transitions,
             style_fields,
             errors,

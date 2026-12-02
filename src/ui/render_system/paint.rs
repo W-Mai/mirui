@@ -185,6 +185,46 @@ fn skip_subtree(
         .unwrap_or_else(|| *index + count_nodes(node));
 }
 
+fn draw_children(
+    node: &LayoutNode,
+    world: &World,
+    index: &mut usize,
+    preparation: Option<&PreparedPaint>,
+    plan: Option<&output_plan::TexturePlan>,
+    mut draw: impl FnMut(&LayoutNode, &mut usize) -> Result<(), RenderError>,
+) -> Result<(), RenderError> {
+    use crate::anim::{ExitCompletion, Exiting, is_exiting_for};
+
+    let has_exits =
+        node.children.len() > 1 && world.component_count(core::any::TypeId::of::<Exiting>()) != 0;
+    let cached_exit = |child: &LayoutNode| {
+        child
+            .entity
+            .is_some_and(|entity| is_exiting_for(world, entity, ExitCompletion::HideBranch))
+    };
+    // A cached exit keeps its authored child position for layout and re-entry.
+    // Defer only its paint, retaining the original indices into the paint plan.
+    let mut deferred = None;
+    for (position, child) in node.children.iter().enumerate() {
+        if has_exits && cached_exit(child) {
+            deferred.get_or_insert((position, *index));
+            skip_subtree(child, index, preparation, plan);
+        } else {
+            draw(child, index)?;
+        }
+    }
+    if let Some((position, mut exit_index)) = deferred {
+        for child in &node.children[position..] {
+            if cached_exit(child) {
+                draw(child, &mut exit_index)?;
+            } else {
+                skip_subtree(child, &mut exit_index, preparation, plan);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Recursively emit draw commands from the computed layout tree
 #[allow(clippy::too_many_arguments)]
 fn intersect_with_self(clip: &Rect, rect: &Rect) -> Rect {
@@ -574,7 +614,7 @@ fn draw_tree_content(
         (offset_x + scroll.x, offset_y + scroll.y)
     });
 
-    for child in &node.children {
+    draw_children(node, world, idx, preparation, output_plan, |child, idx| {
         draw_visible_tree_offset(
             child,
             world,
@@ -590,9 +630,8 @@ fn draw_tree_content(
             requests,
             preparation,
             child_typography,
-        )?;
-    }
-    Ok(())
+        )
+    })
 }
 
 fn render_views<'frame>(
@@ -824,7 +863,7 @@ pub(super) fn draw_output_subtree(
                 clip
             };
 
-            for child in &node.children {
+            draw_children(node, world, idx, None, output_plan, |child, idx| {
                 draw_tree_offset(
                     child,
                     world,
@@ -839,9 +878,8 @@ pub(super) fn draw_output_subtree(
                     output_plan,
                     requests,
                     None,
-                )?;
-            }
-            Ok(())
+                )
+            })
         },
     )
 }

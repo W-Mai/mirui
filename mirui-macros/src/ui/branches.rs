@@ -114,15 +114,17 @@ impl MiruiRune {
                 let __branches = [#(#build_branches),*];
                 mirui::ui::branch::prepare(#world, __parent_e, &__branches);
                 let __selected = mirui::__macro_support::__Cell::new(None::<usize>);
+                let __mounted = mirui::__macro_support::__Cell::new(false);
                 mirui::__macro_support::with_world_scope(#world, || {
                     mirui::__macro_support::effect_with_role(__parent_e, mirui::__macro_support::BindingRole::Maintenance, move || {
                         let __next = Some(match #read {
                             #(#select_arms)*
                         });
                         let __previous = __selected.get();
+                        let __initial = !__mounted.replace(true);
                         if __previous != __next {
                             mirui::__macro_support::with_world(|__w| {
-                                mirui::ui::branch::select(__w, &__branches, __previous, __next, __previous.is_none());
+                                mirui::ui::branch::select(__w, &__branches, __previous, __next, __initial);
                                 __selected.set(__next);
                             });
                         }
@@ -150,11 +152,13 @@ impl MiruiRune {
             {
                 let __mounted = mirui::__macro_support::__RefCell::new((mirui::__macro_support::__Vec::<mirui::ecs::Entity>::new(), None::<mirui::__macro_support::OwnedEffects>));
                 let __parent_e = #parent_var;
+                let __mounted_once = mirui::__macro_support::__Cell::new(false);
                 let __mount_index = (#world)
                     .get::<mirui::ui::Children>(__parent_e)
                     .map_or(0, |children| children.0.len());
                 mirui::__macro_support::with_world_scope(#world, || {
                     mirui::__macro_support::effect_with_role(__parent_e, mirui::__macro_support::BindingRole::Maintenance, move || {
+                        let __initial = !__mounted_once.replace(true);
                         let __sel = #read;
                         mirui::__macro_support::with_world(|__w| {
                             let mut __mount = __mounted.borrow_mut();
@@ -165,7 +169,7 @@ impl MiruiRune {
                             }).unwrap_or(__mount_index);
                             ::core::mem::drop(__effects.take());
                             for __o in __mounted.drain(..) {
-                                mirui::__macro_support::despawn_subtree(__w, __o);
+                                mirui::__macro_support::retire_or_despawn_subtree(__w, __o);
                             }
                             let __start = __w
                                 .get::<mirui::ui::Children>(__parent_e)
@@ -181,6 +185,12 @@ impl MiruiRune {
                                 let __pos = __idx.min(children.0.len());
                                 for (offset, &root) in __mounted.iter().enumerate() {
                                     children.0.insert(__pos + offset, root);
+                                }
+                            }
+                            mirui::__macro_support::order_exiting_children(__w, __parent_e);
+                            if !__initial {
+                                for &root in __mounted.iter() {
+                                    mirui::__macro_support::queue_pending_enter(__w, root);
                                 }
                             }
                         });
@@ -544,13 +554,15 @@ impl MiruiRune {
                 let __branches = [#(#build_branches),*];
                 mirui::ui::branch::prepare(#world, __parent_e, &__branches);
                 let __selected = mirui::__macro_support::__Cell::new(None::<usize>);
+                let __mounted = mirui::__macro_support::__Cell::new(false);
                 mirui::__macro_support::with_world_scope(#world, || {
                     mirui::__macro_support::effect_with_role(__parent_e, mirui::__macro_support::BindingRole::Maintenance, move || {
                         let __next: ::core::option::Option<usize> = #cascade;
                         let __previous = __selected.get();
+                        let __initial = !__mounted.replace(true);
                         if __previous != __next {
                             mirui::__macro_support::with_world(|__w| {
-                                mirui::ui::branch::select(__w, &__branches, __previous, __next, __previous.is_none());
+                                mirui::ui::branch::select(__w, &__branches, __previous, __next, __initial);
                                 __selected.set(__next);
                             });
                         }
@@ -587,20 +599,16 @@ impl MiruiRune {
             quote! { mirui::ecs::Entity }
         };
         let attach = if forest {
-            quote! { children.0.extend_from_slice(&__r.0); }
-        } else {
-            quote! { children.0.push(__r); }
-        };
-        let remove_root = quote! {
-            let __pos = __w.get::<mirui::ui::Children>(__parent_e)
-                .and_then(|children| children.0.iter().position(|entity| *entity == __e));
-            if let Some(__pos) = __pos {
-                if let Some(children) = __w.get_mut::<mirui::ui::Children>(__parent_e) {
-                    children.0.remove(__pos);
+            quote! {
+                for (offset, &root) in __r.0.iter().enumerate() {
+                    children.0.insert(__pos + offset, root);
                 }
             }
-            mirui::__macro_support::despawn_subtree(__w, __e);
+        } else {
+            quote! { children.0.insert(__pos, __r); }
         };
+        let queue_enter = Self::queue_row_enter(forest);
+        let remove_root = quote! { mirui::__macro_support::retire_or_despawn_subtree(__w, __e); };
         let retire = if forest {
             quote! { ::core::mem::drop(__row.1); for __e in __row.0 { #remove_root } }
         } else {
@@ -612,9 +620,11 @@ impl MiruiRune {
                 let __rows = mirui::__macro_support::__RefCell::new(
                     mirui::__macro_support::__Vec::<#row_type>::new(),
                 );
+                let __mounted_once = mirui::__macro_support::__Cell::new(false);
                 let __parent_e = #parent_var;
                 mirui::__macro_support::with_world_scope(#world, || {
                     mirui::__macro_support::effect_with_role(__parent_e, mirui::__macro_support::BindingRole::Maintenance, move || {
+                        let __initial = !__mounted_once.replace(true);
                         let __items = (#iterable).into_iter();
                         mirui::__macro_support::with_world(|__w| {
                             let __n_old = __rows.borrow().len();
@@ -628,11 +638,13 @@ impl MiruiRune {
                                     #row_body
                                 })(__w, __parent_e);
                                 if let Some(__r) = __r {
+                                    let __pos = mirui::__macro_support::order_exiting_children(__w, __parent_e);
                                     if let Some(children) =
                                         __w.get_mut::<mirui::ui::Children>(__parent_e)
                                     {
                                         #attach
                                     }
+                                    #queue_enter
                                     __rows.borrow_mut().push(__r);
                                 }
                             }
@@ -640,12 +652,26 @@ impl MiruiRune {
                                 for __row in __rows.borrow_mut().drain(__n_new..) {
                                     #retire
                                 }
+                                mirui::__macro_support::order_exiting_children(__w, __parent_e);
                             }
                         });
                     });
                 });
             }
         }
+    }
+
+    fn queue_row_enter(forest: bool) -> proc_macro2::TokenStream {
+        let queue = if forest {
+            quote! {
+                for &root in &__r.0 {
+                    mirui::__macro_support::queue_pending_enter(__w, root);
+                }
+            }
+        } else {
+            quote! { mirui::__macro_support::queue_pending_enter(__w, __r); }
+        };
+        quote! { if !__initial { #queue } }
     }
 
     fn emit_iter_reactive_keyed(
@@ -668,11 +694,7 @@ impl MiruiRune {
         } else {
             quote! { __new.iter().map(|(_, entity)| *entity) }
         };
-        let count = if forest {
-            quote! { __new.iter().map(|(_, row)| row.0.len()).sum::<usize>() }
-        } else {
-            quote! { __new.len() }
-        };
+        let queue_enter = Self::queue_row_enter(forest);
         let contains = if forest {
             quote! { __new.iter().any(|(_, row)| row.0.contains(entity)) }
         } else {
@@ -682,11 +704,11 @@ impl MiruiRune {
             quote! {
                 ::core::mem::drop(__row.1);
                 for __e in __row.0 {
-                    mirui::__macro_support::despawn_subtree(__w, __e);
+                    mirui::__macro_support::retire_or_despawn_subtree(__w, __e);
                 }
             }
         } else {
-            quote! { mirui::__macro_support::despawn_subtree(__w, __row); }
+            quote! { mirui::__macro_support::retire_or_despawn_subtree(__w, __row); }
         };
 
         quote! {
@@ -695,9 +717,11 @@ impl MiruiRune {
                     mirui::__macro_support::__Vec::new(),
                     mirui::__macro_support::__Vec::new(),
                 ));
+                let __mounted_once = mirui::__macro_support::__Cell::new(false);
                 let __parent_e = #parent_var;
                 mirui::__macro_support::with_world_scope(#world, || {
                     mirui::__macro_support::effect_with_role(__parent_e, mirui::__macro_support::BindingRole::Maintenance, move || {
+                        let __initial = !__mounted_once.replace(true);
                         let __items = (#iterable).into_iter();
                         mirui::__macro_support::with_world(|__w| {
                             let mut __buffers = __rows.borrow_mut();
@@ -713,6 +737,7 @@ impl MiruiRune {
                                         #row_body
                                     })(__w, __parent_e);
                                     if let Some(__r) = __r {
+                                        #queue_enter
                                         __new.push((__k, __r));
                                     }
                                 }
@@ -720,23 +745,9 @@ impl MiruiRune {
                             for (_, __row) in __old.drain(..) {
                                 #retire
                             }
-                            // Retain unrelated siblings, then append the managed rows.
-                            // An already ordered row suffix needs no mutable borrow.
-                            let __children_changed = __w.get::<mirui::ui::Children>(__parent_e)
-                                .is_some_and(|children| {
-                                    let Some(prefix_len) = children.0.len().checked_sub(#count) else {
-                                        return true;
-                                    };
-                                    let (siblings, rows) = children.0.split_at(prefix_len);
-                                    !rows.iter().copied().eq(#roots)
-                                        || siblings.iter().any(|entity| #contains)
-                                });
-                            if __children_changed
-                                && let Some(children) = __w.get_mut::<mirui::ui::Children>(__parent_e)
-                            {
-                                children.0.retain(|entity| !#contains);
-                                children.0.extend(#roots);
-                            }
+                            mirui::__macro_support::order_keyed_children(
+                                __w, __parent_e, #roots, |entity| #contains,
+                            );
                             __old.reserve(__new.len());
                             ::core::mem::swap(__old, __new);
                         });

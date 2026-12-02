@@ -70,6 +70,9 @@ pub fn prepare_style_binding<W: 'static, S: StyleInput<W>>(
                 let mut transitions = super::TransitionList::default();
                 style.collect_transitions(&mut transitions);
                 super::install_inline_transitions(world, entity, transitions);
+                let mut presence = super::PresenceList::default();
+                style.collect_presence(&mut presence);
+                super::install_inline_presence(world, entity, presence);
                 applied.set(reconcile_style::<W, S>(
                     world,
                     entity,
