@@ -136,6 +136,21 @@ impl Texture<'_> {
                 })
             });
         }
+        #[cfg(feature = "sync")]
+        if let super::TexBuf::Shared(source) = &self.buf {
+            let layout = self.storage_layout()?;
+            let lease = match source.0.bytes.poll_take(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Ok(lease)) => lease,
+                Poll::Ready(Err(_)) => return Poll::Ready(Err(RenderError::InvalidTexture)),
+            };
+            let pixels = TexturePixels::shared((*lease).clone(), layout).into_region(region)?;
+            return Poll::Ready(Ok(TextureRegion {
+                region,
+                format: self.format(),
+                pixels: Some(pixels),
+            }));
+        }
         let super::TexBuf::Native(native) = &self.buf else {
             return Poll::Ready(Err(RenderError::InvalidTexture));
         };
@@ -171,6 +186,14 @@ impl Texture<'_> {
                     .map_err(|_| RenderError::InvalidTexture)?,
                 cx,
             );
+        }
+        #[cfg(feature = "sync")]
+        if matches!(self.buf, super::TexBuf::Shared(_)) {
+            let region = Region::new(0, 0, u32::from(self.width), u32::from(self.height))
+                .map_err(|_| RenderError::InvalidTexture)?;
+            return self.poll_pixels_in(region, cx).map(|result| {
+                result.and_then(|region| region.pixels.ok_or(RenderError::InvalidTexture))
+            });
         }
         Poll::Ready(self.read_pixels())
     }

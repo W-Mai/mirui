@@ -16,7 +16,7 @@
 | **`miril`** | 共享 `syn` + `xrune` 解析前端，将 `#[model]`、`#[compose]`、`style!`、`ui!` 规范化为统一中间表示 | 宿主 / 构建期 / proc-macro |
 | **`mircc`** | 安全 Rust 子集编译器（`mircc::Compiler` 与 `mircc` CLI），将 `miril` IR 降级为通过校验的 `MRVM` 字节码，并生成强类型 `.bind.rs` 宿主胶水 | `std` 与 `wasm32` |
 | **`mirvm`** | `#![no_std]` 单遍字节码 Verifier、`ModulePackage` `.mirx` 打包器、`ModuleResourcesPlugin`、`mirvm::mount` / `try_mount` 与每 `World` 独立的 `VmRuntime` | `#![no_std]` + `alloc`（可选 `std`） |
-| **`mirx`** | 受检二进制容器，在单个文件内封装 `MODULE` 块以及同包的 `FONT`、`IMAGE`、`VECTOR` 与 `META` 多语言词表 | `#![no_std]` |
+| **`mirx`** | 受检二进制容器，在单个文件内封装 `MODULE` 块以及同包的 `FONT`、`IMAGE`、`FRAMES`、`VECTOR` 与 `META` 多语言词表 | `#![no_std]` |
 
 ## 同源双模编写方式 {#dual-mode-authoring}
 
@@ -118,23 +118,25 @@ cargo run -p mircc -- inspect dist/hud.mirx
 
 ## 使用 `ModulePackage` 同包封装资产 {#packaging}
 
-`mirvm::ModulePackage` 与 `mircc` 解耦，可在 `#![no_std] + alloc` 环境中独立运行。它将通过校验的 `MRVM` 字节码与模块专属字体、RGBA 图像、矢量路径/场景以及 `I18n` 多语言词表打包进单个 `.mirx` 文件，并自动维护 `BundleAssets` 索引表与容器块的对应关系：
+`mirvm::ModulePackage` 与 `mircc` 解耦，可在 `#![no_std] + alloc` 环境中独立运行。它将通过校验的 `MRVM` 字节码与模块专属字体、RGBA 图像、动画帧序列、矢量路径/场景以及 `I18n` 多语言词表打包进单个 `.mirx` 文件，并自动维护 `BundleAssets` 索引表与容器块的对应关系：
 
 ```rust,ignore
 use mirui::core::i18n::Locale;
 use mirui::render::path::Path;
 use mirvm::ModulePackage;
 
+let bolt_path = Path::from_svg("M 13 2 L 4 14 H 11 L 10 22 L 20 10 H 13 Z");
 let mirx_bytes: Vec<u8> = ModulePackage::new(out.mrvm_bytes)
     .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
     .with_i18n(Locale::ZhCn, "hud.banner", "动力遥测")
-    .with_font("hud_mono", 12, font_mirx_bytes)
+    .with_font("hud_mono", 12, font_view)
     .with_image_rgba("emblem_img", 24, 24, rgba_pixels)
-    .with_path("bolt_vec", Path::from_svg("M 13 2 L 4 14 H 11 L 10 22 L 20 10 H 13 Z"))
+    .with_frames("anim", encoded_frames)
+    .with_path("bolt_vec", &bolt_path)
     .encode_mirx()?;
 ```
 
-在模块内部的 `ui!` 中，这些同包资产按模块命名空间自动解析：
+在模块的 `ui!` 中引用同包资产：
 
 - `t!("hud.banner")` 优先读取模块自带的 `I18n` 覆盖层（缺失时自动回退至宿主 `I18n`）。
 - `FontToken::custom("hud_mono")` 直接解析同包字体面。
@@ -150,11 +152,12 @@ let mirx_bytes: Vec<u8> = ModulePackage::new(out.mrvm_bytes)
 # 直接打包预编码 .mirx 资产（零外部工具依赖）：
 mircc pack src/hud.rs \
   --image gauge_bg=assets/gauge_bg.mirx \
+  --frames anim=assets/anim.mirx \
   --vector bolt_icon=assets/bolt.mirx \
   --font hud_mono:14=assets/hud_mono.mirx \
   --i18n en=i18n/en.toml
 
-# 使用声明式清单打包（声明原始 .png/.svg/.ttf 时按需调用外部 `icu`）：
+# 使用声明式清单打包（声明原始 .png/.svg/.ttf/.gif/.apng/.webp 时按需调用外部 `icu`）：
 mircc pack mirvm.toml
 ```
 
@@ -176,6 +179,10 @@ format = "rgb565"
 coding = "lz4"
 stride_align = 4
 
+[assets.frames.anim]
+src = "assets/anim.gif"
+play_count = 0
+
 [assets.vectors.bolt_icon]
 src = "assets/bolt.svg"
 
@@ -189,6 +196,11 @@ extra_chars = "0123456789 "
 ```
 
 清单仅引用预编码 `mirx = "..."` 资产时不会探测或调用 `icu`，完全离线可用。
+
+`assets.frames` 支持用 `mirx` 引入预编码 FRAMES 文件，也支持用 `src` 指定 GIF、APNG
+或动画 WebP，由 `icu encode-frames` 转码。在 `Image (src: "anim")` 中引用资产名称。
+`ModuleResourcesPlugin` 使用应用时钟推进播放，也可调用 `MirvmAppExt::advance_frames`
+显式传入纳秒时长。`play_count` 为 0 时无限循环，有限次播放结束后停在末帧。
 
 ## 在 `App` 中加载、热更新与挂载 {#mounting}
 

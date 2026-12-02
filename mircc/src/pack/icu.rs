@@ -5,7 +5,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::PackError;
-use super::manifest::{FontAssetSpec, ImageAssetSpec};
+use super::manifest::{FontAssetSpec, FramesAssetSpec, ImageAssetSpec};
 use super::sha256::Sha256;
 
 const CACHE_SCHEMA_VERSION: &[u8] = b"mircc-pack-cache-v1";
@@ -237,6 +237,57 @@ impl IcuRunner {
 
         let bytes = self.run_and_collect_single_mirx(name, &mut cmd, tmp.path())?;
         self.write_cache(&cache_key, &bytes)?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn encode_frames(
+        &mut self,
+        name: &str,
+        src_path: &Path,
+        spec: &FramesAssetSpec,
+    ) -> Result<Vec<u8>, PackError> {
+        let src_bytes = std::fs::read(src_path).map_err(|err| PackError::Io {
+            path: src_path.to_path_buf(),
+            message: err.to_string(),
+        })?;
+        let (bin, version) = self.resolve_icu()?;
+        let options = spec.options();
+        let mut hasher = Sha256::new();
+        hasher.update_field(b"schema", CACHE_SCHEMA_VERSION);
+        hasher.update_field(b"kind", b"frames");
+        hasher.update_field(b"icu_version", version.as_bytes());
+        hasher.update_field(b"src_bytes", &src_bytes);
+        for (flag, value) in &options {
+            if let Some(value) = value {
+                hasher.update_field(flag.as_bytes(), value.as_bytes());
+            }
+        }
+        let key = hasher.finalize_hex();
+        if let Some(cached) = self.read_cache(&key)? {
+            self.cache_hits += 1;
+            return Ok(cached);
+        }
+        if self.offline {
+            return Err(PackError::OfflineCacheMiss {
+                asset: name.to_string(),
+            });
+        }
+
+        let tmp = TempDirGuard::new("icu-frames")?;
+        let mut cmd = Command::new(bin);
+        cmd.arg("encode-frames")
+            .arg(src_path)
+            .arg("-O")
+            .arg(tmp.path().join("out.mirx"))
+            .arg("-r");
+        for (flag, value) in options {
+            if let Some(value) = value {
+                cmd.arg(flag).arg(value);
+            }
+        }
+        let bytes = self.run_and_collect_single_mirx(name, &mut cmd, tmp.path())?;
+        super::open_bundle_frames(name, &bytes)?;
+        self.write_cache(&key, &bytes)?;
         Ok(bytes)
     }
 

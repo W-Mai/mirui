@@ -1,4 +1,4 @@
-use super::{BlendMode, DisposalMode, FrameGroups, FramesError, FramesView};
+use super::{BlendMode, DisposalMode, FrameGroupSlot, FrameGroups, FramesError, FramesView};
 use crate::{
     ByteAlignment, PayloadLimits,
     image::{
@@ -421,11 +421,38 @@ pub struct FrameSession<'a, 'storage> {
     memory: SurfaceMemoryPlan,
     group_workspace_len: usize,
     backup_requirements: BufferRequirements,
-    group_workspace: &'storage mut [Option<UnitGroup<'a>>],
+    group_workspace: GroupWorkspace<'a, 'storage>,
     canvas: &'storage mut [u8],
     unit_workspace: &'storage mut [u8],
     backup: &'storage mut [u8],
     current: Option<u32>,
+}
+
+#[derive(Debug)]
+enum GroupWorkspace<'a, 'storage> {
+    Borrowed(&'storage mut [Option<UnitGroup<'a>>]),
+    Records(&'storage mut [FrameGroupSlot]),
+}
+
+impl<'a> GroupWorkspace<'a, '_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Borrowed(slots) => slots.len(),
+            Self::Records(slots) => slots.len(),
+        }
+    }
+
+    fn resolve<'g>(
+        &'g mut self,
+        frames: FramesView<'a>,
+        frame: u32,
+        budget: &mut CoverageBudget,
+    ) -> Result<FrameGroups<'a, 'g>, FramesError> {
+        match self {
+            Self::Borrowed(slots) => frames.groups_into(frame, slots, budget),
+            Self::Records(slots) => frames.groups_into_records(frame, slots, budget),
+        }
+    }
 }
 
 /// Preflighted storage contract for allocation-free frame playback.
@@ -436,6 +463,11 @@ pub struct FrameSession<'a, 'storage> {
 #[derive(Clone, Copy, Debug)]
 pub struct FramesPlaybackPlan<'a> {
     frames: FramesView<'a>,
+    layout: PlaybackLayout,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PlaybackLayout {
     request: DecodeRequest,
     limits: PayloadLimits,
     memory: SurfaceMemoryPlan,
@@ -452,6 +484,51 @@ pub struct PlaybackStorage<'a, 'storage> {
     pub canvas: &'storage mut [u8],
     pub workspace: &'storage mut [u8],
     pub backup: &'storage mut [u8],
+}
+
+/// Owned bytes and preflighted storage requirements for a FRAMES sequence.
+#[derive(Debug)]
+pub struct OwnedFramesPlaybackPlan {
+    payload: alloc::boxed::Box<[u8]>,
+    layout: PlaybackLayout,
+}
+
+impl OwnedFramesPlaybackPlan {
+    fn frames(&self) -> Result<FramesView<'_>, FramesError> {
+        FramesView::reopen_preflighted(&self.payload, &self.layout.limits)
+    }
+
+    /// Borrows reusable storage for a playback operation.
+    pub fn bind<'a, 'storage>(
+        &'a self,
+        groups: &'storage mut [FrameGroupSlot],
+        canvas: &'storage mut [u8],
+        workspace: &'storage mut [u8],
+        backup: &'storage mut [u8],
+        current: &FrameCursor,
+    ) -> Result<FrameSession<'a, 'storage>, FrameDecodeError> {
+        FramesPlaybackPlan {
+            frames: self.frames().map_err(FrameDecodeError::Frames)?,
+            layout: self.layout,
+        }
+        .bind_workspace(
+            GroupWorkspace::Records(groups),
+            canvas,
+            workspace,
+            backup,
+            current.0,
+        )
+    }
+}
+
+/// The presentation retained in a playback canvas and its disposal backup.
+#[derive(Default)]
+pub struct FrameCursor(Option<u32>);
+
+impl FrameCursor {
+    pub const fn current_frame(&self) -> Option<u32> {
+        self.0
+    }
 }
 
 impl<'a> FramesView<'a> {
@@ -513,14 +590,16 @@ impl<'a> FramesView<'a> {
 
         Ok(FramesPlaybackPlan {
             frames: self,
-            request,
-            limits,
-            memory,
-            group_workspace_len,
-            workspace: required.workspace(),
-            backup: required.backup(),
-            input_alignment: required.input_alignment,
-            input_addresses_aligned: required.input_addresses_aligned,
+            layout: PlaybackLayout {
+                request,
+                limits,
+                memory,
+                group_workspace_len,
+                workspace: required.workspace(),
+                backup: required.backup(),
+                input_alignment: required.input_alignment,
+                input_addresses_aligned: required.input_addresses_aligned,
+            },
         })
     }
 
@@ -555,43 +634,43 @@ impl<'a> FramesPlaybackPlan<'a> {
     }
 
     pub const fn memory_plan(self) -> SurfaceMemoryPlan {
-        self.memory
+        self.layout.memory
     }
 
     pub const fn request(self) -> DecodeRequest {
-        self.request
+        self.layout.request
     }
 
     pub const fn input_sync(self) -> CacheSync {
-        self.request.input_sync()
+        self.layout.request.input_sync()
     }
 
     pub const fn output_sync(self) -> CacheSync {
-        self.request.output_sync()
+        self.layout.request.output_sync()
     }
 
     pub const fn group_workspace_len(self) -> usize {
-        self.group_workspace_len
+        self.layout.group_workspace_len
     }
 
     pub const fn canvas_requirements(self) -> BufferRequirements {
-        self.memory.buffer_requirements()
+        self.layout.memory.buffer_requirements()
     }
 
     pub const fn workspace_requirements(self) -> BufferRequirements {
-        self.workspace
+        self.layout.workspace
     }
 
     pub const fn backup_requirements(self) -> BufferRequirements {
-        self.backup
+        self.layout.backup
     }
 
     pub const fn input_alignment(self) -> ByteAlignment {
-        self.input_alignment
+        self.layout.input_alignment
     }
 
     pub const fn input_addresses_are_aligned(self) -> bool {
-        self.input_addresses_aligned
+        self.layout.input_addresses_aligned
     }
 
     /// Binds the preflighted contract to storage retained for the session.
@@ -605,33 +684,60 @@ impl<'a> FramesPlaybackPlan<'a> {
             workspace: unit_workspace,
             backup,
         } = storage;
-        if group_workspace.len() < self.group_workspace_len {
+        self.bind_workspace(
+            GroupWorkspace::Borrowed(group_workspace),
+            canvas,
+            unit_workspace,
+            backup,
+            None,
+        )
+    }
+
+    /// Retains the encoded payload and its preflighted storage requirements.
+    pub fn to_owned(self) -> OwnedFramesPlaybackPlan {
+        OwnedFramesPlaybackPlan {
+            payload: alloc::boxed::Box::from(self.frames.payload_bytes()),
+            layout: self.layout,
+        }
+    }
+
+    fn bind_workspace<'storage>(
+        self,
+        group_workspace: GroupWorkspace<'a, 'storage>,
+        canvas: &'storage mut [u8],
+        unit_workspace: &'storage mut [u8],
+        backup: &'storage mut [u8],
+        current: Option<u32>,
+    ) -> Result<FrameSession<'a, 'storage>, FrameDecodeError> {
+        if group_workspace.len() < self.layout.group_workspace_len {
             return Err(FrameDecodeError::GroupWorkspaceTooSmall {
-                needed: self.group_workspace_len,
+                needed: self.layout.group_workspace_len,
                 available: group_workspace.len(),
             });
         }
         self.canvas_requirements()
             .validate(canvas)
             .map_err(FrameDecodeError::Canvas)?;
-        self.workspace
+        self.layout
+            .workspace
             .validate(unit_workspace)
             .map_err(FrameDecodeError::Workspace)?;
-        self.backup
+        self.layout
+            .backup
             .validate(backup)
             .map_err(FrameDecodeError::Backup)?;
         Ok(FrameSession {
             frames: self.frames,
-            request: self.request,
-            limits: self.limits,
-            memory: self.memory,
-            group_workspace_len: self.group_workspace_len,
-            backup_requirements: self.backup,
+            request: self.layout.request,
+            limits: self.layout.limits,
+            memory: self.layout.memory,
+            group_workspace_len: self.layout.group_workspace_len,
+            backup_requirements: self.layout.backup,
             group_workspace,
             canvas,
             unit_workspace,
             backup,
-            current: None,
+            current,
         })
     }
 }
@@ -726,6 +832,11 @@ impl<'a> FrameSession<'a, '_> {
         self.backup_requirements
     }
 
+    /// Saves the presentation position for rebinding the same playback buffers.
+    pub const fn cursor(&self) -> FrameCursor {
+        FrameCursor(self.current)
+    }
+
     /// Forgets playback position without modifying caller storage.
     pub fn reset(&mut self) {
         self.current = None;
@@ -818,8 +929,8 @@ impl<'a> FrameSession<'a, '_> {
         required: &mut ReplayRequirements,
     ) -> Result<(), FrameDecodeError> {
         let groups = self
-            .frames
-            .groups_into(frame, self.group_workspace, budget)
+            .group_workspace
+            .resolve(self.frames, frame, budget)
             .map_err(FrameDecodeError::Frames)?;
         let plan = groups.disposal_plan_with(
             self.request.requirements(),
@@ -840,8 +951,8 @@ impl<'a> FrameSession<'a, '_> {
         required: &mut ReplayRequirements,
     ) -> Result<(), FrameDecodeError> {
         let groups = self
-            .frames
-            .groups_into(frame, self.group_workspace, budget)
+            .group_workspace
+            .resolve(self.frames, frame, budget)
             .map_err(FrameDecodeError::Frames)?;
         let limits = self.limits.with_max_raster_work(budget.remaining());
         let plan = groups.decode_plan_for(self.request, &limits)?;
@@ -857,11 +968,11 @@ impl<'a> FrameSession<'a, '_> {
         frames: FramesView<'a>,
         request: DecodeRequest,
         limits: PayloadLimits,
-        group_workspace: &'groups mut [Option<UnitGroup<'a>>],
+        group_workspace: &'groups mut GroupWorkspace<'a, '_>,
         frame: u32,
     ) -> FrameDecodePlan<'a, 'groups> {
-        let groups = frames
-            .groups_into(frame, group_workspace, &mut CoverageBudget::new(u64::MAX))
+        let groups = group_workspace
+            .resolve(frames, frame, &mut CoverageBudget::new(u64::MAX))
             .expect("preflighted immutable frame groups");
         groups
             .decode_plan_for(request, &limits.with_max_raster_work(u64::MAX))
@@ -873,7 +984,7 @@ impl<'a> FrameSession<'a, '_> {
             self.frames,
             self.request,
             self.limits,
-            self.group_workspace,
+            &mut self.group_workspace,
             frame,
         );
         plan.decode_into(self.canvas, self.unit_workspace, self.backup)
@@ -890,12 +1001,8 @@ impl<'a> FrameSession<'a, '_> {
 
     fn dispose_frame(&mut self, frame: u32) {
         let groups = self
-            .frames
-            .groups_into(
-                frame,
-                self.group_workspace,
-                &mut CoverageBudget::new(u64::MAX),
-            )
+            .group_workspace
+            .resolve(self.frames, frame, &mut CoverageBudget::new(u64::MAX))
             .expect("preflighted immutable frame groups");
         let plan = groups
             .disposal_plan_with(

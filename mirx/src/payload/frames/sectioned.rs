@@ -95,13 +95,25 @@ pub struct FrameGroups<'a, 'g> {
     frames: FramesView<'a>,
     presentation: FramePresentation,
     group_start: usize,
-    groups: &'g [Option<crate::image::UnitGroup<'a>>],
+    groups: FrameGroupStorage<'a, 'g>,
 }
+
+#[derive(Clone, Copy, Debug)]
+enum FrameGroupStorage<'a, 'g> {
+    Borrowed(&'g [Option<crate::image::UnitGroup<'a>>]),
+    Records(GroupSource<'a>, &'g [FrameGroupSlot]),
+}
+
+/// Scratch slot for resolving a FRAMES group without retaining payload borrows.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameGroupSlot(Option<UnitGroupRecord>);
 
 /// Exact-size iterator over prepared groups for one frame.
 #[derive(Clone, Debug)]
 pub struct FrameGroupIter<'a, 'g> {
-    groups: core::slice::Iter<'g, Option<crate::image::UnitGroup<'a>>>,
+    groups: FrameGroupStorage<'a, 'g>,
+    group_start: usize,
+    indices: Range<usize>,
 }
 
 /// Borrowed canonical FRAMES authoring input.
@@ -703,7 +715,9 @@ impl<'a> FramesView<'a> {
     /// Opens metadata without decoding or scanning DATA bytes.
     pub fn open(payload: &'a [u8], limits: &PayloadLimits) -> Result<Self, FramesError> {
         let media = MediaPayload::open(payload).map_err(FramesError::Media)?;
-        Self::from_media(media, None, limits)
+        let view = Self::from_media(media, None, limits)?;
+        view.validate_storage(limits)?;
+        Ok(view)
     }
 
     /// Retains the outer payload position for file-relative alignment checks.
@@ -713,7 +727,18 @@ impl<'a> FramesView<'a> {
         limits: &PayloadLimits,
     ) -> Result<Self, FramesError> {
         let media = MediaPayload::open(payload).map_err(FramesError::Media)?;
-        Self::from_media(media, Some(file_offset), limits)
+        let view = Self::from_media(media, Some(file_offset), limits)?;
+        view.validate_storage(limits)?;
+        Ok(view)
+    }
+
+    // Call only for the immutable copy of a validated view.
+    pub(super) fn reopen_preflighted(
+        payload: &'a [u8],
+        limits: &PayloadLimits,
+    ) -> Result<Self, FramesError> {
+        let media = MediaPayload::open(payload).map_err(FramesError::Media)?;
+        Self::from_media(media, None, limits)
     }
 
     fn from_media(
@@ -824,7 +849,7 @@ impl<'a> FramesView<'a> {
         let color_table = surface
             .read_color_table(color_table.map(MediaSection::bytes))
             .map_err(map_color_table)?;
-        let view = Self {
+        Ok(Self {
             media,
             sequence,
             surface,
@@ -838,13 +863,19 @@ impl<'a> FramesView<'a> {
             data,
             color_table,
             file_offset,
-        };
+        })
+    }
+
+    fn validate_storage(self, limits: &PayloadLimits) -> Result<(), FramesError> {
         let mut budget = CoverageBudget::new(limits.max_raster_work());
-        view.group_source()
+        self.group_source()
             .visit_groups_with_references(Some(&mut budget), |_, _| {})
             .map_err(FramesError::Storage)?;
-        view.validate_reference_runs(&mut budget)?;
-        Ok(view)
+        self.validate_reference_runs(&mut budget)
+    }
+
+    pub(crate) const fn payload_bytes(self) -> &'a [u8] {
+        self.media.payload_bytes()
     }
 
     pub(crate) const fn media(self) -> MediaPayload<'a> {
@@ -988,7 +1019,44 @@ impl<'a> FramesView<'a> {
             frames: self,
             presentation,
             group_start: range.start as usize,
-            groups: workspace,
+            groups: FrameGroupStorage::Borrowed(workspace),
+        })
+    }
+
+    pub(super) fn groups_into_records<'g>(
+        self,
+        frame: u32,
+        workspace: &'g mut [FrameGroupSlot],
+        budget: &mut CoverageBudget,
+    ) -> Result<FrameGroups<'a, 'g>, FramesError> {
+        let presentation = self
+            .frame(frame)
+            .ok_or(FramesError::FrameOutOfBounds(frame))?;
+        let range = presentation.groups();
+        let available = workspace.len();
+        let workspace = workspace
+            .get_mut(..range.len())
+            .ok_or(FramesError::WorkspaceTooSmall {
+                needed: range.len(),
+                available,
+            })?;
+        let source = self.group_source();
+        let metadata = source.metadata().map_err(FramesError::Storage)?;
+        for (slot, global) in workspace.iter_mut().zip(range.clone()) {
+            let record = metadata
+                .record(global as usize)
+                .map_err(FramesError::Storage)?;
+            budget
+                .spend_many(metadata.resolution_cost(record))
+                .map_err(|error| FramesError::Storage(EncodedImageError::Coverage(error)))?;
+            // The view already checked every record against immutable payload bytes.
+            *slot = FrameGroupSlot(Some(record));
+        }
+        Ok(FrameGroups {
+            frames: self,
+            presentation,
+            group_start: range.start as usize,
+            groups: FrameGroupStorage::Records(source, workspace),
         })
     }
 
@@ -1112,20 +1180,25 @@ impl<'a, 'g> FrameGroups<'a, 'g> {
     }
 
     pub const fn len(&self) -> usize {
-        self.groups.len()
+        match self.groups {
+            FrameGroupStorage::Borrowed(groups) => groups.len(),
+            FrameGroupStorage::Records(_, records) => records.len(),
+        }
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.groups.is_empty()
+        self.len() == 0
     }
 
     pub fn get(&self, index: usize) -> Option<crate::image::UnitGroup<'a>> {
-        self.groups.get(index).copied().flatten()
+        self.groups.get(self.group_start, index)
     }
 
     pub fn iter(&self) -> FrameGroupIter<'a, 'g> {
         FrameGroupIter {
-            groups: self.groups.iter(),
+            groups: self.groups,
+            group_start: self.group_start,
+            indices: 0..self.len(),
         }
     }
 
@@ -1185,37 +1258,54 @@ impl<'a, 'g> FrameGroups<'a, 'g> {
     }
 }
 
+impl<'a> FrameGroupStorage<'a, '_> {
+    fn get(self, start: usize, index: usize) -> Option<UnitGroup<'a>> {
+        match self {
+            Self::Borrowed(groups) => groups.get(index).copied().flatten(),
+            Self::Records(source, records) => {
+                let record = records.get(index)?.0.expect("prepared frame group record");
+                Some(
+                    source
+                        .resolve_record(start + index, record)
+                        .expect("validated FRAMES group record")
+                        .0,
+                )
+            }
+        }
+    }
+}
+
 impl<'a> Iterator for FrameGroupIter<'a, '_> {
     type Item = crate::image::UnitGroup<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.groups
+        self.indices
             .next()
-            .map(|group| group.expect("prepared frame group"))
+            .and_then(|index| self.groups.get(self.group_start, index))
     }
 
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        self.groups
+        self.indices
             .nth(n)
-            .map(|group| group.expect("prepared frame group"))
+            .and_then(|index| self.groups.get(self.group_start, index))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.groups.size_hint()
+        self.indices.size_hint()
     }
 }
 
 impl DoubleEndedIterator for FrameGroupIter<'_, '_> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.groups
+        self.indices
             .next_back()
-            .map(|group| group.expect("prepared frame group"))
+            .and_then(|index| self.groups.get(self.group_start, index))
     }
 
     fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
-        self.groups
+        self.indices
             .nth_back(n)
-            .map(|group| group.expect("prepared frame group"))
+            .and_then(|index| self.groups.get(self.group_start, index))
     }
 }
 

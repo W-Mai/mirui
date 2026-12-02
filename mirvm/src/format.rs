@@ -452,6 +452,7 @@ pub enum BundleAssetKind {
     Image = 1,
     Vector = 2,
     I18n = 3,
+    Frames = 4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -806,6 +807,7 @@ impl<'a> ModuleView<'a> {
             1 => BundleAssetKind::Image,
             2 => BundleAssetKind::Vector,
             3 => BundleAssetKind::I18n,
+            4 => BundleAssetKind::Frames,
             _ => return None,
         };
         Some(BundleAssetEntry {

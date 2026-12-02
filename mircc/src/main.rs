@@ -10,7 +10,7 @@ fn print_usage() {
         "Usage:\n  \
          mircc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
          mircc pack <mirvm.toml> [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--icu <bin>] [--cache-dir <dir>] [--no-cache] [--offline]\n  \
-         mircc pack <input.rs> [--image <name>=<file.mirx>]... [--font <name>:<size>=<file.mirx>]... [--vector <name>=<file.mirx>]... [--i18n <locale>=<file.toml|json>]... [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
+         mircc pack <input.rs> [--image <name>=<file.mirx>]... [--font <name>:<size>=<file.mirx>]... [--vector <name>=<file.mirx>]... [--frames <name>=<file.mirx>]... [--i18n <locale>=<file.toml|json>]... [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
          mircc check <input.rs>\n  \
          mircc inspect <input.mirx|input.mrvm>\n  \
          mircc --version"
@@ -261,6 +261,7 @@ fn run_pack(args: &[String]) -> ExitCode {
     let mut opts = PackOptions::default();
     let mut images: Vec<(String, PathBuf)> = Vec::new();
     let mut fonts: Vec<(String, u16, PathBuf)> = Vec::new();
+    let mut frames = Vec::new();
     let mut vectors: Vec<(String, PathBuf)> = Vec::new();
     let mut i18n: Vec<(String, PathBuf)> = Vec::new();
 
@@ -324,6 +325,15 @@ fn run_pack(args: &[String]) -> ExitCode {
                     }
                 }
             }
+            "--frames" => {
+                match take_flag_value(args, &mut i, flag).and_then(|v| parse_kv_path(v, flag)) {
+                    Ok(pair) => frames.push(pair),
+                    Err(msg) => {
+                        eprintln!("error: {msg}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
             "--font" => match take_flag_value(args, &mut i, flag).and_then(parse_font_arg) {
                 Ok(triple) => fonts.push(triple),
                 Err(msg) => {
@@ -349,9 +359,14 @@ fn run_pack(args: &[String]) -> ExitCode {
     }
 
     let result = if is_manifest {
-        if !images.is_empty() || !fonts.is_empty() || !vectors.is_empty() || !i18n.is_empty() {
+        if !images.is_empty()
+            || !fonts.is_empty()
+            || !vectors.is_empty()
+            || !frames.is_empty()
+            || !i18n.is_empty()
+        {
             eprintln!(
-                "error: `--image`/`--font`/`--vector`/`--i18n` are only valid in direct `<input.rs>` mode; declare assets in `{}`",
+                "error: `--image`/`--font`/`--vector`/`--frames`/`--i18n` are only valid in direct `<input.rs>` mode; declare assets in `{}`",
                 input_path.display()
             );
             return ExitCode::FAILURE;
@@ -369,6 +384,7 @@ fn run_pack(args: &[String]) -> ExitCode {
             images,
             fonts,
             vectors,
+            frames,
             i18n,
             options: opts,
         })

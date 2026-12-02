@@ -3,11 +3,11 @@
 //! Decouples `.mirx` container packaging from the `mircc` Rust compiler: any verified
 //! `MRVM` bytecode buffer (from `mircc`, disk, or [`crate::format::ModuleBuilder`]) can
 //! be packaged alone or alongside typed `mirx` assets ([`BundleFont`], [`BundleImage`],
-//! [`BundleVector`], i18n overlay) into a self-contained `.mirx` file whose
+//! [`BundleVector`], [`BundleFrames`], i18n overlay) into a self-contained `.mirx` file whose
 //! `BundleAssets` table stays aligned with container chunk indices.
 //!
 //! Borrowed MIRX views (`mirx::image::ImageRef`, `mirx::image::ImageView`,
-//! `mirx::font::FontView`, `mirx::scene::VectorView`) are grafted directly without
+//! `mirx::font::FontView`, `mirx::scene::VectorView`, `mirx::frames::FramesView`) are grafted directly without
 //! decoding, re-encoding, or copying their encoded payloads.
 
 use alloc::borrow::Cow;
@@ -18,12 +18,14 @@ use core::fmt;
 
 use mirui::core::i18n::Locale;
 use mirui::render::FillRule;
+use mirui::render::mirx_frames::MirxFramesPlan;
 use mirui::render::path::Path;
 use mirui::render::scene::{MirxColor, Paint, SceneOp};
 use mirui::types::Transform;
 use mirx::ChunkFlags;
 use mirx::document::{EditError, EncodeError, EncodeOptions};
 use mirx::font::{Font, FontView};
+use mirx::frames::{EncodedFrames, FramesView};
 use mirx::image::{ColorFormat, EncodedImageAsset, ImageAsset, ImageRef, ImageView, SurfaceView};
 use mirx::meta::{Meta, MetaEntry};
 use mirx::scene::{Scene, VectorView};
@@ -42,6 +44,7 @@ pub enum PackageError {
     MissingModuleChunk,
     Edit(EditError),
     Encode(EncodeError),
+    InvalidFrames(String),
     InvalidImage(&'static str),
     AlreadyBundled,
     DuplicateAsset(String),
@@ -57,6 +60,9 @@ impl fmt::Display for PackageError {
             Self::MissingModuleChunk => write!(f, "MIRX file does not contain a MODULE chunk"),
             Self::Edit(err) => write!(f, "MIRX document edit failed: {err:?}"),
             Self::Encode(err) => write!(f, "MIRX encode failed: {err:?}"),
+            Self::InvalidFrames(name) => {
+                write!(f, "invalid or unsupported bundled FRAMES asset `{name}`")
+            }
             Self::InvalidImage(msg) => write!(f, "invalid bundled image: {msg}"),
             Self::AlreadyBundled => write!(
                 f,
@@ -350,6 +356,54 @@ impl<'a> From<&'a Path> for BundleVector<'a> {
     }
 }
 
+#[derive(Clone, Debug)]
+enum FramesPayload<'a> {
+    Encoded(EncodedFrames),
+    View(alloc::boxed::Box<FramesView<'a>>),
+}
+
+/// Typed FRAMES asset input for [`ModulePackage::with_frames`].
+#[derive(Clone, Debug)]
+pub struct BundleFrames<'a> {
+    payload: FramesPayload<'a>,
+    flags: ChunkFlags,
+}
+
+impl BundleFrames<'_> {
+    /// Override the flags written for this FRAMES chunk.
+    pub const fn with_flags(mut self, flags: ChunkFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+
+    fn view(&self) -> Result<FramesView<'_>, mirx::frames::FramesError> {
+        match &self.payload {
+            FramesPayload::View(view) => Ok(**view),
+            FramesPayload::Encoded(encoded) => {
+                FramesView::open(encoded.payload(), &mirx::reader::PayloadLimits::EMBEDDED)
+            }
+        }
+    }
+}
+
+impl From<EncodedFrames> for BundleFrames<'_> {
+    fn from(encoded: EncodedFrames) -> Self {
+        Self {
+            payload: FramesPayload::Encoded(encoded),
+            flags: ChunkFlags::NONE,
+        }
+    }
+}
+
+impl<'a> From<FramesView<'a>> for BundleFrames<'a> {
+    fn from(view: FramesView<'a>) -> Self {
+        Self {
+            payload: FramesPayload::View(alloc::boxed::Box::new(view)),
+            flags: ChunkFlags::NONE,
+        }
+    }
+}
+
 #[derive(Debug)]
 enum PackagedAsset<'a> {
     Font {
@@ -368,6 +422,10 @@ enum PackagedAsset<'a> {
         format: ColorFormat,
         pixels: Cow<'a, [u8]>,
     },
+    Frames {
+        name: String,
+        frames: BundleFrames<'a>,
+    },
     Vector {
         name: String,
         vector: BundleVector<'a>,
@@ -375,7 +433,7 @@ enum PackagedAsset<'a> {
 }
 
 /// Builder that packages compiled `MRVM` bytecode and optional typed `mirx`
-/// assets ([`BundleFont`], [`BundleImage`], [`BundleVector`], i18n overlay) into
+/// assets ([`BundleFont`], [`BundleImage`], [`BundleVector`], [`BundleFrames`], i18n overlay) into
 /// a single `.mirx` container.
 #[derive(Debug)]
 pub struct ModulePackage<'a> {
@@ -479,6 +537,19 @@ impl<'a> ModulePackage<'a> {
         self
     }
 
+    /// Co-package an animated FRAMES asset addressed by an image token.
+    pub fn with_frames(
+        mut self,
+        name: impl Into<String>,
+        frames: impl Into<BundleFrames<'a>>,
+    ) -> Self {
+        self.assets.push(PackagedAsset::Frames {
+            name: name.into(),
+            frames: frames.into(),
+        });
+        self
+    }
+
     /// Co-package a mirui vector [`Path`] directly as a `ChunkType::VECTOR` asset.
     pub fn with_path(self, name: impl Into<String>, path: &'a Path) -> Self {
         self.with_vector(name, path)
@@ -531,9 +602,32 @@ impl<'a> ModulePackage<'a> {
                     }
                     (BundleAssetKind::Image, name.as_str(), 0)
                 }
+                PackagedAsset::Frames { name, frames } => {
+                    let view = frames
+                        .view()
+                        .map_err(|_| PackageError::InvalidFrames(name.clone()))?;
+                    crate::frames::validate_layout(view)
+                        .map_err(|_| PackageError::InvalidFrames(name.clone()))?;
+                    let mut groups = alloc::vec![None; view.group_workspace_len()];
+                    MirxFramesPlan::from_frames_view(
+                        view,
+                        mirui::render::texture::MirxTextureOptions::new(),
+                        &mut groups,
+                    )
+                    .map_err(|_| PackageError::InvalidFrames(name.clone()))?;
+                    (BundleAssetKind::Frames, name.as_str(), 0)
+                }
                 PackagedAsset::Vector { name, .. } => (BundleAssetKind::Vector, name.as_str(), 0),
             };
-            if entries.iter().any(|(k, n, _, _)| *k == kind && *n == name) {
+            if entries.iter().any(|(k, n, _, _)| {
+                *n == name
+                    && (*k == kind
+                        || matches!(
+                            (*k, kind),
+                            (BundleAssetKind::Image, BundleAssetKind::Frames)
+                                | (BundleAssetKind::Frames, BundleAssetKind::Image)
+                        ))
+            }) {
                 return Err(PackageError::DuplicateAsset(String::from(name)));
             }
             entries.push((kind, name, next_chunk_idx, size_hint));
@@ -602,6 +696,10 @@ impl<'a> ModulePackage<'a> {
                         Cow::Borrowed(pixels.as_ref()),
                     );
                     doc.push_image(&img)?;
+                }
+                PackagedAsset::Frames { frames, .. } => {
+                    let view = frames.view().expect("validated FRAMES layout");
+                    doc.push_frames_view_with_flags(view, frames.flags)?;
                 }
                 PackagedAsset::Vector { vector, .. } => match &vector.payload {
                     VectorPayload::Scene(scene) => {

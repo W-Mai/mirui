@@ -16,7 +16,7 @@ The dynamic module stack shares one parser and one ABI table with statically com
 | **`miril`** | Shared `syn` + `xrune` frontend parsing `#[model]`, `#[compose]`, `style!`, and `ui!` into one normalized IR | Host / build / proc-macro |
 | **`mircc`** | Safe-subset Rust compiler (`mircc::Compiler` + `mircc` CLI) lowering `miril` IR into verified `MRVM` bytecode and typed `.bind.rs` host bindings | `std` & `wasm32` |
 | **`mirvm`** | `#![no_std]` bytecode verifier, `ModulePackage` `.mirx` packager, `ModuleResourcesPlugin`, `mirvm::mount` / `try_mount`, and per-`World` `VmRuntime` | `#![no_std]` + `alloc` (optional `std`) |
-| **`mirx`** | Checked binary container holding the `MODULE` chunk alongside co-packaged `FONT`, `IMAGE`, `VECTOR`, and `META` i18n overlays | `#![no_std]` |
+| **`mirx`** | Checked binary container holding the `MODULE` chunk alongside co-packaged `FONT`, `IMAGE`, `FRAMES`, `VECTOR`, and `META` i18n overlays | `#![no_std]` |
 
 ## Dual-mode authoring {#dual-mode-authoring}
 
@@ -118,23 +118,25 @@ cargo run -p mircc -- inspect dist/hud.mirx
 
 ## Co-packaging assets with `ModulePackage` {#packaging}
 
-`mirvm::ModulePackage` is independent of `mircc` and runs in `#![no_std] + alloc`. It wraps verified `MRVM` bytecode alongside module-scoped fonts, RGBA images, vector paths/scenes, and `I18n` translations into one `.mirx` file whose `BundleAssets` table stays aligned with container chunks:
+`mirvm::ModulePackage` is independent of `mircc` and runs in `#![no_std] + alloc`. It wraps verified `MRVM` bytecode alongside module-scoped fonts, RGBA images, frame sequences, vector paths/scenes, and `I18n` translations into one `.mirx` file whose `BundleAssets` table stays aligned with container chunks:
 
 ```rust,ignore
 use mirui::core::i18n::Locale;
 use mirui::render::path::Path;
 use mirvm::ModulePackage;
 
+let bolt_path = Path::from_svg("M 13 2 L 4 14 H 11 L 10 22 L 20 10 H 13 Z");
 let mirx_bytes: Vec<u8> = ModulePackage::new(out.mrvm_bytes)
     .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
     .with_i18n(Locale::ZhCn, "hud.banner", "动力遥测")
-    .with_font("hud_mono", 12, font_mirx_bytes)
+    .with_font("hud_mono", 12, font_view)
     .with_image_rgba("emblem_img", 24, 24, rgba_pixels)
-    .with_path("bolt_vec", Path::from_svg("M 13 2 L 4 14 H 11 L 10 22 L 20 10 H 13 Z"))
+    .with_frames("anim", encoded_frames)
+    .with_path("bolt_vec", &bolt_path)
     .encode_mirx()?;
 ```
 
-Inside the module's `ui!`, those assets resolve automatically in the module's own namespace:
+Reference the bundled assets in the module's `ui!`:
 
 - `t!("hud.banner")` reads the module's co-packaged `I18n` overlay (falling back to the host `I18n` table).
 - `FontToken::custom("hud_mono")` binds the bundled font face.
@@ -150,11 +152,12 @@ For CLI workflows, `mircc pack` compiles Rust module source, merges `.toml`/`.js
 # Direct single-file packaging with pre-encoded .mirx assets (zero external tools):
 mircc pack src/hud.rs \
   --image gauge_bg=assets/gauge_bg.mirx \
+  --frames anim=assets/anim.mirx \
   --vector bolt_icon=assets/bolt.mirx \
   --font hud_mono:14=assets/hud_mono.mirx \
   --i18n en=i18n/en.toml
 
-# Declarative manifest packaging (supports raw .png/.svg/.ttf via external `icu`):
+# Declarative manifest packaging (supports raw .png/.svg/.ttf/.gif/.apng/.webp via external `icu`):
 mircc pack mirvm.toml
 ```
 
@@ -176,6 +179,10 @@ format = "rgb565"
 coding = "lz4"
 stride_align = 4
 
+[assets.frames.anim]
+src = "assets/anim.gif"
+play_count = 0
+
 [assets.vectors.bolt_icon]
 src = "assets/bolt.svg"
 
@@ -189,6 +196,13 @@ extra_chars = "0123456789 "
 ```
 
 Manifests referencing only pre-encoded `mirx = "..."` assets never invoke `icu` and run offline.
+
+`assets.frames` accepts a pre-encoded FRAMES file via `mirx` or a GIF, APNG,
+or animated WebP via `src` and `icu encode-frames`. Use the asset name in
+`Image (src: "anim")`. `ModuleResourcesPlugin` drives playback from the app
+clock. For explicit timing, call `MirvmAppExt::advance_frames` with a duration
+in nanoseconds. A `play_count` of zero loops indefinitely. Finite sequences
+hold the final frame.
 
 ## Loading, hot-reloading, and mounting in an `App` {#mounting}
 

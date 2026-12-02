@@ -24,7 +24,7 @@ use mirui::surface::Surface;
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::layout::Padding;
 use mirui::ui::property::{apply_to_world, prop};
-use mirui::ui::widgets::{Icon, ImageSource, Text};
+use mirui::ui::widgets::{Icon, Image, ImageSource, Text};
 use mirui::ui::{Children, LayoutAxis, LayoutDependency, NamedId, Style, despawn_subtree};
 use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
@@ -36,6 +36,7 @@ use crate::exec::{
 use crate::format::{
     BlueprintOp, BundleAssetKind, MAX_LOCALS, ModuleView, VerifyLimits, verify_module,
 };
+use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
 use crate::model::{DynamicModelSlot, ModelSlotId};
 use crate::resources::Module;
@@ -111,6 +112,7 @@ struct ScopedAssets {
     font_tokens: Vec<String>,
     image_tokens: Vec<String>,
     vector_assets: Vec<(String, Option<PathId>, Path)>,
+    frames: Vec<(String, BundledPlayback)>,
 }
 
 impl ScopedAssets {
@@ -120,6 +122,7 @@ impl ScopedAssets {
             font_tokens: Vec::new(),
             image_tokens: Vec::new(),
             vector_assets: Vec::new(),
+            frames: Vec::new(),
         }
     }
 
@@ -147,13 +150,24 @@ impl ScopedAssets {
         }
         if let Some(images) = world.resource::<ResourceManager<Texture<'static>>>() {
             for token in self.image_tokens.drain(..) {
-                let retained = keep.is_some_and(|k| k.image_tokens.iter().any(|t| t == &token));
-                if !retained {
+                let retained = keep.is_some_and(|k| {
+                    k.image_tokens.iter().any(|t| t == &token)
+                        || k.frames.iter().any(|(t, _)| t == &token)
+                });
+                if !retained && images.resident(&token).is_none() {
                     images.remove_token(&token);
                 }
             }
         } else {
             self.image_tokens.clear();
+        }
+        for (name, playback) in self.frames.drain(..) {
+            if let Some(images) = world.resource::<ResourceManager<Texture<'static>>>()
+                && playback.is_registered(images, &name)
+            {
+                images.remove_token(&name);
+                invalidate_image_token(world, &name);
+            }
         }
         if let Some(paths) = world.resource_mut::<PathStore>() {
             for (_, path_id, _) in self.vector_assets.drain(..) {
@@ -921,6 +935,26 @@ impl VmRuntime {
     pub fn unmount(world: &mut World, mount_id: MountId) -> bool {
         Self::with_runtime_checked(world, false, |rt, world| {
             Ok(rt.unmount_inner(world, mount_id))
+        })
+        .unwrap_or(false)
+    }
+
+    /// Advances bundled frame timelines and reports whether any texture changed.
+    pub fn advance_frames(world: &mut World, dt_ns: u64) -> bool {
+        Self::with_runtime_checked(world, false, |rt, world| {
+            let mut changed = false;
+            for module in &mut rt.modules {
+                for (token, playback) in &mut module.assets.frames {
+                    let Some(images) = world.resource::<ResourceManager<Texture<'static>>>() else {
+                        continue;
+                    };
+                    if playback.advance(images, token, dt_ns) {
+                        changed = true;
+                        invalidate_image_token(world, token);
+                    }
+                }
+            }
+            Ok(changed)
         })
         .unwrap_or(false)
     }
@@ -2156,6 +2190,11 @@ enum DecodedBundleAsset {
         name: String,
         texture: Texture<'static>,
     },
+    Frames {
+        name: String,
+        playback: alloc::boxed::Box<BundledPlayback>,
+        texture: Texture<'static>,
+    },
     Vector {
         name: String,
         path: Path,
@@ -2235,6 +2274,18 @@ fn decode_bundle_assets(
                     texture,
                 });
             }
+            BundleAssetKind::Frames => {
+                let frames = chunk
+                    .frames(&mirx::reader::PayloadLimits::EMBEDDED)
+                    .map_err(|_| VmError::AssetLoadFailed)?
+                    .ok_or(VmError::AssetLoadFailed)?;
+                let (playback, texture) = BundledPlayback::load(frames)?;
+                decoded.push(DecodedBundleAsset::Frames {
+                    name: String::from(name),
+                    playback: alloc::boxed::Box::new(playback),
+                    texture,
+                });
+            }
             BundleAssetKind::Vector => {
                 let ops = decode_scene(chunk.payload()).map_err(|_| VmError::AssetLoadFailed)?;
                 let mut cmds = Vec::new();
@@ -2280,19 +2331,18 @@ fn install_decoded_bundle_assets(
                 }
             }
             DecodedBundleAsset::Image { name, texture } => {
-                if world
-                    .resource::<ResourceManager<Texture<'static>>>()
-                    .is_none()
-                {
-                    let fallback =
-                        Texture::from_vec(alloc::vec![0u8; 4], 1, 1, ColorFormat::RGBA8888)
-                            .expect("1x1 transparent fallback");
-                    world.insert_resource(ResourceManager::new(MaxSize::Unbound, fallback));
-                }
-                if let Some(images) = world.resource::<ResourceManager<Texture<'static>>>() {
-                    images.add_static(Cow::Owned(name.clone()), texture);
-                    scoped.image_tokens.push(name);
-                }
+                ensure_bundle_texture_manager(world).add_static(name.clone(), texture);
+                invalidate_image_token(world, &name);
+                scoped.image_tokens.push(name);
+            }
+            DecodedBundleAsset::Frames {
+                name,
+                playback,
+                texture,
+            } => {
+                ensure_bundle_texture_manager(world).add_resident(name.clone(), texture);
+                invalidate_image_token(world, &name);
+                scoped.frames.push((name, *playback));
             }
             DecodedBundleAsset::Vector { name, path } => {
                 let path_id = world
@@ -2302,6 +2352,28 @@ fn install_decoded_bundle_assets(
             }
         }
     }
+}
+
+fn ensure_bundle_texture_manager(world: &mut World) -> &ResourceManager<Texture<'static>> {
+    if world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .is_none()
+    {
+        let fallback = Texture::from_static(&[0; 4], 1, 1, ColorFormat::RGBA8888)
+            .expect("1x1 transparent fallback");
+        world.insert_resource(ResourceManager::new(MaxSize::Unbound, fallback));
+    }
+    world.resource().expect("bundle texture manager installed")
+}
+
+fn invalidate_image_token(world: &mut World, token: &str) {
+    world.for_each_stable::<Image>(|world, entity| {
+        if matches!(world.get::<Image>(entity).map(|image| &image.src),
+            Some(ImageSource::Texture(source)) if source.as_ref() == token)
+        {
+            world.invalidate_visual(entity);
+        }
+    });
 }
 
 /// High-level [`App`] extension methods for instantiating, hot-reloading, and
@@ -2314,6 +2386,8 @@ pub trait MirvmAppExt {
     fn instantiate_module(&mut self, module: &Module) -> Result<ModuleId, VmError>;
     fn reload_module(&mut self, module_id: ModuleId, new_module: &Module) -> Result<(), VmError>;
     fn unload_module(&mut self, module_id: ModuleId) -> bool;
+    /// Advances bundled frame timelines by an explicit duration in nanoseconds.
+    fn advance_frames(&mut self, dt_ns: u64) -> bool;
     fn module_id(&mut self, token: &str) -> Option<ModuleId>;
     fn reload_module_token(&mut self, token: &str) -> Result<(), mirui::core::resource::LoadError>;
     fn call_module_fn(
@@ -2344,6 +2418,10 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
 
     fn unload_module(&mut self, module_id: ModuleId) -> bool {
         VmRuntime::unload(&mut self.world, module_id)
+    }
+
+    fn advance_frames(&mut self, dt_ns: u64) -> bool {
+        VmRuntime::advance_frames(&mut self.world, dt_ns)
     }
 
     fn module_id(&mut self, token: &str) -> Option<ModuleId> {

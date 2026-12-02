@@ -21,6 +21,7 @@ use crate::core::resource::probe::HasProbe;
 /// is type-erased here so `Entry` stays usable for `T: !HasProbe` too.
 pub(crate) enum Entry<T: 'static> {
     Static(T),
+    Resident(Handle<T>),
     Factory(Box<dyn FnOnce() -> Option<T>>),
     FactoryWithProbe {
         probe: Box<dyn Any>,
@@ -40,7 +41,7 @@ pub(crate) enum EntryKind {
 impl<T: 'static> Entry<T> {
     pub(crate) fn kind(&self) -> EntryKind {
         match self {
-            Entry::Static(_) => EntryKind::Static,
+            Entry::Static(_) | Entry::Resident(_) => EntryKind::Static,
             Entry::Factory(_) => EntryKind::Factory,
             Entry::FactoryWithProbe { .. } => EntryKind::FactoryWithProbe,
         }
@@ -130,6 +131,11 @@ impl<T: HasSize + 'static> ManagerInner<T> {
 
     pub(super) fn visit_resident(&self, mut visit: impl FnMut(&T)) {
         visit(&self.fallback);
+        for entry in self.by_token.values() {
+            if let Entry::Resident(value) = entry {
+                visit(value);
+            }
+        }
         for (_, value) in self.values.iter() {
             visit(value.get());
         }
@@ -227,8 +233,16 @@ impl<T: HasSize + 'static> ManagerInner<T> {
 
     // ---- value cache helpers ----
 
+    pub(super) fn resident(&self, token: &str) -> Option<Handle<T>> {
+        match self.by_token.get(token) {
+            Some(Entry::Resident(value)) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn try_acquire_value_clone(&mut self, token: &str) -> Option<Handle<T>> {
-        crate::trace_span!("res.cache_acquire", { self.values.acquire(token) })
+        self.resident(token)
+            .or_else(|| crate::trace_span!("res.cache_acquire", { self.values.acquire(token) }))
     }
 
     pub(crate) fn insert_value(&mut self, token: Cow<'static, str>, value: T) -> Handle<T> {
@@ -368,6 +382,7 @@ pub(crate) fn resolve<T: HasSize + 'static>(
     // Step 3: by_token
     if let Some(entry) = entry_taken {
         let value = match entry {
+            Entry::Resident(_) => unreachable!("resident entries resolve before cache misses"),
             Entry::Static(v) => Some(v),
             Entry::Factory(f) | Entry::FactoryWithProbe { factory: f, .. } => f(),
         };

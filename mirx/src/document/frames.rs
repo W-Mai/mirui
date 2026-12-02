@@ -1,6 +1,7 @@
 #[cfg(test)]
 use super::DocumentState;
 use super::payload::resolve_node_payload;
+use super::raw::{PayloadInput, RawChunkInput, RawChunkPolicy};
 use super::{Document, DocumentChunkRef, EditError};
 use crate::frames::{EncodedFrames, FramesView};
 use crate::payload::image::ImagePayloadError;
@@ -18,6 +19,27 @@ impl<'a> DocumentChunkRef<'a> {
             .map_err(frames_access_resolution_error)?
             .frames_view(&self.document().payload_limits)
             .map_err(Into::into)
+    }
+}
+
+impl<'a> Document<'a> {
+    /// Appends a borrowed FRAMES payload without decoding or re-encoding it.
+    pub fn push_frames_view(&mut self, frames: FramesView<'a>) -> Result<ChunkId, EditError> {
+        self.push_frames_view_with_flags(frames, ChunkFlags::NONE)
+    }
+
+    /// Appends a borrowed FRAMES payload with explicit chunk flags.
+    pub fn push_frames_view_with_flags(
+        &mut self,
+        frames: FramesView<'a>,
+        flags: ChunkFlags,
+    ) -> Result<ChunkId, EditError> {
+        self.push_raw(RawChunkInput {
+            chunk_type: ChunkType::FRAMES,
+            flags,
+            payload: PayloadInput::Borrowed(frames.payload_bytes()),
+            policy: RawChunkPolicy::infer(),
+        })
     }
 }
 

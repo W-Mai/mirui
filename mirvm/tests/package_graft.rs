@@ -407,3 +407,193 @@ fn watched_file_fallback_loads_fallback_then_reloads_from_disk() {
     );
     let _ = std::fs::remove_file(&tmp_path);
 }
+
+fn animation_mrvm() -> Vec<u8> {
+    use mirui_schema::{prop::PropId, widget::WidgetId};
+    use mirvm::format::{BlueprintOp, ExportKind};
+
+    let mut builder = ModuleBuilder::new()
+        .with_module_name("animation")
+        .with_capabilities(CapabilityMask::UI_TREE);
+    let token = builder.add_str("anim");
+    let src = builder.add_const(Val::const_str(token));
+    let size = builder.add_const(Val::dimension_px_fixed(Fixed::from_int(12)));
+    let blueprint = builder.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Image as u16,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::ImageSource as u16,
+            const_idx: src,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Width as u16,
+            const_idx: size,
+        },
+        BlueprintOp::SetConstProp {
+            prop_id: PropId::Height as u16,
+            const_idx: size,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+    let panel = builder.add_function(
+        "panel",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        2,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, blueprint),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    builder.add_export(ExportKind::Compose, "panel", panel, 0);
+    builder.encode()
+}
+
+fn animation_frames(
+    layout: SampleLayout,
+    first: &[u8],
+    last: &[u8],
+) -> mirx::frames::EncodedFrames {
+    use mirx::frames::{FrameSequence, FramesEncoder};
+    let sequence = FrameSequence::new(2, 1000, 40).unwrap().with_play_count(2);
+    let color = if layout == SampleLayout::A8 {
+        ColorDescription::NONE
+    } else {
+        ColorDescription::SRGB
+    };
+    let surface = SurfaceDescriptor::new(2, 1, layout, color).unwrap();
+    let mut encoder = FramesEncoder::new(sequence, surface)
+        .unwrap()
+        .with_input_alignment(mirx::types::ByteAlignment::new(64).unwrap())
+        .unwrap();
+    encoder.push(first).unwrap();
+    encoder.push_with_duration(last, 60).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn frames_graft_playback_completion_reload_and_unload() {
+    use mirui::surface::FramebufferAccess;
+    use mirui::types::Color;
+    use mirvm::BundleFrames;
+
+    let red = [255, 0, 0, 255, 255, 0, 0, 255];
+    let green = [0, 255, 0, 255, 0, 255, 0, 255];
+    let encoded = animation_frames(SampleLayout::RGBA8888, &red, &green);
+    let payload = encoded.payload().to_vec();
+    let mut source = Document::new();
+    source
+        .push_frames_with_flags(encoded, ChunkFlags::CRITICAL)
+        .unwrap();
+    let source = source.encode(&EncodeOptions::new()).unwrap();
+    let original = Reader::open(&source).unwrap().chunks().next().unwrap();
+    let view = original.frames(&PayloadLimits::EMBEDDED).unwrap().unwrap();
+
+    let mut graft = Document::new();
+    graft
+        .push_frames_view_with_flags(view, original.flags())
+        .unwrap();
+    let graft = graft.encode(&EncodeOptions::new()).unwrap();
+    let graft = Reader::open(&graft).unwrap().chunks().next().unwrap();
+    assert_eq!(graft.payload(), payload);
+    assert_eq!(graft.flags(), original.flags());
+
+    let bytes = ModulePackage::new(animation_mrvm())
+        .with_frames(
+            "anim",
+            BundleFrames::from(view).with_flags(original.flags()),
+        )
+        .encode_mirx()
+        .unwrap();
+    assert_eq!(inspect_mirx(&bytes).unwrap().bundle_asset_count, 1);
+    let bundled = Reader::open(&bytes).unwrap().chunks().nth(1).unwrap();
+    assert_eq!(bundled.payload(), payload);
+    assert_eq!(bundled.flags(), ChunkFlags::CRITICAL);
+    bundled.frames(&PayloadLimits::EMBEDDED).unwrap().unwrap();
+
+    let mut app = App::headless(20, 20);
+    app.with_widget(mirui::ui::widgets::image::view());
+    let root = app.spawn_root().id();
+    let manager = ResourceManager::new(
+        mirui::core::cache::MaxSize::Bytes(0),
+        Texture::from_static(&[0; 4], 1, 1, mirui::render::texture::ColorFormat::RGBA8888).unwrap(),
+    );
+    app.world.insert_resource(manager);
+    let module = Module::from_mirx(Rc::from(bytes)).unwrap();
+    let module_id = app.instantiate_module(&module).unwrap();
+    VmRuntime::mount(&mut app.world, root, module_id, "panel", &[]).unwrap();
+    fn pixel<B: FramebufferAccess>(app: &mut App<B>) -> Color {
+        app.step();
+        app.backend
+            .framebuffer()
+            .read_pixels()
+            .unwrap()
+            .get_pixel(2, 2)
+    }
+    assert_eq!(pixel(&mut app), Color::rgb(255, 0, 0));
+    assert!(!app.advance_frames(39_999_999));
+    {
+        let texture = app
+            .world
+            .resource::<ResourceManager<Texture<'static>>>()
+            .unwrap()
+            .resolve("anim");
+        let guard = texture.read_pixels().unwrap();
+        assert!(!app.advance_frames(1));
+        assert_eq!(guard.get_pixel(0, 0), Color::rgb(255, 0, 0));
+    }
+    assert!(app.advance_frames(0));
+    assert_eq!(pixel(&mut app), Color::rgb(0, 255, 0));
+    assert!(app.advance_frames(60_000_000));
+    assert_eq!(pixel(&mut app), Color::rgb(255, 0, 0));
+    assert!(app.advance_frames(100_000_000));
+    assert_eq!(pixel(&mut app), Color::rgb(0, 255, 0));
+    assert!(!app.advance_frames(u64::MAX));
+
+    let replacement = ModulePackage::new(animation_mrvm())
+        .with_frames(
+            "anim",
+            animation_frames(SampleLayout::RGBA8888, &green, &red),
+        )
+        .encode_mirx()
+        .unwrap();
+    let replacement = Module::from_mirx(Rc::from(replacement)).unwrap();
+    app.reload_module(module_id, &replacement).unwrap();
+    assert_eq!(pixel(&mut app), Color::rgb(0, 255, 0));
+    app.add_plugin(ModuleResourcesPlugin::new());
+    app.world.insert_resource(mirui::ecs::MonoClock::manual(0));
+    assert_eq!(pixel(&mut app), Color::rgb(0, 255, 0));
+    app.world
+        .resource_mut::<mirui::ecs::MonoClock>()
+        .unwrap()
+        .advance_ms(40);
+    assert_eq!(pixel(&mut app), Color::rgb(255, 0, 0));
+
+    assert!(app.unload_module(module_id));
+    assert!(!app.advance_frames(100_000_000));
+    let images = app
+        .world
+        .resource::<ResourceManager<Texture<'static>>>()
+        .unwrap();
+    assert_eq!(images.resolve("anim").width(), 1);
+}
+
+#[test]
+fn frames_pack_rejects_unsupported_layout_and_shared_image_name() {
+    let unsupported = animation_frames(SampleLayout::A8, &[0, 0], &[255, 255]);
+    assert!(matches!(
+        ModulePackage::new(animation_mrvm()).with_frames("anim", unsupported).encode_mirx(),
+        Err(PackageError::InvalidFrames(name)) if name == "anim"
+    ));
+    let frames = animation_frames(SampleLayout::RGBA8888, &[0; 8], &[255; 8]);
+    let image = ImageAsset::new(1, 1, ColorFormat::RGBA8888, 4, Cow::Borrowed(&[0; 4]));
+    assert!(matches!(
+        ModulePackage::new(animation_mrvm()).with_frames("anim", frames)
+            .with_image("anim", image).encode_mirx(),
+        Err(PackageError::DuplicateAsset(name)) if name == "anim"
+    ));
+}

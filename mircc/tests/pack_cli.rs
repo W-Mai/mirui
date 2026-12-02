@@ -161,6 +161,246 @@ fn default_font_mirx_bytes() -> Vec<u8> {
     include_bytes!("../../src/render/font/assets/default.mirx").to_vec()
 }
 
+const ANIMATION_RS: &[u8] = br#"
+#[compose(export)]
+pub fn panel() {
+    ui! { Image (src: "anim", frame: (12, 12)) }
+}
+"#;
+
+fn animation_manifest(asset: &str) -> String {
+    format!("[module]\nentry = \"panel.rs\"\n[assets.frames.anim]\n{asset}\n")
+}
+
+fn animation_mirx() -> Vec<u8> {
+    use mirx::frames::{FrameSequence, FramesEncoder};
+    let sequence = FrameSequence::new(2, 1000, 50).unwrap();
+    let surface =
+        SurfaceDescriptor::new(1, 1, SampleLayout::RGBA8888, ColorDescription::SRGB).unwrap();
+    let mut encoder = FramesEncoder::new(sequence, surface).unwrap();
+    encoder.push(&[255, 0, 0, 255]).unwrap();
+    encoder.push(&[0, 255, 0, 255]).unwrap();
+    let mut doc = Document::new();
+    let id = doc
+        .push_frames_with_flags(encoder.finish().unwrap(), ChunkFlags::CRITICAL)
+        .unwrap();
+    doc.set_primary(id).unwrap();
+    doc.encode(&EncodeOptions::new()).unwrap()
+}
+
+fn assert_animation_rendered(bytes: Vec<u8>) {
+    use mirui::surface::FramebufferAccess;
+    use mirui::types::Color;
+    use mirvm::MirvmAppExt;
+
+    assert_eq!(inspect_mirx(&bytes).unwrap().bundle_asset_count, 1);
+    let module = Module::from_mirx(Rc::from(bytes)).unwrap();
+    let mut app = App::headless(16, 16);
+    app.with_widget(mirui::ui::widgets::image::view());
+    let root = app.spawn_root().id();
+    let module_id = app.instantiate_module(&module).unwrap();
+    VmRuntime::mount(&mut app.world, root, module_id, "panel", &[]).unwrap();
+    app.step();
+    assert_eq!(
+        app.backend
+            .framebuffer()
+            .read_pixels()
+            .unwrap()
+            .get_pixel(2, 2),
+        Color::rgb(255, 0, 0)
+    );
+    assert!(app.advance_frames(50_000_000));
+    app.step();
+    assert_eq!(
+        app.backend
+            .framebuffer()
+            .read_pixels()
+            .unwrap()
+            .get_pixel(2, 2),
+        Color::rgb(0, 255, 0)
+    );
+}
+
+#[test]
+fn frames_manifest_and_direct_cli_graft_deterministically() {
+    let ws = TempWorkspace::new("frames-mirx");
+    let entry = ws.write("panel.rs", ANIMATION_RS);
+    let mut source = animation_mirx();
+    let frames = ws.write("anim.mirx", &source);
+    let manifest = ws.write(
+        "mirvm.toml",
+        animation_manifest("mirx = \"anim.mirx\"").as_bytes(),
+    );
+    let output = ws.path("packed.mirx");
+    let pack = |args: &[&str]| {
+        let result = Command::new(mircc_bin())
+            .arg("pack")
+            .args(args)
+            .arg("--out-mirx")
+            .arg(&output)
+            .arg("--no-bind")
+            .env("PATH", "")
+            .env_remove("MIRCC_ICU")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        std::fs::read(&output).unwrap()
+    };
+    let bytes = pack(&[manifest.to_str().unwrap()]);
+    assert_eq!(bytes, pack(&[manifest.to_str().unwrap()]));
+    assert_eq!(
+        bytes,
+        pack(&[
+            entry.to_str().unwrap(),
+            "--frames",
+            &format!("anim={}", frames.display())
+        ])
+    );
+    fn read(bytes: &[u8]) -> mirx::ChunkRef<'_> {
+        mirx::Reader::open(bytes)
+            .unwrap()
+            .chunks()
+            .find(|c| c.chunk_type() == mirx::ChunkType::FRAMES)
+            .unwrap()
+    }
+    assert_eq!(read(&bytes).payload(), read(&source).payload());
+    assert_eq!(read(&bytes).flags(), read(&source).flags());
+    assert_animation_rendered(bytes);
+
+    let mut doc = Document::new();
+    let view = read(&source)
+        .frames(&mirx::reader::PayloadLimits::EMBEDDED)
+        .unwrap()
+        .unwrap();
+    doc.push_frames_view(view).unwrap();
+    doc.push_frames_view(view).unwrap();
+    source = doc.encode(&EncodeOptions::new()).unwrap();
+    ws.write("anim.mirx", &source);
+    assert!(matches!(
+        pack_manifest(&manifest, &PackOptions::default()),
+        Err(PackError::AssetContainer { message, .. }) if message.contains("found 2")
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn mock_icu_frames_flags_cache_and_validation() {
+    let ws = TempWorkspace::new("frames-mock");
+    ws.write("panel.rs", ANIMATION_RS);
+    ws.write("anim.gif", b"mock animation");
+    let (icu_bin, log, _) = write_mock_icu(&ws, "icu frames mock");
+    let settings = "src = \"anim.gif\"\nformat = \"rgba8888\"\ntimebase = 1000\ndefault_duration = 50\nplay_count = 2\nmax_delta_frames = 3\ntile = \"4x5\"\ninput_align = 32\nquality = 85";
+    let manifest = ws.write("mirvm.toml", animation_manifest(settings).as_bytes());
+    let options = PackOptions {
+        icu_bin: Some(icu_bin),
+        ..PackOptions::default()
+    };
+    let output = pack_manifest(&manifest, &options).unwrap();
+    assert_eq!((output.icu_invocations, output.cache_hits), (1, 0));
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(logged.starts_with("encode-frames "));
+    assert!(logged.contains("anim.gif -O "));
+    assert!(logged.contains("/out.mirx -r --format rgba8888 --timebase 1000 --default-duration 50 --play-count 2 --max-delta-frames 3 --tile 4x5 --input-align 32 --quality 85"));
+    let offline = PackOptions {
+        offline: true,
+        ..options.clone()
+    };
+    let output = pack_manifest(&manifest, &offline).unwrap();
+    assert_eq!((output.icu_invocations, output.cache_hits), (0, 1));
+
+    ws.write(
+        "mirvm.toml",
+        animation_manifest(&settings.replace("quality = 85", "quality = 86")).as_bytes(),
+    );
+    assert!(matches!(
+        pack_manifest(&manifest, &offline),
+        Err(PackError::OfflineCacheMiss { .. })
+    ));
+    assert_eq!(
+        pack_manifest(&manifest, &options).unwrap().icu_invocations,
+        1
+    );
+    ws.write("anim.gif", b"changed content");
+    assert!(matches!(
+        pack_manifest(&manifest, &offline),
+        Err(PackError::OfflineCacheMiss { .. })
+    ));
+    let failure = Command::new(mircc_bin())
+        .arg("pack")
+        .arg(&manifest)
+        .arg("--icu")
+        .arg(options.icu_bin.as_ref().unwrap())
+        .env("MOCK_ICU_MODE", "fail")
+        .output()
+        .unwrap();
+    assert!(!failure.status.success());
+    let stderr = String::from_utf8_lossy(&failure.stderr);
+    assert!(
+        stderr.contains("42") && stderr.contains("simulated icu failure"),
+        "{stderr}"
+    );
+
+    for asset in [
+        "",
+        "src = \"anim.gif\"\nmirx = \"anim.mirx\"",
+        "mirx = \"anim.mirx\"\nplay_count = 0",
+        "src = \"anim.gif\"\nformat = \"i1\"",
+        "src = \"anim.gif\"\ntimebase = 1000001",
+        "src = \"anim.gif\"\ndefault_duration = 0",
+        "src = \"anim.gif\"\ntile = \"0x4\"",
+        "src = \"anim.gif\"\ninput_align = 3",
+        "src = \"anim.gif\"\nquality = 0",
+        "src = \"anim.gif\"\nunknown = 0",
+    ] {
+        ws.write("mirvm.toml", animation_manifest(asset).as_bytes());
+        assert!(
+            matches!(
+                pack_manifest(&manifest, &options),
+                Err(PackError::Manifest(_))
+            ),
+            "{asset}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires a real icu binary with encode-frames via MIRCC_ICU or PATH"]
+fn real_icu_two_frame_gif_pack_and_headless_render() {
+    let ws = TempWorkspace::new("real-icu-frames");
+    ws.write("panel.rs", ANIMATION_RS);
+    let mut gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\xff\x00".to_vec();
+    for codes in [0x44, 0x4c] {
+        gif.extend_from_slice(b"\x21\xf9\x04\x04\x05\x00\x00\x00");
+        gif.extend_from_slice(b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00");
+        gif.extend_from_slice(&[2, 2, codes, 1, 0]);
+    }
+    gif.push(0x3b);
+    ws.write("anim.gif", &gif);
+    let manifest = ws.write(
+        "mirvm.toml",
+        animation_manifest("src = \"anim.gif\"").as_bytes(),
+    );
+    let output = ws.path("packed.mirx");
+    let result = Command::new(mircc_bin())
+        .arg("pack")
+        .arg(&manifest)
+        .arg("--out-mirx")
+        .arg(&output)
+        .arg("--no-bind")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_animation_rendered(std::fs::read(output).unwrap());
+}
+
 fn mircc_bin() -> &'static str {
     env!("CARGO_BIN_EXE_mircc")
 }
@@ -350,6 +590,7 @@ fn write_mock_icu(ws: &TempWorkspace, version: &str) -> (PathBuf, PathBuf, PathB
     let fixture_img = ws.write("fixtures/img.mirx", &rle_image_mirx_bytes());
     let fixture_vec = ws.write("fixtures/vec.mirx", &vector_mirx_bytes());
     let fixture_font = ws.write("fixtures/font.mirx", &default_font_mirx_bytes());
+    let fixture_frames = ws.write("fixtures/frames.mirx", &animation_mirx());
     let log_file = ws.path("mock_icu.log");
     let charset_capture = ws.path("captured_charset.txt");
     let script_path = ws.path("mock_icu.sh");
@@ -371,7 +612,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -O) out_dir="$2"; shift 2 ;;
     --charset-file) charset_file="$2"; shift 2 ;;
-    -F|--output-color-format|--mirx-coding|--mirx-quality|--output-stride-align|--dither|--size|--format|--bit-depth|--spread|--min-ppem|--max-ppem) shift 2 ;;
+    -F|--output-color-format|--mirx-coding|--mirx-quality|--output-stride-align|--dither|--size|--format|--bit-depth|--spread|--min-ppem|--max-ppem|--timebase|--default-duration|--play-count|--max-delta-frames|--tile|--input-align|--quality) shift 2 ;;
     -r|--override-output) shift ;;
     *) if [ -z "$src" ]; then src="$1"; fi; shift ;;
   esac
@@ -396,6 +637,8 @@ if [ "$sub" = "bake-font" ]; then
     cp "$charset_file" "{charset_capture}"
   fi
   cp "{fixture_font}" "$out_dir/baked_font.mirx"
+elif [ "$sub" = "encode-frames" ]; then
+  cp "{fixture_frames}" "$out_dir"
 elif [ "$sub" = "convert" ]; then
   case "$src" in
     *.svg) cp "{fixture_vec}" "$out_dir/out_vec.mirx" ;;
@@ -409,6 +652,7 @@ fi
         fixture_font = fixture_font.display(),
         fixture_vec = fixture_vec.display(),
         fixture_img = fixture_img.display(),
+        fixture_frames = fixture_frames.display(),
     );
 
     std::fs::write(&script_path, script).unwrap();

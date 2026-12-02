@@ -36,6 +36,8 @@ pub struct AssetsSection {
     pub vectors: BTreeMap<String, VectorAssetSpec>,
     #[serde(default)]
     pub fonts: BTreeMap<String, FontAssetSpec>,
+    #[serde(default)]
+    pub frames: BTreeMap<String, FramesAssetSpec>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -55,6 +57,83 @@ pub struct ImageAssetSpec {
 pub struct VectorAssetSpec {
     pub mirx: Option<PathBuf>,
     pub src: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FramesAssetSpec {
+    pub mirx: Option<PathBuf>,
+    pub src: Option<PathBuf>,
+    pub format: Option<String>,
+    pub timebase: Option<u32>,
+    pub default_duration: Option<u32>,
+    pub play_count: Option<u32>,
+    pub max_delta_frames: Option<u16>,
+    pub tile: Option<String>,
+    pub input_align: Option<u32>,
+    pub quality: Option<u8>,
+}
+
+impl FramesAssetSpec {
+    pub(crate) fn options(&self) -> [(&'static str, Option<String>); 8] {
+        [
+            ("--format", self.format.clone()),
+            ("--timebase", self.timebase.map(|v| v.to_string())),
+            (
+                "--default-duration",
+                self.default_duration.map(|v| v.to_string()),
+            ),
+            ("--play-count", self.play_count.map(|v| v.to_string())),
+            (
+                "--max-delta-frames",
+                self.max_delta_frames.map(|v| v.to_string()),
+            ),
+            ("--tile", self.tile.clone()),
+            ("--input-align", self.input_align.map(|v| v.to_string())),
+            ("--quality", self.quality.map(|v| v.to_string())),
+        ]
+    }
+
+    fn validate(&self, name: &str) -> Result<(), PackError> {
+        let invalid = |message: &str| PackError::Manifest(format!("frames `{name}` {message}"));
+        if self.mirx.is_some() == self.src.is_some() {
+            return Err(invalid("must specify exactly one of `mirx` or `src`"));
+        }
+        if self.mirx.is_some() && self.options().iter().any(|(_, value)| value.is_some()) {
+            return Err(invalid("cannot specify transcoding options with `mirx`"));
+        }
+        if let Some(format) = self.format.as_deref()
+            && !matches!(
+                format,
+                "rgb565" | "rgb565-swapped" | "rgb888" | "xrgb8888" | "rgba8888" | "bgra8888"
+            )
+        {
+            return Err(invalid("has unsupported `format`"));
+        }
+        if self.timebase.is_some_and(|v| !(1..=1_000_000).contains(&v)) {
+            return Err(invalid("`timebase` must be in 1..=1000000"));
+        }
+        if self.default_duration == Some(0) {
+            return Err(invalid("`default_duration` must be positive"));
+        }
+        if self.tile.as_deref().is_some_and(|tile| {
+            !tile.eq_ignore_ascii_case("none")
+                && !tile.split_once(['x', 'X']).is_some_and(|(w, h)| {
+                    [w, h].iter().all(|v| v.parse::<u32>().is_ok_and(|v| v > 0))
+                })
+        }) {
+            return Err(invalid(
+                "`tile` must be WIDTHxHEIGHT with positive dimensions or none",
+            ));
+        }
+        if self.input_align.is_some_and(|v| !v.is_power_of_two()) {
+            return Err(invalid("`input_align` must be a power of two"));
+        }
+        if self.quality.is_some_and(|v| !(1..=100).contains(&v)) {
+            return Err(invalid("`quality` must be in 1..=100"));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -97,6 +176,9 @@ impl Manifest {
         for (name, spec) in &self.assets.vectors {
             spec.validate(name)?;
         }
+        for (name, spec) in &self.assets.frames {
+            spec.validate(name)?;
+        }
         for (name, spec) in &self.assets.fonts {
             spec.validate(name)?;
         }
@@ -107,6 +189,7 @@ impl Manifest {
         self.assets.images.values().any(|s| s.src.is_some())
             || self.assets.vectors.values().any(|s| s.src.is_some())
             || self.assets.fonts.values().any(|s| s.src.is_some())
+            || self.assets.frames.values().any(|s| s.src.is_some())
     }
 }
 

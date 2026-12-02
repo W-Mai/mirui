@@ -3,7 +3,7 @@
 use super::texture::{MirxLoadError, MirxTextureOptions, Texture, TextureMeta, map_mirx_format};
 use mirx::frames::{
     FrameDecodeError, FramePosition, FrameSession, FrameTimeline, FramesError, FramesPlaybackPlan,
-    PlaybackStorage,
+    FramesView, PlaybackStorage,
 };
 
 /// Failure while opening, planning, or presenting a MIRX frame sequence.
@@ -73,16 +73,30 @@ impl<'source> MirxFramesPlan<'source> {
         options: MirxTextureOptions,
         group_slots: &mut [Option<mirx::image::UnitGroup<'source>>],
     ) -> Result<Self, MirxFramesError> {
-        let request = options.decode_request();
-        request
-            .validate_reconstruction()
-            .map_err(FrameDecodeError::Request)?;
         let reader = mirx::Reader::open(bytes)?;
         let primary = reader.primary()?.ok_or(MirxFramesError::NoFramesChunk)?;
         let frames = primary
             .frames(&options.limits())?
             .ok_or(MirxFramesError::NoFramesChunk)?;
+        Self::from_frames_view(frames, options, group_slots)
+    }
+
+    /// Preflights a FRAMES view using caller-owned group slots.
+    pub fn from_frames_view(
+        frames: FramesView<'source>,
+        options: MirxTextureOptions,
+        group_slots: &mut [Option<mirx::image::UnitGroup<'source>>],
+    ) -> Result<Self, MirxFramesError> {
+        let meta = Self::texture_meta(frames)?;
+        let inner =
+            frames.playback_plan_for(options.decode_request(), options.limits(), group_slots)?;
+        Ok(Self { inner, meta })
+    }
+
+    /// Validates the sequence's render layout and returns its texture metadata.
+    fn texture_meta(frames: FramesView<'_>) -> Result<TextureMeta, MirxFramesError> {
         let surface = frames.surface();
+
         if surface.plane_count() != 1 {
             return Err(MirxFramesError::UnsupportedLayout(surface.sample_layout()));
         }
@@ -91,7 +105,7 @@ impl<'source> MirxFramesPlan<'source> {
             .color_format()
             .ok_or(MirxFramesError::UnsupportedLayout(surface.sample_layout()))?;
         let format = map_mirx_format(source_format)?;
-        let meta = TextureMeta {
+        Ok(TextureMeta {
             width: surface
                 .width()
                 .try_into()
@@ -101,9 +115,12 @@ impl<'source> MirxFramesPlan<'source> {
                 .try_into()
                 .map_err(|_| MirxFramesError::DimensionOverflow)?,
             format,
-        };
-        let inner = frames.playback_plan_for(request, options.limits(), group_slots)?;
-        Ok(Self { inner, meta })
+        })
+    }
+
+    /// Retains the encoded payload and the validated playback requirements.
+    pub fn to_owned_playback(self) -> mirx::frames::OwnedFramesPlaybackPlan {
+        self.inner.to_owned()
     }
 
     pub const fn meta(self) -> TextureMeta {
@@ -218,6 +235,11 @@ impl MirxFramesSession<'_, '_> {
 
     pub const fn output_sync(&self) -> mirx::image::CacheSync {
         self.inner.output_sync()
+    }
+
+    /// Saves the decoder position for the same canvas and backup.
+    pub const fn cursor(&self) -> mirx::frames::FrameCursor {
+        self.inner.cursor()
     }
 
     pub fn reset(&mut self) {

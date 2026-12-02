@@ -123,12 +123,15 @@ pub struct AlignedBytes {
 }
 
 impl AlignedBytes {
-    pub(crate) fn zeroed(len: usize, alignment: usize) -> Option<Self> {
+    /// Allocates zero-filled storage with the requested base alignment.
+    pub fn zeroed(len: usize, alignment: usize) -> Option<Self> {
         if alignment == 0 || !alignment.is_power_of_two() {
             return None;
         }
         let storage_len = len.checked_add(alignment - 1)?;
-        let storage = alloc::vec![0; storage_len];
+        let mut storage = Vec::new();
+        storage.try_reserve_exact(storage_len).ok()?;
+        storage.resize(storage_len, 0);
         let address = storage.as_ptr() as usize;
         let aligned = address.checked_add(alignment - 1)? & !(alignment - 1);
         Some(Self {
@@ -226,6 +229,7 @@ enum TexBuf<'a> {
         _allocation: crate::render::budget::Allocation,
     },
     Aligned(AlignedBytes),
+    Shared(SharedTexturePixels),
     Native(alloc::boxed::Box<native::NativeTexture>),
     Mapped(alloc::boxed::Box<source::MappedTexture>),
     Decoded(alloc::boxed::Box<decoded::DecodedTexture>),
@@ -238,9 +242,11 @@ impl TexBuf<'_> {
             Self::Mut(s) => Some(s),
             Self::Owned(v) | Self::BudgetedOwned { bytes: v, .. } => Some(v),
             Self::Aligned(v) => Some(v.as_slice()),
-            Self::Native(_) | Self::Decoded(_) | Self::Indexed(..) | Self::IndexedAligned(_) => {
-                None
-            }
+            Self::Native(_)
+            | Self::Decoded(_)
+            | Self::Indexed(..)
+            | Self::IndexedAligned(_)
+            | Self::Shared(_) => None,
             Self::Mapped(source) => source.pixels(),
         }
     }
@@ -333,6 +339,7 @@ impl HasSize for Texture<'_> {
             TexBuf::Mut(bytes) => bytes.len(),
             TexBuf::Owned(bytes) | TexBuf::BudgetedOwned { bytes, .. } => bytes.capacity(),
             TexBuf::Aligned(bytes) => bytes.storage.capacity(),
+            TexBuf::Shared(bytes) => bytes.0.capacity,
             TexBuf::Native(native) => native.cache_size(),
             TexBuf::Mapped(source) => source.cache_size(),
             TexBuf::Decoded(source) => source.cache_size(),
@@ -340,7 +347,53 @@ impl HasSize for Texture<'_> {
     }
 }
 
+/// Owned pixels shared between a texture and its producer.
+#[derive(Clone)]
+pub struct SharedTexturePixels(crate::core::threading::Shared<SharedPixelsStorage>);
+
+struct SharedPixelsStorage {
+    bytes: crate::core::threading::State<crate::core::cache::Handle<AlignedBytes>>,
+    len: usize,
+    capacity: usize,
+}
+
+impl SharedTexturePixels {
+    /// Takes ownership of an aligned pixel buffer.
+    pub fn new(bytes: AlignedBytes) -> Self {
+        Self(crate::core::threading::Shared::new(SharedPixelsStorage {
+            len: bytes.len,
+            capacity: bytes.storage.capacity(),
+            bytes: crate::core::threading::State::new(crate::core::cache::Handle::new(bytes)),
+        }))
+    }
+
+    /// Updates pixels when no read guards retain them.
+    pub fn update<R>(&self, write: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
+        let mut bytes = self.0.bytes.try_take().ok()?;
+        Some(write(bytes.get_mut()?.as_mut_slice()))
+    }
+}
+
 impl Texture<'static> {
+    /// Displays shared CPU pixels whose producer can update them between renders.
+    ///
+    /// Pixel guards prevent concurrent writes, and uploads bypass the GPU cache.
+    pub fn from_shared_pixels(
+        bytes: SharedTexturePixels,
+        width: u16,
+        height: u16,
+        format: ColorFormat,
+    ) -> Result<Self, RenderError> {
+        let layout = Self::checked_layout(bytes.0.len, width, height, format)?;
+        Ok(Self::from_layout(TexBuf::Shared(bytes), layout, true))
+    }
+
+    /// Checks whether a texture still displays the producer's pixel buffer.
+    pub fn uses_shared_pixels(&self, bytes: &SharedTexturePixels) -> bool {
+        matches!(&self.buf, TexBuf::Shared(source)
+            if crate::core::threading::Shared::ptr_eq(&source.0, &bytes.0))
+    }
+
     pub(crate) const fn expect_static(
         buf: &'static [u8],
         width: u16,

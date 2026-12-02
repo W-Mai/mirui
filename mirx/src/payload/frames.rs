@@ -32,12 +32,12 @@ pub use encode::{
 pub use frame_map::{FrameCounts, FrameMap, FrameMapError, FrameMapIter};
 pub use keyframes::{KeyframeIndex, KeyframeIndexError, KeyframeIter};
 pub use playback::{
-    FrameDecodeError, FrameDecodePlan, FrameDisposalPlan, FrameSession, FramesPlaybackPlan,
-    PlaybackStorage,
+    FrameCursor, FrameDecodeError, FrameDecodePlan, FrameDisposalPlan, FrameSession,
+    FramesPlaybackPlan, OwnedFramesPlaybackPlan, PlaybackStorage,
 };
 pub use sectioned::{
-    FrameGroupIter, FrameGroups, FramePresentation, FramesAsset, FramesEncodeError, FramesError,
-    FramesView,
+    FrameGroupIter, FrameGroupSlot, FrameGroups, FramePresentation, FramesAsset, FramesEncodeError,
+    FramesError, FramesView,
 };
 pub use selection::{
     CandidateRejection, FrameCandidate, FrameChoice, FramePolicy, FrameSelectionError,

@@ -15,6 +15,7 @@ pub mod builtins;
 pub mod error;
 pub mod exec;
 pub mod format;
+mod frames;
 pub mod linker;
 pub mod model;
 pub mod package;
@@ -27,8 +28,8 @@ pub use format::{CapabilityMask, VerifyLimits, verify_module};
 pub use linker::{HostComposeBridge, HostFnBridge, HostModelBridge, ModuleRegistry};
 pub use model::ModelSlotId;
 pub use package::{
-    BundleFont, BundleImage, BundleVector, InspectReport, ModulePackage, PackageError,
-    inspect_mirx, inspect_mrvm,
+    BundleFont, BundleFrames, BundleImage, BundleVector, InspectReport, ModulePackage,
+    PackageError, inspect_mirx, inspect_mrvm,
 };
 pub use resources::{
     ComposeTarget, Module, ModuleBytes, ModuleLoader, ModuleMeta, ModuleResourcesPlugin,

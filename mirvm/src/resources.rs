@@ -848,6 +848,7 @@ pub struct ModuleResourcesPlugin {
     sources: Vec<SourceBinding>,
     on_sync: Vec<SyncOutcomeCallback>,
     watched_files: file_watcher::WatchList,
+    last_frame_tick_ns: Option<u64>,
 }
 
 impl Default for ModuleResourcesPlugin {
@@ -869,6 +870,7 @@ impl ModuleResourcesPlugin {
             sources: Vec::new(),
             on_sync: Vec::new(),
             watched_files: file_watcher::WatchList::new(),
+            last_frame_tick_ns: None,
         }
     }
 
@@ -1164,6 +1166,12 @@ where
     }
 
     fn on_tick(&mut self, world: &mut World) {
+        let now = world
+            .resource::<mirui::ecs::MonoClock>()
+            .map_or_else(clock_now_ns, mirui::ecs::MonoClock::now_ns);
+        if let Some(last) = self.last_frame_tick_ns.replace(now) {
+            VmRuntime::advance_frames(world, now.saturating_sub(last));
+        }
         poll_watched_files(world);
         ResourcePlugin::poll_manager::<Module>(world);
         sync_all_managed_tokens(world);

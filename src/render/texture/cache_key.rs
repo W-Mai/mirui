@@ -19,7 +19,7 @@ pub(crate) struct TextureKey {
 
 impl TextureKey {
     pub fn cacheable(src: &Texture) -> Option<Self> {
-        (!src.transient).then(|| Self::from(src))
+        (!src.transient && !matches!(&src.buf, super::TexBuf::Shared(_))).then(|| Self::from(src))
     }
 
     pub fn from(src: &Texture) -> Self {

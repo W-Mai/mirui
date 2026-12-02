@@ -83,6 +83,21 @@ impl<T: HasSize + 'static> ResourceManager<T> {
         manager_inner::notify(&self.inner, &token);
     }
 
+    /// Registers a value until explicitly replaced or removed, outside the evictable cache.
+    pub fn add_resident(&self, token: impl Into<Cow<'static, str>>, value: T) {
+        let token = token.into();
+        self.inner
+            .borrow_mut()
+            .insert_entry(token.clone(), Entry::Resident(Handle::new(value)));
+        manager_inner::invalidate_calls(&self.inner, &token);
+        manager_inner::notify(&self.inner, &token);
+    }
+
+    /// Returns an explicitly resident registration without resolving loaders.
+    pub fn resident(&self, token: &str) -> Option<Handle<T>> {
+        self.inner.borrow().resident(token)
+    }
+
     pub fn add_factory(
         &self,
         token: impl Into<Cow<'static, str>>,

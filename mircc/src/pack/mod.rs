@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use mirui::core::i18n::Locale;
 use mirvm::format::{CapabilityMask, VerifyLimits, verify_module};
-use mirvm::{BundleFont, BundleImage, BundleVector, ModulePackage, PackageError};
+use mirvm::{BundleFont, BundleFrames, BundleImage, BundleVector, ModulePackage, PackageError};
 use mirx::reader::PayloadLimits;
 use mirx::{ChunkType, Reader};
 
@@ -40,6 +40,7 @@ pub struct DirectPackRequest {
     pub images: Vec<(String, PathBuf)>,
     pub fonts: Vec<(String, u16, PathBuf)>,
     pub vectors: Vec<(String, PathBuf)>,
+    pub frames: Vec<(String, PathBuf)>,
     pub i18n: Vec<(String, PathBuf)>,
     pub options: PackOptions,
 }
@@ -305,6 +306,21 @@ fn open_bundle_vector<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleVector<'
     Ok(BundleVector::from(vector).with_flags(chunk.flags()))
 }
 
+fn open_bundle_frames<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleFrames<'a>, PackError> {
+    let chunk = open_single_chunk(asset, ChunkType::FRAMES, bytes)?;
+    let frames = chunk
+        .frames(&PayloadLimits::EMBEDDED)
+        .map_err(|err| PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: format!("invalid FRAMES payload: {err:?}"),
+        })?
+        .ok_or_else(|| PackError::AssetContainer {
+            asset: asset.to_string(),
+            message: "missing FRAMES payload".to_string(),
+        })?;
+    Ok(BundleFrames::from(frames).with_flags(chunk.flags()))
+}
+
 /// Pack a declarative `mirvm.toml` manifest into a self-contained `.mirx` module bundle.
 pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOutput, PackError> {
     if opts.no_bind && opts.out_bind.is_some() {
@@ -371,6 +387,21 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
         image_bufs.push((name.clone(), bytes));
     }
 
+    let mut frames_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(manifest.assets.frames.len());
+    for (name, spec) in &manifest.assets.frames {
+        let bytes = if let Some(mirx_rel) = &spec.mirx {
+            let full = resolve_rel(base_dir, mirx_rel);
+            std::fs::read(&full).map_err(|err| PackError::Io {
+                path: full,
+                message: err.to_string(),
+            })?
+        } else {
+            let src_full = resolve_rel(base_dir, spec.src.as_ref().expect("validated src"));
+            icu.encode_frames(name, &src_full, spec)?
+        };
+        frames_bufs.push((name.clone(), bytes));
+    }
+
     let mut vector_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(manifest.assets.vectors.len());
     for (name, spec) in &manifest.assets.vectors {
         let bytes = if let Some(mirx_rel) = &spec.mirx {
@@ -428,6 +459,10 @@ pub fn pack_manifest(manifest_path: &Path, opts: &PackOptions) -> Result<PackOut
     }
     for (name, bytes) in &image_bufs {
         pkg = pkg.with_image(name.clone(), open_bundle_image(name, bytes)?);
+        asset_count += 1;
+    }
+    for (name, bytes) in &frames_bufs {
+        pkg = pkg.with_frames(name.clone(), open_bundle_frames(name, bytes)?);
         asset_count += 1;
     }
     for (name, bytes) in &vector_bufs {
@@ -531,6 +566,14 @@ pub fn pack_direct(req: &DirectPackRequest) -> Result<PackOutput, PackError> {
         })?;
         image_bufs.push((name.clone(), bytes));
     }
+    let mut frames_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.frames.len());
+    for (name, path) in &req.frames {
+        let bytes = std::fs::read(path).map_err(|err| PackError::Io {
+            path: path.clone(),
+            message: err.to_string(),
+        })?;
+        frames_bufs.push((name.clone(), bytes));
+    }
     let mut vector_bufs: Vec<(String, Vec<u8>)> = Vec::with_capacity(req.vectors.len());
     for (name, path) in &req.vectors {
         let bytes = std::fs::read(path).map_err(|err| PackError::Io {
@@ -556,6 +599,10 @@ pub fn pack_direct(req: &DirectPackRequest) -> Result<PackOutput, PackError> {
     }
     for (name, bytes) in &image_bufs {
         pkg = pkg.with_image(name.clone(), open_bundle_image(name, bytes)?);
+        asset_count += 1;
+    }
+    for (name, bytes) in &frames_bufs {
+        pkg = pkg.with_frames(name.clone(), open_bundle_frames(name, bytes)?);
         asset_count += 1;
     }
     for (name, bytes) in &vector_bufs {

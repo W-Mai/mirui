@@ -139,7 +139,7 @@ pub(crate) enum GroupRecords<'a> {
 }
 
 /// Borrowed static-image storage, independent of record serialization.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct GroupSource<'a> {
     pub(crate) surface: SurfaceDescriptor,
     pub(crate) codings: CodingRecords<'a>,

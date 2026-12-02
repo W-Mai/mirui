@@ -37,6 +37,10 @@ pub struct TexturePixels<'a> {
 
 enum PixelBorrow<'a> {
     Direct(&'a [u8]),
+    Shared {
+        owner: Handle<super::AlignedBytes>,
+        range: Range<usize>,
+    },
     Cached {
         owner: Handle<CachedPixels>,
         range: Range<usize>,
@@ -92,6 +96,10 @@ impl<'a> TexturePixels<'a> {
             .ok_or(RenderError::InvalidTexture)?;
         self.bytes = match self.bytes {
             PixelBorrow::Direct(bytes) => PixelBorrow::Direct(&bytes[start..end]),
+            PixelBorrow::Shared { owner, range } => PixelBorrow::Shared {
+                owner,
+                range: range.start + start..range.start + end,
+            },
             PixelBorrow::Cached { owner, range } => PixelBorrow::Cached {
                 owner,
                 range: range.start + start..range.start + end,
@@ -114,6 +122,15 @@ impl<'a> TexturePixels<'a> {
     pub(super) fn new(bytes: &'a [u8], layout: PlaneLayout) -> Self {
         Self {
             bytes: PixelBorrow::Direct(bytes),
+            layout,
+            indexed: None,
+        }
+    }
+
+    pub(super) fn shared(owner: Handle<super::AlignedBytes>, layout: PlaneLayout) -> Self {
+        let range = 0..owner.as_slice().len();
+        Self {
+            bytes: PixelBorrow::Shared { owner, range },
             layout,
             indexed: None,
         }
@@ -176,6 +193,7 @@ impl<'a> TexturePixels<'a> {
     pub fn bytes(&self) -> &[u8] {
         match &self.bytes {
             PixelBorrow::Direct(bytes) => bytes,
+            PixelBorrow::Shared { owner, range } => &owner.as_slice()[range.clone()],
             PixelBorrow::Cached { owner, range } => &owner.bytes[range.clone()],
         }
     }
@@ -569,6 +587,11 @@ impl Texture<'_> {
                 .then_some(layout)
                 .ok_or(RenderError::InvalidTexture);
         }
+        if let TexBuf::Shared(source) = &self.buf {
+            return (source.0.len >= layout.minimum_bytes())
+                .then_some(layout)
+                .ok_or(RenderError::InvalidTexture);
+        }
         if self
             .buf
             .cpu_bytes()
@@ -626,6 +649,14 @@ impl Texture<'_> {
         if let TexBuf::Mapped(source) = &self.buf {
             return source.texture_pixels(layout);
         }
+        if let TexBuf::Shared(source) = &self.buf {
+            let owner = source
+                .0
+                .bytes
+                .try_with(|value| value.clone())
+                .map_err(|_| RenderError::ResourcePending)?;
+            return Ok(TexturePixels::shared(owner, layout));
+        }
         Ok(TexturePixels::new(
             self.buf.cpu_bytes().ok_or(RenderError::InvalidTexture)?,
             layout,
@@ -649,7 +680,8 @@ impl Texture<'_> {
             | super::TexBuf::IndexedAligned(_)
             | super::TexBuf::Native(_)
             | super::TexBuf::Mapped(_)
-            | super::TexBuf::Decoded(_) => {
+            | super::TexBuf::Decoded(_)
+            | super::TexBuf::Shared(_) => {
                 return Err(RenderError::InvalidTexture);
             }
             super::TexBuf::Mut(bytes) => &mut **bytes,
