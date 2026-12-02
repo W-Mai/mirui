@@ -209,6 +209,18 @@ impl From<FontError> for FontLoadError {
     }
 }
 
+impl core::fmt::Display for FontLoadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Container(err) => write!(f, "invalid MIRX container: {err:?}"),
+            Self::MissingFont => f.write_str("MIRX container does not contain a FONT chunk"),
+            Self::InvalidFont(err) => write!(f, "invalid MIRX FONT payload: {err:?}"),
+        }
+    }
+}
+
+impl core::error::Error for FontLoadError {}
+
 /// Failures while opening a MIRX container and decoding its VECTOR chunk.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -232,6 +244,18 @@ impl From<VectorReadError> for VectorLoadError {
         Self::InvalidVector(value)
     }
 }
+
+impl core::fmt::Display for VectorLoadError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Container(err) => write!(f, "invalid MIRX container: {err:?}"),
+            Self::MissingVector => f.write_str("MIRX container does not contain a VECTOR chunk"),
+            Self::InvalidVector(err) => write!(f, "invalid MIRX VECTOR payload: {err:?}"),
+        }
+    }
+}
+
+impl core::error::Error for VectorLoadError {}
 
 /// Failures while resolving and decoding a VECTOR node from a document.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

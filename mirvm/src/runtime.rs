@@ -1617,7 +1617,7 @@ fn mount_bundle_assets(
                     String::from(name),
                     size,
                     payload_rc,
-                    mirx::reader::PayloadLimits::EMBEDDED,
+                    &mirx::reader::PayloadLimits::EMBEDDED,
                 )
                 .map_err(|_| VmError::AssetLoadFailed)?;
                 if world.resource::<FontManager>().is_none() {

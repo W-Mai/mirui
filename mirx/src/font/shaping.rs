@@ -14,6 +14,10 @@ pub struct ShapingData<'a> {
 }
 
 impl<'a> ShapingData<'a> {
+    pub(in crate::font) const fn from_validated_bytes(bytes: &'a [u8], table_count: u16) -> Self {
+        Self { bytes, table_count }
+    }
+
     pub fn open(bytes: &'a [u8]) -> Result<Self, ShapingDataError> {
         if bytes.len() < SFNT_HEADER_LEN {
             return Err(ShapingDataError::TruncatedHeader {

@@ -278,6 +278,25 @@ impl<'a> MediaPayload<'a> {
     pub(crate) const fn payload_len(self) -> usize {
         self.payload.len()
     }
+    pub(crate) const fn payload_bytes(self) -> &'a [u8] {
+        self.payload
+    }
+    pub(crate) const fn directory_bytes(self) -> &'a [u8] {
+        self.directory
+    }
+    pub(crate) const fn from_validated_parts(
+        payload: &'a [u8],
+        header: MediaHeader,
+        directory: &'a [u8],
+        integrity: Option<IntegrityTable<'a>>,
+    ) -> Self {
+        Self {
+            payload,
+            header,
+            directory,
+            integrity,
+        }
+    }
     /// Opens metadata without reading or checksumming DATA bodies.
     ///
     /// Validates section bounds and the metadata CRC, including the stored

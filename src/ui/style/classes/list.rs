@@ -14,7 +14,7 @@ enum Names {
 }
 
 impl ClassList {
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match &self.0 {
             Names::Empty => 0,
             Names::Static(names) => names.len(),
@@ -23,7 +23,7 @@ impl ClassList {
         }
     }
 
-    pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = &str> {
+    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &str> {
         let (borrowed, owned) = match &self.0 {
             Names::Empty => (&[][..], &[][..]),
             Names::Static(names) => (*names, &[][..]),

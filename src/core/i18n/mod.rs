@@ -73,15 +73,22 @@ impl I18n {
 
     /// Register a dynamic translation overlay layer (newest layers take precedence over
     /// older overlays and the static base table). Notifies reactive readers.
-    pub fn register_layer(
+    pub fn register_layer<K, V>(
         &mut self,
-        entries: impl IntoIterator<Item = (Locale, Cow<'static, str>, Cow<'static, str>)>,
-    ) -> TranslationLayerId {
+        entries: impl IntoIterator<Item = (Locale, K, V)>,
+    ) -> TranslationLayerId
+    where
+        K: Into<Cow<'static, str>>,
+        V: Into<Cow<'static, str>>,
+    {
         let id = TranslationLayerId(self.next_layer_id);
         self.next_layer_id = self.next_layer_id.saturating_add(1);
         self.overlays.push(TranslationOverlay {
             id,
-            entries: entries.into_iter().collect(),
+            entries: entries
+                .into_iter()
+                .map(|(loc, k, v)| (loc, k.into(), v.into()))
+                .collect(),
         });
         self.revision.update(|rev| *rev = rev.wrapping_add(1));
         id

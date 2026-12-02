@@ -18,7 +18,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 
-const ACCENT: ColorToken = ColorToken::Custom("accent");
+const ACCENT: ColorToken = ColorToken::custom("accent");
 
 fn dark_with_accent() -> Theme {
     Theme::dark().with(ACCENT, Color::rgb(255, 200, 60))

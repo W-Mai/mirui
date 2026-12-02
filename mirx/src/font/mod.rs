@@ -34,7 +34,7 @@ pub use surface::{
     EncodedGlyphError, EncodedGlyphs, GlyphGroups, GlyphSurfaceRecord, GlyphSurfaceRecordError,
 };
 pub use table::{RepresentationIter, RepresentationTable, RepresentationTableError};
-pub use view::{FontError, FontGlyphs, FontRepresentationView, FontView};
+pub use view::{FontError, FontGlyphs, FontRepresentationView, FontView, FontViewIndex};
 
 pub use crate::font::representation::{
     FontRepresentation, FontRepresentationError, FontRepresentationFallback,

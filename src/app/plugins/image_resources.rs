@@ -1,13 +1,12 @@
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
-use alloc::rc::Rc;
 use core::task::{Context, Waker};
 
 use crate::app::plugin::Plugin;
 use crate::app::plugins::resources::ResourceHostWake;
 use crate::app::{App, RendererFactory};
 use crate::core::cache::MaxSize;
-use crate::core::resource::{AssetSources, ResourceManager, SourceBinding};
+use crate::core::resource::{ResourceManager, SourceBinding};
 use crate::ecs::World;
 use crate::render::texture::{ColorFormat, MirxTextureOptions, Texture, TextureMeta};
 use crate::surface::Surface;
@@ -212,21 +211,16 @@ where
         let images = world
             .resource::<ResourceManager<Texture<'static>>>()
             .expect("image resources installed");
-        if self.sources.is_empty() && !images.has_source_bindings() {
-            return;
-        }
-        let sources = world
-            .resource::<Rc<AssetSources>>()
-            .expect("ImageResourcesPlugin source requires ResourcePlugin")
-            .clone();
         if !self.sources.is_empty() {
             images.add_probed_loader(crate::render::texture::SourceMirxLoader::new(
                 self.decode_budget,
             ));
         }
-        images
-            .bind_sources(sources, core::mem::take(&mut self.sources))
-            .expect("unknown image byte source");
+        crate::app::plugins::ResourcePlugin::bind_manager_sources::<Texture<'static>>(
+            world,
+            core::mem::take(&mut self.sources),
+        )
+        .expect("unknown image byte source");
     }
 }
 

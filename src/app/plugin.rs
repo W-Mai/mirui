@@ -39,6 +39,10 @@ where
     /// installed their resources yet).
     fn on_start(&mut self, _world: &mut World) {}
 
+    /// Runs on every non-suspended frame tick before scheduled systems execute,
+    /// including apps that have not mounted a UI root.
+    fn on_tick(&mut self, _world: &mut World) {}
+
     fn pre_render(&mut self, _world: &mut World) {}
 
     /// `render_nanos` covers layout and rendering, excluding flush and previous-coverage seeding. `None` means timing was not requested or a valid clock was unavailable. This hook runs even when timing is disabled.

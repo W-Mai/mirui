@@ -3,13 +3,13 @@ use crate::ui::theme::{Theme, ThemeInfo};
 pub(crate) mod actor {
     use crate::prelude::ColorToken;
 
-    pub const HOST: ColorToken = ColorToken::Custom("actor-host");
-    pub const HOST_LIGHT: ColorToken = ColorToken::Custom("actor-host-light");
-    pub const GUEST: ColorToken = ColorToken::Custom("actor-guest");
-    pub const GUEST_LIGHT: ColorToken = ColorToken::Custom("actor-guest-light");
-    pub const SKIN: ColorToken = ColorToken::Custom("actor-skin");
-    pub const BOOTS: ColorToken = ColorToken::Custom("actor-boots");
-    pub const PACK: ColorToken = ColorToken::Custom("actor-pack");
+    pub const HOST: ColorToken = ColorToken::custom("actor-host");
+    pub const HOST_LIGHT: ColorToken = ColorToken::custom("actor-host-light");
+    pub const GUEST: ColorToken = ColorToken::custom("actor-guest");
+    pub const GUEST_LIGHT: ColorToken = ColorToken::custom("actor-guest-light");
+    pub const SKIN: ColorToken = ColorToken::custom("actor-skin");
+    pub const BOOTS: ColorToken = ColorToken::custom("actor-boots");
+    pub const PACK: ColorToken = ColorToken::custom("actor-pack");
 
     // Player identity colors stay consistent when the campsite palette changes.
     pub const COLORS: [(ColorToken, u32); 7] = [

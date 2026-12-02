@@ -79,15 +79,6 @@ impl ResourcePlugin {
             .map_or(Waker::noop(), |host| &host.0);
         manager.poll_pending(&mut Context::from_waker(parent));
     }
-
-    /// Construct an owner-thread resource polling/sync system that runs on
-    /// every `App::step()` / `tick()`, including apps with no UI root.
-    pub fn manager_system(
-        name: &'static str,
-        run: fn(&mut World) -> Result<(), crate::ecs::commands::CommandError>,
-    ) -> crate::ecs::System {
-        crate::ecs::System::new(name, 0, run)
-    }
 }
 impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for ResourcePlugin {
     fn build(&mut self, app: &mut App<B, F>) {

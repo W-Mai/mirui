@@ -904,11 +904,6 @@ where
         for token in &seeded_tokens {
             let _ = sync_token_now(&mut app.world, token);
         }
-
-        app.add_system(ResourcePlugin::manager_system(
-            "mirvm::poll_and_sync_modules",
-            poll_and_sync_modules_system,
-        ));
     }
 
     fn name(&self) -> &'static str {
@@ -930,16 +925,13 @@ where
         )
         .expect("unknown module byte source");
     }
-}
 
-fn poll_and_sync_modules_system(
-    world: &mut World,
-) -> Result<(), mirui::__macro_support::CommandError> {
-    #[cfg(feature = "std")]
-    poll_watched_files(world);
-    ResourcePlugin::poll_manager::<MirxModule>(world);
-    sync_all_managed_tokens(world);
-    Ok(())
+    fn on_tick(&mut self, world: &mut World) {
+        #[cfg(feature = "std")]
+        poll_watched_files(world);
+        ResourcePlugin::poll_manager::<MirxModule>(world);
+        sync_all_managed_tokens(world);
+    }
 }
 
 #[cfg(feature = "std")]

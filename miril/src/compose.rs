@@ -7,6 +7,7 @@ pub enum ComposeParamKind {
     Plain(Type),
     ModelRead(Type),
     ModelMut(Type),
+    ModelOptional(Type),
     ResourceRead(Type),
     ResourceMut(Type),
     ResourceOptional(Type),
@@ -40,17 +41,23 @@ fn parse_role_type(ty: &Type) -> syn::Result<ComposeParamKind> {
     match name.as_str() {
         "model" => {
             let mut iter = tokens.into_iter().peekable();
-            let is_mut = iter.peek().is_some_and(|tok| tok.to_string() == "mut");
-            if is_mut {
-                iter.next();
+            let mode = iter.peek().map(ToString::to_string);
+            match mode.as_deref() {
+                Some("mut") => {
+                    iter.next();
+                    let inner: Type = syn::parse2(iter.collect())?;
+                    Ok(ComposeParamKind::ModelMut(inner))
+                }
+                Some("optional") => {
+                    iter.next();
+                    let inner: Type = syn::parse2(iter.collect())?;
+                    Ok(ComposeParamKind::ModelOptional(inner))
+                }
+                _ => {
+                    let inner: Type = syn::parse2(iter.collect())?;
+                    Ok(ComposeParamKind::ModelRead(inner))
+                }
             }
-            let rest: proc_macro2::TokenStream = iter.collect();
-            let inner: Type = syn::parse2(rest)?;
-            Ok(if is_mut {
-                ComposeParamKind::ModelMut(inner)
-            } else {
-                ComposeParamKind::ModelRead(inner)
-            })
         }
         "res" => {
             let mut iter = tokens.into_iter().peekable();

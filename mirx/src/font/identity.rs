@@ -54,6 +54,10 @@ pub struct CmapIndex<'a> {
 }
 
 impl<'a> CmapIndex<'a> {
+    pub(in crate::font) const fn from_validated_bytes(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
     pub fn open(bytes: &'a [u8]) -> Result<Self, CmapIndexError> {
         if bytes.len() % CMAP_INDEX_RECORD_LEN != 0 {
             return Err(CmapIndexError::PartialRecord {
@@ -192,6 +196,10 @@ pub struct GlyphIds<'a> {
 }
 
 impl<'a> GlyphIds<'a> {
+    pub(in crate::font) const fn from_validated_bytes(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
     pub fn open(bytes: &'a [u8]) -> Result<Self, GlyphIdsError> {
         if bytes.len() % GLYPH_ID_RECORD_LEN != 0 {
             return Err(GlyphIdsError::PartialRecord {

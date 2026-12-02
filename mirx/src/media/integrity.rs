@@ -178,6 +178,14 @@ impl<'a> IntegrityTable<'a> {
     pub const fn len(self) -> usize {
         self.bytes.len() / INTEGRITY_RECORD_LEN
     }
+
+    pub(crate) const fn as_bytes(self) -> &'a [u8] {
+        self.bytes
+    }
+
+    pub(crate) const fn from_validated_bytes(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
     pub fn get(self, index: usize) -> Option<IntegrityRange> {
         if index >= self.len() {
             return None;

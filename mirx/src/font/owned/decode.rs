@@ -29,7 +29,8 @@ impl Font {
                     .find(|chunk| chunk.chunk_type() == ChunkType::FONT)
             })
             .ok_or(FontLoadError::MissingFont)?;
-        Self::decode_with_limits(chunk.payload(), limits).map_err(FontLoadError::InvalidFont)
+        Self::decode_at_with_limits(chunk.payload(), Some(chunk.payload_offset()), limits)
+            .map_err(FontLoadError::InvalidFont)
     }
 
     /// Decodes stored components using the host resource profile.
@@ -39,7 +40,18 @@ impl Font {
     /// Copies stored bytes and native metadata after complete bounded admission.
     /// Codec samples are validated but remain encoded in the owned value.
     pub fn decode_with_limits(bytes: &[u8], limits: &PayloadLimits) -> Result<Self, FontError> {
-        let view = FontView::open(bytes, limits)?;
+        Self::decode_at_with_limits(bytes, None, limits)
+    }
+
+    pub(crate) fn decode_at_with_limits(
+        bytes: &[u8],
+        file_offset: Option<u32>,
+        limits: &PayloadLimits,
+    ) -> Result<Self, FontError> {
+        let view = match file_offset {
+            Some(offset) => FontView::open_at(bytes, offset, limits)?,
+            None => FontView::open(bytes, limits)?,
+        };
         let media = view.media();
         for section in media.sections() {
             match section.descriptor().kind() {

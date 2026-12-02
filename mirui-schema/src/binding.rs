@@ -12,3 +12,14 @@ pub enum BindingRole {
     EventPayload = 6,
     EntityRef = 7,
 }
+
+pub const BUILTIN_BINDING_ROLES: &[(BindingRole, &str)] = &[
+    (BindingRole::ModelRead, "ModelRead"),
+    (BindingRole::ModelMut, "ModelMut"),
+    (BindingRole::ResourceRead, "ResourceRead"),
+    (BindingRole::ResourceMut, "ResourceMut"),
+    (BindingRole::ResourceOptional, "ResourceOptional"),
+    (BindingRole::Prop, "Prop"),
+    (BindingRole::EventPayload, "EventPayload"),
+    (BindingRole::EntityRef, "EntityRef"),
+];

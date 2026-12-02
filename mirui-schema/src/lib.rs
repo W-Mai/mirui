@@ -50,17 +50,34 @@ const fn fnv_str(mut hash: u64, value: &str) -> u64 {
 pub const fn schema_abi_fingerprint() -> u64 {
     let mut hash = fnv_u16(FNV_OFFSET_BASIS, SCHEMA_ABI_VERSION);
 
+    hash = fnv_str(hash, "STYLE_FIELDS");
+    hash = fnv_u16(hash, style::STYLE_FIELDS.len() as u16);
     let mut i = 0;
     while i < style::STYLE_FIELDS.len() {
         let field = &style::STYLE_FIELDS[i];
         hash = fnv_u8(hash, field.id as u8);
         hash = fnv_str(hash, field.key);
+        hash = fnv_u16(hash, field.aliases.len() as u16);
+        let mut a = 0;
+        while a < field.aliases.len() {
+            hash = fnv_str(hash, field.aliases[a]);
+            a += 1;
+        }
         hash = fnv_u8(hash, field.target as u8);
+        hash = fnv_str(hash, field.ty);
         hash = fnv_u8(hash, field.convert as u8);
+        hash = match field.binding {
+            style::StyleBinding::None => fnv_u8(hash, 0),
+            style::StyleBinding::Reactive(name) => fnv_str(fnv_u8(hash, 1), name),
+            style::StyleBinding::Responsive(name) => fnv_str(fnv_u8(hash, 2), name),
+            style::StyleBinding::Both(name) => fnv_str(fnv_u8(hash, 3), name),
+        };
         hash = fnv_u8(hash, field.change as u8);
         i += 1;
     }
 
+    hash = fnv_str(hash, "BUILTIN_WIDGETS");
+    hash = fnv_u16(hash, widget::BUILTIN_WIDGETS.len() as u16);
     let mut i = 0;
     while i < widget::BUILTIN_WIDGETS.len() {
         let desc = &widget::BUILTIN_WIDGETS[i];
@@ -68,23 +85,45 @@ pub const fn schema_abi_fingerprint() -> u64 {
         hash = fnv_str(hash, desc.name);
         hash = fnv_u8(hash, desc.kind as u8);
         hash = fnv_u8(hash, desc.default_direction as u8);
+        hash = match desc.primary_attr {
+            Some(attr) => fnv_str(fnv_u8(hash, 1), attr),
+            None => fnv_u8(hash, 0),
+        };
         hash = fnv_u8(hash, desc.greedy_viewport as u8);
         hash = fnv_u8(hash, desc.clips_children as u8);
+        hash = fnv_u8(hash, desc.ignore_hit_test_without_handlers as u8);
+        hash = fnv_u16(hash, desc.component_style_fields.len() as u16);
+        let mut f = 0;
+        while f < desc.component_style_fields.len() {
+            hash = fnv_str(hash, desc.component_style_fields[f]);
+            f += 1;
+        }
         i += 1;
     }
 
+    hash = fnv_str(hash, "BUILTIN_PROPS");
+    hash = fnv_u16(hash, prop::BUILTIN_PROPS.len() as u16);
     let mut i = 0;
     while i < prop::BUILTIN_PROPS.len() {
         let desc = &prop::BUILTIN_PROPS[i];
         hash = fnv_u16(hash, desc.id as u16);
         hash = fnv_str(hash, desc.rust_name);
         hash = fnv_str(hash, desc.attr_name);
+        hash = fnv_u16(hash, desc.widgets.len() as u16);
+        let mut w = 0;
+        while w < desc.widgets.len() {
+            hash = fnv_str(hash, desc.widgets[w]);
+            w += 1;
+        }
         hash = fnv_u8(hash, desc.value_kind as u8);
+        hash = fnv_u8(hash, desc.effect_role as u8);
         hash = fnv_u8(hash, desc.supports_reactive as u8);
         hash = fnv_u8(hash, desc.supports_responsive as u8);
         i += 1;
     }
 
+    hash = fnv_str(hash, "BUILTIN_EVENTS");
+    hash = fnv_u16(hash, event::BUILTIN_EVENTS.len() as u16);
     let mut i = 0;
     while i < event::BUILTIN_EVENTS.len() {
         let desc = &event::BUILTIN_EVENTS[i];
@@ -94,6 +133,8 @@ pub const fn schema_abi_fingerprint() -> u64 {
         i += 1;
     }
 
+    hash = fnv_str(hash, "BUILTIN_EASES");
+    hash = fnv_u16(hash, ease::BUILTIN_EASES.len() as u16);
     let mut i = 0;
     while i < ease::BUILTIN_EASES.len() {
         let (id, name) = ease::BUILTIN_EASES[i];
@@ -102,10 +143,22 @@ pub const fn schema_abi_fingerprint() -> u64 {
         i += 1;
     }
 
+    hash = fnv_str(hash, "BUILTIN_COLOR_TOKENS");
+    hash = fnv_u16(hash, color::BUILTIN_COLOR_TOKENS.len() as u16);
     let mut i = 0;
     while i < color::BUILTIN_COLOR_TOKENS.len() {
         let (id, name) = color::BUILTIN_COLOR_TOKENS[i];
         hash = fnv_u8(hash, id as u8);
+        hash = fnv_str(hash, name);
+        i += 1;
+    }
+
+    hash = fnv_str(hash, "BUILTIN_BINDING_ROLES");
+    hash = fnv_u16(hash, binding::BUILTIN_BINDING_ROLES.len() as u16);
+    let mut i = 0;
+    while i < binding::BUILTIN_BINDING_ROLES.len() {
+        let (role, name) = binding::BUILTIN_BINDING_ROLES[i];
+        hash = fnv_u8(hash, role as u8);
         hash = fnv_str(hash, name);
         i += 1;
     }
@@ -151,7 +204,13 @@ mod tests {
                 assert_ne!(widget.name, other.name);
             }
         }
+        assert_eq!(prop::BUILTIN_PROPS.len(), prop::PropId::COUNT);
         for (idx, prop) in prop::BUILTIN_PROPS.iter().enumerate() {
+            assert_eq!(
+                prop.id as usize, idx,
+                "PropId::{} must stay dense in 0..PropId::COUNT for direct dispatch indexing",
+                prop.rust_name
+            );
             assert_eq!(prop::prop_by_id(prop.id).unwrap().rust_name, prop.rust_name);
             for other in &prop::BUILTIN_PROPS[idx + 1..] {
                 assert_ne!(prop.id, other.id);

@@ -27,7 +27,161 @@ pub struct FontView<'a> {
     checksum_bytes: u32,
 }
 
+/// Pre-validated, lifetime-free byte-range index of a [`FontView`].
+///
+/// Created once via [`FontView::index`] after full untrusted-input validation,
+/// then reopened in `O(1)` via [`Self::reopen`] with zero loops, zero re-scans,
+/// and zero `unsafe`.
+#[derive(Clone, Copy, Debug)]
+pub struct FontViewIndex {
+    payload_len: usize,
+    header_bytes: [u8; crate::media::MEDIA_HEADER_LEN],
+    header: crate::media::MediaHeader,
+    directory: (usize, usize),
+    integrity: Option<(usize, usize)>,
+    face: super::FontFace,
+    cmap: (usize, usize),
+    glyph_ids: Option<(usize, usize)>,
+    advances: Option<(usize, usize)>,
+    shaping: Option<((usize, usize), u16)>,
+    representations: (usize, usize),
+    surfaces: (usize, usize),
+    raster_metrics: (usize, usize),
+    maps: (usize, usize),
+    map_record_count: usize,
+    file_offset: Option<u32>,
+    metadata_work: u64,
+    checksum_bytes: u32,
+}
+
+impl FontViewIndex {
+    fn range_in(base: &[u8], sub: &[u8]) -> (usize, usize) {
+        if sub.is_empty() {
+            return (0, 0);
+        }
+        let start = sub.as_ptr() as usize - base.as_ptr() as usize;
+        (start, start + sub.len())
+    }
+
+    fn slice(base: &[u8], range: (usize, usize)) -> Option<&[u8]> {
+        base.get(range.0..range.1)
+    }
+
+    /// Reconstructs the validated [`FontView`] over the exact same payload slice in `O(1)`.
+    pub fn reopen<'a>(&self, payload: &'a [u8]) -> Option<FontView<'a>> {
+        if payload.len() != self.payload_len
+            || payload.get(..crate::media::MEDIA_HEADER_LEN) != Some(&self.header_bytes[..])
+        {
+            return None;
+        }
+        let directory = Self::slice(payload, self.directory)?;
+        let integrity = match self.integrity {
+            Some(r) => Some(crate::media::IntegrityTable::from_validated_bytes(
+                Self::slice(payload, r)?,
+            )),
+            None => None,
+        };
+        let media = MediaPayload::from_validated_parts(payload, self.header, directory, integrity);
+        let cmap = super::CmapIndex::from_validated_bytes(Self::slice(payload, self.cmap)?);
+        let glyph_ids = match self.glyph_ids {
+            Some(r) => Some(super::GlyphIds::from_validated_bytes(Self::slice(
+                payload, r,
+            )?)),
+            None => None,
+        };
+        let advances = match self.advances {
+            Some(r) => Some(super::Advances::from_validated_bytes(Self::slice(
+                payload, r,
+            )?)),
+            None => None,
+        };
+        let shaping = match self.shaping {
+            Some((r, table_count)) => Some(ShapingData::from_validated_bytes(
+                Self::slice(payload, r)?,
+                table_count,
+            )),
+            None => None,
+        };
+        let surfaces = Self::slice(payload, self.surfaces)?;
+        let representations = RepresentationTable::from_validated_parts(
+            Self::slice(payload, self.representations)?,
+            surfaces,
+            usize::from(self.face.raster_count()),
+        );
+        let raster_metrics = super::RasterMetricsTable::from_validated_bytes(Self::slice(
+            payload,
+            self.raster_metrics,
+        )?);
+        let metadata = FontMetadata::from_validated_parts(
+            self.face,
+            cmap,
+            glyph_ids,
+            advances,
+            shaping,
+            representations,
+            raster_metrics,
+        );
+        let maps = Self::slice(payload, self.maps)?;
+        Some(FontView {
+            media,
+            metadata,
+            surfaces,
+            maps,
+            map_record_count: self.map_record_count,
+            file_offset: self.file_offset,
+            metadata_work: self.metadata_work,
+            checksum_bytes: self.checksum_bytes,
+        })
+    }
+}
+
 impl<'a> FontView<'a> {
+    /// Captures a pre-validated [`FontViewIndex`] so owned font providers can reopen
+    /// this view in `O(1)` without re-running full untrusted validation.
+    pub fn index(self) -> FontViewIndex {
+        let base = self.media.payload_bytes();
+        let mut header_bytes = [0u8; crate::media::MEDIA_HEADER_LEN];
+        header_bytes.copy_from_slice(&base[..crate::media::MEDIA_HEADER_LEN]);
+        FontViewIndex {
+            payload_len: base.len(),
+            header_bytes,
+            header: self.media.header(),
+            directory: FontViewIndex::range_in(base, self.media.directory_bytes()),
+            integrity: self
+                .media
+                .integrity()
+                .map(|t| FontViewIndex::range_in(base, t.as_bytes())),
+            face: self.metadata.face(),
+            cmap: FontViewIndex::range_in(base, self.metadata.cmap().as_bytes()),
+            glyph_ids: self
+                .metadata
+                .glyph_ids()
+                .map(|g| FontViewIndex::range_in(base, g.as_bytes())),
+            advances: self
+                .metadata
+                .advances()
+                .map(|a| FontViewIndex::range_in(base, a.as_bytes())),
+            shaping: self
+                .metadata
+                .shaping_data()
+                .map(|s| (FontViewIndex::range_in(base, s.as_bytes()), s.table_count())),
+            representations: FontViewIndex::range_in(
+                base,
+                self.metadata.representations().records_bytes(),
+            ),
+            surfaces: FontViewIndex::range_in(base, self.surfaces),
+            raster_metrics: FontViewIndex::range_in(
+                base,
+                self.metadata.raster_metrics_table().as_bytes(),
+            ),
+            maps: FontViewIndex::range_in(base, self.maps),
+            map_record_count: self.map_record_count,
+            file_offset: self.file_offset,
+            metadata_work: self.metadata_work,
+            checksum_bytes: self.checksum_bytes,
+        }
+    }
+
     pub fn open(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, FontError> {
         Self::open_inner(bytes, None, limits)
     }

@@ -165,7 +165,7 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     /// Advance one frame without sleeping for frame pacing or suspension.
     ///
     /// Returns `true` on `Quit` (after `on_quit` hooks). Host-driven loops
-    /// call `step` so MirUI never blocks the caller thread.
+    /// call `step` so mirui never blocks the caller thread.
     pub fn step(&mut self) -> bool {
         let quit = self.with_timing(FrameOperation::Tick, |app| {
             if app.update_tick_inner() {
@@ -251,6 +251,10 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         self.flush_event_notifications();
 
         let input_end = self.timing_clock_ns();
+
+        for plugin in &mut self.plugins {
+            plugin.on_tick(&mut self.world);
+        }
 
         let mut systems_failed = false;
         {

@@ -467,6 +467,12 @@ pub trait FontProvider: 'static {
         self.shaping_data().is_some()
     }
 
+    /// Heap bytes owned by this provider for cache accounting. Flash-backed
+    /// `'static` providers keep the default `0`.
+    fn memory_bytes(&self) -> usize {
+        0
+    }
+
     fn covers(&self, cluster: &str) -> bool {
         !cluster.is_empty() && cluster.chars().all(|ch| self.map_char(ch).is_some())
     }
@@ -1042,11 +1048,11 @@ impl HasProbe for Font {
 }
 
 impl crate::core::cache::HasSize for Font {
-    // Glyph atlases live in flash via &'static slices, not the heap, so
-    // the owned struct size (not the atlas bytes) is the right LRU
-    // weight.
+    // Static flash-backed providers report 0 heap bytes; owned runtime
+    // providers report their owned byte storage so byte-budgeted caches
+    // account for dynamic fonts accurately.
     fn cache_size(&self) -> usize {
-        core::mem::size_of::<Self>()
+        core::mem::size_of::<Self>() + self.provider.memory_bytes()
     }
 }
 

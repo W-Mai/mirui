@@ -787,8 +787,7 @@ pub mod schema_dispatch {
         entity: Entity,
         value: P::Value,
     ) -> PropertyChange {
-        apply_to_world::<P>(world, entity, value);
-        PropertyChange::Visual
+        apply_to_world::<P>(world, entity, value)
     }
 
     fn apply_str_prop(
@@ -920,6 +919,12 @@ pub mod schema_dispatch {
                 prop: PropId::ImageSource,
             });
         };
+        if let Some(img) = world.get::<crate::ui::widgets::Image>(entity)
+            && let crate::ui::widgets::ImageSource::Texture(existing) = &img.src
+            && existing.as_ref() == token
+        {
+            return Ok(PropertyChange::Unchanged);
+        }
         Ok(apply_to_world::<prop::ImageSource>(
             world,
             entity,
@@ -938,6 +943,15 @@ pub mod schema_dispatch {
                 prop: PropId::Class,
             });
         };
+        if let Some(existing) = world.get::<crate::ui::ClassList>(entity)
+            && existing.len() == raw.split_ascii_whitespace().count()
+            && existing
+                .iter()
+                .zip(raw.split_ascii_whitespace())
+                .all(|(a, b)| a == b)
+        {
+            return Ok(PropertyChange::Unchanged);
+        }
         let classes: crate::ui::ClassList = raw
             .split_ascii_whitespace()
             .map(|name| alloc::borrow::Cow::Owned(alloc::string::String::from(name)))
@@ -955,15 +969,19 @@ pub mod schema_dispatch {
                 prop: PropId::FontFamily,
             });
         };
-        let stack = crate::render::font::FontStack::new(crate::render::font::FontToken::dynamic(
-            alloc::string::String::from(token),
-        ));
-        if !world
-            .get::<crate::ui::Style>(entity)
-            .is_some_and(|style| style.font_stack.as_ref() != Some(&stack))
+        let Some(current) = world.get::<crate::ui::Style>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        if let Some(existing) = current.font_stack.as_ref()
+            && existing.fallbacks().is_empty()
+            && let crate::render::font::FontToken::Custom(name) = existing.primary()
+            && name.as_ref() == token
         {
             return Ok(PropertyChange::Unchanged);
         }
+        let stack = crate::render::font::FontStack::new(crate::render::font::FontToken::dynamic(
+            alloc::string::String::from(token),
+        ));
         let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
             entity,
             crate::ecs::world::ComponentChangeKind::InheritedStyle(crate::ui::style::FONT_STACK),
@@ -989,13 +1007,16 @@ pub mod schema_dispatch {
         let DynamicPropValue::U32(route) = value else {
             return Err(PropDispatchError::TypeMismatch { prop: PropId::Page });
         };
+        if !world
+            .get::<crate::ui::widgets::page_view::PageView<u32>>(entity)
+            .is_some_and(|pv| pv.page != Some(route))
+        {
+            return Ok(PropertyChange::Unchanged);
+        }
         let Some(page_view) = world.get_mut::<crate::ui::widgets::page_view::PageView<u32>>(entity)
         else {
             return Ok(PropertyChange::Unchanged);
         };
-        if page_view.page == Some(route) {
-            return Ok(PropertyChange::Unchanged);
-        }
         page_view.page = Some(route);
         super::invalidate_for_change(world, entity, PropertyChange::Layout);
         Ok(PropertyChange::Layout)
@@ -1004,12 +1025,12 @@ pub mod schema_dispatch {
         use crate::anim::ease;
         match name {
             "linear" => Some(&ease::LINEAR),
-            "in_quad" => Some(&ease::IN_QUAD),
-            "out_quad" => Some(&ease::OUT_QUAD),
-            "in_out_quad" => Some(&ease::IN_OUT_QUAD),
-            "in_cubic" => Some(&ease::IN_CUBIC),
-            "out_cubic" => Some(&ease::OUT_CUBIC),
-            "in_out_cubic" => Some(&ease::IN_OUT_CUBIC),
+            "in_quad" | "ease_in_quad" => Some(&ease::IN_QUAD),
+            "out_quad" | "ease_out_quad" => Some(&ease::OUT_QUAD),
+            "in_out_quad" | "ease_in_out_quad" => Some(&ease::IN_OUT_QUAD),
+            "in_cubic" | "ease_in_cubic" => Some(&ease::IN_CUBIC),
+            "out_cubic" | "ease_out_cubic" => Some(&ease::OUT_CUBIC),
+            "in_out_cubic" | "ease_in_out_cubic" => Some(&ease::IN_OUT_CUBIC),
             _ => None,
         }
     }
@@ -1030,14 +1051,35 @@ pub mod schema_dispatch {
         };
         let mut parts = spec.split(':');
         let kind = parts.next().unwrap_or("");
+        let parse_duration = |raw: Option<&str>| -> Result<u16, PropDispatchError> {
+            match raw {
+                None | Some("") => Ok(200),
+                Some(s) => s.parse().map_err(|_| PropDispatchError::TypeMismatch {
+                    prop: PropId::PageTransition,
+                }),
+            }
+        };
+        let parse_easing =
+            |raw: Option<&str>| -> Result<&'static crate::anim::Easing, PropDispatchError> {
+                match raw {
+                    None | Some("") => Ok(&ease::OUT_CUBIC),
+                    Some(s) => parse_ease(s).ok_or(PropDispatchError::TypeMismatch {
+                        prop: PropId::PageTransition,
+                    }),
+                }
+            };
         let transition = match kind {
-            "none" => PageTransition::None,
+            "none" => {
+                if parts.next().is_some() {
+                    return Err(PropDispatchError::TypeMismatch {
+                        prop: PropId::PageTransition,
+                    });
+                }
+                PageTransition::None
+            }
             "slide" => {
-                let ms: u16 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(200);
-                let easing = parts
-                    .next()
-                    .and_then(parse_ease)
-                    .unwrap_or(&ease::OUT_CUBIC);
+                let ms = parse_duration(parts.next())?;
+                let easing = parse_easing(parts.next())?;
                 let mut tr = PageTransition::slide(TweenConfig::new(ms, easing));
                 if let Some(dir) = parts.next() {
                     match dir {
@@ -1051,14 +1093,21 @@ pub mod schema_dispatch {
                         }
                     }
                 }
+                if parts.next().is_some() {
+                    return Err(PropDispatchError::TypeMismatch {
+                        prop: PropId::PageTransition,
+                    });
+                }
                 tr
             }
             "fade" => {
-                let ms: u16 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(200);
-                let easing = parts
-                    .next()
-                    .and_then(parse_ease)
-                    .unwrap_or(&ease::OUT_CUBIC);
+                let ms = parse_duration(parts.next())?;
+                let easing = parse_easing(parts.next())?;
+                if parts.next().is_some() {
+                    return Err(PropDispatchError::TypeMismatch {
+                        prop: PropId::PageTransition,
+                    });
+                }
                 PageTransition::fade(TweenConfig::new(ms, easing))
             }
             _ => {
@@ -1067,21 +1116,25 @@ pub mod schema_dispatch {
                 });
             }
         };
-        if let Some(pv) = world.get_mut::<PageView<u32>>(entity) {
-            if pv.transition == transition {
+        if let Some(existing) = world.get::<PageView<u32>>(entity) {
+            if existing.transition == transition {
                 return Ok(PropertyChange::Unchanged);
             }
-            pv.transition = transition;
-            super::invalidate_for_change(world, entity, PropertyChange::Visual);
-            return Ok(PropertyChange::Visual);
+            if let Some(pv) = world.get_mut::<PageView<u32>>(entity) {
+                pv.transition = transition;
+                super::invalidate_for_change(world, entity, PropertyChange::Visual);
+                return Ok(PropertyChange::Visual);
+            }
         }
-        if let Some(stack) = world.get_mut::<NavigationStack<u32>>(entity) {
-            if stack.transition == transition {
+        if let Some(existing) = world.get::<NavigationStack<u32>>(entity) {
+            if existing.transition == transition {
                 return Ok(PropertyChange::Unchanged);
             }
-            stack.transition = transition;
-            super::invalidate_for_change(world, entity, PropertyChange::Visual);
-            return Ok(PropertyChange::Visual);
+            if let Some(stack) = world.get_mut::<NavigationStack<u32>>(entity) {
+                stack.transition = transition;
+                super::invalidate_for_change(world, entity, PropertyChange::Visual);
+                return Ok(PropertyChange::Visual);
+            }
         }
         Ok(PropertyChange::Unchanged)
     }
@@ -1221,12 +1274,15 @@ pub mod schema_dispatch {
         else {
             return Ok(PropertyChange::Unchanged);
         };
+        if !world
+            .get::<crate::ui::widgets::mirror::MirrorOf>(entity)
+            .is_some_and(|m| m.source != target)
+        {
+            return Ok(PropertyChange::Unchanged);
+        }
         let Some(mirror) = world.get_mut::<crate::ui::widgets::mirror::MirrorOf>(entity) else {
             return Ok(PropertyChange::Unchanged);
         };
-        if mirror.source == target {
-            return Ok(PropertyChange::Unchanged);
-        }
         mirror.source = target;
         super::invalidate_for_change(world, entity, PropertyChange::Visual);
         Ok(PropertyChange::Visual)
@@ -1243,12 +1299,15 @@ pub mod schema_dispatch {
             });
         };
         let fade = raw.min(255) as u8;
+        if !world
+            .get::<crate::ui::widgets::mirror::MirrorOf>(entity)
+            .is_some_and(|m| m.fade != fade)
+        {
+            return Ok(PropertyChange::Unchanged);
+        }
         let Some(mirror) = world.get_mut::<crate::ui::widgets::mirror::MirrorOf>(entity) else {
             return Ok(PropertyChange::Unchanged);
         };
-        if mirror.fade == fade {
-            return Ok(PropertyChange::Unchanged);
-        }
         mirror.fade = fade;
         super::invalidate_for_change(world, entity, PropertyChange::Visual);
         Ok(PropertyChange::Visual)
@@ -1284,12 +1343,18 @@ pub mod schema_dispatch {
                 prop: PropId::BorderRadius,
             });
         };
-        let Some(style) = world.get_mut::<crate::ui::Style>(entity) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        if style.border_radius == radius {
+        if !world
+            .get::<crate::ui::Style>(entity)
+            .is_some_and(|style| style.border_radius != radius)
+        {
             return Ok(PropertyChange::Unchanged);
         }
+        let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
+            entity,
+            crate::ecs::world::ComponentChangeKind::Visual,
+        ) else {
+            return Ok(PropertyChange::Unchanged);
+        };
         style.border_radius = radius;
         super::invalidate_for_change(world, entity, PropertyChange::Visual);
         Ok(PropertyChange::Visual)
@@ -1317,12 +1382,18 @@ pub mod schema_dispatch {
                 });
             }
         };
-        let Some(style) = world.get_mut::<crate::ui::Style>(entity) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        if style.layout.align == align {
+        if !world
+            .get::<crate::ui::Style>(entity)
+            .is_some_and(|style| style.layout.align != align)
+        {
             return Ok(PropertyChange::Unchanged);
         }
+        let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
+            entity,
+            crate::ecs::world::ComponentChangeKind::Layout,
+        ) else {
+            return Ok(PropertyChange::Unchanged);
+        };
         style.layout.align = align;
         super::invalidate_for_change(world, entity, PropertyChange::Layout);
         Ok(PropertyChange::Layout)
@@ -1352,12 +1423,18 @@ pub mod schema_dispatch {
                 });
             }
         };
-        let Some(style) = world.get_mut::<crate::ui::Style>(entity) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        if style.layout.justify == justify {
+        if !world
+            .get::<crate::ui::Style>(entity)
+            .is_some_and(|style| style.layout.justify != justify)
+        {
             return Ok(PropertyChange::Unchanged);
         }
+        let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
+            entity,
+            crate::ecs::world::ComponentChangeKind::Layout,
+        ) else {
+            return Ok(PropertyChange::Unchanged);
+        };
         style.layout.justify = justify;
         super::invalidate_for_change(world, entity, PropertyChange::Layout);
         Ok(PropertyChange::Layout)
@@ -1373,12 +1450,15 @@ pub mod schema_dispatch {
                 prop: PropId::ButtonPressedColor,
             });
         };
+        if !world
+            .get::<crate::ui::widgets::Button>(entity)
+            .is_some_and(|btn| btn.pressed_color != color)
+        {
+            return Ok(PropertyChange::Unchanged);
+        }
         let Some(btn) = world.get_mut::<crate::ui::widgets::Button>(entity) else {
             return Ok(PropertyChange::Unchanged);
         };
-        if btn.pressed_color == color {
-            return Ok(PropertyChange::Unchanged);
-        }
         btn.pressed_color = color;
         super::invalidate_for_change(world, entity, PropertyChange::Visual);
         Ok(PropertyChange::Visual)

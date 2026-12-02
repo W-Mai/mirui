@@ -50,8 +50,7 @@ pub enum ColorToken {
     Error,
     Outline,
     Shadow,
-    Custom(&'static str),
-    Key(ColorTokenKey),
+    Custom(ColorTokenKey),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -65,17 +64,14 @@ pub enum WidgetState {
 }
 
 impl ColorToken {
-    pub const fn custom(name: &'static str) -> Self {
-        Self::Custom(name)
-    }
-
-    /// Address a custom theme colour by any runtime string without requiring `'static`.
-    pub const fn dynamic(name: &str) -> Self {
-        Self::Key(ColorTokenKey::from_str(name))
+    /// Address a custom theme colour by any compile-time or runtime string
+    /// without requiring `'static` or allocating.
+    pub const fn custom(name: &str) -> Self {
+        Self::Custom(ColorTokenKey::from_str(name))
     }
 
     pub const fn from_key(key: ColorTokenKey) -> Self {
-        Self::Key(key)
+        Self::Custom(key)
     }
 }
 
@@ -261,12 +257,7 @@ impl Theme {
             ColorToken::Error => self.error,
             ColorToken::Outline => self.outline,
             ColorToken::Shadow => self.shadow,
-            ColorToken::Custom(name) => self
-                .extras
-                .get(&ColorTokenKey::from_str(name))
-                .copied()
-                .unwrap_or(MISSING_TOKEN_FALLBACK),
-            ColorToken::Key(key) => self
+            ColorToken::Custom(key) => self
                 .extras
                 .get(&key)
                 .copied()
@@ -353,26 +344,17 @@ impl Theme {
             ColorToken::Error => self.error = color,
             ColorToken::Outline => self.outline = color,
             ColorToken::Shadow => self.shadow = color,
-            ColorToken::Custom(name) => {
-                self.extras.insert(ColorTokenKey::from_str(name), color);
-            }
-            ColorToken::Key(key) => {
+            ColorToken::Custom(key) => {
                 self.extras.insert(key, color);
             }
         }
         self
     }
 
-    /// Drop a `Custom` or `Key` token. No-op for builtins (which always have a value).
+    /// Drop a `Custom` token. No-op for builtins (which always have a value).
     pub fn unset(&mut self, token: ColorToken) -> &mut Self {
-        match token {
-            ColorToken::Custom(name) => {
-                self.extras.remove(&ColorTokenKey::from_str(name));
-            }
-            ColorToken::Key(key) => {
-                self.extras.remove(&key);
-            }
-            _ => {}
+        if let ColorToken::Custom(key) = token {
+            self.extras.remove(&key);
         }
         self
     }
@@ -849,15 +831,18 @@ mod tests {
     }
 
     #[test]
-    fn dynamic_color_token_key_interoperates_with_custom_tokens() {
+    fn custom_color_token_equality_and_size_invariant() {
+        assert_eq!(core::mem::size_of::<ColorToken>(), 16);
+
         let mut theme = Theme::dark();
         let accent = Color::rgb(42, 180, 210);
         let runtime_name = alloc::string::String::from("watch.accent");
 
         theme.set_custom(&runtime_name, accent);
-        let dynamic_token = ColorToken::dynamic(&runtime_name);
+        let dynamic_token = ColorToken::custom(&runtime_name);
         let static_token = ColorToken::custom("watch.accent");
 
+        assert_eq!(dynamic_token, static_token);
         assert_eq!(theme.resolve(dynamic_token), accent);
         assert_eq!(theme.resolve(static_token), accent);
         assert_eq!(

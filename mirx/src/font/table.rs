@@ -27,6 +27,22 @@ pub struct RepresentationTable<'a> {
 }
 
 impl<'a> RepresentationTable<'a> {
+    pub(in crate::font) const fn records_bytes(self) -> &'a [u8] {
+        self.records
+    }
+
+    pub(in crate::font) const fn from_validated_parts(
+        records: &'a [u8],
+        surfaces: &'a [u8],
+        glyph_count: usize,
+    ) -> Self {
+        Self {
+            records,
+            surfaces,
+            glyph_count,
+        }
+    }
+
     /// Validates exact bodies, resource bounds and referenced representation facts.
     /// No decoded metadata array is allocated and no sample bytes are accessed.
     pub fn open(

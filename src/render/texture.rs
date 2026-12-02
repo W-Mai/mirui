@@ -858,11 +858,24 @@ impl Texture<'static> {
         Self::load_image(options, || Ok(image))
     }
 
-    /// Decodes a MIRX image from any borrowed lifetime into owned `'static` storage.
+    /// Decodes a non-indexed MIRX image from any borrowed lifetime into owned `'static` storage.
+    ///
+    /// Indexed color layouts (`I1`/`I2`/`I4`/`I8`) are rejected upfront with
+    /// [`MirxLoadError::UnsupportedLayout`] before allocating decode buffers.
     pub fn from_mirx_image_owned(
         image: mirx::image::ImageRef<'_>,
         options: MirxTextureOptions,
     ) -> Result<Self, MirxLoadError> {
+        if image
+            .surface()
+            .sample_layout()
+            .color_format()
+            .is_some_and(|fmt| fmt.indexed_bit_depth().is_some())
+        {
+            return Err(MirxLoadError::UnsupportedLayout(
+                image.surface().sample_layout(),
+            ));
+        }
         let request = options.decode_request();
         request.validate_reconstruction()?;
         if request.output() != mirx::image::MemoryPlacement::Cpu

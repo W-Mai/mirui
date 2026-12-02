@@ -262,32 +262,80 @@ impl UiLowerer {
 
             match name.as_str() {
                 "id" => {
-                    id = Some(attr.value.clone());
+                    if id.is_some() {
+                        self.record_error(syn::Error::new(span, "duplicate `id` attribute"));
+                    } else if attr.reactive || layout::is_layout_placeholder(&attr.value) {
+                        self.record_error(syn::Error::new(
+                            span,
+                            "`id` does not support reactive `$` or responsive `@` binding",
+                        ));
+                    } else {
+                        id = Some(attr.value.clone());
+                    }
                     continue;
                 }
                 "style" => {
-                    style_preset = Some(AttrExprIr {
-                        expr: attr.value.clone(),
-                        reactive: attr.reactive,
-                    });
+                    if style_preset.is_some() {
+                        self.record_error(syn::Error::new(span, "duplicate `style` attribute"));
+                    } else if layout::is_layout_placeholder(&attr.value) {
+                        self.record_error(syn::Error::new(
+                            span,
+                            "`style` does not support layout-responsive `@` binding",
+                        ));
+                    } else {
+                        style_preset = Some(AttrExprIr {
+                            expr: attr.value.clone(),
+                            reactive: attr.reactive,
+                        });
+                    }
                     continue;
                 }
                 "class" => {
-                    classes = Some(AttrExprIr {
-                        expr: attr.value.clone(),
-                        reactive: attr.reactive,
-                    });
+                    if classes.is_some() {
+                        self.record_error(syn::Error::new(span, "duplicate `class` attribute"));
+                    } else if layout::is_layout_placeholder(&attr.value) {
+                        self.record_error(syn::Error::new(
+                            span,
+                            "`class` does not support layout-responsive `@` binding",
+                        ));
+                    } else {
+                        classes = Some(AttrExprIr {
+                            expr: attr.value.clone(),
+                            reactive: attr.reactive,
+                        });
+                    }
                     continue;
                 }
                 "capacity" => {
-                    out.push(WidgetAttrIr::Capacity(attr.value.clone()));
+                    if attr.reactive || layout::is_layout_placeholder(&attr.value) {
+                        self.record_error(syn::Error::new(
+                            span,
+                            "`capacity` must be a static constant",
+                        ));
+                    } else {
+                        out.push(WidgetAttrIr::Capacity(attr.value.clone()));
+                    }
                     continue;
                 }
                 "preedit_capacity" => {
-                    out.push(WidgetAttrIr::PreeditCapacity(attr.value.clone()));
+                    if attr.reactive || layout::is_layout_placeholder(&attr.value) {
+                        self.record_error(syn::Error::new(
+                            span,
+                            "`preedit_capacity` must be a static constant",
+                        ));
+                    } else {
+                        out.push(WidgetAttrIr::PreeditCapacity(attr.value.clone()));
+                    }
                     continue;
                 }
                 "frame" => {
+                    if attr.reactive || layout::is_layout_placeholder(&attr.value) {
+                        self.record_error(syn::Error::new(
+                            span,
+                            "`frame` shorthand does not support `$` or `@` (use `width`/`height`)",
+                        ));
+                        continue;
+                    }
                     if let Expr::Tuple(tuple) = &attr.value {
                         if tuple.elems.len() != 2 {
                             self.record_error(syn::Error::new(
@@ -306,6 +354,13 @@ impl UiLowerer {
                     continue;
                 }
                 "border" => {
+                    if attr.reactive || layout::is_layout_placeholder(&attr.value) {
+                        self.record_error(syn::Error::new(
+                            span,
+                            "`border` shorthand does not support `$` or `@` (use `border_color`/`border_width`)",
+                        ));
+                        continue;
+                    }
                     if let Expr::Tuple(tuple) = &attr.value
                         && tuple.elems.len() == 2
                     {
@@ -321,8 +376,15 @@ impl UiLowerer {
                     }
                     continue;
                 }
-                "gap" if !attr.reactive && !layout::is_layout_placeholder(&attr.value) => {
-                    out.push(WidgetAttrIr::Gap(attr.value.clone()));
+                "gap" => {
+                    if attr.reactive || layout::is_layout_placeholder(&attr.value) {
+                        self.record_error(syn::Error::new(
+                            span,
+                            "`gap` shorthand does not support `$` or `@` (use `row_gap`/`column_gap`)",
+                        ));
+                    } else {
+                        out.push(WidgetAttrIr::Gap(attr.value.clone()));
+                    }
                     continue;
                 }
                 _ => {}
@@ -349,7 +411,10 @@ impl UiLowerer {
             }
 
             if attr.reactive {
-                if let Some(prop) = reactive_prop(widget_name, &name) {
+                let is_text_or_button = matches!(widget_name, "Text" | "Button");
+                if !(name == "text" && !is_text_or_button)
+                    && let Some(prop) = reactive_prop(widget_name, &name)
+                {
                     out.push(WidgetAttrIr::ReactiveProp {
                         attr_name: name,
                         prop_name: prop.rust_name.to_string(),

@@ -22,6 +22,10 @@ impl<'a> Advances<'a> {
         self.bytes
     }
 
+    pub(in crate::font) const fn from_validated_bytes(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
     pub const fn len(self) -> usize {
         self.bytes.len() / ADVANCE_RECORD_LEN
     }
@@ -81,6 +85,10 @@ impl<'a> RasterMetricsTable<'a> {
 
     pub const fn as_bytes(self) -> &'a [u8] {
         self.bytes
+    }
+
+    pub(in crate::font) const fn from_validated_bytes(bytes: &'a [u8]) -> Self {
+        Self { bytes }
     }
 
     pub const fn len(self) -> usize {

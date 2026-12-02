@@ -361,26 +361,30 @@ impl FontProvider for MirxFontProvider {
 
 /// Owned MIRX font provider backed by reference-counted runtime bytes.
 ///
-/// Opens borrowed [`FontView`] slices on demand without requiring `'static`
-/// storage, so dynamic modules can register and unload MIRX faces at runtime.
+/// Validates the FONT payload once on construction and retains a pre-validated
+/// [`mirx::font::FontViewIndex`], reopening borrowed [`FontView`] slices in
+/// `O(1)` with zero re-scans, zero allocations, and zero `unsafe`.
+///
+/// Supports raw (uncompressed) MIRX FONT storage only; encoded glyph surfaces
+/// return [`MirxFontError::EncodedStorage`].
 #[derive(Clone, Debug)]
 pub struct OwnedMirxFontProvider {
     id: FontFaceId,
     bytes: Rc<[u8]>,
     payload_offset: usize,
     payload_len: usize,
-    file_offset: Option<u32>,
-    limits: PayloadLimits,
+    index: mirx::font::FontViewIndex,
+    selected: Cell<Option<(u16, usize)>>,
 }
 
 impl OwnedMirxFontProvider {
     /// Opens exactly one raw FONT face from owned MIRX container bytes.
     pub fn from_mirx(
         bytes: impl Into<Rc<[u8]>>,
-        limits: PayloadLimits,
+        limits: &PayloadLimits,
     ) -> Result<Self, MirxFontError> {
         let bytes: Rc<[u8]> = bytes.into();
-        let (payload_offset, payload_len, file_offset) = {
+        let (payload_offset, payload_len, index) = {
             let reader = mirx::Reader::open(&bytes).map_err(|_| MirxFontError::Container)?;
             let mut faces = reader
                 .chunks()
@@ -390,15 +394,14 @@ impl OwnedMirxFontProvider {
                 return Err(MirxFontError::MultipleFaces);
             }
             let face = chunk
-                .font(&limits)
+                .font(limits)
                 .map_err(MirxFontError::InvalidFace)?
                 .expect("FONT filter");
-            face.preflight(&limits)
-                .map_err(MirxFontError::InvalidFace)?;
+            face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
             ensure_raw_glyphs(face)?;
             let payload = chunk.payload();
             let payload_offset = payload.as_ptr() as usize - bytes.as_ptr() as usize;
-            (payload_offset, payload.len(), Some(chunk.payload_offset()))
+            (payload_offset, payload.len(), face.index())
         };
         let id = face_id(&bytes);
         Ok(Self {
@@ -406,23 +409,23 @@ impl OwnedMirxFontProvider {
             bytes,
             payload_offset,
             payload_len,
-            file_offset,
-            limits,
+            index,
+            selected: Cell::new(None),
         })
     }
 
     /// Opens one standalone raw FONT payload from owned bytes.
     pub fn from_payload(
         payload: impl Into<Rc<[u8]>>,
-        limits: PayloadLimits,
+        limits: &PayloadLimits,
     ) -> Result<Self, MirxFontError> {
         let bytes: Rc<[u8]> = payload.into();
-        {
-            let face = FontView::open(&bytes, &limits).map_err(MirxFontError::InvalidFace)?;
-            face.preflight(&limits)
-                .map_err(MirxFontError::InvalidFace)?;
+        let index = {
+            let face = FontView::open(&bytes, limits).map_err(MirxFontError::InvalidFace)?;
+            face.preflight(limits).map_err(MirxFontError::InvalidFace)?;
             ensure_raw_glyphs(face)?;
-        }
+            face.index()
+        };
         let id = face_id(&bytes);
         let payload_len = bytes.len();
         Ok(Self {
@@ -430,18 +433,36 @@ impl OwnedMirxFontProvider {
             bytes,
             payload_offset: 0,
             payload_len,
-            file_offset: None,
-            limits,
+            index,
+            selected: Cell::new(None),
         })
     }
 
     pub fn view(&self) -> FontView<'_> {
         let payload = &self.bytes[self.payload_offset..self.payload_offset + self.payload_len];
-        match self.file_offset {
-            Some(offset) => FontView::open_at(payload, offset, &self.limits),
-            None => FontView::open(payload, &self.limits),
+        self.index
+            .reopen(payload)
+            .expect("owned MIRX font payload is validated on construction")
+    }
+
+    fn selected_representation<'a>(
+        &self,
+        face: FontView<'a>,
+        output_ppem: u16,
+    ) -> Option<mirx::font::FontRepresentationView<'a>> {
+        if let Some((cached_ppem, rep_index)) = self.selected.get()
+            && cached_ppem == output_ppem
+        {
+            return face.representation(rep_index);
         }
-        .expect("owned MIRX font payload is validated on construction")
+        let selected = face
+            .select(
+                FontRepresentationRequest::new(output_ppem)
+                    .with_fallback(FontRepresentationFallback::Nearest),
+            )
+            .ok()?;
+        self.selected.set(Some((output_ppem, selected.index())));
+        Some(selected)
     }
 }
 
@@ -469,12 +490,7 @@ impl FontProvider for OwnedMirxFontProvider {
         output_ppem: u16,
     ) -> Option<RasterGlyph<'_>> {
         let face = self.view();
-        let selected = face
-            .select(
-                FontRepresentationRequest::new(output_ppem)
-                    .with_fallback(FontRepresentationFallback::Nearest),
-            )
-            .ok()?;
+        let selected = self.selected_representation(face, output_ppem)?;
         face_raster(self.id, face, selected, &[], glyph, layout_ppem)
     }
 
@@ -497,6 +513,10 @@ impl FontProvider for OwnedMirxFontProvider {
         output: &mut [textflow::shaping::ShapedGlyph],
     ) -> Result<usize, textflow::shaping::ShapeError> {
         face_shape_into(self.id, self.view(), ppem, request, output)
+    }
+
+    fn memory_bytes(&self) -> usize {
+        self.bytes.len()
     }
 }
 
@@ -660,12 +680,15 @@ impl Font {
         })
     }
 
-    /// Opens a MIRX font from owned runtime bytes at an explicit logical layout size.
+    /// Opens a raw MIRX font from owned runtime bytes at an explicit logical layout size.
+    ///
+    /// Supports uncompressed MIRX FONT surfaces only; encoded surfaces return
+    /// [`MirxFontError::EncodedStorage`].
     pub fn from_mirx_owned(
         family: impl Into<Cow<'static, str>>,
         size: u16,
         bytes: impl Into<Rc<[u8]>>,
-        limits: PayloadLimits,
+        limits: &PayloadLimits,
     ) -> Result<Self, MirxFontError> {
         if size == 0 {
             return Err(MirxFontError::InvalidSize);
@@ -678,12 +701,15 @@ impl Font {
         })
     }
 
-    /// Opens one standalone MIRX font payload from owned runtime bytes.
+    /// Opens one standalone raw MIRX font payload from owned runtime bytes.
+    ///
+    /// Supports uncompressed MIRX FONT surfaces only; encoded surfaces return
+    /// [`MirxFontError::EncodedStorage`].
     pub fn from_mirx_payload_owned(
         family: impl Into<Cow<'static, str>>,
         size: u16,
         payload: impl Into<Rc<[u8]>>,
-        limits: PayloadLimits,
+        limits: &PayloadLimits,
     ) -> Result<Self, MirxFontError> {
         if size == 0 {
             return Err(MirxFontError::InvalidSize);

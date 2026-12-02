@@ -138,8 +138,14 @@ fn parse_options(attr: TokenStream) -> syn::Result<ModelOptions> {
     let metas = Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated.parse2(attr)?;
     for meta in metas {
         match meta {
-            meta if meta.path().is_ident("export") => {
+            syn::Meta::Path(path) if path.is_ident("export") => {
                 options.export = true;
+            }
+            meta if meta.path().is_ident("export") => {
+                return Err(syn::Error::new_spanned(
+                    meta,
+                    "`#[model(export)]` does not take arguments",
+                ));
             }
             meta if meta.path().is_ident("persistence") => {
                 if options.persistence.is_some() {
@@ -268,15 +274,23 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
     let mut observed = Vec::new();
     let mut exported_fields: Vec<String> = Vec::new();
     for field in &mut item.fields {
-        let export_skipped = field.attrs.iter().any(|attr| {
+        let mut export_skipped = false;
+        for attr in &field.attrs {
             if !attr.path().is_ident("export") {
-                return false;
+                continue;
             }
-            let syn::Meta::List(list) = &attr.meta else {
-                return false;
-            };
-            list.tokens.to_string().trim() == "skip"
-        });
+            match &attr.meta {
+                syn::Meta::List(list) if list.tokens.to_string().trim() == "skip" => {
+                    export_skipped = true;
+                }
+                _ => {
+                    return Err(syn::Error::new_spanned(
+                        attr,
+                        "field-level `#[export(...)]` only supports `#[export(skip)]`",
+                    ));
+                }
+            }
+        }
         field.attrs.retain(|attr| !attr.path().is_ident("export"));
         if !export_skipped && let Some(ident) = &field.ident {
             exported_fields.push(ident.to_string());

@@ -239,17 +239,21 @@ fn encoded_surface_admission_precedes_persistent_writes() {
 
 #[test]
 fn owned_mirx_font_opens_runtime_bytes_without_static_leak() {
+    use crate::core::cache::HasSize;
+
     let bytes = include_bytes!("../../../../src/render/font/assets/default.mirx").to_vec();
+    let byte_len = bytes.len();
     let font = Font::from_mirx_owned(
         alloc::string::String::from("runtime-default"),
         8,
         bytes,
-        PayloadLimits::EMBEDDED,
+        &PayloadLimits::EMBEDDED,
     )
     .expect("owned MIRX font should load from Vec<u8>");
 
     assert_eq!(font.family, "runtime-default");
     assert_eq!(font.size, 8);
+    assert!(font.cache_size() >= byte_len);
     let glyph_id = font.map_char('A').expect("ASCII 'A' present");
     assert!(font.glyph_advance(glyph_id, 8).is_some());
     let raster = font.raster(glyph_id, 8).expect("raster glyph present");
@@ -309,7 +313,7 @@ fn owned_mirx_payload_matches_static_provider_metrics_and_raster() {
         .encode()
         .unwrap();
 
-    let font = Font::from_mirx_payload_owned("owned-atlas", 16, payload, PayloadLimits::HOST)
+    let font = Font::from_mirx_payload_owned("owned-atlas", 16, payload, &PayloadLimits::HOST)
         .expect("owned MIRX payload should open");
     let glyph_id = font.map_char('A').unwrap();
     assert_eq!(

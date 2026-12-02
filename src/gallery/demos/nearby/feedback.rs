@@ -50,7 +50,7 @@ impl Feedback {
         let stamp = theme.resolve(if press > 0.0 {
             ColorToken::Primary
         } else {
-            ColorToken::Custom("sky")
+            ColorToken::custom("sky")
         });
         let accent = theme.resolve(ColorToken::Primary);
         let activity = core::array::from_fn(|index| {

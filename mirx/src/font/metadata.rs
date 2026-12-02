@@ -161,6 +161,30 @@ impl<'a> FontMetadata<'a> {
         self.representations
     }
 
+    pub(in crate::font) const fn raster_metrics_table(self) -> RasterMetricsTable<'a> {
+        self.raster_metrics
+    }
+
+    pub(in crate::font) const fn from_validated_parts(
+        face: FontFace,
+        cmap: CmapIndex<'a>,
+        glyph_ids: Option<GlyphIds<'a>>,
+        advances: Option<Advances<'a>>,
+        shaping: Option<ShapingData<'a>>,
+        representations: RepresentationTable<'a>,
+        raster_metrics: RasterMetricsTable<'a>,
+    ) -> Self {
+        Self {
+            face,
+            cmap,
+            glyph_ids,
+            advances,
+            shaping,
+            representations,
+            raster_metrics,
+        }
+    }
+
     pub const fn glyph_count(self) -> usize {
         self.face.raster_count() as usize
     }
