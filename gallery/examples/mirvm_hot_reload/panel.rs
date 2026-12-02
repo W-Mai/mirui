@@ -1,5 +1,5 @@
 //! Dual-mode mirui module compiled BOTH natively (AOT via `rustc + mirui-macros`)
-//! and dynamically at runtime (`mirc` -> `.mirx` -> `mirvm`).
+//! and dynamically at runtime (`mircc` -> `.mirx` -> `mirvm`).
 //!
 //! Styled strictly with mirui `ColorToken` roles so it follows `showcase-dark`,
 //! `showcase-light`, or any host theme automatically without hardcoded RGB colors.

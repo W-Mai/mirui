@@ -1,4 +1,4 @@
-//! Compilation diagnostics for `mirc`.
+//! Compilation diagnostics for `mircc`.
 
 use std::fmt;
 

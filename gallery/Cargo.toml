@@ -23,7 +23,7 @@ linux-drm = ["mirui/linux-drm"]
 perf = ["mirui/perf"]
 persistence = ["mirui/persistence"]
 snapshot = ["mirui/std", "persistence", "pixel-flight", "flux-run", "continuum", "mirvm"]
-mirvm = ["dep:mirvm", "dep:mirc"]
+mirvm = ["dep:mirvm", "dep:mircc"]
 pixel-flight = ["dep:mirui-pixel-flight"]
 flux-run = ["dep:mirui-flux-run"]
 continuum = ["dep:mirui-continuum"]
@@ -36,7 +36,7 @@ mirui = { path = "..", default-features = false, features = ["quad-aa", "gallery
 mirui-macros = { path = "../mirui-macros" }
 mirx = { path = "../mirx" }
 mirvm = { path = "../mirvm", features = ["std"], optional = true }
-mirc = { path = "../mirc", optional = true }
+mircc = { path = "../mircc", optional = true }
 sdl2 = { version = "0.37", optional = true }
 
 [dev-dependencies]

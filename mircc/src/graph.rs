@@ -1,11 +1,11 @@
-//! Multi-file module graph loader (`rs <-> rs`) consuming `mirui-ir`.
+//! Multi-file module graph loader (`rs <-> rs`) consuming `miril`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use mirui_ir::compose::ComposeFnIr;
-use mirui_ir::model::{ModelImplIr, ModelStructIr};
-use mirui_ir::module::{ModuleIr, TimerFnIr, parse_module_items};
+use miril::compose::ComposeFnIr;
+use miril::model::{ModelImplIr, ModelStructIr};
+use miril::module::{ModuleIr, TimerFnIr, parse_module_items};
 use syn::{File, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse};
 
 use crate::error::CompileError;

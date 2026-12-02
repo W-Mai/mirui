@@ -1,4 +1,4 @@
-//! Differential Conformance Suite: AOT (`rustc` + `mirui-macros`) vs `mirvm` (`mirc` -> `.mirx` -> `mirvm`).
+//! Differential Conformance Suite: AOT (`rustc` + `mirui-macros`) vs `mirvm` (`mircc` -> `.mirx` -> `mirvm`).
 //!
 //! Verifies:
 //! 1. Byte-for-byte identical software-rendered RGBA framebuffers (`app.snapshot()`, 0 pixel diff)
@@ -87,7 +87,7 @@ fn assert_pixels_identical(label: &str, aot: &[u8], vm: &[u8]) {
 }
 
 // ============================================================================
-// Touchstone HUD Module: compiled BOTH natively (AOT) AND via `mirc` -> `mirvm`
+// Touchstone HUD Module: compiled BOTH natively (AOT) AND via `mircc` -> `mirvm`
 // ============================================================================
 
 #[mirui::module]
@@ -271,8 +271,8 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
         .finish();
     app_aot.compose(root_aot, telemetry_hud_aot::hud(state_aot.clone()));
 
-    // 2. Compile identical source via `mirc` and setup `mirvm` App
-    let compiled = mirc::compile_str(TELEMETRY_HUD_SRC, &Default::default()).expect("compile HUD");
+    // 2. Compile identical source via `mircc` and setup `mirvm` App
+    let compiled = mircc::compile_str(TELEMETRY_HUD_SRC, &Default::default()).expect("compile HUD");
     let rev_fn = compiled.summary.models[0]
         .methods
         .iter()
@@ -353,7 +353,7 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
     flush_signal_dirty(&mut app_vm.world);
     let v2_src = TELEMETRY_HUD_SRC.replace("RPM {:04}", "SPD {:04}");
     let t0 = Instant::now();
-    let v2 = mirc::compile_str(&v2_src, &Default::default()).expect("compile v2");
+    let v2 = mircc::compile_str(&v2_src, &Default::default()).expect("compile v2");
     VmRuntime::reload_module(
         &mut app_vm.world,
         module_id,
@@ -405,7 +405,7 @@ fn diff_pixel_identical_telemetry_hud_zero_hot_alloc_and_hot_reload() {
 #[test]
 fn diff_security_tamper_fuel_and_dual_app_isolation() {
     // 1. Tampered `.mirx` rejected by CRC32/Verifier
-    let compiled = mirc::compile_str(TELEMETRY_HUD_SRC, &Default::default()).expect("compile");
+    let compiled = mircc::compile_str(TELEMETRY_HUD_SRC, &Default::default()).expect("compile");
     let compiled_mirx = pack_mirx(compiled.mrvm_bytes);
     let mut tampered = compiled_mirx.clone();
     let last = tampered.len() - 1;
@@ -421,7 +421,7 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
             while true {}
         }
     "#;
-    let spin = mirc::compile_str(spin_src, &Default::default()).expect("compile spin");
+    let spin = mircc::compile_str(spin_src, &Default::default()).expect("compile spin");
     let mut app_fuel = App::headless(120, 80);
     let spin_mod = VmRuntime::instantiate_module(
         &mut app_fuel.world,

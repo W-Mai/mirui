@@ -1,7 +1,7 @@
 //! Standalone `.mirx` packager and inspector for compiled `MRVM` modules.
 //!
-//! Decouples `.mirx` container packaging from the `mirc` Rust compiler: any verified
-//! `MRVM` bytecode buffer (from `mirc`, disk, or [`crate::ModuleBuilder`]) can be
+//! Decouples `.mirx` container packaging from the `mircc` Rust compiler: any verified
+//! `MRVM` bytecode buffer (from `mircc`, disk, or [`crate::ModuleBuilder`]) can be
 //! packaged alone or alongside co-packaged `mirx` assets (`Font`, `Image`, `Scene`,
 //! i18n overlay) into a self-contained `.mirx` file whose `BundleAssets` table stays
 //! aligned with container chunk indices.

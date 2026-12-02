@@ -1048,7 +1048,7 @@ fn result_enum_payload_and_string_slot_opcodes_have_zero_steady_state_allocs() {
 }
 
 #[test]
-fn module_package_bundles_mrvm_and_mirx_assets_independently_of_mirc() {
+fn module_package_bundles_mrvm_and_mirx_assets_independently_of_mircc() {
     use mirvm::{ModulePackage, inspect_mirx, inspect_mrvm};
 
     let mut b = ModuleBuilder::new()

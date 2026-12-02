@@ -1,6 +1,6 @@
 //! Shared `ui! { ... }` frontend powered by `xrune` + `mirui-schema`.
 //!
-//! Produces a backend-agnostic normalized [`UiTreeIr`] that `mirc` compiles into
+//! Produces a backend-agnostic normalized [`UiTreeIr`] that `mircc` compiles into
 //! `MRVM` blueprints/bytecode and that shares widget classification and layout
 //! preprocessing with `mirui-macros`.
 

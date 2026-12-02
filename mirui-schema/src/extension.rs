@@ -2,7 +2,7 @@
 //!
 //! External crates (such as `mirui-sprite-stack` or host engines) describe their
 //! widgets and properties through [`ExtensionSchema`] rather than hardcoding
-//! widget names into `mirui-macros`, `mirc`, or `mirvm`.
+//! widget names into `mirui-macros`, `mircc`, or `mirvm`.
 
 use crate::event::EventRouteKind;
 use crate::prop::PropValueKind;

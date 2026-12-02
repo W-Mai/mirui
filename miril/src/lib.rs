@@ -1,5 +1,5 @@
-//! Shared `syn` + `xrune` DSL frontend and normalized intermediate representation
-//! for `mirui-macros` (AOT Rust code generation) and `mirc` (bytecode compilation).
+//! Shared `syn` + `xrune` DSL frontend and normalized intermediate language
+//! for `mirui-macros` (AOT Rust code generation) and `mircc` (bytecode compilation).
 //!
 //! Deliberately depends only on `proc_macro2`, `syn`, `quote`, `xrune`, and
 //! `mirui-schema` — never on `proc_macro` — so compilers, linters, and build

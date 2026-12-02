@@ -1,14 +1,14 @@
-//! Lowering pass from `mirui-ir` [`ProgramIr`] to verified `MRVM` bytecode and
+//! Lowering pass from `miril` [`ProgramIr`] to verified `MRVM` bytecode and
 //! `BlueprintOp` streams via [`mirvm::format::ModuleBuilder`].
 
 use std::collections::BTreeMap;
 
+use miril::compose::{ComposeFnIr, ComposeParamKind};
+use miril::layout::{Axis, Dependency, Source};
+use miril::module::{TimerFnIr, TimerScheduleIr};
+use miril::style::{StyleEntryIr, StyleIr, parse_style};
+use miril::ui::{EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui};
 use mirui::types::{Color, Fixed};
-use mirui_ir::compose::{ComposeFnIr, ComposeParamKind};
-use mirui_ir::layout::{Axis, Dependency, Source};
-use mirui_ir::module::{TimerFnIr, TimerScheduleIr};
-use mirui_ir::style::{StyleEntryIr, StyleIr, parse_style};
-use mirui_ir::ui::{EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui};
 use mirui_schema::color::{ColorTokenId, color_token_by_name};
 use mirui_schema::event::EventId;
 use mirui_schema::extension::{
@@ -971,7 +971,7 @@ impl Lowerer {
         model_name: &str,
         slot_index: u8,
         full_name: &str,
-        method: &mirui_ir::model::ModelMethodIr,
+        method: &miril::model::ModelMethodIr,
         ret_ty: ExprTy,
     ) -> Result<u16, CompileError> {
         let mut fc = FnCompiler::new(
@@ -1305,7 +1305,7 @@ impl Lowerer {
 
     fn lower_reactive_walk(
         &mut self,
-        walk: &mirui_ir::ui::WalkNodeIr,
+        walk: &miril::ui::WalkNodeIr,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
@@ -1365,7 +1365,7 @@ impl Lowerer {
 
     fn lower_if_node(
         &mut self,
-        if_node: &mirui_ir::ui::IfNodeIr,
+        if_node: &miril::ui::IfNodeIr,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
@@ -1415,7 +1415,7 @@ impl Lowerer {
 
     fn lower_match_node(
         &mut self,
-        m: &mirui_ir::ui::MatchNodeIr,
+        m: &miril::ui::MatchNodeIr,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
@@ -1466,7 +1466,7 @@ impl Lowerer {
 
     fn compile_if_branch_visible_fn(
         &mut self,
-        branches: &[mirui_ir::ui::BranchIr],
+        branches: &[miril::ui::BranchIr],
         target_idx: usize,
         env: &ComposeEnv,
     ) -> Result<u16, CompileError> {
@@ -1503,7 +1503,7 @@ impl Lowerer {
 
     fn compile_match_arm_visible_fn(
         &mut self,
-        m: &mirui_ir::ui::MatchNodeIr,
+        m: &miril::ui::MatchNodeIr,
         target_idx: usize,
         env: &ComposeEnv,
     ) -> Result<u16, CompileError> {
@@ -2347,7 +2347,7 @@ impl Lowerer {
     fn compile_responsive_fn(
         &mut self,
         prefix: &str,
-        value: &mirui_ir::layout::LayoutValue,
+        value: &miril::layout::LayoutValue,
         env: &ComposeEnv,
         expected_ty: ExprTy,
     ) -> Result<u16, CompileError> {

@@ -1,4 +1,4 @@
-pub(crate) use mirui_ir::layout::{
+pub(crate) use miril::layout::{
     Axis, Dependency, LayoutValue, Source, is_layout_placeholder, preprocess,
 };
 use proc_macro2::{Ident, TokenStream};

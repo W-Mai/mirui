@@ -1,4 +1,4 @@
-pub(crate) use mirui_ir::visit_id::IdRewriter;
+pub(crate) use miril::visit_id::IdRewriter;
 
 #[cfg(test)]
 mod tests {

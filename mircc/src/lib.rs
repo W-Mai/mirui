@@ -1,6 +1,6 @@
-//! `mirc`: dual-mode Rust subset compiler and typed `.bind.rs` generator for mirui.
+//! `mircc`: dual-mode Rust subset compiler and typed `.bind.rs` generator for mirui.
 //!
-//! Consumes `mirui-ir` + `mirui-schema`, enforces the V1 subset denylist,
+//! Consumes `miril` + `mirui-schema`, enforces the V1 subset denylist,
 //! compiles single-file or multi-file (`rs <-> rs`) Rust modules into verified
 //! `MRVM` bytecode, and emits typed `<name>.bind.rs` Rust bindings.
 //!
@@ -30,7 +30,7 @@ pub struct CompileOptions {
     pub extensions: Vec<&'static ExtensionSchema>,
 }
 
-/// Output of compiling a Rust module with `mirc`.
+/// Output of compiling a Rust module with `mircc`.
 #[derive(Debug)]
 pub struct CompileOutput {
     /// Verified `MRVM` bytecode ready to load directly or package via [`mirvm::ModulePackage`].

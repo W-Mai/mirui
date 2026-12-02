@@ -10,7 +10,7 @@ use mirvm::runtime::{FnId, VmRuntime};
 use mirvm::val::Val;
 use mirvm::{ModulePackage, inspect_mirx};
 
-use mirc::{CompileError, CompileOptions, check_str, compile_str, compile_virtual};
+use mircc::{CompileError, CompileOptions, check_str, compile_str, compile_virtual};
 
 fn text_of(world: &mirui::ecs::World, name: &str) -> Option<String> {
     let entity = world.resource::<IdMap>()?.get(name)?;
@@ -916,7 +916,7 @@ fn host_model_method_call_forwards_arguments() {
 }
 
 #[test]
-fn extension_schema_widget_prop_and_event_compile_via_mirc() {
+fn extension_schema_widget_prop_and_event_compile_via_mircc() {
     use mirui::ecs::{Entity, World};
     use mirui_schema::event::EventRouteKind;
     use mirui_schema::extension::{
@@ -1040,7 +1040,7 @@ fn extension_schema_widget_prop_and_event_compile_via_mirc() {
         extensions: vec![&COMPASS_EXT],
         ..CompileOptions::default()
     };
-    let out = compile_str(src, &opts).expect("compile extension widget via mirc");
+    let out = compile_str(src, &opts).expect("compile extension widget via mircc");
     let turn_fn = out.summary.models[0].methods[0].fn_idx;
 
     let mut app = App::headless(200, 100);

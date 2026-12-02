@@ -13,7 +13,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use mirc::CompileOptions;
+use mircc::CompileOptions;
 use mirui::core::i18n::{I18n, Locale};
 use mirui::core::resource::ResourceManager;
 use mirui::gallery::showcase_theme;
@@ -516,16 +516,17 @@ impl ActiveSource {
         };
         match self.0.get() {
             SwapAction::DefaultFromDisk => {
-                let out = mirc::compile_file(&source_path, &opts).map_err(|err| err.to_string())?;
+                let out =
+                    mircc::compile_file(&source_path, &opts).map_err(|err| err.to_string())?;
                 package_bundle(out.mrvm_bytes, BundleTheme::Telemetry)
             }
             SwapAction::TrackHudVariant => {
-                let out = mirc::compile_str(TRACK_HUD_VARIANT_SRC, &opts)
+                let out = mircc::compile_str(TRACK_HUD_VARIANT_SRC, &opts)
                     .map_err(|err| err.to_string())?;
                 package_bundle(out.mrvm_bytes, BundleTheme::TrackHud)
             }
             SwapAction::TestDenylistGuard => {
-                let out = mirc::compile_str("pub fn forbidden() { unsafe { } }", &opts)
+                let out = mircc::compile_str("pub fn forbidden() { unsafe { } }", &opts)
                     .map_err(|err| err.to_string())?;
                 ModulePackage::new(out.mrvm_bytes)
                     .encode_mirx()
@@ -662,7 +663,7 @@ fn studio_shell(status: model!(StudioStatus), aot_telemetry: model!(panel::Telem
                 Column (style: PANE_FRAME, width: 355) {
                     Row (width: 331, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                         Text (font_size: 12, text_color: ColorToken::OnSurface, "02 / mirvm Bytecode")
-                        Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "mirc -> .mirx")
+                        Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "mircc -> .mirx")
                     }
                     mount("telemetry_panel::panel")
                 }
@@ -759,7 +760,7 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
         let vm_module_id = app
             .module_id_for_token("telemetry_panel")
             .expect("telemetry_panel module");
-        let rev_fn = mirc::compile_str(TRACK_HUD_VARIANT_SRC, &CompileOptions::default())
+        let rev_fn = mircc::compile_str(TRACK_HUD_VARIANT_SRC, &CompileOptions::default())
             .expect("inspect rev fn index")
             .summary
             .models[0]

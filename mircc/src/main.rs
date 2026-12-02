@@ -1,15 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use mirc::{CompileOptions, check_file, compile_file};
+use mircc::{CompileOptions, check_file, compile_file};
 use mirvm::{ModulePackage, inspect_mirx, inspect_mrvm};
 
 fn print_usage() {
     eprintln!(
         "Usage:\n  \
-         mirc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--name <module>]\n  \
-         mirc check <input.rs>\n  \
-         mirc inspect <input.mirx|input.mrvm>"
+         mircc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--name <module>]\n  \
+         mircc check <input.rs>\n  \
+         mircc inspect <input.mirx|input.mrvm>"
     );
 }
 
@@ -38,7 +38,7 @@ fn main() -> ExitCode {
 
 fn run_compile(args: &[String]) -> ExitCode {
     let Some(input) = args.first() else {
-        eprintln!("mirc compile requires <input.rs>");
+        eprintln!("mircc compile requires <input.rs>");
         return ExitCode::FAILURE;
     };
     let input_path = Path::new(input);
@@ -147,7 +147,7 @@ fn run_compile(args: &[String]) -> ExitCode {
 
 fn run_check(args: &[String]) -> ExitCode {
     let Some(input) = args.first() else {
-        eprintln!("mirc check requires <input.rs>");
+        eprintln!("mircc check requires <input.rs>");
         return ExitCode::FAILURE;
     };
     match check_file(Path::new(input)) {
@@ -172,7 +172,7 @@ fn run_check(args: &[String]) -> ExitCode {
 
 fn run_inspect(args: &[String]) -> ExitCode {
     let Some(input) = args.first() else {
-        eprintln!("mirc inspect requires <input.mirx|input.mrvm>");
+        eprintln!("mircc inspect requires <input.mirx|input.mrvm>");
         return ExitCode::FAILURE;
     };
     let bytes = match std::fs::read(input) {

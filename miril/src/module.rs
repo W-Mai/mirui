@@ -1,4 +1,4 @@
-//! Module-level IR parsed from Rust source files or `#[mirui::module]` blocks for `mirc`.
+//! Module-level IR parsed from Rust source files or `#[mirui::module]` blocks for `mircc`.
 
 use syn::parse::{Parse, ParseStream};
 use syn::{

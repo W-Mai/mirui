@@ -351,7 +351,7 @@ fn locate_mrvm_in_mirx(mirx_bytes: &[u8]) -> Result<(usize, usize), VmError> {
 /// Token-driven `.mirx` module loader mirroring `mirui::render::texture::MirxLoader`.
 ///
 /// Accepts closures returning static `&'static [u8]`, owned `Vec<u8>`, or `Rc<[u8]>`
-/// (supporting both `include_bytes!` and runtime `mirc` compilation).
+/// (supporting both `include_bytes!` and runtime `mircc` compilation).
 pub struct MirxModuleLoader<F> {
     fetch: F,
     limits: VerifyLimits,
@@ -424,7 +424,7 @@ where
 }
 
 /// Fallible token loader used by [`ModuleResourcesPlugin::with_fallible_loader`]
-/// so runtime compilers (like `mirc`) can report rich error strings to `on_sync`
+/// so runtime compilers (like `mircc`) can report rich error strings to `on_sync`
 /// while `ResourceManager<MirxModule>` preserves the previous cached value.
 struct FallibleMirxModuleLoader<F> {
     fetch: F,
@@ -799,7 +799,7 @@ impl ModuleResourcesPlugin {
         self
     }
 
-    /// Install a fallible probed loader (ideal for runtime `mirc` compilation) that
+    /// Install a fallible probed loader (ideal for runtime `mircc` compilation) that
     /// surfaces rich compile/verify error messages to [`Self::on_sync`] while
     /// `ResourceManager<MirxModule>` preserves the previous cached module.
     pub fn with_fallible_loader<F, B>(mut self, fetch: F) -> Self

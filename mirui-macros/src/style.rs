@@ -1,4 +1,4 @@
-use mirui_ir::style::{StyleEntryIr, parse_style};
+use miril::style::{StyleEntryIr, parse_style};
 use mirui_schema::style::{
     STYLE_FIELDS as FIELDS, StyleBinding as Binding, StyleChange as Change,
     StyleConvert as Convert, StyleFieldSpec,
@@ -190,7 +190,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 #(#button,)* ..::mirui::ui::style::ButtonStyleFields::EMPTY
             })
         },
-        (Some(_), false) => unreachable!("mirui-ir already rejects mixed text/button fields"),
+        (Some(_), false) => unreachable!("miril already rejects mixed text/button fields"),
     };
     Ok(if locals.is_empty() {
         preset

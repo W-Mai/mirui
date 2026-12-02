@@ -1,6 +1,6 @@
 use crate::capture::{FreeCaptureUse, capture_output, strip_bound_captures};
 use crate::{compose_input, mold, style};
-pub(super) use mirui_ir::ui::{UiWidgetKind as WidgetKind, classify_widget_name};
+pub(super) use miril::ui::{UiWidgetKind as WidgetKind, classify_widget_name};
 use mirui_schema::prop::{effect_role_for_property, reactive_prop};
 use mirui_schema::widget::{
     DefaultDirection, RESERVED_LAYOUT_NAMES, is_component_style_field, primary_attr_for,

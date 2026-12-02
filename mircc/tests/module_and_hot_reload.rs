@@ -158,7 +158,7 @@ fn cross_module_linking_mirx_to_mirx_and_mirx_to_host() {
             }
         }
     "#;
-    let pkg_b = mirc::compile_str(pkg_b_src, &Default::default()).expect("compile pkg B");
+    let pkg_b = mircc::compile_str(pkg_b_src, &Default::default()).expect("compile pkg B");
 
     // Package A: independent `.mirx` invoking BOTH `host_banner()` (host AOT) and `shared_badge()` (pkg B .mirx)
     let pkg_a_src = r#"
@@ -173,7 +173,7 @@ fn cross_module_linking_mirx_to_mirx_and_mirx_to_host() {
             }
         }
     "#;
-    let pkg_a = mirc::compile_str(pkg_a_src, &Default::default()).expect("compile pkg A");
+    let pkg_a = mircc::compile_str(pkg_a_src, &Default::default()).expect("compile pkg A");
 
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
@@ -228,7 +228,7 @@ fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
     "#;
     std::fs::write(&src_path, v1).expect("write v1");
 
-    let out_v1 = mirc::compile_file(&src_path, &Default::default()).expect("compile v1");
+    let out_v1 = mircc::compile_file(&src_path, &Default::default()).expect("compile v1");
     let bump_fn = out_v1.summary.models[0].methods[0].fn_idx;
 
     let mut app = App::headless(200, 80);
@@ -253,7 +253,7 @@ fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
 
     let mut reloader = HotReloader::new();
     reloader.watch_source(module_id, &src_path, |p| {
-        let out = mirc::compile_file(p, &Default::default()).map_err(|e| e.to_string())?;
+        let out = mircc::compile_file(p, &Default::default()).map_err(|e| e.to_string())?;
         mirvm::ModulePackage::new(out.mrvm_bytes)
             .encode_mirx()
             .map_err(|e| e.to_string())
@@ -307,7 +307,7 @@ fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
 
 #[test]
 fn hot_reload_refreshes_exported_compose_registry_entries() {
-    let provider_v1 = mirc::compile_str(
+    let provider_v1 = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn badge_v1() {
@@ -318,7 +318,7 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
     )
     .expect("compile provider v1");
 
-    let provider_v2 = mirc::compile_str(
+    let provider_v2 = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn badge_v2() {
@@ -329,7 +329,7 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
     )
     .expect("compile provider v2");
 
-    let consumer = mirc::compile_str(
+    let consumer = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn host_slot() {
@@ -404,7 +404,7 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
 fn cross_module_compose_call_forwards_runtime_arguments() {
     use mirvm::runtime::MirvmAppExt;
 
-    let provider = mirc::compile_str(
+    let provider = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn tag_badge(code: i32, delta: i32) {
@@ -417,7 +417,7 @@ fn cross_module_compose_call_forwards_runtime_arguments() {
     )
     .expect("compile provider with args");
 
-    let consumer = mirc::compile_str(
+    let consumer = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn consumer_root() {
@@ -478,11 +478,11 @@ fn mirx_module_probe_and_non_ui_model_module_lifecycle() {
     use mirvm::{MirxModule, MirxModuleLoader, ModuleResourcesPlugin};
     use std::cell::Cell;
 
-    let opts = mirc::CompileOptions {
+    let opts = mircc::CompileOptions {
         module_name: Some("engine_logic".into()),
         ..Default::default()
     };
-    let v1 = mirc::compile_str(
+    let v1 = mircc::compile_str(
         r#"
             #[model(export)]
             pub struct EngineState {
@@ -498,7 +498,7 @@ fn mirx_module_probe_and_non_ui_model_module_lifecycle() {
         &opts,
     )
     .expect("compile pure-model v1");
-    let v2 = mirc::compile_str(
+    let v2 = mircc::compile_str(
         r#"
             #[model(export)]
             pub struct EngineState {
@@ -590,11 +590,11 @@ fn module_resources_plugin_declarative_compose_and_failed_reload_preserves_state
     use mirvm::{MirxModule, MirxModuleLoader, ModuleResourcesPlugin, mount};
     use std::cell::Cell;
 
-    let opts = mirc::CompileOptions {
+    let opts = mircc::CompileOptions {
         module_name: Some("pkg".into()),
         ..Default::default()
     };
-    let v1 = mirc::compile_str(
+    let v1 = mircc::compile_str(
         r#"
             #[model(export)]
             pub struct Counter { #[observe] pub n: i32 }
@@ -611,7 +611,7 @@ fn module_resources_plugin_declarative_compose_and_failed_reload_preserves_state
         &opts,
     )
     .expect("v1");
-    let v2 = mirc::compile_str(
+    let v2 = mircc::compile_str(
         r#"
             #[model(export)]
             pub struct Counter { #[observe] pub n: i32 }
@@ -705,28 +705,28 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
     use mirvm::mount;
     use mirvm::runtime::MirvmAppExt;
 
-    let alpha = mirc::compile_str(
+    let alpha = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn panel() {
                 ui! { Text (id: "alpha_txt", "FROM_ALPHA") }
             }
         "#,
-        &mirc::CompileOptions {
+        &mircc::CompileOptions {
             module_name: Some("alpha".into()),
             ..Default::default()
         },
     )
     .expect("compile alpha");
 
-    let beta = mirc::compile_str(
+    let beta = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn panel() {
                 ui! { Text (id: "beta_txt", "FROM_BETA") }
             }
         "#,
-        &mirc::CompileOptions {
+        &mircc::CompileOptions {
             module_name: Some("beta".into()),
             ..Default::default()
         },
@@ -734,7 +734,7 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
     .expect("compile beta");
 
     // Cross-module .mirx using standard Rust `use` to disambiguate `alpha::panel` vs `beta::panel`!
-    let consumer_qualified = mirc::compile_str(
+    let consumer_qualified = mircc::compile_str(
         r#"
             use alpha::panel as alpha_panel;
             use beta::panel as beta_panel;
@@ -749,7 +749,7 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
                 }
             }
         "#,
-        &mirc::CompileOptions {
+        &mircc::CompileOptions {
             module_name: Some("consumer".into()),
             ..Default::default()
         },
@@ -757,7 +757,7 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
     .expect("compile qualified consumer");
 
     // Cross-module .mirx using bare `panel()` without namespace -> must fail with AmbiguousImport!
-    let consumer_ambiguous = mirc::compile_str(
+    let consumer_ambiguous = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn bad_combined() {
@@ -768,7 +768,7 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
                 }
             }
         "#,
-        &mirc::CompileOptions {
+        &mircc::CompileOptions {
             module_name: Some("bad_consumer".into()),
             ..Default::default()
         },
@@ -857,7 +857,7 @@ fn same_module_multi_instance_isolation_via_instance_target() {
     use mirvm::mount;
     use mirvm::runtime::{FnId, MirvmAppExt};
 
-    let compiled = mirc::compile_str(
+    let compiled = mircc::compile_str(
         r#"
             #[model(export)]
             pub struct Counter { #[observe] pub v: i32 }
@@ -871,7 +871,7 @@ fn same_module_multi_instance_isolation_via_instance_target() {
                 ui! { Text (capacity: 16, ${ format_args!("V={}", c.v()) }) }
             }
         "#,
-        &mirc::CompileOptions {
+        &mircc::CompileOptions {
             module_name: Some("dup_counter".into()),
             ..Default::default()
         },
@@ -922,11 +922,11 @@ fn mid_sibling_in_place_hot_reload_and_dead_parent_cleanup() {
     use mirvm::mount;
     use mirvm::runtime::MirvmAppExt;
 
-    let opts = mirc::CompileOptions {
+    let opts = mircc::CompileOptions {
         module_name: Some("mid_strip".into()),
         ..Default::default()
     };
-    let v1 = mirc::compile_str(
+    let v1 = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn strip() {
@@ -936,7 +936,7 @@ fn mid_sibling_in_place_hot_reload_and_dead_parent_cleanup() {
         &opts,
     )
     .expect("v1");
-    let v2 = mirc::compile_str(
+    let v2 = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn strip() {
@@ -1026,7 +1026,7 @@ fn mid_sibling_in_place_hot_reload_and_dead_parent_cleanup() {
 
 #[test]
 fn bindgen_emits_uiscope_typed_compose_and_removes_legacy_into_id() {
-    let compiled = mirc::compile_str(
+    let compiled = mircc::compile_str(
         r#"
             #[model(export)]
             pub struct Meter { #[observe] pub level: i32 }
@@ -1040,7 +1040,7 @@ fn bindgen_emits_uiscope_typed_compose_and_removes_legacy_into_id() {
                 ui! { Text (capacity: 16, ${ format_args!("S={}", scale) }) }
             }
         "#,
-        &mirc::CompileOptions {
+        &mircc::CompileOptions {
             module_name: Some("meter_pkg".into()),
             ..Default::default()
         },
@@ -1067,7 +1067,7 @@ fn declarative_mount_accepts_direct_native_rust_arguments_without_val() {
     use mirvm::mount;
     use mirvm::runtime::MirvmAppExt;
 
-    let compiled = mirc::compile_str(
+    let compiled = mircc::compile_str(
         r#"
             #[compose(export)]
             pub fn metric_badge(code: i32, ratio: Fixed, active: bool) {
@@ -1079,7 +1079,7 @@ fn declarative_mount_accepts_direct_native_rust_arguments_without_val() {
                 }
             }
         "#,
-        &mirc::CompileOptions {
+        &mircc::CompileOptions {
             module_name: Some("metrics".into()),
             ..Default::default()
         },

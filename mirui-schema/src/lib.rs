@@ -1,4 +1,4 @@
-//! Shared `#![no_std]` schema tables for `mirui`, `mirui-macros`, `mirui-ir`, `mirc`, and `mirvm`.
+//! Shared `#![no_std]` schema tables for `mirui`, `mirui-macros`, `miril`, `mircc`, and `mirvm`.
 //!
 //! Defines stable numeric identifiers, bitmasks, descriptors, and deterministic ABI
 //! fingerprints for built-in widgets, styles, reactive/responsive properties, events,
