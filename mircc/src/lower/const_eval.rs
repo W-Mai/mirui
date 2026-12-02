@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use miril::style::parse_style;
-use mirui::anim::{BOUNCY, INTERACTIVE, SMOOTH, SNAPPY, Transition};
+use mirui::anim::{BOUNCY, INTERACTIVE, Presence, SMOOTH, SNAPPY, Transition};
 use mirui::types::{Color, Fixed};
 use mirui_schema::color::color_token_by_name;
 use mirui_schema::{
-    anim::AnimTransitionSpec,
+    anim::{AnimTransitionSpec, PresenceSpec},
     ease::{EaseId, ease_by_name},
 };
 use mirvm::val::Val;
@@ -202,7 +202,85 @@ impl Lowerer {
         }
     }
 
+    pub(super) fn eval_presence_expr(&self, expr: &Expr) -> Result<PresenceSpec, CompileError> {
+        let invalid = || CompileError::Unsupported {
+            detail: format!(
+                "invalid constant presence expression `{}`",
+                quote::quote!(#expr)
+            ),
+        };
+        let to_presence = |spec| Presence::try_from(spec).map_err(|_| invalid());
+        let transition = |expr| {
+            let spec = self
+                .eval_transition(expr)?
+                .transition_spec()
+                .ok_or_else(invalid)?;
+            Transition::try_from(spec).map_err(|_| invalid())
+        };
+        let presence = match unwrap_expr_wrappers(expr) {
+            Expr::Path(p) => match self.eval_const_path(p)? {
+                ConstValue::Presence(spec) => return Ok(spec),
+                _ => return Err(invalid()),
+            },
+            Expr::Call(call)
+                if matches!(call.func.as_ref(), Expr::Path(p) if path_to_string(&p.path).ends_with("Presence::new"))
+                    && call.args.len() == 1 =>
+            {
+                Presence::new(transition(&call.args[0])?)
+            }
+            Expr::MethodCall(call) => {
+                let receiver = match self.eval_transition(&call.receiver) {
+                    Ok(value) => Presence::new(
+                        Transition::try_from(value.transition_spec().ok_or_else(invalid)?)
+                            .map_err(|_| invalid())?,
+                    ),
+                    Err(_) => to_presence(self.eval_presence_expr(&call.receiver)?)?,
+                };
+                let fixed = |idx: usize| self.eval_fixed(&call.args[idx], &ComposeEnv::default());
+                let int = |idx: usize| self.eval_int(&call.args[idx], &ComposeEnv::default());
+                match (call.method.to_string().as_str(), call.args.len()) {
+                    ("fade", 0) => receiver.fade(),
+                    ("opacity", 1) => {
+                        receiver.opacity(u8::try_from(int(0)?).map_err(|_| invalid())?)
+                    }
+                    ("scale", 1) => receiver.scale(fixed(0)?),
+                    ("scale_xy", 2) => receiver.scale_xy(fixed(0)?, fixed(1)?),
+                    ("slide", 2) => receiver.slide(fixed(0)?, fixed(1)?),
+                    ("slide_px", 2) => receiver.slide_px(int(0)?, int(1)?),
+                    ("rotate", 1) => receiver.rotate(fixed(0)?),
+                    ("rotate_deg", 1) => receiver.rotate_deg(int(0)?),
+                    _ => return Err(invalid()),
+                }
+            }
+            _ => return Err(invalid()),
+        };
+        presence.try_into().map_err(|_| invalid())
+    }
+
+    pub(super) fn eval_int(&self, expr: &Expr, env: &ComposeEnv) -> Result<i32, CompileError> {
+        if let ConstValue::Scalar(value, _) = self.eval_const_with_env(expr, env)?
+            && let Ok(number) = value.as_i32()
+        {
+            return Ok(number);
+        }
+        Err(CompileError::TypeMismatch {
+            detail: "expected a constant integer".into(),
+        })
+    }
+
+    pub(super) fn eval_fixed(&self, expr: &Expr, env: &ComposeEnv) -> Result<Fixed, CompileError> {
+        if let ConstValue::Scalar(value, _) = self.eval_const_with_env(expr, env)?
+            && let Ok(number) = value.as_fixed()
+        {
+            return Ok(number);
+        }
+        Err(CompileError::TypeMismatch {
+            detail: "expected a constant Fixed value".into(),
+        })
+    }
+
     pub(super) fn eval_transition(&self, expr: &Expr) -> Result<Val, CompileError> {
+        let expr = unwrap_expr_wrappers(expr);
         let Some(parts) = transition_parts(expr) else {
             return match self.eval_const_expr(expr)? {
                 ConstValue::Scalar(val, ExprTy::Transition) => Ok(val),
@@ -266,12 +344,24 @@ impl Lowerer {
                     ExprTy::ColorToken,
                 ));
             }
+            if ty == "FlexDirection" || ty.ends_with("::FlexDirection") {
+                let value = match var {
+                    "Row" => 0,
+                    "Column" => 1,
+                    "Stack" => 2,
+                    _ => return Err(CompileError::UndefinedSymbol { name: joined }),
+                };
+                return Ok(ConstValue::Scalar(Val::u32(value), ExprTy::U32));
+            }
             if ty.ends_with("Fixed") {
                 match var {
                     "ZERO" => {
                         return Ok(ConstValue::Scalar(Val::fixed(Fixed::ZERO), ExprTy::Fixed));
                     }
                     "ONE" => return Ok(ConstValue::Scalar(Val::fixed(Fixed::ONE), ExprTy::Fixed)),
+                    "HALF" => {
+                        return Ok(ConstValue::Scalar(Val::fixed(Fixed::HALF), ExprTy::Fixed));
+                    }
                     _ => {}
                 }
             }
@@ -727,6 +817,15 @@ impl Lowerer {
                     return Ok(None);
                 };
                 let name = path_to_string(&p.path);
+                if name.ends_with("PageTransition::custom") && call.args.len() == 2 {
+                    let enter = self.eval_presence_expr(&call.args[0])?;
+                    let exit = self.eval_presence_expr(&call.args[1])?;
+                    return Ok(Some(format!(
+                        "custom:{}:{}",
+                        encode_presence(enter),
+                        encode_presence(exit)
+                    )));
+                }
                 let kind = if name.ends_with("PageTransition::slide") {
                     "slide"
                 } else if name.ends_with("PageTransition::fade") {
@@ -734,12 +833,19 @@ impl Lowerer {
                 } else {
                     return Ok(None);
                 };
-                let (ms, ease) = if let Some(arg0) = call.args.first() {
-                    self.extract_tween_ms_and_ease(arg0)?
+                if call.args.len() != 1 {
+                    return Err(invalid_transition());
+                }
+                let arg = &call.args[0];
+                let mut spec = if let Ok(value) = self.eval_transition(arg) {
+                    format!(
+                        "{kind}:{}",
+                        encode_transition(value.transition_spec().ok_or_else(invalid_transition)?)
+                    )
                 } else {
-                    (200, "out_cubic")
+                    let (ms, ease) = self.extract_tween_ms_and_ease(arg)?;
+                    format!("{kind}:{ms}:{ease}")
                 };
-                let mut spec = format!("{kind}:{ms}:{ease}");
                 if let Some(dir) = dir_override {
                     spec.push(':');
                     spec.push_str(dir);
@@ -801,6 +907,27 @@ impl Lowerer {
                 .into(),
         })
     }
+}
+
+fn encode_transition(spec: AnimTransitionSpec) -> String {
+    format!(
+        "{},{},{}",
+        spec.kind_or_ease, spec.duration_ms, spec.param_raw
+    )
+}
+
+fn encode_presence(spec: PresenceSpec) -> String {
+    format!(
+        "{},{},{},{},{},{},{},{}",
+        encode_transition(spec.transition),
+        spec.mask,
+        spec.translate_x_raw,
+        spec.translate_y_raw,
+        spec.scale_x_raw,
+        spec.scale_y_raw,
+        spec.rotate_deg_raw,
+        spec.opacity,
+    )
 }
 
 fn transition_val(transition: Transition) -> Val {
@@ -868,10 +995,12 @@ pub(super) fn transition_parts(expr: &Expr) -> Option<TransitionParts<'_>> {
                 let name = path.path.segments.last()?.ident.to_string();
                 let ease = ease_by_name(&name).or_else(|| {
                     let lower = name.to_ascii_lowercase();
-                    if lower == "linear" {
-                        Some(EaseId::Linear)
-                    } else {
-                        ease_by_name(&format!("ease_{lower}"))
+                    match lower.as_str() {
+                        "linear" => Some(EaseId::Linear),
+                        "in" => Some(EaseId::EaseIn),
+                        "out" => Some(EaseId::EaseOut),
+                        "in_out" => Some(EaseId::EaseInOut),
+                        _ => ease_by_name(&format!("ease_{lower}")),
                     }
                 })?;
                 return Some(TransitionParts {

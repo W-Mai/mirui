@@ -1313,6 +1313,7 @@ pub(crate) fn apply_val_to_prop(
             FontSize,
             mirui::ui::FontSize::pixels(val.as_u32()?.min(u32::from(u16::MAX)) as u16)
         ),
+        PropId::Visible => binding!(Visible, val.as_bool()?),
         PropId::Opacity => binding!(Opacity, val.as_u32()?.min(255) as u8),
         _ => {}
     }
@@ -1396,7 +1397,7 @@ pub(crate) fn apply_val_to_prop(
             DynamicPropValue::FontSize(mirui::ui::FontSize::pixels(px))
         }
         PropId::Direction => {
-            let dir = match val.data {
+            let dir = match val.as_u32()? {
                 0 => mirui::ui::layout::FlexDirection::Row,
                 1 => mirui::ui::layout::FlexDirection::Column,
                 2 => mirui::ui::layout::FlexDirection::Stack,

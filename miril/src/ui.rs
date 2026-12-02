@@ -116,6 +116,7 @@ pub struct WidgetNodeIr {
     pub id: Option<Expr>,
     pub style_preset: Option<AttrExprIr>,
     pub classes: Option<AttrExprIr>,
+    pub is_container: bool,
     pub enter: Option<Expr>,
     pub exit: Option<Expr>,
     pub transitions: Vec<crate::anim::TransitionIr>,
@@ -242,6 +243,33 @@ struct UiLowerer {
     error: Option<syn::Error>,
 }
 
+/// Parse the shared static opt-in for a responsive layout container.
+pub fn parse_container(attrs: &[DsAttr]) -> syn::Result<bool> {
+    let mut found = false;
+    for attr in attrs
+        .iter()
+        .filter(|attr| attr.name.as_ref().is_some_and(|name| name == "container"))
+    {
+        if found {
+            return Err(syn::Error::new_spanned(
+                &attr.value,
+                "duplicate `container` attribute",
+            ));
+        }
+        if attr.reactive
+            || layout::is_layout_placeholder(&attr.value)
+            || !matches!(&attr.value, Expr::Lit(syn::ExprLit { lit: syn::Lit::Bool(value), .. }) if value.value)
+        {
+            return Err(syn::Error::new_spanned(
+                &attr.value,
+                "`container` only accepts static `true`",
+            ));
+        }
+        found = true;
+    }
+    Ok(found)
+}
+
 impl UiLowerer {
     fn record_error(&mut self, error: syn::Error) {
         if self.error.is_none() {
@@ -310,7 +338,7 @@ impl UiLowerer {
                 .map_or_else(|| attr.value.span(), Ident::span);
 
             match name.as_str() {
-                "animate" | "enter" | "exit" => continue,
+                "animate" | "enter" | "exit" | "container" => continue,
                 "id" => {
                     if id.is_some() {
                         self.record_error(syn::Error::new(span, "duplicate `id` attribute"));
@@ -618,6 +646,13 @@ impl DsRune for UiLowerer {
             });
         }
 
+        let is_container = match parse_container(attrs) {
+            Ok(value) => value,
+            Err(error) => {
+                self.record_error(error);
+                false
+            }
+        };
         let children = self.collect_children(children);
         self.stack
             .last_mut()
@@ -629,6 +664,7 @@ impl DsRune for UiLowerer {
                 id,
                 style_preset,
                 classes,
+                is_container,
                 enter,
                 exit,
                 transitions: transitions.unwrap_or_default(),
@@ -737,6 +773,29 @@ impl DsRune for UiLowerer {
 mod tests {
     use super::*;
     use quote::{ToTokens, quote};
+
+    #[test]
+    fn container_requires_a_single_static_true() {
+        let tree = parse_ui(quote!(View(container: true))).unwrap();
+        let UiNodeIr::Widget(view) = &tree.nodes[0] else {
+            panic!("expected a View");
+        };
+        assert!(view.is_container);
+        assert!(view.attrs.is_empty());
+        for input in [
+            quote!(View(container: false)),
+            quote!(View(container: ${ true })),
+            quote!(View(container: @width { true })),
+        ] {
+            let error = parse_ui(input).err().unwrap().to_string();
+            assert!(error.contains("only accepts static"), "{error}");
+        }
+        let error = parse_ui(quote!(View(container: true, container: true)))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("duplicate `container`"), "{error}");
+    }
 
     #[test]
     fn parses_static_widget_presence_and_rejects_duplicate_and_bound_values() {

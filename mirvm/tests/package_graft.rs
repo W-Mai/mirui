@@ -1,3 +1,5 @@
+#![cfg(feature = "std")]
+
 //! Layer 1 contract tests for zero-reencode typed MIRX asset grafting via
 //! `mirx::Document::push_{image_ref,font_view,vector_view}_with_flags` and
 //! `mirvm::ModulePackage<'a>`, plus `ModuleResourcesPlugin::with_watched_file_fallback`.

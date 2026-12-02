@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use mirui_schema::anim::{AnimSlot, AnimTransitionSpec};
+use mirui_schema::anim::{AnimSlot, AnimTransitionSpec, PresenceSpec};
 
 use mirui_schema::prop::PropId;
 use mirui_schema::schema_abi_fingerprint;
@@ -478,6 +478,16 @@ pub struct BundleAssetEntry {
 /// so `mirvm` mounts widgets directly from `&[u8]` with zero intermediate AST allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlueprintOp {
+    SetContainer,
+    SetOffscreenRender {
+        scale_raw: i32,
+        opacity: u8,
+    },
+    SetPresence {
+        spec: PresenceSpec,
+        is_exit: bool,
+        is_ui_layer: bool,
+    },
     /// Spawn a built-in widget (`mirui_schema::widget::WidgetId as u16`) under the
     /// current parent and push it onto the blueprint parent stack.
     SpawnWidget {
@@ -613,6 +623,9 @@ pub const MAX_ANIM_OVERRIDE_DEPTH: u8 = 8;
 const BP_TAG_BIND_ANIMATED_SIGNAL: u8 = 20;
 const BP_TAG_BIND_BRANCH_VISIBILITY: u8 = 21;
 const BP_TAG_MOUNT_LOCAL_COMPOSE: u8 = 22;
+const BP_TAG_SET_CONTAINER: u8 = 23;
+const BP_TAG_SET_OFFSCREEN_RENDER: u8 = 24;
+const BP_TAG_SET_PRESENCE: u8 = 25;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -990,6 +1003,53 @@ pub struct BlueprintIter<'a> {
     pos: usize,
 }
 
+impl BlueprintIter<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let end = self.pos.checked_add(N)?;
+        let bytes = self.bytes.get(self.pos..end)?.try_into().ok()?;
+        self.pos = end;
+        Some(bytes)
+    }
+
+    fn read_presence(&mut self) -> Option<BlueprintOp> {
+        let [flags, kind_or_ease, pad] = self.take()?;
+        let duration_ms = u16::from_le_bytes(self.take()?);
+        let param_raw = i32::from_le_bytes(self.take()?);
+        let mask = flags & PresenceSpec::ALL_MASK;
+        let mut channel = |bit| {
+            if mask & bit != 0 {
+                Some(i32::from_le_bytes(self.take()?))
+            } else {
+                Some(0)
+            }
+        };
+        let spec = PresenceSpec {
+            transition: AnimTransitionSpec {
+                kind_or_ease,
+                pad,
+                duration_ms,
+                param_raw,
+            },
+            mask,
+            translate_x_raw: channel(PresenceSpec::TX)?,
+            translate_y_raw: channel(PresenceSpec::TY)?,
+            scale_x_raw: channel(PresenceSpec::SX)?,
+            scale_y_raw: channel(PresenceSpec::SY)?,
+            rotate_deg_raw: channel(PresenceSpec::ROTATE)?,
+            opacity: if mask & PresenceSpec::OPACITY != 0 {
+                self.take::<1>()?[0]
+            } else {
+                0
+            },
+        };
+        Some(BlueprintOp::SetPresence {
+            spec,
+            is_exit: flags & PresenceSpec::IS_EXIT != 0,
+            is_ui_layer: flags & PresenceSpec::IS_UI_LAYER != 0,
+        })
+    }
+}
+
 impl Iterator for BlueprintIter<'_> {
     type Item = Result<BlueprintOp, VerifyError>;
 
@@ -1230,6 +1290,19 @@ impl Iterator for BlueprintIter<'_> {
                 };
                 self.pos += 2;
                 BlueprintOp::BindBranchVisibility { fn_idx }
+            }
+            BP_TAG_SET_CONTAINER => BlueprintOp::SetContainer,
+            BP_TAG_SET_OFFSCREEN_RENDER => {
+                let (Some(scale), Some([opacity])) = (self.take(), self.take()) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                BlueprintOp::SetOffscreenRender {
+                    scale_raw: i32::from_le_bytes(scale),
+                    opacity,
+                }
+            }
+            BP_TAG_SET_PRESENCE => {
+                return Some(self.read_presence().ok_or(VerifyError::InvalidBlueprint));
             }
             BP_TAG_END => BlueprintOp::End,
             _ => return Some(Err(VerifyError::InvalidBlueprint)),
@@ -2176,7 +2249,9 @@ pub fn verify_module<'a>(
         let mut depth: usize = 0;
         let mut op_count: u16 = 0;
         let mut edges = Vec::new();
-        for item in iter {
+        let mut iter = iter;
+        let mut ended = false;
+        while let Some(item) = iter.next() {
             let op = item?;
             op_count = op_count.saturating_add(1);
             if op_count > limits.max_blueprint_ops {
@@ -2385,15 +2460,31 @@ pub fn verify_module<'a>(
                     }
                     edges.push(item_bp_idx);
                 }
-                BlueprintOp::End => {
-                    if depth != 0 {
+                BlueprintOp::SetContainer => {
+                    if depth == 0 {
                         return Err(VerifyError::InvalidBlueprint);
                     }
+                }
+                BlueprintOp::SetOffscreenRender { scale_raw, .. } => {
+                    if depth == 0 || scale_raw <= 0 {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
+                BlueprintOp::SetPresence { spec, .. } => {
+                    if depth == 0 || !spec.is_valid() {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
+                BlueprintOp::End => {
+                    if depth != 0 || iter.pos != iter.bytes.len() {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    ended = true;
                     break;
                 }
             }
         }
-        if depth != 0 {
+        if !ended {
             return Err(VerifyError::InvalidBlueprint);
         }
         walk_edges.push(edges);
@@ -2968,6 +3059,48 @@ impl ModuleBuilder {
                             data.extend_from_slice(&fn_idx.to_le_bytes());
                         }
                     }
+                    BlueprintOp::SetContainer => data.push(BP_TAG_SET_CONTAINER),
+                    BlueprintOp::SetOffscreenRender { scale_raw, opacity } => {
+                        data.push(BP_TAG_SET_OFFSCREEN_RENDER);
+                        data.extend_from_slice(&scale_raw.to_le_bytes());
+                        data.push(opacity);
+                    }
+                    BlueprintOp::SetPresence {
+                        spec,
+                        is_exit,
+                        is_ui_layer,
+                    } => {
+                        let flags = spec.mask
+                            | if is_exit { PresenceSpec::IS_EXIT } else { 0 }
+                            | if is_ui_layer {
+                                PresenceSpec::IS_UI_LAYER
+                            } else {
+                                0
+                            };
+                        let transition = spec.transition;
+                        data.extend_from_slice(&[
+                            BP_TAG_SET_PRESENCE,
+                            flags,
+                            transition.kind_or_ease,
+                            transition.pad,
+                        ]);
+                        data.extend_from_slice(&transition.duration_ms.to_le_bytes());
+                        data.extend_from_slice(&transition.param_raw.to_le_bytes());
+                        for (bit, channel) in [
+                            (PresenceSpec::TX, spec.translate_x_raw),
+                            (PresenceSpec::TY, spec.translate_y_raw),
+                            (PresenceSpec::SX, spec.scale_x_raw),
+                            (PresenceSpec::SY, spec.scale_y_raw),
+                            (PresenceSpec::ROTATE, spec.rotate_deg_raw),
+                        ] {
+                            if spec.mask & bit != 0 {
+                                data.extend_from_slice(&channel.to_le_bytes());
+                            }
+                        }
+                        if spec.mask & PresenceSpec::OPACITY != 0 {
+                            data.push(spec.opacity);
+                        }
+                    }
                     BlueprintOp::End => data.push(BP_TAG_END),
                 }
             }
@@ -3134,4 +3267,139 @@ fn crc32_ieee(bytes: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+#[cfg(test)]
+mod presence_blueprint_tests {
+    use super::*;
+    use alloc::vec;
+    use mirui_schema::widget::WidgetId;
+
+    fn encoded(ops: Vec<BlueprintOp>) -> Vec<u8> {
+        let mut builder = ModuleBuilder::new();
+        builder.add_blueprint(ops);
+        builder.encode()
+    }
+
+    fn presence(mask: u8) -> BlueprintOp {
+        BlueprintOp::SetPresence {
+            spec: PresenceSpec {
+                transition: AnimTransitionSpec {
+                    kind_or_ease: AnimTransitionSpec::SPRING,
+                    pad: 0,
+                    duration_ms: 200,
+                    param_raw: 0,
+                },
+                mask,
+                translate_x_raw: 1,
+                translate_y_raw: 2,
+                scale_x_raw: 3,
+                scale_y_raw: 4,
+                rotate_deg_raw: 5,
+                opacity: 6,
+            },
+            is_exit: true,
+            is_ui_layer: true,
+        }
+    }
+
+    fn widget(op: BlueprintOp) -> Vec<BlueprintOp> {
+        vec![
+            BlueprintOp::SpawnWidget {
+                widget_id: WidgetId::View as u16,
+            },
+            op,
+            BlueprintOp::PopWidget,
+            BlueprintOp::End,
+        ]
+    }
+
+    #[test]
+    fn every_presence_mask_round_trips_with_only_present_channels() {
+        for mask in 0..=PresenceSpec::ALL_MASK {
+            let bytes = encoded(widget(presence(mask)));
+            let view = verify_module(&bytes, &VerifyLimits::default()).unwrap();
+            let mut stream = view.blueprint_stream(0).unwrap();
+            stream.next().unwrap().unwrap();
+            let before = stream.pos;
+            let BlueprintOp::SetPresence {
+                spec,
+                is_exit,
+                is_ui_layer,
+            } = stream.next().unwrap().unwrap()
+            else {
+                panic!("expected a presence operation")
+            };
+            assert!(is_exit && is_ui_layer);
+            assert_eq!(spec.mask, mask);
+            assert_eq!(
+                stream.pos - before,
+                10 + 4 * (mask & 31).count_ones() as usize + usize::from(mask & 32 != 0)
+            );
+            for (bit, value, raw) in [
+                (PresenceSpec::TX, spec.translate_x_raw, 1),
+                (PresenceSpec::TY, spec.translate_y_raw, 2),
+                (PresenceSpec::SX, spec.scale_x_raw, 3),
+                (PresenceSpec::SY, spec.scale_y_raw, 4),
+                (PresenceSpec::ROTATE, spec.rotate_deg_raw, 5),
+                (PresenceSpec::OPACITY, i32::from(spec.opacity), 6),
+            ] {
+                assert_eq!(value, if mask & bit != 0 { raw } else { 0 });
+            }
+        }
+    }
+
+    #[test]
+    fn verifier_rejects_truncated_or_invalid_presence_container_and_offscreen_ops() {
+        let limits = VerifyLimits::default();
+        let offscreen = BlueprintOp::SetOffscreenRender {
+            scale_raw: 1,
+            opacity: 255,
+        };
+        for op in [
+            BlueprintOp::SetContainer,
+            offscreen,
+            presence(PresenceSpec::ALL_MASK),
+        ] {
+            let bytes = encoded(widget(op));
+            let entry =
+                MRVM_HEADER_LEN + (SectionKind::Blueprints as usize - 1) * SECTION_ENTRY_LEN;
+            let section = read_u32(&bytes, entry + 4).unwrap() as usize;
+            let stream_len = read_u32(&bytes, section + 6).unwrap();
+            for len in 0..stream_len {
+                let mut cut = bytes.clone();
+                cut[section + 6..section + 10].copy_from_slice(&len.to_le_bytes());
+                let payload_end = cut.len() - 4;
+                let checksum = crc32_ieee(&cut[..payload_end]);
+                cut[payload_end..].copy_from_slice(&checksum.to_le_bytes());
+                assert!(
+                    matches!(
+                        verify_module(&cut, &limits),
+                        Err(VerifyError::InvalidBlueprint)
+                    ),
+                    "prefix {len} of {stream_len}"
+                );
+            }
+        }
+
+        let mut invalid = presence(PresenceSpec::ALL_MASK);
+        let BlueprintOp::SetPresence { ref mut spec, .. } = invalid else {
+            unreachable!()
+        };
+        spec.transition.pad = 1;
+        for ops in [
+            widget(invalid),
+            widget(BlueprintOp::SetOffscreenRender {
+                scale_raw: 0,
+                opacity: 0,
+            }),
+            vec![BlueprintOp::SetContainer, BlueprintOp::End],
+            vec![BlueprintOp::End, BlueprintOp::SetContainer],
+        ] {
+            assert!(matches!(
+                verify_module(&encoded(ops), &limits),
+                Err(VerifyError::InvalidBlueprint)
+            ));
+        }
+    }
 }

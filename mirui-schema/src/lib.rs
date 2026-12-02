@@ -80,6 +80,12 @@ pub const fn schema_abi_fingerprint() -> u64 {
     hash = fnv_str(hash, "PRESENCE");
     hash = fnv_u8(hash, anim::PresencePhase::Enter as u8);
     hash = fnv_u8(hash, anim::PresencePhase::Exit as u8);
+    hash = fnv_u8(hash, anim::PresenceSpec::TX);
+    hash = fnv_u8(hash, anim::PresenceSpec::TY);
+    hash = fnv_u8(hash, anim::PresenceSpec::SX);
+    hash = fnv_u8(hash, anim::PresenceSpec::SY);
+    hash = fnv_u8(hash, anim::PresenceSpec::ROTATE);
+    hash = fnv_u8(hash, anim::PresenceSpec::OPACITY);
     hash = fnv_u8(hash, anim::PresenceSpec::ALL_MASK);
     hash = fnv_u8(hash, anim::PresenceSpec::IS_EXIT);
     hash = fnv_u8(hash, anim::PresenceSpec::IS_UI_LAYER);

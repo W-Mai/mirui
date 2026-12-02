@@ -85,6 +85,11 @@ impl MiruiRune {
             errors.push(error.to_compile_error());
         }
         let mut component_inserts = Vec::new();
+        match miril::ui::parse_container(attrs) {
+            Ok(true) => component_inserts.push(quote! { ::mirui::ui::LayoutContainer }),
+            Ok(false) => {}
+            Err(error) => errors.push(error.to_compile_error()),
+        }
         let mut component_fields = Vec::new();
         let mut field_bindings = Vec::new();
         let mut component_field_names = std::collections::BTreeSet::new();
@@ -109,11 +114,9 @@ impl MiruiRune {
 
         let mut positional_consumed = false;
         for attr in attrs {
-            if attr
-                .name
-                .as_ref()
-                .is_some_and(|name| name == "animate" || name == "enter" || name == "exit")
-            {
+            if attr.name.as_ref().is_some_and(|name| {
+                name == "animate" || name == "enter" || name == "exit" || name == "container"
+            }) {
                 continue;
             }
             let mut rewritten = attr.value.clone();
@@ -425,22 +428,6 @@ impl MiruiRune {
                             format!("`{name}` does not support layout-responsive `@` binding"),
                         )
                         .to_compile_error(),
-                    ),
-                }
-                continue;
-            }
-
-            if name == "container" {
-                match value {
-                    syn::Expr::Lit(syn::ExprLit {
-                        lit: syn::Lit::Bool(enabled),
-                        ..
-                    }) if enabled.value => {
-                        component_inserts.push(quote! { ::mirui::ui::LayoutContainer });
-                    }
-                    _ => errors.push(
-                        syn::Error::new_spanned(value, "`container` only accepts `true`")
-                            .to_compile_error(),
                     ),
                 }
                 continue;

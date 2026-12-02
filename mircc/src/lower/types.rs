@@ -47,6 +47,7 @@ pub(super) enum ConstValue {
     Str(String),
     Array(Vec<ConstValue>),
     StylePreset(Box<StyleIr>),
+    Presence(mirui_schema::anim::PresenceSpec),
 }
 
 pub(super) struct ModelMeta {
@@ -178,7 +179,8 @@ pub(super) fn expected_ty_for_prop(prop: PropId) -> ExprTy {
         | PropId::ProgressValue
         | PropId::LazyListExtent => ExprTy::Fixed,
         PropId::SwitchOn | PropId::CheckboxChecked | PropId::Visible => ExprTy::Bool,
-        PropId::Opacity
+        PropId::Direction
+        | PropId::Opacity
         | PropId::LazyListItems
         | PropId::FontSize
         | PropId::Page

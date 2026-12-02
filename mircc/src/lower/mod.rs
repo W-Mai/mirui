@@ -248,16 +248,22 @@ impl Lowerer {
                 item_const.expr.as_ref(),
                 syn::Expr::Macro(m) if m.mac.path.is_ident("style")
             );
-            let val = match self.eval_const_expr(&item_const.expr) {
-                Ok(v) => v,
-                Err(err) if is_style_macro => return Err(err),
-                Err(_) => continue,
+            let evaluated = if type_short_name(&item_const.ty) == "Presence" {
+                self.eval_presence_expr(&item_const.expr)
+                    .map(ConstValue::Presence)?
+            } else {
+                match self.eval_const_expr(&item_const.expr) {
+                    Ok(v) => v,
+                    Err(err) if is_style_macro => return Err(err),
+                    Err(_) => continue,
+                }
             };
             let name = item_const.ident.to_string();
             if !prefix.is_empty() {
-                self.consts.insert(format!("{prefix}::{name}"), val.clone());
+                self.consts
+                    .insert(format!("{prefix}::{name}"), evaluated.clone());
             }
-            self.consts.insert(name, val);
+            self.consts.insert(name, evaluated);
         }
 
         // 3. Register local #[model] structs & extract defaults from `fn new()` if present
@@ -573,7 +579,7 @@ impl Lowerer {
             "" => ExprTy::Unknown,
             "bool" => ExprTy::Bool,
             "i8" | "i16" | "i32" | "isize" => ExprTy::I32,
-            "u8" | "u16" | "u32" | "usize" => ExprTy::U32,
+            "u8" | "u16" | "u32" | "usize" | "FlexDirection" => ExprTy::U32,
             "Fixed" => ExprTy::Fixed,
             "Transition" | "SpringConfig" | "TweenConfig" => ExprTy::Transition,
             "Color" => ExprTy::Color,

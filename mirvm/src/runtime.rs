@@ -10,7 +10,10 @@ use core::cell::RefCell;
 use mirui::__macro_support::{
     LayoutBinding, ListenerId, remove_event_listener, with_world, with_world_scope,
 };
-use mirui::anim::{AnimatedValue, EntityTransitions, Transition, mount_projection};
+use mirui::anim::{
+    AnimatedValue, EntityPresence, EntityTransitions, Presence, PresencePhase, Transition,
+    mount_projection,
+};
 use mirui::app::{App, RendererFactory};
 use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale, Localized, TranslationLayerId};
@@ -219,6 +222,7 @@ pub(crate) struct DynamicStringSlot {
 
 #[derive(Clone, Copy)]
 enum VmAnimatedSignal {
+    Initial(Val),
     I32(AnimatedValue<i32>),
     U8(AnimatedValue<u8>),
     Fixed(AnimatedValue<Fixed>),
@@ -250,6 +254,7 @@ pub(crate) fn read_animated_signal(
         .ok_or(VmError::TypeMismatch)?;
     let signal = signals.0[index].ok_or(VmError::TypeMismatch)?;
     let value = match signal {
+        VmAnimatedSignal::Initial(value) => Some(value),
         VmAnimatedSignal::I32(value) => value.try_get_in(world).map(Val::i32),
         VmAnimatedSignal::U8(value) => value
             .try_get_in(world)
@@ -1621,6 +1626,16 @@ impl VmRuntime {
                         .get_mut(usize::from(arg_idx))
                         .ok_or(VmError::TypeMismatch)?;
                     *arg = Val::from_entity(current);
+                    let value = without_tracking(|| {
+                        exec_function(self, world, module_id, value_fn, &[], ctx, fuel, depth + 1)
+                    })?;
+                    if !world.has::<VmAnimatedSignals>(current) {
+                        world.insert(current, VmAnimatedSignals::default());
+                    }
+                    // The VM runtime is temporarily borrowed during blueprint execution.
+                    // Child compose arguments can read the seed before the reactive effect mounts.
+                    world.get_mut::<VmAnimatedSignals>(current).unwrap().0[usize::from(arg_idx)] =
+                        Some(VmAnimatedSignal::Initial(value));
                     self.pending_effects.push(PendingEffect {
                         entity: current,
                         module_id,
@@ -1632,6 +1647,37 @@ impl VmRuntime {
                             fn_id: FnId(value_fn),
                         },
                     });
+                }
+                BlueprintOp::SetContainer => {
+                    world.insert(current, mirui::ui::LayoutContainer);
+                }
+                BlueprintOp::SetOffscreenRender { scale_raw, opacity } => {
+                    world.insert(
+                        current,
+                        mirui::ui::OffscreenRender::with_scale(Fixed::from_bits(scale_raw))
+                            .with_opacity(opacity),
+                    );
+                }
+                BlueprintOp::SetPresence {
+                    spec,
+                    is_exit,
+                    is_ui_layer,
+                } => {
+                    let presence = Presence::try_from(spec).map_err(|_| VmError::TypeMismatch)?;
+                    let phase = if is_exit {
+                        PresencePhase::Exit
+                    } else {
+                        PresencePhase::Enter
+                    };
+                    if !world.has::<EntityPresence>(current) {
+                        world.insert(current, EntityPresence::default());
+                    }
+                    let layers = world.get_mut::<EntityPresence>(current).unwrap();
+                    if is_ui_layer {
+                        layers.upsert_ui(phase, presence);
+                    } else {
+                        layers.upsert_inline(phase, presence);
+                    }
                 }
                 BlueprintOp::SetAnimSlot {
                     slot,
@@ -2177,6 +2223,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                         continue;
                     }
                     let selected = core::cell::Cell::new(None);
+                    let mounted = core::cell::Cell::new(false);
                     effect_with_role(entity, BindingRole::Maintenance, move || {
                         with_world(|world| {
                             let ctx = ExecContext {
@@ -2194,13 +2241,10 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                             };
                             let next = next.then_some(0);
                             let previous = selected.replace(next);
-                            mirui::ui::branch::select(
-                                world,
-                                &branch,
-                                previous,
-                                next,
-                                previous.is_none(),
-                            );
+                            let initial = !mounted.replace(true);
+                            if initial || previous != next {
+                                mirui::ui::branch::select(world, &branch, previous, next, initial);
+                            }
                         });
                     });
                 }
@@ -2343,6 +2387,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                     item_bp_idx,
                     var_arg_idx,
                 } => {
+                    let mounted = core::cell::Cell::new(false);
                     let mounted_items: RefCell<Vec<Vec<Entity>>> = RefCell::new(Vec::new());
                     effect_with_widget(entity, move || {
                         with_world(|world| {
@@ -2355,7 +2400,8 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 };
                                 core::mem::take(&mut *guard)
                             };
-                            let mut spawned_any = false;
+                            let previous_count = items.len();
+                            let mut initial = true;
                             let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
                                 let ctx = ExecContext {
                                     layout_values: [Fixed::ZERO; 4],
@@ -2369,6 +2415,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 else {
                                     return Ok(());
                                 };
+                                initial = !mounted.replace(true);
                                 let target = val.as_i32().unwrap_or(0).clamp(0, 256) as usize;
                                 // Snapshot the sibling immediately following the last currently
                                 // mounted walk item so newly grown items stay before trailing
@@ -2379,14 +2426,16 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                     .and_then(|last_root| {
                                         world.get::<Children>(entity).and_then(|c| {
                                             let pos = c.0.iter().position(|e| e == last_root)?;
-                                            c.0.get(pos + 1).copied()
+                                            c.0[pos + 1..].iter().copied().find(|&child| {
+                                                !mirui::anim::is_exiting(world, child)
+                                            })
                                         })
                                     });
                                 while items.len() > target {
                                     if let Some(roots) = items.pop() {
                                         for root in roots {
                                             if world.is_alive(root) {
-                                                despawn_subtree(world, root);
+                                                mirui::ui::retire_or_despawn_subtree(world, root);
                                             }
                                         }
                                     }
@@ -2420,7 +2469,6 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                             next_sibling,
                                         );
                                         items.push(roots);
-                                        spawned_any = true;
                                     } else {
                                         cleanup_spawned_children(world, entity, before);
                                         break;
@@ -2428,11 +2476,19 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 }
                                 Ok(())
                             });
+                            if items.len() != previous_count {
+                                mirui::__macro_support::order_exiting_children(world, entity);
+                            }
+                            if items.len() > previous_count {
+                                install_pending_effects(world);
+                                if !initial {
+                                    for &root in items[previous_count..].iter().flatten() {
+                                        mirui::__macro_support::queue_pending_enter(world, root);
+                                    }
+                                }
+                            }
                             if let Ok(mut guard) = mounted_items.try_borrow_mut() {
                                 *guard = items;
-                            }
-                            if spawned_any {
-                                install_pending_effects(world);
                             }
                         });
                     });

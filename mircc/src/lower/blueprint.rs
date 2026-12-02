@@ -284,58 +284,14 @@ impl Lowerer {
                 UiNodeIr::Compose(call) => {
                     let fname = call.function.to_string();
                     if let Some(target_compose) = self.composes_by_name.get(&fname).cloned() {
-                        if target_compose.body.stmts.iter().any(|stmt| {
-                            matches!(stmt, Stmt::Local(local) if local.init.as_ref().is_some_and(|init| {
-                                matches!(init.expr.as_ref(), Expr::Macro(expr) if expr.mac.path.segments.last().is_some_and(|s| s.ident == "animated"))
-                            }))
-                        }) {
-                            if !call.children.is_empty() {
-                                return Err(CompileError::Unsupported { detail: "composition with animated! cannot accept inline slot overrides in a dynamic module".into() });
-                            }
-                            let mut arg_fns = [0; 4];
-                            let mut arg_count = 0usize;
-                            for (parameter, expr) in target_compose.params.iter().zip(&call.args) {
-                                if matches!(parameter.kind, ComposeParamKind::Plain(_) | ComposeParamKind::Prop(_)) {
-                                    let slot = arg_fns.get_mut(arg_count).ok_or_else(|| CompileError::Unsupported {
-                                        detail: "nested dynamic composition supports at most four value arguments".into(),
-                                    })?;
-                                    *slot = self.compile_expr_fn("compose_arg", expr, env, ExprTy::Unknown, None)?;
-                                    arg_count += 1;
-                                }
-                            }
-                            let name = self.compose_function_names.get(&fname).unwrap_or(&fname);
-                            let name_idx = self.builder.add_str(name);
-                            ops.push(BlueprintOp::MountLocalCompose { name_idx, arg_count: arg_count as u8, arg_fns });
-                            continue;
-                        }
-                        // Inline local compose blueprint with bound model/const env
-                        let mut sub_env = env.clone();
-                        for (param, arg_expr) in target_compose.params.iter().zip(call.args.iter())
-                        {
-                            let pname = param.name.to_string();
-                            if let Expr::Path(p) = arg_expr {
-                                let arg_name = path_to_string(&p.path);
-                                if let Some(binding) = env.model_params.get(&arg_name).cloned() {
-                                    sub_env.model_params.insert(pname, binding);
-                                    continue;
-                                }
-                            }
-                            if let Ok(val) = self.eval_const_expr(arg_expr) {
-                                sub_env.const_overrides.insert(pname, val);
-                            }
-                        }
-                        for child in &call.children {
-                            if let UiNodeIr::Niche(n) = child
-                                && !n.is_declaration
-                            {
-                                sub_env
-                                    .niche_overrides
-                                    .insert(n.name.to_string(), n.body.clone());
-                            }
-                        }
-                        if let Some(sub_tree) = find_ui_macro_in_block(&target_compose.body)? {
-                            self.lower_ui_nodes(&sub_tree.nodes, &sub_env, ops)?;
-                        }
+                        self.lower_local_compose(
+                            &fname,
+                            &target_compose,
+                            &call.args,
+                            &call.children,
+                            env,
+                            ops,
+                        )?;
                     } else {
                         if !call.children.is_empty() {
                             return Err(CompileError::Unsupported {
@@ -551,24 +507,38 @@ impl Lowerer {
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
-        if body.len() == 1
-            && let UiNodeIr::Widget(w) = &body[0]
-            && (w.widget_id.is_some() || self.find_ext_widget(&w.name.to_string()).is_some())
-        {
-            let start = ops.len();
-            self.lower_widget_node(w, env, ops)?;
+        let start = ops.len();
+        self.lower_ui_nodes(body, env, ops)?;
+        let lowered = &ops[start..];
+        let mut depth = 0;
+        let mut single_root = matches!(lowered.first(), Some(BlueprintOp::SpawnWidget { .. }));
+        for (index, op) in lowered.iter().enumerate() {
+            match op {
+                BlueprintOp::SpawnWidget { .. } => depth += 1,
+                BlueprintOp::PopWidget => depth -= 1,
+                _ => {}
+            }
+            if depth == 0 && index + 1 != lowered.len() {
+                single_root = false;
+            }
+        }
+        if single_root {
             ops.insert(
                 start + 1,
                 BlueprintOp::BindBranchVisibility { fn_idx: vis_fn_idx },
             );
-            return Ok(());
+        } else {
+            ops.splice(
+                start..start,
+                [
+                    BlueprintOp::SpawnWidget {
+                        widget_id: WidgetId::Column as u16,
+                    },
+                    BlueprintOp::BindBranchVisibility { fn_idx: vis_fn_idx },
+                ],
+            );
+            ops.push(BlueprintOp::PopWidget);
         }
-        ops.push(BlueprintOp::SpawnWidget {
-            widget_id: WidgetId::Column as u16,
-        });
-        ops.push(BlueprintOp::BindBranchVisibility { fn_idx: vis_fn_idx });
-        self.lower_ui_nodes(body, env, ops)?;
-        ops.push(BlueprintOp::PopWidget);
         Ok(())
     }
 
@@ -659,6 +629,95 @@ impl Lowerer {
         Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
     }
 
+    fn lower_local_compose(
+        &mut self,
+        name: &str,
+        compose: &ComposeFnIr,
+        args: &[Expr],
+        children: &[UiNodeIr],
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        let has_prologue = compose
+            .body
+            .stmts
+            .iter()
+            .any(|stmt| matches!(stmt, Stmt::Local(_)));
+        let value_args =
+            compose
+                .params
+                .iter()
+                .zip(args)
+                .filter_map(|(param, arg)| match &param.kind {
+                    ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty) => Some((ty, arg)),
+                    _ => None,
+                });
+        let has_dynamic_args = value_args
+            .clone()
+            .any(|(_, arg)| self.eval_const_with_env(arg, env).is_err());
+        if has_prologue || has_dynamic_args {
+            if !children.is_empty() {
+                return Err(CompileError::Unsupported {
+                    detail: "composition with runtime bindings cannot accept inline slot overrides in a dynamic module".into(),
+                });
+            }
+            let mut arg_fns = [0; 4];
+            let mut arg_count = 0;
+            for (ty, expr) in value_args {
+                if arg_count == arg_fns.len() {
+                    return Err(CompileError::Unsupported {
+                        detail: "nested dynamic composition supports at most four value arguments"
+                            .into(),
+                    });
+                }
+                let expected = self.resolve_expr_ty(&type_short_name(ty));
+                arg_fns[arg_count] =
+                    self.compile_expr_fn("compose_arg", expr, env, expected, None)?;
+                arg_count += 1;
+            }
+            let name = self
+                .compose_function_names
+                .get(name)
+                .map_or(name, String::as_str);
+            let name_idx = self.builder.add_str(name);
+            ops.push(BlueprintOp::MountLocalCompose {
+                name_idx,
+                arg_count: arg_count as u8,
+                arg_fns,
+            });
+        } else {
+            let mut sub_env = env.clone();
+            for (parameter, arg) in compose.params.iter().zip(args) {
+                let name = parameter.name.to_string();
+                if let Expr::Path(path) = arg
+                    && let Some(binding) =
+                        env.model_params.get(&path_to_string(&path.path)).cloned()
+                {
+                    sub_env.model_params.insert(name, binding);
+                } else if let Ok(value) = self.eval_const_with_env(arg, env) {
+                    sub_env.const_overrides.insert(name, value);
+                } else {
+                    return Err(CompileError::Unsupported {
+                        detail: "inlined compose arguments must be models or constants".into(),
+                    });
+                }
+            }
+            for child in children {
+                if let UiNodeIr::Niche(n) = child
+                    && !n.is_declaration
+                {
+                    sub_env
+                        .niche_overrides
+                        .insert(n.name.to_string(), n.body.clone());
+                }
+            }
+            if let Some(tree) = find_ui_macro_in_block(&compose.body)? {
+                self.lower_ui_nodes(&tree.nodes, &sub_env, ops)?;
+            }
+        }
+        Ok(())
+    }
+
     fn lower_widget_node(
         &mut self,
         node: &WidgetNodeIr,
@@ -669,20 +728,14 @@ impl Lowerer {
         if node.widget_id.is_none()
             && let Some(target_compose) = self.composes_by_name.get(&node_name).cloned()
         {
-            let mut sub_env = env.clone();
-            for child in &node.children {
-                if let UiNodeIr::Niche(n) = child
-                    && !n.is_declaration
-                {
-                    sub_env
-                        .niche_overrides
-                        .insert(n.name.to_string(), n.body.clone());
-                }
-            }
-            if let Some(sub_tree) = find_ui_macro_in_block(&target_compose.body)? {
-                self.lower_ui_nodes(&sub_tree.nodes, &sub_env, ops)?;
-            }
-            return Ok(());
+            return self.lower_local_compose(
+                &node_name,
+                &target_compose,
+                &[],
+                &node.children,
+                env,
+                ops,
+            );
         }
         let (widget_id_raw, builtin_wid, ext_widget) = if let Some(wid) = node.widget_id {
             (wid as u16, Some(wid), None)
@@ -710,13 +763,21 @@ impl Lowerer {
             ops.push(BlueprintOp::SetNamedId { str_idx });
         }
 
+        if node.is_container {
+            ops.push(BlueprintOp::SetContainer);
+        }
+        for enchant in &node.enchants {
+            if let Some((scale, opacity)) = self.eval_offscreen_render(enchant, env)? {
+                ops.push(BlueprintOp::SetOffscreenRender {
+                    scale_raw: scale.to_bits(),
+                    opacity,
+                });
+            }
+        }
+
         // 2. Style preset expansion (`style: CARD`)
         if let Some(preset_attr) = &node.style_preset {
-            let resolved = if let Expr::Path(p) = unwrap_expr_wrappers(&preset_attr.expr) {
-                self.consts.get(&path_to_string(&p.path)).cloned()
-            } else {
-                None
-            };
+            let resolved = self.eval_const_with_env(&preset_attr.expr, env).ok();
             match resolved {
                 Some(ConstValue::StylePreset(style_ir)) => {
                     self.lower_style_ir(&style_ir, ops)?;
@@ -734,6 +795,7 @@ impl Lowerer {
         }
 
         self.lower_transitions(&node.transitions, Some(env), ops)?;
+        self.lower_presence(node.enter.as_ref(), node.exit.as_ref(), true, ops)?;
 
         // 2b. Style classes (`class: "btn primary"`, `class: ["a", "b"]`, or `class: ${ ... }`)
         if let Some(classes_attr) = &node.classes {
@@ -846,7 +908,27 @@ impl Lowerer {
                 WidgetAttrIr::StyleField {
                     attr_name, expr, ..
                 } => {
-                    self.lower_static_style_attr(attr_name, expr, env, ops)?;
+                    if let Expr::Path(path) = unwrap_expr_wrappers(expr)
+                        && let Some(prop) = mirui_schema::prop::reactive_prop(&node_name, attr_name)
+                        && env
+                            .plain_params
+                            .iter()
+                            .any(|(name, _)| path.path.is_ident(name))
+                    {
+                        let fn_idx = self.compile_expr_fn(
+                            attr_name,
+                            expr,
+                            env,
+                            expected_ty_for_prop(prop.id),
+                            None,
+                        )?;
+                        ops.push(BlueprintOp::BindReactiveProp {
+                            prop_id: prop.id as u16,
+                            fn_idx,
+                        });
+                    } else {
+                        self.lower_static_style_attr(attr_name, expr, env, ops)?;
+                    }
                 }
                 WidgetAttrIr::ComponentField {
                     name,
@@ -1082,6 +1164,9 @@ impl Lowerer {
 
         // 5. Enchants (`[IgnoreHitTest]`, `[HitTarget]`, etc.) — support built-in markers, fail-fast on others
         for enchant in &node.enchants {
+            if self.eval_offscreen_render(enchant, env)?.is_some() {
+                continue;
+            }
             match path_tail(enchant).as_deref() {
                 Some("IgnoreHitTest") => {
                     let c = self.builder.add_const(Val::bool(false));
@@ -1199,7 +1284,76 @@ impl Lowerer {
             self.lower_transform_attr(name, expr, false, &empty_env, ops)?;
         }
         self.lower_transitions(&style_ir.transitions, None, ops)?;
+        self.lower_presence(style_ir.enter.as_ref(), style_ir.exit.as_ref(), false, ops)?;
         Ok(())
+    }
+
+    fn lower_presence(
+        &self,
+        enter: Option<&Expr>,
+        exit: Option<&Expr>,
+        is_ui_layer: bool,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        for (expr, is_exit) in [(enter, false), (exit, true)] {
+            if let Some(expr) = expr {
+                ops.push(BlueprintOp::SetPresence {
+                    spec: self.eval_presence_expr(expr)?,
+                    is_exit,
+                    is_ui_layer,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn eval_offscreen_render(
+        &self,
+        expr: &Expr,
+        env: &ComposeEnv,
+    ) -> Result<Option<(Fixed, u8)>, CompileError> {
+        let invalid = || CompileError::Unsupported {
+            detail: format!(
+                "invalid constant OffscreenRender expression `{}`",
+                quote::quote!(#expr)
+            ),
+        };
+        let (scale, opacity) = match unwrap_expr_wrappers(expr) {
+            Expr::Call(call) if let Expr::Path(path) = call.func.as_ref() => {
+                let name = path_to_string(&path.path);
+                match (name.as_str(), call.args.len()) {
+                    (name, 0)
+                        if name.ends_with("OffscreenRender::new")
+                            || name.ends_with("OffscreenRender::default") =>
+                    {
+                        (Fixed::ONE, 255)
+                    }
+                    (name, 1) if name.ends_with("OffscreenRender::with_scale") => {
+                        (self.eval_fixed(&call.args[0], env)?, 255)
+                    }
+                    _ => return Ok(None),
+                }
+            }
+            Expr::MethodCall(call) => {
+                let Some((scale, opacity)) = self.eval_offscreen_render(&call.receiver, env)?
+                else {
+                    return Ok(None);
+                };
+                match (call.method.to_string().as_str(), call.args.len()) {
+                    ("with_scale", 1) => (self.eval_fixed(&call.args[0], env)?, opacity),
+                    ("with_opacity", 1) => (
+                        scale,
+                        u8::try_from(self.eval_int(&call.args[0], env)?).map_err(|_| invalid())?,
+                    ),
+                    _ => return Err(invalid()),
+                }
+            }
+            _ => return Ok(None),
+        };
+        if scale <= Fixed::ZERO {
+            return Err(invalid());
+        }
+        Ok(Some((scale, opacity)))
     }
 
     fn lower_transitions(
@@ -1430,6 +1584,7 @@ impl Lowerer {
         }
 
         let prop_id = match attr_name {
+            "direction" => Some(PropId::Direction),
             "bg" | "bg_color" | "background" => Some(PropId::BackgroundColor),
             "color" | "text_color" => Some(PropId::TextColor),
             "border_color" => Some(PropId::BorderColor),
@@ -1557,6 +1712,8 @@ impl Lowerer {
         } else if expected_ty == ExprTy::Dimension && ty == ExprTy::I32 {
             fc.emit(Inst::op(Op::FixedFromInt));
             fc.emit(Inst::op(Op::MakeDimensionPx));
+        } else {
+            fc.coerce_top_to(ty, expected_ty);
         }
         fc.emit(Inst::op(Op::ReturnVal));
         let locals = fc.local_count();

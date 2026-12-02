@@ -1017,13 +1017,16 @@ impl<'a> FnCompiler<'a> {
             self.emit(Inst::op(Op::MakeTransformScale));
             return Ok(ExprTy::Unknown);
         }
-        if name.ends_with("Padding::all") && call.args.len() == 1 {
+        if (name.ends_with("Padding::all") || name.ends_with("Padding::px")) && call.args.len() == 1
+        {
             let t = self.compile_expr(&call.args[0])?;
             self.coerce_top_to(t, ExprTy::Fixed);
             self.emit(Inst::op(Op::MakePaddingAll));
             return Ok(ExprTy::Unknown);
         }
-        if name.ends_with("Padding::hv") && call.args.len() == 2 {
+        if (name.ends_with("Padding::hv") || name.ends_with("Padding::hv_px"))
+            && call.args.len() == 2
+        {
             for a in &call.args {
                 let t = self.compile_expr(a)?;
                 self.coerce_top_to(t, ExprTy::Fixed);
