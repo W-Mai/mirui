@@ -1,13 +1,12 @@
 use super::TexturePixels;
-#[cfg(any(feature = "wgpu", target_arch = "wasm32", test))]
-use {
-    super::ColorFormat,
-    crate::render::{
+if_rgba8_upload! {
+    use super::ColorFormat;
+    use crate::render::{
         renderer::{RenderError, RenderResource},
         scratch::PlaneLayout,
-    },
-    alloc::{borrow::Cow, vec::Vec},
-};
+    };
+    use alloc::{borrow::Cow, vec::Vec};
+}
 
 impl TexturePixels<'_> {
     /// Converts a logical row, including the palette and bit offset of indexed regions.
@@ -17,9 +16,11 @@ impl TexturePixels<'_> {
             [color.r, color.g, color.b, color.a]
         })
     }
+}
 
-    #[cfg(any(feature = "wgpu", target_arch = "wasm32", test))]
-    pub(crate) fn rgba8_upload_pixels(&self) -> Result<Cow<'_, [u8]>, RenderError> {
+if_rgba8_upload! {
+    impl TexturePixels<'_> {
+        pub(crate) fn rgba8_upload_pixels(&self) -> Result<Cow<'_, [u8]>, RenderError> {
         let layout = PlaneLayout::packed(self.width(), self.height(), ColorFormat::RGBA8888)
             .map_err(|_| RenderError::InvalidTexture)?;
         if self.direct_format() == Some(ColorFormat::RGBA8888)
@@ -65,6 +66,7 @@ impl TexturePixels<'_> {
             }
         }
         Ok(Cow::Owned(rgba))
+        }
     }
 }
 

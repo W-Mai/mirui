@@ -1,11 +1,10 @@
-#[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-use crate::core::threading::Shared;
 use alloc::boxed::Box;
 use core::cell::RefCell;
 use core::ops::Range;
 use core::task::{Poll, ready};
 
 use super::access::CachedPixels;
+use super::identity::TextureIdentity;
 use super::{
     TexBuf, Texture, TextureMeta, TexturePixels, map_mirx_format, open_mirx_image,
     texture_from_surface,
@@ -27,8 +26,7 @@ pub(super) struct MappedTexture {
     layout: PlaneLayout,
     indexed: Option<IndexedSource>,
     bytes: usize,
-    #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-    identity: Shared<()>,
+    pub(super) _identity: TextureIdentity,
 }
 
 impl MappedTexture {
@@ -86,15 +84,9 @@ impl MappedTexture {
     }
 
     pub(super) fn cache_size(&self) -> usize {
-        let bytes = self.bytes.saturating_add(core::mem::size_of::<Self>());
-        #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-        let bytes = bytes.saturating_add(2 * core::mem::size_of::<usize>());
-        bytes
-    }
-
-    #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-    pub(super) fn identity(&self) -> Shared<()> {
-        Shared::clone(&self.identity)
+        self.bytes
+            .saturating_add(core::mem::size_of::<Self>())
+            .saturating_add(TextureIdentity::HEAP_OVERHEAD_BYTES)
     }
 
     fn into_texture(
@@ -117,8 +109,7 @@ impl MappedTexture {
                 indexed: image.indexed,
                 layout,
                 bytes,
-                #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-                identity: Shared::new(()),
+                _identity: TextureIdentity::new(),
             })),
             layout,
             false,

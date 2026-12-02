@@ -1,10 +1,9 @@
-#[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-use crate::core::threading::Shared;
 use crate::core::threading::State;
 use alloc::boxed::Box;
 use core::task::{Context, Poll, ready};
 
 use super::access::CachedPixels;
+use super::identity::TextureIdentity;
 use super::pixel_cache::PixelCache;
 use super::{AlphaMode, Region, TexBuf, Texture, TexturePixels, TexturePixelsMut, state_error};
 use crate::core::cache::HasSize;
@@ -30,8 +29,7 @@ pub(super) struct NativeTexture {
     #[cfg(not(feature = "sync"))]
     readback: Reservation,
     cache_bytes: usize,
-    #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-    identity: Shared<()>,
+    pub(super) _identity: TextureIdentity,
     layout: PlaneLayout,
     workspace_bytes: usize,
     completed: bool,
@@ -101,8 +99,7 @@ impl NativeTexture {
             #[cfg(not(feature = "sync"))]
             readback,
             cache_bytes,
-            #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-            identity: Shared::new(()),
+            _identity: TextureIdentity::new(),
             layout,
             workspace_bytes: plan.workspace_bytes,
             completed: false,
@@ -121,11 +118,6 @@ impl NativeTexture {
             u32::from(self.layout.height()),
         )
         .expect("u16 plane dimensions fit a region")
-    }
-
-    #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-    pub(super) fn identity(&self) -> Shared<()> {
-        Shared::clone(&self.identity)
     }
 
     pub(super) fn validate(&self, revision: u64) -> Result<(), RenderError> {

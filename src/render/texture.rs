@@ -21,10 +21,59 @@ fn state_error(error: crate::core::threading::AccessError) -> RenderError {
     }
 }
 
+/// Single-source capability gate: retained texture upload caches are only used
+/// by GPU backends and the wasm32 WebCanvas backend (matching `backends/mod.rs`).
+macro_rules! if_texture_upload_cache {
+    ($($item:item)*) => {
+        $(
+            #[cfg(any(
+                feature = "sdl-gpu",
+                feature = "wgpu",
+                all(feature = "web-canvas", target_arch = "wasm32"),
+            ))]
+            $item
+        )*
+    };
+}
+
+macro_rules! if_not_texture_upload_cache {
+    ($($item:item)*) => {
+        $(
+            #[cfg(not(any(
+                feature = "sdl-gpu",
+                feature = "wgpu",
+                all(feature = "web-canvas", target_arch = "wasm32"),
+            )))]
+            $item
+        )*
+    };
+}
+
+/// Single-source capability gate: RGBA8 upload conversion is only used by
+/// `wgpu`, the wasm32 `web-canvas` backend, and unit tests.
+macro_rules! if_rgba8_upload {
+    ($($item:item)*) => {
+        $(
+            #[cfg(any(
+                feature = "wgpu",
+                all(feature = "web-canvas", target_arch = "wasm32"),
+                test,
+            ))]
+            $item
+        )*
+    };
+}
+
 mod access;
-#[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32", test))]
+#[cfg(any(
+    feature = "sdl-gpu",
+    feature = "wgpu",
+    all(feature = "web-canvas", target_arch = "wasm32"),
+    test,
+))]
 mod coverage;
 mod decoded;
+mod identity;
 mod indexed;
 mod native;
 mod pixel_cache;
@@ -34,24 +83,23 @@ mod source;
 #[cfg(test)]
 #[path = "../../tests/unit/render/texture/thread_tests.rs"]
 mod thread_tests;
-#[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-pub(crate) use coverage::UploadCoverage;
 pub(crate) use source::SourceMirxLoader;
 mod upload;
 pub use access::{TexturePixels, TexturePixelsMut};
 pub use mirx::image::Region;
 pub use region::TextureRegion;
 
-#[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-mod cache_key;
+if_texture_upload_cache! {
+    mod cache_key;
+    pub(crate) use cache_key::TextureKey;
+    pub(crate) use coverage::UploadCoverage;
+}
 use crate::types::Color;
 #[cfg(test)]
 use crate::types::Fixed;
 #[cfg(test)]
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
-#[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-pub(crate) use cache_key::TextureKey;
 
 /// Owned byte storage whose visible start satisfies a requested alignment.
 ///

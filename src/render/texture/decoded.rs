@@ -3,6 +3,7 @@ use alloc::boxed::Box;
 use core::task::{Context, Poll};
 
 use super::access::CachedPixels;
+use super::identity::TextureIdentity;
 use super::source::SourceImage;
 use super::{ColorFormat, Region, TexBuf, Texture, TexturePixels};
 use crate::core::cache::{Entry, Handle, LruLinearCache};
@@ -287,8 +288,7 @@ pub(super) struct DecodedTexture {
     layout: PlaneLayout,
     indexed: Option<IndexedPixels>,
     _storage: Allocation,
-    #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-    identity: Shared<()>,
+    pub(super) _identity: TextureIdentity,
 }
 
 impl DecodedTexture {
@@ -303,9 +303,7 @@ impl DecodedTexture {
         if info.access != SourceAccess::Random {
             return Err(AssetError::Unsupported.into());
         }
-        let bytes = core::mem::size_of::<Self>();
-        #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-        let bytes = bytes + 2 * core::mem::size_of::<usize>();
+        let bytes = core::mem::size_of::<Self>() + TextureIdentity::HEAP_OVERHEAD_BYTES;
         let (id, allocation) = storage.source(bytes).map_err(|_| AssetError::Capacity)?;
         let layout = image.layout;
         let indexed = match (image.indexed, palette) {
@@ -330,8 +328,7 @@ impl DecodedTexture {
                 layout,
                 indexed,
                 _storage: allocation,
-                #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-                identity: Shared::new(()),
+                _identity: TextureIdentity::new(),
             })),
             layout,
             false,
@@ -354,11 +351,6 @@ impl DecodedTexture {
 
     pub(super) fn cache_size(&self) -> usize {
         self._storage.bytes()
-    }
-
-    #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-    pub(super) fn identity(&self) -> Shared<()> {
-        self.identity.clone()
     }
 
     pub(super) fn pixels_in(

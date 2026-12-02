@@ -138,8 +138,7 @@ fn source_sized(width: u16, height: u16) -> (Rc<NativeTexture>, Rc<Device>, Memo
         #[cfg(not(feature = "sync"))]
         readback,
         cache_bytes: storage_bytes + mirror_bytes,
-        #[cfg(any(feature = "sdl-gpu", feature = "wgpu", target_arch = "wasm32"))]
-        identity: Shared::new(()),
+        _identity: super::TextureIdentity::new(),
         layout,
         workspace_bytes: 0,
         completed: true,
