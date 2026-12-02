@@ -1,10 +1,10 @@
-error[E0277]: the trait bound `WidgetConstruction: mirui::__macro_support::CallbackInvocation<(mirui::__macro_support::QueryParam<mirui::__macro_support::ComponentDriver<mirui::ui::widgets::Text>, mirui::__macro_support::Write<mirui::ui::widgets::Text>, ()>,), _>` is not satisfied
+error[E0277]: the trait bound `mirui::input::event::contract::WidgetConstruction: mirui::__macro_support::CallbackInvocation<(mirui::__macro_support::QueryParam<mirui::__macro_support::ComponentDriver<mirui::ui::widgets::Text>, mirui::__macro_support::Write<mirui::ui::widgets::Text>, ()>,), _>` is not satisfied
   --> tests/event_type_contracts/fail/cell_create_borrow.rs:16:35
    |
 16 |         LazyList () on CreateCell(create::callback())
    |                                   ^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
    |
-help: the trait `CallbackInvocation<(mirui::__macro_support::QueryParam<mirui::__macro_support::ComponentDriver<mirui::ui::widgets::Text>, mirui::__macro_support::Write<mirui::ui::widgets::Text>, ()>,), _>` is not implemented for `WidgetConstruction`
+help: the trait `CallbackInvocation<(mirui::__macro_support::QueryParam<mirui::__macro_support::ComponentDriver<mirui::ui::widgets::Text>, mirui::__macro_support::Write<mirui::ui::widgets::Text>, ()>,), _>` is not implemented for `mirui::input::event::contract::WidgetConstruction`
       but trait `CallbackInvocation<(), mirui::ecs::Entity>` is implemented for it
   --> src/input/event/callback.rs
    |

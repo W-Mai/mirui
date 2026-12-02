@@ -25,7 +25,7 @@ error[E0277]: the trait bound `AppNotification: mirui::input::event::contract::E
              InputFallback
              InputNotification
              LayoutNotification
-             WidgetConstruction
+             mirui::input::event::contract::WidgetConstruction
    = note: required for `mirui::__macro_support::NodeContext` to implement `mirui::__macro_support::CallbackContext<mirui::prelude::Started>`
 
 error[E0277]: the trait bound `AppSource: mirui::input::event::contract::EntityEventSource` is not satisfied

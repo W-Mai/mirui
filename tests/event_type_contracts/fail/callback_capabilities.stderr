@@ -47,7 +47,7 @@ error[E0277]: the trait bound `AppSource: mirui::input::event::contract::EntityS
              mirui::input::event::contract::LayoutSource
    = note: required for `mirui::__macro_support::EntityContext<Pad>` to implement `mirui::__macro_support::CallbackContext<mirui::prelude::Wheel>`
 
-error[E0277]: the trait bound `WidgetSource<Slider>: mirui::input::event::contract::EntitySourceFor<Pad>` is not satisfied
+error[E0277]: the trait bound `WidgetSource<mirui::ui::widgets::Slider>: mirui::input::event::contract::EntitySourceFor<Pad>` is not satisfied
   --> tests/event_type_contracts/fail/callback_capabilities.rs:21:17
    |
 21 |           let _ = event_callback::<slider::ValueChanged, EntityContext<Pad>, (), ()>(
@@ -56,15 +56,15 @@ error[E0277]: the trait bound `WidgetSource<Slider>: mirui::input::event::contra
 23 | |             &[],
 24 | |             |(), _, _: Entity, _scope| (),
 25 | |         );
-   | |_________^ the trait `mirui::input::event::contract::EntitySourceFor<Pad>` is not implemented for `WidgetSource<Slider>`
+   | |_________^ the trait `mirui::input::event::contract::EntitySourceFor<Pad>` is not implemented for `WidgetSource<mirui::ui::widgets::Slider>`
    |
-help: the trait `EntitySourceFor<Pad>` is not implemented for `WidgetSource<Slider>`
-      but trait `EntitySourceFor<Slider>` is implemented for it
+help: the trait `EntitySourceFor<Pad>` is not implemented for `WidgetSource<mirui::ui::widgets::Slider>`
+      but trait `EntitySourceFor<mirui::ui::widgets::Slider>` is implemented for it
   --> src/input/event/contract.rs
    |
    | impl<W: Component> EntitySourceFor<W> for WidgetSource<W> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: for that trait implementation, expected `Slider`, found `Pad`
+   = help: for that trait implementation, expected `mirui::ui::widgets::Slider`, found `Pad`
    = note: required for `mirui::__macro_support::EntityContext<Pad>` to implement `mirui::__macro_support::CallbackContext<mirui::ui::widgets::slider::ValueChanged>`
 
 error[E0277]: the trait bound `bool: EventResult<AppNotification>` is not satisfied

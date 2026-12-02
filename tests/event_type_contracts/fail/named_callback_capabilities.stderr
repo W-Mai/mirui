@@ -35,20 +35,20 @@ note: required by a bound in `started::callback`
    | ^^^^^^^^ required by this bound in `callback`
    = note: this error originates in the macro `consumable_results` which comes from the expansion of the attribute macro `event` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: the trait bound `WidgetSource<Slider>: mirui::input::event::contract::EntitySourceFor<Checkbox>` is not satisfied
+error[E0277]: the trait bound `WidgetSource<mirui::ui::widgets::Slider>: mirui::input::event::contract::EntitySourceFor<mirui::ui::widgets::Checkbox>` is not satisfied
   --> tests/event_type_contracts/fail/named_callback_capabilities.rs:33:13
    |
 33 |     let _ = slider_changed::callback::<EntityContext<Checkbox>>();
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `mirui::input::event::contract::EntitySourceFor<Checkbox>` is not implemented for `WidgetSource<Slider>`
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
    |
-help: the trait `EntitySourceFor<Checkbox>` is not implemented for `WidgetSource<Slider>`
-      but trait `EntitySourceFor<Slider>` is implemented for it
+help: the trait `EntitySourceFor<mirui::ui::widgets::Checkbox>` is not implemented for `WidgetSource<mirui::ui::widgets::Slider>`
+      but trait `EntitySourceFor<mirui::ui::widgets::Slider>` is implemented for it
   --> src/input/event/contract.rs
    |
    | impl<W: Component> EntitySourceFor<W> for WidgetSource<W> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = help: for that trait implementation, expected `Slider`, found `Checkbox`
-   = note: required for `mirui::__macro_support::EntityContext<Checkbox>` to implement `mirui::__macro_support::CallbackContext<mirui::ui::widgets::slider::ValueChanged>`
+   = help: for that trait implementation, expected `mirui::ui::widgets::Slider`, found `mirui::ui::widgets::Checkbox`
+   = note: required for `mirui::__macro_support::EntityContext<mirui::ui::widgets::Checkbox>` to implement `mirui::__macro_support::CallbackContext<mirui::ui::widgets::slider::ValueChanged>`
 
 error[E0308]: mismatched types
   --> tests/event_type_contracts/fail/named_callback_capabilities.rs:36:42
@@ -59,7 +59,7 @@ error[E0308]: mismatched types
    |                       arguments to this method are incorrect
    |
    = note: expected reference `&mirui::prelude::Key`
-              found reference `&Started`
+              found reference `&mirui::prelude::Started`
 note: method defined here
   --> src/input/event/callback.rs
    |

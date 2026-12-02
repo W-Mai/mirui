@@ -1,8 +1,8 @@
-error[E0277]: the trait bound `WidgetConstruction: mirui::input::event::contract::AppRoute` is not satisfied
+error[E0277]: the trait bound `mirui::input::event::contract::WidgetConstruction: mirui::input::event::contract::AppRoute` is not satisfied
   --> tests/event_type_contracts/fail/cell_create_app.rs:13:9
    |
 13 |     app.on_event(CreateCell::EVENT, bind_row::callback(root));
-   |         ^^^^^^^^ the trait `mirui::input::event::contract::AppRoute` is not implemented for `WidgetConstruction`
+   |         ^^^^^^^^ the trait `mirui::input::event::contract::AppRoute` is not implemented for `mirui::input::event::contract::WidgetConstruction`
    |
 help: the following other types implement trait `mirui::input::event::contract::AppRoute`
   --> src/input/event/contract.rs
@@ -71,11 +71,11 @@ error[E0271]: type mismatch resolving `<AppContext as CallbackContext<CreateCell
 13 |     app.on_event(CreateCell::EVENT, bind_row::callback(root));
    |                                     ^^^^^^^^^^^^^^^^^^^^^^^^ expected `Entity`, found `()`
 
-error[E0277]: the trait bound `WidgetConstruction: mirui::input::event::contract::AppRoute` is not satisfied
+error[E0277]: the trait bound `mirui::input::event::contract::WidgetConstruction: mirui::input::event::contract::AppRoute` is not satisfied
   --> tests/event_type_contracts/fail/cell_create_app.rs:13:37
    |
 13 |     app.on_event(CreateCell::EVENT, bind_row::callback(root));
-   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^ the trait `mirui::input::event::contract::AppRoute` is not implemented for `WidgetConstruction`
+   |                                     ^^^^^^^^^^^^^^^^^^^^^^^^ the trait `mirui::input::event::contract::AppRoute` is not implemented for `mirui::input::event::contract::WidgetConstruction`
    |
 help: the following other types implement trait `mirui::input::event::contract::AppRoute`
   --> src/input/event/contract.rs
