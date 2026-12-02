@@ -35,7 +35,7 @@ app.edit_theme(|theme| {
 });
 ```
 
-未绑定的 `ColorToken::Custom(...)` 会回退为高亮品红（`rgb(255, 0, 255)`），便于在开发期一眼发现漏配。在事件回调与系统中通过 `res!(Theme)` / `res!(ThemeCatalog)` 只读访问，并通过 `commands.set_theme(...)` 延迟切换主题。
+未绑定的 `ColorToken::custom(...)` 会回退为高亮品红（`rgb(255, 0, 255)`），便于在开发期一眼发现漏配。在事件回调与系统中通过 `res!(Theme)` / `res!(ThemeCatalog)` 只读访问，并通过 `commands.set_theme(...)` 延迟切换主题。
 
 ## `WidgetState` 自动状态叠加 {#widget-states}
 

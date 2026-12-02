@@ -35,7 +35,7 @@ app.edit_theme(|theme| {
 });
 ```
 
-Unbound `ColorToken::Custom(...)` keys paint bright magenta (`rgb(255, 0, 255)`) so missing tokens are caught visually immediately. Inside event callbacks and systems, inspect `res!(Theme)` / `res!(ThemeCatalog)` and switch themes through `commands.set_theme(...)`.
+Unbound `ColorToken::custom(...)` keys paint bright magenta (`rgb(255, 0, 255)`) so missing tokens are caught visually immediately. Inside event callbacks and systems, inspect `res!(Theme)` / `res!(ThemeCatalog)` and switch themes through `commands.set_theme(...)`.
 
 ## Automatic `WidgetState` overlays {#widget-states}
 
