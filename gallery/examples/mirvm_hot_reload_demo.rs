@@ -221,20 +221,21 @@ const TRACK_HUD_VARIANT_SRC: &str = r#"
                             frame: (6, 6),
                             border_radius: 3,
                             bg_color: ColorToken::Success
-                        ) {}
+                        )
                         Text (
                             capacity: 16,
                             font_size: 10,
                             text_color: ColorToken::OnSurface,
-                            ${ match state.mode() {
-                                DriveMode::Eco => "CRUISE",
-                                DriveMode::Sport => "ATTACK",
-                                DriveMode::Boost => "OVERDRIVE",
-                            }}
+                            ${
+                                match state.mode() {
+                                    DriveMode::Eco => "CRUISE",
+                                    DriveMode::Sport => "ATTACK",
+                                    DriveMode::Boost => "OVERDRIVE",
+                                }
+                            }
                         )
                     }
                 }
-
                 Row (width: 303, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                     Row (gap: 6, align: AlignItems::FlexEnd) {
                         Text (
@@ -264,7 +265,6 @@ const TRACK_HUD_VARIANT_SRC: &str = r#"
                         )
                     }
                 }
-
                 Column (style: GAUGE_WELL, width: 303, height: 24) {
                     Row (gap: 3, align: AlignItems::Center) {
                         walk 0..14 with idx {
@@ -273,30 +273,19 @@ const TRACK_HUD_VARIANT_SRC: &str = r#"
                                 border_radius: 3,
                                 bg_color: ${
                                     if state.rpm() >= (idx + 1) * 600 {
-                                        if idx >= 10 {
-                                            ColorToken::Error
-                                        } else {
-                                            ColorToken::Success
-                                        }
+                                        if idx >= 10 { ColorToken::Error } else { ColorToken::Success }
                                     } else {
                                         ColorToken::Surface
                                     }
                                 }
-                            ) {}
+                            )
                         }
                     }
                 }
-
                 Row (width: 303, gap: 8) {
-                    Button (style: BTN_PRIMARY, frame: (115, 30), capacity: 16, "+600 REV") on Tap {
-                        state.rev(600);
-                    }
-                    Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Map") on Tap {
-                        state.cycle_mode();
-                    }
-                    Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Zero") on Tap {
-                        state.reset();
-                    }
+                    Button (style: BTN_PRIMARY, frame: (115, 30), capacity: 16, "+600 REV") on Tap { state.rev(600); }
+                    Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Map") on Tap { state.cycle_mode(); }
+                    Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Zero") on Tap { state.reset(); }
                 }
             }
         }
@@ -316,7 +305,7 @@ const TRACK_HUD_VARIANT_SRC: &str = r#"
                 }
                 Row (style: ASSET_CHIP) {
                     Text (
-                        font: FontToken::dynamic("hud_mono"),
+                        font: FontToken::custom("hud_mono"),
                         font_size: 10,
                         text_color: ColorToken::OnSurface,
                         "FONT hud_mono"
@@ -386,7 +375,7 @@ static APEX_CREST_PATH: VectorPath = path!(
 
 fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, String> {
     let font = mirx::font::Font::from_mirx(EMBEDDED_BUNDLE_MONO_MIRX)
-        .map_err(|err| format!("decode bundled font mirx: {err:?}"))?;
+        .map_err(|err| format!("decode bundled font mirx: {err}"))?;
     let icon_path = match theme {
         BundleTheme::Telemetry => &BOLT_PATH,
         BundleTheme::TrackHud => &APEX_CREST_PATH,
@@ -454,7 +443,8 @@ impl StudioStatus {
         self.last_us = event.elapsed_us as u32;
         if let Some(err) = &event.error {
             self.has_error = true;
-            self.message = format!("Blocked | {}", err.chars().take(24).collect::<String>());
+            let end = err.char_indices().nth(24).map_or(err.len(), |(idx, _)| idx);
+            self.message = format!("Blocked | {}", &err[..end]);
             return;
         }
         if event.mirx_len > 0 {
@@ -510,6 +500,7 @@ impl ActiveSource {
     }
 
     fn set(&self, action: SwapAction) {
+        self.last_disk_stamp.set(file_stamp(&panel_source_path()));
         self.action.set(action);
     }
 
@@ -609,7 +600,7 @@ fn studio_shell(status: model!(StudioStatus), aot_telemetry: model!(panel::Telem
                             frame: (10, 10),
                             border_radius: 5,
                             bg_color: ColorToken::Primary
-                        ) {}
+                        )
                     }
                     Column (gap: 1) {
                         Text (
@@ -636,7 +627,11 @@ fn studio_shell(status: model!(StudioStatus), aot_telemetry: model!(panel::Telem
                             capacity: 24,
                             font_size: 10,
                             text_color: ColorToken::OnSurfaceVariant,
-                            ${ format_args!("mirx {}.{} KB", status.mirx_bytes() / 1024, (status.mirx_bytes() % 1024) / 103) }
+                            ${
+                                format_args!(
+                                    "mirx {}.{} KB", status.mirx_bytes() / 1024, (status.mirx_bytes() % 1024) / 103
+                                )
+                            }
                         )
                     }
                     Row (
@@ -651,7 +646,7 @@ fn studio_shell(status: model!(StudioStatus), aot_telemetry: model!(panel::Telem
                             frame: (6, 6),
                             border_radius: 3,
                             bg_color: ${ if status.has_error() { ColorToken::Error } else { ColorToken::Success } }
-                        ) {}
+                        )
                         Text (
                             font_size: 10,
                             text_color: ${ if status.has_error() { ColorToken::Error } else { ColorToken::OnSurfaceVariant } },
@@ -660,26 +655,43 @@ fn studio_shell(status: model!(StudioStatus), aot_telemetry: model!(panel::Telem
                     }
                 }
             }
-
             Row (width: 724, gap: 14) {
                 Column (style: PANE_FRAME, width: 355) {
-                    Row (width: 331, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+                    Row (
+                        width: 331,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::SpaceBetween
+                    ) {
                         Text (font_size: 12, text_color: ColorToken::OnSurface, "01 / AOT Native")
-                        Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "rustc + mirui-macros")
+                        Text (
+                            font_size: 10,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            "rustc + mirui-macros"
+                        )
                     }
-                    aot_panel(aot_telemetry)
+                    aot_panel (aot_telemetry)
                 }
                 Column (style: PANE_FRAME, width: 355) {
-                    Row (width: 331, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
-                        Text (font_size: 12, text_color: ColorToken::OnSurface, "02 / mirvm Bytecode")
-                        Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "mircc -> .mirx")
+                    Row (
+                        width: 331,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::SpaceBetween
+                    ) {
+                        Text (
+                            font_size: 12,
+                            text_color: ColorToken::OnSurface,
+                            "02 / mirvm Bytecode"
+                        )
+                        Text (
+                            font_size: 10,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            "mircc -> .mirx"
+                        )
                     }
-                    mount("telemetry_panel::panel")
+                    mount ("telemetry_panel::panel")
                 }
             }
-
-            mount("telemetry_panel::bundle_strip")
-
+            mount ("telemetry_panel::bundle_strip")
             Row (style: TOOLBAR_STYLE, frame: (724, 48)) {
                 Row (gap: 8, align: AlignItems::Center) {
                     Button (style: DOCK_BTN_NEUTRAL, frame: (136, 30), "Telemetry (Disk)") on Tap(trigger_hot_swap::callback(SwapAction::DefaultFromDisk))
@@ -748,7 +760,7 @@ fn main() {
 
 #[cfg(feature = "snapshot")]
 fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
-    use mirvm::runtime::MirvmAppExt;
+    use mirvm::{MirvmAppExt, Val};
 
     let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
     app.with_default_widgets();
@@ -761,7 +773,7 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
     app.step();
     app.step();
     if track_variant {
-        // Exercise the exact same ResourceManager<MirxModule>::reload path as clicking "Swap: Track HUD".
+        // Exercise the exact same ResourceManager<Module>::reload path as clicking "Swap: Track HUD".
         source.set(SwapAction::TrackHudVariant);
         app.reload_module_token("telemetry_panel")
             .expect("schedule Track HUD reload");
@@ -773,8 +785,10 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
         let slot_id = app
             .module_model_slot(vm_module_id, "Telemetry")
             .expect("Telemetry slot");
-        let _ = app.call_model_method(vm_module_id, slot_id, "rev", &[mirvm::val::Val::i32(600)]);
-        let _ = app.call_model_method(vm_module_id, slot_id, "rev", &[mirvm::val::Val::i32(600)]);
+        app.call_model_method(vm_module_id, slot_id, "rev", &[Val::i32(600)])
+            .expect("rev telemetry 1");
+        app.call_model_method(vm_module_id, slot_id, "rev", &[Val::i32(600)])
+            .expect("rev telemetry 2");
         app.step();
         app.step();
     }

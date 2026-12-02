@@ -156,25 +156,28 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                     Column (
                         frame: (6, 6),
                         border_radius: 3,
-                        bg_color: ${ match state.mode() {
-                            DriveMode::Eco => ColorToken::Success,
-                            DriveMode::Sport => ColorToken::Primary,
-                            DriveMode::Boost => ColorToken::Error,
-                        }}
-                    ) {}
+                        bg_color: ${
+                            match state.mode() {
+                                DriveMode::Eco => ColorToken::Success,
+                                DriveMode::Sport => ColorToken::Primary,
+                                DriveMode::Boost => ColorToken::Error,
+                            }
+                        }
+                    )
                     Text (
                         capacity: 12,
                         font_size: 10,
                         text_color: ColorToken::OnSurface,
-                        ${ match state.mode() {
-                            DriveMode::Eco => "ECO",
-                            DriveMode::Sport => "SPORT",
-                            DriveMode::Boost => "BOOST",
-                        }}
+                        ${
+                            match state.mode() {
+                                DriveMode::Eco => "ECO",
+                                DriveMode::Sport => "SPORT",
+                                DriveMode::Boost => "BOOST",
+                            }
+                        }
                     )
                 }
             }
-
             Row (width: 303, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 6, align: AlignItems::FlexEnd) {
                     Text (
@@ -194,25 +197,20 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                         capacity: 20,
                         font_size: 11,
                         text_color: ColorToken::OnSurface,
-                        ${ format_args!(
-                            "BOOST +{}.{} BAR",
-                            (state.rpm() / 400 + 2) / 10,
-                            (state.rpm() / 400 + 2) % 10
-                        ) }
+                        ${
+                            format_args!(
+                                "BOOST +{}.{} BAR", (state.rpm() / 400 + 2) / 10, (state.rpm() / 400 + 2) % 10
+                            )
+                        }
                     )
                     Text (
                         capacity: 20,
                         font_size: 11,
                         text_color: ColorToken::OnSurfaceVariant,
-                        ${ format_args!(
-                            "OIL  {}.{} C",
-                            72 + state.rpm() / 320,
-                            (state.rpm() / 32) % 10
-                        ) }
+                        ${ format_args!("OIL  {}.{} C", 72 + state.rpm() / 320, (state.rpm() / 32) % 10) }
                     )
                 }
             }
-
             Column (style: GAUGE_WELL, width: 303, height: 24) {
                 Row (gap: 3, align: AlignItems::Center) {
                     walk 0..14 with idx {
@@ -221,30 +219,19 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                             border_radius: 3,
                             bg_color: ${
                                 if state.rpm() >= (idx + 1) * 600 {
-                                    if idx >= 11 {
-                                        ColorToken::Error
-                                    } else {
-                                        ColorToken::Primary
-                                    }
+                                    if idx >= 11 { ColorToken::Error } else { ColorToken::Primary }
                                 } else {
                                     ColorToken::Surface
                                 }
                             }
-                        ) {}
+                        )
                     }
                 }
             }
-
             Row (width: 303, gap: 8) {
-                Button (style: BTN_PRIMARY, frame: (115, 30), capacity: 16, "+400 RPM") on Tap {
-                    state.rev(400);
-                }
-                Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Mode") on Tap {
-                    state.cycle_mode();
-                }
-                Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Reset") on Tap {
-                    state.reset();
-                }
+                Button (style: BTN_PRIMARY, frame: (115, 30), capacity: 16, "+400 RPM") on Tap { state.rev(400); }
+                Button (style: BTN_NEUTRAL, frame: (90, 30), capacity: 12, "Mode") on Tap { state.cycle_mode(); }
+                Button (style: BTN_GHOST, frame: (82, 30), capacity: 12, "Reset") on Tap { state.reset(); }
             }
         }
     }
@@ -265,7 +252,7 @@ pub fn bundle_strip() -> Entity {
             }
             Row (style: ASSET_CHIP) {
                 Text (
-                    font: FontToken::dynamic("hud_mono"),
+                    font: FontToken::custom("hud_mono"),
                     font_size: 10,
                     text_color: ColorToken::OnSurface,
                     "FONT hud_mono"
