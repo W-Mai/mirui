@@ -119,6 +119,36 @@
         "forks": 0,
         "updatedAt": "2026-12-02T03:54:00Z"
       }
+    },
+    {
+      "id": "howff",
+      "repo": "W-Mai/howff",
+      "url": "https://github.com/W-Mai/howff",
+      "name": "Howff",
+      "nameZh": "R36S 联机首页",
+      "accent": "#42664c",
+      "logo": {
+        "file": "docs/assets/showcase/howff-mark.png",
+        "source": "docs/assets/logo.svg"
+      },
+      "summaryEn": [
+        "R36S handheld game launcher & Wi-Fi Direct nearby netplay UI.",
+        "Gamepad navigation, MIRX fonts, saves, themes & pinyin search."
+      ],
+      "summaryZh": [
+        "R36S 掌机游戏首页与 Wi-Fi Direct 附近联机图形界面。",
+        "支持手柄焦点、MIRX 字体、主题切换、存档管理与拼音搜索。"
+      ],
+      "tags": [
+        { "label": "R36S · ArkOS", "color": "#42664c" },
+        { "label": "MIRX · audio", "color": "#ad573b" },
+        { "label": "Wi-Fi Direct", "color": "#c68c3d" }
+      ],
+      "github": {
+        "stars": 8,
+        "forks": 1,
+        "updatedAt": "2026-12-02T05:09:00Z"
+      }
     }
   ]
 }

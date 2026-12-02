@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 172" role="img" aria-labelledby="title-howff-zh desc-howff-zh">
+  <title id="title-howff-zh">Howff (R36S 联机首页) — Built with mirui</title>
+  <desc id="desc-howff-zh">R36S 掌机游戏首页与 Wi-Fi Direct 附近联机图形界面。 支持手柄焦点、MIRX 字体、主题切换、存档管理与拼音搜索。</desc>
+  <defs>
+    <linearGradient id="bg-howff-zh" x1="0" y1="0" x2="1" y2="1">
+      <stop class="bg-a" offset="0"/>
+      <stop class="bg-b" offset="1"/>
+    </linearGradient>
+    <radialGradient id="corner-stroke-howff-zh" cx="8" cy="8" r="88" gradientUnits="userSpaceOnUse">
+      <stop class="corner-a" offset="0"/>
+      <stop class="corner-b" offset="0.45"/>
+      <stop offset="1" stop-color="#42664c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="corner-wash-howff-zh" cx="24" cy="24" r="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#42664c" stop-opacity="1"/>
+      <stop offset="1" stop-color="#42664c" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="clip-howff-zh">
+      <rect x="1" y="1" width="438" height="170" rx="16"/>
+    </clipPath>
+    <clipPath id="logo-clip-howff-zh">
+      <rect x="20" y="18" width="40" height="40" rx="10"/>
+    </clipPath>
+  </defs>
+  <style>
+    .bg-a { stop-color: #ffffff; }
+    .bg-b { stop-color: #f8fafd; }
+    .frame { stroke: #d7e0ea; }
+    .wash { opacity: 0.07; }
+    .corner-a { stop-color: #42664c; stop-opacity: 0.85; }
+    .corner-b { stop-color: #42664c; stop-opacity: 0.36; }
+    .title { fill: #141e2e; font: 700 16.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif; letter-spacing: -0.25px; }
+    .sub { fill: #627286; font: 500 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .copy { fill: #3f4f63; font: 500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif; }
+    .star-bg { fill: #fff6ea; stroke: #f5d2a4; }
+    .star-ico { fill: #d97706; }
+    .star-t { fill: #9a5204; font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .line { stroke: #e5ecf4; }
+    .chip { fill: #f2f5f9; stroke: #dde5ef; }
+    .chip-t { fill: #334256; font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .ext { fill: #708298; font: 600 13.5px -apple-system, system-ui, sans-serif; }
+    @media (prefers-color-scheme: dark) {
+      .bg-a { stop-color: #131822; }
+      .bg-b { stop-color: #0e121a; }
+      .frame { stroke: #242e3e; }
+      .wash { opacity: 0.12; }
+      .corner-a { stop-color: #42664c; stop-opacity: 0.95; }
+      .corner-b { stop-color: #42664c; stop-opacity: 0.44; }
+      .title { fill: #eef3f9; }
+      .sub { fill: #8191a6; }
+      .copy { fill: #acb8c8; }
+      .star-bg { fill: #251c10; stroke: #553b16; }
+      .star-ico { fill: #fbbf24; }
+      .star-t { fill: #fcd34d; }
+      .line { stroke: #1e2736; }
+      .chip { fill: #161e2b; stroke: #263245; }
+      .chip-t { fill: #c9d4e3; }
+      .ext { fill: #7b8ba0; }
+    }
+  </style>
+  <rect class="frame" fill="url(#bg-howff-zh)" x="1" y="1" width="438" height="170" rx="16" stroke-width="1.2"/>
+  <g clip-path="url(#clip-howff-zh)">
+    <circle class="wash" cx="24" cy="24" r="96" fill="url(#corner-wash-howff-zh)"/>
+  </g>
+  <path d="M 1 92 L 1 17 A 16 16 0 0 1 17 1 L 106 1" fill="none" stroke="url(#corner-stroke-howff-zh)" stroke-width="1.6" stroke-linecap="round"/>
+  <image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAABOElEQVR42u3dsQ3CMABFQYZhA0qEkKjp2YBpWIU1YAMaCiagYQEQJSniWI5jx1zxaiv/ysjJ4vW8v1WuhREAABAAAAIAQBUC3B5XJQQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAID62h33vQEAAAAAAAAAAAAAAKD9wWNBAAAAAADA8M6HdW8AAAAAAKAdgNDguUFSBw8FAAAAAACGD345bX7KDQIAAAAAAPIBxA6eChACyT14LAgAAAAAtASQOni35XYVVeh8AAAAAAAwHsDYg+cGqA0EAAAAAOYEkHvwqQFKgwAAAABAzQBTD14aoFvovOwXNAAAAABgQoDYB/73AAAAAKAlABe1fbAJAAAAAAAAAPCt9Cu7uQcAAAAAcwaQf8oDEAAAAtBkH2b9ZxHp0CzOAAAAAElFTkSuQmCC" x="20" y="18" width="40" height="40" clip-path="url(#logo-clip-howff-zh)" preserveAspectRatio="xMidYMid slice"/>
+  <text class="title" x="72" y="36">Howff<tspan class="sub" font-size="12.5" font-weight="500"> · R36S 联机首页</tspan></text>
+  <text class="sub" x="72" y="53">W-Mai/howff</text>
+  <g transform="translate(344 20)">
+    <rect class="star-bg" width="54" height="22" rx="11" stroke-width="1"/>
+    <path class="star-ico" d="M13.5 6.4l1.35 2.74 3.02.44-2.18 2.13.51 3.01-2.7-1.42-2.7 1.42.51-3.01-2.18-2.13 3.02-.44z"/>
+    <text class="star-t" x="23" y="14.7">8</text>
+  </g>
+  <text class="ext" x="419" y="36" text-anchor="end">↗</text>
+  <text class="copy" x="20" y="84">R36S 掌机游戏首页与 Wi-Fi Direct 附近联机图形界面。</text>
+  <text class="copy" x="20" y="105">支持手柄焦点、MIRX 字体、主题切换、存档管理与拼音搜索。</text>
+  <line class="line" x1="20" y1="122" x2="420" y2="122" stroke-width="1"/>
+  <g transform="translate(20 134)">
+    <rect class="chip" width="100" height="22" rx="6" stroke-width="1"/>
+    <circle cx="10" cy="11" r="3" fill="#42664c"/>
+    <text class="chip-t" x="18.5" y="14.5">R36S · ArkOS</text>
+  </g>
+  <g transform="translate(128 134)">
+    <rect class="chip" width="100" height="22" rx="6" stroke-width="1"/>
+    <circle cx="10" cy="11" r="3" fill="#ad573b"/>
+    <text class="chip-t" x="18.5" y="14.5">MIRX · audio</text>
+  </g>
+  <g transform="translate(236 134)">
+    <rect class="chip" width="100" height="22" rx="6" stroke-width="1"/>
+    <circle cx="10" cy="11" r="3" fill="#c68c3d"/>
+    <text class="chip-t" x="18.5" y="14.5">Wi-Fi Direct</text>
+  </g>
+</svg>
