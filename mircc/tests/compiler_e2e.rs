@@ -674,12 +674,12 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
     )
     .expect("compile v1");
     let mirx_v1 = ModulePackage::new(out_v1.mrvm_bytes)
-        .add_i18n("en-US", "bundle.tag", "EN PACK")
-        .add_i18n("zh-CN", "bundle.tag", "ZH PACK")
-        .add_font("hud_mono", 8, bundled_font.clone())
-        .add_image_rgba("emblem_img", 4, 4, vec![0xaa; 4 * 4 * 4])
-        .add_image_rgba("obsolete_img", 2, 2, vec![0x55; 2 * 2 * 4])
-        .add_vector("bolt_vec", vec_scene.clone())
+        .with_i18n(Locale::EnUs, "bundle.tag", "EN PACK")
+        .with_i18n(Locale::ZhCn, "bundle.tag", "ZH PACK")
+        .with_font("hud_mono", 8, bundled_font.clone())
+        .with_image_rgba("emblem_img", 4, 4, vec![0xaa; 4 * 4 * 4])
+        .with_image_rgba("obsolete_img", 2, 2, vec![0x55; 2 * 2 * 4])
+        .with_vector("bolt_vec", vec_scene.clone())
         .encode_mirx()
         .expect("package v1 with all 4 asset kinds");
 
@@ -688,8 +688,7 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
     let mod_id = app
         .instantiate_module(&load_mirx_mod(Rc::from(mirx_v1)))
         .expect("load v1");
-    app.mount_module(root, mod_id, "asset_view", &[])
-        .expect("mount v1");
+    VmRuntime::mount(&mut app.world, root, mod_id, "asset_view", &[]).expect("mount v1");
     app.step();
 
     // Verify all 4 asset types mounted cleanly
@@ -769,10 +768,10 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
     )
     .expect("compile v2");
     let mirx_v2 = ModulePackage::new(out_v2.mrvm_bytes)
-        .add_i18n("en-US", "bundle.tag", "EN V2")
-        .add_font("hud_mono", 8, bundled_font)
-        .add_image_rgba("emblem_img", 8, 8, vec![0xff; 8 * 8 * 4])
-        .add_vector("bolt_vec", vec_scene)
+        .with_i18n(Locale::EnUs, "bundle.tag", "EN V2")
+        .with_font("hud_mono", 8, bundled_font)
+        .with_image_rgba("emblem_img", 8, 8, vec![0xff; 8 * 8 * 4])
+        .with_vector("bolt_vec", vec_scene)
         .encode_mirx()
         .expect("package v2");
     app.reload_module(mod_id, &load_mirx_mod(Rc::from(mirx_v2)))
@@ -797,7 +796,9 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
     }
 
     // Unload module -> ALL 4 co-packaged assets AND model slot storage must be reclaimed!
-    let slot_id = app.module_model_slot(mod_id, 0).expect("slot_id");
+    let slot_id = app
+        .module_model_slot(mod_id, "AssetState")
+        .expect("slot_id");
     assert!(app.unload_module(mod_id));
     {
         let fonts = app.world.resource::<FontManager>().unwrap();
@@ -1044,16 +1045,18 @@ fn extension_schema_widget_prop_and_event_compile_via_mircc() {
     let turn_fn = out.summary.models[0].methods[0].fn_idx;
 
     let mut app = App::headless(200, 100);
-    app.register_mirx_widget(EXT_WIDGET_ID, spawn_compass);
-    app.register_mirx_prop_applier(EXT_PROP_ID, apply_heading);
-    app.register_mirx_event_binder(EXT_EVENT_ID, bind_heading_changed);
+    app.add_plugin(
+        mirvm::ModuleResourcesPlugin::new()
+            .with_widget(EXT_WIDGET_ID, spawn_compass)
+            .with_prop_applier(EXT_PROP_ID, apply_heading)
+            .with_event_binder(EXT_EVENT_ID, bind_heading_changed),
+    );
 
     let root = app.spawn_root().id();
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "nav_view", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "nav_view", &[]).expect("mount");
     app.step();
 
     let dial = app.world.resource::<IdMap>().unwrap().get("dial").unwrap();
@@ -1062,7 +1065,8 @@ fn extension_schema_widget_prop_and_event_compile_via_mircc() {
     let event_fn = comp.bound_fn.expect("HeadingChanged event bound");
 
     // Mutate heading -> reactive extension prop updates!
-    app.call_module(
+    VmRuntime::call(
+        &mut app.world,
         mod_id,
         mirvm::runtime::FnId(turn_fn),
         &[Val::fixed(Fixed::from_int(270))],
@@ -1075,10 +1079,13 @@ fn extension_schema_widget_prop_and_event_compile_via_mircc() {
     );
 
     // Trigger bound extension event -> increments Nav.acks!
-    app.call_module(mod_id, event_fn, &[]).expect("event");
-    let slot_id = app.module_model_slot(mod_id, 0).unwrap();
+    VmRuntime::call(&mut app.world, mod_id, event_fn, &[]).expect("event");
+    let slot_id = app.module_model_slot(mod_id, "Nav").unwrap();
     assert_eq!(
-        app.read_model_field(slot_id, 1).unwrap().as_i32().unwrap(),
+        app.read_model_field(slot_id, "acks")
+            .unwrap()
+            .as_i32()
+            .unwrap(),
         1
     );
 }
@@ -1126,8 +1133,14 @@ fn class_attribute_and_runtime_compose_plain_params_work_end_to_end() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "param_card", &[Val::i32(7), Val::i32(180)])
-        .expect("mount with runtime plain_params");
+    VmRuntime::mount(
+        &mut app.world,
+        root,
+        mod_id,
+        "param_card",
+        &[Val::i32(7), Val::i32(180)],
+    )
+    .expect("mount with runtime plain_params");
     app.step();
     app.step();
 
@@ -1196,8 +1209,7 @@ fn bare_signal_in_compose_prologue_is_reactive_and_cleans_up() {
     let mod_id = app
         .instantiate_module(&load_mirx_mod(Rc::clone(&mirx_bytes)))
         .expect("load");
-    app.mount_module(root, mod_id, "sig_counter", &[Val::i32(5)])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "sig_counter", &[Val::i32(5)]).expect("mount");
     app.step();
 
     assert_eq!(text_of(&app.world, "s_txt").as_deref(), Some("S=5"));
@@ -1323,20 +1335,18 @@ fn option_type_in_models_methods_and_reactive_ui() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "selector_view", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "selector_view", &[]).expect("mount");
     app.step();
 
     assert_eq!(text_of(&app.world, "opt_txt").as_deref(), Some("V=-1"));
     assert_eq!(text_of(&app.world, "sum_txt").as_deref(), Some("SUM=0"));
 
-    app.call_module(mod_id, FnId(pick_fn), &[Val::i32(10)])
-        .expect("pick(10)");
+    VmRuntime::call(&mut app.world, mod_id, FnId(pick_fn), &[Val::i32(10)]).expect("pick(10)");
     flush_signal_dirty(&mut app.world);
     assert_eq!(text_of(&app.world, "opt_txt").as_deref(), Some("V=10"));
     assert_eq!(text_of(&app.world, "sum_txt").as_deref(), Some("SUM=30"));
 
-    app.call_module(mod_id, FnId(clear_fn), &[]).expect("clear");
+    VmRuntime::call(&mut app.world, mod_id, FnId(clear_fn), &[]).expect("clear");
     flush_signal_dirty(&mut app.world);
     assert_eq!(text_of(&app.world, "opt_txt").as_deref(), Some("V=-1"));
     assert_eq!(text_of(&app.world, "sum_txt").as_deref(), Some("SUM=-7"));
@@ -1385,8 +1395,7 @@ fn dynamic_reactive_walk_grows_and_shrinks_children_in_place() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "dyn_list", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "dyn_list", &[]).expect("mount");
     app.step();
 
     let read_items = |world: &mirui::ecs::World| -> Vec<String> {
@@ -1401,20 +1410,17 @@ fn dynamic_reactive_walk_grows_and_shrinks_children_in_place() {
     assert_eq!(read_items(&app.world), vec!["I=0", "I=1"]);
 
     // Grow 2 -> 4
-    app.call_module(mod_id, FnId(set_count_fn), &[Val::i32(4)])
-        .expect("grow");
+    VmRuntime::call(&mut app.world, mod_id, FnId(set_count_fn), &[Val::i32(4)]).expect("grow");
     flush_signal_dirty(&mut app.world);
     assert_eq!(read_items(&app.world), vec!["I=0", "I=1", "I=2", "I=3"]);
 
     // Shrink 4 -> 1
-    app.call_module(mod_id, FnId(set_count_fn), &[Val::i32(1)])
-        .expect("shrink");
+    VmRuntime::call(&mut app.world, mod_id, FnId(set_count_fn), &[Val::i32(1)]).expect("shrink");
     flush_signal_dirty(&mut app.world);
     assert_eq!(read_items(&app.world), vec!["I=0"]);
 
     // Shrink 1 -> 0
-    app.call_module(mod_id, FnId(set_count_fn), &[Val::i32(0)])
-        .expect("clear");
+    VmRuntime::call(&mut app.world, mod_id, FnId(set_count_fn), &[Val::i32(0)]).expect("clear");
     flush_signal_dirty(&mut app.world);
     assert!(read_items(&app.world).is_empty());
 }
@@ -1470,8 +1476,7 @@ fn page_view_create_page_event_and_paragraph_style_work_end_to_end() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "pager_view", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "pager_view", &[]).expect("mount");
     app.step();
     app.step();
 
@@ -1501,8 +1506,7 @@ fn page_view_create_page_event_and_paragraph_style_work_end_to_end() {
     assert_eq!(pages0, vec![("PG=0".to_string(), ParagraphStyle::label())]);
 
     // Switch active page 0 -> 1 -> PageView creates route 1 via CreatePage callback!
-    app.call_module(mod_id, FnId(go_fn), &[Val::u32(1)])
-        .expect("go(1)");
+    VmRuntime::call(&mut app.world, mod_id, FnId(go_fn), &[Val::u32(1)]).expect("go(1)");
     app.step();
     app.step();
     let pages1 = page_texts(&app.world);
@@ -1553,8 +1557,7 @@ fn niche_slot_declaration_and_override_in_local_compose() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "niche_demo", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "niche_demo", &[]).expect("mount");
     app.step();
 
     assert_eq!(text_of(&app.world, "hdr").as_deref(), Some("CUSTOM_HDR"));
@@ -1745,8 +1748,7 @@ fn extended_events_gestures_scroll_submitted_and_app_lifecycle() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "events_panel", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "events_panel", &[]).expect("mount");
     app.step();
 
     let pad = app.world.resource::<IdMap>().unwrap().get("pad").unwrap();
@@ -1793,37 +1795,40 @@ fn extended_events_gestures_scroll_submitted_and_app_lifecycle() {
     app.resume();
     app.step();
 
-    let slot_id = app.module_model_slot(mod_id, 0).expect("slot");
+    let slot_id = app.module_model_slot(mod_id, "EventLog").expect("slot");
     assert_eq!(
-        app.read_model_field(slot_id, 0)
+        app.read_model_field(slot_id, "pinch_scale")
             .unwrap()
             .as_fixed()
             .unwrap(),
         Fixed::from_bits(65536 + 32768)
     );
     assert_eq!(
-        app.read_model_field(slot_id, 1)
+        app.read_model_field(slot_id, "rot_angle")
             .unwrap()
             .as_fixed()
             .unwrap(),
         Fixed::from_int(45)
     );
     assert_eq!(
-        app.read_model_field(slot_id, 2)
+        app.read_model_field(slot_id, "drag_dx")
             .unwrap()
             .as_fixed()
             .unwrap(),
         Fixed::from_int(-6)
     );
     assert_eq!(
-        app.read_model_field(slot_id, 3)
+        app.read_model_field(slot_id, "drag_dy")
             .unwrap()
             .as_fixed()
             .unwrap(),
         Fixed::from_int(12)
     );
     assert_eq!(
-        app.read_model_field(slot_id, 4).unwrap().as_i32().unwrap(),
+        app.read_model_field(slot_id, "lifecycle_hits")
+            .unwrap()
+            .as_i32()
+            .unwrap(),
         11
     );
 
@@ -1883,8 +1888,7 @@ fn paragraph_style_chains_page_transition_and_mirror_of_forward_target() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "rich_widgets", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "rich_widgets", &[]).expect("mount");
     app.step();
 
     let id_map = app.world.resource::<IdMap>().unwrap();
@@ -1947,7 +1951,8 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(
+    VmRuntime::mount(
+        &mut app.world,
         root,
         mod_id,
         "fmt_panel",
@@ -2062,8 +2067,7 @@ fn pooled_string_model_fields_and_text_input_binding() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "profile_view", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "profile_view", &[]).expect("mount");
     app.step();
 
     assert_eq!(
@@ -2082,8 +2086,7 @@ fn pooled_string_model_fields_and_text_input_binding() {
     assert_eq!(editor_str(&app.world), "Alice");
 
     // In-place `self.name.push_str("!")` updates BOTH Text and TextInput document!
-    app.call_module(mod_id, FnId(append_fn), &[])
-        .expect("append");
+    VmRuntime::call(&mut app.world, mod_id, FnId(append_fn), &[]).expect("append");
     flush_signal_dirty(&mut app.world);
     assert_eq!(
         text_of(&app.world, "greet").as_deref(),
@@ -2095,7 +2098,7 @@ fn pooled_string_model_fields_and_text_input_binding() {
     let _ = set_name_fn;
 
     // Clear name -> empty string
-    app.call_module(mod_id, FnId(clear_fn), &[]).expect("clear");
+    VmRuntime::call(&mut app.world, mod_id, FnId(clear_fn), &[]).expect("clear");
     flush_signal_dirty(&mut app.world);
     assert_eq!(text_of(&app.world, "greet").as_deref(), Some("Hi  (0)"));
     assert_eq!(editor_str(&app.world), "");
@@ -2185,20 +2188,17 @@ fn result_type_in_models_methods_and_reactive_ui() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "result_view", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "result_view", &[]).expect("mount");
     app.step();
 
     assert_eq!(text_of(&app.world, "res_txt").as_deref(), Some("ERR=404"));
 
-    app.call_module(mod_id, FnId(succeed_fn), &[Val::i32(42)])
-        .expect("succeed");
+    VmRuntime::call(&mut app.world, mod_id, FnId(succeed_fn), &[Val::i32(42)]).expect("succeed");
     flush_signal_dirty(&mut app.world);
     assert_eq!(text_of(&app.world, "res_txt").as_deref(), Some("OK=42"));
     assert_eq!(text_of(&app.world, "code_txt").as_deref(), Some("C=42"));
 
-    app.call_module(mod_id, FnId(fail_fn), &[Val::i32(503)])
-        .expect("fail");
+    VmRuntime::call(&mut app.world, mod_id, FnId(fail_fn), &[Val::i32(503)]).expect("fail");
     flush_signal_dirty(&mut app.world);
     assert_eq!(text_of(&app.world, "res_txt").as_deref(), Some("ERR=503"));
     assert_eq!(text_of(&app.world, "code_txt").as_deref(), Some("C=503"));
@@ -2283,30 +2283,33 @@ fn single_scalar_payload_enum_in_models_and_match() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "runner_view", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "runner_view", &[]).expect("mount");
     app.step();
 
     assert_eq!(text_of(&app.world, "job_txt").as_deref(), Some("IDLE"));
 
-    app.call_module(mod_id, FnId(prog_fn), &[Val::u32(75)])
-        .expect("progress");
+    VmRuntime::call(&mut app.world, mod_id, FnId(prog_fn), &[Val::u32(75)]).expect("progress");
     flush_signal_dirty(&mut app.world);
     assert_eq!(text_of(&app.world, "job_txt").as_deref(), Some("75%"));
 
-    app.call_module(mod_id, FnId(fail_fn), &[]).expect("failed");
+    VmRuntime::call(&mut app.world, mod_id, FnId(fail_fn), &[]).expect("failed");
     flush_signal_dirty(&mut app.world);
     assert_eq!(
         text_of(&app.world, "job_txt").as_deref(),
         Some("ERR:timeout")
     );
 
-    app.call_module(mod_id, FnId(temp_fn), &[Val::fixed(Fixed::from_f32(38.5))])
-        .expect("temp");
+    VmRuntime::call(
+        &mut app.world,
+        mod_id,
+        FnId(temp_fn),
+        &[Val::fixed(Fixed::from_f32(38.5))],
+    )
+    .expect("temp");
     flush_signal_dirty(&mut app.world);
     assert_eq!(text_of(&app.world, "job_txt").as_deref(), Some("T=38.5"));
 
-    app.call_module(mod_id, FnId(reset_fn), &[]).expect("reset");
+    VmRuntime::call(&mut app.world, mod_id, FnId(reset_fn), &[]).expect("reset");
     flush_signal_dirty(&mut app.world);
     assert_eq!(text_of(&app.world, "job_txt").as_deref(), Some("IDLE"));
 }
@@ -2369,8 +2372,7 @@ fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
     let mod_id = app
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
-    app.mount_module(root, mod_id, "clock_view", &[])
-        .expect("mount");
+    VmRuntime::mount(&mut app.world, root, mod_id, "clock_view", &[]).expect("mount");
 
     // Step 0 arms timers at t = 0ms
     app.world
@@ -2427,11 +2429,10 @@ fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {
         .expect("package mirx")
 }
 
-fn load_mrvm_mod(mrvm: Vec<u8>) -> mirvm::MirxModule {
+fn load_mrvm_mod(mrvm: Vec<u8>) -> mirvm::Module {
     load_mirx_mod(Rc::from(pack_mirx(mrvm)))
 }
 
-fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::MirxModule {
-    mirvm::MirxModule::from_mirx_owned(bytes, &mirvm::VerifyLimits::default())
-        .expect("valid mirx module")
+fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::Module {
+    mirvm::Module::from_mirx(bytes).expect("valid mirx module")
 }

@@ -7,13 +7,15 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use mirui::__macro_support::{LayoutBinding, with_world, with_world_scope};
+use mirui::__macro_support::{
+    LayoutBinding, ListenerId, remove_event_listener, with_world, with_world_scope,
+};
 use mirui::app::{App, RendererFactory};
 use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale, Localized, TranslationLayerId};
 use mirui::core::reactive::{Signal, effect_with_widget};
 use mirui::core::resource::ResourceManager;
-use mirui::ecs::{Entity, World};
+use mirui::ecs::{Component, Entity, World};
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::{Path, PathId, PathStore};
 use mirui::render::scene::{SceneOp, codec::decode_scene};
@@ -28,13 +30,16 @@ use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
 
 use crate::error::VmError;
-use crate::exec::{DEFAULT_FUEL, ExecContext, apply_val_to_prop, exec_function, resolve_str_val};
-use crate::format::{BlueprintOp, BundleAssetKind, ModuleView, VerifyLimits, verify_module};
-use crate::linker::{
-    EventBindTarget, EventBinderFn, ModuleRegistry, PropApplierFn, WidgetSpawnerFn,
+use crate::exec::{
+    DEFAULT_FUEL, ExecContext, MAX_CALL_DEPTH, apply_val_to_prop, exec_function, resolve_str_val,
 };
+use crate::format::{
+    BlueprintOp, BundleAssetKind, MAX_LOCALS, ModuleView, VerifyLimits, verify_module,
+};
+use crate::linker::{EventBindTarget, ModuleRegistry};
 use crate::model::{DynamicModelSlot, ModelSlotId};
-use crate::val::{ScratchBuf, TempArena, Val};
+use crate::resources::Module;
+use crate::val::{HandleKind, ScratchBuf, TempArena, Val, ValTag};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModuleId(pub u32);
@@ -44,6 +49,52 @@ pub struct FnId(pub u16);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MountId(pub u32);
+
+/// Marker component stamped onto every widget entity spawned by a `mirvm` module
+/// so sandbox ownership checks prevent modules from mutating host-owned entities.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VmEntityOwner(pub(crate) ModuleId);
+
+impl Component for VmEntityOwner {}
+
+pub(crate) fn is_entity_owned_by_module(
+    world: &World,
+    entity: Entity,
+    module_id: ModuleId,
+) -> bool {
+    world
+        .get::<VmEntityOwner>(entity)
+        .is_some_and(|owner| owner.0 == module_id)
+}
+
+/// World-scoped guard preventing `ensure_installed` from inserting a shadow `VmRuntime`
+/// when a host bridge callback re-enters while `VmRuntime` is checked out.
+#[derive(Default)]
+struct VmRuntimeCheckedOut(bool);
+
+/// Staging buffer for App-level `ListenerId`s registered while `VmRuntime` is checked out.
+#[derive(Default)]
+struct PendingAppListeners(Vec<(ModuleId, Entity, ListenerId)>);
+
+pub(crate) fn record_app_listener(
+    world: &mut World,
+    module_id: ModuleId,
+    entity: Entity,
+    id: ListenerId,
+) {
+    if let Some(pending) = world.resource_mut::<PendingAppListeners>() {
+        pending.0.push((module_id, entity, id));
+    } else {
+        world.insert_resource(PendingAppListeners(alloc::vec![(module_id, entity, id)]));
+    }
+}
+
+fn drain_pending_app_listeners(world: &mut World) -> Vec<(ModuleId, Entity, ListenerId)> {
+    world
+        .resource_mut::<PendingAppListeners>()
+        .map(|pending| core::mem::take(&mut pending.0))
+        .unwrap_or_default()
+}
 
 struct ActiveMount {
     id: MountId,
@@ -118,15 +169,18 @@ impl ScopedAssets {
 pub(crate) struct LoadedModule {
     pub(crate) id: ModuleId,
     pub(crate) namespace: String,
-    pub(crate) mrvm_bytes: Rc<[u8]>,
+    pub(crate) module: Module,
     pub(crate) model_slots: Vec<ModelSlotId>,
     timer_entities: Vec<Entity>,
+    app_listeners: Vec<(Entity, ListenerId)>,
     assets: ScopedAssets,
 }
 
 impl LoadedModule {
     pub(crate) fn view(&self) -> ModuleView<'_> {
-        crate::format::verify_module_unchecked_slice(&self.mrvm_bytes)
+        self.module
+            .view()
+            .expect("LoadedModule always holds a verified non-empty Module")
     }
 }
 
@@ -141,7 +195,7 @@ const DEFAULT_STRING_SLOT_CAP: usize = 64;
 
 pub(crate) struct DynamicStringSlot {
     pub(crate) buf: String,
-    owner_module: ModuleId,
+    pub(crate) owner_module: ModuleId,
 }
 
 #[derive(Clone, Copy)]
@@ -223,7 +277,22 @@ impl VmRuntime {
         }
     }
 
-    pub(crate) fn alloc_signal(&mut self, owner_module: ModuleId, initial: Val) -> u32 {
+    pub(crate) fn alloc_signal(
+        &mut self,
+        owner_module: ModuleId,
+        initial: Val,
+    ) -> Result<u32, VmError> {
+        let owned_count = self
+            .signal_slots
+            .iter()
+            .filter(|s| {
+                s.as_ref()
+                    .is_some_and(|slot| slot.owner_module == owner_module)
+            })
+            .count();
+        if owned_count >= usize::from(self.limits.max_signal_slots_per_module) {
+            return Err(VmError::ResourceLimitExceeded);
+        }
         let slot = DynamicSignalSlot {
             value: initial,
             signal: Signal::new(0),
@@ -231,29 +300,36 @@ impl VmRuntime {
         };
         if let Some(id) = self.free_signal_slots.pop() {
             self.signal_slots[id as usize] = Some(slot);
-            id
+            Ok(id)
         } else {
             let id = self.signal_slots.len() as u32;
             self.signal_slots.push(Some(slot));
-            id
+            Ok(id)
         }
     }
 
-    pub(crate) fn signal_get(&self, slot_id: u32) -> Result<Val, VmError> {
+    pub(crate) fn signal_get(&self, owner_module: ModuleId, slot_id: u32) -> Result<Val, VmError> {
         let slot = self
             .signal_slots
             .get(slot_id as usize)
             .and_then(|s| s.as_ref())
+            .filter(|s| s.owner_module == owner_module)
             .ok_or(VmError::ModelSlotNotFound)?;
         let _ = slot.signal.get();
         Ok(slot.value)
     }
 
-    pub(crate) fn signal_set(&mut self, slot_id: u32, value: Val) -> Result<(), VmError> {
+    pub(crate) fn signal_set(
+        &mut self,
+        owner_module: ModuleId,
+        slot_id: u32,
+        value: Val,
+    ) -> Result<(), VmError> {
         let slot = self
             .signal_slots
             .get_mut(slot_id as usize)
             .and_then(|s| s.as_mut())
+            .filter(|s| s.owner_module == owner_module)
             .ok_or(VmError::ModelSlotNotFound)?;
         if slot.value != value {
             slot.value = value;
@@ -263,16 +339,33 @@ impl VmRuntime {
         Ok(())
     }
 
-    fn release_module_signals(&mut self, module_id: ModuleId) {
+    fn release_module_signals(&mut self, module_id: ModuleId, keep_ids: &[u32]) {
         for (idx, slot) in self.signal_slots.iter_mut().enumerate() {
-            if slot.as_ref().is_some_and(|s| s.owner_module == module_id) {
+            if slot.as_ref().is_some_and(|s| s.owner_module == module_id)
+                && !keep_ids.contains(&(idx as u32))
+            {
                 *slot = None;
                 self.free_signal_slots.push(idx as u32);
             }
         }
     }
 
-    pub(crate) fn alloc_string_slot(&mut self, owner_module: ModuleId, initial: &str) -> u32 {
+    pub(crate) fn alloc_string_slot(
+        &mut self,
+        owner_module: ModuleId,
+        initial: &str,
+    ) -> Result<u32, VmError> {
+        let owned_count = self
+            .string_slots
+            .iter()
+            .filter(|s| {
+                s.as_ref()
+                    .is_some_and(|slot| slot.owner_module == owner_module)
+            })
+            .count();
+        if owned_count >= usize::from(self.limits.max_string_slots_per_module) {
+            return Err(VmError::ResourceLimitExceeded);
+        }
         let cap = initial
             .len()
             .clamp(DEFAULT_STRING_SLOT_CAP, MAX_STRING_SLOT_BYTES);
@@ -282,24 +375,26 @@ impl VmRuntime {
         let entry = DynamicStringSlot { buf, owner_module };
         if let Some(id) = self.free_string_slots.pop() {
             self.string_slots[id as usize] = Some(entry);
-            id
+            Ok(id)
         } else {
             let id = self.string_slots.len() as u32;
             self.string_slots.push(Some(entry));
-            id
+            Ok(id)
         }
     }
 
-    pub(crate) fn string_get(&self, slot_id: u32) -> Result<&str, VmError> {
+    pub(crate) fn string_get(&self, owner_module: ModuleId, slot_id: u32) -> Result<&str, VmError> {
         self.string_slots
             .get(slot_id as usize)
             .and_then(|s| s.as_ref())
+            .filter(|s| s.owner_module == owner_module)
             .map(|s| s.buf.as_str())
             .ok_or(VmError::TypeMismatch)
     }
 
     pub(crate) fn string_assign_in_place(
         &mut self,
+        owner_module: ModuleId,
         slot_id: u32,
         src: &str,
     ) -> Result<bool, VmError> {
@@ -307,6 +402,7 @@ impl VmRuntime {
             .string_slots
             .get_mut(slot_id as usize)
             .and_then(|s| s.as_mut())
+            .filter(|s| s.owner_module == owner_module)
             .ok_or(VmError::TypeMismatch)?;
         let take = clamp_utf8_len(src, MAX_STRING_SLOT_BYTES);
         let slice = &src[..take];
@@ -320,6 +416,7 @@ impl VmRuntime {
 
     pub(crate) fn string_push_in_place(
         &mut self,
+        owner_module: ModuleId,
         slot_id: u32,
         suffix: &str,
     ) -> Result<bool, VmError> {
@@ -327,6 +424,7 @@ impl VmRuntime {
             .string_slots
             .get_mut(slot_id as usize)
             .and_then(|s| s.as_mut())
+            .filter(|s| s.owner_module == owner_module)
             .ok_or(VmError::TypeMismatch)?;
         let remaining = MAX_STRING_SLOT_BYTES.saturating_sub(slot.buf.len());
         let take = clamp_utf8_len(suffix, remaining);
@@ -337,11 +435,16 @@ impl VmRuntime {
         Ok(true)
     }
 
-    pub(crate) fn string_clear_in_place(&mut self, slot_id: u32) -> Result<bool, VmError> {
+    pub(crate) fn string_clear_in_place(
+        &mut self,
+        owner_module: ModuleId,
+        slot_id: u32,
+    ) -> Result<bool, VmError> {
         let slot = self
             .string_slots
             .get_mut(slot_id as usize)
             .and_then(|s| s.as_mut())
+            .filter(|s| s.owner_module == owner_module)
             .ok_or(VmError::TypeMismatch)?;
         if slot.buf.is_empty() {
             return Ok(false);
@@ -350,18 +453,45 @@ impl VmRuntime {
         Ok(true)
     }
 
-    fn release_module_strings(&mut self, module_id: ModuleId) {
+    fn release_module_strings(&mut self, module_id: ModuleId, keep_ids: &[u32]) {
         for (idx, slot) in self.string_slots.iter_mut().enumerate() {
-            if slot.as_ref().is_some_and(|s| s.owner_module == module_id) {
+            if slot.as_ref().is_some_and(|s| s.owner_module == module_id)
+                && !keep_ids.contains(&(idx as u32))
+            {
                 *slot = None;
                 self.free_string_slots.push(idx as u32);
             }
         }
     }
 
+    fn collect_retained_handles(&self, slots: &[ModelSlotId]) -> (Vec<u32>, Vec<u32>) {
+        let mut signals = Vec::new();
+        let mut strings = Vec::new();
+        for &sid in slots {
+            if let Some(model) = self.model_slots.get(sid.0 as usize) {
+                for field in &model.fields {
+                    let v = field.value;
+                    if v.tag == ValTag::Handle as u8 {
+                        if v.aux == HandleKind::Signal as u8 {
+                            signals.push(v.data);
+                        } else if v.aux == HandleKind::StringSlot as u8 {
+                            strings.push(v.data);
+                        }
+                    } else if v.tag == ValTag::EnumPayload as u8 && v.aux == ValTag::Handle as u8 {
+                        strings.push(v.data);
+                    }
+                }
+            }
+        }
+        (signals, strings)
+    }
+
     /// Read a module's pooled dynamic string slot (for host inspection & tests).
     pub fn read_string_slot(&self, slot_id: u32) -> Option<&str> {
-        self.string_get(slot_id).ok()
+        self.string_slots
+            .get(slot_id as usize)
+            .and_then(|s| s.as_ref())
+            .map(|s| s.buf.as_str())
     }
 
     /// Create a runtime pre-populated with mirui's default widget and event registrations
@@ -374,8 +504,30 @@ impl VmRuntime {
         rt
     }
 
+    /// Find a co-packaged vector asset, preferring `preferred_module` when provided.
     pub fn find_vector_asset(&self, name: &str) -> Option<&Path> {
+        self.find_vector_asset_for(None, name)
+    }
+
+    fn find_vector_asset_for(
+        &self,
+        preferred_module: Option<ModuleId>,
+        name: &str,
+    ) -> Option<&Path> {
+        if let Some(mid) = preferred_module
+            && let Some(module) = self.get_module(mid)
+            && let Some((_, _, path)) = module
+                .assets
+                .vector_assets
+                .iter()
+                .find(|(n, _, _)| n == name)
+        {
+            return Some(path);
+        }
         for module in &self.modules {
+            if Some(module.id) == preferred_module {
+                continue;
+            }
             if let Some((_, _, path)) = module
                 .assets
                 .vector_assets
@@ -388,9 +540,11 @@ impl VmRuntime {
         None
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_prop_by_id(
         &self,
         world: &mut World,
+        module_id: ModuleId,
         entity: Entity,
         prop_id: u16,
         val: Val,
@@ -402,8 +556,8 @@ impl VmRuntime {
         }
         let prop = PropId::from_u16(prop_id).ok_or(VmError::TypeMismatch)?;
         if prop == PropId::ImageSource {
-            let name = resolve_str_val(val, view, &self.scratch, &self.string_slots)?;
-            if let Some(path) = self.find_vector_asset(name) {
+            let name = resolve_str_val(module_id, val, view, &self.scratch, &self.string_slots)?;
+            if let Some(path) = self.find_vector_asset_for(Some(module_id), name) {
                 if let Some(icon) = world.get_mut::<Icon>(entity) {
                     icon.path = path.clone();
                     world.invalidate_visual(entity);
@@ -432,6 +586,7 @@ impl VmRuntime {
         }
         apply_val_to_prop(
             world,
+            module_id,
             entity,
             prop,
             val,
@@ -468,6 +623,15 @@ impl VmRuntime {
         self.get_module(id).map(|m| m.model_slots.as_slice())
     }
 
+    pub fn find_model_slot(&self, id: ModuleId, model_name: &str) -> Option<ModelSlotId> {
+        let module = self.get_module(id)?;
+        module.model_slots.iter().copied().find(|&sid| {
+            self.model_slots
+                .get(sid.0 as usize)
+                .is_some_and(|slot| slot.name == model_name)
+        })
+    }
+
     pub fn module_namespace(&self, id: ModuleId) -> Option<&str> {
         self.get_module(id).map(|m| m.namespace.as_str())
     }
@@ -476,50 +640,79 @@ impl VmRuntime {
         self.mounts.len()
     }
 
-    /// Ensure a [`VmRuntime`] resource exists on `world`.
+    /// Ensure a [`VmRuntime`] resource exists on `world` (no-op if currently checked out).
     pub fn ensure_installed(world: &mut World) {
+        if world
+            .resource::<VmRuntimeCheckedOut>()
+            .is_some_and(|guard| guard.0)
+        {
+            return;
+        }
         if world.resource::<VmRuntime>().is_none() {
             world.insert_resource(VmRuntime::new());
         }
     }
 
-    /// Instantiate a validated [`crate::resources::MirxModule`] into `world`'s
-    /// isolated [`VmRuntime`]. Does not assume the module contains UI.
-    pub fn instantiate_module(
+    fn with_runtime_checked<R>(
         world: &mut World,
-        module: &crate::resources::MirxModule,
-    ) -> Result<ModuleId, VmError> {
+        install_if_missing: bool,
+        f: impl FnOnce(&mut VmRuntime, &mut World) -> Result<R, VmError>,
+    ) -> Result<R, VmError> {
+        if world
+            .resource::<VmRuntimeCheckedOut>()
+            .is_some_and(|guard| guard.0)
+        {
+            return Err(VmError::Reentrancy);
+        }
+        if install_if_missing {
+            Self::ensure_installed(world);
+        }
+        if world.resource::<VmRuntime>().is_none() {
+            return Err(VmError::ModuleNotFound);
+        }
+        if let Some(guard) = world.resource_mut::<VmRuntimeCheckedOut>() {
+            guard.0 = true;
+        } else {
+            world.insert_resource(VmRuntimeCheckedOut(true));
+        }
+        let res = world
+            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| f(rt, world))
+            .ok_or(VmError::Reentrancy)?;
+        if let Some(guard) = world.resource_mut::<VmRuntimeCheckedOut>() {
+            guard.0 = false;
+        }
+        res
+    }
+
+    /// Instantiate a validated [`Module`] into `world`'s isolated [`VmRuntime`]
+    /// with zero byte copying for static modules.
+    pub fn instantiate_module(world: &mut World, module: &Module) -> Result<ModuleId, VmError> {
         Self::instantiate_module_with_namespace(world, module, None)
     }
 
-    /// Instantiate a validated [`crate::resources::MirxModule`] with an optional
-    /// explicit namespace override (used by `ModuleResourcesPlugin` token binding).
+    /// Instantiate a validated [`Module`] with an optional explicit namespace override
+    /// (used by `ModuleResourcesPlugin` token binding).
     pub fn instantiate_module_with_namespace(
         world: &mut World,
-        module: &crate::resources::MirxModule,
+        module: &Module,
         namespace_override: Option<&str>,
     ) -> Result<ModuleId, VmError> {
         if module.is_empty() {
             return Err(VmError::MissingModuleChunk);
         }
-        Self::ensure_installed(world);
-        let mrvm_bytes = module.mrvm_rc();
-        let mirx_container = module.mirx_container_rc();
-        world
-            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.load_mrvm_inner(world, mrvm_bytes, mirx_container, namespace_override)
-            })
-            .expect("VmRuntime installed")
+        let cloned = module.clone();
+        Self::with_runtime_checked(world, true, |rt, world| {
+            rt.load_module_inner(world, cloned, namespace_override)
+        })
     }
 
     /// Load raw verified `MRVM` bytecode directly (without MIRX container wrapper).
     pub fn load_mrvm(world: &mut World, mrvm_bytes: Rc<[u8]>) -> Result<ModuleId, VmError> {
-        Self::ensure_installed(world);
-        world
-            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.load_mrvm_inner(world, mrvm_bytes, None, None)
-            })
-            .expect("VmRuntime installed")
+        let limits = world
+            .resource::<VmRuntime>()
+            .map_or_else(VerifyLimits::default, |rt| rt.limits);
+        let module = Module::from_mrvm_with(mrvm_bytes, &limits)?;
+        Self::instantiate_module(world, &module)
     }
 
     /// Resolve a loaded module by optional namespace + exported compose name.
@@ -555,11 +748,9 @@ impl VmRuntime {
         args: &[Val],
         next_sibling: Option<Entity>,
     ) -> Result<(MountId, Entity), VmError> {
-        let res = world
-            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.mount_inner(world, parent, module_id, compose_name, args, next_sibling)
-            })
-            .ok_or(VmError::ModuleNotFound)?;
+        let res = Self::with_runtime_checked(world, false, |rt, world| {
+            rt.mount_inner(world, parent, module_id, compose_name, args, next_sibling)
+        });
         if res.is_ok() {
             install_pending_effects(world);
         }
@@ -585,40 +776,123 @@ impl VmRuntime {
         .map(|(id, _)| id)
     }
 
-    /// Invoke any function inside a loaded module (zero heap allocation on hot path).
+    /// Invoke any function inside a loaded module by [`FnId`].
     pub fn call(
         world: &mut World,
         module_id: ModuleId,
         fn_id: FnId,
         args: &[Val],
     ) -> Result<Val, VmError> {
-        let res = world
-            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                let default_model_slot = rt
-                    .get_module(module_id)
-                    .and_then(|m| m.model_slots.first().copied());
-                let ctx = ExecContext {
-                    default_model_slot,
-                    ..ExecContext::default()
-                };
-                rt.call_inner(world, module_id, fn_id, args, ctx)
-            })
-            .ok_or(VmError::ModuleNotFound)?;
+        let res = Self::with_runtime_checked(world, false, |rt, world| {
+            let default_model_slot = rt
+                .get_module(module_id)
+                .and_then(|m| m.model_slots.first().copied());
+            let ctx = ExecContext {
+                default_model_slot,
+                ..ExecContext::default()
+            };
+            rt.call_inner(world, module_id, fn_id, args, ctx)
+        });
         install_pending_effects(world);
         res
     }
 
-    /// Atomically hot-reload a loaded module from a validated [`crate::resources::MirxModule`].
+    /// Invoke a function inside a loaded module by name (hot-reload stable).
+    pub fn call_named(
+        world: &mut World,
+        module_id: ModuleId,
+        fn_name: &str,
+        args: &[Val],
+    ) -> Result<Val, VmError> {
+        let res = Self::with_runtime_checked(world, false, |rt, world| {
+            let loaded = rt.get_module(module_id).ok_or(VmError::ModuleNotFound)?;
+            let fn_idx = loaded
+                .view()
+                .find_function(fn_name)
+                .ok_or(VmError::FunctionNotFound)?;
+            let default_model_slot = loaded.model_slots.first().copied();
+            let ctx = ExecContext {
+                default_model_slot,
+                ..ExecContext::default()
+            };
+            rt.call_inner(world, module_id, FnId(fn_idx), args, ctx)
+        });
+        install_pending_effects(world);
+        res
+    }
+
+    /// Invoke a model method by name against an explicit [`ModelSlotId`] (multi-model &
+    /// hot-reload safe).
+    pub fn call_model_method(
+        world: &mut World,
+        module_id: ModuleId,
+        slot_id: ModelSlotId,
+        method_name: &str,
+        args: &[Val],
+    ) -> Result<Val, VmError> {
+        let res = Self::with_runtime_checked(world, false, |rt, world| {
+            let slot = rt
+                .get_model_slot(slot_id)
+                .ok_or(VmError::ModelSlotNotFound)?;
+            if slot.owner_module != Some(module_id) {
+                return Err(VmError::ModelSlotNotFound);
+            }
+            let model_name = slot.name.as_str();
+            let loaded = rt.get_module(module_id).ok_or(VmError::ModuleNotFound)?;
+            let view = loaded.view();
+            let fn_idx = view
+                .find_function(method_name)
+                .or_else(|| {
+                    // Also support bare method name when compiled as `ModelName::method`.
+                    for idx in 0..view.function_count() {
+                        if let Some(hdr) = view.get_function(idx)
+                            && let Some(full) = view.get_str(hdr.name_str_idx)
+                            && let Some((m, meth)) = full.split_once("::")
+                            && m == model_name
+                            && meth == method_name
+                        {
+                            return Some(idx);
+                        }
+                    }
+                    None
+                })
+                .ok_or(VmError::FunctionNotFound)?;
+            let ctx = ExecContext {
+                default_model_slot: Some(slot_id),
+                ..ExecContext::default()
+            };
+            rt.call_inner(world, module_id, FnId(fn_idx), args, ctx)
+        });
+        install_pending_effects(world);
+        res
+    }
+
+    /// Read a model field by name from `slot_id` (hot-reload safe).
+    pub fn read_model_field_named(
+        world: &World,
+        slot_id: ModelSlotId,
+        field_name: &str,
+    ) -> Result<Val, VmError> {
+        let slot = world
+            .resource::<VmRuntime>()
+            .ok_or(VmError::ModuleNotFound)?
+            .get_model_slot(slot_id)
+            .ok_or(VmError::ModelSlotNotFound)?;
+        let idx = slot
+            .field_index(field_name)
+            .ok_or(VmError::InvalidField { index: u16::MAX })?;
+        slot.load_untracked(idx)
+    }
+
+    /// Atomically hot-reload a loaded module from a validated [`Module`].
     ///
-    /// Pre-verifies the new package BEFORE touching any mounted UI or model state:
-    /// if verification fails, the existing UI and state remain untouched. On success,
-    /// preserves every [`ModelSlotId`] in place, remounts active roots at their original
-    /// sibling indices inside each live parent, prunes dead-parent mounts, and releases
-    /// obsolete co-packaged assets.
+    /// Pre-verifies the new package, verifies all active compose entry names, and
+    /// pre-decodes all co-packaged assets BEFORE touching any live UI or model state:
+    /// if any check fails, the existing UI, assets, and state remain untouched.
     pub fn reload_module(
         world: &mut World,
         module_id: ModuleId,
-        new_module: &crate::resources::MirxModule,
+        new_module: &Module,
     ) -> Result<(), VmError> {
         Self::reload_module_with_namespace(world, module_id, new_module, None)
     }
@@ -626,57 +900,52 @@ impl VmRuntime {
     pub fn reload_module_with_namespace(
         world: &mut World,
         module_id: ModuleId,
-        new_module: &crate::resources::MirxModule,
+        new_module: &Module,
         namespace_override: Option<&str>,
     ) -> Result<(), VmError> {
         if new_module.is_empty() {
             return Err(VmError::MissingModuleChunk);
         }
-        let mrvm_rc = new_module.mrvm_rc();
-        let mirx_container = new_module.mirx_container_rc();
-        let res = world
-            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.reload_module_inner(
-                    world,
-                    module_id,
-                    mrvm_rc,
-                    mirx_container,
-                    namespace_override,
-                )
-            })
-            .ok_or(VmError::ModuleNotFound)?;
+        let cloned = new_module.clone();
+        let res = Self::with_runtime_checked(world, false, |rt, world| {
+            rt.reload_module_inner(world, module_id, cloned, namespace_override)
+        });
         if res.is_ok() {
             install_pending_effects(world);
         }
         res
     }
 
-    /// Unmount one mounted subtree and retire its widgets and effects.
+    /// Unmount one mounted subtree and retire its widgets, listeners, and effects.
     pub fn unmount(world: &mut World, mount_id: MountId) -> bool {
-        world
-            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.unmount_inner(world, mount_id)
-            })
-            .unwrap_or(false)
+        Self::with_runtime_checked(world, false, |rt, world| {
+            Ok(rt.unmount_inner(world, mount_id))
+        })
+        .unwrap_or(false)
     }
 
-    /// Unload a module, retiring all of its mounts and releasing co-packaged assets.
+    /// Unload a module, retiring all of its mounts, listeners, and co-packaged assets.
     pub fn unload(world: &mut World, module_id: ModuleId) -> bool {
-        world
-            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                rt.unload_inner(world, module_id)
-            })
-            .unwrap_or(false)
+        Self::with_runtime_checked(world, false, |rt, world| {
+            Ok(rt.unload_inner(world, module_id))
+        })
+        .unwrap_or(false)
     }
 
-    fn load_mrvm_inner(
+    fn load_module_inner(
         &mut self,
         world: &mut World,
-        mrvm_bytes: Rc<[u8]>,
-        mirx_container: Option<Rc<[u8]>>,
+        module: Module,
         namespace_override: Option<&str>,
     ) -> Result<ModuleId, VmError> {
-        let view = verify_module(&mrvm_bytes, &self.limits)?;
+        let view = verify_module(module.mrvm_slice(), &self.limits)?;
+        // Pre-decode all bundle assets BEFORE mutating any runtime or world state.
+        let decoded_assets = if module.is_container() {
+            decode_bundle_assets(view, module.raw_bytes())?
+        } else {
+            Vec::new()
+        };
+
         let id = ModuleId(self.next_module_id);
         self.next_module_id = self.next_module_id.saturating_add(1);
         let namespace = String::from(
@@ -697,14 +966,13 @@ impl VmRuntime {
                 fields.push((fname, field.default_val, field.is_observed()));
             }
             let slot_id = ModelSlotId(self.model_slots.len() as u32);
-            self.model_slots.push(DynamicModelSlot::new(name, &fields));
+            self.model_slots
+                .push(DynamicModelSlot::new(id, name, &fields));
             model_slots.push(slot_id);
         }
 
         let mut assets = ScopedAssets::new();
-        if let Some(container) = mirx_container {
-            mount_bundle_assets(world, view, container, &mut assets)?;
-        }
+        install_decoded_bundle_assets(world, decoded_assets, &mut assets);
 
         for i in 0..view.export_count() {
             if let Some(exp) = view.get_export(i)
@@ -721,9 +989,10 @@ impl VmRuntime {
         self.modules.push(LoadedModule {
             id,
             namespace,
-            mrvm_bytes,
+            module,
             model_slots,
             timer_entities,
+            app_listeners: Vec::new(),
             assets,
         });
         Ok(id)
@@ -733,12 +1002,11 @@ impl VmRuntime {
         &mut self,
         world: &mut World,
         module_id: ModuleId,
-        new_mrvm_rc: Rc<[u8]>,
-        new_mirx_container: Option<Rc<[u8]>>,
+        new_module: Module,
         namespace_override: Option<&str>,
     ) -> Result<(), VmError> {
         // 1. Atomic pre-verification BEFORE touching any live state or UI.
-        let new_view = verify_module(&new_mrvm_rc, &self.limits)?;
+        let new_view = verify_module(new_module.mrvm_slice(), &self.limits)?;
 
         let mod_pos = self
             .modules
@@ -746,14 +1014,30 @@ impl VmRuntime {
             .position(|m| m.id == module_id)
             .ok_or(VmError::ModuleNotFound)?;
 
-        // 2. Load new bundle assets first; fail atomically if asset loading fails.
-        let mut new_assets = ScopedAssets::new();
-        if let Some(container) = new_mirx_container {
-            mount_bundle_assets(world, new_view, container, &mut new_assets)?;
+        // 2. Pre-check that every live active mount's compose entry still exists in new_module.
+        for mount in &self.mounts {
+            if mount.module_id == module_id
+                && world.is_alive(mount.parent)
+                && new_view.find_function(&mount.compose_name).is_none()
+            {
+                return Err(VmError::FunctionNotFound);
+            }
         }
 
-        // 3. Migrate ModelSlotIds in place so host/Bevy handles stay connected!
+        // 3. Pre-decode all bundle assets BEFORE mutating any world manager or live UI.
+        let decoded_assets = if new_module.is_container() {
+            decode_bundle_assets(new_view, new_module.raw_bytes())?
+        } else {
+            Vec::new()
+        };
+
+        // 4. Commit decoded assets and retire obsolete ones after swap.
+        let mut new_assets = ScopedAssets::new();
+        install_decoded_bundle_assets(world, decoded_assets, &mut new_assets);
+
+        // 5. Migrate ModelSlotIds in place without slot aliasing; release removed slots.
         let existing_slots = self.modules[mod_pos].model_slots.clone();
+        let mut claimed = alloc::vec![false; existing_slots.len()];
         let mut updated_slots = Vec::new();
         for (idx, model_opt) in new_view.iter_models().enumerate() {
             let model = model_opt.expect("verified model");
@@ -764,24 +1048,37 @@ impl VmRuntime {
                 let fname = new_view.get_str(field.name_str_idx).expect("verified str");
                 new_fields.push((fname, field.default_val, field.is_observed()));
             }
-            if let Some(&slot_id) = existing_slots
+            let matched_pos = existing_slots
                 .iter()
-                .find(|&&sid| self.model_slots[sid.0 as usize].name == name)
-                .or_else(|| existing_slots.get(idx))
-            {
+                .enumerate()
+                .find(|&(i, &sid)| !claimed[i] && self.model_slots[sid.0 as usize].name == name)
+                .map(|(i, _)| i)
+                .or_else(|| (idx < existing_slots.len() && !claimed[idx]).then_some(idx));
+
+            if let Some(pos) = matched_pos {
+                claimed[pos] = true;
+                let slot_id = existing_slots[pos];
+                self.model_slots[slot_id.0 as usize].name = String::from(name);
+                self.model_slots[slot_id.0 as usize].owner_module = Some(module_id);
                 self.model_slots[slot_id.0 as usize].migrate_schema(&new_fields);
                 updated_slots.push(slot_id);
             } else {
                 let slot_id = ModelSlotId(self.model_slots.len() as u32);
                 self.model_slots
-                    .push(DynamicModelSlot::new(name, &new_fields));
+                    .push(DynamicModelSlot::new(module_id, name, &new_fields));
                 updated_slots.push(slot_id);
             }
         }
+        for (i, &sid) in existing_slots.iter().enumerate() {
+            if !claimed[i]
+                && let Some(slot) = self.model_slots.get_mut(sid.0 as usize)
+            {
+                slot.release();
+            }
+        }
 
-        // 4. Prune dead-parent mounts, snapshot surviving next-sibling anchors
-        //    so in-place remounting preserves exact child ordering even for
-        //    mid-container mounts, and retire old subtrees.
+        // 6. Prune dead-parent mounts, snapshot surviving next-sibling anchors,
+        //    retire old subtrees & app listeners, and GC unreferenced signals/strings.
         self.mounts.retain(|m| world.is_alive(m.parent));
         let mut all_retiring_roots: Vec<Entity> = Vec::new();
         for mount in &self.mounts {
@@ -823,9 +1120,14 @@ impl VmRuntime {
                 });
             }
         }
-        self.release_module_signals(module_id);
+        for (_, lid) in self.modules[mod_pos].app_listeners.drain(..) {
+            let _ = remove_event_listener(world, lid);
+        }
+        let (keep_signals, keep_strings) = self.collect_retained_handles(&updated_slots);
+        self.release_module_signals(module_id, &keep_signals);
+        self.release_module_strings(module_id, &keep_strings);
 
-        // 5. Refresh exported compose table (preserving module namespace), swap bytecode & assets.
+        // 7. Refresh exported compose table (preserving module namespace), swap module & assets.
         let new_namespace = String::from(
             namespace_override
                 .filter(|s| !s.is_empty())
@@ -856,13 +1158,14 @@ impl VmRuntime {
         let new_timers = install_module_timers(world, new_view, module_id, default_model_slot);
         let old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
         self.modules[mod_pos].namespace = new_namespace;
-        self.modules[mod_pos].mrvm_bytes = new_mrvm_rc;
+        self.modules[mod_pos].module = new_module;
         self.modules[mod_pos].model_slots = updated_slots;
         self.modules[mod_pos].timer_entities = new_timers;
         let mut old_assets = old_assets;
         old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
 
-        // 6. Remount active mounts in place (preserving original sibling position).
+        // 8. Remount active mounts in place (preserving original sibling position).
+        let pending_before = self.pending_effects.len();
         for PendingRemount {
             id: mount_id,
             parent,
@@ -875,11 +1178,13 @@ impl VmRuntime {
                 continue;
             }
             let before = world.get::<Children>(parent).map_or(0, |c| c.0.len());
-            self.run_compose_into(world, parent, module_id, &compose_name, &args)?;
-            let spawned: Vec<Entity> = world
-                .get::<Children>(parent)
-                .map(|c| c.0[before..].to_vec())
-                .unwrap_or_default();
+            if let Err(err) = self.run_compose_into(world, parent, module_id, &compose_name, &args)
+            {
+                self.pending_effects.truncate(pending_before);
+                cleanup_spawned_children(world, parent, before);
+                return Err(err);
+            }
+            let spawned = slice_children_from(world, parent, before);
             reposition_spawned_before(world, parent, before, next_sibling);
             if let Some(m) = self.mounts.iter_mut().find(|m| m.id == mount_id) {
                 m.roots = spawned;
@@ -899,11 +1204,13 @@ impl VmRuntime {
         next_sibling: Option<Entity>,
     ) -> Result<(MountId, Entity), VmError> {
         let before = world.get::<Children>(parent).map_or(0, |c| c.0.len());
-        self.run_compose_into(world, parent, module_id, compose_name, args)?;
-        let roots: Vec<Entity> = world
-            .get::<Children>(parent)
-            .map(|c| c.0[before..].to_vec())
-            .unwrap_or_default();
+        let pending_before = self.pending_effects.len();
+        if let Err(err) = self.run_compose_into(world, parent, module_id, compose_name, args) {
+            self.pending_effects.truncate(pending_before);
+            cleanup_spawned_children(world, parent, before);
+            return Err(err);
+        }
+        let roots = slice_children_from(world, parent, before);
         reposition_spawned_before(world, parent, before, next_sibling);
         let first_root = roots.first().copied().unwrap_or(parent);
         let mount_id = MountId(self.next_mount_id);
@@ -927,6 +1234,26 @@ impl VmRuntime {
         compose_name: &str,
         args: &[Val],
     ) -> Result<Val, VmError> {
+        self.scratch.clear();
+        self.arena.reset();
+        let mut fuel = self.fuel_budget;
+        self.run_compose_into_nested(world, parent, module_id, compose_name, args, &mut fuel, 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_compose_into_nested(
+        &mut self,
+        world: &mut World,
+        parent: Entity,
+        module_id: ModuleId,
+        compose_name: &str,
+        args: &[Val],
+        fuel: &mut u32,
+        depth: usize,
+    ) -> Result<Val, VmError> {
+        if args.len() + 1 > MAX_LOCALS {
+            return Err(VmError::StackOverflow);
+        }
         let fn_idx = {
             let loaded = self.get_module(module_id).ok_or(VmError::ModuleNotFound)?;
             loaded
@@ -944,10 +1271,19 @@ impl VmRuntime {
             self_entity: Some(parent),
             default_model_slot,
         };
-        let mut call_args = Vec::with_capacity(args.len() + 1);
-        call_args.push(Val::entity(parent.id, parent.generation as u16));
-        call_args.extend_from_slice(args);
-        self.call_inner(world, module_id, FnId(fn_idx), &call_args, ctx)
+        let mut call_args = [Val::UNIT; MAX_LOCALS];
+        call_args[0] = Val::from_entity(parent);
+        call_args[1..1 + args.len()].copy_from_slice(args);
+        exec_function(
+            self,
+            world,
+            module_id,
+            fn_idx,
+            &call_args[..1 + args.len()],
+            ctx,
+            fuel,
+            depth,
+        )
     }
 
     pub(crate) fn call_inner(
@@ -974,6 +1310,16 @@ impl VmRuntime {
                 despawn_subtree(world, root);
             }
         }
+        if let Some(loaded) = self.modules.iter_mut().find(|m| m.id == mount.module_id) {
+            loaded.app_listeners.retain(|&(entity, lid)| {
+                if !world.is_alive(entity) {
+                    let _ = remove_event_listener(world, lid);
+                    false
+                } else {
+                    true
+                }
+            });
+        }
         true
     }
 
@@ -991,6 +1337,9 @@ impl VmRuntime {
             self.unmount_inner(world, mid);
         }
         let mut loaded = self.modules.remove(pos);
+        for (_, lid) in loaded.app_listeners.drain(..) {
+            let _ = remove_event_listener(world, lid);
+        }
         for timer_e in loaded.timer_entities.drain(..) {
             if world.is_alive(timer_e) {
                 world.despawn(timer_e);
@@ -1001,47 +1350,83 @@ impl VmRuntime {
                 slot.release();
             }
         }
-        self.release_module_signals(module_id);
-        self.release_module_strings(module_id);
+        self.release_module_signals(module_id, &[]);
+        self.release_module_strings(module_id, &[]);
         loaded.assets.unload(world);
         self.registry.unregister_module_exports(module_id);
         true
     }
 
-    /// Mount a compiled UI blueprint directly from `&[u8]` without allocating an AST.
-    pub(crate) fn mount_blueprint(
+    fn absorb_pending_app_listeners(&mut self, world: &mut World) {
+        for (mid, entity, lid) in drain_pending_app_listeners(world) {
+            if let Some(loaded) = self.modules.iter_mut().find(|m| m.id == mid) {
+                loaded.app_listeners.push((entity, lid));
+            } else {
+                let _ = remove_event_listener(world, lid);
+            }
+        }
+    }
+
+    /// Mount a compiled UI blueprint directly from `&[u8]` without allocating an AST,
+    /// threading caller `fuel` and `depth` to prevent recursion/fuel bypass.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn mount_blueprint_nested(
         &mut self,
         world: &mut World,
         module_id: ModuleId,
         parent: Entity,
         bp_idx: u16,
         compose_args: [Val; 8],
+        fuel: &mut u32,
+        depth: usize,
     ) -> Result<Entity, VmError> {
-        let mrvm_rc = Rc::clone(
-            &self
-                .get_module(module_id)
-                .ok_or(VmError::ModuleNotFound)?
-                .mrvm_bytes,
-        );
+        if depth >= MAX_CALL_DEPTH {
+            return Err(VmError::CallDepthExceeded);
+        }
+        let module = self
+            .get_module(module_id)
+            .ok_or(VmError::ModuleNotFound)?
+            .module
+            .clone();
         let default_model_slot = self
             .get_module(module_id)
             .and_then(|m| m.model_slots.first().copied());
-        let view = crate::format::verify_module_unchecked_slice(&mrvm_rc);
+        let view = module.view().ok_or(VmError::ModuleNotFound)?;
         let iter = view
             .blueprint_stream(bp_idx)
             .ok_or(VmError::FunctionNotFound)?;
 
         let mut parent_stack: [Entity; 32] = [parent; 32];
-        let mut depth: usize = 1;
+        let mut bp_depth: usize = 1;
         let mut first_spawned: Option<Entity> = None;
         let empty_arena = TempArena::new();
 
+        struct ResponsivePropEntry {
+            prop_id: u16,
+            fn_id: FnId,
+            dep_remap: [u8; 4],
+            dep_count: u8,
+        }
+        struct PendingResponsiveGroup {
+            entity: Entity,
+            deps: Vec<LayoutDependency>,
+            entries: Vec<ResponsivePropEntry>,
+        }
+        let mut responsive_groups: Vec<PendingResponsiveGroup> = Vec::new();
+
         for item in iter {
+            if *fuel == 0 {
+                self.absorb_pending_app_listeners(world);
+                return Err(VmError::OutOfFuel);
+            }
+            *fuel -= 1;
+
             let op = item?;
-            let current = parent_stack[depth - 1];
+            let current = parent_stack[bp_depth - 1];
             match op {
                 BlueprintOp::SpawnWidget { widget_id } => {
-                    if depth >= parent_stack.len() {
+                    if bp_depth >= parent_stack.len() {
+                        self.absorb_pending_app_listeners(world);
                         return Err(VmError::StackOverflow);
                     }
                     let spawner = self
@@ -1049,21 +1434,34 @@ impl VmRuntime {
                         .find_widget_spawner(widget_id)
                         .ok_or(VmError::UnsupportedWidget { widget_id })?;
                     let entity = spawner(world, current)?;
+                    world.insert(entity, VmEntityOwner(module_id));
                     if first_spawned.is_none() {
                         first_spawned = Some(entity);
                     }
-                    parent_stack[depth] = entity;
-                    depth += 1;
+                    parent_stack[bp_depth] = entity;
+                    bp_depth += 1;
                 }
                 BlueprintOp::PopWidget => {
-                    if depth <= 1 {
+                    if bp_depth <= 1 {
+                        self.absorb_pending_app_listeners(world);
                         return Err(VmError::StackUnderflow);
                     }
-                    depth -= 1;
+                    bp_depth -= 1;
                 }
                 BlueprintOp::SetConstProp { prop_id, const_idx } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     let val = view.get_const(const_idx).ok_or(VmError::TypeMismatch)?;
-                    self.apply_prop_by_id(world, current, prop_id, val, view, &empty_arena)?;
+                    self.apply_prop_by_id(
+                        world,
+                        module_id,
+                        current,
+                        prop_id,
+                        val,
+                        view,
+                        &empty_arena,
+                    )?;
                     if prop_id == PropId::MirrorSource as u16 {
                         self.pending_effects.push(PendingEffect {
                             entity: current,
@@ -1075,6 +1473,9 @@ impl VmRuntime {
                     }
                 }
                 BlueprintOp::SetStaticText { str_idx, capacity } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     let text = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
                     if let Some(editing) =
                         world.get_mut::<mirui::ui::widgets::text_editing::TextEditing>(current)
@@ -1098,6 +1499,9 @@ impl VmRuntime {
                     }
                 }
                 BlueprintOp::SetNamedId { str_idx } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     let name = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
                     world.insert(current, NamedId::new(String::from(name)));
                     if let Some(id_map) = world.resource_mut::<mirui::ui::IdMap>() {
@@ -1109,16 +1513,25 @@ impl VmRuntime {
                     }
                 }
                 BlueprintOp::SetPaddingPx { all_px } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     if let Some(style) = world.get_mut::<Style>(current) {
                         style.layout.padding = Padding::px(i32::from(all_px));
                     }
                 }
                 BlueprintOp::SetPaddingHvPx { h_px, v_px } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     if let Some(style) = world.get_mut::<Style>(current) {
                         style.layout.padding = Padding::hv_px(i32::from(h_px), i32::from(v_px));
                     }
                 }
                 BlueprintOp::SetGapPx { gap_px } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     if let Some(style) = world.get_mut::<Style>(current) {
                         let d = Dimension::px(i32::from(gap_px));
                         style.layout.row_gap = d;
@@ -1126,11 +1539,17 @@ impl VmRuntime {
                     }
                 }
                 BlueprintOp::SetGrow { fixed_raw } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     if let Some(style) = world.get_mut::<Style>(current) {
                         style.layout.grow = Fixed::from_bits(fixed_raw);
                     }
                 }
                 BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     self.pending_effects.push(PendingEffect {
                         entity: current,
                         module_id,
@@ -1143,6 +1562,9 @@ impl VmRuntime {
                     });
                 }
                 BlueprintOp::BindReactiveText { fn_idx, capacity } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     if capacity > 0
                         && !world.has::<mirui::ui::widgets::text_editing::TextEditing>(current)
                         && world.get::<Text>(current).and_then(Text::capacity)
@@ -1174,8 +1596,23 @@ impl VmRuntime {
                     dep_axes,
                     dep_named_strs,
                 } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     let count = usize::from(dep_count.min(4));
-                    let mut deps = Vec::with_capacity(count);
+                    let group = if let Some(existing) =
+                        responsive_groups.iter_mut().find(|g| g.entity == current)
+                    {
+                        existing
+                    } else {
+                        responsive_groups.push(PendingResponsiveGroup {
+                            entity: current,
+                            deps: Vec::with_capacity(count),
+                            entries: Vec::new(),
+                        });
+                        responsive_groups.last_mut().expect("just pushed")
+                    };
+                    let mut dep_remap = [0u8; 4];
                     for i in 0..count {
                         let axis = if dep_axes[i] == 0 {
                             LayoutAxis::Width
@@ -1190,48 +1627,30 @@ impl VmRuntime {
                                 .ok_or(VmError::TypeMismatch)?;
                             LayoutDependency::named_dynamic(String::from(name), axis)
                         };
-                        deps.push(dep);
+                        let merged_idx =
+                            if let Some(pos) = group.deps.iter().position(|d| *d == dep) {
+                                pos
+                            } else {
+                                if group.deps.len() >= 4 {
+                                    return Err(VmError::ResourceLimitExceeded);
+                                }
+                                let pos = group.deps.len();
+                                group.deps.push(dep);
+                                pos
+                            };
+                        dep_remap[i] = merged_idx as u8;
                     }
-                    let fn_id = FnId(fn_idx);
-                    // Dynamic LayoutBinding closure captures ONLY Copy IDs!
-                    let binding =
-                        LayoutBinding::dynamic(&deps[..], move |world, entity, values| {
-                            let mut changed = false;
-                            let _ =
-                                world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                                    let mut layout_values = [Fixed::ZERO; 4];
-                                    for (i, slot) in
-                                        layout_values.iter_mut().take(count).enumerate()
-                                    {
-                                        *slot = values.get(i);
-                                    }
-                                    let ctx = ExecContext {
-                                        layout_values,
-                                        event_fields: [Val::UNIT; 4],
-                                        compose_args,
-                                        self_entity: Some(entity),
-                                        default_model_slot,
-                                    };
-                                    if let Ok(val) =
-                                        rt.call_inner(world, module_id, fn_id, &[], ctx)
-                                        && let Some(loaded) = rt.get_module(module_id)
-                                    {
-                                        let view = loaded.view();
-                                        if rt
-                                            .apply_prop_by_id(
-                                                world, entity, prop_id, val, view, &rt.arena,
-                                            )
-                                            .is_ok()
-                                        {
-                                            changed = true;
-                                        }
-                                    }
-                                });
-                            changed
-                        });
-                    world.insert(current, binding);
+                    group.entries.push(ResponsivePropEntry {
+                        prop_id,
+                        fn_id: FnId(fn_idx),
+                        dep_remap,
+                        dep_count: count as u8,
+                    });
                 }
                 BlueprintOp::BindEvent { event_id, fn_idx } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     let binder = self
                         .registry
                         .find_event_binder(event_id)
@@ -1248,6 +1667,9 @@ impl VmRuntime {
                     )?;
                 }
                 BlueprintOp::BindCreateCell { fn_idx } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     let binder = self
                         .registry
                         .find_event_binder(EventId::CreateCell as u16)
@@ -1285,7 +1707,17 @@ impl VmRuntime {
                             self_entity: Some(current),
                             default_model_slot,
                         };
-                        *slot = self.call_inner(world, module_id, FnId(arg_fns[i]), &[], ctx)?;
+                        // Thread fuel & depth without clearing outer scratch/arena!
+                        *slot = exec_function(
+                            self,
+                            world,
+                            module_id,
+                            arg_fns[i],
+                            &[],
+                            ctx,
+                            fuel,
+                            depth + 1,
+                        )?;
                     }
                     let explicit_ns = namespace.filter(|s| !s.is_empty() && *s != "host");
                     let entity = if imp.kind == crate::format::ImportKind::ModuleCompose {
@@ -1294,43 +1726,29 @@ impl VmRuntime {
                         else {
                             return Err(VmError::ImportNotLinked { index: import_idx });
                         };
-                        let name_owned = String::from(name);
-                        let val = self.run_compose_into(
+                        self.mount_cross_module_compose(
                             world,
                             current,
                             provider_mod,
-                            &name_owned,
+                            name,
                             &eval_args[..count],
-                        )?;
-                        if val.tag == crate::val::ValTag::Entity as u8 {
-                            Entity {
-                                id: val.data,
-                                generation: u32::from(val.flags),
-                            }
-                        } else {
-                            current
-                        }
+                            fuel,
+                            depth + 1,
+                        )?
                     } else if let Some(host_bridge) = self.registry.find_host_compose(name) {
                         host_bridge.mount(world, current, &eval_args[..count])?
                     } else if let Some(provider_mod) =
                         self.registry.resolve_module_compose(explicit_ns, name)?
                     {
-                        let name_owned = String::from(name);
-                        let val = self.run_compose_into(
+                        self.mount_cross_module_compose(
                             world,
                             current,
                             provider_mod,
-                            &name_owned,
+                            name,
                             &eval_args[..count],
-                        )?;
-                        if val.tag == crate::val::ValTag::Entity as u8 {
-                            Entity {
-                                id: val.data,
-                                generation: u32::from(val.flags),
-                            }
-                        } else {
-                            current
-                        }
+                            fuel,
+                            depth + 1,
+                        )?
                     } else {
                         return Err(VmError::ImportNotLinked { index: import_idx });
                     };
@@ -1339,6 +1757,9 @@ impl VmRuntime {
                     }
                 }
                 BlueprintOp::SetLocalizedText { str_idx } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     let key = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
                     let existing_paragraph =
                         world.get::<Text>(current).map(|t| t.paragraph().clone());
@@ -1353,6 +1774,9 @@ impl VmRuntime {
                     item_bp_idx,
                     var_arg_idx,
                 } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
                     self.pending_effects.push(PendingEffect {
                         entity: current,
                         module_id,
@@ -1369,7 +1793,117 @@ impl VmRuntime {
             }
         }
 
+        // Install merged responsive LayoutBindings (preserving multiple responsive props per widget).
+        for group in responsive_groups {
+            let entries = group.entries;
+            let entity = group.entity;
+            let binding =
+                LayoutBinding::dynamic(group.deps, move |world, target_entity, values| {
+                    let mut changed = false;
+                    let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                        for entry in &entries {
+                            let mut layout_values = [Fixed::ZERO; 4];
+                            for (slot, &remap) in layout_values
+                                .iter_mut()
+                                .zip(entry.dep_remap.iter())
+                                .take(usize::from(entry.dep_count))
+                            {
+                                *slot = values.get(usize::from(remap));
+                            }
+                            let ctx = ExecContext {
+                                layout_values,
+                                event_fields: [Val::UNIT; 4],
+                                compose_args,
+                                self_entity: Some(target_entity),
+                                default_model_slot,
+                            };
+                            if let Ok(val) = rt.call_inner(world, module_id, entry.fn_id, &[], ctx)
+                                && let Some(loaded) = rt.get_module(module_id)
+                            {
+                                let view = loaded.view();
+                                if rt
+                                    .apply_prop_by_id(
+                                        world,
+                                        module_id,
+                                        target_entity,
+                                        entry.prop_id,
+                                        val,
+                                        view,
+                                        &rt.arena,
+                                    )
+                                    .is_ok()
+                                {
+                                    changed = true;
+                                }
+                            }
+                        }
+                        Ok(())
+                    });
+                    install_pending_effects(world);
+                    changed
+                });
+            world.insert(entity, binding);
+        }
+
+        self.absorb_pending_app_listeners(world);
         Ok(first_spawned.unwrap_or(parent))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mount_cross_module_compose(
+        &mut self,
+        world: &mut World,
+        parent: Entity,
+        provider_mod: ModuleId,
+        compose_name: &str,
+        args: &[Val],
+        fuel: &mut u32,
+        depth: usize,
+    ) -> Result<Entity, VmError> {
+        let before = world.get::<Children>(parent).map_or(0, |c| c.0.len());
+        let val = self.run_compose_into_nested(
+            world,
+            parent,
+            provider_mod,
+            compose_name,
+            args,
+            fuel,
+            depth,
+        )?;
+        let roots = slice_children_from(world, parent, before);
+        let mount_id = MountId(self.next_mount_id);
+        self.next_mount_id = self.next_mount_id.saturating_add(1);
+        let first_root = roots
+            .first()
+            .copied()
+            .or_else(|| val.as_entity())
+            .unwrap_or(parent);
+        self.mounts.push(ActiveMount {
+            id: mount_id,
+            module_id: provider_mod,
+            parent,
+            compose_name: String::from(compose_name),
+            args: args.to_vec(),
+            roots,
+        });
+        Ok(first_root)
+    }
+}
+
+fn slice_children_from(world: &World, parent: Entity, before: usize) -> Vec<Entity> {
+    world
+        .get::<Children>(parent)
+        .and_then(|c| c.0.get(before..))
+        .map(<[Entity]>::to_vec)
+        .unwrap_or_default()
+}
+
+fn cleanup_spawned_children(world: &mut World, parent: Entity, before: usize) {
+    let spawned = slice_children_from(world, parent, before);
+    for root in spawned {
+        if world.is_alive(root) {
+            despawn_subtree(world, root);
+        }
     }
 }
 
@@ -1398,25 +1932,24 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                             if !world.is_alive(entity) {
                                 return;
                             }
-                            let _ =
-                                world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                                    let ctx = ExecContext {
-                                        layout_values: [Fixed::ZERO; 4],
-                                        event_fields: [Val::UNIT; 4],
-                                        compose_args,
-                                        self_entity: Some(entity),
-                                        default_model_slot,
-                                    };
-                                    if let Ok(val) =
-                                        rt.call_inner(world, module_id, fn_id, &[], ctx)
-                                        && let Some(loaded) = rt.get_module(module_id)
-                                    {
-                                        let view = loaded.view();
-                                        let _ = rt.apply_prop_by_id(
-                                            world, entity, prop_id, val, view, &rt.arena,
-                                        );
-                                    }
-                                });
+                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                let ctx = ExecContext {
+                                    layout_values: [Fixed::ZERO; 4],
+                                    event_fields: [Val::UNIT; 4],
+                                    compose_args,
+                                    self_entity: Some(entity),
+                                    default_model_slot,
+                                };
+                                if let Ok(val) = rt.call_inner(world, module_id, fn_id, &[], ctx)
+                                    && let Some(loaded) = rt.get_module(module_id)
+                                {
+                                    let view = loaded.view();
+                                    let _ = rt.apply_prop_by_id(
+                                        world, module_id, entity, prop_id, val, view, &rt.arena,
+                                    );
+                                }
+                                Ok(())
+                            });
                         });
                     });
                 }
@@ -1426,32 +1959,30 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                             if !world.is_alive(entity) {
                                 return;
                             }
-                            let _ =
-                                world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                                    let ctx = ExecContext {
-                                        layout_values: [Fixed::ZERO; 4],
-                                        event_fields: [Val::UNIT; 4],
-                                        compose_args,
-                                        self_entity: Some(entity),
-                                        default_model_slot,
-                                    };
-                                    if let Ok(val) =
-                                        rt.call_inner(world, module_id, fn_id, &[], ctx)
-                                        && let Some(loaded) = rt.get_module(module_id)
-                                    {
-                                        let view = loaded.view();
-                                        if let Ok(text) = resolve_str_val(
-                                            val,
-                                            view,
-                                            &rt.scratch,
-                                            &rt.string_slots,
-                                        ) {
-                                            mirui::ui::property::apply_text_str(
-                                                world, entity, text,
-                                            );
-                                        }
+                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                let ctx = ExecContext {
+                                    layout_values: [Fixed::ZERO; 4],
+                                    event_fields: [Val::UNIT; 4],
+                                    compose_args,
+                                    self_entity: Some(entity),
+                                    default_model_slot,
+                                };
+                                if let Ok(val) = rt.call_inner(world, module_id, fn_id, &[], ctx)
+                                    && let Some(loaded) = rt.get_module(module_id)
+                                {
+                                    let view = loaded.view();
+                                    if let Ok(text) = resolve_str_val(
+                                        module_id,
+                                        val,
+                                        view,
+                                        &rt.scratch,
+                                        &rt.string_slots,
+                                    ) {
+                                        mirui::ui::property::apply_text_str(world, entity, text);
                                     }
-                                });
+                                }
+                                Ok(())
+                            });
                         });
                     });
                 }
@@ -1466,62 +1997,88 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                             if !world.is_alive(entity) {
                                 return;
                             }
+                            let mut items = {
+                                let Ok(mut guard) = mounted_items.try_borrow_mut() else {
+                                    return;
+                                };
+                                core::mem::take(&mut *guard)
+                            };
                             let mut spawned_any = false;
-                            let _ =
-                                world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                                    let ctx = ExecContext {
-                                        layout_values: [Fixed::ZERO; 4],
-                                        event_fields: [Val::UNIT; 4],
-                                        compose_args,
-                                        self_entity: Some(entity),
-                                        default_model_slot,
-                                    };
-                                    let Ok(val) =
-                                        rt.call_inner(world, module_id, count_fn_id, &[], ctx)
-                                    else {
-                                        return;
-                                    };
-                                    let target = val.as_i32().unwrap_or(0).clamp(0, 256) as usize;
-                                    let mut items = mounted_items.borrow_mut();
-                                    while items.len() > target {
-                                        if let Some(roots) = items.pop() {
-                                            for root in roots {
-                                                if world.is_alive(root) {
-                                                    despawn_subtree(world, root);
-                                                }
+                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                let ctx = ExecContext {
+                                    layout_values: [Fixed::ZERO; 4],
+                                    event_fields: [Val::UNIT; 4],
+                                    compose_args,
+                                    self_entity: Some(entity),
+                                    default_model_slot,
+                                };
+                                let Ok(val) =
+                                    rt.call_inner(world, module_id, count_fn_id, &[], ctx)
+                                else {
+                                    return Ok(());
+                                };
+                                let target = val.as_i32().unwrap_or(0).clamp(0, 256) as usize;
+                                // Snapshot the sibling immediately following the last currently
+                                // mounted walk item so newly grown items stay before trailing
+                                // static siblings.
+                                let next_sibling = items
+                                    .last()
+                                    .and_then(|roots| roots.last())
+                                    .and_then(|last_root| {
+                                        world.get::<Children>(entity).and_then(|c| {
+                                            let pos = c.0.iter().position(|e| e == last_root)?;
+                                            c.0.get(pos + 1).copied()
+                                        })
+                                    });
+                                while items.len() > target {
+                                    if let Some(roots) = items.pop() {
+                                        for root in roots {
+                                            if world.is_alive(root) {
+                                                despawn_subtree(world, root);
                                             }
                                         }
                                     }
-                                    while items.len() < target {
-                                        let idx = items.len();
-                                        let mut item_args = compose_args;
-                                        if usize::from(var_arg_idx) < item_args.len() {
-                                            item_args[usize::from(var_arg_idx)] =
-                                                Val::i32(idx as i32);
-                                        }
-                                        let before =
-                                            world.get::<Children>(entity).map_or(0, |c| c.0.len());
-                                        if rt
-                                            .mount_blueprint(
-                                                world,
-                                                module_id,
-                                                entity,
-                                                item_bp_idx,
-                                                item_args,
-                                            )
-                                            .is_ok()
-                                        {
-                                            let roots = world
-                                                .get::<Children>(entity)
-                                                .map(|c| c.0[before..].to_vec())
-                                                .unwrap_or_default();
-                                            items.push(roots);
-                                            spawned_any = true;
-                                        } else {
-                                            break;
-                                        }
+                                }
+                                while items.len() < target {
+                                    let idx = items.len();
+                                    let mut item_args = compose_args;
+                                    if usize::from(var_arg_idx) < item_args.len() {
+                                        item_args[usize::from(var_arg_idx)] = Val::i32(idx as i32);
                                     }
-                                });
+                                    let before =
+                                        world.get::<Children>(entity).map_or(0, |c| c.0.len());
+                                    let mut fuel = rt.fuel_budget;
+                                    if rt
+                                        .mount_blueprint_nested(
+                                            world,
+                                            module_id,
+                                            entity,
+                                            item_bp_idx,
+                                            item_args,
+                                            &mut fuel,
+                                            0,
+                                        )
+                                        .is_ok()
+                                    {
+                                        let roots = slice_children_from(world, entity, before);
+                                        reposition_spawned_before(
+                                            world,
+                                            entity,
+                                            before,
+                                            next_sibling,
+                                        );
+                                        items.push(roots);
+                                        spawned_any = true;
+                                    } else {
+                                        cleanup_spawned_children(world, entity, before);
+                                        break;
+                                    }
+                                }
+                                Ok(())
+                            });
+                            if let Ok(mut guard) = mounted_items.try_borrow_mut() {
+                                *guard = items;
+                            }
                             if spawned_any {
                                 install_pending_effects(world);
                             }
@@ -1531,26 +2088,25 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                 PendingEffectKind::MirrorSource { const_idx } => {
                     with_world(|world| {
                         if world.is_alive(entity) {
-                            let _ =
-                                world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                                    if let Some(mrvm_rc) =
-                                        rt.get_module(module_id).map(|m| Rc::clone(&m.mrvm_bytes))
-                                    {
-                                        let view =
-                                            crate::format::verify_module_unchecked_slice(&mrvm_rc);
-                                        if let Some(val) = view.get_const(const_idx) {
-                                            let empty_arena = TempArena::new();
-                                            let _ = rt.apply_prop_by_id(
-                                                world,
-                                                entity,
-                                                PropId::MirrorSource as u16,
-                                                val,
-                                                view,
-                                                &empty_arena,
-                                            );
-                                        }
-                                    }
-                                });
+                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                if let Some(module) =
+                                    rt.get_module(module_id).map(|m| m.module.clone())
+                                    && let Some(view) = module.view()
+                                    && let Some(val) = view.get_const(const_idx)
+                                {
+                                    let empty_arena = TempArena::new();
+                                    let _ = rt.apply_prop_by_id(
+                                        world,
+                                        module_id,
+                                        entity,
+                                        PropId::MirrorSource as u16,
+                                        val,
+                                        view,
+                                        &empty_arena,
+                                    );
+                                }
+                                Ok(())
+                            });
                         }
                     });
                 }
@@ -1579,7 +2135,7 @@ fn reposition_spawned_before(
         return;
     };
     let spawned_len = children.0.len().saturating_sub(before);
-    if spawned_len == 0 {
+    if spawned_len == 0 || before > children.0.len() {
         return;
     }
     if let Some(target_idx) = children.0[..before].iter().position(|e| *e == sibling) {
@@ -1587,20 +2143,40 @@ fn reposition_spawned_before(
     }
 }
 
-fn mount_bundle_assets(
-    world: &mut World,
+enum DecodedBundleAsset {
+    Font {
+        name: String,
+        font: Font,
+    },
+    I18n {
+        entries: Vec<(Locale, Cow<'static, str>, Cow<'static, str>)>,
+    },
+    Image {
+        name: String,
+        texture: Texture<'static>,
+    },
+    Vector {
+        name: String,
+        path: Path,
+    },
+}
+
+/// Pre-decode all co-packaged bundle assets before touching any `World` resource,
+/// ensuring atomic failure without corrupting existing fonts, textures, or i18n layers.
+fn decode_bundle_assets(
     view: ModuleView<'_>,
-    container: Rc<[u8]>,
-    scoped: &mut ScopedAssets,
-) -> Result<(), VmError> {
+    container: &[u8],
+) -> Result<Vec<DecodedBundleAsset>, VmError> {
     let count = view.bundle_asset_count();
     if count == 0 {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    let reader = mirx::Reader::open(&container).map_err(|_| VmError::Container)?;
+    let reader = mirx::Reader::open(container).map_err(|_| VmError::Container)?;
+    let mut decoded = Vec::with_capacity(usize::from(count));
+
     for idx in 0..count {
         let Some(entry) = view.get_bundle_asset(idx) else {
-            continue;
+            return Err(VmError::AssetLoadFailed);
         };
         let name = view
             .get_str(entry.name_str_idx)
@@ -1620,18 +2196,12 @@ fn mount_bundle_assets(
                     &mirx::reader::PayloadLimits::EMBEDDED,
                 )
                 .map_err(|_| VmError::AssetLoadFailed)?;
-                if world.resource::<FontManager>().is_none() {
-                    world.insert_resource(ResourceManager::new(MaxSize::Unbound, Font::default()));
-                }
-                if let Some(fonts) = world.resource::<FontManager>() {
-                    let token = FontToken::dynamic(String::from(name));
-                    fonts.add_static(token, font);
-                    scoped.font_tokens.push(String::from(name));
-                }
+                decoded.push(DecodedBundleAsset::Font {
+                    name: String::from(name),
+                    font,
+                });
             }
             BundleAssetKind::I18n => {
-                // Structured MIRX META payload: keys formatted as `<locale>:<i18n_key>`,
-                // values as `MetaValueRef::Text`.
                 let meta_view = mirx::meta::MetaView::open_payload(
                     chunk.payload(),
                     &mirx::reader::PayloadLimits::EMBEDDED,
@@ -1650,10 +2220,7 @@ fn mount_bundle_assets(
                         ));
                     }
                 }
-                if let Some(i18n) = world.resource_mut::<I18n>() {
-                    let layer_id = i18n.register_layer(entries);
-                    scoped.i18n_layers.push(layer_id);
-                }
+                decoded.push(DecodedBundleAsset::I18n { entries });
             }
             BundleAssetKind::Image => {
                 let image = chunk
@@ -1662,19 +2229,10 @@ fn mount_bundle_assets(
                     .ok_or(VmError::AssetLoadFailed)?;
                 let texture = Texture::from_mirx_image_owned(image, MirxTextureOptions::new())
                     .map_err(|_| VmError::AssetLoadFailed)?;
-                if world
-                    .resource::<ResourceManager<Texture<'static>>>()
-                    .is_none()
-                {
-                    let fallback =
-                        Texture::from_vec(alloc::vec![0u8; 4], 1, 1, ColorFormat::RGBA8888)
-                            .expect("1x1 transparent fallback");
-                    world.insert_resource(ResourceManager::new(MaxSize::Unbound, fallback));
-                }
-                if let Some(images) = world.resource::<ResourceManager<Texture<'static>>>() {
-                    images.add_static(Cow::Owned(String::from(name)), texture);
-                    scoped.image_tokens.push(String::from(name));
-                }
+                decoded.push(DecodedBundleAsset::Image {
+                    name: String::from(name),
+                    texture,
+                });
             }
             BundleAssetKind::Vector => {
                 let ops = decode_scene(chunk.payload()).map_err(|_| VmError::AssetLoadFailed)?;
@@ -1687,154 +2245,144 @@ fn mount_bundle_assets(
                         _ => {}
                     }
                 }
-                let path = Path::from_owned(cmds);
-                let path_id = world
-                    .resource_mut::<PathStore>()
-                    .and_then(|store| store.insert(path.clone()).ok());
-                scoped
-                    .vector_assets
-                    .push((String::from(name), path_id, path));
+                decoded.push(DecodedBundleAsset::Vector {
+                    name: String::from(name),
+                    path: Path::from_owned(cmds),
+                });
             }
         }
     }
-    Ok(())
+    Ok(decoded)
 }
 
-/// High-level [`App`] extension methods for instantiating, mounting, calling,
-/// and hot-reloading validated [`crate::resources::MirxModule`] modules without
-/// touching `World` directly.
+fn install_decoded_bundle_assets(
+    world: &mut World,
+    decoded: Vec<DecodedBundleAsset>,
+    scoped: &mut ScopedAssets,
+) {
+    for asset in decoded {
+        match asset {
+            DecodedBundleAsset::Font { name, font } => {
+                if world.resource::<FontManager>().is_none() {
+                    world.insert_resource(ResourceManager::new(MaxSize::Unbound, Font::default()));
+                }
+                if let Some(fonts) = world.resource::<FontManager>() {
+                    let token = FontToken::dynamic(name.clone());
+                    fonts.add_static(token, font);
+                    scoped.font_tokens.push(name);
+                }
+            }
+            DecodedBundleAsset::I18n { entries } => {
+                if let Some(i18n) = world.resource_mut::<I18n>() {
+                    let layer_id = i18n.register_layer(entries);
+                    scoped.i18n_layers.push(layer_id);
+                }
+            }
+            DecodedBundleAsset::Image { name, texture } => {
+                if world
+                    .resource::<ResourceManager<Texture<'static>>>()
+                    .is_none()
+                {
+                    let fallback =
+                        Texture::from_vec(alloc::vec![0u8; 4], 1, 1, ColorFormat::RGBA8888)
+                            .expect("1x1 transparent fallback");
+                    world.insert_resource(ResourceManager::new(MaxSize::Unbound, fallback));
+                }
+                if let Some(images) = world.resource::<ResourceManager<Texture<'static>>>() {
+                    images.add_static(Cow::Owned(name.clone()), texture);
+                    scoped.image_tokens.push(name);
+                }
+            }
+            DecodedBundleAsset::Vector { name, path } => {
+                let path_id = world
+                    .resource_mut::<PathStore>()
+                    .and_then(|store| store.insert(path.clone()).ok());
+                scoped.vector_assets.push((name, path_id, path));
+            }
+        }
+    }
+}
+
+/// High-level [`App`] extension methods for instantiating, hot-reloading, and
+/// calling validated [`Module`] modules without touching `World` directly.
 ///
-/// For declarative `ui!` mounting, use [`crate::compose`] / [`crate::compose_with`]
-/// (or `.bind.rs` typed bindings). For managed dynamic loading with caching,
-/// probing, and byte providers, install [`crate::ModuleResourcesPlugin`].
+/// For declarative `ui!` mounting, use [`crate::mount`] (or `.bind.rs` typed bindings).
+/// For managed dynamic loading, host bridges, and file watching, install
+/// [`crate::ModuleResourcesPlugin`].
 pub trait MirvmAppExt {
-    fn instantiate_module(
-        &mut self,
-        module: &crate::resources::MirxModule,
-    ) -> Result<ModuleId, VmError>;
-    fn mount_module(
-        &mut self,
-        parent: Entity,
-        module_id: ModuleId,
-        compose_name: &str,
-        args: &[Val],
-    ) -> Result<MountId, VmError>;
-    fn reload_module(
+    fn instantiate_module(&mut self, module: &Module) -> Result<ModuleId, VmError>;
+    fn reload_module(&mut self, module_id: ModuleId, new_module: &Module) -> Result<(), VmError>;
+    fn unload_module(&mut self, module_id: ModuleId) -> bool;
+    fn module_id(&mut self, token: &str) -> Option<ModuleId>;
+    fn reload_module_token(&mut self, token: &str) -> Result<(), mirui::core::resource::LoadError>;
+    fn call_module_fn(
         &mut self,
         module_id: ModuleId,
-        new_module: &crate::resources::MirxModule,
-    ) -> Result<(), VmError>;
-    fn call_module(
-        &mut self,
-        module_id: ModuleId,
-        fn_id: FnId,
+        fn_name: &str,
         args: &[Val],
     ) -> Result<Val, VmError>;
-    fn unmount_module(&mut self, mount_id: MountId) -> bool;
-    fn unload_module(&mut self, module_id: ModuleId) -> bool;
-    fn module_id_for_token(&mut self, token: &str) -> Option<ModuleId>;
-    fn reload_module_token(&mut self, token: &str) -> Result<(), mirui::core::resource::LoadError>;
-    fn module_model_slot(&self, module_id: ModuleId, slot_index: usize) -> Option<ModelSlotId>;
-    fn read_model_field(&self, slot_id: ModelSlotId, field_index: u16) -> Result<Val, VmError>;
-    fn register_mirx_widget(&mut self, widget_id: u16, spawner: WidgetSpawnerFn);
-    fn register_mirx_event_binder(&mut self, event_id: u16, binder: EventBinderFn);
-    fn register_mirx_prop_applier(&mut self, prop_id: u16, applier: PropApplierFn);
+    fn call_model_method(
+        &mut self,
+        module_id: ModuleId,
+        slot_id: ModelSlotId,
+        method_name: &str,
+        args: &[Val],
+    ) -> Result<Val, VmError>;
+    fn module_model_slot(&self, module_id: ModuleId, model_name: &str) -> Option<ModelSlotId>;
+    fn read_model_field(&self, slot_id: ModelSlotId, field_name: &str) -> Result<Val, VmError>;
 }
 
 impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
-    fn instantiate_module(
-        &mut self,
-        module: &crate::resources::MirxModule,
-    ) -> Result<ModuleId, VmError> {
+    fn instantiate_module(&mut self, module: &Module) -> Result<ModuleId, VmError> {
         VmRuntime::instantiate_module(&mut self.world, module)
     }
 
-    fn mount_module(
-        &mut self,
-        parent: Entity,
-        module_id: ModuleId,
-        compose_name: &str,
-        args: &[Val],
-    ) -> Result<MountId, VmError> {
-        VmRuntime::mount(&mut self.world, parent, module_id, compose_name, args)
-    }
-
-    fn reload_module(
-        &mut self,
-        module_id: ModuleId,
-        new_module: &crate::resources::MirxModule,
-    ) -> Result<(), VmError> {
+    fn reload_module(&mut self, module_id: ModuleId, new_module: &Module) -> Result<(), VmError> {
         VmRuntime::reload_module(&mut self.world, module_id, new_module)
-    }
-
-    fn call_module(
-        &mut self,
-        module_id: ModuleId,
-        fn_id: FnId,
-        args: &[Val],
-    ) -> Result<Val, VmError> {
-        VmRuntime::call(&mut self.world, module_id, fn_id, args)
-    }
-
-    fn unmount_module(&mut self, mount_id: MountId) -> bool {
-        VmRuntime::unmount(&mut self.world, mount_id)
     }
 
     fn unload_module(&mut self, module_id: ModuleId) -> bool {
         VmRuntime::unload(&mut self.world, module_id)
     }
 
-    fn module_id_for_token(&mut self, token: &str) -> Option<ModuleId> {
+    fn module_id(&mut self, token: &str) -> Option<ModuleId> {
         crate::resources::ModuleResourcesPlugin::resolve_module_id(&mut self.world, token)
     }
 
     fn reload_module_token(&mut self, token: &str) -> Result<(), mirui::core::resource::LoadError> {
-        let Some(manager) = self
-            .world
-            .resource::<ResourceManager<crate::resources::MirxModule>>()
-        else {
+        let Some(manager) = self.world.resource::<ResourceManager<Module>>() else {
             return Err(mirui::core::resource::LoadError::NotMine);
         };
-        manager.clear_failed(token);
         manager.reload(token)
     }
 
-    fn module_model_slot(&self, module_id: ModuleId, slot_index: usize) -> Option<ModelSlotId> {
+    fn call_module_fn(
+        &mut self,
+        module_id: ModuleId,
+        fn_name: &str,
+        args: &[Val],
+    ) -> Result<Val, VmError> {
+        VmRuntime::call_named(&mut self.world, module_id, fn_name, args)
+    }
+
+    fn call_model_method(
+        &mut self,
+        module_id: ModuleId,
+        slot_id: ModelSlotId,
+        method_name: &str,
+        args: &[Val],
+    ) -> Result<Val, VmError> {
+        VmRuntime::call_model_method(&mut self.world, module_id, slot_id, method_name, args)
+    }
+
+    fn module_model_slot(&self, module_id: ModuleId, model_name: &str) -> Option<ModelSlotId> {
         self.world
             .resource::<VmRuntime>()?
-            .module_model_slots(module_id)?
-            .get(slot_index)
-            .copied()
+            .find_model_slot(module_id, model_name)
     }
 
-    fn read_model_field(&self, slot_id: ModelSlotId, field_index: u16) -> Result<Val, VmError> {
-        self.world
-            .resource::<VmRuntime>()
-            .ok_or(VmError::ModuleNotFound)?
-            .get_model_slot(slot_id)
-            .ok_or(VmError::ModelSlotNotFound)?
-            .load_untracked(field_index)
-    }
-
-    fn register_mirx_widget(&mut self, widget_id: u16, spawner: WidgetSpawnerFn) {
-        VmRuntime::ensure_installed(&mut self.world);
-        if let Some(rt) = self.world.resource_mut::<VmRuntime>() {
-            rt.registry.register_widget(widget_id, spawner);
-        }
-    }
-
-    fn register_mirx_event_binder(&mut self, event_id: u16, binder: EventBinderFn) {
-        VmRuntime::ensure_installed(&mut self.world);
-        if let Some(rt) = self.world.resource_mut::<VmRuntime>() {
-            rt.registry.register_event_binder(event_id, binder);
-        }
-    }
-
-    fn register_mirx_prop_applier(&mut self, prop_id: u16, applier: PropApplierFn) {
-        VmRuntime::ensure_installed(&mut self.world);
-        if let Some(rt) = self.world.resource_mut::<VmRuntime>() {
-            rt.registry.register_prop_applier(prop_id, applier);
-        }
+    fn read_model_field(&self, slot_id: ModelSlotId, field_name: &str) -> Result<Val, VmError> {
+        VmRuntime::read_model_field_named(&self.world, slot_id, field_name)
     }
 }
 
@@ -1879,7 +2427,7 @@ fn install_module_timers(
         };
         let fn_id = FnId(exp.target_idx);
         let timer_entity = install_world_timer(world, schedule, move |world, timer_e| {
-            let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
+            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
                 let ctx = ExecContext {
                     layout_values: [Fixed::ZERO; 4],
                     event_fields: [Val::UNIT; 4],
@@ -1888,7 +2436,9 @@ fn install_module_timers(
                     default_model_slot,
                 };
                 let _ = rt.call_inner(world, module_id, fn_id, &[], ctx);
+                Ok(())
             });
+            install_pending_effects(world);
             mirui::core::reactive::flush_signal_dirty(world);
         });
         installed.push(timer_entity);

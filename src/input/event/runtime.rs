@@ -507,7 +507,7 @@ pub(crate) fn install_app<E>(
     world: &mut World,
     key: EventKey<E>,
     callback: EventCallback<E, AppContext>,
-) -> Result<(), RuntimeInstallError>
+) -> Result<super::listeners::ListenerId, RuntimeInstallError>
 where
     E: Event<Options = ()>,
     E::Route: AppRoute,
@@ -535,14 +535,24 @@ where
             .map_err(EventCapacityError::Storage)
             .map_err(RuntimeInstallError::Capacity)?;
     }
-    runtime.listeners.install_app(
+    let id = runtime.listeners.install_app(
         world,
         ListenerSelector::new(key, |(), _| true),
         callback,
         commands,
     )?;
     runtime.configuration.set(configuration.freeze());
-    Ok(())
+    Ok(id)
+}
+
+pub(crate) fn remove_listener(world: &World, id: super::listeners::ListenerId) -> bool {
+    let Some(runtime) = runtime(world) else {
+        return false;
+    };
+    if runtime.check_owner(world).is_err() {
+        return false;
+    }
+    runtime.listeners.remove(id).unwrap_or(false)
 }
 
 pub(crate) fn prepare(world: &World) -> Result<(), ListenerError> {

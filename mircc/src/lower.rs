@@ -3738,6 +3738,8 @@ impl<'a> FnCompiler<'a> {
                 for a in &mc.args {
                     self.compile_expr(a)?;
                 }
+                self.lowerer.capabilities =
+                    self.lowerer.capabilities.union(CapabilityMask::HOST_WRITE);
                 let slot = host_field_slot_hint(&mname);
                 let aux = (imp_idx as u8) | ((mc.args.len() as u8) << 5);
                 self.emit(Inst::new(Op::HostModelCallMethod, aux, slot));

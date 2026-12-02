@@ -6,12 +6,13 @@ use alloc::vec::Vec;
 use mirui::core::reactive::Signal;
 
 use crate::error::VmError;
-use crate::val::Val;
+use crate::runtime::ModuleId;
+use crate::val::{HandleKind, Val, ValTag};
 
 /// Stable handle identifying a live VM model slot across hot-reloads.
 ///
 /// Host code, Bevy systems, and sibling modules retain `ModelSlotId` rather than
-/// direct references into a module generation so `reload_mirx` can migrate fields
+/// direct references into a module generation so hot-reload can migrate fields
 /// in place without disconnecting callers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModelSlotId(pub u32);
@@ -24,6 +25,7 @@ pub struct DynamicField {
 }
 
 pub struct DynamicModelSlot {
+    pub owner_module: Option<ModuleId>,
     pub name: String,
     pub fields: Vec<DynamicField>,
     dirty_low: u64,
@@ -31,7 +33,11 @@ pub struct DynamicModelSlot {
 }
 
 impl DynamicModelSlot {
-    pub fn new(name: impl Into<String>, initial_fields: &[(&str, Val, bool)]) -> Self {
+    pub fn new(
+        owner_module: ModuleId,
+        name: impl Into<String>,
+        initial_fields: &[(&str, Val, bool)],
+    ) -> Self {
         let mut fields = Vec::with_capacity(initial_fields.len());
         for &(fname, value, observed) in initial_fields {
             fields.push(DynamicField {
@@ -43,6 +49,7 @@ impl DynamicModelSlot {
         }
         let overflow_words = fields.len().saturating_sub(64).div_ceil(64);
         Self {
+            owner_module: Some(owner_module),
             name: name.into(),
             fields,
             dirty_low: 0,
@@ -144,17 +151,25 @@ impl DynamicModelSlot {
         notified
     }
 
-    /// In-place schema migration during hot-reload: preserves both `Val` and existing
-    /// `Signal` identity for every field whose `(name, tag)` matches.
+    /// In-place schema migration during hot-reload: preserves both live `Val` state and
+    /// existing `Signal` identity for compatible fields (including `StringSlot` <-> `ConstStr`,
+    /// `Option` `None` <-> `Some(T)`, and `Enum` <-> `EnumPayload`), while replacing stale
+    /// `ConstStr` indices from the old module with the new schema's valid default.
     pub fn migrate_schema(&mut self, new_fields: &[(&str, Val, bool)]) {
         let mut old = core::mem::take(&mut self.fields);
         let mut migrated = Vec::with_capacity(new_fields.len());
         for &(fname, default_val, observed) in new_fields {
             if let Some(pos) = old.iter().position(|existing| {
-                existing.name == fname && existing.value.tag == default_val.tag
+                existing.name == fname && is_migratable(existing.value, default_val)
             }) {
                 let mut existing = old.swap_remove(pos);
                 existing.observed = observed;
+                // A ConstStr from the previous module references the old string table
+                // (whose indices may no longer be valid); refresh it to the new default
+                // while keeping the existing Signal identity intact.
+                if uses_old_const_str(existing.value) {
+                    existing.value = default_val;
+                }
                 migrated.push(existing);
             } else {
                 migrated.push(DynamicField {
@@ -175,9 +190,45 @@ impl DynamicModelSlot {
     /// Release field storage when the owning module is unloaded while preserving
     /// slot indices for other live modules.
     pub fn release(&mut self) {
+        self.owner_module = None;
         self.name = String::new();
         self.fields = Vec::new();
         self.dirty_low = 0;
         self.dirty_overflow = Vec::new();
     }
+}
+
+fn is_string_handle(val: Val) -> bool {
+    val.tag == ValTag::Handle as u8 && val.aux == HandleKind::StringSlot as u8
+}
+
+fn is_string_like(val: Val) -> bool {
+    val.tag == ValTag::ConstStr as u8 || is_string_handle(val)
+}
+
+fn is_enum_like(val: Val) -> bool {
+    val.tag == ValTag::Enum as u8 || val.tag == ValTag::EnumPayload as u8
+}
+
+fn uses_old_const_str(val: Val) -> bool {
+    val.tag == ValTag::ConstStr as u8
+        || (val.tag == ValTag::EnumPayload as u8 && val.aux == ValTag::ConstStr as u8)
+        || val.tag == ValTag::CustomColorToken as u8
+}
+
+fn is_migratable(old_val: Val, new_default: Val) -> bool {
+    if old_val.tag == new_default.tag {
+        if old_val.tag == ValTag::Handle as u8 {
+            return old_val.aux == new_default.aux;
+        }
+        return true;
+    }
+    if is_string_like(old_val) && is_string_like(new_default) {
+        return true;
+    }
+    if is_enum_like(old_val) && is_enum_like(new_default) {
+        return true;
+    }
+    // Option<T> migrates freely between None and Some(T).
+    old_val.is_none() || new_default.is_none()
 }

@@ -1,27 +1,29 @@
-//! First-class [`MirxModule`] resource value, [`ModuleResourcesPlugin`], and
-//! single-entry declarative [`mount`] aligned with mirui's `.mirx` resource model.
+//! First-class [`Module`] resource value, [`ModuleResourcesPlugin`], and
+//! single-entry declarative [`mount`] / [`try_mount`] aligned with mirui's `.mirx`
+//! resource model.
 //!
 //! Mirrors `Texture::from_mirx` + `ImageResourcesPlugin` + `ResourceManager`:
-//! - **Direct / Typed path**: [`MirxModule::from_mirx`] / [`MirxModule::from_mirx_owned`]
-//!   and [`MirxModule::probe_mirx`] validate `ChunkType::MODULE` without assuming the
-//!   module contains UI (`#[compose]`), supporting pure `#[model]` / `#[timer]` modules.
+//! - **Direct / Typed path**: [`Module::from_mirx`] / [`Module::from_mrvm`] and
+//!   [`Module::probe_mirx`] validate `ChunkType::MODULE` without assuming the module
+//!   contains UI (`#[compose]`), supporting pure `#[model]` / `#[timer]` modules.
 //! - **Managed Dynamic path**: [`ModuleResourcesPlugin`] installs
-//!   `ResourceManager<MirxModule>` with `ProbeLoader` support, named byte-provider
-//!   bindings via `ResourcePlugin`, optional desktop file-watch triggers (`watch_file`),
-//!   bounded value/probe caches, and automatic hot-reload synchronization whenever
-//!   `manager.reload(token)` publishes a new module revision (keeping the old live
-//!   module and UI intact on compile or verification failure).
+//!   `ResourceManager<Module>` with `ProbeLoader` support, host bridge registrations,
+//!   named byte-provider bindings via `ResourcePlugin`, optional desktop file-watch
+//!   triggers (`watch_file`), bounded value/probe caches, and automatic hot-reload
+//!   synchronization whenever `manager.reload(token)` publishes a new module revision.
 //! - **Declarative UI Mounting**: [`mount`] returns a standard
 //!   `impl FnOnce(&mut UiScope<'_>) -> Entity` closure usable directly in `ui! { ... }`
-//!   and `app.compose(...)`, accepting `"ns::entry"`, unique `"entry"`, `(module_id, "entry")`,
-//!   or any of those paired with arguments (`("ns::entry", [Val::i32(42)])`).
+//!   and `app.compose(...)`, gracefully rendering a sci-fi diagnostic failure frame on
+//!   error instead of panicking; [`try_mount`] returns `Result<Entity, VmError>`.
 
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::rc::Rc;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::cell::RefCell;
+use core::fmt::Display;
 use core::task::Poll;
 
 use mirui::__macro_support::ScopeWorldAccess as _;
@@ -36,10 +38,20 @@ use mirui::core::resource::{
 };
 use mirui::ecs::{Entity, World};
 use mirui::surface::Surface;
-use mirui::ui::UiScope;
+use mirui::types::{Color, Dimension, Fixed};
+use mirui::ui::layout::Padding;
+use mirui::ui::theme::{ColorToken, ThemedColor};
+use mirui::ui::widgets::Text;
+use mirui::ui::{FontSize, Style, UiScope, despawn_subtree};
+use mirui_schema::extension::ExtensionSchema;
+use mirui_schema::widget::DefaultDirection;
 
 use crate::error::VmError;
 use crate::format::{CapabilityMask, ExportKind, ModuleView, VerifyLimits, verify_module};
+use crate::linker::{
+    EventBinderFn, HostComposeBridge, HostFnBridge, HostModelBridge, ModuleRegistry, PropApplierFn,
+    WidgetSpawnerFn, spawn_widget_entity,
+};
 use crate::runtime::{ModuleId, VmRuntime};
 use crate::val::{IntoVal, Val};
 
@@ -48,42 +60,35 @@ const DEFAULT_PROBES_BUDGET: MaxSize = MaxSize::Count(256);
 const DEFAULT_MAX_SOURCE_BYTES: usize = 512 * 1024;
 const MIRX_MAGIC: [u8; 4] = *b"MIRX";
 
-/// Backing byte storage for a validated [`MirxModule`].
+/// Backing byte storage for a validated [`Module`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MirxModuleBytes {
+pub enum ModuleBytes {
     Static(&'static [u8]),
     Owned(Rc<[u8]>),
 }
 
-impl MirxModuleBytes {
+impl ModuleBytes {
     pub fn as_slice(&self) -> &[u8] {
         match self {
             Self::Static(b) => b,
             Self::Owned(rc) => rc,
         }
     }
-
-    pub fn to_rc(&self) -> Rc<[u8]> {
-        match self {
-            Self::Static(b) => Rc::from(*b),
-            Self::Owned(rc) => Rc::clone(rc),
-        }
-    }
 }
 
-impl From<&'static [u8]> for MirxModuleBytes {
+impl From<&'static [u8]> for ModuleBytes {
     fn from(bytes: &'static [u8]) -> Self {
         Self::Static(bytes)
     }
 }
 
-impl From<Vec<u8>> for MirxModuleBytes {
+impl From<Vec<u8>> for ModuleBytes {
     fn from(bytes: Vec<u8>) -> Self {
         Self::Owned(Rc::from(bytes))
     }
 }
 
-impl From<Rc<[u8]>> for MirxModuleBytes {
+impl From<Rc<[u8]>> for ModuleBytes {
     fn from(bytes: Rc<[u8]>) -> Self {
         Self::Owned(bytes)
     }
@@ -171,75 +176,70 @@ impl HasSize for ModuleMeta {
 }
 
 /// Validated `mirvm` module resource value, aligned with `Texture::from_mirx`
-/// and `MirxFontProvider::from_mirx`.
+/// and `Font::from_mirx`.
 ///
 /// May hold a `.mirx` container (with optional co-packaged `FONT`/`IMAGE`/`VECTOR`/`META`
-/// assets) or a standalone `MRVM` payload, and does not assume the module contains UI.
+/// assets) or a standalone `MRVM` payload. Static `&'static [u8]` modules remain strictly
+/// zero-copy throughout load and execution.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MirxModule {
-    bytes: MirxModuleBytes,
+pub struct Module {
+    bytes: ModuleBytes,
     mrvm_offset: usize,
     mrvm_len: usize,
     is_container: bool,
 }
 
-impl MirxModule {
-    /// Empty sentinel value used as the fallback entry in `ResourceManager<MirxModule>`.
+impl Module {
+    /// Empty sentinel value used as the fallback entry in `ResourceManager<Module>`.
     pub const fn empty() -> Self {
         Self {
-            bytes: MirxModuleBytes::Static(&[]),
+            bytes: ModuleBytes::Static(&[]),
             mrvm_offset: 0,
             mrvm_len: 0,
             is_container: false,
         }
     }
 
-    /// Validate a static `.mirx` container zero-copy using default [`VerifyLimits`].
-    pub fn from_mirx(bytes: &'static [u8]) -> Result<Self, VmError> {
+    /// Validate a `.mirx` container (`&'static [u8]`, `Vec<u8>`, or `Rc<[u8]>`) using
+    /// default [`VerifyLimits`].
+    pub fn from_mirx(bytes: impl Into<ModuleBytes>) -> Result<Self, VmError> {
         Self::from_mirx_with(bytes, &VerifyLimits::default())
     }
 
-    /// Validate a static `.mirx` container zero-copy using explicit [`VerifyLimits`].
-    pub fn from_mirx_with(bytes: &'static [u8], limits: &VerifyLimits) -> Result<Self, VmError> {
-        let (off, len) = locate_mrvm_in_mirx(bytes)?;
-        let _ = verify_module(&bytes[off..off + len], limits)?;
-        Ok(Self {
-            bytes: MirxModuleBytes::Static(bytes),
-            mrvm_offset: off,
-            mrvm_len: len,
-            is_container: true,
-        })
-    }
-
-    /// Validate an owned `.mirx` container (`Rc<[u8]>`) using explicit [`VerifyLimits`].
-    pub fn from_mirx_owned(bytes: Rc<[u8]>, limits: &VerifyLimits) -> Result<Self, VmError> {
-        let (off, len) = locate_mrvm_in_mirx(&bytes)?;
-        let _ = verify_module(&bytes[off..off + len], limits)?;
-        Ok(Self {
-            bytes: MirxModuleBytes::Owned(bytes),
-            mrvm_offset: off,
-            mrvm_len: len,
-            is_container: true,
-        })
-    }
-
-    /// Validate from either static or owned `.mirx` bytes.
-    pub fn from_mirx_bytes(
-        bytes: impl Into<MirxModuleBytes>,
+    /// Validate a `.mirx` container (`&'static [u8]`, `Vec<u8>`, or `Rc<[u8]>`) using
+    /// explicit [`VerifyLimits`].
+    pub fn from_mirx_with(
+        bytes: impl Into<ModuleBytes>,
         limits: &VerifyLimits,
     ) -> Result<Self, VmError> {
-        match bytes.into() {
-            MirxModuleBytes::Static(b) => Self::from_mirx_with(b, limits),
-            MirxModuleBytes::Owned(rc) => Self::from_mirx_owned(rc, limits),
-        }
+        let bytes = bytes.into();
+        let (off, len) = locate_mrvm_in_mirx(bytes.as_slice())?;
+        let _ = verify_module(&bytes.as_slice()[off..off + len], limits)?;
+        Ok(Self {
+            bytes,
+            mrvm_offset: off,
+            mrvm_len: len,
+            is_container: true,
+        })
     }
 
-    /// Validate a standalone `MRVM` payload (without a `.mirx` container wrapper).
-    pub fn from_mrvm_owned(mrvm_bytes: Rc<[u8]>, limits: &VerifyLimits) -> Result<Self, VmError> {
-        let _ = verify_module(&mrvm_bytes, limits)?;
-        let len = mrvm_bytes.len();
+    /// Validate a standalone `MRVM` bytecode buffer (`&'static [u8]`, `Vec<u8>`, or `Rc<[u8]>`)
+    /// using default [`VerifyLimits`].
+    pub fn from_mrvm(bytes: impl Into<ModuleBytes>) -> Result<Self, VmError> {
+        Self::from_mrvm_with(bytes, &VerifyLimits::default())
+    }
+
+    /// Validate a standalone `MRVM` bytecode buffer (`&'static [u8]`, `Vec<u8>`, or `Rc<[u8]>`)
+    /// using explicit [`VerifyLimits`].
+    pub fn from_mrvm_with(
+        bytes: impl Into<ModuleBytes>,
+        limits: &VerifyLimits,
+    ) -> Result<Self, VmError> {
+        let bytes = bytes.into();
+        let _ = verify_module(bytes.as_slice(), limits)?;
+        let len = bytes.as_slice().len();
         Ok(Self {
-            bytes: MirxModuleBytes::Owned(mrvm_bytes),
+            bytes,
             mrvm_offset: 0,
             mrvm_len: len,
             is_container: false,
@@ -278,22 +278,6 @@ impl MirxModule {
         }
     }
 
-    pub fn mrvm_rc(&self) -> Rc<[u8]> {
-        if !self.is_container && self.mrvm_offset == 0 {
-            self.bytes.to_rc()
-        } else {
-            Rc::from(self.mrvm_slice())
-        }
-    }
-
-    pub fn mirx_container_rc(&self) -> Option<Rc<[u8]>> {
-        if self.is_container {
-            Some(self.bytes.to_rc())
-        } else {
-            None
-        }
-    }
-
     pub fn view(&self) -> Option<ModuleView<'_>> {
         if self.is_empty() {
             None
@@ -315,13 +299,13 @@ impl MirxModule {
     }
 }
 
-impl HasSize for MirxModule {
+impl HasSize for Module {
     fn cache_size(&self) -> usize {
         self.raw_bytes().len().max(1)
     }
 }
 
-impl HasProbe for MirxModule {
+impl HasProbe for Module {
     type Meta = ModuleMeta;
 
     fn extract_meta(&self) -> ModuleMeta {
@@ -331,36 +315,44 @@ impl HasProbe for MirxModule {
 
 fn locate_mrvm_in_mirx(mirx_bytes: &[u8]) -> Result<(usize, usize), VmError> {
     let reader = mirx::Reader::open(mirx_bytes).map_err(|_| VmError::Container)?;
-    for chunk in reader.chunks() {
-        if chunk.chunk_type() == mirx::ChunkType::MODULE
-            && let Some(module) = chunk.module().map_err(|_| VmError::Container)?
-        {
-            let slice = module.bytes();
-            let base = mirx_bytes.as_ptr() as usize;
-            let ptr = slice.as_ptr() as usize;
-            let off = ptr.checked_sub(base).ok_or(VmError::Container)?;
-            if off + slice.len() > mirx_bytes.len() {
-                return Err(VmError::Container);
-            }
-            return Ok((off, slice.len()));
-        }
+    let chunk = reader
+        .primary()
+        .map_err(|_| VmError::Container)?
+        .filter(|c| c.chunk_type() == mirx::ChunkType::MODULE)
+        .or_else(|| {
+            reader
+                .chunks()
+                .find(|c| c.chunk_type() == mirx::ChunkType::MODULE)
+        })
+        .ok_or(VmError::MissingModuleChunk)?;
+    let module = chunk
+        .module()
+        .map_err(|_| VmError::Container)?
+        .ok_or(VmError::MissingModuleChunk)?;
+    let slice = module.bytes();
+    let base = mirx_bytes.as_ptr() as usize;
+    let ptr = slice.as_ptr() as usize;
+    let off = ptr.checked_sub(base).ok_or(VmError::Container)?;
+    let end = off.checked_add(slice.len()).ok_or(VmError::Container)?;
+    if end > mirx_bytes.len() {
+        return Err(VmError::Container);
     }
-    Err(VmError::MissingModuleChunk)
+    Ok((off, slice.len()))
 }
 
 /// Token-driven `.mirx` module loader mirroring `mirui::render::texture::MirxLoader`.
 ///
 /// Accepts closures returning static `&'static [u8]`, owned `Vec<u8>`, or `Rc<[u8]>`
 /// (supporting both `include_bytes!` and runtime `mircc` compilation).
-pub struct MirxModuleLoader<F> {
+pub struct ModuleLoader<F> {
     fetch: F,
     limits: VerifyLimits,
 }
 
-impl<F, B> MirxModuleLoader<F>
+impl<F, B> ModuleLoader<F>
 where
     F: Fn(&str) -> Option<B> + 'static,
-    B: Into<MirxModuleBytes>,
+    B: Into<ModuleBytes>,
 {
     pub fn new(fetch: F) -> Self {
         Self {
@@ -375,10 +367,10 @@ where
     }
 }
 
-impl<F, B> Loader<MirxModule> for MirxModuleLoader<F>
+impl<F, B> Loader<Module> for ModuleLoader<F>
 where
     F: Fn(&str) -> Option<B> + 'static,
-    B: Into<MirxModuleBytes>,
+    B: Into<ModuleBytes>,
 {
     type State = ();
 
@@ -389,24 +381,20 @@ where
         }
     }
 
-    fn poll_load(
-        &self,
-        _: &mut (),
-        cx: &mut LoadContext<'_>,
-    ) -> Poll<Result<MirxModule, LoadError>> {
+    fn poll_load(&self, _: &mut (), cx: &mut LoadContext<'_>) -> Poll<Result<Module, LoadError>> {
         let Some(bytes) = (self.fetch)(cx.token()) else {
             return Poll::Ready(Err(LoadError::NotMine));
         };
-        let res = MirxModule::from_mirx_bytes(bytes, &self.limits)
+        let res = Module::from_mirx_with(bytes, &self.limits)
             .map_err(|_| LoadError::Failed("invalid mirx module"));
         Poll::Ready(res)
     }
 }
 
-impl<F, B> ProbeLoader<MirxModule> for MirxModuleLoader<F>
+impl<F, B> ProbeLoader<Module> for ModuleLoader<F>
 where
     F: Fn(&str) -> Option<B> + 'static,
-    B: Into<MirxModuleBytes>,
+    B: Into<ModuleBytes>,
 {
     fn poll_probe(
         &self,
@@ -416,26 +404,27 @@ where
         let Some(bytes) = (self.fetch)(cx.token()) else {
             return Poll::Ready(Err(LoadError::NotMine));
         };
-        let b: MirxModuleBytes = bytes.into();
-        let res = MirxModule::probe_mirx_with(b.as_slice(), &self.limits)
+        let b: ModuleBytes = bytes.into();
+        let res = Module::probe_mirx_with(b.as_slice(), &self.limits)
             .map_err(|_| LoadError::Failed("invalid mirx module"));
         Poll::Ready(res)
     }
 }
 
-/// Fallible token loader used by [`ModuleResourcesPlugin::with_fallible_loader`]
+/// Fallible token loader used by [`ModuleResourcesPlugin::with_byte_loader`]
 /// so runtime compilers (like `mircc`) can report rich error strings to `on_sync`
-/// while `ResourceManager<MirxModule>` preserves the previous cached value.
-struct FallibleMirxModuleLoader<F> {
+/// while `ResourceManager<Module>` preserves the previous cached value.
+struct FallibleModuleLoader<F> {
     fetch: F,
     limits: VerifyLimits,
     errors: Rc<RefCell<Vec<(String, String, u64)>>>,
 }
 
-impl<F, B> Loader<MirxModule> for FallibleMirxModuleLoader<F>
+impl<F, B, E> Loader<Module> for FallibleModuleLoader<F>
 where
-    F: Fn(&str) -> Option<Result<B, String>> + 'static,
-    B: Into<MirxModuleBytes>,
+    F: Fn(&str) -> Option<Result<B, E>> + 'static,
+    B: Into<ModuleBytes>,
+    E: Display,
 {
     type State = ();
 
@@ -446,11 +435,7 @@ where
         }
     }
 
-    fn poll_load(
-        &self,
-        _: &mut (),
-        cx: &mut LoadContext<'_>,
-    ) -> Poll<Result<MirxModule, LoadError>> {
+    fn poll_load(&self, _: &mut (), cx: &mut LoadContext<'_>) -> Poll<Result<Module, LoadError>> {
         #[cfg(feature = "std")]
         let t0 = std::time::Instant::now();
         let Some(outcome) = (self.fetch)(cx.token()) else {
@@ -461,31 +446,34 @@ where
         #[cfg(not(feature = "std"))]
         let elapsed_us = 0u64;
         match outcome {
-            Ok(bytes) => match MirxModule::from_mirx_bytes(bytes, &self.limits) {
+            Ok(bytes) => match Module::from_mirx_with(bytes, &self.limits) {
                 Ok(module) => Poll::Ready(Ok(module)),
                 Err(err) => {
                     self.errors.borrow_mut().push((
                         String::from(cx.token()),
-                        alloc::format!("verify failed: {err:?}"),
+                        format!("verify failed: {err}"),
                         elapsed_us,
                     ));
                     Poll::Ready(Err(LoadError::Failed("invalid mirx module")))
                 }
             },
-            Err(msg) => {
-                self.errors
-                    .borrow_mut()
-                    .push((String::from(cx.token()), msg, elapsed_us));
+            Err(err) => {
+                self.errors.borrow_mut().push((
+                    String::from(cx.token()),
+                    err.to_string(),
+                    elapsed_us,
+                ));
                 Poll::Ready(Err(LoadError::Failed("module compile failed")))
             }
         }
     }
 }
 
-impl<F, B> ProbeLoader<MirxModule> for FallibleMirxModuleLoader<F>
+impl<F, B, E> ProbeLoader<Module> for FallibleModuleLoader<F>
 where
-    F: Fn(&str) -> Option<Result<B, String>> + 'static,
-    B: Into<MirxModuleBytes>,
+    F: Fn(&str) -> Option<Result<B, E>> + 'static,
+    B: Into<ModuleBytes>,
+    E: Display,
 {
     fn poll_probe(
         &self,
@@ -497,9 +485,9 @@ where
         };
         match outcome {
             Ok(bytes) => {
-                let b: MirxModuleBytes = bytes.into();
+                let b: ModuleBytes = bytes.into();
                 Poll::Ready(
-                    MirxModule::probe_mirx_with(b.as_slice(), &self.limits)
+                    Module::probe_mirx_with(b.as_slice(), &self.limits)
                         .map_err(|_| LoadError::Failed("invalid mirx module")),
                 )
             }
@@ -509,12 +497,12 @@ where
 }
 
 /// Byte-source `.mirx` module decoder bound to `ResourcePlugin` `AssetProvider` sources.
-pub struct SourceMirxModuleLoader {
+pub struct SourceModuleLoader {
     limits: VerifyLimits,
     max_bytes: usize,
 }
 
-impl SourceMirxModuleLoader {
+impl SourceModuleLoader {
     pub const fn new(limits: VerifyLimits, max_bytes: usize) -> Self {
         Self { limits, max_bytes }
     }
@@ -526,7 +514,7 @@ pub struct SourceMirxReadState {
     ready_len: Option<usize>,
 }
 
-impl Loader<MirxModule> for SourceMirxModuleLoader {
+impl Loader<Module> for SourceModuleLoader {
     type State = SourceMirxReadState;
 
     fn recognize(&self, input: LoadInput<'_>) -> FormatMatch {
@@ -548,7 +536,7 @@ impl Loader<MirxModule> for SourceMirxModuleLoader {
         &self,
         state: &mut Self::State,
         cx: &mut LoadContext<'_>,
-    ) -> Poll<Result<MirxModule, LoadError>> {
+    ) -> Poll<Result<Module, LoadError>> {
         let len = match state.ready_len {
             Some(l) => l,
             None => {
@@ -572,7 +560,7 @@ impl Loader<MirxModule> for SourceMirxModuleLoader {
             Poll::Ready(Ok(())) => {
                 let bytes = core::mem::take(&mut state.buf);
                 state.ready_len = None;
-                let res = MirxModule::from_mirx_owned(Rc::from(bytes), &self.limits)
+                let res = Module::from_mirx_with(bytes, &self.limits)
                     .map_err(|_| LoadError::Failed("invalid mirx module"));
                 Poll::Ready(res)
             }
@@ -585,7 +573,7 @@ impl Loader<MirxModule> for SourceMirxModuleLoader {
     }
 }
 
-impl ProbeLoader<MirxModule> for SourceMirxModuleLoader {
+impl ProbeLoader<Module> for SourceModuleLoader {
     fn poll_probe(
         &self,
         state: &mut Self::State,
@@ -613,21 +601,22 @@ pub struct ModuleSyncEvent {
 
 /// Callback fired when [`ModuleResourcesPlugin`] instantiates, hot-reloads, or
 /// reports a loader error for a managed token.
-pub type SyncOutcomeCallback = Box<dyn Fn(&ModuleSyncEvent) + 'static>;
+pub type SyncOutcomeCallback = Rc<dyn Fn(&ModuleSyncEvent) + 'static>;
 
 struct ManagedToken {
     token: String,
-    last_handle: Option<Handle<MirxModule>>,
+    last_handle: Option<Handle<Module>>,
     module_id: Option<ModuleId>,
     _signal: Rc<Signal<()>>,
 }
 
 struct PendingMount {
     parent: Entity,
+    placeholder: Entity,
     token: String,
     entry: String,
-    args: Vec<Val>,
-    insert_after: Option<Entity>,
+    args: [Val; 8],
+    arg_len: u8,
 }
 
 #[cfg(feature = "std")]
@@ -638,7 +627,7 @@ struct WatchedFile {
     last_len: Option<u64>,
 }
 
-/// Per-`World` synchronization bridge connecting `ResourceManager<MirxModule>`
+/// Per-`World` synchronization bridge connecting `ResourceManager<Module>`
 /// to [`VmRuntime`].
 pub(crate) struct ModuleSyncState {
     managed: Vec<ManagedToken>,
@@ -669,7 +658,7 @@ impl ModuleSyncState {
         }
     }
 
-    fn ensure_watched(&mut self, manager: &ResourceManager<MirxModule>, token: &str) {
+    fn ensure_watched(&mut self, manager: &ResourceManager<Module>, token: &str) {
         if self.managed.iter().any(|m| m.token == token) {
             return;
         }
@@ -691,18 +680,25 @@ impl ModuleSyncState {
 }
 
 type ModuleLoaderConfig = Box<
-    dyn FnOnce(&ResourceManager<MirxModule>, Rc<RefCell<Vec<(String, String, u64)>>>) + 'static,
+    dyn FnOnce(&ResourceManager<Module>, VerifyLimits, Rc<RefCell<Vec<(String, String, u64)>>>)
+        + 'static,
 >;
-type SeedEntry = (Cow<'static, str>, MirxModuleBytes);
+type RegistryConfig = Box<dyn FnOnce(&mut ModuleRegistry) + 'static>;
 
-/// Installs `ResourceManager<MirxModule>` + [`VmRuntime`] synchronization,
+enum SeedEntry {
+    Bytes(Cow<'static, str>, ModuleBytes),
+    Prebuilt(Cow<'static, str>, Module),
+}
+
+/// Installs `ResourceManager<Module>` + [`VmRuntime`] synchronization,
 /// mirroring `mirui::app::plugins::ImageResourcesPlugin`.
 ///
 /// **Inserts**
-/// - resource: `ResourceManager<MirxModule>`
+/// - resource: `ResourceManager<Module>`
 /// - resource: `VmRuntime` (if not already present)
-/// - system: owner-thread loader polling + `VmRuntime` instantiate/reload sync
-/// - hooks: `on_start` binds named byte providers from `ResourcePlugin`
+/// - tick hook (`on_tick`): owner-thread loader polling, watched-file polling,
+///   and `VmRuntime` instantiate/reload sync
+/// - start hook (`on_start`): binds named byte providers from `ResourcePlugin`
 pub struct ModuleResourcesPlugin {
     values_budget: MaxSize,
     probes_budget: MaxSize,
@@ -710,6 +706,7 @@ pub struct ModuleResourcesPlugin {
     max_source_bytes: usize,
     seeds: Vec<SeedEntry>,
     loaders: Vec<ModuleLoaderConfig>,
+    registry_configs: Vec<RegistryConfig>,
     sources: Vec<SourceBinding>,
     on_sync: Vec<SyncOutcomeCallback>,
     #[cfg(feature = "std")]
@@ -731,6 +728,7 @@ impl ModuleResourcesPlugin {
             max_source_bytes: DEFAULT_MAX_SOURCE_BYTES,
             seeds: Vec::new(),
             loaders: Vec::new(),
+            registry_configs: Vec::new(),
             sources: Vec::new(),
             on_sync: Vec::new(),
             #[cfg(feature = "std")]
@@ -758,24 +756,20 @@ impl ModuleResourcesPlugin {
         self
     }
 
-    /// Register a static `.mirx` module under `token` (zero-copy verified, never reloaded via loader).
-    pub fn with_mirx_bytes(
+    /// Register a `.mirx` module under `token` from `&'static [u8]`, `Vec<u8>`, or `Rc<[u8]>`.
+    pub fn with_mirx(
         mut self,
         token: impl Into<Cow<'static, str>>,
-        bytes: &'static [u8],
+        bytes: impl Into<ModuleBytes>,
     ) -> Self {
         self.seeds
-            .push((token.into(), MirxModuleBytes::Static(bytes)));
+            .push(SeedEntry::Bytes(token.into(), bytes.into()));
         self
     }
 
-    /// Register an owned static `.mirx` module (`Rc<[u8]>` / `Vec<u8>`) under `token`.
-    pub fn with_mirx_owned(
-        mut self,
-        token: impl Into<Cow<'static, str>>,
-        bytes: impl Into<MirxModuleBytes>,
-    ) -> Self {
-        self.seeds.push((token.into(), bytes.into()));
+    /// Register an already-validated [`Module`] under `token`.
+    pub fn with_static(mut self, token: impl Into<Cow<'static, str>>, module: Module) -> Self {
+        self.seeds.push(SeedEntry::Prebuilt(token.into(), module));
         self
     }
 
@@ -789,27 +783,30 @@ impl ModuleResourcesPlugin {
         self
     }
 
-    /// Configure custom [`Loader<MirxModule>`] / [`ProbeLoader<MirxModule>`] entries.
+    /// Configure custom [`Loader<Module>`] / [`ProbeLoader<Module>`] entries.
     pub fn with_loader<L>(mut self, configure: L) -> Self
     where
-        L: FnOnce(&ResourceManager<MirxModule>) + 'static,
+        L: FnOnce(&ResourceManager<Module>) + 'static,
     {
         self.loaders
-            .push(Box::new(move |manager, _| configure(manager)));
+            .push(Box::new(move |manager, _, _| configure(manager)));
         self
     }
 
-    /// Install a fallible probed loader (ideal for runtime `mircc` compilation) that
-    /// surfaces rich compile/verify error messages to [`Self::on_sync`] while
-    /// `ResourceManager<MirxModule>` preserves the previous cached module.
-    pub fn with_fallible_loader<F, B>(mut self, fetch: F) -> Self
+    /// Install a fallible token-to-bytes loader (ideal for runtime `mircc` compilation)
+    /// that surfaces rich compile/verify errors to [`Self::on_sync`] while
+    /// `ResourceManager<Module>` preserves the previous cached module.
+    ///
+    /// Uses the final [`Self::with_verify_limits`] configured on this plugin regardless
+    /// of builder call order.
+    pub fn with_byte_loader<F, B, E>(mut self, fetch: F) -> Self
     where
-        F: Fn(&str) -> Option<Result<B, String>> + 'static,
-        B: Into<MirxModuleBytes>,
+        F: Fn(&str) -> Option<Result<B, E>> + 'static,
+        B: Into<ModuleBytes>,
+        E: Display + 'static,
     {
-        let limits = self.limits;
-        self.loaders.push(Box::new(move |manager, errors| {
-            manager.add_probed_loader(FallibleMirxModuleLoader {
+        self.loaders.push(Box::new(move |manager, limits, errors| {
+            manager.add_probed_loader(FallibleModuleLoader {
                 fetch,
                 limits,
                 errors,
@@ -818,7 +815,58 @@ impl ModuleResourcesPlugin {
         self
     }
 
-    /// Watch a file on disk and automatically call `ResourceManager<MirxModule>::reload(token)`
+    /// Register a host-exported `#[model(export)]` bridge accessible to modules.
+    pub fn with_host_model(mut self, bridge: impl HostModelBridge) -> Self {
+        self.registry_configs
+            .push(Box::new(move |reg| reg.register_host_model(bridge)));
+        self
+    }
+
+    /// Register a host-exported `#[compose(export)]` bridge mountable from modules.
+    pub fn with_host_compose(mut self, bridge: impl HostComposeBridge) -> Self {
+        self.registry_configs
+            .push(Box::new(move |reg| reg.register_host_compose(bridge)));
+        self
+    }
+
+    /// Register a host-exported function callback callable from modules.
+    pub fn with_host_fn(mut self, bridge: impl HostFnBridge) -> Self {
+        self.registry_configs
+            .push(Box::new(move |reg| reg.register_host_fn(bridge)));
+        self
+    }
+
+    /// Register a custom or extension widget spawner in `VmRuntime`'s [`ModuleRegistry`].
+    pub fn with_widget(mut self, widget_id: u16, spawner: WidgetSpawnerFn) -> Self {
+        self.registry_configs
+            .push(Box::new(move |reg| reg.register_widget(widget_id, spawner)));
+        self
+    }
+
+    /// Register a custom or extension event binder in `VmRuntime`'s [`ModuleRegistry`].
+    pub fn with_event_binder(mut self, event_id: u16, binder: EventBinderFn) -> Self {
+        self.registry_configs.push(Box::new(move |reg| {
+            reg.register_event_binder(event_id, binder);
+        }));
+        self
+    }
+
+    /// Register a custom or extension property applier in `VmRuntime`'s [`ModuleRegistry`].
+    pub fn with_prop_applier(mut self, prop_id: u16, applier: PropApplierFn) -> Self {
+        self.registry_configs.push(Box::new(move |reg| {
+            reg.register_prop_applier(prop_id, applier);
+        }));
+        self
+    }
+
+    /// Register an [`ExtensionSchema`] in `VmRuntime`'s [`ModuleRegistry`].
+    pub fn with_extension(mut self, schema: &'static ExtensionSchema) -> Self {
+        self.registry_configs
+            .push(Box::new(move |reg| reg.register_extension(schema)));
+        self
+    }
+
+    /// Watch a file on disk and automatically call `ResourceManager<Module>::reload(token)`
     /// whenever its modification timestamp or byte length changes.
     #[cfg(feature = "std")]
     pub fn watch_file(
@@ -833,12 +881,12 @@ impl ModuleResourcesPlugin {
     /// Register a callback notified whenever a managed token instantiates,
     /// hot-reloads, or reports a loader error.
     pub fn on_sync(mut self, callback: impl Fn(&ModuleSyncEvent) + 'static) -> Self {
-        self.on_sync.push(Box::new(callback));
+        self.on_sync.push(Rc::new(callback));
         self
     }
 
     /// Look up the live [`ModuleId`] instantiated for a managed resource `token`,
-    /// synchronously resolving and instantiating it if ready in `ResourceManager<MirxModule>`.
+    /// synchronously resolving and instantiating it if ready in `ResourceManager<Module>`.
     pub fn resolve_module_id(world: &mut World, token: &str) -> Option<ModuleId> {
         sync_token_now(world, token)
     }
@@ -861,23 +909,33 @@ where
         VmRuntime::ensure_installed(&mut app.world);
         if let Some(rt) = app.world.resource_mut::<VmRuntime>() {
             rt.limits = self.limits;
+            for configure in self.registry_configs.drain(..) {
+                configure(&mut rt.registry);
+            }
         }
 
-        let manager = ResourceManager::<MirxModule>::new(self.values_budget, MirxModule::empty())
+        let manager = ResourceManager::<Module>::new(self.values_budget, Module::empty())
             .with_probes(self.probes_budget, ModuleMeta::empty());
 
         let loader_errors = Rc::new(RefCell::new(Vec::new()));
         let mut seeded_tokens = Vec::new();
-        for (token, bytes) in self.seeds.drain(..) {
-            let module = MirxModule::from_mirx_bytes(bytes, &self.limits).unwrap_or_else(|err| {
-                panic!("ModuleResourcesPlugin: bad mirx for {token:?}: {err:?}")
-            });
+        for entry in self.seeds.drain(..) {
+            let (token, module) = match entry {
+                SeedEntry::Bytes(token, bytes) => {
+                    let module =
+                        Module::from_mirx_with(bytes, &self.limits).unwrap_or_else(|err| {
+                            panic!("ModuleResourcesPlugin: bad mirx for {token:?}: {err}")
+                        });
+                    (token, module)
+                }
+                SeedEntry::Prebuilt(token, module) => (token, module),
+            };
             let token_owned = token.into_owned();
             manager.add_static(token_owned.clone(), module);
             seeded_tokens.push(token_owned);
         }
         for configure in self.loaders.drain(..) {
-            configure(&manager, Rc::clone(&loader_errors));
+            configure(&manager, self.limits, Rc::clone(&loader_errors));
         }
 
         let mut sync = ModuleSyncState::new(loader_errors);
@@ -887,6 +945,7 @@ where
         }
         #[cfg(feature = "std")]
         for (token, path) in self.watched_files.drain(..) {
+            sync.ensure_watched(&manager, &token);
             let (last_mtime, last_len) = file_stamp(&path);
             sync.watched_files.push(WatchedFile {
                 token,
@@ -912,24 +971,18 @@ where
 
     fn on_start(&mut self, world: &mut World) {
         if !self.sources.is_empty()
-            && let Some(manager) = world.resource::<ResourceManager<MirxModule>>()
+            && let Some(manager) = world.resource::<ResourceManager<Module>>()
         {
-            manager.add_probed_loader(SourceMirxModuleLoader::new(
-                self.limits,
-                self.max_source_bytes,
-            ));
+            manager.add_probed_loader(SourceModuleLoader::new(self.limits, self.max_source_bytes));
         }
-        ResourcePlugin::bind_manager_sources::<MirxModule>(
-            world,
-            core::mem::take(&mut self.sources),
-        )
-        .expect("unknown module byte source");
+        ResourcePlugin::bind_manager_sources::<Module>(world, core::mem::take(&mut self.sources))
+            .expect("unknown module byte source");
     }
 
     fn on_tick(&mut self, world: &mut World) {
         #[cfg(feature = "std")]
         poll_watched_files(world);
-        ResourcePlugin::poll_manager::<MirxModule>(world);
+        ResourcePlugin::poll_manager::<Module>(world);
         sync_all_managed_tokens(world);
     }
 }
@@ -940,7 +993,9 @@ fn poll_watched_files(world: &mut World) {
         let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() else {
             return;
         };
-        let mut sync = sync_cell.borrow_mut();
+        let Ok(mut sync) = sync_cell.try_borrow_mut() else {
+            return;
+        };
         if sync.watched_files.is_empty() || sync.last_file_poll.elapsed() < sync.poll_interval {
             return;
         }
@@ -956,9 +1011,8 @@ fn poll_watched_files(world: &mut World) {
         }
         changed
     };
-    if let Some(manager) = world.resource::<ResourceManager<MirxModule>>() {
+    if let Some(manager) = world.resource::<ResourceManager<Module>>() {
         for token in changed_tokens {
-            manager.clear_failed(&token);
             let _ = manager.reload(&token);
         }
     }
@@ -968,62 +1022,91 @@ fn poll_watched_files(world: &mut World) {
 /// synchronous `mirvm::mount("token::entry")` resolution).
 pub(crate) fn sync_token_now(world: &mut World, token: &str) -> Option<ModuleId> {
     {
-        let manager = world.resource::<ResourceManager<MirxModule>>()?;
+        let manager = world.resource::<ResourceManager<Module>>()?;
         let sync_cell = world.resource::<RefCell<ModuleSyncState>>()?;
-        sync_cell.borrow_mut().ensure_watched(manager, token);
+        let Ok(mut sync) = sync_cell.try_borrow_mut() else {
+            return None;
+        };
+        sync.ensure_watched(manager, token);
     }
     sync_all_managed_tokens(world);
     world
         .resource::<RefCell<ModuleSyncState>>()
-        .and_then(|s| s.borrow().module_id_for_token(token))
+        .and_then(|s| s.try_borrow().ok()?.module_id_for_token(token))
+}
+
+fn emit_sync_events(callbacks: &[SyncOutcomeCallback], events: &[ModuleSyncEvent]) {
+    for event in events {
+        for cb in callbacks {
+            cb(event);
+        }
+    }
 }
 
 fn sync_all_managed_tokens(world: &mut World) {
-    // 1. Drain any fallible loader errors recorded during `poll_manager` / `resolve`.
-    let pending_errors: Vec<(String, String, u64)> = world
-        .resource::<RefCell<ModuleSyncState>>()
-        .map(|cell| core::mem::take(&mut *cell.borrow().loader_errors.borrow_mut()))
-        .unwrap_or_default();
-    if !pending_errors.is_empty()
-        && let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>()
-    {
-        let sync = sync_cell.borrow();
-        for (token, msg, elapsed_us) in pending_errors {
-            let event = ModuleSyncEvent {
-                module_id: sync.module_id_for_token(&token),
-                token,
-                is_reload: true,
-                mirx_len: 0,
-                elapsed_us,
-                error: Some(msg),
-            };
-            for cb in &sync.on_sync {
-                cb(&event);
-            }
-        }
-    }
-
-    // 2. Snapshot watched tokens and check which handles changed without holding
-    //    a borrow on `ResourceManager` or `ModuleSyncState` while mutating `World`.
-    let changes: Vec<(String, Handle<MirxModule>, Option<ModuleId>)> = {
-        let Some(manager) = world.resource::<ResourceManager<MirxModule>>() else {
-            return;
-        };
+    // 1. Drain any fallible loader errors and snapshot callbacks WITHOUT holding
+    //    any RefCell borrow while invoking user `on_sync` callbacks.
+    let (error_events, callbacks): (Vec<ModuleSyncEvent>, Vec<SyncOutcomeCallback>) = {
         let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() else {
             return;
         };
-        let sync = sync_cell.borrow();
+        let Ok(sync) = sync_cell.try_borrow() else {
+            return;
+        };
+        let pending_errors = core::mem::take(&mut *sync.loader_errors.borrow_mut());
+        let events = pending_errors
+            .into_iter()
+            .map(|(token, msg, elapsed_us)| {
+                let module_id = sync.module_id_for_token(&token);
+                ModuleSyncEvent {
+                    is_reload: module_id.is_some(),
+                    module_id,
+                    token,
+                    mirx_len: 0,
+                    elapsed_us,
+                    error: Some(msg),
+                }
+            })
+            .collect();
+        (events, sync.on_sync.clone())
+    };
+    if !error_events.is_empty() {
+        emit_sync_events(&callbacks, &error_events);
+    }
+
+    // 2. Snapshot watched tokens BEFORE calling `manager.resolve` (so a loader invoked
+    //    during `resolve` never collides with an active `ModuleSyncState` borrow).
+    let watched_snapshot: Vec<(String, Option<Handle<Module>>, Option<ModuleId>)> = {
+        let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() else {
+            return;
+        };
+        let Ok(mut sync) = sync_cell.try_borrow_mut() else {
+            return;
+        };
+        // Prune pending mounts whose parent or placeholder died.
+        sync.pending_mounts
+            .retain(|p| world.is_alive(p.parent) && world.is_alive(p.placeholder));
+        sync.managed
+            .iter()
+            .map(|item| (item.token.clone(), item.last_handle.clone(), item.module_id))
+            .collect()
+    };
+
+    let changes: Vec<(String, Handle<Module>, Option<ModuleId>)> = {
+        let Some(manager) = world.resource::<ResourceManager<Module>>() else {
+            return;
+        };
         let mut list = Vec::new();
-        for item in &sync.managed {
-            let current = manager.resolve(&item.token);
+        for (token, prev_handle, module_id) in watched_snapshot {
+            let current = manager.resolve(&token);
             if current.is_empty() {
                 continue;
             }
-            let unchanged = item.last_handle.as_ref().is_some_and(|prev| {
-                core::ptr::eq(&**prev as *const MirxModule, &*current as *const MirxModule)
+            let unchanged = prev_handle.as_ref().is_some_and(|prev| {
+                core::ptr::eq(&**prev as *const Module, &*current as *const Module)
             });
             if !unchanged {
-                list.push((item.token.clone(), current, item.module_id));
+                list.push((token, current, module_id));
             }
         }
         list
@@ -1047,8 +1130,13 @@ fn sync_all_managed_tokens(world: &mut World) {
         let elapsed_us = 0u64;
 
         let mut ready_pending: Vec<PendingMount> = Vec::new();
-        if let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() {
-            let mut sync = sync_cell.borrow_mut();
+        let (event, cbs) = {
+            let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() else {
+                continue;
+            };
+            let Ok(mut sync) = sync_cell.try_borrow_mut() else {
+                continue;
+            };
             if let Some(entry) = sync.managed.iter_mut().find(|m| m.token == token) {
                 match outcome {
                     Ok(id) => {
@@ -1085,43 +1173,51 @@ fn sync_all_managed_tokens(world: &mut World) {
                     is_reload,
                     mirx_len,
                     elapsed_us,
-                    error: Some(alloc::format!("reload failed: {err:?}")),
+                    error: Some(format!("reload failed: {err}")),
                 },
             };
-            for cb in &sync.on_sync {
-                cb(&event);
-            }
-        }
+            (event, sync.on_sync.clone())
+        };
+        emit_sync_events(&cbs, &[event]);
 
         if let Ok(mod_id) = outcome {
             for pending in ready_pending {
-                if !world.is_alive(pending.parent) {
+                if !world.is_alive(pending.parent) || !world.is_alive(pending.placeholder) {
                     continue;
                 }
-                let next_sibling = world
-                    .get::<mirui::ui::Children>(pending.parent)
-                    .and_then(|c| match pending.insert_after {
-                        None => c.0.first().copied(),
-                        Some(prev) => {
-                            c.0.iter()
-                                .position(|e| *e == prev)
-                                .and_then(|idx| c.0.get(idx + 1).copied())
-                        }
-                    });
-                let _ = VmRuntime::mount_module_at(
+                let args = &pending.args[..usize::from(pending.arg_len)];
+                let mount_res = VmRuntime::mount_module_at(
                     world,
                     pending.parent,
                     mod_id,
                     &pending.entry,
-                    &pending.args,
-                    next_sibling,
+                    args,
+                    Some(pending.placeholder),
                 );
+                if let Err(err) = mount_res {
+                    let label = format!("{}::{}", pending.token, pending.entry);
+                    let err_frame =
+                        spawn_error_frame(world, pending.parent, &label, &err.to_string());
+                    // Position the failure frame right where the placeholder stood.
+                    if let Some(children) = world.get_mut::<mirui::ui::Children>(pending.parent)
+                        && let Some(ph_pos) =
+                            children.0.iter().position(|e| *e == pending.placeholder)
+                        && let Some(err_pos) = children.0.iter().position(|e| *e == err_frame)
+                        && err_pos > ph_pos
+                    {
+                        children.0.remove(err_pos);
+                        children.0.insert(ph_pos, err_frame);
+                    }
+                }
+                if world.is_alive(pending.placeholder) {
+                    despawn_subtree(world, pending.placeholder);
+                }
             }
         }
     }
 }
 
-/// Target descriptor for declarative [`mount`].
+/// Target descriptor for declarative [`mount`] and [`try_mount`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComposeTarget {
     /// Mount from a specific loaded module instance (multi-instance safe).
@@ -1145,6 +1241,20 @@ impl ComposeTarget {
         Self::Named {
             namespace: Some(namespace.into()),
             entry: entry.into(),
+        }
+    }
+
+    fn display_label(&self) -> String {
+        match self {
+            Self::Instance(id, entry) => format!("mod#{}::{entry}", id.0),
+            Self::Named {
+                namespace: Some(ns),
+                entry,
+            } => format!("{ns}::{entry}"),
+            Self::Named {
+                namespace: None,
+                entry,
+            } => String::from(entry.as_ref()),
         }
     }
 }
@@ -1193,19 +1303,38 @@ impl From<String> for ComposeTarget {
     }
 }
 
-/// Unified argument specification for [`mount`] — handles zero-arg and
-/// parameterized mounts through one single function name.
+/// Zero-heap-allocation argument specification for [`mount`] and [`try_mount`] —
+/// stores up to 8 inline `Val` arguments on the stack.
 #[derive(Clone, Debug)]
 pub struct MountSpec {
     pub target: ComposeTarget,
-    pub args: Vec<Val>,
+    args: [Val; 8],
+    arg_len: u8,
+}
+
+impl MountSpec {
+    fn from_slice(target: ComposeTarget, slice: &[Val]) -> Self {
+        let mut args = [Val::UNIT; 8];
+        let len = slice.len().min(8);
+        args[..len].copy_from_slice(&slice[..len]);
+        Self {
+            target,
+            args,
+            arg_len: len as u8,
+        }
+    }
+
+    pub fn args(&self) -> &[Val] {
+        &self.args[..usize::from(self.arg_len)]
+    }
 }
 
 impl From<ComposeTarget> for MountSpec {
     fn from(target: ComposeTarget) -> Self {
         Self {
             target,
-            args: Vec::new(),
+            args: [Val::UNIT; 8],
+            arg_len: 0,
         }
     }
 }
@@ -1236,28 +1365,19 @@ impl From<(ModuleId, String)> for MountSpec {
 
 impl<T: Into<ComposeTarget>, A: IntoVal> From<(T, A)> for MountSpec {
     fn from((target, a): (T, A)) -> Self {
-        Self {
-            target: target.into(),
-            args: alloc::vec![a.into_val()],
-        }
+        Self::from_slice(target.into(), &[a.into_val()])
     }
 }
 
 impl<T: Into<ComposeTarget>, A: IntoVal, B: IntoVal> From<(T, A, B)> for MountSpec {
     fn from((target, a, b): (T, A, B)) -> Self {
-        Self {
-            target: target.into(),
-            args: alloc::vec![a.into_val(), b.into_val()],
-        }
+        Self::from_slice(target.into(), &[a.into_val(), b.into_val()])
     }
 }
 
 impl<T: Into<ComposeTarget>, A: IntoVal, B: IntoVal, C: IntoVal> From<(T, A, B, C)> for MountSpec {
     fn from((target, a, b, c): (T, A, B, C)) -> Self {
-        Self {
-            target: target.into(),
-            args: alloc::vec![a.into_val(), b.into_val(), c.into_val()],
-        }
+        Self::from_slice(target.into(), &[a.into_val(), b.into_val(), c.into_val()])
     }
 }
 
@@ -1265,37 +1385,34 @@ impl<T: Into<ComposeTarget>, A: IntoVal, B: IntoVal, C: IntoVal, D: IntoVal> Fro
     for MountSpec
 {
     fn from((target, a, b, c, d): (T, A, B, C, D)) -> Self {
-        Self {
-            target: target.into(),
-            args: alloc::vec![a.into_val(), b.into_val(), c.into_val(), d.into_val()],
-        }
+        Self::from_slice(
+            target.into(),
+            &[a.into_val(), b.into_val(), c.into_val(), d.into_val()],
+        )
     }
 }
 
 impl<A: IntoVal> From<(ModuleId, &'static str, A)> for MountSpec {
     fn from((module_id, entry, a): (ModuleId, &'static str, A)) -> Self {
-        Self {
-            target: ComposeTarget::from((module_id, entry)),
-            args: alloc::vec![a.into_val()],
-        }
+        Self::from_slice(ComposeTarget::from((module_id, entry)), &[a.into_val()])
     }
 }
 
 impl<A: IntoVal, B: IntoVal> From<(ModuleId, &'static str, A, B)> for MountSpec {
     fn from((module_id, entry, a, b): (ModuleId, &'static str, A, B)) -> Self {
-        Self {
-            target: ComposeTarget::from((module_id, entry)),
-            args: alloc::vec![a.into_val(), b.into_val()],
-        }
+        Self::from_slice(
+            ComposeTarget::from((module_id, entry)),
+            &[a.into_val(), b.into_val()],
+        )
     }
 }
 
 impl<A: IntoVal, B: IntoVal, C: IntoVal> From<(ModuleId, &'static str, A, B, C)> for MountSpec {
     fn from((module_id, entry, a, b, c): (ModuleId, &'static str, A, B, C)) -> Self {
-        Self {
-            target: ComposeTarget::from((module_id, entry)),
-            args: alloc::vec![a.into_val(), b.into_val(), c.into_val()],
-        }
+        Self::from_slice(
+            ComposeTarget::from((module_id, entry)),
+            &[a.into_val(), b.into_val(), c.into_val()],
+        )
     }
 }
 
@@ -1303,131 +1420,189 @@ impl<A: IntoVal, B: IntoVal, C: IntoVal, D: IntoVal> From<(ModuleId, &'static st
     for MountSpec
 {
     fn from((module_id, entry, a, b, c, d): (ModuleId, &'static str, A, B, C, D)) -> Self {
-        Self {
-            target: ComposeTarget::from((module_id, entry)),
-            args: alloc::vec![a.into_val(), b.into_val(), c.into_val(), d.into_val()],
-        }
+        Self::from_slice(
+            ComposeTarget::from((module_id, entry)),
+            &[a.into_val(), b.into_val(), c.into_val(), d.into_val()],
+        )
     }
 }
 
 impl<T: Into<ComposeTarget>, const N: usize> From<(T, [Val; N])> for MountSpec {
     fn from((target, args): (T, [Val; N])) -> Self {
-        Self {
-            target: target.into(),
-            args: args.to_vec(),
-        }
+        Self::from_slice(target.into(), &args)
     }
 }
 
 impl<T: Into<ComposeTarget>> From<(T, &[Val])> for MountSpec {
     fn from((target, args): (T, &[Val])) -> Self {
-        Self {
-            target: target.into(),
-            args: args.to_vec(),
-        }
+        Self::from_slice(target.into(), args)
     }
 }
 
 impl<const N: usize> From<(ModuleId, &'static str, [Val; N])> for MountSpec {
     fn from((module_id, entry, args): (ModuleId, &'static str, [Val; N])) -> Self {
-        Self {
-            target: ComposeTarget::from((module_id, entry)),
-            args: args.to_vec(),
-        }
+        Self::from_slice(ComposeTarget::from((module_id, entry)), &args)
     }
 }
 
 impl From<(ModuleId, &'static str, &[Val])> for MountSpec {
     fn from((module_id, entry, args): (ModuleId, &'static str, &[Val])) -> Self {
-        Self {
-            target: ComposeTarget::from((module_id, entry)),
-            args: args.to_vec(),
-        }
+        Self::from_slice(ComposeTarget::from((module_id, entry)), args)
     }
 }
 
 /// Declaratively mount a `mirvm` exported `#[compose]` inside `ui! { ... }` or
 /// `app.compose(parent, ...)`.
 ///
-/// One unified entry point accepting native Rust values directly (no manual `Val::*`):
-/// - `mount("telemetry_panel::panel")` — exact module namespace / resource token
-/// - `mount("panel")` — unique bare lookup (`AmbiguousImport` if 2+ match)
-/// - `mount((module_id, "panel"))` — explicit instance handle (multi-instance safe)
-/// - `mount(("telemetry_panel::gauge", 42))` — single native Rust argument
-/// - `mount(("telemetry_panel::card", 7, Fixed::from_int(180), true))` — multiple heterogeneous args
-/// - `mount((module_id, "card", 7, Fixed::from_int(180)))` — instance handle with native args
+/// Never panics: if the module or compose entry is unavailable or fails at runtime,
+/// logs a warning and renders a sci-fi rectangular diagnostic failure frame in place.
+/// For explicit error handling, use [`try_mount`].
 pub fn mount(spec: impl Into<MountSpec>) -> impl FnOnce(&mut UiScope<'_>) -> Entity {
     let spec = spec.into();
     move |scope: &mut UiScope<'_>| {
         let parent = scope.__mirui_parent();
         let world = scope.__mirui_world();
-        mount_target_into_scope(world, parent, spec.target, &spec.args)
+        let label = spec.target.display_label();
+        match try_mount_target(world, parent, spec.target, &spec.args, spec.arg_len) {
+            Ok(entity) => entity,
+            Err(err) => spawn_error_frame(world, parent, &label, &err.to_string()),
+        }
     }
 }
 
-fn mount_target_into_scope(
+/// Fallible counterpart to [`mount`] returning `Result<Entity, VmError>` inside a
+/// `UiScope` closure without spawning a fallback error box.
+pub fn try_mount(
+    spec: impl Into<MountSpec>,
+) -> impl FnOnce(&mut UiScope<'_>) -> Result<Entity, VmError> {
+    let spec = spec.into();
+    move |scope: &mut UiScope<'_>| {
+        let parent = scope.__mirui_parent();
+        let world = scope.__mirui_world();
+        try_mount_target(world, parent, spec.target, &spec.args, spec.arg_len)
+    }
+}
+
+/// Spawn a sci-fi rectangular diagnostic failure frame when [`mount`] cannot
+/// resolve or execute a dynamic module, preventing panics inside `ui!`.
+fn spawn_error_frame(world: &mut World, parent: Entity, target: &str, reason: &str) -> Entity {
+    mirui::warn!(
+        target: "mirvm::mount",
+        "mirvm::mount({target}) failed: {reason}"
+    );
+    let frame = spawn_widget_entity(
+        world,
+        parent,
+        DefaultDirection::Column,
+        false,
+        false,
+        |w, e| {
+            if let Some(style) = w.get_mut::<Style>(e) {
+                style.bg_color = Some(ThemedColor::Raw(Color::rgba(24, 10, 16, 238)));
+                style.border_color = Some(ThemedColor::Token(ColorToken::Error));
+                style.border_width = Fixed::from_int(2);
+                style.border_radius = Fixed::from_int(4);
+                style.layout.padding = Padding::hv_px(10, 6);
+                style.layout.row_gap = Dimension::px(3);
+                style.layout.column_gap = Dimension::px(3);
+                style.layout.min_width = Dimension::px(140);
+                style.layout.min_height = Dimension::px(36);
+            }
+        },
+    );
+    // Header line: sci-fi fault tag
+    spawn_widget_entity(world, frame, DefaultDirection::Row, false, false, |w, e| {
+        w.insert(e, Text::new(String::from("[MRVM // MOUNT FAULT]")));
+        if let Some(style) = w.get_mut::<Style>(e) {
+            style.text_color = Some(ThemedColor::Token(ColorToken::Error));
+            style.font_size = FontSize::pixels(11);
+        }
+    });
+    // Target + error detail line
+    spawn_widget_entity(world, frame, DefaultDirection::Row, false, false, |w, e| {
+        w.insert(e, Text::new(format!("{target} :: {reason}")));
+        if let Some(style) = w.get_mut::<Style>(e) {
+            style.text_color = Some(ThemedColor::Token(ColorToken::OnSurface));
+            style.font_size = FontSize::pixels(10);
+        }
+    });
+    frame
+}
+
+fn spawn_async_placeholder(world: &mut World, parent: Entity) -> Entity {
+    spawn_widget_entity(
+        world,
+        parent,
+        DefaultDirection::Column,
+        false,
+        false,
+        |w, e| {
+            if let Some(style) = w.get_mut::<Style>(e) {
+                style.layout.width = Dimension::ZERO;
+                style.layout.height = Dimension::ZERO;
+            }
+        },
+    )
+}
+
+fn try_mount_target(
     world: &mut World,
     parent: Entity,
     target: ComposeTarget,
-    args: &[Val],
-) -> Entity {
+    args: &[Val; 8],
+    arg_len: u8,
+) -> Result<Entity, VmError> {
+    let args_slice = &args[..usize::from(arg_len)];
     match target {
         ComposeTarget::Instance(module_id, entry) => {
             let (_mount_id, root) = VmRuntime::mount_module_returning_root(
-                world, parent, module_id, &entry, args, None,
-            )
-            .unwrap_or_else(|err| panic!("mirvm::mount({module_id:?}, {entry:?}) failed: {err:?}"));
-            root
+                world, parent, module_id, &entry, args_slice, None,
+            )?;
+            Ok(root)
         }
         ComposeTarget::Named { namespace, entry } => {
             // 1. Check already-instantiated modules in `ModuleRegistry`.
-            let resolved = VmRuntime::resolve_compose_module(world, namespace.as_deref(), &entry);
-            match resolved {
-                Ok(Some(module_id)) => {
-                    let (_mount_id, root) = VmRuntime::mount_module_returning_root(
-                        world, parent, module_id, &entry, args, None,
-                    )
-                    .unwrap_or_else(|err| {
-                        panic!("mirvm::mount({namespace:?}::{entry:?}) failed: {err:?}")
-                    });
-                    return root;
-                }
-                Err(err) => {
-                    panic!("mirvm::mount({namespace:?}::{entry:?}) failed: {err:?}");
-                }
-                Ok(None) => {}
+            if let Some(module_id) =
+                VmRuntime::resolve_compose_module(world, namespace.as_deref(), &entry)?
+            {
+                let (_mount_id, root) = VmRuntime::mount_module_returning_root(
+                    world, parent, module_id, &entry, args_slice, None,
+                )?;
+                return Ok(root);
             }
 
             // 2. If a namespace token was given and `ModuleResourcesPlugin` is active,
-            //    trigger resolution via `ResourceManager<MirxModule>` (sync or async).
+            //    trigger resolution via `ResourceManager<Module>` (sync or async).
             if let Some(ns) = namespace.as_deref()
-                && world.resource::<ResourceManager<MirxModule>>().is_some()
+                && world.resource::<ResourceManager<Module>>().is_some()
             {
                 if let Some(module_id) = sync_token_now(world, ns) {
                     let (_mount_id, root) = VmRuntime::mount_module_returning_root(
-                        world, parent, module_id, &entry, args, None,
-                    )
-                    .unwrap_or_else(|err| panic!("mirvm::mount({ns}::{entry}) failed: {err:?}"));
-                    return root;
+                        world, parent, module_id, &entry, args_slice, None,
+                    )?;
+                    return Ok(root);
                 }
-                // Still pending async load: queue deferred mount so `poll_and_sync_modules`
-                // mounts it automatically once the resource loader completes.
-                let insert_after = world
-                    .get::<mirui::ui::Children>(parent)
-                    .and_then(|c| c.0.last().copied());
-                if let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() {
-                    sync_cell.borrow_mut().pending_mounts.push(PendingMount {
+                // Still pending async load: spawn a dedicated placeholder entity so
+                // multiple deferred mounts preserve exact sibling order and never
+                // return `parent`.
+                let placeholder = spawn_async_placeholder(world, parent);
+                if let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>()
+                    && let Ok(mut sync) = sync_cell.try_borrow_mut()
+                {
+                    sync.pending_mounts.push(PendingMount {
                         parent,
+                        placeholder,
                         token: String::from(ns),
                         entry: String::from(entry.as_ref()),
-                        args: args.to_vec(),
-                        insert_after,
+                        args: *args,
+                        arg_len,
                     });
-                    return parent;
+                    return Ok(placeholder);
                 }
+                despawn_subtree(world, placeholder);
             }
 
-            panic!("mirvm::mount({namespace:?}::{entry:?}) failed: module/export not loaded");
+            Err(VmError::ModuleNotFound)
         }
     }
 }

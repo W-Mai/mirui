@@ -25,7 +25,7 @@ use mirui::render::scene::{Paint, SceneOp};
 use mirui::types::{Color, Transform};
 use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
 use mirui::ui::widgets::{Button, Text};
-use mirvm::{MirxModule, ModulePackage, ModuleResourcesPlugin, ModuleSyncEvent, mount};
+use mirvm::{Module, ModulePackage, ModuleResourcesPlugin, ModuleSyncEvent, mount};
 
 #[path = "mirvm_hot_reload/panel.rs"]
 mod panel;
@@ -406,27 +406,27 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
         .map_err(|err| format!("decode bundled font mirx: {err:?}"))?;
 
     let mut pkg = ModulePackage::new(mrvm_bytes)
-        .add_i18n("en-US", "hud.banner", "Telemetry Unit")
-        .add_i18n("zh-CN", "hud.banner", "动力遥测")
-        .add_font("hud_mono", 8, font)
-        .add_image_rgba(
+        .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
+        .with_i18n(Locale::ZhCn, "hud.banner", "动力遥测")
+        .with_font("hud_mono", 8, font)
+        .with_image_rgba(
             "emblem_img",
             24,
             24,
             build_emblem_rgba(BundleTheme::Telemetry),
         )
-        .add_vector("bolt_vec", build_vector_scene(theme));
+        .with_vector("bolt_vec", build_vector_scene(theme));
 
     pkg = match theme {
         BundleTheme::Telemetry => pkg
-            .add_i18n("en-US", "bundle.tag", "I18N Telemetry EN")
-            .add_i18n("zh-CN", "bundle.tag", "I18N 遥测 中文"),
+            .with_i18n(Locale::EnUs, "bundle.tag", "I18N Telemetry EN")
+            .with_i18n(Locale::ZhCn, "bundle.tag", "I18N 遥测 中文"),
         BundleTheme::TrackHud => pkg
-            .add_i18n("en-US", "track.banner", "Track Attack")
-            .add_i18n("zh-CN", "track.banner", "高速模式")
-            .add_i18n("en-US", "bundle.tag", "I18N Track EN")
-            .add_i18n("zh-CN", "bundle.tag", "I18N 高速 中文")
-            .add_image_rgba(
+            .with_i18n(Locale::EnUs, "track.banner", "Track Attack")
+            .with_i18n(Locale::ZhCn, "track.banner", "高速模式")
+            .with_i18n(Locale::EnUs, "bundle.tag", "I18N Track EN")
+            .with_i18n(Locale::ZhCn, "bundle.tag", "I18N 高速 中文")
+            .with_image_rgba(
                 "track_emblem",
                 24,
                 24,
@@ -540,10 +540,9 @@ impl ActiveSource {
 fn trigger_hot_swap(
     action: SwapAction,
     source: res!(ActiveSource),
-    modules: res!(ResourceManager<MirxModule>),
+    modules: res!(ResourceManager<Module>),
 ) {
     source.set(action);
-    modules.clear_failed("telemetry_panel");
     let _ = modules.reload("telemetry_panel");
 }
 
@@ -701,7 +700,7 @@ fn setup_demo<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> (Entity
     let status_for_sync = status.clone();
     app.add_plugin(
         ModuleResourcesPlugin::new()
-            .with_fallible_loader(move |token| {
+            .with_byte_loader(move |token| {
                 (token == "telemetry_panel").then(|| loader_source.compile())
             })
             .watch_file("telemetry_panel", panel_source_path())
@@ -758,27 +757,13 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
         app.step();
 
         let vm_module_id = app
-            .module_id_for_token("telemetry_panel")
+            .module_id("telemetry_panel")
             .expect("telemetry_panel module");
-        let rev_fn = mircc::compile_str(TRACK_HUD_VARIANT_SRC, &CompileOptions::default())
-            .expect("inspect rev fn index")
-            .summary
-            .models[0]
-            .methods
-            .iter()
-            .find(|m| m.name == "rev")
-            .unwrap()
-            .fn_idx;
-        let _ = app.call_module(
-            vm_module_id,
-            mirvm::runtime::FnId(rev_fn),
-            &[mirvm::val::Val::i32(600)],
-        );
-        let _ = app.call_module(
-            vm_module_id,
-            mirvm::runtime::FnId(rev_fn),
-            &[mirvm::val::Val::i32(600)],
-        );
+        let slot_id = app
+            .module_model_slot(vm_module_id, "Telemetry")
+            .expect("Telemetry slot");
+        let _ = app.call_model_method(vm_module_id, slot_id, "rev", &[mirvm::val::Val::i32(600)]);
+        let _ = app.call_model_method(vm_module_id, slot_id, "rev", &[mirvm::val::Val::i32(600)]);
         app.step();
         app.step();
     }

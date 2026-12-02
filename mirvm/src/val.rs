@@ -199,6 +199,35 @@ impl IntoVal for ColorTokenId {
     }
 }
 
+impl IntoVal for ColorToken {
+    /// Converts a built-in [`ColorToken`] losslessly into a [`Val`].
+    ///
+    /// Note: `ColorToken::Custom` carries a 64-bit key that does not fit inside
+    /// an 8-byte `Val`; it falls back to mirui's missing-token magenta literal.
+    #[inline]
+    fn into_val(self) -> Val {
+        match self {
+            ColorToken::Primary => Val::builtin_color_token(ColorTokenId::Primary),
+            ColorToken::OnPrimary => Val::builtin_color_token(ColorTokenId::OnPrimary),
+            ColorToken::Secondary => Val::builtin_color_token(ColorTokenId::Secondary),
+            ColorToken::OnSecondary => Val::builtin_color_token(ColorTokenId::OnSecondary),
+            ColorToken::Tertiary => Val::builtin_color_token(ColorTokenId::Tertiary),
+            ColorToken::OnTertiary => Val::builtin_color_token(ColorTokenId::OnTertiary),
+            ColorToken::Surface => Val::builtin_color_token(ColorTokenId::Surface),
+            ColorToken::OnSurface => Val::builtin_color_token(ColorTokenId::OnSurface),
+            ColorToken::SurfaceVariant => Val::builtin_color_token(ColorTokenId::SurfaceVariant),
+            ColorToken::OnSurfaceVariant => {
+                Val::builtin_color_token(ColorTokenId::OnSurfaceVariant)
+            }
+            ColorToken::Success => Val::builtin_color_token(ColorTokenId::Success),
+            ColorToken::Error => Val::builtin_color_token(ColorTokenId::Error),
+            ColorToken::Outline => Val::builtin_color_token(ColorTokenId::Outline),
+            ColorToken::Shadow => Val::builtin_color_token(ColorTokenId::Shadow),
+            ColorToken::Custom(_) => Val::color(Color::rgb(255, 0, 255)),
+        }
+    }
+}
+
 impl IntoVal for Dimension {
     #[inline]
     fn into_val(self) -> Val {
@@ -228,9 +257,33 @@ impl From<bool> for Val {
     }
 }
 
+impl From<i8> for Val {
+    fn from(v: i8) -> Self {
+        Self::i32(i32::from(v))
+    }
+}
+
+impl From<i16> for Val {
+    fn from(v: i16) -> Self {
+        Self::i32(i32::from(v))
+    }
+}
+
 impl From<i32> for Val {
     fn from(v: i32) -> Self {
         Self::i32(v)
+    }
+}
+
+impl From<u8> for Val {
+    fn from(v: u8) -> Self {
+        Self::u32(u32::from(v))
+    }
+}
+
+impl From<u16> for Val {
+    fn from(v: u16) -> Self {
+        Self::u32(u32::from(v))
     }
 }
 
@@ -255,6 +308,12 @@ impl From<Color> for Val {
 impl From<ColorTokenId> for Val {
     fn from(v: ColorTokenId) -> Self {
         Self::builtin_color_token(v)
+    }
+}
+
+impl From<ColorToken> for Val {
+    fn from(v: ColorToken) -> Self {
+        v.into_val()
     }
 }
 
@@ -584,6 +643,29 @@ impl Val {
         }
     }
 
+    /// Pack a [`mirui::ecs::Entity`] into an 8-byte `Val` preserving 24 bits of generation
+    /// (up to 16,777,215 recycles of a single entity slot).
+    pub const fn from_entity(entity: mirui::ecs::Entity) -> Self {
+        Self {
+            tag: ValTag::Entity as u8,
+            aux: ((entity.generation >> 16) & 0xff) as u8,
+            flags: (entity.generation & 0xffff) as u16,
+            data: entity.id,
+        }
+    }
+
+    /// Decode a `ValTag::Entity` back into a [`mirui::ecs::Entity`].
+    pub const fn as_entity(self) -> Option<mirui::ecs::Entity> {
+        if self.tag == ValTag::Entity as u8 {
+            Some(mirui::ecs::Entity {
+                id: self.data,
+                generation: ((self.aux as u32) << 16) | (self.flags as u32),
+            })
+        } else {
+            None
+        }
+    }
+
     pub const fn tag_enum(self) -> Option<ValTag> {
         ValTag::from_u8(self.tag)
     }
@@ -630,25 +712,6 @@ impl Val {
             Ok(Color::rgba(r, g, b, a))
         } else {
             Err(VmError::TypeMismatch)
-        }
-    }
-
-    pub fn as_themed_color(
-        self,
-        resolve_str: impl FnOnce(u16) -> Option<&'static str>,
-    ) -> Result<ThemedColor, VmError> {
-        match self.tag_enum() {
-            Some(ValTag::Color) => Ok(ThemedColor::Raw(self.as_color()?)),
-            Some(ValTag::BuiltinColorToken) => {
-                Ok(ThemedColor::Token(builtin_token_from_u8(self.aux)?))
-            }
-            Some(ValTag::CustomColorToken) => {
-                let name = resolve_str(self.flags).ok_or(VmError::TypeMismatch)?;
-                Ok(ThemedColor::Token(ColorToken::from_key(
-                    ColorTokenKey::from_str(name),
-                )))
-            }
-            _ => Err(VmError::TypeMismatch),
         }
     }
 

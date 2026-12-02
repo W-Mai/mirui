@@ -46,11 +46,11 @@ pub(super) fn theme(index: usize) -> Theme {
         SurfaceVariant,
         Outline,
         OnSurfaceVariant,
-        Custom("gold"),
-        Custom("clay"),
-        Custom("sky"),
-        Custom("hill"),
-        Custom("deep"),
+        ColorToken::custom("gold"),
+        ColorToken::custom("clay"),
+        ColorToken::custom("sky"),
+        ColorToken::custom("hill"),
+        ColorToken::custom("deep"),
         OnPrimary,
     ];
     let mut theme = Theme::light().with_info(ThemeInfo::new(
@@ -64,7 +64,10 @@ pub(super) fn theme(index: usize) -> Theme {
             Color::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
         );
     }
-    theme.set(Custom("header-text"), Color::rgb(243, 236, 216));
-    theme.set(Custom("header-detail"), Color::rgb(199, 208, 181));
+    theme.set(ColorToken::custom("header-text"), Color::rgb(243, 236, 216));
+    theme.set(
+        ColorToken::custom("header-detail"),
+        Color::rgb(199, 208, 181),
+    );
     theme
 }

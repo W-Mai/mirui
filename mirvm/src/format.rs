@@ -44,6 +44,12 @@ pub struct VerifyLimits {
     pub allowed_capabilities: CapabilityMask,
     pub max_stack: u16,
     pub max_functions: u16,
+    pub max_models: u16,
+    pub max_model_fields: u16,
+    pub max_blueprint_ops: u16,
+    pub max_text_capacity: u16,
+    pub max_signal_slots_per_module: u16,
+    pub max_string_slots_per_module: u16,
 }
 
 impl Default for VerifyLimits {
@@ -52,6 +58,12 @@ impl Default for VerifyLimits {
             allowed_capabilities: CapabilityMask::ALL,
             max_stack: MAX_STACK_DEPTH as u16,
             max_functions: 1024,
+            max_models: 64,
+            max_model_fields: 256,
+            max_blueprint_ops: 2048,
+            max_text_capacity: 2048,
+            max_signal_slots_per_module: 128,
+            max_string_slots_per_module: 128,
         }
     }
 }
@@ -153,6 +165,11 @@ pub enum Op {
     StrClear = 76,       // pops dst_slot: Val -> () (in-place)
     StrLen = 77,         // pops any str Val -> Val::u32(byte_len)
     StrEq = 78,          // pops b: str, pops a: str -> Val::bool(a == b)
+    I32ToU32 = 79,       // pops i32/u32 -> Val::u32
+    U32ToI32 = 80,       // pops u32/i32 -> Val::i32
+    SaturatingAdd = 81,  // pops b, a (i32 or u32) -> saturating_add
+    SaturatingSub = 82,  // pops b, a (i32 or u32) -> saturating_sub
+    BitNot = 83,         // pops i32 or u32 -> !a
 }
 
 impl Op {
@@ -237,6 +254,11 @@ impl Op {
             76 => Some(Self::StrClear),
             77 => Some(Self::StrLen),
             78 => Some(Self::StrEq),
+            79 => Some(Self::I32ToU32),
+            80 => Some(Self::U32ToI32),
+            81 => Some(Self::SaturatingAdd),
+            82 => Some(Self::SaturatingSub),
+            83 => Some(Self::BitNot),
             _ => None,
         }
     }
@@ -524,6 +546,7 @@ const BP_TAG_END: u8 = 255;
 #[derive(Clone, Copy, Debug)]
 pub struct ModuleView<'a> {
     bytes: &'a [u8],
+    pub format_minor: u16,
     pub capabilities: CapabilityMask,
     pub abi_fingerprint: u64,
     module_name_str_idx: u16,
@@ -540,7 +563,8 @@ pub struct ModuleView<'a> {
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    let slice = bytes.get(offset..offset + 2)?;
+    let end = offset.checked_add(2)?;
+    let slice = bytes.get(offset..end)?;
     Some(u16::from_le_bytes([slice[0], slice[1]]))
 }
 
@@ -549,7 +573,8 @@ fn read_i16(bytes: &[u8], offset: usize) -> Option<i16> {
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let slice = bytes.get(offset..offset + 4)?;
+    let end = offset.checked_add(4)?;
+    let slice = bytes.get(offset..end)?;
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
@@ -558,7 +583,8 @@ fn read_i32(bytes: &[u8], offset: usize) -> Option<i32> {
 }
 
 fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
-    let slice = bytes.get(offset..offset + 8)?;
+    let end = offset.checked_add(8)?;
+    let slice = bytes.get(offset..end)?;
     Some(u64::from_le_bytes([
         slice[0], slice[1], slice[2], slice[3], slice[4], slice[5], slice[6], slice[7],
     ]))
@@ -567,6 +593,10 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
 impl<'a> ModuleView<'a> {
     pub const fn bytes(self) -> &'a [u8] {
         self.bytes
+    }
+
+    pub const fn format_minor(self) -> u16 {
+        self.format_minor
     }
 
     pub fn module_name(self) -> Option<&'a str> {
@@ -589,31 +619,35 @@ impl<'a> ModuleView<'a> {
         if index >= count {
             return None;
         }
-        let table_entry = 2 + usize::from(index) * 6;
+        let table_entry = 2usize.checked_add(usize::from(index).checked_mul(6)?)?;
         let off = usize::try_from(read_u32(self.strings, table_entry)?).ok()?;
-        let len = usize::from(read_u16(self.strings, table_entry + 4)?);
-        let data_base = 2 + usize::from(count) * 6;
-        let slice = self.strings.get(data_base + off..data_base + off + len)?;
+        let len = usize::from(read_u16(self.strings, table_entry.checked_add(4)?)?);
+        let data_base = 2usize.checked_add(usize::from(count).checked_mul(6)?)?;
+        let start = data_base.checked_add(off)?;
+        let end = start.checked_add(len)?;
+        let slice = self.strings.get(start..end)?;
         core::str::from_utf8(slice).ok()
     }
 
     pub fn const_count(self) -> u16 {
-        (self.const_pool.len() / 8) as u16
+        u16::try_from(self.const_pool.len() / 8).unwrap_or(u16::MAX)
     }
 
     pub fn get_const(self, index: u16) -> Option<Val> {
-        let off = usize::from(index) * 8;
-        let slice = self.const_pool.get(off..off + 8)?;
+        let off = usize::from(index).checked_mul(8)?;
+        let end = off.checked_add(8)?;
+        let slice = self.const_pool.get(off..end)?;
         Some(Val::from_le_bytes(slice.try_into().ok()?))
     }
 
     pub fn function_count(self) -> u16 {
-        (self.functions.len() / 16) as u16
+        u16::try_from(self.functions.len() / 16).unwrap_or(u16::MAX)
     }
 
     pub fn get_function(self, index: u16) -> Option<FunctionHeader> {
-        let off = usize::from(index) * 16;
-        let slice = self.functions.get(off..off + 16)?;
+        let off = usize::from(index).checked_mul(16)?;
+        let end = off.checked_add(16)?;
+        let slice = self.functions.get(off..end)?;
         Some(FunctionHeader {
             name_str_idx: read_u16(slice, 0)?,
             flags: FunctionFlags(read_u16(slice, 2)?),
@@ -638,16 +672,18 @@ impl<'a> ModuleView<'a> {
     pub fn function_code(self, hdr: FunctionHeader) -> Option<&'a [u8]> {
         let start = usize::try_from(hdr.code_offset).ok()?;
         let len = usize::try_from(hdr.code_len).ok()?;
-        self.code.get(start..start + len)
+        let end = start.checked_add(len)?;
+        self.code.get(start..end)
     }
 
     pub fn import_count(self) -> u16 {
-        (self.imports.len() / 16) as u16
+        u16::try_from(self.imports.len() / 16).unwrap_or(u16::MAX)
     }
 
     pub fn get_import(self, index: u16) -> Option<ImportEntry> {
-        let off = usize::from(index) * 16;
-        let slice = self.imports.get(off..off + 16)?;
+        let off = usize::from(index).checked_mul(16)?;
+        let end = off.checked_add(16)?;
+        let slice = self.imports.get(off..end)?;
         let kind = match slice[0] {
             0 => ImportKind::HostModel,
             1 => ImportKind::HostResource,
@@ -664,12 +700,13 @@ impl<'a> ModuleView<'a> {
     }
 
     pub fn export_count(self) -> u16 {
-        (self.exports.len() / 16) as u16
+        u16::try_from(self.exports.len() / 16).unwrap_or(u16::MAX)
     }
 
     pub fn get_export(self, index: u16) -> Option<ExportEntry> {
-        let off = usize::from(index) * 16;
-        let slice = self.exports.get(off..off + 16)?;
+        let off = usize::from(index).checked_mul(16)?;
+        let end = off.checked_add(16)?;
+        let slice = self.exports.get(off..end)?;
         let kind = match slice[0] {
             0 => ExportKind::Model,
             1 => ExportKind::Compose,
@@ -717,14 +754,14 @@ impl<'a> ModuleView<'a> {
         if index >= count {
             return None;
         }
-        let table_entry = 2 + usize::from(index) * 6;
+        let table_entry = 2usize.checked_add(usize::from(index).checked_mul(6)?)?;
         let off = usize::try_from(read_u32(self.format_specs, table_entry)?).ok()?;
-        let part_count = read_u16(self.format_specs, table_entry + 4)?;
-        let data_base = 2 + usize::from(count) * 6;
-        let byte_len = usize::from(part_count) * 4;
-        let slice = self
-            .format_specs
-            .get(data_base + off..data_base + off + byte_len)?;
+        let part_count = read_u16(self.format_specs, table_entry.checked_add(4)?)?;
+        let data_base = 2usize.checked_add(usize::from(count).checked_mul(6)?)?;
+        let byte_len = usize::from(part_count).checked_mul(4)?;
+        let start = data_base.checked_add(off)?;
+        let end = start.checked_add(byte_len)?;
+        let slice = self.format_specs.get(start..end)?;
         Some(FormatPartIter {
             bytes: slice,
             pos: 0,
@@ -743,13 +780,13 @@ impl<'a> ModuleView<'a> {
         if index >= count {
             return None;
         }
-        let table_entry = 2 + usize::from(index) * 8;
+        let table_entry = 2usize.checked_add(usize::from(index).checked_mul(8)?)?;
         let off = usize::try_from(read_u32(self.blueprints, table_entry)?).ok()?;
-        let len = usize::try_from(read_u32(self.blueprints, table_entry + 4)?).ok()?;
-        let data_base = 2 + usize::from(count) * 8;
-        let slice = self
-            .blueprints
-            .get(data_base + off..data_base + off + len)?;
+        let len = usize::try_from(read_u32(self.blueprints, table_entry.checked_add(4)?)?).ok()?;
+        let data_base = 2usize.checked_add(usize::from(count).checked_mul(8)?)?;
+        let start = data_base.checked_add(off)?;
+        let end = start.checked_add(len)?;
+        let slice = self.blueprints.get(start..end)?;
         Some(BlueprintIter {
             bytes: slice,
             pos: 0,
@@ -757,12 +794,13 @@ impl<'a> ModuleView<'a> {
     }
 
     pub fn bundle_asset_count(self) -> u16 {
-        (self.bundle_assets.len() / 8) as u16
+        u16::try_from(self.bundle_assets.len() / 8).unwrap_or(u16::MAX)
     }
 
     pub fn get_bundle_asset(self, index: u16) -> Option<BundleAssetEntry> {
-        let off = usize::from(index) * 8;
-        let slice = self.bundle_assets.get(off..off + 8)?;
+        let off = usize::from(index).checked_mul(8)?;
+        let end = off.checked_add(8)?;
+        let slice = self.bundle_assets.get(off..end)?;
         let kind = match slice[0] {
             0 => BundleAssetKind::Font,
             1 => BundleAssetKind::Image,
@@ -798,8 +836,9 @@ impl<'a> ModelView<'a> {
         if index >= self.field_count {
             return None;
         }
-        let off = usize::from(index) * 12;
-        let slice = self.fields_bytes.get(off..off + 12)?;
+        let off = usize::from(index).checked_mul(12)?;
+        let end = off.checked_add(12)?;
+        let slice = self.fields_bytes.get(off..end)?;
         Some(ModelFieldSchema {
             name_str_idx: read_u16(slice, 0)?,
             flags: read_u16(slice, 2)?,
@@ -816,20 +855,27 @@ impl<'a> Iterator for ModelIter<'a> {
             return None;
         }
         self.remaining -= 1;
-        let hdr = match self.bytes.get(self.offset..self.offset + 6) {
+        let Some(hdr_end) = self.offset.checked_add(6) else {
+            return Some(None);
+        };
+        let hdr = match self.bytes.get(self.offset..hdr_end) {
             Some(h) => h,
             None => return Some(None),
         };
         let name_str_idx = read_u16(hdr, 0)?;
         let flags = read_u16(hdr, 2)?;
         let field_count = read_u16(hdr, 4)?;
-        let fields_len = usize::from(field_count) * 12;
-        let start = self.offset + 6;
-        let fields_bytes = match self.bytes.get(start..start + fields_len) {
+        let Some(fields_len) = usize::from(field_count).checked_mul(12) else {
+            return Some(None);
+        };
+        let Some(end) = hdr_end.checked_add(fields_len) else {
+            return Some(None);
+        };
+        let fields_bytes = match self.bytes.get(hdr_end..end) {
             Some(b) => b,
             None => return Some(None),
         };
-        self.offset = start + fields_len;
+        self.offset = end;
         Some(Some(ModelView {
             name_str_idx,
             exported: (flags & 1) != 0,
@@ -848,8 +894,9 @@ impl Iterator for FormatPartIter<'_> {
     type Item = FormatPart;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let slice = self.bytes.get(self.pos..self.pos + 4)?;
-        self.pos += 4;
+        let end = self.pos.checked_add(4)?;
+        let slice = self.bytes.get(self.pos..end)?;
+        self.pos = end;
         match slice[0] {
             0 => Some(FormatPart::Literal {
                 str_idx: u16::from_le_bytes([slice[2], slice[3]]),
@@ -1071,6 +1118,7 @@ impl Iterator for BlueprintIter<'_> {
 
 /// Re-open a `ModuleView` from bytes already validated by [`verify_module`] (0 alloc, 0 scan).
 pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
+    let format_minor = read_u16(bytes, 6).expect("verified MRVM header");
     let abi_fingerprint = read_u64(bytes, 8).expect("verified MRVM header");
     let capabilities = CapabilityMask(read_u32(bytes, 16).expect("verified MRVM header"));
     let section_count = read_u16(bytes, 20).expect("verified MRVM header");
@@ -1110,6 +1158,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
 
     ModuleView {
         bytes,
+        format_minor,
         capabilities,
         abi_fingerprint,
         module_name_str_idx,
@@ -1126,7 +1175,134 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     }
 }
 
-/// Zero-allocation single-pass verifier for `MRVM` bytecode modules.
+fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
+    use crate::val::ValTag;
+
+    // Allow `Result::Err(scalar)` constants/defaults, validating the unwrapped inner scalar.
+    let val = if val.is_err() { val.unwrap_err() } else { val };
+    match val.tag_enum() {
+        Some(
+            ValTag::Unit
+            | ValTag::None
+            | ValTag::I32
+            | ValTag::U32
+            | ValTag::Fixed
+            | ValTag::Color
+            | ValTag::Enum,
+        ) => true,
+        Some(ValTag::Bool) => val.data <= 1,
+        Some(ValTag::BuiltinColorToken) => crate::val::builtin_token_from_u8(val.aux).is_ok(),
+        Some(ValTag::CustomColorToken | ValTag::ConstStr) => view.get_str(val.flags).is_some(),
+        Some(ValTag::Dimension) => val.aux <= 3,
+        Some(ValTag::EnumPayload) => match ValTag::from_u8(val.aux) {
+            Some(ValTag::Unit | ValTag::I32 | ValTag::U32 | ValTag::Fixed | ValTag::Enum) => true,
+            Some(ValTag::Bool) => val.data <= 1,
+            Some(ValTag::ConstStr) => u16::try_from(val.data)
+                .ok()
+                .and_then(|idx| view.get_str(idx))
+                .is_some(),
+            // Never permit Handle/Entity/ScratchStr/TempArena/etc. inside a constant EnumPayload.
+            _ => false,
+        },
+        // Disallow forged runtime-only handles, entities, scratch/arena pointers, and event refs.
+        Some(
+            ValTag::ScratchStr
+            | ValTag::ConstBlob
+            | ValTag::TempArena
+            | ValTag::Handle
+            | ValTag::EventRef
+            | ValTag::Entity,
+        )
+        | None => false,
+    }
+}
+
+fn op_stack_effect(inst: Inst) -> (u16, u16) {
+    match inst.op {
+        Op::Nop | Op::Jump | Op::Return | Op::ModelCommit => (0, 0),
+        Op::PushConst
+        | Op::PushUnit
+        | Op::PushTrue
+        | Op::PushFalse
+        | Op::PushSmallI32
+        | Op::LoadLocal
+        | Op::ModelLoadField
+        | Op::ModelLoadFieldUntracked
+        | Op::HostModelGetField
+        | Op::LoadLayoutValue
+        | Op::LoadEventField
+        | Op::LoadComposeArg
+        | Op::PushNone => (0, 1),
+        Op::Pop
+        | Op::StoreLocal
+        | Op::JumpIfFalse
+        | Op::JumpIfTrue
+        | Op::ReturnVal
+        | Op::ModelStoreField
+        | Op::StrClear => (1, 0),
+        Op::Dup => (1, 2),
+        Op::Neg
+        | Op::FixedFromInt
+        | Op::FixedToInt
+        | Op::Not
+        | Op::BitNot
+        | Op::I32ToU32
+        | Op::U32ToI32
+        | Op::MakePaddingAll
+        | Op::MakeDimensionPx
+        | Op::MountBlueprint
+        | Op::IsNone
+        | Op::IsSome
+        | Op::SignalNew
+        | Op::SignalGet
+        | Op::WrapErr
+        | Op::IsOk
+        | Op::IsErr
+        | Op::UnwrapErr
+        | Op::MakeEnumPayload
+        | Op::EnumDiscriminant
+        | Op::EnumUnwrapPayload
+        | Op::StrNew
+        | Op::StrLen => (1, 1),
+        Op::Add
+        | Op::Sub
+        | Op::Mul
+        | Op::Div
+        | Op::Mod
+        | Op::SaturatingAdd
+        | Op::SaturatingSub
+        | Op::BitAnd
+        | Op::BitOr
+        | Op::BitXor
+        | Op::Shl
+        | Op::Shr
+        | Op::FixedAdd
+        | Op::FixedSub
+        | Op::FixedMul
+        | Op::FixedDiv
+        | Op::Eq
+        | Op::Ne
+        | Op::Lt
+        | Op::Le
+        | Op::Gt
+        | Op::Ge
+        | Op::MakeTransformTranslate
+        | Op::MakeTransformScale
+        | Op::MakePaddingHv
+        | Op::StrAssign
+        | Op::StrEq => (2, 1),
+        Op::ApplyProp | Op::ApplyTextScratch | Op::SignalSet | Op::StrPush => (2, 0),
+        Op::MakeColorRgba => (4, 1),
+        Op::Call | Op::CallImport | Op::FormatToScratch => (u16::from(inst.aux), 1),
+        Op::HostModelCallMethod => (u16::from(inst.aux >> 5), 1),
+    }
+}
+
+/// Verifier for `MRVM` bytecode modules.
+///
+/// Enforces container integrity, section bounds, strict scalar constant/default whitelists,
+/// capability derivation & policy checks, static stack bounds, blueprint root protection,
+/// and DAG acyclicity on reactive walks.
 pub fn verify_module<'a>(
     bytes: &'a [u8],
     limits: &VerifyLimits,
@@ -1174,7 +1350,7 @@ pub fn verify_module<'a>(
     let dir_end = MRVM_HEADER_LEN
         .checked_add(dir_bytes)
         .ok_or(VerifyError::InvalidSectionTable)?;
-    if bytes.len() < dir_end {
+    if dir_end > payload_end {
         return Err(VerifyError::Truncated);
     }
 
@@ -1188,10 +1364,20 @@ pub fn verify_module<'a>(
     let mut format_specs: &'a [u8] = &[];
     let mut blueprints: &'a [u8] = &[];
     let mut bundle_assets: &'a [u8] = &[];
+    let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
         let kind = read_u16(bytes, entry_off).ok_or(VerifyError::InvalidSectionTable)?;
+        if (1..=10).contains(&kind) {
+            let bit = 1u32 << kind;
+            if (seen_sections & bit) != 0 {
+                return Err(VerifyError::DuplicateSection { section: kind });
+            }
+            seen_sections |= bit;
+        } else {
+            return Err(VerifyError::InvalidSectionTable);
+        }
         let off = usize::try_from(
             read_u32(bytes, entry_off + 4).ok_or(VerifyError::InvalidSectionTable)?,
         )
@@ -1203,7 +1389,7 @@ pub fn verify_module<'a>(
         let end = off
             .checked_add(len)
             .ok_or(VerifyError::SectionOutOfBounds { section: kind })?;
-        if off < dir_end || end > bytes.len() {
+        if off < dir_end || end > payload_end {
             return Err(VerifyError::SectionOutOfBounds { section: kind });
         }
         let slice = &bytes[off..end];
@@ -1218,12 +1404,37 @@ pub fn verify_module<'a>(
             8 => format_specs = slice,
             9 => blueprints = slice,
             10 => bundle_assets = slice,
-            _ => {}
+            _ => unreachable!(),
         }
+    }
+
+    // Validate exact table strides and non-truncating u16 counts.
+    if !const_pool.len().is_multiple_of(8) || u16::try_from(const_pool.len() / 8).is_err() {
+        return Err(VerifyError::InvalidSectionTable);
+    }
+    if !functions.len().is_multiple_of(16) || u16::try_from(functions.len() / 16).is_err() {
+        return Err(VerifyError::InvalidSectionTable);
+    }
+    if !imports.len().is_multiple_of(16) || u16::try_from(imports.len() / 16).is_err() {
+        return Err(VerifyError::InvalidSectionTable);
+    }
+    if !exports.len().is_multiple_of(16) || u16::try_from(exports.len() / 16).is_err() {
+        return Err(VerifyError::InvalidSectionTable);
+    }
+    if !bundle_assets.len().is_multiple_of(8) || u16::try_from(bundle_assets.len() / 8).is_err() {
+        return Err(VerifyError::InvalidSectionTable);
+    }
+    if (!strings.is_empty() && strings.len() < 2)
+        || (!models.is_empty() && models.len() < 2)
+        || (!format_specs.is_empty() && format_specs.len() < 2)
+        || (!blueprints.is_empty() && blueprints.len() < 2)
+    {
+        return Err(VerifyError::InvalidSectionTable);
     }
 
     let view = ModuleView {
         bytes,
+        format_minor: minor,
         capabilities,
         abi_fingerprint,
         module_name_str_idx,
@@ -1239,8 +1450,19 @@ pub fn verify_module<'a>(
         bundle_assets,
     };
 
+    let mut required_caps = CapabilityMask::NONE;
+
     // 1. Validate UTF-8 string pool and optional module name index.
-    for i in 0..view.string_count() {
+    let string_count = view.string_count();
+    if !strings.is_empty() {
+        let min_len = 2usize
+            .checked_add(usize::from(string_count) * 6)
+            .ok_or(VerifyError::InvalidSectionTable)?;
+        if strings.len() < min_len {
+            return Err(VerifyError::InvalidSectionTable);
+        }
+    }
+    for i in 0..string_count {
         if view.get_str(i).is_none() {
             return Err(VerifyError::InvalidUtf8 { string_index: i });
         }
@@ -1251,7 +1473,26 @@ pub fn verify_module<'a>(
         });
     }
 
-    // 2. Validate model schemas.
+    // 2. Validate ConstPool (strict scalar-only whitelist; reject forged Entity/Handle/etc.).
+    let const_count = view.const_count();
+    for i in 0..const_count {
+        let val = view
+            .get_const(i)
+            .ok_or(VerifyError::InvalidConst { index: i })?;
+        if !validate_const_val(view, val) {
+            return Err(VerifyError::InvalidConst { index: i });
+        }
+    }
+
+    // 3. Validate Models (bounds, limits, strings, and scalar default values).
+    let model_count = view.model_count();
+    if model_count > limits.max_models {
+        return Err(VerifyError::LimitExceeded("models"));
+    }
+    if model_count > 0 {
+        required_caps = required_caps.union(CapabilityMask::MODELS);
+    }
+    let mut model_field_counts: Vec<u16> = Vec::with_capacity(usize::from(model_count));
     for (model_idx, model_opt) in view.iter_models().enumerate() {
         let Some(model) = model_opt else {
             return Err(VerifyError::InvalidModelField {
@@ -1259,6 +1500,9 @@ pub fn verify_module<'a>(
                 field_index: 0,
             });
         };
+        if model.field_count > limits.max_model_fields {
+            return Err(VerifyError::LimitExceeded("model fields"));
+        }
         if view.get_str(model.name_str_idx).is_none() {
             return Err(VerifyError::InvalidUtf8 {
                 string_index: model.name_str_idx,
@@ -1276,10 +1520,106 @@ pub fn verify_module<'a>(
                     string_index: field.name_str_idx,
                 });
             }
+            if !validate_const_val(view, field.default_val) {
+                return Err(VerifyError::InvalidModelField {
+                    model_index: model_idx as u16,
+                    field_index: field_idx,
+                });
+            }
+        }
+        model_field_counts.push(model.field_count);
+    }
+
+    // 4. Validate Imports.
+    let import_count = view.import_count();
+    for i in 0..import_count {
+        let imp = view
+            .get_import(i)
+            .ok_or(VerifyError::InvalidImport { index: i })?;
+        if view.get_str(imp.namespace_str_idx).is_none() {
+            return Err(VerifyError::InvalidUtf8 {
+                string_index: imp.namespace_str_idx,
+            });
+        }
+        if view.get_str(imp.name_str_idx).is_none() {
+            return Err(VerifyError::InvalidUtf8 {
+                string_index: imp.name_str_idx,
+            });
+        }
+        match imp.kind {
+            ImportKind::HostModel | ImportKind::HostResource => {
+                required_caps = required_caps.union(CapabilityMask::HOST_READ);
+            }
+            ImportKind::HostCompose | ImportKind::ModuleCompose => {
+                required_caps = required_caps.union(CapabilityMask::UI_TREE);
+            }
         }
     }
 
-    // 3. Validate functions & bytecode instructions (alignment, bounds, opcodes, stack cap).
+    // 5. Validate FormatSpecs (bounds, part tags, string indices, arg indices).
+    let fmt_count = view.format_spec_count();
+    if !format_specs.is_empty() {
+        let min_len = 2usize
+            .checked_add(usize::from(fmt_count) * 6)
+            .ok_or(VerifyError::InvalidSectionTable)?;
+        if format_specs.len() < min_len {
+            return Err(VerifyError::InvalidSectionTable);
+        }
+    }
+    let mut fmt_max_arg: Vec<u8> = Vec::with_capacity(usize::from(fmt_count));
+    for i in 0..fmt_count {
+        let table_entry = 2 + usize::from(i) * 6;
+        let expected_parts = read_u16(format_specs, table_entry + 4)
+            .ok_or(VerifyError::InvalidFormatSpec { index: i })?;
+        let parts = view
+            .format_spec_parts(i)
+            .ok_or(VerifyError::InvalidFormatSpec { index: i })?;
+        let mut parsed = 0u16;
+        let mut max_arg_plus_one = 0u8;
+        for part in parts {
+            parsed = parsed.saturating_add(1);
+            match part {
+                FormatPart::Literal { str_idx } => {
+                    if view.get_str(str_idx).is_none() {
+                        return Err(VerifyError::InvalidUtf8 {
+                            string_index: str_idx,
+                        });
+                    }
+                }
+                FormatPart::Arg { arg_idx, .. } => {
+                    if arg_idx >= 8 {
+                        return Err(VerifyError::InvalidFormatSpec { index: i });
+                    }
+                    max_arg_plus_one = max_arg_plus_one.max(arg_idx + 1);
+                }
+            }
+        }
+        if parsed != expected_parts {
+            return Err(VerifyError::InvalidFormatSpec { index: i });
+        }
+        fmt_max_arg.push(max_arg_plus_one);
+    }
+
+    // 6. Validate BundleAssets.
+    let asset_count = view.bundle_asset_count();
+    if asset_count > 0 {
+        required_caps = required_caps.union(CapabilityMask::BUNDLE_ASSETS);
+    }
+    for i in 0..asset_count {
+        let asset = view
+            .get_bundle_asset(i)
+            .ok_or(VerifyError::InvalidBundleAsset { index: i })?;
+        if view.get_str(asset.name_str_idx).is_none() {
+            return Err(VerifyError::InvalidUtf8 {
+                string_index: asset.name_str_idx,
+            });
+        }
+        if asset.mirx_chunk_index == 0 {
+            return Err(VerifyError::InvalidBundleAsset { index: i });
+        }
+    }
+
+    // 7. Validate Functions & bytecode instructions (alignment, bounds, opcodes, stack height).
     let fn_count = view.function_count();
     if fn_count > limits.max_functions {
         return Err(VerifyError::FunctionOutOfBounds {
@@ -1287,13 +1627,57 @@ pub fn verify_module<'a>(
             target: limits.max_functions,
         });
     }
-    let const_count = view.const_count();
-    let import_count = view.import_count();
-    let fmt_count = view.format_spec_count();
     let bp_count = view.blueprint_count();
+    if bp_count > 0 {
+        required_caps = required_caps.union(CapabilityMask::UI_TREE);
+    }
+
+    // Validate Exports now that fn_count and model_count are known.
+    let export_count = view.export_count();
+    for i in 0..export_count {
+        let exp = view
+            .get_export(i)
+            .ok_or(VerifyError::InvalidExport { index: i })?;
+        if view.get_str(exp.name_str_idx).is_none() {
+            return Err(VerifyError::InvalidUtf8 {
+                string_index: exp.name_str_idx,
+            });
+        }
+        match exp.kind {
+            ExportKind::Model => {
+                if exp.target_idx >= model_count {
+                    return Err(VerifyError::InvalidExport { index: i });
+                }
+                required_caps = required_caps.union(CapabilityMask::MODELS);
+            }
+            ExportKind::Compose => {
+                if exp.target_idx >= fn_count {
+                    return Err(VerifyError::InvalidExport { index: i });
+                }
+                required_caps = required_caps.union(CapabilityMask::UI_TREE);
+            }
+            ExportKind::Timer => {
+                if exp.target_idx >= fn_count {
+                    return Err(VerifyError::InvalidExport { index: i });
+                }
+                let (mode, _, _) = unpack_timer_schedule(exp.sig_hash);
+                if mode > TIMER_MODE_UNTIL {
+                    return Err(VerifyError::InvalidExport { index: i });
+                }
+            }
+        }
+    }
+
+    let mut stack_heights: Vec<Option<u16>> = Vec::new();
+    let mut worklist: Vec<(usize, u16)> = Vec::new();
 
     for fn_idx in 0..fn_count {
         let hdr = view.get_function(fn_idx).ok_or(VerifyError::Truncated)?;
+        if view.get_str(hdr.name_str_idx).is_none() {
+            return Err(VerifyError::InvalidUtf8 {
+                string_index: hdr.name_str_idx,
+            });
+        }
         if usize::from(hdr.max_stack) > usize::from(limits.max_stack)
             || usize::from(hdr.max_stack) > MAX_STACK_DEPTH
         {
@@ -1302,10 +1686,10 @@ pub fn verify_module<'a>(
                 depth: u16::from(hdr.max_stack),
             });
         }
-        if usize::from(hdr.locals) > MAX_LOCALS {
+        if usize::from(hdr.locals) > MAX_LOCALS || hdr.arity > hdr.locals {
             return Err(VerifyError::LocalOutOfBounds {
                 fn_index: fn_idx,
-                local: hdr.locals,
+                local: hdr.locals.max(hdr.arity),
             });
         }
         if hdr.code_offset % 4 != 0 || hdr.code_len % 4 != 0 {
@@ -1314,9 +1698,14 @@ pub fn verify_module<'a>(
         let fn_code = view
             .function_code(hdr)
             .ok_or(VerifyError::UnalignedCode { fn_index: fn_idx })?;
-        let inst_count = (fn_code.len() / 4) as u32;
+        let inst_count = fn_code.len() / 4;
+        if inst_count > usize::from(u16::MAX) {
+            return Err(VerifyError::LimitExceeded("function code length"));
+        }
+
+        // First pass: decode and verify every instruction's operands & capabilities.
         for pc in 0..inst_count {
-            let off = (pc as usize) * 4;
+            let off = pc * 4;
             let raw = [
                 fn_code[off],
                 fn_code[off + 1],
@@ -1325,7 +1714,7 @@ pub fn verify_module<'a>(
             ];
             let inst = Inst::from_bytes(raw).ok_or(VerifyError::InvalidOpcode {
                 fn_index: fn_idx,
-                pc,
+                pc: pc as u32,
                 opcode: raw[0],
             })?;
             match inst.op {
@@ -1346,10 +1735,10 @@ pub fn verify_module<'a>(
                     }
                 }
                 Op::Jump | Op::JumpIfFalse | Op::JumpIfTrue => {
-                    if u32::from(inst.imm) >= inst_count {
+                    if usize::from(inst.imm) >= inst_count {
                         return Err(VerifyError::JumpOutOfBounds {
                             fn_index: fn_idx,
-                            pc,
+                            pc: pc as u32,
                             target: inst.imm,
                         });
                     }
@@ -1361,17 +1750,89 @@ pub fn verify_module<'a>(
                             target: inst.imm,
                         });
                     }
+                    if inst.aux > 8 {
+                        return Err(VerifyError::StackOverflow {
+                            fn_index: fn_idx,
+                            depth: u16::from(inst.aux),
+                        });
+                    }
+                    if let Some(callee) = view.get_function(inst.imm)
+                        && inst.aux > callee.locals
+                    {
+                        return Err(VerifyError::LocalOutOfBounds {
+                            fn_index: inst.imm,
+                            local: inst.aux,
+                        });
+                    }
                 }
-                Op::CallImport | Op::HostModelGetField | Op::HostModelCallMethod => {
-                    let imp = match inst.op {
-                        Op::CallImport => inst.imm,
-                        Op::HostModelCallMethod => u16::from(inst.aux & 0x1f),
-                        _ => u16::from(inst.aux),
-                    };
+                Op::CallImport => {
+                    if inst.imm >= import_count {
+                        return Err(VerifyError::ImportOutOfBounds {
+                            fn_index: fn_idx,
+                            index: inst.imm,
+                        });
+                    }
+                    if inst.aux > 8 {
+                        return Err(VerifyError::StackOverflow {
+                            fn_index: fn_idx,
+                            depth: u16::from(inst.aux),
+                        });
+                    }
+                    required_caps = required_caps.union(CapabilityMask::HOST_WRITE);
+                }
+                Op::HostModelGetField => {
+                    let imp = u16::from(inst.aux);
                     if imp >= import_count {
                         return Err(VerifyError::ImportOutOfBounds {
                             fn_index: fn_idx,
                             index: imp,
+                        });
+                    }
+                    required_caps = required_caps.union(CapabilityMask::HOST_READ);
+                }
+                Op::HostModelCallMethod => {
+                    let imp = u16::from(inst.aux & 0x1f);
+                    if imp >= import_count {
+                        return Err(VerifyError::ImportOutOfBounds {
+                            fn_index: fn_idx,
+                            index: imp,
+                        });
+                    }
+                    required_caps = required_caps.union(CapabilityMask::HOST_WRITE);
+                }
+                Op::ModelLoadField
+                | Op::ModelLoadFieldUntracked
+                | Op::ModelStoreField
+                | Op::ModelCommit => {
+                    required_caps = required_caps.union(CapabilityMask::MODELS);
+                    if inst.aux != 0xff {
+                        if inst.aux >= 0x80 {
+                            let local_idx = inst.aux & 0x7f;
+                            if local_idx >= hdr.locals {
+                                return Err(VerifyError::LocalOutOfBounds {
+                                    fn_index: fn_idx,
+                                    local: local_idx,
+                                });
+                            }
+                        } else {
+                            let m_idx = usize::from(inst.aux);
+                            let Some(&f_count) = model_field_counts.get(m_idx) else {
+                                return Err(VerifyError::InvalidModelField {
+                                    model_index: u16::from(inst.aux),
+                                    field_index: inst.imm,
+                                });
+                            };
+                            if inst.op != Op::ModelCommit && inst.imm >= f_count {
+                                return Err(VerifyError::InvalidModelField {
+                                    model_index: u16::from(inst.aux),
+                                    field_index: inst.imm,
+                                });
+                            }
+                        }
+                    } else if model_count == 0 {
+                        return Err(VerifyError::InvalidModelField {
+                            model_index: 0,
+                            field_index: inst.imm,
                         });
                     }
                 }
@@ -1382,8 +1843,15 @@ pub fn verify_module<'a>(
                             index: inst.imm,
                         });
                     }
+                    if inst.aux > 8 || fmt_max_arg[usize::from(inst.imm)] > inst.aux {
+                        return Err(VerifyError::FormatSpecOutOfBounds {
+                            fn_index: fn_idx,
+                            index: inst.imm,
+                        });
+                    }
                 }
                 Op::ApplyProp => {
+                    required_caps = required_caps.union(CapabilityMask::UI_TREE);
                     if !is_valid_prop_id(inst.imm) {
                         return Err(VerifyError::InvalidPropId {
                             fn_index: fn_idx,
@@ -1391,55 +1859,205 @@ pub fn verify_module<'a>(
                         });
                     }
                 }
-                Op::MountBlueprint if inst.imm >= bp_count => {
-                    return Err(VerifyError::BlueprintOutOfBounds {
-                        fn_index: fn_idx,
-                        index: inst.imm,
-                    });
+                Op::ApplyTextScratch => {
+                    required_caps = required_caps.union(CapabilityMask::UI_TREE);
+                }
+                Op::LoadLayoutValue | Op::LoadEventField => {
+                    if inst.aux >= 4 {
+                        return Err(VerifyError::LocalOutOfBounds {
+                            fn_index: fn_idx,
+                            local: inst.aux,
+                        });
+                    }
+                }
+                Op::LoadComposeArg => {
+                    if inst.aux >= 8 {
+                        return Err(VerifyError::LocalOutOfBounds {
+                            fn_index: fn_idx,
+                            local: inst.aux,
+                        });
+                    }
+                }
+                Op::MountBlueprint => {
+                    required_caps = required_caps.union(CapabilityMask::UI_TREE);
+                    if inst.imm >= bp_count {
+                        return Err(VerifyError::BlueprintOutOfBounds {
+                            fn_index: fn_idx,
+                            index: inst.imm,
+                        });
+                    }
+                    if inst.aux > 8 {
+                        return Err(VerifyError::StackOverflow {
+                            fn_index: fn_idx,
+                            depth: u16::from(inst.aux),
+                        });
+                    }
+                    if inst.aux > 0 && usize::from(inst.aux) + 1 > usize::from(hdr.locals) {
+                        return Err(VerifyError::LocalOutOfBounds {
+                            fn_index: fn_idx,
+                            local: inst.aux,
+                        });
+                    }
                 }
                 _ => {}
             }
         }
+
+        // Second pass: static control-flow stack-depth verification (no underflow or overflow).
+        if inst_count > 0 {
+            let max_allowed = u16::from(hdr.max_stack)
+                .min(limits.max_stack)
+                .min(MAX_STACK_DEPTH as u16);
+            stack_heights.clear();
+            stack_heights.resize(inst_count, None);
+            worklist.clear();
+            stack_heights[0] = Some(0);
+            worklist.push((0, 0));
+
+            while let Some((pc, depth)) = worklist.pop() {
+                let off = pc * 4;
+                let inst = Inst::from_bytes([
+                    fn_code[off],
+                    fn_code[off + 1],
+                    fn_code[off + 2],
+                    fn_code[off + 3],
+                ])
+                .expect("decoded in first pass");
+                let (pops, pushes) = op_stack_effect(inst);
+                if depth < pops {
+                    return Err(VerifyError::StackUnderflow {
+                        fn_index: fn_idx,
+                        pc: pc as u32,
+                    });
+                }
+                let next_depth = (depth - pops).saturating_add(pushes);
+                if next_depth > max_allowed {
+                    return Err(VerifyError::StackOverflow {
+                        fn_index: fn_idx,
+                        depth: next_depth,
+                    });
+                }
+                let mut push_succ = |target: usize, d: u16| -> Result<(), VerifyError> {
+                    if target >= inst_count {
+                        return Ok(());
+                    }
+                    match stack_heights[target] {
+                        None => {
+                            stack_heights[target] = Some(d);
+                            worklist.push((target, d));
+                        }
+                        Some(prev) if d > prev => {
+                            // Propagate maximum reachable height so stack-leaking loops
+                            // exceed max_allowed and are rejected statically.
+                            stack_heights[target] = Some(d);
+                            worklist.push((target, d));
+                        }
+                        Some(_) => {}
+                    }
+                    Ok(())
+                };
+                match inst.op {
+                    Op::Return | Op::ReturnVal => {}
+                    Op::Jump => {
+                        push_succ(usize::from(inst.imm), next_depth)?;
+                    }
+                    Op::JumpIfFalse | Op::JumpIfTrue => {
+                        push_succ(usize::from(inst.imm), next_depth)?;
+                        push_succ(pc + 1, next_depth)?;
+                    }
+                    _ => {
+                        push_succ(pc + 1, next_depth)?;
+                    }
+                }
+            }
+        }
     }
 
-    // 4. Validate blueprints syntax & indices.
+    // 8. Validate Blueprints (syntax, bounds, root protection, op limits, and walk DAG cycles).
+    if !blueprints.is_empty() {
+        let min_len = 2usize
+            .checked_add(usize::from(bp_count) * 8)
+            .ok_or(VerifyError::InvalidSectionTable)?;
+        if blueprints.len() < min_len {
+            return Err(VerifyError::InvalidSectionTable);
+        }
+    }
+    let mut walk_edges: Vec<Vec<u16>> = Vec::with_capacity(usize::from(bp_count));
     for bp_idx in 0..bp_count {
         let iter = view
             .blueprint_stream(bp_idx)
             .ok_or(VerifyError::InvalidBlueprint)?;
         let mut depth: usize = 0;
+        let mut op_count: u16 = 0;
+        let mut edges = Vec::new();
         for item in iter {
             let op = item?;
+            op_count = op_count.saturating_add(1);
+            if op_count > limits.max_blueprint_ops {
+                return Err(VerifyError::LimitExceeded("blueprint ops"));
+            }
             match op {
                 BlueprintOp::SpawnWidget { .. } => {
                     depth = depth.saturating_add(1);
+                    // Blueprint runtime parent_stack has 32 slots (slot 0 = host parent).
+                    if depth >= 32 {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
                 }
                 BlueprintOp::PopWidget => {
                     depth = depth.checked_sub(1).ok_or(VerifyError::InvalidBlueprint)?;
                 }
                 BlueprintOp::SetConstProp { prop_id, const_idx } => {
-                    if !is_valid_prop_id(prop_id) || const_idx >= const_count {
+                    if depth == 0 || !is_valid_prop_id(prop_id) || const_idx >= const_count {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
-                BlueprintOp::SetStaticText { str_idx, .. }
-                | BlueprintOp::SetNamedId { str_idx }
-                | BlueprintOp::SetLocalizedText { str_idx } => {
+                BlueprintOp::SetStaticText { str_idx, capacity } => {
+                    if depth == 0 {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    if capacity > limits.max_text_capacity {
+                        return Err(VerifyError::LimitExceeded("text capacity"));
+                    }
                     if view.get_str(str_idx).is_none() {
                         return Err(VerifyError::InvalidUtf8 {
                             string_index: str_idx,
                         });
                     }
                 }
-                BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
-                    if !is_valid_prop_id(prop_id) || fn_idx >= fn_count {
+                BlueprintOp::SetNamedId { str_idx } | BlueprintOp::SetLocalizedText { str_idx } => {
+                    if depth == 0 {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    if view.get_str(str_idx).is_none() {
+                        return Err(VerifyError::InvalidUtf8 {
+                            string_index: str_idx,
+                        });
+                    }
+                }
+                BlueprintOp::SetPaddingPx { .. }
+                | BlueprintOp::SetPaddingHvPx { .. }
+                | BlueprintOp::SetGapPx { .. }
+                | BlueprintOp::SetGrow { .. } => {
+                    if depth == 0 {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
-                BlueprintOp::BindReactiveText { fn_idx, .. }
-                | BlueprintOp::BindEvent { fn_idx, .. }
-                | BlueprintOp::BindCreateCell { fn_idx } => {
-                    if fn_idx >= fn_count {
+                BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
+                    if depth == 0 || !is_valid_prop_id(prop_id) || fn_idx >= fn_count {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
+                BlueprintOp::BindReactiveText { fn_idx, capacity } => {
+                    if depth == 0 || fn_idx >= fn_count {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    if capacity > limits.max_text_capacity {
+                        return Err(VerifyError::LimitExceeded("text capacity"));
+                    }
+                }
+                BlueprintOp::BindEvent { fn_idx, .. } | BlueprintOp::BindCreateCell { fn_idx } => {
+                    if depth == 0 || fn_idx >= fn_count {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
@@ -1450,7 +2068,8 @@ pub fn verify_module<'a>(
                     dep_axes,
                     dep_named_strs,
                 } => {
-                    if !is_valid_prop_id(prop_id)
+                    if depth == 0
+                        || !is_valid_prop_id(prop_id)
                         || fn_idx >= fn_count
                         || dep_count == 0
                         || dep_count > 4
@@ -1474,7 +2093,14 @@ pub fn verify_module<'a>(
                     arg_count,
                     arg_fns,
                 } => {
-                    if import_idx >= import_count || arg_count > 4 {
+                    let Some(imp) = view.get_import(import_idx) else {
+                        return Err(VerifyError::InvalidBlueprint);
+                    };
+                    if !matches!(
+                        imp.kind,
+                        ImportKind::HostCompose | ImportKind::ModuleCompose
+                    ) || arg_count > 4
+                    {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                     for &fn_idx in arg_fns.iter().take(usize::from(arg_count)) {
@@ -1487,12 +2113,76 @@ pub fn verify_module<'a>(
                     count_fn_idx,
                     item_bp_idx,
                     var_arg_idx,
-                } if count_fn_idx >= fn_count || item_bp_idx >= bp_count || var_arg_idx >= 8 => {
-                    return Err(VerifyError::InvalidBlueprint);
+                } => {
+                    if depth == 0
+                        || count_fn_idx >= fn_count
+                        || item_bp_idx >= bp_count
+                        || var_arg_idx >= 8
+                    {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    edges.push(item_bp_idx);
                 }
-                _ => {}
+                BlueprintOp::End => {
+                    if depth != 0 {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    break;
+                }
             }
         }
+        if depth != 0 {
+            return Err(VerifyError::InvalidBlueprint);
+        }
+        walk_edges.push(edges);
+    }
+
+    // 9. Reject cyclic reactive walks across blueprints (3-color iterative DFS).
+    if !walk_edges.is_empty() {
+        // 0 = unvisited, 1 = visiting (on stack), 2 = finished
+        let mut color: Vec<u8> = alloc::vec![0; walk_edges.len()];
+        let mut stack: Vec<(usize, usize)> = Vec::new();
+        for start in 0..walk_edges.len() {
+            if color[start] != 0 {
+                continue;
+            }
+            color[start] = 1;
+            stack.push((start, 0));
+            while let Some((node, edge_pos)) = stack.last_mut() {
+                let node_idx = *node;
+                if *edge_pos < walk_edges[node_idx].len() {
+                    let next = usize::from(walk_edges[node_idx][*edge_pos]);
+                    *edge_pos += 1;
+                    match color[next] {
+                        0 => {
+                            color[next] = 1;
+                            stack.push((next, 0));
+                        }
+                        1 => {
+                            return Err(VerifyError::BlueprintCycle { index: next as u16 });
+                        }
+                        _ => {}
+                    }
+                } else {
+                    color[node_idx] = 2;
+                    stack.pop();
+                }
+            }
+        }
+    }
+
+    // 10. Enforce declared capabilities and host capability policy against derived requirements.
+    if !capabilities.allows(required_caps) {
+        return Err(VerifyError::CapabilityDenied {
+            required: required_caps.0,
+            allowed: capabilities.0,
+        });
+    }
+    if !limits.allowed_capabilities.allows(required_caps) {
+        return Err(VerifyError::CapabilityDenied {
+            required: required_caps.0,
+            allowed: limits.allowed_capabilities.0,
+        });
     }
 
     Ok(view)
@@ -2026,10 +2716,22 @@ pub fn append_bundle_assets(
         strings.push(s);
     }
 
+    let total_assets = usize::from(view.bundle_asset_count())
+        .checked_add(additions.len())
+        .ok_or(VerifyError::InvalidSectionTable)?;
+    if u16::try_from(total_assets).is_err() {
+        return Err(VerifyError::InvalidSectionTable);
+    }
+
     let mut bundle_assets = Vec::with_capacity(view.bundle_assets.len() + additions.len() * 8);
     bundle_assets.extend_from_slice(view.bundle_assets);
 
     for &(kind, name, mirx_chunk_index, size_hint) in additions {
+        if mirx_chunk_index == 0 {
+            return Err(VerifyError::InvalidBundleAsset {
+                index: (bundle_assets.len() / 8) as u16,
+            });
+        }
         let name_str_idx = if let Some(pos) = strings.iter().position(|existing| *existing == name)
         {
             u16::try_from(pos).map_err(|_| VerifyError::InvalidSectionTable)?
@@ -2050,8 +2752,9 @@ pub fn append_bundle_assets(
     }
 
     // Encode updated Strings section preserving indices 0..old_count.
+    let str_count = u16::try_from(strings.len()).map_err(|_| VerifyError::InvalidSectionTable)?;
     let mut strings_sec = Vec::new();
-    strings_sec.extend_from_slice(&(strings.len() as u16).to_le_bytes());
+    strings_sec.extend_from_slice(&str_count.to_le_bytes());
     let mut string_data = Vec::new();
     for s in &strings {
         let off = u32::try_from(string_data.len()).map_err(|_| VerifyError::InvalidSectionTable)?;
@@ -2080,7 +2783,7 @@ pub fn append_bundle_assets(
     let mut out = Vec::new();
     out.extend_from_slice(&MODULE_MAGIC);
     out.extend_from_slice(&MODULE_FORMAT_MAJOR.to_le_bytes());
-    out.extend_from_slice(&MRVM_FORMAT_MINOR.to_le_bytes());
+    out.extend_from_slice(&view.format_minor.to_le_bytes());
     out.extend_from_slice(&view.abi_fingerprint.to_le_bytes());
     out.extend_from_slice(&capabilities.0.to_le_bytes());
     out.extend_from_slice(&(sections.len() as u16).to_le_bytes());
@@ -2088,12 +2791,19 @@ pub fn append_bundle_assets(
 
     let mut cursor = dir_end;
     for (kind, data) in &sections {
-        let aligned = (cursor + 3) & !3;
+        let aligned = cursor
+            .checked_add(3)
+            .map(|c| c & !3)
+            .ok_or(VerifyError::InvalidSectionTable)?;
+        let off_u32 = u32::try_from(aligned).map_err(|_| VerifyError::InvalidSectionTable)?;
+        let len_u32 = u32::try_from(data.len()).map_err(|_| VerifyError::InvalidSectionTable)?;
         out.extend_from_slice(&(*kind as u16).to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&(aligned as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        cursor = aligned + data.len();
+        out.extend_from_slice(&off_u32.to_le_bytes());
+        out.extend_from_slice(&len_u32.to_le_bytes());
+        cursor = aligned
+            .checked_add(data.len())
+            .ok_or(VerifyError::InvalidSectionTable)?;
     }
 
     for (_, data) in &sections {

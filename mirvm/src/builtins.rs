@@ -6,7 +6,9 @@
 //! Embedded builds with tight flash budgets can start from [`crate::runtime::VmRuntime::empty`]
 //! and register only the subset of widgets and events they actually use.
 
-use mirui::__macro_support::{AppContext, NodeContext, install_app_event, install_entity_event};
+use mirui::__macro_support::{
+    AppContext, NodeContext, install_app_event_tracked, install_entity_event,
+};
 use mirui::ecs::{Entity, World};
 use mirui::input::event::contract::Event;
 use mirui::input::event::focus::FocusChanged;
@@ -35,8 +37,8 @@ use mirui_schema::widget::{WidgetId, widget_by_id};
 use crate::error::VmError;
 use crate::exec::ExecContext;
 use crate::linker::{EventBindTarget, ModuleRegistry, spawn_widget_entity};
-use crate::runtime::{VmRuntime, install_pending_effects};
-use crate::val::{Val, ValTag};
+use crate::runtime::{VmRuntime, install_pending_effects, record_app_listener};
+use crate::val::Val;
 
 /// Register all default mirui built-in widgets and events into `registry`.
 pub fn register_defaults(registry: &mut ModuleRegistry) {
@@ -494,14 +496,10 @@ fn bind_create_cell(
                         self_entity: Some(target),
                         default_model_slot: bind.default_model_slot,
                     };
-                    let parent_val = Val::entity(target.id, target.generation as u16);
+                    let parent_val = Val::from_entity(target);
                     rt.call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
                         .ok()
-                        .filter(|v| v.tag == ValTag::Entity as u8)
-                        .map(|v| Entity {
-                            id: v.data,
-                            generation: u32::from(v.flags),
-                        })
+                        .and_then(Val::as_entity)
                 })
                 .flatten();
             install_pending_effects(world);
@@ -528,14 +526,10 @@ fn bind_create_page(
                     self_entity: Some(target),
                     default_model_slot: bind.default_model_slot,
                 };
-                let parent_val = Val::entity(target.id, target.generation as u16);
+                let parent_val = Val::from_entity(target);
                 rt.call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
                     .ok()
-                    .filter(|v| v.tag == ValTag::Entity as u8)
-                    .map(|v| Entity {
-                        id: v.data,
-                        generation: u32::from(v.flags),
-                    })
+                    .and_then(Val::as_entity)
             })
             .flatten();
         install_pending_effects(world);
@@ -764,6 +758,7 @@ fn invoke_text_event_fn(
             0,
         );
     });
+    install_pending_effects(world);
 }
 
 fn bind_submitted(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
@@ -899,7 +894,9 @@ fn bind_app_started(
             }
         },
     );
-    install_app_event(world, Started::EVENT, cb);
+    if let Some(id) = install_app_event_tracked(world, Started::EVENT, cb) {
+        record_app_listener(world, bind.module_id, entity, id);
+    }
     Ok(())
 }
 
@@ -916,7 +913,9 @@ fn bind_app_resumed(
             }
         },
     );
-    install_app_event(world, Resumed::EVENT, cb);
+    if let Some(id) = install_app_event_tracked(world, Resumed::EVENT, cb) {
+        record_app_listener(world, bind.module_id, entity, id);
+    }
     Ok(())
 }
 
@@ -933,7 +932,9 @@ fn bind_app_suspended(
             }
         },
     );
-    install_app_event(world, Suspended::EVENT, cb);
+    if let Some(id) = install_app_event_tracked(world, Suspended::EVENT, cb) {
+        record_app_listener(world, bind.module_id, entity, id);
+    }
     Ok(())
 }
 
@@ -948,6 +949,8 @@ fn bind_app_quitting(
                 invoke_event_fn(world, entity, bind, [Val::UNIT; 4]);
             }
         });
-    install_app_event(world, Quit::EVENT, cb);
+    if let Some(id) = install_app_event_tracked(world, Quit::EVENT, cb) {
+        record_app_listener(world, bind.module_id, entity, id);
+    }
     Ok(())
 }

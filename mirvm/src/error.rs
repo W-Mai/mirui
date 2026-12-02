@@ -1,5 +1,7 @@
 //! Verification and runtime execution error types for `mirvm`.
 
+use core::fmt;
+
 use mirui::ui::property::schema_dispatch::PropDispatchError;
 use mirui_schema::prop::PropId;
 
@@ -13,8 +15,14 @@ pub enum VerifyError {
     ChecksumMismatch { expected: u32, actual: u32 },
     CapabilityDenied { required: u32, allowed: u32 },
     InvalidSectionTable,
+    DuplicateSection { section: u16 },
     SectionOutOfBounds { section: u16 },
     InvalidUtf8 { string_index: u16 },
+    InvalidConst { index: u16 },
+    InvalidImport { index: u16 },
+    InvalidExport { index: u16 },
+    InvalidFormatSpec { index: u16 },
+    InvalidBundleAsset { index: u16 },
     UnalignedCode { fn_index: u16 },
     InvalidOpcode { fn_index: u16, pc: u32, opcode: u8 },
     JumpOutOfBounds { fn_index: u16, pc: u32, target: u16 },
@@ -29,7 +37,132 @@ pub enum VerifyError {
     InvalidPropId { fn_index: u16, prop_id: u16 },
     InvalidModelField { model_index: u16, field_index: u16 },
     InvalidBlueprint,
+    BlueprintCycle { index: u16 },
+    LimitExceeded(&'static str),
 }
+
+impl fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Truncated => f.write_str("MRVM module is truncated"),
+            Self::BadMagic => f.write_str("invalid MRVM magic header"),
+            Self::UnsupportedVersion { major, minor } => {
+                write!(f, "unsupported MRVM version {major}.{minor}")
+            }
+            Self::AbiFingerprintMismatch { expected, found } => write!(
+                f,
+                "schema ABI fingerprint mismatch (expected 0x{expected:016x}, found 0x{found:016x})"
+            ),
+            Self::ChecksumMismatch { expected, actual } => write!(
+                f,
+                "MRVM CRC32 mismatch (expected 0x{expected:08x}, actual 0x{actual:08x})"
+            ),
+            Self::CapabilityDenied { required, allowed } => write!(
+                f,
+                "MRVM capability denied (required 0x{required:08x}, allowed 0x{allowed:08x})"
+            ),
+            Self::InvalidSectionTable => f.write_str("invalid MRVM section table"),
+            Self::DuplicateSection { section } => {
+                write!(f, "duplicate MRVM section kind {section}")
+            }
+            Self::SectionOutOfBounds { section } => {
+                write!(f, "MRVM section {section} out of bounds")
+            }
+            Self::InvalidUtf8 { string_index } => {
+                write!(f, "invalid UTF-8 string at index {string_index}")
+            }
+            Self::InvalidConst { index } => {
+                write!(f, "disallowed or malformed constant at index {index}")
+            }
+            Self::InvalidImport { index } => write!(f, "invalid import entry at index {index}"),
+            Self::InvalidExport { index } => write!(f, "invalid export entry at index {index}"),
+            Self::InvalidFormatSpec { index } => {
+                write!(f, "invalid format spec at index {index}")
+            }
+            Self::InvalidBundleAsset { index } => {
+                write!(f, "invalid bundle asset entry at index {index}")
+            }
+            Self::UnalignedCode { fn_index } => {
+                write!(f, "unaligned bytecode in function {fn_index}")
+            }
+            Self::InvalidOpcode {
+                fn_index,
+                pc,
+                opcode,
+            } => write!(f, "invalid opcode 0x{opcode:02x} at fn {fn_index} pc {pc}"),
+            Self::JumpOutOfBounds {
+                fn_index,
+                pc,
+                target,
+            } => write!(
+                f,
+                "jump target {target} out of bounds at fn {fn_index} pc {pc}"
+            ),
+            Self::StackOverflow { fn_index, depth } => {
+                write!(
+                    f,
+                    "stack depth {depth} exceeds limit in function {fn_index}"
+                )
+            }
+            Self::StackUnderflow { fn_index, pc } => {
+                write!(f, "stack underflow at fn {fn_index} pc {pc}")
+            }
+            Self::LocalOutOfBounds { fn_index, local } => {
+                write!(
+                    f,
+                    "local index {local} out of bounds in function {fn_index}"
+                )
+            }
+            Self::ConstOutOfBounds { fn_index, index } => {
+                write!(
+                    f,
+                    "constant index {index} out of bounds in function {fn_index}"
+                )
+            }
+            Self::FunctionOutOfBounds { fn_index, target } => {
+                write!(
+                    f,
+                    "call target {target} out of bounds in function {fn_index}"
+                )
+            }
+            Self::ImportOutOfBounds { fn_index, index } => {
+                write!(
+                    f,
+                    "import index {index} out of bounds in function {fn_index}"
+                )
+            }
+            Self::FormatSpecOutOfBounds { fn_index, index } => {
+                write!(
+                    f,
+                    "format spec index {index} out of bounds in function {fn_index}"
+                )
+            }
+            Self::BlueprintOutOfBounds { fn_index, index } => {
+                write!(
+                    f,
+                    "blueprint index {index} out of bounds in function {fn_index}"
+                )
+            }
+            Self::InvalidPropId { fn_index, prop_id } => {
+                write!(f, "invalid property id {prop_id} in function {fn_index}")
+            }
+            Self::InvalidModelField {
+                model_index,
+                field_index,
+            } => write!(
+                f,
+                "invalid model field ({model_index}, {field_index}) in MRVM schema"
+            ),
+            Self::InvalidBlueprint => f.write_str("invalid MRVM UI blueprint"),
+            Self::BlueprintCycle { index } => {
+                write!(f, "cyclic reactive walk blueprint at index {index}")
+            }
+            Self::LimitExceeded(what) => write!(f, "MRVM verifier limit exceeded: {what}"),
+        }
+    }
+}
+
+impl core::error::Error for VerifyError {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -57,7 +190,45 @@ pub enum VmError {
     InvalidEntity,
     UnsupportedWidget { widget_id: u16 },
     AssetLoadFailed,
+    ResourceLimitExceeded,
+    Reentrancy,
 }
+
+impl fmt::Display for VmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Container => f.write_str("invalid MIRX container"),
+            Self::MissingModuleChunk => f.write_str("MIRX container has no MODULE chunk"),
+            Self::Verify(err) => write!(f, "module verification failed: {err}"),
+            Self::ModuleNotFound => f.write_str("VM module not found"),
+            Self::FunctionNotFound => f.write_str("VM function or compose entry not found"),
+            Self::ModelSlotNotFound => f.write_str("VM model slot not found"),
+            Self::ImportNotLinked { index } => write!(f, "unlinked import at index {index}"),
+            Self::AmbiguousImport => f.write_str("ambiguous compose import across modules"),
+            Self::OutOfFuel => f.write_str("VM execution fuel budget exhausted"),
+            Self::StackOverflow => f.write_str("VM operand stack overflow"),
+            Self::StackUnderflow => f.write_str("VM operand stack underflow"),
+            Self::CallDepthExceeded => f.write_str("VM call depth exceeded"),
+            Self::TempArenaExhausted => f.write_str("VM temporary arena exhausted"),
+            Self::ScratchBufferOverflow => f.write_str("VM scratch buffer overflow"),
+            Self::DivisionByZero => f.write_str("VM division by zero"),
+            Self::TypeMismatch => f.write_str("VM value type mismatch"),
+            Self::InvalidLocal { index } => write!(f, "invalid VM local index {index}"),
+            Self::InvalidField { index } => write!(f, "invalid VM field index {index}"),
+            Self::InvalidProp(prop) => write!(f, "invalid property {prop:?}"),
+            Self::PropDispatch(err) => write!(f, "property dispatch error: {err:?}"),
+            Self::InvalidEntity => f.write_str("invalid or unowned target entity"),
+            Self::UnsupportedWidget { widget_id } => {
+                write!(f, "unsupported widget id {widget_id}")
+            }
+            Self::AssetLoadFailed => f.write_str("failed to mount bundled module asset"),
+            Self::ResourceLimitExceeded => f.write_str("VM per-module resource limit exceeded"),
+            Self::Reentrancy => f.write_str("re-entrant VmRuntime mutation is not allowed"),
+        }
+    }
+}
+
+impl core::error::Error for VmError {}
 
 impl From<VerifyError> for VmError {
     fn from(value: VerifyError) -> Self {

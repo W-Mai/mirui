@@ -4,7 +4,6 @@ use std::time::Instant;
 use mirui::prelude::*;
 use mirui::ui::IdMap;
 use mirui::ui::widgets::Text;
-use mirvm::hot_reload::HotReloader;
 use mirvm::linker::HostComposeBridge;
 use mirvm::runtime::VmRuntime;
 
@@ -228,51 +227,58 @@ fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
     "#;
     std::fs::write(&src_path, v1).expect("write v1");
 
-    let out_v1 = mircc::compile_file(&src_path, &Default::default()).expect("compile v1");
-    let bump_fn = out_v1.summary.models[0].methods[0].fn_idx;
+    use mirvm::{MirvmAppExt, ModuleResourcesPlugin, mount};
+    use std::cell::RefCell;
+
+    let sync_log: Rc<RefCell<Vec<mirvm::ModuleSyncEvent>>> = Rc::new(RefCell::new(Vec::new()));
+    let sync_log_cb = Rc::clone(&sync_log);
+    let src_for_loader = src_path.clone();
 
     let mut app = App::headless(200, 80);
+    app.add_plugin(
+        ModuleResourcesPlugin::new()
+            .with_byte_loader(move |token| {
+                if token != "hot_mod" {
+                    return None;
+                }
+                let out = match mircc::compile_file(&src_for_loader, &Default::default()) {
+                    Ok(o) => o,
+                    Err(e) => return Some(Err(e.to_string())),
+                };
+                Some(
+                    mirvm::ModulePackage::new(out.mrvm_bytes)
+                        .encode_mirx()
+                        .map_err(|e| e.to_string()),
+                )
+            })
+            .watch_file("hot_mod", &src_path)
+            .on_sync(move |ev| sync_log_cb.borrow_mut().push(ev.clone())),
+    );
     let root = app.spawn_root().id();
-    let module_id =
-        VmRuntime::instantiate_module(&mut app.world, &load_mrvm_mod(out_v1.mrvm_bytes))
-            .expect("load v1");
-    VmRuntime::mount(&mut app.world, root, module_id, "view", &[]).expect("mount v1");
+    app.compose(root, mount("hot_mod::view"));
     app.step();
+
+    let module_id = app.module_id("hot_mod").expect("hot_mod loaded");
+    let slot_id = app
+        .module_model_slot(module_id, "State")
+        .expect("State slot");
 
     // Mutate state to 9
     for _ in 0..9 {
-        VmRuntime::call(
-            &mut app.world,
-            module_id,
-            mirvm::runtime::FnId(bump_fn),
-            &[],
-        )
-        .expect("bump");
+        app.call_model_method(module_id, slot_id, "bump", &[])
+            .expect("bump");
     }
     mirui::core::reactive::flush_signal_dirty(&mut app.world);
 
-    let mut reloader = HotReloader::new();
-    reloader.watch_source(module_id, &src_path, |p| {
-        let out = mircc::compile_file(p, &Default::default()).map_err(|e| e.to_string())?;
-        mirvm::ModulePackage::new(out.mrvm_bytes)
-            .encode_mirx()
-            .map_err(|e| e.to_string())
-    });
-
-    // No change yet -> 0 reloads
-    let r0 = reloader.poll(&mut app.world);
-    assert!(r0.reloaded.is_empty() && r0.errors.is_empty());
-
-    // Edit file to v2 with a different length + prefix and measure reload latency
+    // Edit file to v2 with a different length + prefix and trigger reload
     let v2 = v1.replace("v1:{:02}", "v2-hot:{:02}");
     std::fs::write(&src_path, v2).expect("write v2");
 
     let t0 = Instant::now();
-    let r1 = reloader.poll(&mut app.world);
-    let elapsed = t0.elapsed();
-    assert_eq!(r1.reloaded, vec![module_id]);
-    assert!(r1.errors.is_empty());
+    app.reload_module_token("hot_mod")
+        .expect("schedule reload v2");
     app.step();
+    let elapsed = t0.elapsed();
 
     let status_entity = app
         .world
@@ -290,10 +296,14 @@ fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
     assert!(elapsed.as_millis() < 250, "reload took {:?}", elapsed);
 
     // Invalid edit (unsafe denylist) reports error cleanly and preserves UI + state!
+    sync_log.borrow_mut().clear();
     std::fs::write(&src_path, "pub fn bad() { unsafe {} }").expect("write invalid");
-    let r2 = reloader.poll(&mut app.world);
-    assert!(r2.reloaded.is_empty());
-    assert_eq!(r2.errors.len(), 1);
+    let _ = app.reload_module_token("hot_mod");
+    app.step();
+    assert!(
+        sync_log.borrow().iter().any(|ev| ev.error.is_some()),
+        "denylist error must be reported via on_sync"
+    );
     assert_eq!(
         app.world
             .get::<Text>(status_entity)
@@ -440,7 +450,7 @@ fn cross_module_compose_call_forwards_runtime_arguments() {
     let consumer_id = app
         .instantiate_module(&load_mrvm_mod(consumer.mrvm_bytes))
         .expect("load consumer");
-    app.mount_module(root, consumer_id, "consumer_root", &[])
+    VmRuntime::mount(&mut app.world, root, consumer_id, "consumer_root", &[])
         .expect("mount consumer");
     app.step();
 
@@ -464,9 +474,8 @@ fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {
         .expect("package mirx")
 }
 
-fn load_mrvm_mod(mrvm: Vec<u8>) -> mirvm::MirxModule {
-    mirvm::MirxModule::from_mirx_owned(Rc::from(pack_mirx(mrvm)), &mirvm::VerifyLimits::default())
-        .expect("valid mirx module")
+fn load_mrvm_mod(mrvm: Vec<u8>) -> mirvm::Module {
+    mirvm::Module::from_mirx(pack_mirx(mrvm)).expect("valid mirx module")
 }
 
 // --- Phase 5: Unified MirxModule Resource Architecture, Namespaces & In-Place Reload ---
@@ -474,8 +483,8 @@ fn load_mrvm_mod(mrvm: Vec<u8>) -> mirvm::MirxModule {
 #[test]
 fn mirx_module_probe_and_non_ui_model_module_lifecycle() {
     use mirui::core::resource::ResourceManager;
-    use mirvm::runtime::{FnId, MirvmAppExt};
-    use mirvm::{MirxModule, MirxModuleLoader, ModuleResourcesPlugin};
+    use mirvm::runtime::MirvmAppExt;
+    use mirvm::{Module, ModuleLoader, ModuleResourcesPlugin};
     use std::cell::Cell;
 
     let opts = mircc::CompileOptions {
@@ -519,7 +528,7 @@ fn mirx_module_probe_and_non_ui_model_module_lifecycle() {
 
     // Probe without instantiating: confirms non-UI module is valid & introspectable!
     let v1_mirx = pack_mirx(v1.mrvm_bytes);
-    let probed = MirxModule::probe_mirx(&v1_mirx).expect("probe pure-model mirx");
+    let probed = Module::probe_mirx(&v1_mirx).expect("probe pure-model mirx");
     assert_eq!(probed.module_name.as_deref(), Some("engine_logic"));
     assert!(
         !probed.has_ui(),
@@ -537,7 +546,7 @@ fn mirx_module_probe_and_non_ui_model_module_lifecycle() {
         let b1 = Rc::clone(&b1);
         let b2 = Rc::clone(&b2);
         let rev_loader = Rc::clone(&rev_loader);
-        modules.add_probed_loader(MirxModuleLoader::new(move |token| {
+        modules.add_probed_loader(ModuleLoader::new(move |token| {
             if token != "engine_logic" {
                 return None;
             }
@@ -548,10 +557,10 @@ fn mirx_module_probe_and_non_ui_model_module_lifecycle() {
         }));
     }));
 
-    // Probe through ResourceManager<MirxModule> before instantiation.
+    // Probe through ResourceManager<Module> before instantiation.
     let meta = app
         .world
-        .resource::<ResourceManager<MirxModule>>()
+        .resource::<ResourceManager<Module>>()
         .unwrap()
         .probe("engine_logic")
         .expect("probe via manager");
@@ -559,35 +568,44 @@ fn mirx_module_probe_and_non_ui_model_module_lifecycle() {
     assert!(meta.has_model("EngineState"));
 
     let mod_id = app
-        .module_id_for_token("engine_logic")
+        .module_id("engine_logic")
         .expect("instantiate non-UI module");
-    let slot_id = app.module_model_slot(mod_id, 0).expect("EngineState slot");
-    assert_eq!(app.read_model_field(slot_id, 0), Ok(mirvm::Val::i32(1000)));
+    let slot_id = app
+        .module_model_slot(mod_id, "EngineState")
+        .expect("EngineState slot");
+    assert_eq!(
+        app.read_model_field(slot_id, "rpm"),
+        Ok(mirvm::Val::i32(1000))
+    );
 
-    let boost_v1 = FnId(v1.summary.models[0].methods[0].fn_idx);
-    app.call_module(mod_id, boost_v1, &[mirvm::Val::i32(500)])
+    app.call_model_method(mod_id, slot_id, "boost", &[mirvm::Val::i32(500)])
         .expect("boost v1");
-    assert_eq!(app.read_model_field(slot_id, 0), Ok(mirvm::Val::i32(1500)));
+    assert_eq!(
+        app.read_model_field(slot_id, "rpm"),
+        Ok(mirvm::Val::i32(1500))
+    );
 
-    // Trigger hot reload through ResourceManager<MirxModule>::reload(token).
+    // Trigger hot reload through ResourceManager<Module>::reload(token).
     rev.set(1);
-    app.world
-        .resource::<ResourceManager<MirxModule>>()
-        .unwrap()
-        .reload("engine_logic")
+    app.reload_module_token("engine_logic")
         .expect("schedule reload");
     app.step();
 
     // Preserved `rpm = 1500` + migrated new default field `gear = 3`!
-    assert_eq!(app.read_model_field(slot_id, 0), Ok(mirvm::Val::i32(1500)));
-    assert_eq!(app.read_model_field(slot_id, 1), Ok(mirvm::Val::i32(3)));
+    assert_eq!(
+        app.read_model_field(slot_id, "rpm"),
+        Ok(mirvm::Val::i32(1500))
+    );
+    assert_eq!(
+        app.read_model_field(slot_id, "gear"),
+        Ok(mirvm::Val::i32(3))
+    );
 }
 
 #[test]
 fn module_resources_plugin_declarative_compose_and_failed_reload_preserves_state() {
-    use mirui::core::resource::ResourceManager;
-    use mirvm::runtime::{FnId, MirvmAppExt};
-    use mirvm::{MirxModule, MirxModuleLoader, ModuleResourcesPlugin, mount};
+    use mirvm::runtime::MirvmAppExt;
+    use mirvm::{ModuleLoader, ModuleResourcesPlugin, mount};
     use std::cell::Cell;
 
     let opts = mircc::CompileOptions {
@@ -641,7 +659,7 @@ fn module_resources_plugin_declarative_compose_and_failed_reload_preserves_state
         let bad = Rc::clone(&bad);
         let b2 = Rc::clone(&b2);
         let phase_loader = Rc::clone(&phase_loader);
-        modules.add_probed_loader(MirxModuleLoader::new(move |token| {
+        modules.add_probed_loader(ModuleLoader::new(move |token| {
             if token != "pkg" {
                 return None;
             }
@@ -674,27 +692,24 @@ fn module_resources_plugin_declarative_compose_and_failed_reload_preserves_state
     };
     assert_eq!(read_txt(&app).as_deref(), Some("v1:10"));
 
-    let mod_id = app.module_id_for_token("pkg").expect("pkg module_id");
-    let inc_fn = FnId(v1.summary.models[0].methods[0].fn_idx);
-    app.call_module(mod_id, inc_fn, &[]).expect("inc");
+    let mod_id = app.module_id("pkg").expect("pkg module_id");
+    let slot_id = app
+        .module_model_slot(mod_id, "Counter")
+        .expect("Counter slot");
+    app.call_model_method(mod_id, slot_id, "inc", &[])
+        .expect("inc");
     app.step();
     assert_eq!(read_txt(&app).as_deref(), Some("v1:11"));
 
     // Corrupt reload: ResourceManager keeps cached v1 and UI/state remain untouched!
     phase.set(1);
-    app.world
-        .resource::<ResourceManager<MirxModule>>()
-        .unwrap()
-        .reload("pkg")
-        .expect("schedule bad reload");
+    app.reload_module_token("pkg").expect("schedule bad reload");
     app.step();
     assert_eq!(read_txt(&app).as_deref(), Some("v1:11"));
 
-    // Valid v2 reload: ResourceManager publishes v2 -> ModuleResourcesPlugin hot-reloads in place!
+    // Valid v2 reload: ResourceManager::reload auto-clears failed state and publishes v2!
     phase.set(2);
-    let mgr = app.world.resource::<ResourceManager<MirxModule>>().unwrap();
-    mgr.clear_failed("pkg");
-    mgr.reload("pkg").expect("schedule v2 reload");
+    app.reload_module_token("pkg").expect("schedule v2 reload");
     app.step();
     assert_eq!(read_txt(&app).as_deref(), Some("v2:11"));
 }
@@ -802,7 +817,7 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
     let consumer_id = app
         .instantiate_module(&load_mrvm_mod(consumer_qualified.mrvm_bytes))
         .expect("load consumer");
-    app.mount_module(root, consumer_id, "combined", &[])
+    VmRuntime::mount(&mut app.world, root, consumer_id, "combined", &[])
         .expect("mount qualified consumer");
     app.step();
 
@@ -820,7 +835,7 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
         .instantiate_module(&load_mrvm_mod(consumer_ambiguous.mrvm_bytes))
         .expect("load bad consumer");
     assert_eq!(
-        app.mount_module(root, bad_id, "bad_combined", &[]),
+        VmRuntime::mount(&mut app.world, root, bad_id, "bad_combined", &[]),
         Err(VmError::AmbiguousImport)
     );
 
@@ -855,7 +870,7 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
 fn same_module_multi_instance_isolation_via_instance_target() {
     use mirvm::error::VmError;
     use mirvm::mount;
-    use mirvm::runtime::{FnId, MirvmAppExt};
+    use mirvm::runtime::MirvmAppExt;
 
     let compiled = mircc::compile_str(
         r#"
@@ -877,7 +892,6 @@ fn same_module_multi_instance_isolation_via_instance_target() {
         },
     )
     .expect("compile counter");
-    let add_fn = FnId(compiled.summary.models[0].methods[0].fn_idx);
     let mirx_mod = load_mrvm_mod(compiled.mrvm_bytes);
 
     let mut app = App::headless(200, 80);
@@ -894,9 +908,11 @@ fn same_module_multi_instance_isolation_via_instance_target() {
     // Instance targets `(m1, "view")` & `(m2, "view")` mount cleanly with isolated state!
     let e1 = app.compose(root, mount((m1, "view")));
     let e2 = app.compose(root, mount((m2, "view")));
-    app.call_module(m1, add_fn, &[mirvm::Val::i32(41)])
+    let s1 = app.module_model_slot(m1, "Counter").expect("m1 Counter");
+    let s2 = app.module_model_slot(m2, "Counter").expect("m2 Counter");
+    app.call_model_method(m1, s1, "add", &[mirvm::Val::i32(41)])
         .expect("add m1");
-    app.call_module(m2, add_fn, &[mirvm::Val::i32(6)])
+    app.call_model_method(m2, s2, "add", &[mirvm::Val::i32(6)])
         .expect("add m2");
     app.step();
 
@@ -1056,7 +1072,7 @@ fn bindgen_emits_uiscope_typed_compose_and_removes_legacy_into_id() {
     assert!(bind.contains("pub fn from_mirx<"));
     assert!(bind.contains("pub fn from_handle<"));
     assert!(bind.contains("app.instantiate_module(module)"));
-    assert!(bind.contains("app.call_module("));
+    assert!(bind.contains("app.call_model_method("));
     assert!(!bind.contains("mount_mirx_into_id"));
     assert!(!bind.contains("_into_id"));
 }

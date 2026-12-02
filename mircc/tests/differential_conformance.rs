@@ -410,10 +410,7 @@ fn diff_security_tamper_fuel_and_dual_app_isolation() {
     let mut tampered = compiled_mirx.clone();
     let last = tampered.len() - 1;
     tampered[last] ^= 0x5a;
-    assert!(
-        mirvm::MirxModule::from_mirx_owned(Rc::from(tampered), &mirvm::VerifyLimits::default())
-            .is_err()
-    );
+    assert!(mirvm::Module::from_mirx(tampered).is_err());
 
     // 2. Infinite loop compiled from Rust `while true {}` hits Fuel limit gracefully
     let spin_src = r#"
@@ -472,7 +469,6 @@ fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {
         .expect("package mirx")
 }
 
-fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::MirxModule {
-    mirvm::MirxModule::from_mirx_owned(bytes, &mirvm::VerifyLimits::default())
-        .expect("valid mirx module")
+fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::Module {
+    mirvm::Module::from_mirx(bytes).expect("valid mirx module")
 }

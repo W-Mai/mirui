@@ -1,8 +1,8 @@
 #![cfg(feature = "std")]
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use mirui::app::App;
 use mirui::core::i18n::{I18n, Locale};
@@ -24,14 +24,22 @@ use mirvm::val::{ScratchBuf, TempArena, Val};
 
 struct CountingAlloc;
 
-static TRACK_ALLOCS: AtomicBool = AtomicBool::new(false);
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static TRACK_ALLOCS: Cell<bool> = const { Cell::new(false) };
+    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
+}
+
+fn record_alloc() {
+    let _ = TRACK_ALLOCS.try_with(|tracking| {
+        if tracking.get() {
+            let _ = ALLOC_COUNT.try_with(|count| count.set(count.get() + 1));
+        }
+    });
+}
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if TRACK_ALLOCS.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
+        record_alloc();
         unsafe { System.alloc(layout) }
     }
 
@@ -40,9 +48,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if TRACK_ALLOCS.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
+        record_alloc();
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -51,11 +57,11 @@ unsafe impl GlobalAlloc for CountingAlloc {
 static GLOBAL_ALLOC: CountingAlloc = CountingAlloc;
 
 fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    TRACK_ALLOCS.store(true, Ordering::SeqCst);
+    ALLOC_COUNT.with(|c| c.set(0));
+    TRACK_ALLOCS.with(|t| t.set(true));
     let result = f();
-    TRACK_ALLOCS.store(false, Ordering::SeqCst);
-    (result, ALLOC_COUNT.load(Ordering::SeqCst))
+    TRACK_ALLOCS.with(|t| t.set(false));
+    (result, ALLOC_COUNT.with(Cell::get))
 }
 
 fn text_of(world: &mirui::ecs::World, entity: Entity) -> Option<String> {
@@ -605,7 +611,7 @@ fn atomic_hot_reload_preserves_state_and_rolls_back_on_error() {
     // 1. Corrupted reload MUST fail atomically without touching UI or state.
     let bad_bytes: Rc<[u8]> = Rc::from(b"NOT_A_MIRX_FILE".as_slice());
     assert!(
-        mirvm::MirxModule::from_mirx_owned(bad_bytes, &mirvm::VerifyLimits::default())
+        mirvm::Module::from_mirx(bad_bytes)
             .and_then(|m| VmRuntime::reload_module(&mut app.world, module_id, &m))
             .is_err()
     );
@@ -1087,9 +1093,9 @@ fn module_package_bundles_mrvm_and_mirx_assets_independently_of_mircc() {
     let font_bytes = include_bytes!("../../src/render/font/assets/default.mirx");
     let font = mirx::font::Font::from_mirx(font_bytes).expect("Font::from_mirx");
     let bundled_mirx = ModulePackage::new(raw_mrvm)
-        .add_i18n("en-US", "pkg.title", "Standalone Bundle")
-        .add_font("pkg_font", 8, font)
-        .add_image_rgba("pkg_img", 2, 2, vec![0xee; 2 * 2 * 4])
+        .with_i18n(Locale::EnUs, "pkg.title", "Standalone Bundle")
+        .with_font("pkg_font", 8, font)
+        .with_image_rgba("pkg_img", 2, 2, vec![0xee; 2 * 2 * 4])
         .encode_mirx()
         .expect("package bundled mirx");
 
@@ -1113,7 +1119,6 @@ fn module_package_bundles_mrvm_and_mirx_assets_independently_of_mircc() {
     assert_eq!(res.as_i32(), Ok(42));
 }
 
-fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::MirxModule {
-    mirvm::MirxModule::from_mirx_owned(bytes, &mirvm::VerifyLimits::default())
-        .expect("valid mirx module")
+fn load_mirx_mod(bytes: Rc<[u8]>) -> mirvm::Module {
+    mirvm::Module::from_mirx(bytes).expect("valid mirx module")
 }

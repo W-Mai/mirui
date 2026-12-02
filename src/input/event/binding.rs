@@ -188,7 +188,34 @@ pub fn install_app_event<E>(
     E::Source: super::contract::AppEventSource,
     <E::Route as super::contract::EventRoute>::Decision: super::listeners::ListenerDecision,
 {
-    if let Err(error) = super::runtime::install_app(world, key, callback) {
-        crate::warn!(target: "mirui::event::install", "app event binding skipped: {:?}", error);
+    let _ = install_app_event_tracked(world, key, callback);
+}
+
+/// Install an app-level notification binding and return its [`super::listeners::ListenerId`]
+/// so dynamic runtimes (such as `mirvm`) can uninstall it on hot-reload or unload.
+#[doc(hidden)]
+pub fn install_app_event_tracked<E>(
+    world: &mut World,
+    key: EventKey<E>,
+    callback: EventCallback<E, super::callback::AppContext>,
+) -> Option<super::listeners::ListenerId>
+where
+    E: Event<Options = ()>,
+    E::Route: super::contract::AppRoute,
+    E::Source: super::contract::AppEventSource,
+    <E::Route as super::contract::EventRoute>::Decision: super::listeners::ListenerDecision,
+{
+    match super::runtime::install_app(world, key, callback) {
+        Ok(id) => Some(id),
+        Err(error) => {
+            crate::warn!(target: "mirui::event::install", "app event binding skipped: {:?}", error);
+            None
+        }
     }
+}
+
+/// Remove a previously installed event listener by [`super::listeners::ListenerId`].
+#[doc(hidden)]
+pub fn remove_event_listener(world: &World, id: super::listeners::ListenerId) -> bool {
+    super::runtime::remove_listener(world, id)
 }

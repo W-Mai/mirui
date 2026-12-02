@@ -192,7 +192,7 @@ pub mod __macro_support {
     };
     pub use crate::input::event::binding::{
         EntityEventBindings, EntityInstallRoute, EventBinding, install_app_event,
-        install_entity_event,
+        install_app_event_tracked, install_entity_event, remove_event_listener,
     };
     pub use crate::input::event::callback::{
         AppContext, CallbackContext, CallbackInvocation, EntityContext, EventCallback, NodeContext,
@@ -293,8 +293,8 @@ pub mod prelude {
     pub use crate::ui::{WidgetMut, property};
 
     pub use mirui_macros::{
-        animate, com, component, compose, event, model, module, path, resource, scene, style,
-        system, timer, trace_fn, trace_span, ui, view,
+        animate, com, component, compose, event, model, path, scene, style, system, timer,
+        trace_fn, trace_span, ui, view,
     };
 
     /// Surface integration — picking and wiring a backend.

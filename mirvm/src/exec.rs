@@ -85,19 +85,13 @@ pub(crate) fn exec_function(
         return Err(VmError::CallDepthExceeded);
     }
 
-    let (hdr, code_start, code_len, module_bytes_rc) = {
+    let (hdr, module) = {
         let loaded = rt.get_module(module_id).ok_or(VmError::ModuleNotFound)?;
         let view = loaded.view();
         let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
-        (
-            hdr,
-            hdr.code_offset as usize,
-            hdr.code_len as usize,
-            alloc::rc::Rc::clone(&loaded.mrvm_bytes),
-        )
+        (hdr, loaded.module.clone())
     };
-    let view = crate::format::verify_module_unchecked_slice(&module_bytes_rc);
-    let _ = (code_start, code_len);
+    let view = module.view().ok_or(VmError::ModuleNotFound)?;
     let code = view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
     let inst_count = code.len() / 4;
 
@@ -153,78 +147,173 @@ pub(crate) fn exec_function(
                 frame.locals[idx] = frame.pop()?;
             }
             Op::Add => {
-                let b = frame.pop()?.as_i32()?;
-                let a = frame.pop()?.as_i32()?;
-                frame.push(Val::i32(a.wrapping_add(b)))?;
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                match (a.tag_enum(), b.tag_enum()) {
+                    (Some(ValTag::I32), Some(ValTag::I32)) => {
+                        frame.push(Val::i32(a.as_i32()?.wrapping_add(b.as_i32()?)))?;
+                    }
+                    (Some(ValTag::U32), Some(ValTag::U32)) => {
+                        frame.push(Val::u32(a.data.wrapping_add(b.data)))?;
+                    }
+                    _ => return Err(VmError::TypeMismatch),
+                }
             }
             Op::Sub => {
-                let b = frame.pop()?.as_i32()?;
-                let a = frame.pop()?.as_i32()?;
-                frame.push(Val::i32(a.wrapping_sub(b)))?;
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                match (a.tag_enum(), b.tag_enum()) {
+                    (Some(ValTag::I32), Some(ValTag::I32)) => {
+                        frame.push(Val::i32(a.as_i32()?.wrapping_sub(b.as_i32()?)))?;
+                    }
+                    (Some(ValTag::U32), Some(ValTag::U32)) => {
+                        frame.push(Val::u32(a.data.wrapping_sub(b.data)))?;
+                    }
+                    _ => return Err(VmError::TypeMismatch),
+                }
             }
             Op::Mul => {
-                let b = frame.pop()?.as_i32()?;
-                let a = frame.pop()?.as_i32()?;
-                frame.push(Val::i32(a.wrapping_mul(b)))?;
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                match (a.tag_enum(), b.tag_enum()) {
+                    (Some(ValTag::I32), Some(ValTag::I32)) => {
+                        frame.push(Val::i32(a.as_i32()?.wrapping_mul(b.as_i32()?)))?;
+                    }
+                    (Some(ValTag::U32), Some(ValTag::U32)) => {
+                        frame.push(Val::u32(a.data.wrapping_mul(b.data)))?;
+                    }
+                    _ => return Err(VmError::TypeMismatch),
+                }
             }
             Op::Div => {
-                let b = frame.pop()?.as_i32()?;
-                if b == 0 {
-                    return Err(VmError::DivisionByZero);
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                match (a.tag_enum(), b.tag_enum()) {
+                    (Some(ValTag::I32), Some(ValTag::I32)) => {
+                        let bv = b.as_i32()?;
+                        if bv == 0 {
+                            return Err(VmError::DivisionByZero);
+                        }
+                        frame.push(Val::i32(a.as_i32()?.wrapping_div(bv)))?;
+                    }
+                    (Some(ValTag::U32), Some(ValTag::U32)) => {
+                        if b.data == 0 {
+                            return Err(VmError::DivisionByZero);
+                        }
+                        frame.push(Val::u32(a.data / b.data))?;
+                    }
+                    _ => return Err(VmError::TypeMismatch),
                 }
-                let a = frame.pop()?.as_i32()?;
-                frame.push(Val::i32(a.wrapping_div(b)))?;
             }
             Op::Mod => {
-                let b = frame.pop()?.as_i32()?;
-                if b == 0 {
-                    return Err(VmError::DivisionByZero);
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                match (a.tag_enum(), b.tag_enum()) {
+                    (Some(ValTag::I32), Some(ValTag::I32)) => {
+                        let bv = b.as_i32()?;
+                        if bv == 0 {
+                            return Err(VmError::DivisionByZero);
+                        }
+                        frame.push(Val::i32(a.as_i32()?.wrapping_rem(bv)))?;
+                    }
+                    (Some(ValTag::U32), Some(ValTag::U32)) => {
+                        if b.data == 0 {
+                            return Err(VmError::DivisionByZero);
+                        }
+                        frame.push(Val::u32(a.data % b.data))?;
+                    }
+                    _ => return Err(VmError::TypeMismatch),
                 }
-                let a = frame.pop()?.as_i32()?;
-                frame.push(Val::i32(a.wrapping_rem(b)))?;
             }
             Op::Neg => {
                 let v = frame.pop()?;
                 match v.tag_enum() {
                     Some(ValTag::I32) => frame.push(Val::i32(v.as_i32()?.wrapping_neg()))?,
-                    Some(ValTag::Fixed) => frame.push(Val::fixed(Fixed::ZERO - v.as_fixed()?))?,
+                    Some(ValTag::Fixed) => {
+                        let bits = v.as_fixed()?.to_bits().wrapping_neg();
+                        frame.push(Val::fixed(Fixed::from_bits(bits)))?;
+                    }
                     _ => return Err(VmError::TypeMismatch),
                 }
             }
             Op::BitAnd => {
-                let b = frame.pop()?.as_i32()?;
-                let a = frame.pop()?.as_i32()?;
-                frame.push(Val::i32(a & b))?;
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                match (a.tag_enum(), b.tag_enum()) {
+                    (Some(ValTag::I32), Some(ValTag::I32)) => {
+                        frame.push(Val::i32(a.as_i32()? & b.as_i32()?))?;
+                    }
+                    (Some(ValTag::U32), Some(ValTag::U32)) => {
+                        frame.push(Val::u32(a.data & b.data))?;
+                    }
+                    _ => return Err(VmError::TypeMismatch),
+                }
             }
             Op::BitOr => {
-                let b = frame.pop()?.as_i32()?;
-                let a = frame.pop()?.as_i32()?;
-                frame.push(Val::i32(a | b))?;
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                match (a.tag_enum(), b.tag_enum()) {
+                    (Some(ValTag::I32), Some(ValTag::I32)) => {
+                        frame.push(Val::i32(a.as_i32()? | b.as_i32()?))?;
+                    }
+                    (Some(ValTag::U32), Some(ValTag::U32)) => {
+                        frame.push(Val::u32(a.data | b.data))?;
+                    }
+                    _ => return Err(VmError::TypeMismatch),
+                }
             }
             Op::BitXor => {
-                let b = frame.pop()?.as_i32()?;
-                let a = frame.pop()?.as_i32()?;
-                frame.push(Val::i32(a ^ b))?;
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                match (a.tag_enum(), b.tag_enum()) {
+                    (Some(ValTag::I32), Some(ValTag::I32)) => {
+                        frame.push(Val::i32(a.as_i32()? ^ b.as_i32()?))?;
+                    }
+                    (Some(ValTag::U32), Some(ValTag::U32)) => {
+                        frame.push(Val::u32(a.data ^ b.data))?;
+                    }
+                    _ => return Err(VmError::TypeMismatch),
+                }
             }
             Op::Shl => {
-                let b = frame.pop()?.as_i32()? as u32;
-                let a = frame.pop()?.as_i32()?;
-                frame.push(Val::i32(a.wrapping_shl(b)))?;
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                let shift = match b.tag_enum() {
+                    Some(ValTag::I32 | ValTag::U32) => b.data,
+                    _ => return Err(VmError::TypeMismatch),
+                };
+                match a.tag_enum() {
+                    Some(ValTag::I32) => frame.push(Val::i32(a.as_i32()?.wrapping_shl(shift)))?,
+                    Some(ValTag::U32) => frame.push(Val::u32(a.data.wrapping_shl(shift)))?,
+                    _ => return Err(VmError::TypeMismatch),
+                }
             }
             Op::Shr => {
-                let b = frame.pop()?.as_i32()? as u32;
-                let a = frame.pop()?.as_i32()?;
-                frame.push(Val::i32(a.wrapping_shr(b)))?;
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                let shift = match b.tag_enum() {
+                    Some(ValTag::I32 | ValTag::U32) => b.data,
+                    _ => return Err(VmError::TypeMismatch),
+                };
+                match a.tag_enum() {
+                    Some(ValTag::I32) => frame.push(Val::i32(a.as_i32()?.wrapping_shr(shift)))?,
+                    Some(ValTag::U32) => frame.push(Val::u32(a.data.wrapping_shr(shift)))?,
+                    _ => return Err(VmError::TypeMismatch),
+                }
             }
             Op::FixedAdd => {
                 let b = frame.pop()?.as_fixed()?;
                 let a = frame.pop()?.as_fixed()?;
-                frame.push(Val::fixed(a + b))?;
+                frame.push(Val::fixed(Fixed::from_bits(
+                    a.to_bits().wrapping_add(b.to_bits()),
+                )))?;
             }
             Op::FixedSub => {
                 let b = frame.pop()?.as_fixed()?;
                 let a = frame.pop()?.as_fixed()?;
-                frame.push(Val::fixed(a - b))?;
+                frame.push(Val::fixed(Fixed::from_bits(
+                    a.to_bits().wrapping_sub(b.to_bits()),
+                )))?;
             }
             Op::FixedMul => {
                 let b = frame.pop()?.as_fixed()?;
@@ -366,7 +455,8 @@ pub(crate) fn exec_function(
                     && is_string_val(val)
                 {
                     if val.as_string_slot() != Ok(dst_str_slot) {
-                        let changed = assign_str_val_into_slot(rt, view, dst_str_slot, val)?;
+                        let changed =
+                            assign_str_val_into_slot(rt, module_id, view, dst_str_slot, val)?;
                         if changed {
                             rt.get_model_slot_mut(slot_id)
                                 .ok_or(VmError::ModelSlotNotFound)?
@@ -378,14 +468,19 @@ pub(crate) fn exec_function(
                             .mark_dirty(inst.imm)?;
                     }
                 } else if val.tag == ValTag::ScratchStr as u8 {
-                    let s = rt
-                        .scratch
-                        .slice(val.data as u16, val.flags)
-                        .ok_or(VmError::TypeMismatch)?;
-                    // Copy out of transient scratch into a pooled string slot owned by this module
-                    let mut tmp = alloc::string::String::with_capacity(s.len());
-                    tmp.push_str(s);
-                    let new_slot = rt.alloc_string_slot(module_id, &tmp);
+                    let mut buf = [0u8; crate::runtime::MAX_STRING_SLOT_BYTES];
+                    let take = {
+                        let s = rt
+                            .scratch
+                            .slice(val.data as u16, val.flags)
+                            .ok_or(VmError::TypeMismatch)?;
+                        let n = clamp_utf8_len_exec(s, buf.len());
+                        buf[..n].copy_from_slice(&s.as_bytes()[..n]);
+                        n
+                    };
+                    let s =
+                        core::str::from_utf8(&buf[..take]).map_err(|_| VmError::TypeMismatch)?;
+                    let new_slot = rt.alloc_string_slot(module_id, s)?;
                     rt.get_model_slot_mut(slot_id)
                         .ok_or(VmError::ModelSlotNotFound)?
                         .store(inst.imm, Val::string_slot(new_slot))?;
@@ -484,6 +579,7 @@ pub(crate) fn exec_function(
                 }
                 let val = format_into_scratch(
                     &mut rt.scratch,
+                    module_id,
                     view,
                     inst.imm,
                     &fmt_args[..argc],
@@ -494,28 +590,15 @@ pub(crate) fn exec_function(
             Op::ApplyProp => {
                 let val = frame.pop()?;
                 let target_val = frame.pop()?;
-                let entity = resolve_entity(target_val, ctx)?;
-                if let Some(applier) = rt.registry.find_prop_applier(inst.imm) {
-                    applier(world, entity, val, view, &rt.arena, &rt.scratch)?;
-                } else {
-                    let prop_id = PropId::from_u16(inst.imm).ok_or(VmError::TypeMismatch)?;
-                    apply_val_to_prop(
-                        world,
-                        entity,
-                        prop_id,
-                        val,
-                        view,
-                        &rt.arena,
-                        &rt.scratch,
-                        &rt.string_slots,
-                    )?;
-                }
+                let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
+                rt.apply_prop_by_id(world, module_id, entity, inst.imm, val, view, &rt.arena)?;
             }
             Op::ApplyTextScratch => {
                 let text_val = frame.pop()?;
                 let target_val = frame.pop()?;
-                let entity = resolve_entity(target_val, ctx)?;
-                let text = resolve_str_val(text_val, view, &rt.scratch, &rt.string_slots)?;
+                let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
+                let text =
+                    resolve_str_val(module_id, text_val, view, &rt.scratch, &rt.string_slots)?;
                 mirui::ui::property::apply_text_str(world, entity, text);
             }
             Op::LoadLayoutValue => {
@@ -538,7 +621,7 @@ pub(crate) fn exec_function(
             }
             Op::MountBlueprint => {
                 let parent_val = frame.pop()?;
-                let parent = resolve_entity(parent_val, ctx)?;
+                let parent = resolve_mount_parent(world, module_id, parent_val, ctx)?;
                 let mut compose_args = ctx.compose_args;
                 let fwd_count = if inst.aux > 0 {
                     usize::from(inst.aux).min(8)
@@ -548,9 +631,16 @@ pub(crate) fn exec_function(
                 for (i, slot) in compose_args.iter_mut().take(fwd_count).enumerate() {
                     *slot = frame.locals[1 + i];
                 }
-                let spawned =
-                    rt.mount_blueprint(world, module_id, parent, inst.imm, compose_args)?;
-                frame.push(Val::entity(spawned.id, spawned.generation as u16))?;
+                let spawned = rt.mount_blueprint_nested(
+                    world,
+                    module_id,
+                    parent,
+                    inst.imm,
+                    compose_args,
+                    fuel,
+                    depth + 1,
+                )?;
+                frame.push(Val::from_entity(spawned))?;
             }
             Op::LoadComposeArg => {
                 let idx = usize::from(inst.aux);
@@ -572,20 +662,20 @@ pub(crate) fn exec_function(
             }
             Op::SignalNew => {
                 let init = frame.pop()?;
-                let slot_id = rt.alloc_signal(module_id, init);
+                let slot_id = rt.alloc_signal(module_id, init)?;
                 frame.push(Val::signal(slot_id))?;
             }
             Op::SignalGet => {
                 let sig_val = frame.pop()?;
                 let slot_id = sig_val.as_signal_slot()?;
-                let val = rt.signal_get(slot_id)?;
+                let val = rt.signal_get(module_id, slot_id)?;
                 frame.push(val)?;
             }
             Op::SignalSet => {
                 let new_val = frame.pop()?;
                 let sig_val = frame.pop()?;
                 let slot_id = sig_val.as_signal_slot()?;
-                rt.signal_set(slot_id, new_val)?;
+                rt.signal_set(module_id, slot_id, new_val)?;
             }
             Op::WrapErr => {
                 let payload = frame.pop()?;
@@ -623,25 +713,37 @@ pub(crate) fn exec_function(
                 let slot_id = match init_val.tag_enum() {
                     Some(ValTag::ConstStr) => {
                         let s = view.get_str(init_val.flags).ok_or(VmError::TypeMismatch)?;
-                        rt.alloc_string_slot(module_id, s)
+                        rt.alloc_string_slot(module_id, s)?
                     }
                     Some(ValTag::ScratchStr) => {
-                        let s = rt
-                            .scratch
-                            .slice(init_val.data as u16, init_val.flags)
-                            .ok_or(VmError::TypeMismatch)?;
-                        let mut tmp = alloc::string::String::with_capacity(s.len());
-                        tmp.push_str(s);
-                        rt.alloc_string_slot(module_id, &tmp)
+                        let mut buf = [0u8; crate::runtime::MAX_STRING_SLOT_BYTES];
+                        let take = {
+                            let s = rt
+                                .scratch
+                                .slice(init_val.data as u16, init_val.flags)
+                                .ok_or(VmError::TypeMismatch)?;
+                            let n = clamp_utf8_len_exec(s, buf.len());
+                            buf[..n].copy_from_slice(&s.as_bytes()[..n]);
+                            n
+                        };
+                        let s = core::str::from_utf8(&buf[..take])
+                            .map_err(|_| VmError::TypeMismatch)?;
+                        rt.alloc_string_slot(module_id, s)?
                     }
                     Some(ValTag::Handle) if init_val.as_string_slot().is_ok() => {
                         let src_id = init_val.as_string_slot()?;
-                        let s = rt.string_get(src_id)?;
-                        let mut tmp = alloc::string::String::with_capacity(s.len());
-                        tmp.push_str(s);
-                        rt.alloc_string_slot(module_id, &tmp)
+                        let mut buf = [0u8; crate::runtime::MAX_STRING_SLOT_BYTES];
+                        let take = {
+                            let s = rt.string_get(module_id, src_id)?;
+                            let n = clamp_utf8_len_exec(s, buf.len());
+                            buf[..n].copy_from_slice(&s.as_bytes()[..n]);
+                            n
+                        };
+                        let s = core::str::from_utf8(&buf[..take])
+                            .map_err(|_| VmError::TypeMismatch)?;
+                        rt.alloc_string_slot(module_id, s)?
                     }
-                    Some(ValTag::Unit) => rt.alloc_string_slot(module_id, ""),
+                    Some(ValTag::Unit) => rt.alloc_string_slot(module_id, "")?,
                     _ => return Err(VmError::TypeMismatch),
                 };
                 frame.push(Val::string_slot(slot_id))?;
@@ -650,31 +752,79 @@ pub(crate) fn exec_function(
                 let src_val = frame.pop()?;
                 let dst_val = frame.pop()?;
                 let dst_slot = dst_val.as_string_slot()?;
-                let _ = assign_str_val_into_slot(rt, view, dst_slot, src_val)?;
+                let _ = assign_str_val_into_slot(rt, module_id, view, dst_slot, src_val)?;
                 frame.push(dst_val)?;
             }
             Op::StrPush => {
                 let suffix_val = frame.pop()?;
                 let dst_val = frame.pop()?;
                 let dst_slot = dst_val.as_string_slot()?;
-                let _ = push_str_val_into_slot(rt, view, dst_slot, suffix_val)?;
+                let _ = push_str_val_into_slot(rt, module_id, view, dst_slot, suffix_val)?;
             }
             Op::StrClear => {
                 let dst_val = frame.pop()?;
                 let dst_slot = dst_val.as_string_slot()?;
-                let _ = rt.string_clear_in_place(dst_slot)?;
+                let _ = rt.string_clear_in_place(module_id, dst_slot)?;
             }
             Op::StrLen => {
                 let val = frame.pop()?;
-                let s = resolve_str_val(val, view, &rt.scratch, &rt.string_slots)?;
+                let s = resolve_str_val(module_id, val, view, &rt.scratch, &rt.string_slots)?;
                 frame.push(Val::u32(s.len() as u32))?;
             }
             Op::StrEq => {
                 let b = frame.pop()?;
                 let a = frame.pop()?;
-                let sa = resolve_str_val(a, view, &rt.scratch, &rt.string_slots)?;
-                let sb = resolve_str_val(b, view, &rt.scratch, &rt.string_slots)?;
+                let sa = resolve_str_val(module_id, a, view, &rt.scratch, &rt.string_slots)?;
+                let sb = resolve_str_val(module_id, b, view, &rt.scratch, &rt.string_slots)?;
                 frame.push(Val::bool(sa == sb))?;
+            }
+            Op::I32ToU32 => {
+                let v = frame.pop()?;
+                match v.tag_enum() {
+                    Some(ValTag::I32 | ValTag::U32) => frame.push(Val::u32(v.data))?,
+                    _ => return Err(VmError::TypeMismatch),
+                }
+            }
+            Op::U32ToI32 => {
+                let v = frame.pop()?;
+                match v.tag_enum() {
+                    Some(ValTag::I32 | ValTag::U32) => frame.push(Val::i32(v.data as i32))?,
+                    _ => return Err(VmError::TypeMismatch),
+                }
+            }
+            Op::SaturatingAdd => {
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                match (a.tag_enum(), b.tag_enum()) {
+                    (Some(ValTag::I32), Some(ValTag::I32)) => {
+                        frame.push(Val::i32(a.as_i32()?.saturating_add(b.as_i32()?)))?;
+                    }
+                    (Some(ValTag::U32), Some(ValTag::U32)) => {
+                        frame.push(Val::u32(a.data.saturating_add(b.data)))?;
+                    }
+                    _ => return Err(VmError::TypeMismatch),
+                }
+            }
+            Op::SaturatingSub => {
+                let b = frame.pop()?;
+                let a = frame.pop()?;
+                match (a.tag_enum(), b.tag_enum()) {
+                    (Some(ValTag::I32), Some(ValTag::I32)) => {
+                        frame.push(Val::i32(a.as_i32()?.saturating_sub(b.as_i32()?)))?;
+                    }
+                    (Some(ValTag::U32), Some(ValTag::U32)) => {
+                        frame.push(Val::u32(a.data.saturating_sub(b.data)))?;
+                    }
+                    _ => return Err(VmError::TypeMismatch),
+                }
+            }
+            Op::BitNot => {
+                let v = frame.pop()?;
+                match v.tag_enum() {
+                    Some(ValTag::I32) => frame.push(Val::i32(!v.as_i32()?))?,
+                    Some(ValTag::U32) => frame.push(Val::u32(!v.data))?,
+                    _ => return Err(VmError::TypeMismatch),
+                }
             }
         }
     }
@@ -693,39 +843,90 @@ fn resolve_model_slot(
     aux: u8,
     ctx: ExecContext,
 ) -> Result<ModelSlotId, VmError> {
-    if aux == 0xff {
+    let slot_id = if aux == 0xff {
         if let Some(slot) = ctx.default_model_slot {
-            return Ok(slot);
+            slot
+        } else {
+            rt.get_module(module_id)
+                .and_then(|m| m.model_slots.first().copied())
+                .ok_or(VmError::ModelSlotNotFound)?
         }
-        return rt
-            .get_module(module_id)
-            .and_then(|m| m.model_slots.first().copied())
-            .ok_or(VmError::ModelSlotNotFound);
-    }
-    if aux >= 0x80 {
+    } else if aux >= 0x80 {
         let local_idx = usize::from(aux & 0x7f);
         if local_idx < MAX_LOCALS {
             let local = frame.locals[local_idx];
             if local.tag == ValTag::Handle as u8 && local.aux == HandleKind::ModelSlot as u8 {
-                return Ok(ModelSlotId(local.data));
+                ModelSlotId(local.data)
+            } else {
+                return Err(VmError::ModelSlotNotFound);
             }
+        } else {
+            return Err(VmError::ModelSlotNotFound);
         }
+    } else {
+        rt.get_module(module_id)
+            .and_then(|m| m.model_slots.get(usize::from(aux)).copied())
+            .ok_or(VmError::ModelSlotNotFound)?
+    };
+    let slot = rt
+        .get_model_slot(slot_id)
+        .ok_or(VmError::ModelSlotNotFound)?;
+    if slot.owner_module != Some(module_id) {
         return Err(VmError::ModelSlotNotFound);
     }
-    rt.get_module(module_id)
-        .and_then(|m| m.model_slots.get(usize::from(aux)).copied())
-        .ok_or(VmError::ModelSlotNotFound)
+    Ok(slot_id)
 }
 
-fn resolve_entity(val: Val, ctx: ExecContext) -> Result<Entity, VmError> {
-    if val.tag == ValTag::Entity as u8 {
-        return Ok(Entity {
-            id: val.data,
-            generation: u32::from(val.flags),
-        });
+fn decode_entity_with_ctx(val: Val, ctx: ExecContext) -> Result<Entity, VmError> {
+    if let Some(approx) = val.as_entity() {
+        if let Some(self_e) = ctx.self_entity
+            && self_e.id == approx.id
+            && (self_e.generation & 0x00ff_ffff) == approx.generation
+        {
+            return Ok(self_e);
+        }
+        return Ok(approx);
     }
     if val.tag == ValTag::Unit as u8
         && let Some(entity) = ctx.self_entity
+    {
+        return Ok(entity);
+    }
+    Err(VmError::InvalidEntity)
+}
+
+/// Resolve an entity targeted by `Op::ApplyProp` / `Op::ApplyTextScratch`:
+/// must be alive AND owned by `module_id` (prevents sandbox escape to host root).
+fn resolve_owned_entity(
+    world: &World,
+    module_id: ModuleId,
+    val: Val,
+    ctx: ExecContext,
+) -> Result<Entity, VmError> {
+    let entity = decode_entity_with_ctx(val, ctx)?;
+    if !world.is_alive(entity) {
+        return Err(VmError::InvalidEntity);
+    }
+    if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
+        return Err(VmError::InvalidEntity);
+    }
+    Ok(entity)
+}
+
+/// Resolve a parent entity for `Op::MountBlueprint`: allows the explicitly granted
+/// host parent (`ctx.self_entity`) or any widget owned by `module_id`.
+fn resolve_mount_parent(
+    world: &World,
+    module_id: ModuleId,
+    val: Val,
+    ctx: ExecContext,
+) -> Result<Entity, VmError> {
+    let entity = decode_entity_with_ctx(val, ctx)?;
+    if !world.is_alive(entity) {
+        return Err(VmError::InvalidEntity);
+    }
+    if ctx.self_entity == Some(entity)
+        || crate::runtime::is_entity_owned_by_module(world, entity, module_id)
     {
         return Ok(entity);
     }
@@ -751,6 +952,7 @@ fn is_string_val(val: Val) -> bool {
 
 fn assign_str_val_into_slot(
     rt: &mut VmRuntime,
+    module_id: ModuleId,
     view: ModuleView<'_>,
     dst_slot: u32,
     src_val: Val,
@@ -758,7 +960,7 @@ fn assign_str_val_into_slot(
     match src_val.tag_enum() {
         Some(ValTag::ConstStr) => {
             let s = view.get_str(src_val.flags).ok_or(VmError::TypeMismatch)?;
-            rt.string_assign_in_place(dst_slot, s)
+            rt.string_assign_in_place(module_id, dst_slot, s)
         }
         Some(ValTag::ScratchStr) => {
             let start = src_val.data as usize;
@@ -771,6 +973,7 @@ fn assign_str_val_into_slot(
                 .string_slots
                 .get_mut(dst_slot as usize)
                 .and_then(|s| s.as_mut())
+                .filter(|s| s.owner_module == module_id)
                 .ok_or(VmError::TypeMismatch)?;
             let take = clamp_utf8_len_exec(src, crate::runtime::MAX_STRING_SLOT_BYTES);
             let slice = &src[..take];
@@ -784,6 +987,7 @@ fn assign_str_val_into_slot(
         Some(ValTag::Handle) if src_val.as_string_slot().is_ok() => {
             let src_slot = src_val.as_string_slot()?;
             if src_slot == dst_slot {
+                let _ = rt.string_get(module_id, dst_slot)?;
                 return Ok(false);
             }
             let src_idx = src_slot as usize;
@@ -798,8 +1002,15 @@ fn assign_str_val_into_slot(
                 let (left, right) = rt.string_slots.split_at_mut(src_idx);
                 (&right[0], &mut left[dst_idx])
             };
-            let src_s = src_opt.as_ref().ok_or(VmError::TypeMismatch)?.buf.as_str();
-            let dst = dst_opt.as_mut().ok_or(VmError::TypeMismatch)?;
+            let src_slot_ref = src_opt
+                .as_ref()
+                .filter(|s| s.owner_module == module_id)
+                .ok_or(VmError::TypeMismatch)?;
+            let dst = dst_opt
+                .as_mut()
+                .filter(|s| s.owner_module == module_id)
+                .ok_or(VmError::TypeMismatch)?;
+            let src_s = src_slot_ref.buf.as_str();
             if dst.buf.as_str() == src_s {
                 return Ok(false);
             }
@@ -813,6 +1024,7 @@ fn assign_str_val_into_slot(
 
 fn push_str_val_into_slot(
     rt: &mut VmRuntime,
+    module_id: ModuleId,
     view: ModuleView<'_>,
     dst_slot: u32,
     suffix_val: Val,
@@ -822,7 +1034,7 @@ fn push_str_val_into_slot(
             let s = view
                 .get_str(suffix_val.flags)
                 .ok_or(VmError::TypeMismatch)?;
-            rt.string_push_in_place(dst_slot, s)
+            rt.string_push_in_place(module_id, dst_slot, s)
         }
         Some(ValTag::ScratchStr) => {
             let src = rt
@@ -833,6 +1045,7 @@ fn push_str_val_into_slot(
                 .string_slots
                 .get_mut(dst_slot as usize)
                 .and_then(|s| s.as_mut())
+                .filter(|s| s.owner_module == module_id)
                 .ok_or(VmError::TypeMismatch)?;
             let rem = crate::runtime::MAX_STRING_SLOT_BYTES.saturating_sub(slot.buf.len());
             let take = clamp_utf8_len_exec(src, rem);
@@ -845,10 +1058,15 @@ fn push_str_val_into_slot(
         Some(ValTag::Handle) if suffix_val.as_string_slot().is_ok() => {
             let src_slot = suffix_val.as_string_slot()?;
             if src_slot == dst_slot {
-                let s = rt.string_get(src_slot)?;
-                let mut tmp = alloc::string::String::with_capacity(s.len());
-                tmp.push_str(s);
-                return rt.string_push_in_place(dst_slot, &tmp);
+                let mut buf = [0u8; crate::runtime::MAX_STRING_SLOT_BYTES];
+                let take = {
+                    let s = rt.string_get(module_id, src_slot)?;
+                    let n = clamp_utf8_len_exec(s, buf.len());
+                    buf[..n].copy_from_slice(&s.as_bytes()[..n]);
+                    n
+                };
+                let s = core::str::from_utf8(&buf[..take]).map_err(|_| VmError::TypeMismatch)?;
+                return rt.string_push_in_place(module_id, dst_slot, s);
             }
             let src_idx = src_slot as usize;
             let dst_idx = dst_slot as usize;
@@ -862,8 +1080,15 @@ fn push_str_val_into_slot(
                 let (left, right) = rt.string_slots.split_at_mut(src_idx);
                 (&right[0], &mut left[dst_idx])
             };
-            let src_s = src_opt.as_ref().ok_or(VmError::TypeMismatch)?.buf.as_str();
-            let dst = dst_opt.as_mut().ok_or(VmError::TypeMismatch)?;
+            let src_slot_ref = src_opt
+                .as_ref()
+                .filter(|s| s.owner_module == module_id)
+                .ok_or(VmError::TypeMismatch)?;
+            let dst = dst_opt
+                .as_mut()
+                .filter(|s| s.owner_module == module_id)
+                .ok_or(VmError::TypeMismatch)?;
+            let src_s = src_slot_ref.buf.as_str();
             let rem = crate::runtime::MAX_STRING_SLOT_BYTES.saturating_sub(dst.buf.len());
             let take = clamp_utf8_len_exec(src_s, rem);
             if take == 0 {
@@ -889,6 +1114,7 @@ fn clamp_utf8_len_exec(s: &str, max_bytes: usize) -> usize {
 
 pub(crate) fn format_into_scratch(
     scratch: &mut ScratchBuf,
+    module_id: ModuleId,
     view: ModuleView<'_>,
     spec_idx: u16,
     args: &[Val],
@@ -937,6 +1163,7 @@ pub(crate) fn format_into_scratch(
                         let s = string_slots
                             .get(sid as usize)
                             .and_then(|o| o.as_ref())
+                            .filter(|slot| slot.owner_module == module_id)
                             .map(|slot| slot.buf.as_str())
                             .ok_or(VmError::TypeMismatch)?;
                         scratch.push_str_bounded(s)?;
@@ -951,6 +1178,7 @@ pub(crate) fn format_into_scratch(
 }
 
 pub(crate) fn resolve_str_val<'a>(
+    module_id: ModuleId,
     val: Val,
     view: ModuleView<'a>,
     scratch: &'a ScratchBuf,
@@ -966,6 +1194,7 @@ pub(crate) fn resolve_str_val<'a>(
             string_slots
                 .get(sid as usize)
                 .and_then(|o| o.as_ref())
+                .filter(|slot| slot.owner_module == module_id)
                 .map(|slot| slot.buf.as_str())
                 .ok_or(VmError::TypeMismatch)
         }
@@ -976,6 +1205,7 @@ pub(crate) fn resolve_str_val<'a>(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_val_to_prop(
     world: &mut World,
+    module_id: ModuleId,
     entity: Entity,
     prop_id: PropId,
     val: Val,
@@ -991,9 +1221,13 @@ pub(crate) fn apply_val_to_prop(
         | PropId::FontFamily
         | PropId::Paragraph
         | PropId::PageTransition
-        | PropId::MirrorSource => {
-            DynamicPropValue::Str(resolve_str_val(val, view, scratch, string_slots)?)
-        }
+        | PropId::MirrorSource => DynamicPropValue::Str(resolve_str_val(
+            module_id,
+            val,
+            view,
+            scratch,
+            string_slots,
+        )?),
         PropId::MirrorFade => {
             let v = match val.tag_enum() {
                 Some(ValTag::U32) => val.data,

@@ -31,10 +31,12 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let _ = writeln!(out, "use mirui::types::Fixed;");
     let _ = writeln!(out, "use mirui::ui::UiScope;");
     let _ = writeln!(out, "use mirvm::error::VmError;");
-    let _ = writeln!(out, "use mirvm::format::VerifyLimits;");
     let _ = writeln!(out, "use mirvm::model::ModelSlotId;");
-    let _ = writeln!(out, "use mirvm::resources::{{ComposeTarget, MirxModule}};");
-    let _ = writeln!(out, "use mirvm::runtime::{{FnId, MirvmAppExt, ModuleId}};");
+    let _ = writeln!(
+        out,
+        "use mirvm::resources::{{ComposeTarget, Module as MirvmModule, ModuleBytes}};"
+    );
+    let _ = writeln!(out, "use mirvm::runtime::{{MirvmAppExt, ModuleId}};");
     let _ = writeln!(out, "use mirvm::val::Val;");
     let _ = writeln!(out);
     let _ = writeln!(
@@ -63,33 +65,33 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let _ = writeln!(out, "impl Module {{");
     let _ = writeln!(
         out,
-        "    pub fn from_mirx<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, bytes: &'static [u8]) -> Result<Self, VmError> {{"
+        "    pub fn from_mirx<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, bytes: impl Into<ModuleBytes>) -> Result<Self, VmError> {{"
     );
-    let _ = writeln!(out, "        let module = MirxModule::from_mirx(bytes)?;");
+    let _ = writeln!(out, "        let module = MirvmModule::from_mirx(bytes)?;");
     let _ = writeln!(out, "        Self::from_module(app, &module)");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn from_mirx_owned<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, bytes: Rc<[u8]>) -> Result<Self, VmError> {{"
+        "    pub fn from_token<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, token: &str) -> Result<Self, VmError> {{"
     );
     let _ = writeln!(
         out,
-        "        let module = MirxModule::from_mirx_owned(bytes, &VerifyLimits::default())?;"
+        "        let module_id = app.module_id(token).ok_or(VmError::ModuleNotFound)?;"
     );
-    let _ = writeln!(out, "        Self::from_module(app, &module)");
+    let _ = writeln!(out, "        Ok(Self {{ module_id }})");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn from_handle<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, handle: &Handle<MirxModule>) -> Result<Self, VmError> {{"
+        "    pub fn from_handle<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, handle: &Handle<MirvmModule>) -> Result<Self, VmError> {{"
     );
     let _ = writeln!(out, "        Self::from_module(app, handle)");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn from_module<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, module: &MirxModule) -> Result<Self, VmError> {{"
+        "    pub fn from_module<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, module: &MirvmModule) -> Result<Self, VmError> {{"
     );
     let _ = writeln!(
         out,
@@ -100,18 +102,18 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn reload<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>, new_module: &MirxModule) -> Result<(), VmError> {{"
+        "    pub fn reload<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>, new_module: &MirvmModule) -> Result<(), VmError> {{"
     );
     let _ = writeln!(out, "        app.reload_module(self.module_id, new_module)");
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "    pub fn reload_mirx_owned<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>, new_bytes: Rc<[u8]>) -> Result<(), VmError> {{"
+        "    pub fn reload_mirx<B: Surface, F: RendererFactory<B>>(&mut self, app: &mut App<B, F>, new_bytes: impl Into<ModuleBytes>) -> Result<(), VmError> {{"
     );
     let _ = writeln!(
         out,
-        "        let module = MirxModule::from_mirx_owned(new_bytes, &VerifyLimits::default())?;"
+        "        let module = MirvmModule::from_mirx(new_bytes)?;"
     );
     let _ = writeln!(out, "        self.reload(app, &module)");
     let _ = writeln!(out, "    }}");
@@ -128,7 +130,7 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
     let _ = writeln!(out, "    }}");
 
     // Typed model accessors
-    for (slot_index, model) in summary.models.iter().enumerate() {
+    for model in &summary.models {
         let accessor = to_snake_case(&model.name);
         let handle_ty = format!("{}Handle", model.name);
         let _ = writeln!(out);
@@ -138,7 +140,8 @@ pub fn generate_bind_rs(summary: &CompiledSummary) -> String {
         );
         let _ = writeln!(
             out,
-            "        let slot_id = app.module_model_slot(self.module_id, {slot_index})?;"
+            "        let slot_id = app.module_model_slot(self.module_id, {:?})?;",
+            model.name
         );
         let _ = writeln!(
             out,
@@ -263,7 +266,7 @@ fn write_model_handle(out: &mut String, model: &CompiledModelInfo) {
     let _ = writeln!(out, "        self.slot_id");
     let _ = writeln!(out, "    }}");
 
-    for (field_idx, field) in model.fields.iter().enumerate() {
+    for field in &model.fields {
         if field.export_skipped {
             continue;
         }
@@ -277,7 +280,8 @@ fn write_model_handle(out: &mut String, model: &CompiledModelInfo) {
         );
         let _ = writeln!(
             out,
-            "        let val = app.read_model_field(self.slot_id, {field_idx})?;"
+            "        let val = app.read_model_field(self.slot_id, {:?})?;",
+            field.name
         );
         let _ = writeln!(out, "        {extract}");
         let _ = writeln!(out, "    }}");
@@ -306,8 +310,8 @@ fn write_model_handle(out: &mut String, model: &CompiledModelInfo) {
         );
         let _ = writeln!(
             out,
-            "        let val = app.call_module(self.module_id, FnId({}), {args_slice})?;",
-            method.fn_idx
+            "        let val = app.call_model_method(self.module_id, self.slot_id, {:?}, {args_slice})?;",
+            method.name
         );
         let _ = writeln!(out, "        {ret_extract}");
         let _ = writeln!(out, "    }}");
