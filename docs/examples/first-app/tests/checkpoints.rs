@@ -99,6 +99,12 @@ fn collection_updates_keep_stable_identity_and_restore() {
 
 #[test]
 fn new_recipes_buttons_are_visible_and_responsive() {
+    use mirui::ecs::MonoClock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static AUDIT_CLOCK_NS: AtomicU64 = AtomicU64::new(1_000_000);
+    AUDIT_CLOCK_NS.store(1_000_000, Ordering::Relaxed);
+
     let cases = [
         ("audio-synth", 210_u16, 6usize),
         ("sprite-stack-demo", 230, 3),
@@ -121,7 +127,12 @@ fn new_recipes_buttons_are_visible_and_responsive() {
             let mut app = App::headless(w, h);
             app.set_theme(if dark { "dark" } else { "light" }).unwrap();
             install_named_recipe(&mut app, Recipe::parse(name).unwrap(), false, None);
+            // Drive all recipes on a deterministic 60 Hz clock so spring/time-based
+            // animations always advance a full frame regardless of host wall-clock jitter.
+            app.world
+                .insert_resource(MonoClock::new(|| AUDIT_CLOCK_NS.load(Ordering::Relaxed)));
             app.add_system(sim_input_system::system());
+            AUDIT_CLOCK_NS.fetch_add(16_000_000, Ordering::Relaxed);
             assert!(!app.tick(), "{name}@{w}x{h} tick 1");
             app.render().unwrap();
 
@@ -199,6 +210,7 @@ fn new_recipes_buttons_are_visible_and_responsive() {
                             },
                         ),
                     ]));
+                    AUDIT_CLOCK_NS.fetch_add(16_000_000, Ordering::Relaxed);
                     assert!(
                         !app.tick(),
                         "{name}@{w}x{h} after tap button #{idx} step {step}"
