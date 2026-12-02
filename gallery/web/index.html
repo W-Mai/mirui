@@ -5137,6 +5137,7 @@ fn counter_panel(counter: model!(Counter)) {
           if (persist) {
             try { localStorage.setItem("mirui-motion", motionEnabled ? "on" : "off"); } catch (_) {}
           }
+          document.dispatchEvent(new CustomEvent("mirui-motion-change", { detail: { enabled: motionEnabled } }));
         }
         motionToggle.addEventListener("click", () => applyMotionState(!motionEnabled, true));
         reducedMotionQuery.addEventListener("change", (event) => {
@@ -5250,7 +5251,7 @@ fn counter_panel(counter: model!(Counter)) {
           card.addEventListener("pointercancel", resetTilt);
         }
 
-        function buildShowcaseCard(project, language, index) {
+        function buildShowcaseCard(project, language, index, isClone = false) {
           const isZh = language === "zh";
           const accentColor = project.accent || "#00a38c";
           const summaryLines = (isZh ? project.summaryZh : project.summaryEn) || [];
@@ -5261,6 +5262,7 @@ fn counter_panel(counter: model!(Counter)) {
           card.href = href;
           card.target = "_blank";
           card.rel = "noopener noreferrer";
+          if (isClone) card.tabIndex = -1;
           card.style.setProperty("--card-accent", accentColor);
           card.style.setProperty("--stagger", `${Math.min(index, 7) * 55}ms`);
           card.setAttribute("aria-label", `${project.name} — ${project.repo}`);
@@ -5354,6 +5356,35 @@ fn counter_panel(counter: model!(Counter)) {
           return card;
         }
 
+        function repeatMarqueeSegment(items, minCount) {
+          if (items.length === 0) return [];
+          const out = [...items];
+          while (out.length < minCount) {
+            out.push(...items);
+          }
+          return out;
+        }
+
+        function buildShowcaseMarqueeRows(projects) {
+          if (projects.length <= 1) {
+            return [{ items: repeatMarqueeSegment(projects, 5), reverse: false }];
+          }
+          if (projects.length >= 6) {
+            const even = projects.filter((_, index) => index % 2 === 0);
+            const odd = projects.filter((_, index) => index % 2 === 1);
+            return [
+              { items: repeatMarqueeSegment(even, 5), reverse: false },
+              { items: repeatMarqueeSegment(odd, 5), reverse: true },
+            ];
+          }
+          const shift = Math.ceil(projects.length / 2);
+          const shifted = [...projects.slice(shift), ...projects.slice(0, shift)];
+          return [
+            { items: repeatMarqueeSegment(projects, 5), reverse: false },
+            { items: repeatMarqueeSegment(shifted, 5), reverse: true },
+          ];
+        }
+
         function renderShowcaseCards() {
           if (!showcaseGrid || showcaseProjects.length === 0) return;
           const language = window.miruiLanguage ? window.miruiLanguage.current() : "en";
@@ -5362,8 +5393,45 @@ fn counter_panel(counter: model!(Counter)) {
               ? `${showcaseProjects.length} 个项目`
               : `${showcaseProjects.length} projects`;
           }
+          const useMarquee = motionEnabled && !document.documentElement.classList.contains("site-motion-off");
+          showcaseGrid.classList.toggle("showcase-marquee", useMarquee);
+          if (!useMarquee) {
+            showcaseGrid.replaceChildren(
+              ...showcaseProjects.map((project, index) => buildShowcaseCard(project, language, index, false)),
+            );
+            return;
+          }
+
+          const rows = buildShowcaseMarqueeRows(showcaseProjects);
+          const seenIds = new Set();
           showcaseGrid.replaceChildren(
-            ...showcaseProjects.map((project, index) => buildShowcaseCard(project, language, index)),
+            ...rows.map(({ items, reverse }) => {
+              const row = document.createElement("div");
+              row.className = reverse ? "showcase-marquee-row is-reverse" : "showcase-marquee-row";
+              const track = document.createElement("div");
+              track.className = "showcase-marquee-track";
+              const baseSeconds = Math.max(40, items.length * 9);
+              track.style.setProperty("--marquee-duration", `${reverse ? baseSeconds + 6 : baseSeconds}s`);
+
+              const primaryLoop = document.createElement("div");
+              primaryLoop.className = "showcase-marquee-loop";
+              items.forEach((project, index) => {
+                const isDuplicate = seenIds.has(project.id);
+                seenIds.add(project.id);
+                primaryLoop.appendChild(buildShowcaseCard(project, language, index, isDuplicate));
+              });
+
+              const mirrorLoop = document.createElement("div");
+              mirrorLoop.className = "showcase-marquee-loop";
+              mirrorLoop.setAttribute("aria-hidden", "true");
+              items.forEach((project, index) => {
+                mirrorLoop.appendChild(buildShowcaseCard(project, language, index, true));
+              });
+
+              track.append(primaryLoop, mirrorLoop);
+              row.appendChild(track);
+              return row;
+            }),
           );
         }
 
@@ -5383,6 +5451,7 @@ fn counter_panel(counter: model!(Counter)) {
               .catch(() => {});
           }
           document.addEventListener("mirui-language-change", renderShowcaseCards);
+          document.addEventListener("mirui-motion-change", renderShowcaseCards);
         }
         for (const link of document.querySelectorAll(".site-nav a[href^='#'], .site-mobile-menu a[href^='#']")) {
           link.addEventListener("click", (event) => {

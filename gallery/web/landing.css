@@ -2852,8 +2852,101 @@ html[data-mode="focus"] .stage { view-transition-name: live-stage; }
 
 .showcase-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
+}
+
+/* Medium viewports (static fallback): 2 columns, stretching an odd final card across the row. */
+@media (min-width: 720px) and (max-width: 1099px) {
+  .showcase-grid:not(.showcase-marquee) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .showcase-grid:not(.showcase-marquee) > .showcase-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
+/* Widescreen (static fallback): 6-track flush bento grid so any project count (1..N) ends cleanly.
+   N%3==0 -> 3+3+... ; N%3==2 -> ...+2 ; N%3==1 (N>=4) -> ...+2+2 (avoids a lone ultra-wide card). */
+@media (min-width: 1100px) {
+  .showcase-grid:not(.showcase-marquee) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .showcase-grid:not(.showcase-marquee) > .showcase-card { grid-column: span 2; }
+  .showcase-grid:not(.showcase-marquee) > .showcase-card:only-child { grid-column: span 6; }
+  .showcase-grid:not(.showcase-marquee) > .showcase-card:nth-last-child(2):nth-child(3n + 1),
+  .showcase-grid:not(.showcase-marquee) > .showcase-card:nth-last-child(1):nth-child(3n + 2),
+  .showcase-grid:not(.showcase-marquee) > .showcase-card:nth-last-child(4):nth-child(3n + 1),
+  .showcase-grid:not(.showcase-marquee) > .showcase-card:nth-last-child(3):nth-child(3n + 2),
+  .showcase-grid:not(.showcase-marquee) > .showcase-card:nth-last-child(2):nth-child(3n),
+  .showcase-grid:not(.showcase-marquee) > .showcase-card:nth-last-child(1):nth-child(3n + 1):not(:first-child) {
+    grid-column: span 3;
+  }
+}
+
+/* Full-bleed dual-row counter-scrolling showcase marquee with soft edge fade. */
+.showcase-grid.showcase-marquee {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100vw;
+  max-width: none;
+  margin-left: calc(50% - 50vw);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 7%, #000 93%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 7%, #000 93%, transparent 100%);
+}
+
+.showcase-marquee-row {
+  width: 100%;
+  padding: 10px 0 18px;
+}
+
+.showcase-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: showcase-marquee-left var(--marquee-duration, 46s) linear infinite;
+}
+
+.showcase-marquee-row.is-reverse .showcase-marquee-track {
+  animation-name: showcase-marquee-right;
+}
+
+.showcase-marquee-row:hover .showcase-marquee-track,
+.showcase-marquee-row:focus-within .showcase-marquee-track {
+  animation-play-state: paused;
+}
+
+.showcase-marquee-loop {
+  display: flex;
+  flex: none;
+  gap: 20px;
+  padding-right: 20px;
+}
+
+.showcase-marquee-loop .showcase-card {
+  flex: 0 0 420px;
+  width: 420px;
+}
+
+@keyframes showcase-marquee-left {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+
+@keyframes showcase-marquee-right {
+  from { transform: translate3d(-50%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+@media (max-width: 640px) {
+  .showcase-grid.showcase-marquee {
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0%, #000 4%, #000 96%, transparent 100%);
+  }
+  .showcase-marquee-loop {
+    gap: 14px;
+    padding-right: 14px;
+  }
+  .showcase-marquee-loop .showcase-card {
+    flex: 0 0 min(320px, 84vw);
+    width: min(320px, 84vw);
+  }
 }
 
 .showcase-card {
