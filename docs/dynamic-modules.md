@@ -1,0 +1,226 @@
+# Dynamic modules (`mirvm` & `mircc`) {#dynamic-modules}
+
+`mircc` and `mirvm` let you ship hot-reloadable, sandboxed mirui screens inside self-contained `.mirx` containers without leaving Rust. Write `#[model(export)]`, `#[compose(export)]`, `style!`, and `ui!` once: the exact same source file compiles natively through `mirui-macros` or dynamically to `MRVM` bytecode through `mircc`, then executes inside `mirvm`'s `#![no_std]` zero-steady-state-allocation virtual machine across desktop, WebAssembly, and MCUs.
+
+<MirvmPlayground />
+
+<ArchFlow kind="dynamic-modules-pipeline" />
+
+## Crate architecture {#architecture}
+
+The dynamic module stack shares one parser and one ABI table with statically compiled mirui apps so AOT and VM behavior stay aligned by construction:
+
+| Crate | Role | Target Profile |
+| --- | --- | --- |
+| **`mirui-schema`** | Canonical widget, style, property, event, easing, color-token, and extension IDs plus a deterministic 64-bit `schema_abi_fingerprint()` | `#![no_std]` |
+| **`miril`** | Shared `syn` + `xrune` frontend parsing `#[model]`, `#[compose]`, `style!`, and `ui!` into one normalized IR | Host / build / proc-macro |
+| **`mircc`** | Safe-subset Rust compiler (`mircc::Compiler` + `mircc` CLI) lowering `miril` IR into verified `MRVM` bytecode and typed `.bind.rs` host bindings | `std` & `wasm32` |
+| **`mirvm`** | `#![no_std]` bytecode verifier, `ModulePackage` `.mirx` packager, `ModuleResourcesPlugin`, `mirvm::mount` / `try_mount`, and per-`World` `VmRuntime` | `#![no_std]` + `alloc` (optional `std`) |
+| **`mirx`** | Checked binary container holding the `MODULE` chunk alongside co-packaged `FONT`, `IMAGE`, `VECTOR`, and `META` i18n overlays | `#![no_std]` |
+
+## Dual-mode authoring {#dual-mode-authoring}
+
+Dynamic modules use the same macros and layout DSL as ordinary mirui applications. Add `export` to mark the models and compose entry points visible across the module boundary—`#[model(export)]` and `#[compose(export)]` automatically emit `#[allow(dead_code)]` for native compilation when the same module is compiled directly into a host crate:
+
+```rust,ignore
+use mirui::prelude::*;
+
+pub enum DriveMode {
+    Eco,
+    Sport,
+    Boost,
+}
+
+#[model(export)]
+pub struct Telemetry {
+    #[observe]
+    pub rpm: i32,
+    #[observe]
+    pub mode: DriveMode,
+}
+
+#[model]
+impl Telemetry {
+    pub fn new() -> Self {
+        Self { rpm: 4800, mode: DriveMode::Sport }
+    }
+
+    pub fn rev(&mut self, delta: i32) {
+        let bonus = match self.mode {
+            DriveMode::Eco => 0,
+            DriveMode::Sport => 300,
+            DriveMode::Boost => 600,
+        };
+        self.rpm = (self.rpm + delta + bonus).clamp(800, 9000);
+    }
+}
+
+#[compose(export)]
+pub fn panel(state: model!(Telemetry)) -> Entity {
+    ui! {
+        Column (padding: 14, gap: 10, bg_color: ColorToken::Surface) {
+            Text (font_size: 14, t!("hud.banner"))
+            Text (capacity: 12, font_size: 32, ${ format_args!("{:04}", state.rpm()) })
+            Button ("+400 RPM") on Tap {
+                state.rev(400);
+            }
+        }
+    }
+}
+```
+
+### Supported Rust subset and fail-fast denylist {#subset-denylist}
+
+`mircc` enforces a deterministic safe subset before emitting any bytecode:
+
+- **Supported**: `#[model(export)]` structs and `impl` blocks, `#[compose(export)]`, `#[timer]`, `const style! { ... }` presets, `ui!` trees (`Column`, `Row`, `Stack`, `Text`, `Button`, `Image`, `Slider`, `Switch`, `Checkbox`, `ProgressBar`, `LazyList`, etc.), `${ ... }` reactive expressions, `@width` / `@(width, height)` responsive layout queries, `walk range with idx`, `if` / `match` / loops, `i32` / `bool` / `Fixed` / `Color` / `ColorToken` / `FontToken::custom(...)` / enums / `Option` / `Result`, `format_args!`, `t!("key")`, multi-file `mod sub;` graphs, and host `ExtensionSchema` widgets/events.
+- **Rejected at compile time**: `unsafe` blocks/functions/traits, raw pointers, `extern` / FFI items, `async` / `await`, `std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`, arbitrary trait impls, and non-subset macros. Compilation fails immediately with a clear diagnostic and never writes untrusted bytecode.
+
+## Compiling with `mircc` (Rust API & CLI) {#compiling}
+
+### Chainable `mircc::Compiler` API {#compiler-api}
+
+Configure a reusable `Compiler` once and call `compile_str`, `compile_file`, `compile_sources`, `check_str`, or `check_file` as many times as needed:
+
+```rust,ignore
+use mircc::Compiler;
+
+let cc = Compiler::new()
+    .with_module_name("hud");
+    // .with_extension(&MY_HOST_EXTENSION) // optional custom widgets/events
+
+let out = cc.compile_file("modules/hud.rs")?;
+println!(
+    "compiled {} B MRVM ({} fns, {} blueprints)",
+    out.mrvm_bytes.len(),
+    out.summary.function_count,
+    out.summary.blueprint_count,
+);
+// Typed host wrapper ready to write to OUT_DIR or inspect:
+let bind_rs: &str = &out.bind_rs;
+```
+
+### Command-line workflow {#cli-workflow}
+
+```sh
+# Compile to a .mirx container + typed .bind.rs host bindings
+cargo run -p mircc -- compile modules/hud.rs \
+  --name hud \
+  --out-mirx dist/hud.mirx \
+  --out-bind src/generated/hud.bind.rs
+
+# Fast subset & syntax check without emitting files
+cargo run -p mircc -- check modules/hud.rs
+
+# Inspect ABI fingerprint, capabilities, sections, and exports
+cargo run -p mircc -- inspect dist/hud.mirx
+```
+
+## Co-packaging assets with `ModulePackage` {#packaging}
+
+`mirvm::ModulePackage` is independent of `mircc` and runs in `#![no_std] + alloc`. It wraps verified `MRVM` bytecode alongside module-scoped fonts, RGBA images, vector paths/scenes, and `I18n` translations into one `.mirx` file whose `BundleAssets` table stays aligned with container chunks:
+
+```rust,ignore
+use mirui::core::i18n::Locale;
+use mirui::render::path::Path;
+use mirvm::ModulePackage;
+
+let mirx_bytes: Vec<u8> = ModulePackage::new(out.mrvm_bytes)
+    .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
+    .with_i18n(Locale::ZhCn, "hud.banner", "动力遥测")
+    .with_font("hud_mono", 12, font_mirx_bytes)
+    .with_image_rgba("emblem_img", 24, 24, rgba_pixels)
+    .with_path("bolt_vec", Path::from_svg("M 13 2 L 4 14 H 11 L 10 22 L 20 10 H 13 Z"))
+    .encode_mirx()?;
+```
+
+Inside the module's `ui!`, those assets resolve automatically in the module's own namespace:
+
+- `t!("hud.banner")` reads the module's co-packaged `I18n` overlay (falling back to the host `I18n` table).
+- `FontToken::custom("hud_mono")` binds the bundled font face.
+- `Image (src: "emblem_img", ...)` and `Image (src: "bolt_vec", ...)` resolve bundled raster images and vector paths.
+
+When the module reloads or unloads, its scoped fonts, textures, vector scenes, and i18n entries are replaced or cleaned up automatically without leaking into other modules or the host app.
+
+## Loading, hot-reloading, and mounting in an `App` {#mounting}
+
+Install `ModuleResourcesPlugin` on `App` to wire `ResourceManager<Module>`, `VmRuntime`, static or dynamic `.mirx` loaders, file watching, and reload notifications—using only high-level `App` APIs (no direct `World` manipulation):
+
+```rust,ignore
+use mirui::prelude::*;
+use mirvm::{MirvmAppExt, ModuleResourcesPlugin, mount};
+
+app.add_plugin(
+    ModuleResourcesPlugin::new()
+        // Static flash-resident or embedded .mirx (zero-copy borrow on &'static [u8])
+        .with_mirx("hud", include_bytes!("../dist/hud.mirx").as_slice())
+        // Or live disk hot-reload during desktop development (std, non-wasm32):
+        // .watch_file("hud", "dist/hud.mirx")
+        // Optional byte loader (network, flash partition, custom VFS):
+        // .with_byte_loader(|token| load_from_storage(token))
+        .on_sync(|ev| {
+            if let Some(err) = &ev.error {
+                mirui::warn!("module {} sync error: {err}", ev.token);
+            } else {
+                mirui::info!(
+                    "module {} {} ({} B)",
+                    ev.token,
+                    if ev.is_reload { "reloaded" } else { "loaded" },
+                    ev.mirx_len,
+                );
+            }
+        }),
+);
+
+#[compose]
+fn host_shell() -> Entity {
+    ui! {
+        Column (width: Dimension::FULL, height: Dimension::FULL) {
+            mount("hud::panel")
+        }
+    }
+}
+```
+
+### Non-panicking `mount` vs fallible `try_mount` {#mount-vs-try-mount}
+
+- **`mirvm::mount(target)`** is designed for declarative `ui!` trees and **never panics**. If a target compose entry is missing, fails verification, or traps at mount time, it logs a warning and renders a high-contrast `[MRVM // MOUNT FAULT]` diagnostic frame in place (try the **Mount Fault** button in the playground above).
+- **`mirvm::try_mount(target)`** returns `Result<Entity, VmError>` when the host wants custom fallback UI or explicit error propagation.
+- Both accept `"namespace::entry"`, a unique `"entry"`, `(ModuleId, "entry")`, or tuple arguments like `("hud::card", 42_i32)`.
+
+### Atomic hot-reload with state preservation {#atomic-hot-reload}
+
+Triggering a reload (via `.watch_file(...)` or `app.reload_module_token("hud")`) executes atomically:
+
+1. The incoming `.mirx` payload is parsed, CRC32-checked, and single-pass verified before touching live state.
+2. If verification or mount fails, the previous module bytecode, UI subtree, and model values stay intact—zero half-torn UI or orphaned event listeners.
+3. If verification succeeds, live `#[model(export)]` fields matching by name and compatible type are migrated in place, mounted `mirvm::mount(...)` subtrees are re-rendered in their exact sibling slots, and scoped assets swap cleanly.
+
+## Security model and embedded guarantees {#security-embedded}
+
+`mirvm` is built to safely execute untrusted or OTA-updated UI packages on constrained hardware:
+
+| Boundary | Guarantee |
+| --- | --- |
+| **Schema ABI fingerprint** | Every `MRVM` header embeds `mirui_schema::schema_abi_fingerprint()`; mismatched host/module tables fail verification immediately. |
+| **Single-pass verifier & CRC32** | Validates header alignment, non-overlapping sections, duplicate sections, stack/local bounds, blueprint tree depth/cycles, and rejects forged `Entity` or handle constants. |
+| **Derived `CapabilityMask`** | Permissions (`UI_TREE`, `MODELS`, `HOST_READ`, `HOST_WRITE`, `BUNDLE_ASSETS`) are derived from actual opcodes and checked against `VerifyLimits::allowed_capabilities`—header claims are never trusted. |
+| **Cross-module isolation** | Every module runs in its own namespace; reading or mutating another module's model slot returns `VmError::CrossModuleAccessDenied`. |
+| **Deterministic execution budgets** | Fixed-point arithmetic wraps without panicking; instruction fuel (`FuelExhausted`) and nested host-callback depth limits halt runaway scripts. |
+| **Zero-copy & zero-hot-alloc** | Static `.mirx` slices (`&'static [u8]`) are borrowed directly from flash without copying; steady-state reactive updates, formatting into bounded `Text` capacity, and enum/signal ops perform zero heap allocations. |
+| **Per-`World` isolation** | `VmRuntime` lives inside `App`'s `World` with zero global static state, so multiple headless or window `App` instances run safely in parallel. |
+
+### Native desktop hot-reload example {#native-example}
+
+Run the full native desktop hot-reload workbench (with live `.rs` editing, file watching, and telemetry HUD) directly from the workspace:
+
+```sh
+cargo run -p gallery --example mirvm_hot_reload_demo --release --features wgpu
+```
+
+## Related guides {#related}
+
+- [MIRX media assets](/mirx-media) — container layout, codecs, and `DecodeRequest` memory contracts.
+- [Reactive UI and styles](/state-management) — `#[model]`, `#[observe]`, `${ ... }` bindings, and `style!`.
+- [Composition, roles, and views](/composition) — `#[compose]`, `model!(...)` roles, and `ui!` structure.
+- [Resources](/resources) — `ResourceManager<T>`, loaders, and cache budgets shared by `ModuleResourcesPlugin`.

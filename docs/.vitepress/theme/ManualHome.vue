@@ -80,6 +80,7 @@ const catalog = computed(() => [
       { en: 'Clipboard', zh: '跨平台剪贴板', href: '/clipboard.html', code: 'Clipboard' },
       { en: 'Resources', zh: '静态与托管资源池', href: '/resources.html', code: 'Handle<T>' },
       { en: 'MIRX media assets', zh: 'MIRX 媒体资产与编解码', href: '/mirx-media.html', code: 'mirx' },
+      { en: 'Dynamic modules (mirvm & mircc)', zh: '动态模块（mirvm 与 mircc）', href: '/dynamic-modules.html', code: 'mirvm' },
       { en: '2.5D Sprite Stack', zh: '2.5D 堆叠精灵扩展', href: '/sprite-stack.html', code: 'SolidStack' },
       { en: 'Audio and PCM mixing', zh: '音频系统与整数 PCM', href: '/audio.html', code: 'AudioPlugin' },
       { en: 'Shared textures', zh: '跨线程纹理移交', href: '/shared-textures.html', code: 'sync' },

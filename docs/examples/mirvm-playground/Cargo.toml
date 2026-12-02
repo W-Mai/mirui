@@ -1,0 +1,19 @@
+[package]
+name = "mirui-mirvm-playground"
+version = "0.58.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+mirui = { path = "../../..", features = ["std"] }
+mirvm = { path = "../../../mirvm", features = ["std"] }
+mircc = { path = "../../../mircc" }
+mirx = { path = "../../../mirx" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+mirui = { path = "../../..", features = ["web-canvas"] }
+wasm-bindgen = "0.2.122"
+web-sys = { version = "0.3.99", features = ["HtmlCanvasElement", "Performance", "Window"] }

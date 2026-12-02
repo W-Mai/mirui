@@ -6,7 +6,7 @@
     "dev": "vitepress dev --host 0.0.0.0",
     "build": "vitepress build",
     "preview": "vitepress preview --host 0.0.0.0",
-    "playground": "cd examples/first-app && env -u NO_COLOR trunk --no-color build --release --dist ../../public/play --public-url ./",
+    "playground": "node scripts/build-playgrounds.mjs",
     "showcase": "node scripts/showcase.mjs",
     "test": "bun test tests"
   },

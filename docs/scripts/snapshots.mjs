@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -38,6 +39,10 @@ export async function checkSnapshot(directory, version, source) {
     throw new Error(`Snapshot ${version} uses the wrong base URL`);
   }
   await WebAssembly.compile(await readFile(join(directory, 'play/mirui-first-app_bg.wasm')));
+  const vmWasm = join(directory, 'play-vm/mirui-mirvm-playground_bg.wasm');
+  if (existsSync(vmWasm)) {
+    await WebAssembly.compile(await readFile(vmWasm));
+  }
   return index;
 }
 

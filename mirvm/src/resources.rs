@@ -436,14 +436,14 @@ where
     }
 
     fn poll_load(&self, _: &mut (), cx: &mut LoadContext<'_>) -> Poll<Result<Module, LoadError>> {
-        #[cfg(feature = "std")]
+        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
         let t0 = std::time::Instant::now();
         let Some(outcome) = (self.fetch)(cx.token()) else {
             return Poll::Ready(Err(LoadError::NotMine));
         };
-        #[cfg(feature = "std")]
+        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
         let elapsed_us = t0.elapsed().as_micros() as u64;
-        #[cfg(not(feature = "std"))]
+        #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
         let elapsed_us = 0u64;
         match outcome {
             Ok(bytes) => match Module::from_mirx_with(bytes, &self.limits) {
@@ -619,7 +619,7 @@ struct PendingMount {
     arg_len: u8,
 }
 
-#[cfg(feature = "std")]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 struct WatchedFile {
     token: String,
     path: std::path::PathBuf,
@@ -634,11 +634,11 @@ pub(crate) struct ModuleSyncState {
     pending_mounts: Vec<PendingMount>,
     on_sync: Vec<SyncOutcomeCallback>,
     loader_errors: Rc<RefCell<Vec<(String, String, u64)>>>,
-    #[cfg(feature = "std")]
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
     watched_files: Vec<WatchedFile>,
-    #[cfg(feature = "std")]
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
     poll_interval: std::time::Duration,
-    #[cfg(feature = "std")]
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
     last_file_poll: std::time::Instant,
 }
 
@@ -649,11 +649,11 @@ impl ModuleSyncState {
             pending_mounts: Vec::new(),
             on_sync: Vec::new(),
             loader_errors,
-            #[cfg(feature = "std")]
+            #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
             watched_files: Vec::new(),
-            #[cfg(feature = "std")]
+            #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
             poll_interval: std::time::Duration::from_millis(120),
-            #[cfg(feature = "std")]
+            #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
             last_file_poll: std::time::Instant::now(),
         }
     }
@@ -709,7 +709,7 @@ pub struct ModuleResourcesPlugin {
     registry_configs: Vec<RegistryConfig>,
     sources: Vec<SourceBinding>,
     on_sync: Vec<SyncOutcomeCallback>,
-    #[cfg(feature = "std")]
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
     watched_files: Vec<(String, std::path::PathBuf)>,
 }
 
@@ -731,7 +731,7 @@ impl ModuleResourcesPlugin {
             registry_configs: Vec::new(),
             sources: Vec::new(),
             on_sync: Vec::new(),
-            #[cfg(feature = "std")]
+            #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
             watched_files: Vec::new(),
         }
     }
@@ -868,7 +868,7 @@ impl ModuleResourcesPlugin {
 
     /// Watch a file on disk and automatically call `ResourceManager<Module>::reload(token)`
     /// whenever its modification timestamp or byte length changes.
-    #[cfg(feature = "std")]
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
     pub fn watch_file(
         mut self,
         token: impl Into<String>,
@@ -892,7 +892,7 @@ impl ModuleResourcesPlugin {
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 fn file_stamp(path: &std::path::Path) -> (Option<std::time::SystemTime>, Option<u64>) {
     match std::fs::metadata(path) {
         Ok(m) => (m.modified().ok(), Some(m.len())),
@@ -943,7 +943,7 @@ where
         for token in &seeded_tokens {
             sync.ensure_watched(&manager, token);
         }
-        #[cfg(feature = "std")]
+        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
         for (token, path) in self.watched_files.drain(..) {
             sync.ensure_watched(&manager, &token);
             let (last_mtime, last_len) = file_stamp(&path);
@@ -980,14 +980,14 @@ where
     }
 
     fn on_tick(&mut self, world: &mut World) {
-        #[cfg(feature = "std")]
+        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
         poll_watched_files(world);
         ResourcePlugin::poll_manager::<Module>(world);
         sync_all_managed_tokens(world);
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 fn poll_watched_files(world: &mut World) {
     let changed_tokens: Vec<String> = {
         let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() else {
@@ -1113,7 +1113,7 @@ fn sync_all_managed_tokens(world: &mut World) {
     };
 
     for (token, handle, existing_id) in changes {
-        #[cfg(feature = "std")]
+        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
         let t0 = std::time::Instant::now();
         let mirx_len = handle.raw_bytes().len();
         let is_reload = existing_id.is_some();
@@ -1124,9 +1124,9 @@ fn sync_all_managed_tokens(world: &mut World) {
                     .map(|()| mod_id)
             }
         };
-        #[cfg(feature = "std")]
+        #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
         let elapsed_us = t0.elapsed().as_micros() as u64;
-        #[cfg(not(feature = "std"))]
+        #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
         let elapsed_us = 0u64;
 
         let mut ready_pending: Vec<PendingMount> = Vec::new();

@@ -1,0 +1,601 @@
+use std::cell::RefCell;
+use std::fmt::Write as _;
+use std::rc::Rc;
+
+use mircc::Compiler;
+use mirui::app::plugins::StdInstantClockPlugin;
+use mirui::core::cache::MaxSize;
+use mirui::core::i18n::{I18n, Locale};
+use mirui::prelude::*;
+use mirui::render::font::{Font, FontManager, FontToken};
+use mirui::render::path::Path as VectorPath;
+use mirui::ui::layout::{AlignItems, JustifyContent};
+use mirvm::{CapabilityMask, MirvmAppExt, Module, ModulePackage, ModuleResourcesPlugin, mount};
+
+mod palette;
+pub mod presets;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+const UI_FONT_MIRX: &[u8] = include_bytes!("../../../../src/gallery/demos/assets/ui_geist.mirx");
+const FALLBACK_CJK_MIRX: &[u8] =
+    include_bytes!("../../../../src/gallery/demos/assets/play_ui.mirx");
+const BUNDLE_MONO_MIRX: &[u8] = include_bytes!("../../../../src/render/font/assets/default.mirx");
+
+static BOLT_PATH: VectorPath = path!("M 14 2 L 5 13 L 11 13 L 10 22 L 19 10 L 13 10 Z");
+static APEX_CREST_PATH: VectorPath = path!(
+    "M 12 3 L 21 12 L 17 12 L 12 7 L 7 12 L 3 12 Z M 12 11 L 21 20 L 17 20 L 12 15 L 7 20 L 3 20 Z"
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundleTheme {
+    Telemetry,
+    TrackHud,
+}
+
+impl BundleTheme {
+    pub fn parse(raw: &str) -> Self {
+        match raw {
+            "track" => Self::TrackHud,
+            _ => Self::Telemetry,
+        }
+    }
+}
+
+fn build_emblem_rgba(theme: BundleTheme) -> Vec<u8> {
+    const N: usize = 24;
+    let mut pixels = vec![0u8; N * N * 4];
+    let cx = 11.5f32;
+    let cy = 11.5f32;
+    let (ar, ag, ab) = match theme {
+        BundleTheme::Telemetry => (92u8, 114u8, 255u8),
+        BundleTheme::TrackHud => (52u8, 178u8, 84u8),
+    };
+    for y in 0..N {
+        for x in 0..N {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let ring_cov = (1.35 - (dist - 9.1).abs()).clamp(0.0, 1.0);
+            let dot_cov = (3.4 - dist).clamp(0.0, 1.0);
+            let axis_x = (0.85 - dx.abs()).clamp(0.0, 1.0);
+            let axis_y = (0.85 - dy.abs()).clamp(0.0, 1.0);
+            let axis_band = if (4.4..=7.8).contains(&dist) {
+                axis_x.max(axis_y) * 0.55
+            } else {
+                0.0
+            };
+            let cov = ring_cov.max(dot_cov).max(axis_band);
+            if cov <= 0.01 {
+                continue;
+            }
+            let idx = (y * N + x) * 4;
+            pixels[idx] = ar;
+            pixels[idx + 1] = ag;
+            pixels[idx + 2] = ab;
+            pixels[idx + 3] = (cov * 255.0).round() as u8;
+        }
+    }
+    pixels
+}
+
+fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, String> {
+    let font = mirx::font::Font::from_mirx(BUNDLE_MONO_MIRX)
+        .map_err(|err| format!("decode bundled font mirx: {err}"))?;
+    let icon_path = match theme {
+        BundleTheme::Telemetry => &BOLT_PATH,
+        BundleTheme::TrackHud => &APEX_CREST_PATH,
+    };
+    let mut pkg = ModulePackage::new(mrvm_bytes)
+        .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
+        .with_i18n(Locale::ZhCn, "hud.banner", "动力遥测")
+        .with_font("hud_mono", 8, font)
+        .with_image_rgba(
+            "emblem_img",
+            24,
+            24,
+            build_emblem_rgba(BundleTheme::Telemetry),
+        )
+        .with_path("bolt_vec", icon_path);
+
+    pkg = match theme {
+        BundleTheme::Telemetry => pkg
+            .with_i18n(Locale::EnUs, "bundle.tag", "I18N Telemetry EN")
+            .with_i18n(Locale::ZhCn, "bundle.tag", "I18N 遥测 中文"),
+        BundleTheme::TrackHud => pkg
+            .with_i18n(Locale::EnUs, "track.banner", "Track Attack")
+            .with_i18n(Locale::ZhCn, "track.banner", "高速模式")
+            .with_i18n(Locale::EnUs, "bundle.tag", "I18N Track EN")
+            .with_i18n(Locale::ZhCn, "bundle.tag", "I18N 高速 中文")
+            .with_image_rgba(
+                "track_emblem",
+                24,
+                24,
+                build_emblem_rgba(BundleTheme::TrackHud),
+            ),
+    };
+
+    pkg.encode_mirx().map_err(|err| err.to_string())
+}
+
+fn format_capabilities(mask: CapabilityMask) -> Vec<&'static str> {
+    let mut caps = Vec::new();
+    let table: &[(CapabilityMask, &'static str)] = &[
+        (CapabilityMask::UI_TREE, "UI_TREE"),
+        (CapabilityMask::MODELS, "MODELS"),
+        (CapabilityMask::HOST_READ, "HOST_READ"),
+        (CapabilityMask::HOST_WRITE, "HOST_WRITE"),
+        (CapabilityMask::BUNDLE_ASSETS, "BUNDLE_ASSETS"),
+    ];
+    for &(flag, name) in table {
+        if mask.allows(flag) {
+            caps.push(name);
+        }
+    }
+    caps
+}
+
+#[derive(Clone, Debug)]
+pub struct CompileReport {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub mirx_bytes: usize,
+    pub mrvm_bytes: usize,
+    pub fn_count: usize,
+    pub blueprint_count: usize,
+    pub capabilities: Vec<&'static str>,
+    pub models: Vec<String>,
+    pub composes: Vec<String>,
+    pub bind_rs: String,
+    pub is_reload: bool,
+    pub elapsed_ms: f64,
+}
+
+impl CompileReport {
+    pub fn to_json(&self) -> String {
+        let mut out = String::with_capacity(self.bind_rs.len() + 512);
+        out.push('{');
+        let _ = write!(out, "\"ok\":{},", self.ok);
+        match &self.error {
+            Some(err) => {
+                out.push_str("\"error\":");
+                push_json_str(&mut out, err);
+                out.push(',');
+            }
+            None => out.push_str("\"error\":null,"),
+        }
+        let _ = write!(
+            out,
+            "\"mirx_bytes\":{},\"mrvm_bytes\":{},\"fn_count\":{},\"blueprint_count\":{},\"is_reload\":{},\"elapsed_ms\":{:.2},",
+            self.mirx_bytes,
+            self.mrvm_bytes,
+            self.fn_count,
+            self.blueprint_count,
+            self.is_reload,
+            self.elapsed_ms,
+        );
+        out.push_str("\"capabilities\":");
+        push_json_str_array(&mut out, &self.capabilities);
+        out.push_str(",\"models\":");
+        push_json_str_array(&mut out, &self.models);
+        out.push_str(",\"composes\":");
+        push_json_str_array(&mut out, &self.composes);
+        out.push_str(",\"bind_rs\":");
+        push_json_str(&mut out, &self.bind_rs);
+        out.push('}');
+        out
+    }
+}
+
+fn push_json_str_array<S: AsRef<str>>(out: &mut String, items: &[S]) {
+    out.push('[');
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        push_json_str(out, item.as_ref());
+    }
+    out.push(']');
+}
+
+fn push_json_str(out: &mut String, s: &str) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+#[derive(Clone)]
+struct PendingCompile {
+    mirx: Rc<RefCell<Option<Vec<u8>>>>,
+}
+
+#[compose]
+fn stage_shell(target: String) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            padding: 16,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            bg_color: ColorToken::SurfaceVariant
+        ) {
+            mount(target)
+        }
+    }
+}
+
+pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
+    pub app: App<B, F>,
+    root: Entity,
+    pending: PendingCompile,
+    last_report: CompileReport,
+    showing_fault: bool,
+    reloads: u32,
+}
+
+impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
+    pub fn new(mut app: App<B, F>, dark: bool) -> Result<Self, String> {
+        app.with_theme(palette::studio(dark));
+        app.with_default_widgets().with_default_systems();
+        let limits = &mirx::reader::PayloadLimits::HOST;
+        let base_font = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits)
+            .map_err(|err| format!("decode studio font: {err:?}"))?;
+        let fallback_font = Font::from_mirx("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits)
+            .map_err(|err| format!("decode fallback font: {err:?}"))?;
+        let fonts = FontManager::new(MaxSize::Unbound, base_font.clone());
+        fonts.add_static(FontToken::Heading, base_font.clone());
+        fonts.add_static(FontToken::Mono, base_font);
+        fonts.add_static(FontToken::FALLBACK, fallback_font);
+        app.with_fonts(fonts);
+        app.add_plugin(StdInstantClockPlugin);
+
+        let initial_out = Compiler::new()
+            .with_module_name("playground")
+            .compile_str(presets::TELEMETRY_HUD)
+            .map_err(|err| err.to_string())?;
+        let mrvm_len = initial_out.mrvm_bytes.len();
+        let initial_mirx = package_bundle(initial_out.mrvm_bytes, BundleTheme::Telemetry)?;
+        let initial_report = CompileReport {
+            ok: true,
+            error: None,
+            mirx_bytes: initial_mirx.len(),
+            mrvm_bytes: mrvm_len,
+            fn_count: initial_out.summary.function_count,
+            blueprint_count: initial_out.summary.blueprint_count,
+            capabilities: format_capabilities(initial_out.summary.capabilities),
+            models: initial_out
+                .summary
+                .models
+                .iter()
+                .map(|m| m.name.clone())
+                .collect(),
+            composes: initial_out
+                .summary
+                .composes
+                .iter()
+                .map(|c| c.name.clone())
+                .collect(),
+            bind_rs: initial_out.bind_rs,
+            is_reload: false,
+            elapsed_ms: 0.0,
+        };
+
+        let pending = PendingCompile {
+            mirx: Rc::new(RefCell::new(Some(initial_mirx))),
+        };
+        let loader_buf = Rc::clone(&pending.mirx);
+
+        app.add_plugin(ModuleResourcesPlugin::new().with_byte_loader(move |token| {
+            if token != "playground" {
+                return None;
+            }
+            let bytes = loader_buf.borrow().clone()?;
+            Some(Ok::<Vec<u8>, String>(bytes))
+        }));
+
+        let root = app.spawn_root().id();
+        app.compose(root, stage_shell(String::from("playground::panel")));
+        app.step();
+
+        Ok(Self {
+            app,
+            root,
+            pending,
+            last_report: initial_report,
+            showing_fault: false,
+            reloads: 0,
+        })
+    }
+
+    pub fn initial_report(&self) -> &CompileReport {
+        &self.last_report
+    }
+
+    pub fn compile_and_reload(
+        &mut self,
+        source: &str,
+        theme: BundleTheme,
+        elapsed_ms: f64,
+    ) -> CompileReport {
+        let compiled = match Compiler::new()
+            .with_module_name("playground")
+            .compile_str(source)
+        {
+            Ok(out) => out,
+            Err(err) => {
+                return CompileReport {
+                    ok: false,
+                    error: Some(err.to_string()),
+                    mirx_bytes: self.last_report.mirx_bytes,
+                    mrvm_bytes: self.last_report.mrvm_bytes,
+                    fn_count: self.last_report.fn_count,
+                    blueprint_count: self.last_report.blueprint_count,
+                    capabilities: self.last_report.capabilities.clone(),
+                    models: self.last_report.models.clone(),
+                    composes: self.last_report.composes.clone(),
+                    bind_rs: self.last_report.bind_rs.clone(),
+                    is_reload: false,
+                    elapsed_ms,
+                };
+            }
+        };
+
+        if !compiled.summary.composes.iter().any(|c| c.name == "panel") {
+            return CompileReport {
+                ok: false,
+                error: Some(String::from(
+                    "missing exported `#[compose(export)] pub fn panel(...)` entry point",
+                )),
+                mirx_bytes: self.last_report.mirx_bytes,
+                mrvm_bytes: self.last_report.mrvm_bytes,
+                fn_count: compiled.summary.function_count,
+                blueprint_count: compiled.summary.blueprint_count,
+                capabilities: format_capabilities(compiled.summary.capabilities),
+                models: compiled
+                    .summary
+                    .models
+                    .iter()
+                    .map(|m| m.name.clone())
+                    .collect(),
+                composes: compiled
+                    .summary
+                    .composes
+                    .iter()
+                    .map(|c| c.name.clone())
+                    .collect(),
+                bind_rs: compiled.bind_rs,
+                is_reload: false,
+                elapsed_ms,
+            };
+        }
+
+        let mrvm_len = compiled.mrvm_bytes.len();
+        let mirx_bytes = match package_bundle(compiled.mrvm_bytes, theme) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                return CompileReport {
+                    ok: false,
+                    error: Some(err),
+                    mirx_bytes: self.last_report.mirx_bytes,
+                    mrvm_bytes: self.last_report.mrvm_bytes,
+                    fn_count: self.last_report.fn_count,
+                    blueprint_count: self.last_report.blueprint_count,
+                    capabilities: self.last_report.capabilities.clone(),
+                    models: self.last_report.models.clone(),
+                    composes: self.last_report.composes.clone(),
+                    bind_rs: compiled.bind_rs,
+                    is_reload: false,
+                    elapsed_ms,
+                };
+            }
+        };
+
+        // Pre-verify the complete MIRX module before committing the hot reload.
+        if let Err(err) = Module::from_mirx(mirx_bytes.clone()) {
+            return CompileReport {
+                ok: false,
+                error: Some(err.to_string()),
+                mirx_bytes: self.last_report.mirx_bytes,
+                mrvm_bytes: self.last_report.mrvm_bytes,
+                fn_count: self.last_report.fn_count,
+                blueprint_count: self.last_report.blueprint_count,
+                capabilities: self.last_report.capabilities.clone(),
+                models: self.last_report.models.clone(),
+                composes: self.last_report.composes.clone(),
+                bind_rs: compiled.bind_rs,
+                is_reload: false,
+                elapsed_ms,
+            };
+        }
+
+        if self.showing_fault {
+            self.remount_stage("playground::panel");
+            self.showing_fault = false;
+        }
+
+        let mirx_len = mirx_bytes.len();
+        *self.pending.mirx.borrow_mut() = Some(mirx_bytes);
+        if let Err(err) = self.app.reload_module_token("playground") {
+            return CompileReport {
+                ok: false,
+                error: Some(format!("schedule reload failed: {err:?}")),
+                mirx_bytes: self.last_report.mirx_bytes,
+                mrvm_bytes: self.last_report.mrvm_bytes,
+                fn_count: self.last_report.fn_count,
+                blueprint_count: self.last_report.blueprint_count,
+                capabilities: self.last_report.capabilities.clone(),
+                models: self.last_report.models.clone(),
+                composes: self.last_report.composes.clone(),
+                bind_rs: compiled.bind_rs,
+                is_reload: false,
+                elapsed_ms,
+            };
+        }
+        self.app.step();
+        self.reloads = self.reloads.saturating_add(1);
+
+        let report = CompileReport {
+            ok: true,
+            error: None,
+            mirx_bytes: mirx_len,
+            mrvm_bytes: mrvm_len,
+            fn_count: compiled.summary.function_count,
+            blueprint_count: compiled.summary.blueprint_count,
+            capabilities: format_capabilities(compiled.summary.capabilities),
+            models: compiled
+                .summary
+                .models
+                .iter()
+                .map(|m| m.name.clone())
+                .collect(),
+            composes: compiled
+                .summary
+                .composes
+                .iter()
+                .map(|c| c.name.clone())
+                .collect(),
+            bind_rs: compiled.bind_rs,
+            is_reload: true,
+            elapsed_ms,
+        };
+        self.last_report = report.clone();
+        report
+    }
+
+    pub fn show_fault_demo(&mut self, missing_target: &str) {
+        self.remount_stage(missing_target);
+        self.showing_fault = true;
+        self.app.step();
+    }
+
+    pub fn set_dark(&mut self, dark: bool) {
+        self.app.with_theme(palette::studio(dark));
+    }
+
+    pub fn set_locale(&mut self, zh: bool) {
+        let locale = if zh { Locale::ZhCn } else { Locale::EnUs };
+        if let Some(i18n) = self.app.world.resource_mut::<I18n>() {
+            i18n.set_locale(locale);
+        }
+        self.app.step();
+    }
+
+    pub fn tick(&mut self) -> bool {
+        self.app.tick()
+    }
+
+    fn remount_stage(&mut self, target: &str) {
+        let new_root = self.app.spawn_root().id();
+        self.app
+            .compose(new_root, stage_shell(String::from(target)));
+        mirui::ui::despawn_subtree(&mut self.app.world, self.root);
+        self.root = new_root;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirui::ui::{Children, widgets::Text};
+    use mirvm::Val;
+
+    fn collect_texts(world: &mirui::ecs::World, root: Entity) -> Vec<String> {
+        let i18n = world.resource::<I18n>();
+        let mut out = Vec::new();
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if let Some(text) = world.get::<Text>(e) {
+                out.push(text.resolve(i18n).into_owned());
+            }
+            if let Some(children) = world.get::<Children>(e) {
+                for &c in children.0.iter().rev() {
+                    stack.push(c);
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn telemetry_to_track_hot_reload_preserves_rpm_and_blocks_unsafe() {
+        let app = App::headless(380, 280);
+        let mut host = PlaygroundHost::new(app, true).expect("boot playground host");
+
+        // Initial Telemetry HUD mounts with RPM 4800 and EN i18n banner
+        let texts = collect_texts(&host.app.world, host.root);
+        assert!(texts.iter().any(|t| t == "4800"), "texts: {texts:?}");
+        assert!(
+            texts.iter().any(|t| t == "Telemetry Unit"),
+            "texts: {texts:?}"
+        );
+
+        // Mutate Telemetry::rpm via rev(400) -> 4800 + 400 + 300 (Sport bonus) = 5500
+        let mod_id = host.app.module_id("playground").expect("playground module");
+        let slot = host
+            .app
+            .module_model_slot(mod_id, "Telemetry")
+            .expect("Telemetry slot");
+        host.app
+            .call_model_method(mod_id, slot, "rev", &[Val::i32(400)])
+            .expect("rev");
+        host.app.step();
+        assert_eq!(host.app.read_model_field(slot, "rpm"), Ok(Val::i32(5500)));
+
+        // Hot-reload to Track HUD -> UI changes, RPM 5500 MUST be preserved!
+        let track_report = host.compile_and_reload(presets::TRACK_HUD, BundleTheme::TrackHud, 1.5);
+        assert!(
+            track_report.ok,
+            "track reload error: {:?}",
+            track_report.error
+        );
+        assert!(track_report.is_reload);
+        assert!(track_report.capabilities.contains(&"UI_TREE"));
+        assert!(track_report.capabilities.contains(&"MODELS"));
+        assert!(track_report.bind_rs.contains("pub struct TelemetryHandle"));
+        assert_eq!(host.app.read_model_field(slot, "rpm"), Ok(Val::i32(5500)));
+        let track_texts = collect_texts(&host.app.world, host.root);
+        assert!(track_texts.iter().any(|t| t == "5500"));
+        assert!(track_texts.iter().any(|t| t == "Track Attack"));
+
+        // Switch locale to ZH -> co-packaged i18n overlay updates immediately
+        host.set_locale(true);
+        let zh_texts = collect_texts(&host.app.world, host.root);
+        assert!(zh_texts.iter().any(|t| t == "高速模式"), "zh: {zh_texts:?}");
+
+        // Denylist check: compiling `unsafe {}` fails cleanly while preserving RPM 5500!
+        let bad =
+            host.compile_and_reload("pub fn bad() { unsafe { } }", BundleTheme::Telemetry, 0.5);
+        assert!(!bad.ok);
+        assert!(bad.error.as_deref().unwrap_or("").contains("unsafe"));
+        assert_eq!(host.app.read_model_field(slot, "rpm"), Ok(Val::i32(5500)));
+
+        // Mount fault demo renders `[MRVM // MOUNT FAULT]` without panicking!
+        host.show_fault_demo("playground::missing_panel");
+        let fault_texts = collect_texts(&host.app.world, host.root);
+        assert!(
+            fault_texts.iter().any(|t| t.contains("MOUNT FAULT")),
+            "fault_texts: {fault_texts:?}"
+        );
+
+        // Recovering via compile_and_reload restores live module cleanly
+        let recovered =
+            host.compile_and_reload(presets::TELEMETRY_HUD, BundleTheme::Telemetry, 1.0);
+        assert!(recovered.ok);
+        let json = recovered.to_json();
+        assert!(json.contains("\"ok\":true"));
+        assert!(json.contains("\"UI_TREE\""));
+    }
+}

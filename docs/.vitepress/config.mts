@@ -21,7 +21,7 @@ function navigation(zh: boolean) {
   return [
     { text: zh ? '教程' : 'Tutorial', link: zh ? '/zh/learn/' : '/learn/', activeMatch: '/learn/(?!recipes)' },
     { text: zh ? '常用写法' : 'Patterns', link: zh ? '/zh/learn/recipes' : '/learn/recipes', activeMatch: '/learn/recipes' },
-    { text: zh ? '指南' : 'Guides', link: zh ? '/zh/#guides' : '/#guides', activeMatch: '^/(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widgets|widget-events|effects-3d|vector-drawing|navigation|scrolling|theming-i18n|typography|text-editing|clipboard|resources|mirx-media|sprite-stack|audio|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|timing-diagnostics|testing|logging-features|ci)\\b' },
+    { text: zh ? '指南' : 'Guides', link: zh ? '/zh/#guides' : '/#guides', activeMatch: '^/(?!.*learn/)(?:quickstart|state-management|composition|model-collections|events|widgets|widget-events|effects-3d|vector-drawing|navigation|scrolling|theming-i18n|typography|text-editing|clipboard|resources|mirx-media|dynamic-modules|sprite-stack|audio|shared-textures|persistence|porting|surface-sizing|backend-targets|backend-fallback|timing-diagnostics|testing|logging-features|ci)\\b' },
     { text: 'Gallery', link: 'https://mirui.rs/' },
     { text: 'API', link: api },
   ];
@@ -66,6 +66,7 @@ const sidebar = [
       { text: 'Clipboard', link: '/clipboard' },
       { text: 'Resources', link: '/resources' },
       { text: 'MIRX media assets', link: '/mirx-media' },
+      { text: 'Dynamic modules (mirvm & mircc)', link: '/dynamic-modules' },
       { text: '2.5D Sprite Stack', link: '/sprite-stack' },
       { text: 'Audio and PCM mixing', link: '/audio' },
       { text: 'Shared textures', link: '/shared-textures' },
@@ -150,6 +151,7 @@ export default defineConfig({
               { text: '跨平台剪贴板', link: '/zh/clipboard' },
               { text: '静态与托管资源池', link: '/zh/resources' },
               { text: 'MIRX 媒体资产与编解码', link: '/zh/mirx-media' },
+              { text: '动态模块（mirvm 与 mircc）', link: '/zh/dynamic-modules' },
               { text: '2.5D 堆叠精灵扩展', link: '/zh/sprite-stack' },
               { text: '音频系统与整数 PCM', link: '/zh/audio' },
               { text: '跨线程纹理移交', link: '/zh/shared-textures' },

@@ -814,4 +814,87 @@ export const EXTRA_SPECS = {
       },
     ],
   },
+
+  'dynamic-modules-pipeline': {
+    badge: 'MIRCC · MIRX · MIRVM',
+    titleEn: 'Dual-mode Rust DSL compilation, MIRX asset bundling, and sandboxed hot-reload',
+    titleZh: '双模 Rust DSL 编译、MIRX 资产打包与沙箱化零分配热更新',
+    mode: 'pipeline',
+    nodes: [
+      { id: 'dsl', tag: '01 · DSL', en: 'Shared Rust DSL', zh: '同源 Rust DSL', sub: '#[model] · #[compose] · ui!' },
+      { id: 'mircc', tag: '02 · MIRCC', en: 'miril + mircc', zh: '前端编译与校验', sub: 'MRVM · .bind.rs · Denylist' },
+      { id: 'mirx', tag: '03 · MIRX', en: 'ModulePackage', zh: '自包含 .mirx 包', sub: 'MODULE + Font/Img/Vec/I18n' },
+      { id: 'mirvm', tag: '04 · MIRVM', en: 'mirvm Runtime', zh: '沙箱虚拟机执行', sub: 'Verify · Atomic Reload · 0-Alloc' },
+    ],
+    scenarios: [
+      {
+        en: 'Compile & atomic hot-reload',
+        zh: '编译打包与原子热更新',
+        steps: [
+          {
+            node: 0,
+            en: 'Write `#[model(export)]`, `#[compose(export)]`, `style!`, and `ui!` once in standard Rust—compilable natively via `mirui-macros` or dynamically via `mircc`.',
+            zh: '用标准 Rust 编写 `#[model(export)]`、`#[compose(export)]`、`style!` 与 `ui!`，同一份源码既可由 `mirui-macros` 静态编译，也可交由 `mircc` 动态编译。',
+            code: '#[compose(export)] pub fn panel(s: model!(Telemetry)) -> Entity',
+            metric: 'Dual-mode source',
+          },
+          {
+            node: 1,
+            en: '`mircc::Compiler` shares the exact `miril` parser and `mirui-schema` ABI table, enforcing the safe subset denylist and emitting `MRVM` bytecode plus typed `.bind.rs` host glue.',
+            zh: '`mircc::Compiler` 与 proc-macro 共用 `miril` 前端与 `mirui-schema` ABI 表，执行安全子集黑名单检查，输出 `MRVM` 字节码与强类型 `.bind.rs`。',
+            code: 'Compiler::new().with_module_name("hud").compile_str(src)?;',
+            metric: 'Schema ABI hash',
+          },
+          {
+            node: 2,
+            en: '`ModulePackage` wraps verified `MRVM` bytecode alongside co-packaged `FONT`, `IMAGE`, `VECTOR`, and `I18n` overlays into one zero-copy `.mirx` file.',
+            zh: '`ModulePackage` 将通过校验的 `MRVM` 字节码与专属 `FONT`、`IMAGE`、`VECTOR` 和 `I18n` 词表封装进单个零拷贝 `.mirx` 容器。',
+            code: 'ModulePackage::new(mrvm).with_i18n(...).with_font(...).encode_mirx()?;',
+            metric: '1 self-contained file',
+          },
+          {
+            node: 3,
+            en: '`ModuleResourcesPlugin` watches or loads `.mirx`, runs the single-pass verifier, and atomically reloads mounted `mirvm::mount(...)` subtrees while preserving live `#[model]` state.',
+            zh: '`ModuleResourcesPlugin` 监听或按需加载 `.mirx`，经单遍 Verifier 校验后原子热替换 `mirvm::mount(...)` 子树，完整保留活跃 `#[model]` 状态。',
+            code: 'ui! { mount("hud::panel") } // preserves live model state',
+            metric: '0 steady-state alloc',
+          },
+        ],
+      },
+      {
+        en: 'Sandbox defense & fault isolation',
+        zh: '沙箱防线与故障隔离',
+        steps: [
+          {
+            node: 0,
+            en: 'Disallowed constructs (`unsafe`, raw pointers, `std::fs`, `std::net`, FFI) are rejected immediately during lowering before any bytecode is emitted.',
+            zh: '`unsafe`、裸指针、`std::fs`/`std::net`、外部 FFI 等越权语法在 lowering 阶段即被拦截，绝不生成字节码。',
+            code: 'unsafe { ... } // -> CompileError: unsafe blocks are forbidden',
+            metric: 'Fail-fast denylist',
+          },
+          {
+            node: 1,
+            en: 'Bytecode sections are CRC32-checked and single-pass verified against `VerifyLimits`, deriving `CapabilityMask` from actual opcodes rather than trusting header claims.',
+            zh: '加载前执行 CRC32 校验与单遍静态验证，依据真实指令推导 `CapabilityMask` 并对齐 `VerifyLimits`，绝不轻信文件头声明。',
+            code: 'verify_module(bytes, &VerifyLimits { allowed_capabilities, .. })?;',
+            metric: 'Derived capabilities',
+          },
+          {
+            node: 2,
+            en: 'Each module runs inside an isolated namespace with bounded execution fuel, call depth, cross-module model ownership guards, and scoped asset/i18n teardown.',
+            zh: '每个模块运行在独立命名空间中，受燃料步数、调用深度、跨模块模型归属校验约束，卸载时自动回收专属字体、图像与词表。',
+            code: 'VmError::FuelExhausted | VmError::CrossModuleAccessDenied',
+            metric: 'Deterministic limits',
+          },
+          {
+            node: 3,
+            en: 'If a module is missing, fails verification, or traps at mount time, `mirvm::mount(...)` never panics—it rolls back cleanly or renders a `[MRVM // MOUNT FAULT]` frame.',
+            zh: '当模块缺失、校验失败或挂载期异常时，`mirvm::mount(...)` 绝不 panic——热更自动回滚保留旧态，或就地绘制 `[MRVM // MOUNT FAULT]` 诊断框。',
+            code: 'mirvm::mount("hud::missing") // renders fault frame, never panics',
+            metric: 'Zero-panic UI',
+          },
+        ],
+      },
+    ],
+  },
 };

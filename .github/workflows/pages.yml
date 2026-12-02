@@ -99,7 +99,8 @@ jobs:
         run: |
           bun run --cwd docs test
           cargo test -p mirui-first-app
-      - name: Build tutorial Wasm
+          cargo test -p mirui-mirvm-playground
+      - name: Build tutorial & VM playground Wasm
         run: bun run --cwd docs playground --locked
       - name: Build documentation
         working-directory: docs
