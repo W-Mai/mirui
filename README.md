@@ -158,6 +158,7 @@ Try interactive browser demos with live Rust source at [mirui.rs](https://mirui.
   <a href="https://github.com/ai-maker-lab/HachimoDock"><img src="docs/assets/showcase/hachimodock.svg" width="49%" alt="HachimoDock — ESP32-P4 AI Agent desktop companion using mirui sprite-stack in its WAMR host" /></a>
   <a href="https://github.com/zzxzzk115/cardputer-zero-pixel-flight"><img src="docs/assets/showcase/cardputer-zero-pixel-flight.svg" width="49%" alt="Cardputer Zero Pixel Flight — tilt-controlled mirui Pixel Flight on M5Stack Cardputer Zero using Linux DRM" /></a>
   <a href="https://github.com/smart-foundation/mirui-kit"><img src="docs/assets/showcase/mirui-kit.svg" width="49%" alt="mirui-kit — desktop-class no_std UI kit, file manager, and Studio prototype built on mirui" /></a>
+  <a href="https://github.com/tricorelife/mirui-atk-dnesp32s3"><img src="docs/assets/showcase/mirui-atk-dnesp32s3.svg" width="49%" alt="ATK-DNESP32S3 — no_std Rust mirui firmware on ALIENTEK ESP32-S3 with ST7789V, ES8388 audio, and Wi-Fi weather/BTC dashboard" /></a>
 </p>
 
 ---

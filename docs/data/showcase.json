@@ -89,6 +89,36 @@
         "forks": 0,
         "updatedAt": "2026-12-02T03:38:00Z"
       }
+    },
+    {
+      "id": "mirui-atk-dnesp32s3",
+      "repo": "tricorelife/mirui-atk-dnesp32s3",
+      "url": "https://github.com/tricorelife/mirui-atk-dnesp32s3",
+      "name": "ATK-DNESP32S3",
+      "nameZh": "正点原子",
+      "accent": "#e5a422",
+      "logo": {
+        "file": "docs/assets/showcase/mirui-atk-dnesp32s3-mark.png",
+        "source": "https://avatars.githubusercontent.com/u/227138413?v=4"
+      },
+      "summaryEn": [
+        "no_std Rust firmware on ALIENTEK ESP32-S3 (8 MB PSRAM).",
+        "ST7789V 320×240 SPI display, ES8388 audio & weather/BTC UI."
+      ],
+      "summaryZh": [
+        "正点原子 ATK-DNESP32S3（ESP32-S3 · PSRAM）上的 no_std 固件。",
+        "驱动 ST7789V 320×240 SPI 屏与 ES8388 音频，含天气/BTC 仪表盘。"
+      ],
+      "tags": [
+        { "label": "ESP32-S3 · no_std", "color": "#e5a422" },
+        { "label": "ST7789V · 320×240", "color": "#2f95d6" },
+        { "label": "ES8388 · Wi-Fi", "color": "#00a38c" }
+      ],
+      "github": {
+        "stars": 1,
+        "forks": 0,
+        "updatedAt": "2026-12-02T03:54:00Z"
+      }
     }
   ]
 }
