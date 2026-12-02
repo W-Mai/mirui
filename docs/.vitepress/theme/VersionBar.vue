@@ -39,9 +39,17 @@ async function navigate(version, language) {
   pending.value = true;
   error.value = false;
   try {
-    const response = await fetch(versionBase(version) + 'page-index.json');
+    const cacheTag = version === currentVersion.value && theme.value.source
+      ? `?v=${encodeURIComponent(theme.value.source)}`
+      : '';
+    const url = versionBase(version) + 'page-index.json' + cacheTag;
+    let response = await fetch(url, { cache: 'no-cache' });
     if (!response.ok) throw new Error('Version unavailable');
-    const index = await response.json();
+    let index = await response.json();
+    if (version === currentVersion.value && theme.value.source && index.source !== theme.value.source) {
+      const fresh = await fetch(url, { cache: 'reload' });
+      if (fresh.ok) index = await fresh.json();
+    }
     if (index.version !== version) throw new Error('Version index mismatch');
     let target = chapterTarget(index, page, language, hash);
     if (version === currentVersion.value && language === 'zh' && target.includes('?reading=language')

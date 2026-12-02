@@ -62,6 +62,7 @@ function buildLlmsTxt(base, context) {
 - [Clipboard](${origin}clipboard.html) / [跨平台剪贴板](${origin}zh/clipboard.html): Cross-platform clipboard integration.
 - [Resources](${origin}resources.html) / [静态与托管资源池](${origin}zh/resources.html): \`ResourceManager\`, static/factory entries, and bounded caches.
 - [MIRX Media Assets](${origin}mirx-media.html) / [MIRX 媒体资产与编解码](${origin}zh/mirx-media.html): Checked \`IMAGE\`, \`FONT\`, and \`FRAMES\` containers, \`gen-mirx\`, \`DecodeRequest\`, and zero-allocation playback.
+- [Dynamic Modules (\`mirvm\` & \`mircc\`)](${origin}dynamic-modules.html) / [动态模块（\`mirvm\` 与 \`mircc\`）](${origin}zh/dynamic-modules.html): Dual-mode Rust DSL compilation, \`ModulePackage\` co-packaged assets, atomic hot-reload, sandboxed \`CapabilityMask\` verification, and live WASM playground.
 - [2.5D Sprite Stack](${origin}sprite-stack.html) / [2.5D 堆叠精灵扩展](${origin}zh/sprite-stack.html): Layered MIRX atlases, procedural \`SolidStack\`, \`StackViewport\`, and \`SceneLayers::post_tile\`.
 - [Audio & PCM Mixing](${origin}audio.html) / [音频系统与整数 PCM](${origin}zh/audio.html): \`AudioPlugin\`, static \`AudioBank\`, integer \`AudioMixer<V>\`, and SDL/Web/embedded sinks.
 - [Shared Textures](${origin}shared-textures.html) / [跨线程纹理移交](${origin}zh/shared-textures.html): Cross-thread \`sync\` textures and device upload lifetimes.
@@ -85,7 +86,7 @@ export async function indexPages(directory, context) {
   await writeFile(join(directory, 'llms.txt'), buildLlmsTxt(base, context));
   const files = (await readdir(directory, { recursive: true })).sort();
   for (const file of files) {
-    if (!file.endsWith('.html') || file === '404.html' || file.startsWith('play/')) continue;
+    if (!file.endsWith('.html') || file === '404.html' || file.startsWith('play/') || file.startsWith('play-vm/')) continue;
     const ids = [];
     function visit(node) {
       const id = node.attrs?.find(attr => attr.name === 'id')?.value;

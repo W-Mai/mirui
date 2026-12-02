@@ -1,0 +1,342 @@
+const RUST_AND_DSL_KEYWORDS = new Set([
+  'as', 'async', 'await', 'break', 'const', 'continue', 'crate', 'dyn',
+  'else', 'enum', 'extern', 'false', 'fn', 'for', 'if', 'impl', 'in',
+  'let', 'loop', 'match', 'mod', 'move', 'mut', 'on', 'pub', 'ref', 'return',
+  'self', 'Self', 'static', 'struct', 'super', 'trait', 'true', 'type',
+  'union', 'unsafe', 'use', 'walk', 'where', 'while', 'with',
+]);
+
+export function escapeHtml(s) {
+  return s.replace(/[&<>]/g, c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
+}
+
+/** Highlight Rust + mirui `ui!` / `style!` DSL using the manual's `.tok-*` palette. */
+export function highlightMirvmCode(src) {
+  let out = '';
+  let i = 0;
+  const n = src.length;
+  const isIdentStart = c => /[A-Za-z_]/.test(c);
+  const isIdent = c => /[A-Za-z0-9_]/.test(c);
+
+  while (i < n) {
+    const c = src[i];
+    const c2 = src[i + 1];
+
+    if (c === '/' && c2 === '/') {
+      let j = i + 2;
+      while (j < n && src[j] !== '\n') j++;
+      out += `<span class="tok-com">${escapeHtml(src.slice(i, j))}</span>`;
+      i = j;
+      continue;
+    }
+    if (c === '/' && c2 === '*') {
+      let j = i + 2;
+      let depth = 1;
+      while (j < n && depth > 0) {
+        if (src[j] === '/' && src[j + 1] === '*') { depth++; j += 2; }
+        else if (src[j] === '*' && src[j + 1] === '/') { depth--; j += 2; }
+        else j++;
+      }
+      out += `<span class="tok-com">${escapeHtml(src.slice(i, j))}</span>`;
+      i = j;
+      continue;
+    }
+    if (c === '"') {
+      let j = i + 1;
+      while (j < n) {
+        if (src[j] === '\\') { j += 2; continue; }
+        if (src[j] === '"') { j++; break; }
+        j++;
+      }
+      out += `<span class="tok-str">${escapeHtml(src.slice(i, j))}</span>`;
+      i = j;
+      continue;
+    }
+    if (c === "'") {
+      let j = i + 1;
+      if (src[j] === '\\') j += 2;
+      else j += 1;
+      if (src[j] === "'") {
+        out += `<span class="tok-str">${escapeHtml(src.slice(i, j + 1))}</span>`;
+        i = j + 1;
+      } else {
+        out += escapeHtml(c);
+        i += 1;
+      }
+      continue;
+    }
+    if (c === '#' && (c2 === '[' || c2 === '!')) {
+      let j = i + 1;
+      if (src[j] === '!') j++;
+      if (src[j] === '[') {
+        let depth = 0;
+        while (j < n) {
+          if (src[j] === '[') depth++;
+          else if (src[j] === ']') { depth--; j++; if (depth === 0) break; continue; }
+          j++;
+        }
+        out += `<span class="tok-attr">${escapeHtml(src.slice(i, j))}</span>`;
+        i = j;
+        continue;
+      }
+    }
+    if ((c === '$' || c === '@') && c2 === '{') {
+      out += `<span class="tok-mac">${escapeHtml(c + c2)}</span>`;
+      i += 2;
+      continue;
+    }
+    if (/[0-9]/.test(c)) {
+      let j = i + 1;
+      while (j < n && /[0-9a-fA-FxXoObB_.eE]/.test(src[j])) j++;
+      out += `<span class="tok-num">${escapeHtml(src.slice(i, j))}</span>`;
+      i = j;
+      continue;
+    }
+    if (isIdentStart(c)) {
+      let j = i + 1;
+      while (j < n && isIdent(src[j])) j++;
+      const word = src.slice(i, j);
+      if (src[j] === '!') {
+        out += `<span class="tok-mac">${escapeHtml(word)}!</span>`;
+        i = j + 1;
+      } else if (RUST_AND_DSL_KEYWORDS.has(word)) {
+        out += `<span class="tok-kw">${escapeHtml(word)}</span>`;
+        i = j;
+      } else if (/^[A-Z]/.test(word)) {
+        out += `<span class="tok-type">${escapeHtml(word)}</span>`;
+        i = j;
+      } else {
+        out += escapeHtml(word);
+        i = j;
+      }
+      continue;
+    }
+    out += escapeHtml(c);
+    i += 1;
+  }
+  return out;
+}
+
+const SCOPED_MEMBERS = {
+  ColorToken: [
+    'Surface', 'OnSurface', 'SurfaceVariant', 'OnSurfaceVariant',
+    'Primary', 'OnPrimary', 'Secondary', 'OnSecondary',
+    'Tertiary', 'OnTertiary', 'Success', 'Error', 'Outline',
+  ].map(name => ({ label: name, insert: name, kind: 'token', detail: 'ColorToken' })),
+  AlignItems: ['Start', 'Center', 'End', 'FlexStart', 'FlexEnd', 'Stretch']
+    .map(name => ({ label: name, insert: name, kind: 'enum', detail: 'AlignItems' })),
+  JustifyContent: ['Start', 'Center', 'End', 'FlexStart', 'FlexEnd', 'SpaceBetween', 'SpaceAround', 'SpaceEvenly']
+    .map(name => ({ label: name, insert: name, kind: 'enum', detail: 'JustifyContent' })),
+  FontToken: [
+    { label: 'custom("hud_mono")', insert: 'custom("hud_mono")', kind: 'token', detail: 'Bundled font' },
+    { label: 'Body', insert: 'Body', kind: 'token', detail: 'FontToken' },
+    { label: 'Heading', insert: 'Heading', kind: 'token', detail: 'FontToken' },
+    { label: 'Mono', insert: 'Mono', kind: 'token', detail: 'FontToken' },
+  ],
+  Padding: [
+    { label: 'all(12)', insert: 'all(12)', kind: 'fn', detail: 'Uniform padding' },
+    { label: 'hv(12, 8)', insert: 'hv(12, 8)', kind: 'fn', detail: 'Horizontal / vertical' },
+  ],
+  Dimension: [
+    { label: 'FULL', insert: 'FULL', kind: 'const', detail: '100%' },
+    { label: 'AUTO', insert: 'AUTO', kind: 'const', detail: 'Auto size' },
+    { label: 'ZERO', insert: 'ZERO', kind: 'const', detail: '0 px' },
+  ],
+  Fixed: [
+    { label: 'from_int(0)', insert: 'from_int(0)', kind: 'fn', detail: 'Q24.8 Fixed' },
+    { label: 'ZERO', insert: 'ZERO', kind: 'const', detail: '0.0' },
+    { label: 'ONE', insert: 'ONE', kind: 'const', detail: '1.0' },
+  ],
+};
+
+const GENERAL_COMPLETIONS = [
+  // Widgets
+  { label: 'Column', insert: 'Column (gap: 8) {\n    \n}', kind: 'widget', detail: 'Vertical flex' },
+  { label: 'Row', insert: 'Row (gap: 8, align: AlignItems::Center) {\n    \n}', kind: 'widget', detail: 'Horizontal flex' },
+  { label: 'Stack', insert: 'Stack () {\n    \n}', kind: 'widget', detail: 'Layered container' },
+  { label: 'Spacer', insert: 'Spacer ()', kind: 'widget', detail: 'Flex spacer' },
+  { label: 'Text', insert: 'Text (font_size: 14, text_color: ColorToken::OnSurface, "")', kind: 'widget', detail: 'Text label' },
+  { label: 'Button', insert: 'Button (frame: (96, 30), border_radius: 8, "Click") on Tap {\n    \n}', kind: 'widget', detail: 'Interactive button' },
+  { label: 'Image', insert: 'Image (src: "emblem_img", frame: (22, 22))', kind: 'widget', detail: 'Raster / vector image' },
+  { label: 'ProgressBar', insert: 'ProgressBar (value: ${ 50 })', kind: 'widget', detail: 'Progress indicator' },
+  { label: 'Slider', insert: 'Slider (min: 0, max: 100, value: ${ 50 })', kind: 'widget', detail: 'Range slider' },
+  { label: 'Switch', insert: 'Switch (checked: ${ true })', kind: 'widget', detail: 'Boolean switch' },
+  { label: 'Checkbox', insert: 'Checkbox (checked: ${ true })', kind: 'widget', detail: 'Checkbox' },
+  { label: 'Scroll', insert: 'Scroll (gap: 6) {\n    \n}', kind: 'widget', detail: 'Scroll container' },
+  { label: 'View', insert: 'View (frame: (48, 48))', kind: 'widget', detail: 'Primitive view' },
+  // Macros & attributes
+  { label: 'ui!', insert: 'ui! {\n    \n}', kind: 'macro', detail: 'Declarative UI tree' },
+  { label: 'style!', insert: 'style! {\n    \n}', kind: 'macro', detail: 'Const StylePreset' },
+  { label: 'model!', insert: 'model!(Telemetry)', kind: 'macro', detail: 'Model role handle' },
+  { label: 'format_args!', insert: 'format_args!("{}", )', kind: 'macro', detail: 'Zero-alloc format' },
+  { label: 't!', insert: 't!("hud.banner")', kind: 'macro', detail: 'Co-packaged i18n key' },
+  { label: '#[model(export)]', insert: '#[model(export)]', kind: 'attr', detail: 'Exported reactive model' },
+  { label: '#[compose(export)]', insert: '#[compose(export)]', kind: 'attr', detail: 'Exported UI entry' },
+  { label: '#[observe]', insert: '#[observe]', kind: 'attr', detail: 'Reactive model field' },
+  { label: '#[timer(100)]', insert: '#[timer(100)]', kind: 'attr', detail: 'Periodic VM timer' },
+  // Types & tokens
+  { label: 'ColorToken', insert: 'ColorToken::', kind: 'type', detail: 'Semantic color token' },
+  { label: 'AlignItems', insert: 'AlignItems::', kind: 'type', detail: 'Cross-axis alignment' },
+  { label: 'JustifyContent', insert: 'JustifyContent::', kind: 'type', detail: 'Main-axis justification' },
+  { label: 'FontToken', insert: 'FontToken::', kind: 'type', detail: 'Font stack token' },
+  { label: 'Padding', insert: 'Padding::', kind: 'type', detail: 'Box padding' },
+  { label: 'Dimension', insert: 'Dimension::', kind: 'type', detail: 'Layout dimension' },
+  { label: 'Fixed', insert: 'Fixed::', kind: 'type', detail: 'Q24.8 fixed-point' },
+  { label: 'StylePreset', insert: 'StylePreset', kind: 'type', detail: 'Reusable style const' },
+  { label: 'Entity', insert: 'Entity', kind: 'type', detail: 'Spawned UI node' },
+  // Common DSL properties
+  { label: 'frame', insert: 'frame: (332, 232)', kind: 'prop', detail: '(width, height)' },
+  { label: 'width', insert: 'width: 304', kind: 'prop', detail: 'Box width' },
+  { label: 'height', insert: 'height: 32', kind: 'prop', detail: 'Box height' },
+  { label: 'padding', insert: 'padding: 14', kind: 'prop', detail: 'Inner padding' },
+  { label: 'gap', insert: 'gap: 8', kind: 'prop', detail: 'Child spacing' },
+  { label: 'bg_color', insert: 'bg_color: ColorToken::Surface', kind: 'prop', detail: 'Background fill' },
+  { label: 'text_color', insert: 'text_color: ColorToken::OnSurface', kind: 'prop', detail: 'Text color' },
+  { label: 'border', insert: 'border: (ColorToken::Outline, 1)', kind: 'prop', detail: '(color, width)' },
+  { label: 'border_radius', insert: 'border_radius: 8', kind: 'prop', detail: 'Corner radius' },
+  { label: 'align', insert: 'align: AlignItems::Center', kind: 'prop', detail: 'Cross-axis align' },
+  { label: 'justify', insert: 'justify: JustifyContent::SpaceBetween', kind: 'prop', detail: 'Main-axis justify' },
+  { label: 'font', insert: 'font: FontToken::custom("hud_mono")', kind: 'prop', detail: 'Font token' },
+  { label: 'font_size', insert: 'font_size: 14', kind: 'prop', detail: 'Font size px' },
+  { label: 'capacity', insert: 'capacity: 20', kind: 'prop', detail: 'Bounded Text buffer' },
+  { label: 'style', insert: 'style: ', kind: 'prop', detail: 'StylePreset binding' },
+  { label: 'normal_color', insert: 'normal_color: ColorToken::Primary', kind: 'prop', detail: 'Button fill' },
+  { label: 'pressed_color', insert: 'pressed_color: ColorToken::Secondary', kind: 'prop', detail: 'Button pressed fill' },
+  { label: 'on Tap', insert: 'on Tap {\n    \n}', kind: 'event', detail: 'Tap handler' },
+  { label: 'walk', insert: 'walk 0..8 with idx {\n    \n}', kind: 'keyword', detail: 'Range UI loop' },
+];
+
+function collectLocalSymbols(source) {
+  const enums = new Map();
+  const enumRe = /\benum\s+([A-Za-z_]\w*)\s*\{([^}]*)\}/g;
+  let m;
+  while ((m = enumRe.exec(source))) {
+    const variants = [...m[2].matchAll(/\b([A-Z][A-Za-z0-9_]*)\b/g)].map(v => v[1]);
+    if (variants.length) enums.set(m[1], [...new Set(variants)]);
+  }
+
+  const methods = new Set();
+  for (const fnMatch of source.matchAll(/\bpub\s+fn\s+([a-z_]\w*)\s*\(\s*&(?:mut\s+)?self([^)]*)\)/g)) {
+    const name = fnMatch[1];
+    const hasArgs = fnMatch[2].trim().replace(/^,/, '').trim().length > 0;
+    methods.add(JSON.stringify({
+      label: hasArgs ? `${name}(...)` : `${name}()`,
+      insert: hasArgs ? `${name}()` : `${name}()`,
+      kind: 'method',
+      detail: 'Model method',
+    }));
+  }
+  for (const fieldMatch of source.matchAll(/#\[observe\]\s*(?:pub\s+)?([a-z_]\w*)\s*:/g)) {
+    const name = fieldMatch[1];
+    methods.add(JSON.stringify({
+      label: `${name}()`,
+      insert: `${name}()`,
+      kind: 'getter',
+      detail: 'Observed getter',
+    }));
+  }
+
+  const consts = [...source.matchAll(/\bconst\s+([A-Z][A-Z0-9_]*)\s*:/g)].map(c => ({
+    label: c[1],
+    insert: c[1],
+    kind: 'const',
+    detail: 'Local preset',
+  }));
+
+  return {
+    enums,
+    methods: [...methods].map(s => JSON.parse(s)),
+    consts,
+  };
+}
+
+/**
+ * Compute contextual completions at `cursor` offset inside `source`.
+ * Returns `{ from, to, items }` or `null` when nothing applies.
+ */
+export function getMirvmCompletions(source, cursor, force = false) {
+  const before = source.slice(0, cursor);
+  const local = collectLocalSymbols(source);
+
+  // 1. Scoped `Type::prefix`
+  const scopeMatch = before.match(/([A-Za-z_]\w*)::([A-Za-z0-9_]*)$/);
+  if (scopeMatch) {
+    const [, scopeName, prefix] = scopeMatch;
+    const lower = prefix.toLowerCase();
+    const candidates = SCOPED_MEMBERS[scopeName]
+      || (local.enums.get(scopeName)?.map(v => ({
+        label: v,
+        insert: v,
+        kind: 'enum',
+        detail: scopeName,
+      })) ?? []);
+    const items = candidates
+      .filter(item => item.label.toLowerCase().startsWith(lower))
+      .slice(0, 10);
+    if (!items.length) return null;
+    return { from: cursor - prefix.length, to: cursor, items };
+  }
+
+  // 2. Member `expr.prefix`
+  const dotMatch = before.match(/([A-Za-z_]\w*)\.([A-Za-z0-9_]*)$/);
+  if (dotMatch) {
+    const [, , prefix] = dotMatch;
+    const lower = prefix.toLowerCase();
+    const builtinMethods = [
+      { label: 'clamp(min, max)', insert: 'clamp(0, 100)', kind: 'method', detail: 'Clamp range' },
+      { label: 'min(other)', insert: 'min()', kind: 'method', detail: 'Minimum' },
+      { label: 'max(other)', insert: 'max()', kind: 'method', detail: 'Maximum' },
+      { label: 'abs()', insert: 'abs()', kind: 'method', detail: 'Absolute value' },
+    ];
+    const items = [...local.methods, ...builtinMethods]
+      .filter(item => item.label.toLowerCase().startsWith(lower))
+      .slice(0, 10);
+    if (!items.length) return null;
+    return { from: cursor - prefix.length, to: cursor, items };
+  }
+
+  // 3. Attribute `#[prefix`
+  const attrMatch = before.match(/(#\[[A-Za-z0-9_]*)$/);
+  if (attrMatch) {
+    const prefix = attrMatch[1];
+    const lower = prefix.toLowerCase();
+    const items = GENERAL_COMPLETIONS
+      .filter(item => item.kind === 'attr' && item.label.toLowerCase().startsWith(lower))
+      .slice(0, 8);
+    if (!items.length) return null;
+    return { from: cursor - prefix.length, to: cursor, items };
+  }
+
+  // 4. General identifier / widget / prop / keyword
+  const wordMatch = before.match(/([A-Za-z_][A-Za-z0-9_]*)$/);
+  const prefix = wordMatch ? wordMatch[1] : '';
+  if (!force && prefix.length < 2) return null;
+
+  const lower = prefix.toLowerCase();
+  const enumItems = [...local.enums.keys()].map(name => ({
+    label: name,
+    insert: `${name}::`,
+    kind: 'enum',
+    detail: 'Local enum',
+  }));
+  const pool = [...local.consts, ...enumItems, ...GENERAL_COMPLETIONS];
+  const seen = new Set();
+  const items = [];
+  for (const item of pool) {
+    if (seen.has(item.label)) continue;
+    const lbl = item.label.toLowerCase();
+    if (!lower || lbl.startsWith(lower) || lbl.includes(lower)) {
+      if (lbl === lower && !force) continue;
+      seen.add(item.label);
+      items.push(item);
+    }
+  }
+  items.sort((a, b) => {
+    const aStarts = a.label.toLowerCase().startsWith(lower) ? 0 : 1;
+    const bStarts = b.label.toLowerCase().startsWith(lower) ? 0 : 1;
+    return aStarts - bStarts || a.label.localeCompare(b.label);
+  });
+  const top = items.slice(0, 9);
+  if (!top.length) return null;
+  return { from: cursor - prefix.length, to: cursor, items: top };
+}
