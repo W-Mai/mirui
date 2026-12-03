@@ -1634,14 +1634,6 @@ impl Lowerer {
             }
         }
         let event_id_raw = if let Some(eid) = ev.event_id {
-            if matches!(eid, EventId::Swipe | EventId::PageChanged) {
-                return Err(CompileError::Unsupported {
-                    detail: format!(
-                        "event `{}` is not yet supported in dynamic modules",
-                        ev.name
-                    ),
-                });
-            }
             if eid == EventId::CreateCell {
                 if !ev.options.is_empty() {
                     return Err(CompileError::Unsupported {

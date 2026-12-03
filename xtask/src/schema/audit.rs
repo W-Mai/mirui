@@ -6,10 +6,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mirui_schema::{
+    anim::ANIM_SLOTS,
+    ecs::{BUILTIN_ECS_COMPS, BUILTIN_ECS_RESOURCES, EcsFieldKind},
     enchant::BUILTIN_ENCHANTS,
     event::BUILTIN_EVENTS,
     prop::BUILTIN_PROPS,
-    widget::{BUILTIN_WIDGETS, WidgetKind},
+    style::{STYLE_FIELDS, StyleTarget},
+    widget::{BUILTIN_WIDGETS, RESERVED_LAYOUT_NAMES, WidgetKind},
 };
 use syn::parse::{ParseStream, Parser};
 use syn::{Attribute, Fields, Ident, Item, Token, Type, Visibility, parenthesized};
@@ -249,6 +252,9 @@ struct CoreItems {
     components: BTreeSet<String>,
     events: BTreeSet<String>,
     props: BTreeSet<String>,
+    structs: BTreeMap<String, Fields>,
+    enums: BTreeSet<String>,
+    resources: BTreeSet<String>,
 }
 
 fn test_only(attrs: &[Attribute]) -> bool {
@@ -366,6 +372,18 @@ fn scan_items(
         local_types.insert(name.clone(), is_public);
         if is_public {
             core.declarations.insert(name.clone());
+            match item {
+                Item::Struct(item) => {
+                    core.structs.insert(name.clone(), item.fields.clone());
+                }
+                Item::Enum(_) => {
+                    core.enums.insert(name.clone());
+                }
+                _ => {}
+            }
+            if attrs.iter().any(|attr| last(attr.path()) == "resource") {
+                core.resources.insert(name.clone());
+            }
             if has_component_attr(attrs) {
                 core.components.insert(name.clone());
             }
@@ -436,7 +454,7 @@ pub fn classify(root: &Path) -> AuditResult<Vec<String>> {
     // Explicit impls can live in a different module from their declaration.
     // This audit pairs unresolved names by their terminal identifier. Rust
     // remains responsible for type and import resolution when compiling.
-    for (trait_name, name) in core.external_impls {
+    for (trait_name, name) in std::mem::take(&mut core.external_impls) {
         if core.declarations.contains(&name) {
             if trait_name == "Component" {
                 core.components.insert(name);
@@ -466,6 +484,10 @@ pub fn classify(root: &Path) -> AuditResult<Vec<String>> {
         .collect::<BTreeSet<_>>();
 
     let mut findings = Vec::new();
+    audit_ecs(&core, &mut findings);
+    audit_styles(&core, &mut findings);
+    audit_layouts(&mut findings);
+    audit_anim_slots(root, &mut findings)?;
     for (kind, actual, schema, excluded, source_less) in [
         (
             "Component",
@@ -535,6 +557,296 @@ pub fn classify(root: &Path) -> AuditResult<Vec<String>> {
         }
     }
     Ok(findings)
+}
+
+fn named_field<'a>(fields: &'a Fields, name: &str) -> Option<&'a syn::Field> {
+    fields
+        .iter()
+        .find(|field| field.ident.as_ref().is_some_and(|ident| ident == name))
+}
+
+fn field_path<'a>(core: &'a CoreItems, ty: &str, path: &str) -> Option<&'a syn::Field> {
+    let mut fields = core.structs.get(ty)?;
+    let mut segments = path.split('.').peekable();
+    while let Some(segment) = segments.next() {
+        let field = match fields {
+            Fields::Unnamed(fields) => fields.unnamed.iter().nth(segment.parse::<usize>().ok()?),
+            _ => named_field(fields, segment),
+        }?;
+        if segments.peek().is_none() {
+            return Some(field);
+        }
+        let Type::Path(path) = &field.ty else {
+            return None;
+        };
+        // Match the terminal type name, as for component impls above.
+        fields = core.structs.get(&last(&path.path).to_string())?;
+    }
+    None
+}
+
+fn audit_ecs(core: &CoreItems, findings: &mut Vec<String>) {
+    for desc in BUILTIN_ECS_COMPS {
+        if !core.components.contains(desc.name) {
+            findings.push(format!(
+                "Stale ECS component `{}`: core Component not found.",
+                desc.name
+            ));
+        }
+        for field in desc.fields {
+            let exists = match (desc.name, field.name) {
+                // Both DSL spellings expose Text's private content through its accessor.
+                ("Text", "0" | "content") => field_path(core, "Text", "content").is_some(),
+                ("InteractionState" | "UserState", "") => {
+                    field.kind == EcsFieldKind::Enum && core.enums.contains(desc.name)
+                }
+                (ty, path) => field_path(core, ty, path).is_some(),
+            };
+            if !exists {
+                findings.push(format!(
+                    "Stale ECS field `{}::{}`: core field not found.",
+                    desc.name, field.name
+                ));
+            }
+        }
+    }
+    for &(_, name) in BUILTIN_ECS_RESOURCES {
+        if !core.structs.contains_key(name) && !core.enums.contains(name) {
+            findings.push(format!(
+                "Stale ECS resource `{name}`: public core struct or enum not found."
+            ));
+        }
+    }
+    for name in &core.resources {
+        if !BUILTIN_ECS_RESOURCES
+            .iter()
+            .any(|&(_, resource)| resource == name)
+        {
+            findings.push(format!(
+                "Unclassified public ECS resource `{name}`. Add an ecs_res_table! entry."
+            ));
+        }
+    }
+}
+
+fn audit_styles(core: &CoreItems, findings: &mut Vec<String>) {
+    let mut covered = BTreeSet::new();
+    for desc in STYLE_FIELDS {
+        let ty = match desc.target {
+            StyleTarget::Common => "Style",
+            StyleTarget::Layout => "LayoutStyle",
+            StyleTarget::Button => "Button",
+            StyleTarget::Text => "Text",
+        };
+        let source = field_path(core, ty, desc.key);
+        if source.is_none_or(|field| ty != "Text" && !public(&field.vis)) {
+            findings.push(format!(
+                "Stale style descriptor `{ty}::{}`: core field not found.",
+                desc.key
+            ));
+        }
+        covered.insert((ty, desc.key));
+
+        if matches!(desc.id, mirui_schema::style::StyleFieldId::Paragraph) {
+            if !source.is_some_and(|field| {
+                matches!(&field.ty, Type::Path(path) if last(&path.path) == "ParagraphStyle")
+            }) {
+                findings.push("The paragraph style descriptor requires Text::paragraph to hold ParagraphStyle.".into());
+            }
+            for &alias in desc.aliases {
+                match PARAGRAPH_STYLE_ALIASES
+                    .iter()
+                    .find(|&&(name, _)| name == alias)
+                {
+                    Some(&(_, field)) => {
+                        covered.insert(("ParagraphStyle", field));
+                        if field_path(core, "ParagraphStyle", field)
+                            .is_none_or(|field| !public(&field.vis))
+                        {
+                            findings.push(format!("Stale paragraph alias `{alias}`: public `ParagraphStyle::{field}` not found."));
+                        }
+                    }
+                    None => findings.push(format!("Unclassified paragraph alias `{alias}`.")),
+                }
+            }
+        }
+    }
+    for &(ty, field, _) in NON_SCHEMA_STYLE_FIELDS {
+        if field_path(core, ty, field).is_none_or(|field| !public(&field.vis)) {
+            findings.push(format!("Stale style exclusion `{ty}::{field}`."));
+        }
+        if !covered.insert((ty, field)) {
+            findings.push(format!(
+                "Style field `{ty}::{field}` has both a descriptor and an exclusion."
+            ));
+        }
+    }
+    for ty in ["Style", "LayoutStyle", "Button", "ParagraphStyle"] {
+        let Some(fields) = core.structs.get(ty) else {
+            findings.push(format!("Core style struct `{ty}` not found."));
+            continue;
+        };
+        for (index, field) in fields
+            .iter()
+            .enumerate()
+            .filter(|(_, field)| public(&field.vis))
+        {
+            let name = field
+                .ident
+                .as_ref()
+                .map_or_else(|| index.to_string(), ToString::to_string);
+            if !covered.contains(&(ty, name.as_str())) {
+                findings.push(format!("Unclassified public style field `{ty}::{name}`. Add a descriptor or document an exclusion."));
+            }
+        }
+    }
+}
+
+fn audit_layouts(findings: &mut Vec<String>) {
+    use miril::ui::{UiNodeIr, UiWidgetKind, parse_ui};
+
+    let layouts: BTreeSet<_> = BUILTIN_WIDGETS
+        .iter()
+        .filter(|desc| desc.kind == WidgetKind::Layout)
+        .map(|desc| desc.name)
+        .collect();
+    let reserved: BTreeSet<_> = RESERVED_LAYOUT_NAMES.iter().copied().collect();
+    if layouts != reserved || reserved.len() != RESERVED_LAYOUT_NAMES.len() {
+        findings.push(format!("Widget layout descriptors and reserved layout names differ. Descriptors {layouts:?}, reserved names {reserved:?}."));
+    }
+    for desc in BUILTIN_WIDGETS {
+        let expected = match desc.kind {
+            WidgetKind::Layout => UiWidgetKind::Layout,
+            WidgetKind::Component => UiWidgetKind::Component,
+        };
+        let parsed = format!("{}()", desc.name)
+            .parse()
+            .ok()
+            .and_then(|tokens| parse_ui(tokens).ok());
+        if !parsed.is_some_and(|tree| matches!(&tree.nodes[..], [UiNodeIr::Widget(node)] if node.kind == expected && node.widget_id == Some(desc.id))) {
+            findings.push(format!("miril parses widget `{}` differently from its descriptor.", desc.name));
+        }
+    }
+}
+
+fn audit_anim_slots(root: &Path, findings: &mut Vec<String>) -> AuditResult<()> {
+    let file = parse(&root.join("src/anim/property/slots.rs"))?;
+    let style_slots = file
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Macro(item) if item.mac.path.is_ident("style_slots") => Some(&item.mac),
+            _ => None,
+        })
+        .ok_or("Missing style_slots! animation table")?;
+    let style_slots = style_slots.parse_body_with(|input: ParseStream<'_>| {
+        let mut names = BTreeSet::new();
+        while !input.is_empty() {
+            let slot = input.parse::<Ident>()?;
+            input.parse::<Token![=>]>()?;
+            input.parse::<syn::ExprCall>()?;
+            input.parse::<Token![,]>()?;
+            input.parse::<syn::Expr>()?;
+            input.parse::<Token![;]>()?;
+            if !names.insert(slot.to_string()) {
+                return Err(syn::Error::new(slot.span(), "duplicate animation slot"));
+            }
+        }
+        Ok(names)
+    })?;
+    let accessors = file
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Impl(item)
+                if implemented_trait(item)
+                    .is_some_and(|(tr, ty)| tr == "SlotAccess" && ty == "AnimSlot") =>
+            {
+                Some(item)
+            }
+            _ => None,
+        })
+        .ok_or("Missing SlotAccess implementation for AnimSlot")?;
+    let declared: BTreeSet<_> = ANIM_SLOTS
+        .iter()
+        .map(|(id, _, _)| format!("{id:?}"))
+        .collect();
+    for (method, style_handler) in [("read", "read_style"), ("write", "write_style")] {
+        let dispatch = accessors
+            .items
+            .iter()
+            .find_map(|item| {
+                let syn::ImplItem::Fn(item) = item else {
+                    return None;
+                };
+                if item.sig.ident != method {
+                    return None;
+                }
+                // The read match is wrapped in Some; the write match is the tail expression.
+                let syn::Stmt::Expr(expr, None) = item.block.stmts.last()? else {
+                    return None;
+                };
+                let expr = match expr {
+                    syn::Expr::Call(call) => call.args.first()?,
+                    _ => expr,
+                };
+                match expr {
+                    syn::Expr::Match(dispatch) => Some(dispatch),
+                    _ => None,
+                }
+            })
+            .ok_or_else(|| format!("Missing AnimSlot {method} dispatch"))?;
+        let mut handled = BTreeSet::new();
+        for arm in dispatch.arms.iter().filter(|arm| arm.guard.is_none()) {
+            if matches!(arm.pat, syn::Pat::Wild(_)) {
+                let body = match arm.body.as_ref() {
+                    syn::Expr::Return(expr) => expr.expr.as_deref().unwrap_or(&arm.body),
+                    expr => expr,
+                };
+                if matches!(body, syn::Expr::Call(call)
+                    if matches!(call.func.as_ref(), syn::Expr::Path(path) if path.path.is_ident(style_handler)))
+                {
+                    handled.extend(style_slots.iter().cloned());
+                }
+            }
+            let pattern = match &arm.pat {
+                syn::Pat::Tuple(tuple) => tuple.elems.first().unwrap_or(&arm.pat),
+                _ => &arm.pat,
+            };
+            collect_slot_patterns(pattern, &mut handled);
+        }
+        for name in declared.difference(&handled) {
+            findings.push(format!(
+                "Animation slot `{name}` has no core {method} handler."
+            ));
+        }
+        for name in handled.difference(&declared) {
+            findings.push(format!(
+                "Core animation {method} handler `{name}` has no schema slot."
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn collect_slot_patterns(pat: &syn::Pat, handled: &mut BTreeSet<String>) {
+    match pat {
+        syn::Pat::Path(path)
+            if path
+                .path
+                .segments
+                .first()
+                .is_some_and(|segment| segment.ident == "Self" || segment.ident == "AnimSlot") =>
+        {
+            handled.insert(last(&path.path).to_string());
+        }
+        syn::Pat::Or(or) => {
+            for pat in &or.cases {
+                collect_slot_patterns(pat, handled);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn scaffold(kind: &str, name: &str) -> String {

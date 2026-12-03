@@ -10,6 +10,7 @@ pub mod anim;
 pub mod binding;
 pub mod color;
 pub mod ease;
+pub mod ecs;
 pub mod enchant;
 pub mod event;
 pub mod extension;
@@ -47,7 +48,7 @@ const fn fnv_str(mut hash: u64, value: &str) -> u64 {
 /// Deterministic 64-bit ABI fingerprint computed over all built-in schema tables.
 ///
 /// Any change to built-in numeric IDs, widget descriptors, style fields, property
-/// descriptors, event IDs, easing curves, or colour tokens changes this fingerprint,
+/// descriptors, event IDs, easing curves, colour tokens, or ECS descriptors changes this fingerprint,
 /// allowing `mirvm` to reject mismatched bytecode modules before execution.
 pub const fn schema_abi_fingerprint() -> u64 {
     let mut hash = fnv_u16(FNV_OFFSET_BASIS, SCHEMA_ABI_VERSION);
@@ -197,6 +198,45 @@ pub const fn schema_abi_fingerprint() -> u64 {
         i += 1;
     }
 
+    hash_ecs(hash, ecs::BUILTIN_ECS_COMPS, ecs::BUILTIN_ECS_RESOURCES)
+}
+
+const fn hash_ecs(
+    mut hash: u64,
+    components: &[ecs::BuiltinCompDesc],
+    resources: &[(ecs::BuiltinResId, &str)],
+) -> u64 {
+    hash = fnv_str(hash, "BUILTIN_ECS_COMPS");
+    hash = fnv_u16(hash, ecs::BUILTIN_COMP_BIT);
+    hash = fnv_u8(hash, ecs::MAX_QUERY_CURSORS);
+    hash = fnv_u16(hash, ecs::MAX_QUERY_FILTERS as u16);
+    hash = fnv_u16(hash, components.len() as u16);
+    let mut i = 0;
+    while i < components.len() {
+        let desc = &components[i];
+        hash = fnv_u16(hash, desc.id as u16);
+        hash = fnv_str(hash, desc.name);
+        hash = fnv_u16(hash, desc.fields.len() as u16);
+        let mut f = 0;
+        while f < desc.fields.len() {
+            let field = &desc.fields[f];
+            hash = fnv_str(hash, field.name);
+            hash = fnv_u8(hash, field.kind as u8);
+            hash = fnv_u8(hash, field.writable as u8);
+            f += 1;
+        }
+        i += 1;
+    }
+
+    hash = fnv_str(hash, "BUILTIN_ECS_RESOURCES");
+    hash = fnv_u16(hash, resources.len() as u16);
+    let mut i = 0;
+    while i < resources.len() {
+        let (id, name) = resources[i];
+        hash = fnv_u16(hash, id as u16);
+        hash = fnv_str(hash, name);
+        i += 1;
+    }
     hash
 }
 
@@ -228,6 +268,23 @@ const fn hash_enchants(mut hash: u64, enchants: &[enchant::EnchantDesc]) -> u64 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ecs_abi_changes_with_field_order_and_resource_additions() {
+        const BASE: ecs::BuiltinCompDesc =
+            ecs::BUILTIN_ECS_COMPS[ecs::BuiltinCompId::OffscreenRender as usize];
+        const REORDERED: ecs::BuiltinCompDesc = ecs::BuiltinCompDesc {
+            fields: &[BASE.fields[1], BASE.fields[0]],
+            ..BASE
+        };
+        let resources = ecs::BUILTIN_ECS_RESOURCES;
+        let hash = hash_ecs(FNV_OFFSET_BASIS, &[BASE], resources);
+        assert_ne!(hash, hash_ecs(FNV_OFFSET_BASIS, &[REORDERED], resources));
+        assert_ne!(
+            hash_ecs(FNV_OFFSET_BASIS, &[BASE], &resources[..resources.len() - 1]),
+            hash
+        );
+    }
 
     #[test]
     fn fingerprint_is_nonzero_and_deterministic() {

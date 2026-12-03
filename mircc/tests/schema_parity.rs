@@ -1,3 +1,4 @@
+use std::any::TypeId;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::Path;
@@ -9,6 +10,7 @@ use mirui_schema::{
     binding::{BUILTIN_BINDING_ROLES, BindingRole},
     color::{BUILTIN_COLOR_TOKENS, ColorTokenId, color_token_by_name},
     ease::{BUILTIN_EASES, EaseId, ease_by_name},
+    ecs::{BUILTIN_ECS_COMPS, BUILTIN_ECS_RESOURCES, BuiltinCompId, BuiltinResId},
     enchant::{BUILTIN_ENCHANTS, EnchantId},
     event::{BUILTIN_EVENTS, EventId},
     prop::{BUILTIN_PROPS, PropId},
@@ -40,7 +42,7 @@ fn source_and_schema_are_in_sync() {
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x221b_4873_3e12_382d
+        0x40d0_5733_3197_595f
     );
 }
 
@@ -80,6 +82,98 @@ fn ids_are_contiguous_and_names_unique() {
     check_table!(EaseId, from_u8, BUILTIN_EASES, &(id, name) => (id, name));
     check_table!(ColorTokenId, from_u16, BUILTIN_COLOR_TOKENS, &(id, name) => (id, name));
     check_table!(BindingRole, from_u8, BUILTIN_BINDING_ROLES, &(id, name) => (id, name));
+    check_table!(BuiltinCompId, from_u16, BUILTIN_ECS_COMPS, row => (row.id, row.name));
+    check_table!(BuiltinResId, from_u16, BUILTIN_ECS_RESOURCES, &(id, name) => (id, name));
+}
+
+#[test]
+fn ecs_component_ids_map_to_core_types_and_fields() {
+    use mirui::{
+        anim::TransformState,
+        input::event::{InputBlocked, focus::Focusable},
+        ui::{self, widgets::*},
+    };
+    use mirvm::ecs_bridge::component_type_id;
+
+    let mut types = BTreeSet::new();
+    for desc in BUILTIN_ECS_COMPS {
+        let id = desc.id;
+        assert_eq!(BuiltinCompId::named(desc.name), Some(id));
+        assert_eq!(BuiltinCompId::from_wire(id.wire()), Some(id));
+        assert_eq!(BuiltinCompId::from_wire(id as u16), None);
+        assert_eq!(id.name(), desc.name);
+        assert!(types.insert(component_type_id(id)));
+        let (ty, count) = match id {
+            BuiltinCompId::Style => (TypeId::of::<ui::Style>(), 20),
+            BuiltinCompId::TransformState => (TypeId::of::<TransformState>(), 5),
+            BuiltinCompId::OffscreenRender => (TypeId::of::<ui::OffscreenRender>(), 2),
+            BuiltinCompId::ComputedRect => (TypeId::of::<ui::ComputedRect>(), 4),
+            BuiltinCompId::Text => (TypeId::of::<Text>(), 2),
+            BuiltinCompId::InteractionState => (TypeId::of::<ui::InteractionState>(), 1),
+            BuiltinCompId::UserState => (TypeId::of::<ui::UserState>(), 1),
+            BuiltinCompId::Hidden => (TypeId::of::<ui::Hidden>(), 0),
+            BuiltinCompId::IgnoreHitTest => (TypeId::of::<ui::IgnoreHitTest>(), 0),
+            BuiltinCompId::HitTarget => (TypeId::of::<ui::HitTarget>(), 0),
+            BuiltinCompId::Focusable => (TypeId::of::<Focusable>(), 0),
+            BuiltinCompId::LayoutContainer => (TypeId::of::<ui::LayoutContainer>(), 0),
+            BuiltinCompId::InteractionFeedback => (TypeId::of::<ui::InteractionFeedback>(), 0),
+            BuiltinCompId::InputBlocked => (TypeId::of::<InputBlocked>(), 0),
+            BuiltinCompId::DropShadow => (TypeId::of::<DropShadow>(), 0),
+            BuiltinCompId::BackgroundBlur => (TypeId::of::<BackgroundBlur>(), 0),
+            BuiltinCompId::FollowBounds => (TypeId::of::<FollowBounds>(), 0),
+            BuiltinCompId::WidgetTransform => (TypeId::of::<WidgetTransform>(), 0),
+            BuiltinCompId::WidgetTransform3D => (TypeId::of::<WidgetTransform3D>(), 0),
+            BuiltinCompId::TransformOrigin => (TypeId::of::<TransformOrigin>(), 0),
+        };
+        assert_eq!(component_type_id(id), ty, "{}", id.name());
+        assert_eq!(id.fields(), desc.fields);
+        assert_eq!(id.fields().len(), count, "{}", id.name());
+        let names: BTreeSet<_> = id.fields().iter().map(|field| field.name).collect();
+        assert_eq!(names.len(), count, "{}", id.name());
+    }
+}
+
+#[test]
+fn ecs_resource_ids_read_core_values() {
+    use mirui::{
+        anim::MotionPolicy,
+        ecs::{DeltaTimeMs, World},
+        input::event::focus::FocusState,
+        ui::WidgetRoot,
+    };
+    use mirvm::{Val, ecs_bridge::read_resource};
+
+    let mut world = World::new();
+    for &(id, name) in BUILTIN_ECS_RESOURCES {
+        assert_eq!(BuiltinResId::named(name), Some(id));
+        assert_eq!(id.name(), name);
+        assert_eq!(read_resource(&world, id, 1).unwrap(), Val::NONE);
+        assert_eq!(read_resource(&world, id, 2).unwrap(), Val::bool(false));
+    }
+
+    let root = world.spawn_empty();
+    let focused = world.spawn_empty();
+    world.insert_resource(DeltaTimeMs(42));
+    world.insert_resource(WidgetRoot(root));
+    world.insert_resource(MotionPolicy::Reduced);
+    world.insert_resource(FocusState {
+        focused: Some(focused),
+    });
+    for &(id, name) in BUILTIN_ECS_RESOURCES {
+        let expected = match id {
+            BuiltinResId::DeltaTimeMs => Val::u32(42),
+            BuiltinResId::WidgetRoot => Val::from_entity(root),
+            BuiltinResId::MotionPolicy => Val::enum_val(0, 1),
+            BuiltinResId::FocusState => Val::from_entity(focused),
+        };
+        assert_eq!(read_resource(&world, id, 0).unwrap(), expected, "{name}");
+        assert_eq!(read_resource(&world, id, 1).unwrap(), expected, "{name}");
+        assert_eq!(
+            read_resource(&world, id, 2).unwrap(),
+            Val::bool(true),
+            "{name}"
+        );
+    }
 }
 
 #[test]

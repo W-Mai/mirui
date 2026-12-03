@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use miril::compose::{ComposeParamIr, ComposeParamKind, QueryItemIr};
 use miril::module::{TimerFnIr, TimerScheduleIr};
+use mirui_schema::ecs::{BuiltinCompId, BuiltinResId, EcsFieldKind, MAX_QUERY_CURSORS};
 use mirui_schema::enchant::enchant_by_name;
-use mirvm::ecs_bridge::{BuiltinComp, FieldKind, MAX_QUERY_CURSORS, RESOURCE_NAMES};
 use mirvm::format::{
     CapabilityMask, FunctionFlags, INIT_HOST_MODEL, INIT_MODEL_SLOT, Inst, Op, SystemDesc,
     TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
@@ -57,7 +57,7 @@ pub(super) struct EcsBindings {
     commands: Vec<String>,
     entities: Vec<String>,
     row_entities: Vec<String>,
-    resources: BTreeMap<String, (u16, bool)>,
+    resources: BTreeMap<String, (BuiltinResId, bool)>,
     rows: BTreeMap<String, QueryRowBinding>,
     values: BTreeMap<String, QueryValue>,
     accesses: BTreeMap<QueryCompRef, bool>,
@@ -189,7 +189,7 @@ impl FnCompiler<'_> {
         if let Some(comp) = self.lowerer.components.get(&key) {
             return Ok(QueryCompRef(comp.type_id));
         }
-        BuiltinComp::named(&type_short_name(ty))
+        BuiltinCompId::named(&type_short_name(ty))
             .map(|comp| QueryCompRef(comp.wire()))
             .ok_or_else(|| invalid(format!("unknown ECS component `{key}`")))
     }
@@ -204,16 +204,11 @@ impl FnCompiler<'_> {
             ComposeParamKind::Entity => self.ecs.entities.push(name),
             ComposeParamKind::ResourceRead(ty) | ComposeParamKind::ResourceOptional(ty) => {
                 let resource = type_short_name(ty);
-                let id = RESOURCE_NAMES
-                    .iter()
-                    .position(|&n| n == resource)
+                let id = BuiltinResId::named(&resource)
                     .ok_or_else(|| invalid(format!("unsupported VM resource `{resource}`")))?;
                 self.ecs.resources.insert(
                     name,
-                    (
-                        id as u16,
-                        matches!(role, ComposeParamKind::ResourceOptional(_)),
-                    ),
+                    (id, matches!(role, ComposeParamKind::ResourceOptional(_))),
                 );
             }
             ComposeParamKind::ResourceMut(_) => {
@@ -405,13 +400,13 @@ impl FnCompiler<'_> {
         }
     }
 
-    fn resource_value(&mut self, id: u16) -> ExprTy {
+    fn resource_value(&mut self, id: BuiltinResId) -> ExprTy {
         self.ecs_capability();
-        self.emit(Inst::new(Op::ReadBuiltinRes, 0, id));
+        self.emit(Inst::new(Op::ReadBuiltinRes, 0, id as u16));
         match id {
-            0 => ExprTy::U32,
-            2 => ExprTy::Enum(0),
-            _ => ExprTy::Entity,
+            BuiltinResId::DeltaTimeMs => ExprTy::U32,
+            BuiltinResId::MotionPolicy => ExprTy::Enum(0),
+            BuiltinResId::WidgetRoot | BuiltinResId::FocusState => ExprTy::Entity,
         }
     }
 
@@ -422,11 +417,11 @@ impl FnCompiler<'_> {
         }
         if let Some(&(id, optional)) = self.ecs.resources.get(name) {
             if optional {
-                self.emit(Inst::new(Op::ReadBuiltinRes, 1, id));
+                self.emit(Inst::new(Op::ReadBuiltinRes, 1, id as u16));
                 return Ok(Some(ExprTy::Option));
             }
-            if id == 2 {
-                return Ok(Some(self.resource_value(2)));
+            if id == BuiltinResId::MotionPolicy {
+                return Ok(Some(self.resource_value(id)));
             }
         }
         if let Some(&binding) = self.ecs.rows.get(name)
@@ -475,7 +470,7 @@ impl FnCompiler<'_> {
         name: &str,
     ) -> Result<(u8, ExprTy, bool), CompileError> {
         let missing = || invalid(format!("component has no scalar field `{name}`"));
-        if let Some(comp) = BuiltinComp::from_wire(comp.0) {
+        if let Some(comp) = BuiltinCompId::from_wire(comp.0) {
             let (index, field) = comp
                 .fields()
                 .iter()
@@ -483,13 +478,13 @@ impl FnCompiler<'_> {
                 .find(|(_, f)| f.name == name)
                 .ok_or_else(missing)?;
             let ty = match field.kind {
-                FieldKind::Bool => ExprTy::Bool,
-                FieldKind::U32 => ExprTy::U32,
-                FieldKind::Fixed => ExprTy::Fixed,
-                FieldKind::Color => ExprTy::Color,
-                FieldKind::Dimension => ExprTy::Dimension,
-                FieldKind::Enum => ExprTy::Enum(0),
-                FieldKind::Str => ExprTy::Str,
+                EcsFieldKind::Bool => ExprTy::Bool,
+                EcsFieldKind::U32 => ExprTy::U32,
+                EcsFieldKind::Fixed => ExprTy::Fixed,
+                EcsFieldKind::Color => ExprTy::Color,
+                EcsFieldKind::Dimension => ExprTy::Dimension,
+                EcsFieldKind::Enum => ExprTy::Enum(0),
+                EcsFieldKind::Str => ExprTy::Str,
             };
             return Ok((index as u8, ty, field.writable));
         }
@@ -528,7 +523,7 @@ impl FnCompiler<'_> {
         }
         let (index, ty, _) = self.query_field(binding.item.comp, path)?;
         let id = binding.item.comp.0;
-        let op = if BuiltinComp::from_wire(id).is_some() {
+        let op = if BuiltinCompId::from_wire(id).is_some() {
             Op::BuiltinCompLoadField
         } else {
             self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
@@ -578,20 +573,23 @@ impl FnCompiler<'_> {
         Ok(None)
     }
 
-    fn resource_field(&mut self, id: u16, path: &str) -> Result<ExprTy, CompileError> {
-        if !matches!((id, path), (0 | 1, "0") | (3, "focused")) {
+    fn resource_field(&mut self, id: BuiltinResId, path: &str) -> Result<ExprTy, CompileError> {
+        if !matches!(
+            (id, path),
+            (BuiltinResId::DeltaTimeMs | BuiltinResId::WidgetRoot, "0")
+                | (BuiltinResId::FocusState, "focused")
+        ) {
             return Err(invalid(format!("resource has no field `{path}`")));
         }
         Ok(self.resource_value(id))
     }
 
-    pub(super) fn parse_resource_macro(&self, mac: &syn::ExprMacro) -> Result<u16, CompileError> {
+    pub(super) fn parse_resource_macro(
+        &self,
+        mac: &syn::ExprMacro,
+    ) -> Result<BuiltinResId, CompileError> {
         let ty: Type = syn::parse2(mac.mac.tokens.clone()).map_err(|e| invalid(e.to_string()))?;
-        RESOURCE_NAMES
-            .iter()
-            .position(|&name| name == type_short_name(&ty))
-            .map(|i| i as u16)
-            .ok_or_else(|| invalid("unknown VM resource"))
+        BuiltinResId::named(&type_short_name(&ty)).ok_or_else(|| invalid("unknown VM resource"))
     }
 
     pub(super) fn compile_resource_macro(
@@ -649,7 +647,7 @@ impl FnCompiler<'_> {
         self.emit(Inst::new(Op::LoadLocal, binding.entity_local, 0));
         self.emit(Inst::op(Op::Swap));
         let id = binding.item.comp.0;
-        let op = if BuiltinComp::from_wire(id).is_some() {
+        let op = if BuiltinCompId::from_wire(id).is_some() {
             Op::BuiltinCompStoreField
         } else {
             self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
@@ -811,7 +809,7 @@ impl FnCompiler<'_> {
             if !pattern.path.is_ident("Some") || pattern.elems.len() != 1 || bind.subpat.is_some() {
                 return Err(invalid("use Some(resource) to bind an optional resource"));
             }
-            self.emit(Inst::new(Op::ReadBuiltinRes, 2, id));
+            self.emit(Inst::new(Op::ReadBuiltinRes, 2, id as u16));
             let fail = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
             let name = bind.ident.to_string();
             self.shadow_ecs_binding(&name);
@@ -861,7 +859,7 @@ impl FnCompiler<'_> {
             && let Some((id, true)) =
                 path_name(&call.receiver).and_then(|name| self.ecs.resources.get(&name).copied())
         {
-            self.emit(Inst::new(Op::ReadBuiltinRes, 2, id));
+            self.emit(Inst::new(Op::ReadBuiltinRes, 2, id as u16));
             if call.method == "is_none" {
                 self.emit(Inst::op(Op::Not));
             }
@@ -1410,7 +1408,11 @@ impl FnCompiler<'_> {
         let end = self.emit(Inst::new(Op::JumpIfTrue, 0, 0));
         self.emit(Inst::new(Op::LoadLocal, entity, 0));
         self.emit(Inst::new(Op::LocalCompLoadField, 0, type_id));
-        self.emit(Inst::new(Op::ReadBuiltinRes, 1, 0));
+        self.emit(Inst::new(
+            Op::ReadBuiltinRes,
+            1,
+            BuiltinResId::DeltaTimeMs as u16,
+        ));
         self.emit(Inst::op(Op::MotionAdvance));
         self.emit(Inst::new(Op::StoreLocal, done, 0));
         if let Some(value) = motion_value {
@@ -1574,7 +1576,7 @@ impl FnCompiler<'_> {
             {
                 continue;
             }
-            if let Some(builtin) = BuiltinComp::from_wire(component.0) {
+            if let Some(builtin) = BuiltinCompId::from_wire(component.0) {
                 if let Some(slot) = desc
                     .required_builtins
                     .get_mut(usize::from(desc.required_builtin_count))

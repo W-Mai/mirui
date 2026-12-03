@@ -107,13 +107,49 @@ pub(super) const NON_VM_PROPS: &[(&str, &str)] = &[
     ),
 ];
 
-pub(super) const EVENTS_WITHOUT_OWN_CORE_TYPE: &[(&str, &str)] = &[
-    ("DoubleTap", "Tap uses tap-count options for double taps."),
+pub(super) const EVENTS_WITHOUT_OWN_CORE_TYPE: &[(&str, &str)] =
+    &[("DoubleTap", "Tap uses tap-count options for double taps.")];
+
+// Button carries its style fields directly. Text stores a whole ParagraphStyle
+// and exposes select members under the paragraph descriptor's DSL aliases.
+pub(super) const PARAGRAPH_STYLE_ALIASES: &[(&str, &str)] = &[
+    ("line_height", "line_height"),
+    ("text_align", "align"),
+    ("text_wrap", "wrap"),
+    ("overflow", "overflow"),
+    ("max_lines", "max_lines"),
+];
+
+pub(super) const NON_SCHEMA_STYLE_FIELDS: &[(&str, &str, &str)] = &[
     (
-        "PageChanged",
-        "Reserved wire ID with no core event or handler.",
+        "Style",
+        "layout",
+        "Fields are classified individually as LayoutStyle.",
     ),
-    ("Swipe", "Reserved wire ID with no core event or handler."),
+    ("Button", "size", "Widget property handled by ButtonSize."),
+    (
+        "ParagraphStyle",
+        "vertical_align",
+        "Native paragraph alignment.",
+    ),
+    (
+        "ParagraphStyle",
+        "letter_spacing",
+        "Native typography setting.",
+    ),
+    (
+        "ParagraphStyle",
+        "word_spacing",
+        "Native typography setting.",
+    ),
+    ("ParagraphStyle", "direction", "Native text direction."),
+    ("ParagraphStyle", "language", "Native language tag."),
+    ("ParagraphStyle", "shaping", "Native shaping policy."),
+    (
+        "ParagraphStyle",
+        "features",
+        "Native font feature selection.",
+    ),
 ];
 
 pub(super) const PROPS_OUTSIDE_PROP_MODULE: &[(&str, &str)] = &[

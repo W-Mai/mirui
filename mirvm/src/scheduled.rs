@@ -9,7 +9,6 @@ use mirui::__macro_support::{
 use mirui::core::timer::Timer;
 use mirui::ecs::{CommandCommitError, CommandError, DeferredOperation, Entity, System, World};
 
-use crate::ecs_bridge::{BUILTIN_COMP_BIT, BuiltinComp};
 use crate::exec::ExecContext;
 use crate::format::{
     ExportKind, INIT_HOST_MODEL, INIT_MODEL_SLOT, ModuleView, SystemDesc, TIMER_MODE_AFTER,
@@ -19,6 +18,7 @@ use crate::resources::sync_token_now;
 use crate::runtime::{LoadedModule, install_pending_effects};
 use crate::val::{HandleKind, ValTag};
 use crate::{ComposeTarget, FnId, ModuleId, MountSpec, Val, VmComponentIndex, VmError, VmRuntime};
+use mirui_schema::ecs::BuiltinCompId;
 
 /// Export target and up to four installation-time arguments.
 ///
@@ -382,8 +382,9 @@ impl DynamicBinding {
         desc.required_builtins[..usize::from(desc.required_builtin_count)]
             .iter()
             .any(|&id| {
-                BuiltinComp::from_wire(BUILTIN_COMP_BIT | u16::from(id))
-                    .is_some_and(|component| !world.has_any_by_id(component.type_id()))
+                BuiltinCompId::from_u16(u16::from(id)).is_some_and(|component| {
+                    !world.has_any_by_id(crate::ecs_bridge::component_type_id(component))
+                })
             })
             || desc.required_locals[..usize::from(desc.required_local_count)]
                 .iter()

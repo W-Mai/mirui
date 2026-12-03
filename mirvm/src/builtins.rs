@@ -392,8 +392,6 @@ pub fn register_default_events(registry: &mut ModuleRegistry) {
             EventId::Suspended => bind_app_suspended,
             EventId::Quitting => bind_app_quitting,
             // Reserved wire IDs have no core event source.
-            EventId::Swipe => |_, _, _| Err(VmError::TypeMismatch),
-            EventId::PageChanged => |_, _, _| Err(VmError::TypeMismatch),
         };
         registry.register_event_binder(desc.id as u16, handler);
     }

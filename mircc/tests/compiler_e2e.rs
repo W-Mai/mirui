@@ -1617,7 +1617,7 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
         "expected Unsupported for unknown [enchant], got {err:?}"
     );
 
-    // 4. Unsupported event option `Tap(3)` and unimplemented event `Swipe`
+    // 4. Unsupported event option `Tap(3)` and unknown event `UnknownEvent`
     let bad_tap_opt = r#"
         #[compose(export)]
         pub fn bad_tap_ui() {
@@ -1634,16 +1634,16 @@ fn unsupported_constructs_fail_fast_with_compile_error() {
 
     let bad_event = r#"
         #[compose(export)]
-        pub fn bad_swipe_ui() {
+        pub fn bad_event_ui() {
             ui! {
-                View () on Swipe { }
+                View () on UnknownEvent { }
             }
         }
     "#;
     let err = cc.compile_str(bad_event).unwrap_err();
     assert!(
         matches!(err, CompileError::Unsupported { .. }),
-        "expected Unsupported for Swipe, got {err:?}"
+        "expected Unsupported for UnknownEvent, got {err:?}"
     );
 
     // 5. Unsupported format specifier `{:?}`

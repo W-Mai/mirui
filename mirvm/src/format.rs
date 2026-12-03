@@ -2190,7 +2190,7 @@ pub fn verify_module<'a>(
         return Err(VerifyError::Truncated);
     }
     let component_count = view.component_count();
-    if component_count >= crate::ecs_bridge::BUILTIN_COMP_BIT {
+    if component_count >= mirui_schema::ecs::BUILTIN_COMP_BIT {
         return Err(VerifyError::LimitExceeded("component ID range"));
     }
     if component_count > limits.max_components {
@@ -2423,7 +2423,7 @@ pub fn verify_module<'a>(
     }
 
     for i in 0..view.system_count() {
-        use crate::ecs_bridge::{BUILTIN_COMP_BIT, BuiltinComp};
+        use mirui_schema::ecs::BuiltinCompId;
         let invalid = VerifyError::InvalidSystem { index: i };
         let desc = view.get_system(i).ok_or(invalid)?;
         let function = view.get_function(desc.fn_idx).ok_or(invalid)?;
@@ -2455,7 +2455,7 @@ pub fn verify_module<'a>(
         }
         if desc.required_builtins[..usize::from(desc.required_builtin_count)]
             .iter()
-            .any(|&id| BuiltinComp::from_wire(BUILTIN_COMP_BIT | u16::from(id)).is_none())
+            .any(|&id| BuiltinCompId::from_u16(u16::from(id)).is_none())
             || desc.required_locals[..usize::from(desc.required_local_count)]
                 .iter()
                 .any(|&id| id >= component_count)
@@ -2562,10 +2562,11 @@ pub fn verify_module<'a>(
                 pc: pc as u32,
                 opcode: raw[0],
             })?;
-            use crate::ecs_bridge::{
-                BuiltinComp, MAX_QUERY_CURSORS, MAX_QUERY_FILTERS, RESOURCE_NAMES,
+            use mirui_schema::ecs::{
+                BuiltinCompId, BuiltinResId, MAX_QUERY_CURSORS, MAX_QUERY_FILTERS,
             };
-            let valid_comp = |id: u16| id < component_count || BuiltinComp::from_wire(id).is_some();
+            let valid_comp =
+                |id: u16| id < component_count || BuiltinCompId::from_wire(id).is_some();
             let valid_descriptor = || {
                 let start = usize::from(inst.imm) * 4;
                 fn_code
@@ -2591,7 +2592,7 @@ pub fn verify_module<'a>(
                 Op::QueryMeasure => inst.aux <= 1 && valid_descriptor(),
                 Op::HasComponent => inst.aux == 0 && valid_comp(inst.imm),
                 Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
-                    BuiltinComp::from_wire(inst.imm)
+                    BuiltinCompId::from_wire(inst.imm)
                         .and_then(|comp| comp.fields().get(usize::from(inst.aux)))
                         .is_some_and(|field| inst.op == Op::BuiltinCompLoadField || field.writable)
                 }
@@ -2609,7 +2610,7 @@ pub fn verify_module<'a>(
                         .is_some_and(|import| import.kind == ImportKind::HostModel),
                     _ => false,
                 },
-                Op::ReadBuiltinRes => inst.aux <= 2 && usize::from(inst.imm) < RESOURCE_NAMES.len(),
+                Op::ReadBuiltinRes => inst.aux <= 2 && BuiltinResId::from_u16(inst.imm).is_some(),
                 Op::ReadSelfEntity | Op::CmdDespawn | Op::EcsMissing => {
                     inst.aux == 0 && inst.imm == 0
                 }
@@ -4770,11 +4771,11 @@ mod local_component_format_tests {
 
     #[test]
     fn verifies_ecs_capability_operands_cursor_scope_and_truncation() {
-        use crate::ecs_bridge::{BuiltinComp, MAX_QUERY_CURSORS};
-        let style = BuiltinComp::Style.wire();
+        use mirui_schema::ecs::{BuiltinCompId, MAX_QUERY_CURSORS};
+        let style = BuiltinCompId::Style.wire();
         let code = vec![
             Inst::new(Op::QueryOpen, 0, style),
-            Inst::new(Op::QueryWithout, 0, BuiltinComp::Hidden.wire()),
+            Inst::new(Op::QueryWithout, 0, BuiltinCompId::Hidden.wire()),
             Inst::new(Op::QueryNext, 0, 0),
             Inst::op(Op::Pop),
             Inst::new(Op::QueryClose, 0, 0),
@@ -4825,7 +4826,7 @@ mod local_component_format_tests {
                 Inst::new(
                     Op::BuiltinCompStoreField,
                     0,
-                    BuiltinComp::ComputedRect.wire(),
+                    BuiltinCompId::ComputedRect.wire(),
                 ),
             ),
             (2, Inst::new(Op::ReadBuiltinRes, 0, 100)),

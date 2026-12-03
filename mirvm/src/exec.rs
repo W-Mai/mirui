@@ -9,6 +9,7 @@ use mirui::types::{Color, Fixed, Transform};
 use mirui::ui::layout::Padding;
 use mirui::ui::property::schema_dispatch::{DynamicPropValue, apply_prop};
 use mirui_schema::anim::AnimTransitionSpec;
+use mirui_schema::ecs::{BuiltinCompId, BuiltinResId};
 use mirui_schema::prop::PropId;
 
 use crate::error::VmError;
@@ -79,8 +80,8 @@ impl QueryCursor {
         let driver = instruction_at(code, self.descriptor)
             .ok_or(VmError::TypeMismatch)?
             .imm;
-        let entities = match crate::ecs_bridge::BuiltinComp::from_wire(driver) {
-            Some(comp) => world.component_entities(comp.type_id()),
+        let entities = match BuiltinCompId::from_wire(driver) {
+            Some(comp) => world.component_entities(crate::ecs_bridge::component_type_id(comp)),
             None => world
                 .resource::<crate::runtime::VmComponentIndex>()
                 .map_or(&[][..], |index| index.entities(module, driver)),
@@ -352,8 +353,8 @@ fn exec_function_inner(
                 frame.push(Val::bool(has))?;
             }
             Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
-                use crate::ecs_bridge::{BuiltinComp, in_query_scope, load_field, store_field};
-                let id = BuiltinComp::from_wire(inst.imm).ok_or(VmError::TypeMismatch)?;
+                use crate::ecs_bridge::{in_query_scope, load_field, store_field};
+                let id = BuiltinCompId::from_wire(inst.imm).ok_or(VmError::TypeMismatch)?;
                 if inst.op == Op::BuiltinCompStoreField {
                     let value = frame.pop()?;
                     let entity = decode_entity_with_ctx(frame.pop()?, ctx)?;
@@ -458,7 +459,8 @@ fn exec_function_inner(
                 )?;
             }
             Op::ReadBuiltinRes => {
-                frame.push(crate::ecs_bridge::read_resource(world, inst.imm, inst.aux)?)?
+                let id = BuiltinResId::from_u16(inst.imm).ok_or(VmError::TypeMismatch)?;
+                frame.push(crate::ecs_bridge::read_resource(world, id, inst.aux)?)?
             }
             Op::EcsMissing => return Err(VmError::InvalidEntity),
             Op::ReadSelfEntity => {

@@ -1,4 +1,4 @@
-//! ECS capability metadata and the host field-access boundary.
+//! Host component and resource access for dynamic ECS queries.
 
 use core::any::TypeId;
 use mirui::anim::{TransformState, Transition};
@@ -18,83 +18,38 @@ use crate::val::{ScratchBuf, TempArena, Val, ValTag};
 use mirui_schema::color::ColorTokenId;
 use mirui_schema::enchant::EnchantId;
 
-pub const BUILTIN_COMP_BIT: u16 = 0x8000;
-pub const MAX_QUERY_CURSORS: u8 = 8;
-pub(crate) const MAX_QUERY_FILTERS: usize = 16;
+use mirui_schema::ecs::{BuiltinCompId, BuiltinResId};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FieldKind {
-    Bool,
-    U32,
-    Fixed,
-    Color,
-    Dimension,
-    Enum,
-    Str,
-}
-
-pub struct FieldDesc {
-    pub name: &'static str,
-    pub kind: FieldKind,
-    pub writable: bool,
-}
-
-macro_rules! components {
-    ($($name:ident = $ty:path => [$($field:literal : $kind:ident : $writable:literal),*]),+ $(,)?) => {
-        #[repr(u8)]
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum BuiltinComp { $($name),+ }
-        impl BuiltinComp {
-            const ALL: &'static [Self] = &[$(Self::$name),+];
-
-            pub fn from_wire(id: u16) -> Option<Self> {
-                Self::ALL.get(usize::from(id.checked_sub(BUILTIN_COMP_BIT)?)).copied()
-            }
-
-            pub const fn wire(self) -> u16 { BUILTIN_COMP_BIT | self as u16 }
-
-            pub fn named(name: &str) -> Option<Self> {
-                match name { $(stringify!($name) => Some(Self::$name),)+ _ => None }
-            }
-
-            pub const fn fields(self) -> &'static [FieldDesc] {
-                match self {
-                    $(Self::$name => &[$(FieldDesc { name: $field, kind: FieldKind::$kind, writable: $writable }),*],)+
-                }
-            }
-
-            pub(crate) fn type_id(self) -> TypeId {
-                match self { $(Self::$name => TypeId::of::<$ty>()),+ }
-            }
-        }
+/// Host component type used by the query engine.
+#[doc(hidden)]
+pub fn component_type_id(id: BuiltinCompId) -> TypeId {
+    match id {
+        BuiltinCompId::Style => TypeId::of::<mirui::ui::Style>(),
+        BuiltinCompId::TransformState => TypeId::of::<mirui::anim::TransformState>(),
+        BuiltinCompId::OffscreenRender => TypeId::of::<mirui::ui::OffscreenRender>(),
+        BuiltinCompId::ComputedRect => TypeId::of::<mirui::ui::ComputedRect>(),
+        BuiltinCompId::Text => TypeId::of::<mirui::ui::widgets::Text>(),
+        BuiltinCompId::InteractionState => TypeId::of::<mirui::ui::InteractionState>(),
+        BuiltinCompId::UserState => TypeId::of::<mirui::ui::UserState>(),
+        BuiltinCompId::Hidden => TypeId::of::<mirui::ui::Hidden>(),
+        BuiltinCompId::IgnoreHitTest => TypeId::of::<mirui::ui::IgnoreHitTest>(),
+        BuiltinCompId::HitTarget => TypeId::of::<mirui::ui::HitTarget>(),
+        BuiltinCompId::Focusable => TypeId::of::<mirui::input::event::focus::Focusable>(),
+        BuiltinCompId::LayoutContainer => TypeId::of::<mirui::ui::LayoutContainer>(),
+        BuiltinCompId::InteractionFeedback => TypeId::of::<mirui::ui::InteractionFeedback>(),
+        BuiltinCompId::InputBlocked => TypeId::of::<mirui::input::event::InputBlocked>(),
+        BuiltinCompId::DropShadow => TypeId::of::<mirui::ui::widgets::DropShadow>(),
+        BuiltinCompId::BackgroundBlur => TypeId::of::<mirui::ui::widgets::BackgroundBlur>(),
+        BuiltinCompId::FollowBounds => TypeId::of::<mirui::ui::widgets::FollowBounds>(),
+        BuiltinCompId::WidgetTransform => TypeId::of::<mirui::ui::widgets::WidgetTransform>(),
+        BuiltinCompId::WidgetTransform3D => TypeId::of::<mirui::ui::widgets::WidgetTransform3D>(),
+        BuiltinCompId::TransformOrigin => TypeId::of::<mirui::ui::widgets::TransformOrigin>(),
     }
 }
-components! {
-    Style = mirui::ui::Style => ["bg_color": Color: true, "border_color": Color: true, "border_width": Fixed: true, "border_radius": Fixed: true, "text_color": Color: true, "font_size": U32: true, "clip_children": Bool: true, "layout.left": Dimension: true, "layout.top": Dimension: true, "layout.width": Dimension: true, "layout.height": Dimension: true, "layout.min_width": Dimension: true, "layout.max_width": Dimension: true, "layout.min_height": Dimension: true, "layout.max_height": Dimension: true, "layout.grow": Fixed: true, "layout.shrink": Fixed: true, "layout.row_gap": Dimension: true, "layout.column_gap": Dimension: true, "layout.direction": U32: true],
-    TransformState = mirui::anim::TransformState => ["tx": Fixed: true, "ty": Fixed: true, "sx": Fixed: true, "sy": Fixed: true, "rotate_deg": Fixed: true],
-    OffscreenRender = mirui::ui::OffscreenRender => ["opacity": U32: true, "scale": Fixed: true],
-    ComputedRect = mirui::ui::ComputedRect => ["0.x": Fixed: false, "0.y": Fixed: false, "0.w": Fixed: false, "0.h": Fixed: false],
-    Text = mirui::ui::widgets::Text => ["content": Str: true, "0": Str: true],
-    InteractionState = mirui::ui::InteractionState => ["": Enum: false],
-    UserState = mirui::ui::UserState => ["": Enum: true],
-    Hidden = mirui::ui::Hidden => [],
-    IgnoreHitTest = mirui::ui::IgnoreHitTest => [],
-    HitTarget = mirui::ui::HitTarget => [],
-    Focusable = mirui::input::event::focus::Focusable => [],
-    LayoutContainer = mirui::ui::LayoutContainer => [],
-    InteractionFeedback = mirui::ui::InteractionFeedback => [],
-    InputBlocked = mirui::input::event::InputBlocked => [],
-    DropShadow = mirui::ui::widgets::DropShadow => [],
-    BackgroundBlur = mirui::ui::widgets::BackgroundBlur => [],
-    FollowBounds = mirui::ui::widgets::FollowBounds => [],
-    WidgetTransform = mirui::ui::widgets::WidgetTransform => [],
-    WidgetTransform3D = mirui::ui::widgets::WidgetTransform3D => [],
-    TransformOrigin = mirui::ui::widgets::TransformOrigin => [],
-}
 
-pub const RESOURCE_NAMES: &[&str] = &["DeltaTimeMs", "WidgetRoot", "MotionPolicy", "FocusState"];
-
-pub(crate) fn read_resource(world: &World, id: u16, mode: u8) -> Result<Val, VmError> {
+/// Read a built-in resource using the bytecode's required, optional, or presence mode.
+#[doc(hidden)]
+pub fn read_resource(world: &World, id: BuiltinResId, mode: u8) -> Result<Val, VmError> {
     use mirui::anim::MotionPolicy;
     use mirui::ecs::DeltaTimeMs;
     use mirui::input::event::focus::FocusState;
@@ -102,11 +57,10 @@ pub(crate) fn read_resource(world: &World, id: u16, mode: u8) -> Result<Val, VmE
 
     if mode != 0 {
         let present = match id {
-            0 => world.resource::<DeltaTimeMs>().is_some(),
-            1 => world.resource::<WidgetRoot>().is_some(),
-            2 => world.resource::<MotionPolicy>().is_some(),
-            3 => world.resource::<FocusState>().is_some(),
-            _ => return Err(VmError::TypeMismatch),
+            BuiltinResId::DeltaTimeMs => world.resource::<DeltaTimeMs>().is_some(),
+            BuiltinResId::WidgetRoot => world.resource::<WidgetRoot>().is_some(),
+            BuiltinResId::MotionPolicy => world.resource::<MotionPolicy>().is_some(),
+            BuiltinResId::FocusState => world.resource::<FocusState>().is_some(),
         };
         if mode == 2 {
             return Ok(Val::bool(present));
@@ -117,24 +71,23 @@ pub(crate) fn read_resource(world: &World, id: u16, mode: u8) -> Result<Val, VmE
     }
 
     Ok(match id {
-        0 => Val::u32(u32::from(
+        BuiltinResId::DeltaTimeMs => Val::u32(u32::from(
             world.resource::<DeltaTimeMs>().map_or(0, |v| v.0),
         )),
-        1 => world
+        BuiltinResId::WidgetRoot => world
             .resource::<WidgetRoot>()
             .map_or(Val::NONE, |v| Val::from_entity(v.0)),
-        2 => Val::enum_val(
+        BuiltinResId::MotionPolicy => Val::enum_val(
             0,
             u32::from(matches!(
                 world.resource::<MotionPolicy>(),
                 Some(MotionPolicy::Reduced)
             )),
         ),
-        3 => world
+        BuiltinResId::FocusState => world
             .resource::<FocusState>()
             .and_then(|v| v.focused)
             .map_or(Val::NONE, Val::from_entity),
-        _ => return Err(VmError::TypeMismatch),
     })
 }
 
@@ -150,8 +103,8 @@ pub(crate) fn in_query_scope(world: &World, module: ModuleId, entity: Entity) ->
 
 pub(crate) fn has_component(world: &World, module: ModuleId, entity: Entity, id: u16) -> bool {
     in_query_scope(world, module, entity)
-        && match BuiltinComp::from_wire(id) {
-            Some(comp) => world.has_type(entity, comp.type_id()),
+        && match BuiltinCompId::from_wire(id) {
+            Some(comp) => world.has_type(entity, component_type_id(comp)),
             None => world
                 .get::<VmLocalComponents>(entity)
                 .is_some_and(|cs| cs.get(module, id).is_some()),
@@ -187,16 +140,24 @@ pub(crate) fn load_field(
     world: &World,
     entity: Entity,
     view: ModuleView<'_>,
-    id: BuiltinComp,
+    id: BuiltinCompId,
     field: u8,
 ) -> Result<Val, VmError> {
+    let field = id
+        .fields()
+        .get(usize::from(field))
+        .ok_or(VmError::TypeMismatch)?
+        .name;
     macro_rules! component {
         ($ty:ty) => {
             world.get::<$ty>(entity).ok_or(VmError::TypeMismatch)?
         };
     }
     Ok(match id {
-        BuiltinComp::Text if field <= 1 => {
+        BuiltinCompId::Text => {
+            if !matches!(field, "content" | "0") {
+                return Err(VmError::TypeMismatch);
+            }
             let mirui::ui::widgets::TextContent::Plain(value) = component!(Text).content() else {
                 return Err(VmError::TypeMismatch);
             };
@@ -206,80 +167,92 @@ pub(crate) fn load_field(
             rt.scratch.push_str_bounded(value)?;
             Val::scratch_str(offset, length)
         }
-        BuiltinComp::Style => {
+        BuiltinCompId::Style => {
             let c = component!(Style);
             match field {
-                0 => read_color(&c.bg_color, view)?,
-                1 => read_color(&c.border_color, view)?,
-                2 => Val::fixed(c.border_width),
-                3 => Val::fixed(c.border_radius),
-                4 => read_color(&c.text_color, view)?,
-                5 => match c.font_size {
+                "bg_color" => read_color(&c.bg_color, view)?,
+                "border_color" => read_color(&c.border_color, view)?,
+                "border_width" => Val::fixed(c.border_width),
+                "border_radius" => Val::fixed(c.border_radius),
+                "text_color" => read_color(&c.text_color, view)?,
+                "font_size" => match c.font_size {
                     FontSize::Inherit => Val::NONE,
                     FontSize::Native => Val::u32(0),
                     FontSize::Pixels(px) => Val::u32(u32::from(px)),
                 },
-                6 => Val::bool(c.clip_children),
-                7 => Val::from_dimension(c.layout.left),
-                8 => Val::from_dimension(c.layout.top),
-                9 => Val::from_dimension(c.layout.width),
-                10 => Val::from_dimension(c.layout.height),
-                11 => Val::from_dimension(c.layout.min_width),
-                12 => Val::from_dimension(c.layout.max_width),
-                13 => Val::from_dimension(c.layout.min_height),
-                14 => Val::from_dimension(c.layout.max_height),
-                15 => Val::fixed(c.layout.grow),
-                16 => Val::fixed(c.layout.shrink),
-                17 => Val::from_dimension(c.layout.row_gap),
-                18 => Val::from_dimension(c.layout.column_gap),
-                19 => Val::u32(c.layout.direction as u32),
+                "clip_children" => Val::bool(c.clip_children),
+                "layout.left" => Val::from_dimension(c.layout.left),
+                "layout.top" => Val::from_dimension(c.layout.top),
+                "layout.width" => Val::from_dimension(c.layout.width),
+                "layout.height" => Val::from_dimension(c.layout.height),
+                "layout.min_width" => Val::from_dimension(c.layout.min_width),
+                "layout.max_width" => Val::from_dimension(c.layout.max_width),
+                "layout.min_height" => Val::from_dimension(c.layout.min_height),
+                "layout.max_height" => Val::from_dimension(c.layout.max_height),
+                "layout.grow" => Val::fixed(c.layout.grow),
+                "layout.shrink" => Val::fixed(c.layout.shrink),
+                "layout.row_gap" => Val::from_dimension(c.layout.row_gap),
+                "layout.column_gap" => Val::from_dimension(c.layout.column_gap),
+                "layout.direction" => Val::u32(c.layout.direction as u32),
                 _ => return Err(VmError::TypeMismatch),
             }
         }
-        BuiltinComp::TransformState => {
+        BuiltinCompId::TransformState => {
             let c = component!(TransformState);
             match field {
-                0 => Val::fixed(c.tx),
-                1 => Val::fixed(c.ty),
-                2 => Val::fixed(c.sx),
-                3 => Val::fixed(c.sy),
-                4 => Val::fixed(c.rotate_deg),
+                "tx" => Val::fixed(c.tx),
+                "ty" => Val::fixed(c.ty),
+                "sx" => Val::fixed(c.sx),
+                "sy" => Val::fixed(c.sy),
+                "rotate_deg" => Val::fixed(c.rotate_deg),
                 _ => return Err(VmError::TypeMismatch),
             }
         }
-        BuiltinComp::OffscreenRender => {
+        BuiltinCompId::OffscreenRender => {
             let c = component!(OffscreenRender);
             match field {
-                0 => Val::u32(u32::from(c.opacity)),
-                1 => Val::fixed(c.scale),
+                "opacity" => Val::u32(u32::from(c.opacity)),
+                "scale" => Val::fixed(c.scale),
                 _ => return Err(VmError::TypeMismatch),
             }
         }
-        BuiltinComp::ComputedRect => {
+        BuiltinCompId::ComputedRect => {
             let c = component!(ComputedRect);
             match field {
-                0 => Val::fixed(c.0.x),
-                1 => Val::fixed(c.0.y),
-                2 => Val::fixed(c.0.w),
-                3 => Val::fixed(c.0.h),
+                "0.x" => Val::fixed(c.0.x),
+                "0.y" => Val::fixed(c.0.y),
+                "0.w" => Val::fixed(c.0.w),
+                "0.h" => Val::fixed(c.0.h),
                 _ => return Err(VmError::TypeMismatch),
             }
         }
-        BuiltinComp::InteractionState => {
+        BuiltinCompId::InteractionState => {
             let c = component!(InteractionState);
             match field {
-                0 => Val::enum_val(0, *c as u32),
+                "" => Val::enum_val(0, *c as u32),
                 _ => return Err(VmError::TypeMismatch),
             }
         }
-        BuiltinComp::UserState => {
+        BuiltinCompId::UserState => {
             let c = component!(UserState);
             match field {
-                0 => Val::enum_val(0, *c as u32),
+                "" => Val::enum_val(0, *c as u32),
                 _ => return Err(VmError::TypeMismatch),
             }
         }
-        _ => return Err(VmError::TypeMismatch),
+        BuiltinCompId::Hidden
+        | BuiltinCompId::IgnoreHitTest
+        | BuiltinCompId::HitTarget
+        | BuiltinCompId::Focusable
+        | BuiltinCompId::LayoutContainer
+        | BuiltinCompId::InteractionFeedback
+        | BuiltinCompId::InputBlocked
+        | BuiltinCompId::DropShadow
+        | BuiltinCompId::BackgroundBlur
+        | BuiltinCompId::FollowBounds
+        | BuiltinCompId::WidgetTransform
+        | BuiltinCompId::WidgetTransform3D
+        | BuiltinCompId::TransformOrigin => return Err(VmError::TypeMismatch),
     })
 }
 
@@ -290,7 +263,7 @@ pub(crate) fn store_field(
     module: ModuleId,
     entity: Entity,
     view: ModuleView<'_>,
-    id: BuiltinComp,
+    id: BuiltinCompId,
     field: u8,
     value: Val,
 ) -> Result<(), VmError> {
@@ -301,13 +274,22 @@ pub(crate) fn store_field(
             value.as_themed_color_with(|i| view.get_str(i)).map(Some)
         }
     }
+    let field = id
+        .fields()
+        .get(usize::from(field))
+        .filter(|field| field.writable)
+        .ok_or(VmError::TypeMismatch)?
+        .name;
     macro_rules! component {
         ($ty:ty) => {
             world.get_mut::<$ty>(entity).ok_or(VmError::TypeMismatch)?
         };
     }
     let change = match id {
-        BuiltinComp::Text if field <= 1 => {
+        BuiltinCompId::Text => {
+            if !matches!(field, "content" | "0") {
+                return Err(VmError::TypeMismatch);
+            }
             let text = if let Ok(slot) = value.as_string_slot() {
                 rt.string_get(module, slot)?
             } else {
@@ -321,7 +303,10 @@ pub(crate) fn store_field(
             }
             PropertyChange::Layout
         }
-        BuiltinComp::UserState if field == 0 => {
+        BuiltinCompId::UserState => {
+            if !field.is_empty() {
+                return Err(VmError::TypeMismatch);
+            }
             *component!(UserState) = match value.enum_discriminant()? {
                 0 => UserState::Disabled,
                 1 => UserState::Errored,
@@ -329,15 +314,15 @@ pub(crate) fn store_field(
             };
             PropertyChange::Visual
         }
-        BuiltinComp::Style => {
+        BuiltinCompId::Style => {
             let c = component!(Style);
             match field {
-                0 => c.bg_color = color(value, view)?,
-                1 => c.border_color = color(value, view)?,
-                2 => c.border_width = value.as_fixed()?,
-                3 => c.border_radius = value.as_fixed()?,
-                4 => c.text_color = color(value, view)?,
-                5 => {
+                "bg_color" => c.bg_color = color(value, view)?,
+                "border_color" => c.border_color = color(value, view)?,
+                "border_width" => c.border_width = value.as_fixed()?,
+                "border_radius" => c.border_radius = value.as_fixed()?,
+                "text_color" => c.text_color = color(value, view)?,
+                "font_size" => {
                     c.font_size = if value.tag_enum() == Some(ValTag::None) {
                         FontSize::Inherit
                     } else {
@@ -347,20 +332,20 @@ pub(crate) fn store_field(
                         }
                     }
                 }
-                6 => c.clip_children = value.as_bool()?,
-                7 => c.layout.left = value.as_dimension()?,
-                8 => c.layout.top = value.as_dimension()?,
-                9 => c.layout.width = value.as_dimension()?,
-                10 => c.layout.height = value.as_dimension()?,
-                11 => c.layout.min_width = value.as_dimension()?,
-                12 => c.layout.max_width = value.as_dimension()?,
-                13 => c.layout.min_height = value.as_dimension()?,
-                14 => c.layout.max_height = value.as_dimension()?,
-                15 => c.layout.grow = value.as_fixed()?,
-                16 => c.layout.shrink = value.as_fixed()?,
-                17 => c.layout.row_gap = value.as_dimension()?,
-                18 => c.layout.column_gap = value.as_dimension()?,
-                19 => {
+                "clip_children" => c.clip_children = value.as_bool()?,
+                "layout.left" => c.layout.left = value.as_dimension()?,
+                "layout.top" => c.layout.top = value.as_dimension()?,
+                "layout.width" => c.layout.width = value.as_dimension()?,
+                "layout.height" => c.layout.height = value.as_dimension()?,
+                "layout.min_width" => c.layout.min_width = value.as_dimension()?,
+                "layout.max_width" => c.layout.max_width = value.as_dimension()?,
+                "layout.min_height" => c.layout.min_height = value.as_dimension()?,
+                "layout.max_height" => c.layout.max_height = value.as_dimension()?,
+                "layout.grow" => c.layout.grow = value.as_fixed()?,
+                "layout.shrink" => c.layout.shrink = value.as_fixed()?,
+                "layout.row_gap" => c.layout.row_gap = value.as_dimension()?,
+                "layout.column_gap" => c.layout.column_gap = value.as_dimension()?,
+                "layout.direction" => {
                     c.layout.direction = match value.as_u32()? {
                         0 => FlexDirection::Row,
                         1 => FlexDirection::Column,
@@ -370,42 +355,56 @@ pub(crate) fn store_field(
                 }
                 _ => return Err(VmError::TypeMismatch),
             }
-            if field == 5 || field >= 7 {
+            if field == "font_size" || field.starts_with("layout.") {
                 PropertyChange::Layout
             } else {
                 PropertyChange::Visual
             }
         }
-        BuiltinComp::TransformState => {
+        BuiltinCompId::TransformState => {
             let mut c = *world
                 .get::<TransformState>(entity)
                 .ok_or(VmError::TypeMismatch)?;
             match field {
-                0 => c.tx = value.as_fixed()?,
-                1 => c.ty = value.as_fixed()?,
-                2 => c.sx = value.as_fixed()?,
-                3 => c.sy = value.as_fixed()?,
-                4 => c.rotate_deg = value.as_fixed()?,
+                "tx" => c.tx = value.as_fixed()?,
+                "ty" => c.ty = value.as_fixed()?,
+                "sx" => c.sx = value.as_fixed()?,
+                "sy" => c.sy = value.as_fixed()?,
+                "rotate_deg" => c.rotate_deg = value.as_fixed()?,
                 _ => return Err(VmError::TypeMismatch),
             }
             c.apply(world, entity);
             return Ok(());
         }
-        BuiltinComp::OffscreenRender => {
+        BuiltinCompId::OffscreenRender => {
             let c = component!(OffscreenRender);
             match field {
-                0 => {
+                "opacity" => {
                     c.opacity = value
                         .as_u32()?
                         .try_into()
                         .map_err(|_| VmError::TypeMismatch)?
                 }
-                1 => c.scale = value.as_fixed()?,
+                "scale" => c.scale = value.as_fixed()?,
                 _ => return Err(VmError::TypeMismatch),
             }
             PropertyChange::Visual
         }
-        _ => return Err(VmError::TypeMismatch),
+        BuiltinCompId::ComputedRect
+        | BuiltinCompId::InteractionState
+        | BuiltinCompId::Hidden
+        | BuiltinCompId::IgnoreHitTest
+        | BuiltinCompId::HitTarget
+        | BuiltinCompId::Focusable
+        | BuiltinCompId::LayoutContainer
+        | BuiltinCompId::InteractionFeedback
+        | BuiltinCompId::InputBlocked
+        | BuiltinCompId::DropShadow
+        | BuiltinCompId::BackgroundBlur
+        | BuiltinCompId::FollowBounds
+        | BuiltinCompId::WidgetTransform
+        | BuiltinCompId::WidgetTransform3D
+        | BuiltinCompId::TransformOrigin => return Err(VmError::TypeMismatch),
     };
     invalidate_for_change(world, entity, change);
     Ok(())
@@ -597,4 +596,58 @@ pub(crate) fn remove_enchant(world: &mut World, entity: Entity, id: u16) -> Resu
         mirui::ui::property::PropertyChange::Layout,
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::format::{ModuleBuilder, VerifyLimits, verify_module};
+    use mirui::types::Rect;
+    use mirui_schema::ecs::BUILTIN_ECS_COMPS;
+
+    #[test]
+    fn every_declared_field_has_the_expected_bridge_access() {
+        let bytes = ModuleBuilder::new().encode();
+        let view = verify_module(&bytes, &VerifyLimits::default()).unwrap();
+        let mut runtime = VmRuntime::new();
+        let mut world = World::new();
+        let entity = world.spawn_empty();
+        let module = ModuleId(0);
+        world.insert(entity, Style::default());
+        world.insert(entity, TransformState::default());
+        world.insert(entity, OffscreenRender::default());
+        world.insert(entity, ComputedRect(Rect::ZERO));
+        world.insert(entity, Text::new("label"));
+        world.insert(entity, InteractionState::Hovered);
+        world.insert(entity, UserState::Disabled);
+
+        for desc in BUILTIN_ECS_COMPS {
+            for (index, field) in desc.fields.iter().enumerate() {
+                let index = u8::try_from(index).unwrap();
+                let value = load_field(&mut runtime, &world, entity, view, desc.id, index)
+                    .unwrap_or_else(|err| {
+                        panic!("cannot read {}::{}: {err:?}", desc.name, field.name)
+                    });
+                let result = store_field(
+                    &runtime, &mut world, module, entity, view, desc.id, index, value,
+                );
+                assert_eq!(
+                    result,
+                    if field.writable {
+                        Ok(())
+                    } else {
+                        Err(VmError::TypeMismatch)
+                    },
+                    "{}::{}",
+                    desc.name,
+                    field.name,
+                );
+            }
+            let past_end = u8::try_from(desc.fields.len()).unwrap();
+            assert!(matches!(
+                load_field(&mut runtime, &world, entity, view, desc.id, past_end),
+                Err(VmError::TypeMismatch)
+            ));
+        }
+    }
 }
