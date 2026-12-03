@@ -3,6 +3,7 @@ use std::process::Command;
 mod ci;
 mod gen_mirx;
 mod mirx;
+mod schema;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -21,6 +22,7 @@ fn run() -> Result {
 
     match cmd {
         "ci" => ci::run(&args[1..]),
+        "schema" => schema::run(&args[1..]),
         "cha" => cmd_cha(),
         "build" => cmd_build(),
         "test" => cmd_test(),
@@ -38,7 +40,7 @@ fn run() -> Result {
         "mirx" => mirx::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci [<check>...|--list]|cha|build|test|lint|size|wasm-check|wasm-build|web-serve|bump <major|minor|patch>|publish [--dry-run]|release|templates-bump|size-gate <binary>|gen-mirx <subcmd> ...|mirx <subcmd> ...>"
+                "usage: cargo xtask <ci [<check>...|--list]|schema <sync|check>|cha|build|test|lint|size|wasm-check|wasm-build|web-serve|bump <major|minor|patch>|publish [--dry-run]|release|templates-bump|size-gate <binary>|gen-mirx <subcmd> ...|mirx <subcmd> ...>"
             );
             std::process::exit(1);
         }

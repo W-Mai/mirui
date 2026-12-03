@@ -13,6 +13,10 @@ struct Check {
 
 const CHECKS: &[Check] = &[
     Check {
+        name: "schema-check",
+        run: super::schema::check,
+    },
+    Check {
         name: "format",
         run: super::cmd_format,
     },

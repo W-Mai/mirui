@@ -2,37 +2,6 @@
 
 use crate::prop::PropValueKind;
 
-#[repr(u16)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum EnchantId {
-    IgnoreHitTest = 0,
-    HitTarget = 1,
-    RespectSafeArea = 2,
-    Focusable = 3,
-    PointerFocus = 4,
-    UserState = 5,
-    TouchAction = 6,
-    OffscreenRender = 7,
-    TransformOrigin = 8,
-    Text = 9,
-    Placeholder = 10,
-    DropShadow = 11,
-    BackgroundBlur = 12,
-    FollowBounds = 13,
-    MirrorOf = 14,
-    TemporalMix = 15,
-    LayoutContainer = 16,
-    DropGlow = 17,
-    InteractionFeedback = 18,
-    Hidden = 19,
-    InputBlocked = 20,
-    TabContent = 21,
-    ScrollConfig = 22,
-    ScrollOffset = 23,
-    WidgetTransform = 24,
-    WidgetTransform3D = 25,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnchantArgDesc {
     pub name: &'static str,
@@ -47,18 +16,6 @@ pub struct EnchantDesc {
     pub args: &'static [EnchantArgDesc],
     pub supports_id_ref: bool,
     pub run_before_props: bool,
-}
-
-macro_rules! enchant {
-    ($name:ident, $id_ref:literal, $early:literal, $args:expr) => {
-        EnchantDesc {
-            id: EnchantId::$name as u16,
-            name: stringify!($name),
-            args: $args,
-            supports_id_ref: $id_ref,
-            run_before_props: $early,
-        }
-    };
 }
 
 const fn arg(name: &'static str, kind: PropValueKind) -> EnchantArgDesc {
@@ -79,35 +36,56 @@ const fn optional(name: &'static str, kind: PropValueKind) -> EnchantArgDesc {
 
 use PropValueKind::*;
 
-pub const BUILTIN_ENCHANTS: &[EnchantDesc] = &[
-    enchant!(IgnoreHitTest, false, false, &[]),
-    enchant!(HitTarget, false, false, &[]),
-    enchant!(RespectSafeArea, false, false, &[]),
-    enchant!(Focusable, false, false, &[]),
-    enchant!(PointerFocus, false, false, &[arg("mode", Enum)]),
-    enchant!(UserState, false, false, &[arg("state", Enum)]),
-    enchant!(TouchAction, false, false, &[arg("action", Enum)]),
-    enchant!(
-        OffscreenRender,
+macro_rules! enchant_table {
+    ($($id:ident => ($id_ref:literal, $early:literal, $args:expr $(,)?)),+ $(,)?) => {
+        #[repr(u16)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum EnchantId {
+            $($id),+
+        }
+
+        impl EnchantId {
+            pub const COUNT: usize = BUILTIN_ENCHANTS.len();
+
+            pub const fn from_u16(raw: u16) -> Option<Self> {
+                match raw {
+                    $(raw if raw == Self::$id as u16 => Some(Self::$id),)+
+                    _ => None,
+                }
+            }
+        }
+
+        pub const BUILTIN_ENCHANTS: &[EnchantDesc] = &[
+            $(EnchantDesc { id: EnchantId::$id as u16, name: stringify!($id), args: $args, supports_id_ref: $id_ref, run_before_props: $early }),+
+        ];
+    };
+}
+
+enchant_table! {
+    IgnoreHitTest => (false, false, &[]),
+    HitTarget => (false, false, &[]),
+    RespectSafeArea => (false, false, &[]),
+    Focusable => (false, false, &[]),
+    PointerFocus => (false, false, &[arg("mode", Enum)]),
+    UserState => (false, false, &[arg("state", Enum)]),
+    TouchAction => (false, false, &[arg("action", Enum)]),
+    OffscreenRender => (
         false,
         true,
         &[arg("scale", Fixed), arg("opacity", U8)]
     ),
-    enchant!(
-        TransformOrigin,
+    TransformOrigin => (
         false,
         false,
         &[arg("x", Fixed), arg("y", Fixed)]
     ),
-    enchant!(
-        Text,
+    Text => (
         false,
         false,
         &[arg("text", Str), arg("is_label", Bool)]
     ),
-    enchant!(Placeholder, false, false, &[arg("text", Str)]),
-    enchant!(
-        DropShadow,
+    Placeholder => (false, false, &[arg("text", Str)]),
+    DropShadow => (
         true,
         false,
         &[
@@ -119,14 +97,12 @@ pub const BUILTIN_ENCHANTS: &[EnchantDesc] = &[
             arg("opacity", U8)
         ]
     ),
-    enchant!(
-        BackgroundBlur,
+    BackgroundBlur => (
         false,
         false,
         &[arg("radius", Fixed), arg("spread", Fixed)]
     ),
-    enchant!(
-        FollowBounds,
+    FollowBounds => (
         true,
         false,
         &[
@@ -138,21 +114,18 @@ pub const BUILTIN_ENCHANTS: &[EnchantDesc] = &[
             optional("transition", Transition)
         ]
     ),
-    enchant!(
-        MirrorOf,
+    MirrorOf => (
         true,
         false,
         &[arg("source", Entity), arg("fade", U8)]
     ),
-    enchant!(
-        TemporalMix,
+    TemporalMix => (
         true,
         false,
         &[arg("source", Entity), arg("mix", U8)]
     ),
-    enchant!(LayoutContainer, false, false, &[]),
-    enchant!(
-        DropGlow,
+    LayoutContainer => (false, false, &[]),
+    DropGlow => (
         true,
         false,
         &[
@@ -162,17 +135,15 @@ pub const BUILTIN_ENCHANTS: &[EnchantDesc] = &[
             arg("opacity", U8)
         ]
     ),
-    enchant!(InteractionFeedback, false, false, &[]),
-    enchant!(Hidden, false, false, &[]),
-    enchant!(InputBlocked, false, false, &[]),
-    enchant!(
-        TabContent,
+    InteractionFeedback => (false, false, &[]),
+    Hidden => (false, false, &[]),
+    InputBlocked => (false, false, &[]),
+    TabContent => (
         true,
         false,
         &[arg("tab_bar", Entity), arg("index", U8)]
     ),
-    enchant!(
-        ScrollConfig,
+    ScrollConfig => (
         false,
         false,
         &[
@@ -183,25 +154,22 @@ pub const BUILTIN_ENCHANTS: &[EnchantDesc] = &[
             optional("transition", Transition)
         ]
     ),
-    enchant!(
-        ScrollOffset,
+    ScrollOffset => (
         false,
         false,
         &[arg("x", Fixed), arg("y", Fixed)]
     ),
-    enchant!(
-        WidgetTransform,
+    WidgetTransform => (
         false,
         false,
         &[arg("transform", Transform)]
     ),
-    enchant!(
-        WidgetTransform3D,
+    WidgetTransform3D => (
         false,
         false,
         &[arg("transform_3d", Transform3D)]
     ),
-];
+}
 
 pub const fn enchant_by_id(id: u16) -> Option<&'static EnchantDesc> {
     if (id as usize) < BUILTIN_ENCHANTS.len() {
@@ -232,7 +200,9 @@ mod tests {
 
     #[test]
     fn enchant_names_and_ids_are_unique() {
+        assert_eq!(EnchantId::COUNT, BUILTIN_ENCHANTS.len());
         for (i, desc) in BUILTIN_ENCHANTS.iter().enumerate() {
+            assert_eq!(desc.id as usize, i);
             assert_eq!(enchant_by_id(i as u16), Some(desc));
             assert_eq!(enchant_by_name(desc.name), Some(desc));
             assert!(

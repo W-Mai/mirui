@@ -1,42 +1,5 @@
 //! Built-in widget descriptors shared by macros, IR, compiler, and VM.
 
-#[repr(u16)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WidgetId {
-    View = 0,
-    Row = 1,
-    Column = 2,
-    Scroll = 3,
-    Stack = 4,
-    Spacer = 5,
-    Text = 6,
-    Button = 7,
-    Image = 8,
-    Icon = 9,
-    ProgressBar = 10,
-    Slider = 11,
-    Switch = 12,
-    Checkbox = 13,
-    TextInput = 14,
-    LazyList = 15,
-    PageView = 16,
-    NavigationStack = 17,
-    MirrorOf = 18,
-}
-
-impl WidgetId {
-    pub const fn from_u16(raw: u16) -> Option<Self> {
-        let mut i = 0;
-        while i < BUILTIN_WIDGETS.len() {
-            if BUILTIN_WIDGETS[i].id as u16 == raw {
-                return Some(BUILTIN_WIDGETS[i].id);
-            }
-            i += 1;
-        }
-        None
-    }
-}
-
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WidgetKind {
@@ -74,10 +37,33 @@ const TEXT_INPUT_STYLE_FIELDS: &[&str] = &[
     "lines",
 ];
 
-pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
-    WidgetDescriptor {
-        id: WidgetId::View,
-        name: "View",
+macro_rules! widget_table {
+    ($($id:ident => { $($fields:tt)* }),+ $(,)?) => {
+        #[repr(u16)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum WidgetId {
+            $($id),+
+        }
+
+        impl WidgetId {
+            pub const COUNT: usize = BUILTIN_WIDGETS.len();
+
+            pub const fn from_u16(raw: u16) -> Option<Self> {
+                match raw {
+                    $(raw if raw == Self::$id as u16 => Some(Self::$id),)+
+                    _ => None,
+                }
+            }
+        }
+
+        pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
+            $(WidgetDescriptor { id: WidgetId::$id, name: stringify!($id), $($fields)* }),+
+        ];
+    };
+}
+
+widget_table! {
+    View => {
         kind: WidgetKind::Layout,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -86,9 +72,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Row,
-        name: "Row",
+    Row => {
         kind: WidgetKind::Layout,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -97,9 +81,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Column,
-        name: "Column",
+    Column => {
         kind: WidgetKind::Layout,
         primary_attr: None,
         default_direction: DefaultDirection::Column,
@@ -108,9 +90,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Scroll,
-        name: "Scroll",
+    Scroll => {
         kind: WidgetKind::Layout,
         primary_attr: None,
         default_direction: DefaultDirection::Column,
@@ -119,9 +99,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: true,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Stack,
-        name: "Stack",
+    Stack => {
         kind: WidgetKind::Layout,
         primary_attr: None,
         default_direction: DefaultDirection::Stack,
@@ -130,9 +108,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Spacer,
-        name: "Spacer",
+    Spacer => {
         kind: WidgetKind::Layout,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -141,9 +117,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Text,
-        name: "Text",
+    Text => {
         kind: WidgetKind::Component,
         primary_attr: Some("text"),
         default_direction: DefaultDirection::Row,
@@ -152,9 +126,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Button,
-        name: "Button",
+    Button => {
         kind: WidgetKind::Component,
         primary_attr: Some("text"),
         default_direction: DefaultDirection::Row,
@@ -163,9 +135,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Image,
-        name: "Image",
+    Image => {
         kind: WidgetKind::Component,
         primary_attr: Some("src"),
         default_direction: DefaultDirection::Row,
@@ -174,9 +144,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Icon,
-        name: "Icon",
+    Icon => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -185,9 +153,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::ProgressBar,
-        name: "ProgressBar",
+    ProgressBar => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -196,9 +162,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Slider,
-        name: "Slider",
+    Slider => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -207,9 +171,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Switch,
-        name: "Switch",
+    Switch => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -218,9 +180,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::Checkbox,
-        name: "Checkbox",
+    Checkbox => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -229,9 +189,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::TextInput,
-        name: "TextInput",
+    TextInput => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -240,9 +198,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: TEXT_INPUT_STYLE_FIELDS,
     },
-    WidgetDescriptor {
-        id: WidgetId::LazyList,
-        name: "LazyList",
+    LazyList => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -251,9 +207,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::PageView,
-        name: "PageView",
+    PageView => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -262,9 +216,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::NavigationStack,
-        name: "NavigationStack",
+    NavigationStack => {
         kind: WidgetKind::Component,
         primary_attr: None,
         default_direction: DefaultDirection::Row,
@@ -273,9 +225,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-    WidgetDescriptor {
-        id: WidgetId::MirrorOf,
-        name: "MirrorOf",
+    MirrorOf => {
         kind: WidgetKind::Component,
         primary_attr: Some("source"),
         default_direction: DefaultDirection::Row,
@@ -284,7 +234,7 @@ pub const BUILTIN_WIDGETS: &[WidgetDescriptor] = &[
         clips_children: false,
         component_style_fields: &[],
     },
-];
+}
 
 pub fn widget_by_name(name: &str) -> Option<&'static WidgetDescriptor> {
     BUILTIN_WIDGETS.iter().find(|desc| desc.name == name)

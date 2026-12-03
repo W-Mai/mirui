@@ -9,3 +9,5 @@ crc32fast = "1"
 mirx = { path = "../mirx" }
 mirui = { path = "..", default-features = false, features = ["std"] }
 serde_json = "1"
+syn = { version = "2", features = ["full"] }
+mirui-schema = { path = "../mirui-schema" }

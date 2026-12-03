@@ -1,0 +1,153 @@
+//! Explicit classifications for core types without a corresponding schema entry.
+
+pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
+    ("BarState", "Gallery bar demo state."),
+    ("BlurFilter", "Procedural blur renderer configuration."),
+    ("Butterfly", "Gallery butterfly demo widget."),
+    ("Carousel", "Gallery carousel container."),
+    ("CarouselCard", "Gallery carousel card state."),
+    ("Children", "ECS widget topology."),
+    ("ClipPath", "Native path clipping requires path geometry."),
+    ("ColorFlash", "Gallery color flash animation."),
+    ("ComputedRect", "Resolved layout geometry."),
+    ("Diamond", "Gallery diamond demo widget."),
+    ("Dirty", "Framework layout invalidation state."),
+    (
+        "EntityPresence",
+        "Runtime presence transition configuration.",
+    ),
+    ("EntityTransitions", "Runtime property transition state."),
+    ("FillRules", "Gallery fill-rule demo widget."),
+    ("FlipCard", "Gallery book-flip page state."),
+    ("FpsReadout", "Gallery performance readout."),
+    ("Gradient", "Gallery gradient demo widget."),
+    (
+        "InteractionState",
+        "Derived input state managed by the framework.",
+    ),
+    ("LayoutBinding", "Runtime layout subscription state."),
+    ("LifeBoard", "Gallery cellular automaton widget."),
+    ("ModalAnim", "Gallery modal animation state."),
+    ("NamedId", "Widget ID map bookkeeping."),
+    ("OffscreenGeneration", "Offscreen cache invalidation state."),
+    ("OverlayCursor", "Input feedback cursor state."),
+    ("OverlayRotary", "Input feedback rotary state."),
+    ("Page", "Gallery book-flip page content."),
+    ("PanelTarget", "Gallery panel animation target."),
+    ("Parent", "ECS widget topology."),
+    ("RenderShowcase", "Gallery render showcase widget."),
+    ("ScrollBounds", "Resolved scroll geometry."),
+    ("Shapes", "Gallery vector shapes widget."),
+    ("Spinner", "Gallery spinner animation."),
+    ("SpringBall", "Gallery spring animation state."),
+    ("StaticGlyphRun", "Native pre-shaped glyph data."),
+    ("StrokeStyles", "Gallery stroke rules demo widget."),
+    ("Style", "Managed through the style and property schema."),
+    (
+        "TabBar",
+        "Native tab authoring component without a VM constructor.",
+    ),
+    (
+        "TextEditing",
+        "Native document and selection state managed by TextInput.",
+    ),
+    ("TextLayoutHandle", "Cached native text layout handle."),
+    ("TextPath", "Native path geometry configuration."),
+    ("ThemeChoice", "Gallery theme selection state."),
+    ("Timer", "Native scheduler registration."),
+    ("TransformState", "Runtime snapshot of resolved transforms."),
+    ("VectorMandala", "Gallery mandala demo widget."),
+    ("Widget", "Framework widget identity marker."),
+];
+
+pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
+    ("ClipboardFinished", "Host clipboard completion payload."),
+    ("CompositionEnded", "Native IME session notification."),
+    ("CompositionStarted", "Native IME session notification."),
+    ("CompositionUpdated", "Native IME preedit notification."),
+    ("CopySelection", "Host clipboard copy request."),
+    ("CutSelection", "Host clipboard cut request."),
+    ("DragCancelled", "ProgressBar-specific drag notification."),
+    ("DragEnded", "ProgressBar-specific drag notification."),
+    ("DragStarted", "ProgressBar-specific drag notification."),
+    ("HostFocusChanged", "Host window focus notification."),
+    (
+        "HostInteraction",
+        "Host interaction lifecycle notification.",
+    ),
+    (
+        "HostVisibilityChanged",
+        "Host window visibility notification.",
+    ),
+    ("Initialize", "Framework view attachment hook."),
+    ("InspectSelection", "Native editor selection request."),
+    ("Key", "Host key input payload."),
+    ("MemoryWarning", "Host memory pressure notification."),
+    ("PasteSelection", "Host clipboard paste request."),
+    ("Rotary", "Host rotary input payload."),
+    ("SafeAreaChanged", "Host safe-area notification."),
+    ("SelectAll", "Native editor selection command."),
+    ("SelectionChanged", "Native editor selection notification."),
+    ("SizeChanged", "Framework layout observer notification."),
+    ("TextCommitted", "Host committed text input payload."),
+    ("TextInputChanged", "Native IME input state notification."),
+    ("ViewportChanged", "Host viewport lifecycle notification."),
+    ("Wheel", "Host wheel and trackpad input payload."),
+];
+
+pub(super) const NON_VM_PROPS: &[(&str, &str)] = &[
+    ("Scale", "Authoring shorthand for ScaleX and ScaleY."),
+    (
+        "TransformPair",
+        "Host value for paired transform properties.",
+    ),
+    (
+        "Translate",
+        "Authoring shorthand for TranslateX and TranslateY.",
+    ),
+];
+
+pub(super) const EVENTS_WITHOUT_OWN_CORE_TYPE: &[(&str, &str)] = &[
+    ("DoubleTap", "Tap uses tap-count options for double taps."),
+    (
+        "PageChanged",
+        "Reserved wire ID with no core event or handler.",
+    ),
+    ("Swipe", "Reserved wire ID with no core event or handler."),
+];
+
+pub(super) const PROPS_OUTSIDE_PROP_MODULE: &[(&str, &str)] = &[
+    (
+        "AlignItems",
+        "A layout style field applied by apply_align_items.",
+    ),
+    (
+        "ButtonPressedColor",
+        "A Button style field applied by apply_button_pressed_color.",
+    ),
+    (
+        "FontFamily",
+        "A typography style field applied by apply_font_family.",
+    ),
+    (
+        "Interactive",
+        "A widget input setting applied by apply_interactive.",
+    ),
+    (
+        "JustifyContent",
+        "A layout style field applied by apply_justify_content.",
+    ),
+    (
+        "MirrorFade",
+        "A MirrorOf field applied by apply_mirror_fade.",
+    ),
+    (
+        "MirrorSource",
+        "A MirrorOf field applied by apply_mirror_source.",
+    ),
+    ("Page", "A page selection applied by apply_page."),
+    (
+        "PageTransition",
+        "Native navigation configuration applied by apply_page_transition.",
+    ),
+];

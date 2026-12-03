@@ -1,77 +1,5 @@
 //! Built-in reactive and layout-responsive property descriptors.
 
-#[repr(u16)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum PropId {
-    // Widget content and structural properties
-    TextContent = 0,
-    ImageSource = 1,
-    Visible = 2,
-    RenderKey = 3,
-    Transform = 4,
-    ScrollOffset = 5,
-    TextPath = 6,
-    ProgressValue = 7,
-    SliderValue = 8,
-    LazyListItems = 9,
-    LazyListExtent = 10,
-    Page = 11,
-    PageTransition = 12,
-    SwitchOn = 13,
-    CheckboxChecked = 14,
-    // Style properties
-    BackgroundColor = 15,
-    BorderColor = 16,
-    BorderWidth = 17,
-    TextColor = 18,
-    FontSize = 19,
-    Direction = 20,
-    Padding = 21,
-    RowGap = 22,
-    ColumnGap = 23,
-    Width = 24,
-    MinWidth = 25,
-    MaxWidth = 26,
-    Height = 27,
-    MinHeight = 28,
-    MaxHeight = 29,
-    Left = 30,
-    Top = 31,
-    Paragraph = 32,
-    ButtonNormalColor = 33,
-    Class = 34,
-    FontFamily = 35,
-    MirrorSource = 36,
-    MirrorFade = 37,
-    Interactive = 38,
-    BorderRadius = 39,
-    AlignItems = 40,
-    JustifyContent = 41,
-    ButtonPressedColor = 42,
-    TranslateX = 43,
-    TranslateY = 44,
-    ScaleX = 45,
-    ScaleY = 46,
-    RotateDeg = 47,
-    Opacity = 48,
-    Origin = 49,
-}
-
-impl PropId {
-    pub const COUNT: usize = BUILTIN_PROPS.len();
-
-    pub const fn from_u16(raw: u16) -> Option<Self> {
-        let mut i = 0;
-        while i < BUILTIN_PROPS.len() {
-            if BUILTIN_PROPS[i].id as u16 == raw {
-                return Some(BUILTIN_PROPS[i].id);
-            }
-            i += 1;
-        }
-        None
-    }
-}
-
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PropValueKind {
@@ -135,10 +63,33 @@ impl PropDescriptor {
 
 use PropertyEffectRole::{Display, Maintenance, Ordinary};
 
-pub const BUILTIN_PROPS: &[PropDescriptor] = &[
-    PropDescriptor {
-        id: PropId::TextContent,
-        rust_name: "TextContent",
+macro_rules! prop_table {
+    ($($id:ident => { $($fields:tt)* }),+ $(,)?) => {
+        #[repr(u16)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum PropId {
+            $($id),+
+        }
+
+        impl PropId {
+            pub const COUNT: usize = BUILTIN_PROPS.len();
+
+            pub const fn from_u16(raw: u16) -> Option<Self> {
+                match raw {
+                    $(raw if raw == Self::$id as u16 => Some(Self::$id),)+
+                    _ => None,
+                }
+            }
+        }
+
+        pub const BUILTIN_PROPS: &[PropDescriptor] = &[
+            $(PropDescriptor { id: PropId::$id, rust_name: stringify!($id), $($fields)* }),+
+        ];
+    };
+}
+
+prop_table! {
+    TextContent => {
         attr_name: "text",
         widgets: &[],
         value_kind: PropValueKind::Str,
@@ -146,9 +97,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::ImageSource,
-        rust_name: "ImageSource",
+    ImageSource => {
         attr_name: "src",
         widgets: &["Image"],
         value_kind: PropValueKind::Str,
@@ -156,9 +105,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::Visible,
-        rust_name: "Visible",
+    Visible => {
         attr_name: "visible",
         widgets: &[],
         value_kind: PropValueKind::Bool,
@@ -166,9 +113,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::RenderKey,
-        rust_name: "RenderKey",
+    RenderKey => {
         attr_name: "render_key",
         widgets: &[],
         value_kind: PropValueKind::U64,
@@ -176,9 +121,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::Transform,
-        rust_name: "Transform",
+    Transform => {
         attr_name: "transform",
         widgets: &[],
         value_kind: PropValueKind::Transform,
@@ -186,9 +129,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::ScrollOffset,
-        rust_name: "ScrollOffset",
+    ScrollOffset => {
         attr_name: "scroll_offset",
         widgets: &[],
         value_kind: PropValueKind::ScrollOffset,
@@ -196,9 +137,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::TextPath,
-        rust_name: "TextPath",
+    TextPath => {
         attr_name: "path",
         widgets: &["Text"],
         value_kind: PropValueKind::Opaque,
@@ -206,9 +145,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::ProgressValue,
-        rust_name: "ProgressValue",
+    ProgressValue => {
         attr_name: "value",
         widgets: &["ProgressBar"],
         value_kind: PropValueKind::Fixed,
@@ -216,9 +153,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::SliderValue,
-        rust_name: "SliderValue",
+    SliderValue => {
         attr_name: "value",
         widgets: &["Slider"],
         value_kind: PropValueKind::Fixed,
@@ -226,9 +161,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::LazyListItems,
-        rust_name: "LazyListItems",
+    LazyListItems => {
         attr_name: "items",
         widgets: &["LazyList"],
         value_kind: PropValueKind::U32,
@@ -236,9 +169,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::LazyListExtent,
-        rust_name: "LazyListExtent",
+    LazyListExtent => {
         attr_name: "item_extent",
         widgets: &["LazyList"],
         value_kind: PropValueKind::Fixed,
@@ -246,9 +177,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::Page,
-        rust_name: "Page",
+    Page => {
         attr_name: "page",
         widgets: &["PageView"],
         value_kind: PropValueKind::U32,
@@ -256,9 +185,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::PageTransition,
-        rust_name: "PageTransition",
+    PageTransition => {
         attr_name: "transition",
         widgets: &["PageView", "NavigationStack"],
         value_kind: PropValueKind::Str,
@@ -266,9 +193,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::SwitchOn,
-        rust_name: "SwitchOn",
+    SwitchOn => {
         attr_name: "on",
         widgets: &["Switch"],
         value_kind: PropValueKind::Bool,
@@ -276,9 +201,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::CheckboxChecked,
-        rust_name: "CheckboxChecked",
+    CheckboxChecked => {
         attr_name: "checked",
         widgets: &["Checkbox"],
         value_kind: PropValueKind::Bool,
@@ -286,9 +209,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::BackgroundColor,
-        rust_name: "BackgroundColor",
+    BackgroundColor => {
         attr_name: "bg_color",
         widgets: &[],
         value_kind: PropValueKind::OptionalThemedColor,
@@ -296,9 +217,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::BorderColor,
-        rust_name: "BorderColor",
+    BorderColor => {
         attr_name: "border_color",
         widgets: &[],
         value_kind: PropValueKind::OptionalThemedColor,
@@ -306,9 +225,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::BorderWidth,
-        rust_name: "BorderWidth",
+    BorderWidth => {
         attr_name: "border_width",
         widgets: &[],
         value_kind: PropValueKind::Fixed,
@@ -316,9 +233,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::TextColor,
-        rust_name: "TextColor",
+    TextColor => {
         attr_name: "text_color",
         widgets: &[],
         value_kind: PropValueKind::OptionalThemedColor,
@@ -326,9 +241,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::FontSize,
-        rust_name: "FontSize",
+    FontSize => {
         attr_name: "font_size",
         widgets: &[],
         value_kind: PropValueKind::FontSize,
@@ -336,9 +249,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::Direction,
-        rust_name: "Direction",
+    Direction => {
         attr_name: "direction",
         widgets: &[],
         value_kind: PropValueKind::FlexDirection,
@@ -346,9 +257,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::Padding,
-        rust_name: "Padding",
+    Padding => {
         attr_name: "padding",
         widgets: &[],
         value_kind: PropValueKind::Padding,
@@ -356,9 +265,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: false,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::RowGap,
-        rust_name: "RowGap",
+    RowGap => {
         attr_name: "row_gap",
         widgets: &[],
         value_kind: PropValueKind::Dimension,
@@ -366,9 +273,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::ColumnGap,
-        rust_name: "ColumnGap",
+    ColumnGap => {
         attr_name: "column_gap",
         widgets: &[],
         value_kind: PropValueKind::Dimension,
@@ -376,9 +281,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::Width,
-        rust_name: "Width",
+    Width => {
         attr_name: "width",
         widgets: &[],
         value_kind: PropValueKind::Dimension,
@@ -386,9 +289,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::MinWidth,
-        rust_name: "MinWidth",
+    MinWidth => {
         attr_name: "min_width",
         widgets: &[],
         value_kind: PropValueKind::Dimension,
@@ -396,9 +297,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::MaxWidth,
-        rust_name: "MaxWidth",
+    MaxWidth => {
         attr_name: "max_width",
         widgets: &[],
         value_kind: PropValueKind::Dimension,
@@ -406,9 +305,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::Height,
-        rust_name: "Height",
+    Height => {
         attr_name: "height",
         widgets: &[],
         value_kind: PropValueKind::Dimension,
@@ -416,9 +313,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::MinHeight,
-        rust_name: "MinHeight",
+    MinHeight => {
         attr_name: "min_height",
         widgets: &[],
         value_kind: PropValueKind::Dimension,
@@ -426,9 +321,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::MaxHeight,
-        rust_name: "MaxHeight",
+    MaxHeight => {
         attr_name: "max_height",
         widgets: &[],
         value_kind: PropValueKind::Dimension,
@@ -436,9 +329,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::Left,
-        rust_name: "Left",
+    Left => {
         attr_name: "left",
         widgets: &[],
         value_kind: PropValueKind::Dimension,
@@ -446,9 +337,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::Top,
-        rust_name: "Top",
+    Top => {
         attr_name: "top",
         widgets: &[],
         value_kind: PropValueKind::Dimension,
@@ -456,9 +345,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::Paragraph,
-        rust_name: "Paragraph",
+    Paragraph => {
         attr_name: "paragraph",
         widgets: &["Text", "Button"],
         value_kind: PropValueKind::Str,
@@ -466,9 +353,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::ButtonNormalColor,
-        rust_name: "ButtonNormalColor",
+    ButtonNormalColor => {
         attr_name: "normal_color",
         widgets: &["Button"],
         value_kind: PropValueKind::ThemedColor,
@@ -476,9 +361,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::Class,
-        rust_name: "Class",
+    Class => {
         attr_name: "class",
         widgets: &[],
         value_kind: PropValueKind::Str,
@@ -486,9 +369,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::FontFamily,
-        rust_name: "FontFamily",
+    FontFamily => {
         attr_name: "font",
         widgets: &[],
         value_kind: PropValueKind::Str,
@@ -496,9 +377,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: false,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::MirrorSource,
-        rust_name: "MirrorSource",
+    MirrorSource => {
         attr_name: "source",
         widgets: &["MirrorOf"],
         value_kind: PropValueKind::Str,
@@ -506,9 +385,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: false,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::MirrorFade,
-        rust_name: "MirrorFade",
+    MirrorFade => {
         attr_name: "fade",
         widgets: &["MirrorOf"],
         value_kind: PropValueKind::U32,
@@ -516,9 +393,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: false,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::Interactive,
-        rust_name: "Interactive",
+    Interactive => {
         attr_name: "interactive",
         widgets: &[],
         value_kind: PropValueKind::Bool,
@@ -526,9 +401,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: false,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::BorderRadius,
-        rust_name: "BorderRadius",
+    BorderRadius => {
         attr_name: "border_radius",
         widgets: &[],
         value_kind: PropValueKind::Fixed,
@@ -536,9 +409,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: true,
     },
-    PropDescriptor {
-        id: PropId::AlignItems,
-        rust_name: "AlignItems",
+    AlignItems => {
         attr_name: "align",
         widgets: &[],
         value_kind: PropValueKind::U32,
@@ -546,9 +417,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: false,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::JustifyContent,
-        rust_name: "JustifyContent",
+    JustifyContent => {
         attr_name: "justify",
         widgets: &[],
         value_kind: PropValueKind::U32,
@@ -556,9 +425,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: false,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::ButtonPressedColor,
-        rust_name: "ButtonPressedColor",
+    ButtonPressedColor => {
         attr_name: "pressed_color",
         widgets: &["Button"],
         value_kind: PropValueKind::ThemedColor,
@@ -566,9 +433,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: false,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::TranslateX,
-        rust_name: "TranslateX",
+    TranslateX => {
         attr_name: "translate_x",
         widgets: &[],
         value_kind: PropValueKind::Fixed,
@@ -576,9 +441,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::TranslateY,
-        rust_name: "TranslateY",
+    TranslateY => {
         attr_name: "translate_y",
         widgets: &[],
         value_kind: PropValueKind::Fixed,
@@ -586,9 +449,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::ScaleX,
-        rust_name: "ScaleX",
+    ScaleX => {
         attr_name: "scale_x",
         widgets: &[],
         value_kind: PropValueKind::Fixed,
@@ -596,9 +457,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::ScaleY,
-        rust_name: "ScaleY",
+    ScaleY => {
         attr_name: "scale_y",
         widgets: &[],
         value_kind: PropValueKind::Fixed,
@@ -606,9 +465,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::RotateDeg,
-        rust_name: "RotateDeg",
+    RotateDeg => {
         attr_name: "rotate_deg",
         widgets: &[],
         value_kind: PropValueKind::Fixed,
@@ -616,9 +473,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::Opacity,
-        rust_name: "Opacity",
+    Opacity => {
         attr_name: "opacity",
         widgets: &[],
         value_kind: PropValueKind::U32,
@@ -626,9 +481,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-    PropDescriptor {
-        id: PropId::Origin,
-        rust_name: "Origin",
+    Origin => {
         attr_name: "origin",
         widgets: &[],
         value_kind: PropValueKind::Transform,
@@ -636,7 +489,7 @@ pub const BUILTIN_PROPS: &[PropDescriptor] = &[
         supports_reactive: true,
         supports_responsive: false,
     },
-];
+}
 
 pub fn prop_by_id(id: PropId) -> Option<&'static PropDescriptor> {
     BUILTIN_PROPS.iter().find(|desc| desc.id == id)

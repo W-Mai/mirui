@@ -1,5 +1,8 @@
 extern crate alloc;
 
+#[doc(hidden)]
+pub mod callback_binding;
+
 mod effect_index;
 mod graph;
 mod identity;

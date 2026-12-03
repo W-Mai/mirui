@@ -65,298 +65,236 @@ pub fn register_defaults(registry: &mut ModuleRegistry) {
 
 /// Register component appliers for mirui's built-in enchant schema.
 pub fn register_default_enchants(registry: &mut ModuleRegistry) {
-    registry.register_enchant(
-        EnchantId::IgnoreHitTest as u16,
-        |world, entity, _, _, _, _| {
-            world.insert(entity, IgnoreHitTest);
-            Ok(())
-        },
-    );
-    registry.register_enchant(EnchantId::HitTarget as u16, |world, entity, _, _, _, _| {
-        world.insert(entity, HitTarget);
-        Ok(())
-    });
-    registry.register_enchant(
-        EnchantId::RespectSafeArea as u16,
-        |world, entity, _, _, _, _| {
-            world.insert(entity, RespectSafeArea);
-            Ok(())
-        },
-    );
-    registry.register_enchant(EnchantId::Focusable as u16, |world, entity, _, _, _, _| {
-        world.insert(entity, Focusable);
-        Ok(())
-    });
-    registry.register_enchant(
-        EnchantId::PointerFocus as u16,
-        |world, entity, args, _, _, _| {
-            world.insert(
-                entity,
-                decode_variant(args[0], &[PointerFocus::Automatic, PointerFocus::Preserve])?,
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::UserState as u16,
-        |world, entity, args, _, _, _| {
-            world.insert(
-                entity,
-                decode_variant(args[0], &[UserState::Disabled, UserState::Errored])?,
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::TouchAction as u16,
-        |world, entity, args, _, _, _| {
-            world.insert(
-                entity,
-                decode_variant(
-                    args[0],
-                    &[
-                        TouchAction::Auto,
-                        TouchAction::None,
-                        TouchAction::PanX,
-                        TouchAction::PanY,
-                    ],
-                )?,
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::OffscreenRender as u16,
-        |world, entity, args, _, _, _| {
-            let scale = args[0].as_fixed()?;
-            if scale <= Fixed::ZERO {
-                return Err(VmError::TypeMismatch);
-            }
-            world.insert(
-                entity,
-                OffscreenRender::with_scale(scale).with_opacity(byte(args[1])?),
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::TransformOrigin as u16,
-        |world, entity, args, _, _, _| {
-            world.insert(
-                entity,
-                TransformOrigin::new(args[0].as_fixed()?, args[1].as_fixed()?),
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::Text as u16,
-        |world, entity, args, view, _, scratch| {
-            let text = String::from(args[0].as_transient_str(view, scratch)?);
-            world.insert(
-                entity,
-                if args[1].as_bool()? {
-                    Text::label(text)
-                } else {
-                    Text::new(text)
-                },
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::Placeholder as u16,
-        |world, entity, args, view, _, scratch| {
-            world.insert(
-                entity,
-                Placeholder::new(String::from(args[0].as_transient_str(view, scratch)?)),
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::DropShadow as u16,
-        |world, entity, args, view, _, scratch| {
-            let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
-                return Ok(());
-            };
-            world.insert(
-                entity,
-                DropShadow {
-                    source,
-                    blur_radius: args[1].as_fixed()?,
-                    offset: (args[2].as_fixed()?, args[3].as_fixed()?),
-                    color: args[4].as_themed_color_with(|idx| view.get_str(idx))?,
-                    opacity: byte(args[5])?,
-                },
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::BackgroundBlur as u16,
-        |world, entity, args, _, _, _| {
-            world.insert(
-                entity,
-                BackgroundBlur {
-                    radius: args[0].as_fixed()?,
-                    spread: args[1].as_fixed()?,
-                },
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::FollowBounds as u16,
-        |world, entity, args, view, _, scratch| {
-            let Some(target) = enchant_entity(world, args[0], view, scratch)? else {
-                return Ok(());
-            };
-            world.insert(
-                entity,
-                FollowBounds {
-                    target,
-                    content: args[1].as_bool()?,
-                    outset: args[2].as_fixed()?,
-                    offset: Point::new(args[3].as_fixed()?, args[4].as_fixed()?),
-                    transition: transition(args[5])?,
-                },
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::MirrorOf as u16,
-        |world, entity, args, view, _, scratch| {
-            let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
-                return Ok(());
-            };
-            world.insert(entity, MirrorOf::new(source).with_fade(byte(args[1])?));
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::TemporalMix as u16,
-        |world, entity, args, view, _, scratch| {
-            let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
-                return Ok(());
-            };
-            world.insert(entity, TemporalMix::new(source).with_mix(byte(args[1])?));
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::LayoutContainer as u16,
-        |world, entity, _, _, _, _| {
-            world.insert(entity, LayoutContainer);
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::DropGlow as u16,
-        |world, entity, args, view, _, scratch| {
-            let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
-                return Ok(());
-            };
-            world.insert(
-                entity,
-                DropGlow {
-                    source,
-                    blur_radius: args[1].as_fixed()?,
-                    color: args[2].as_themed_color_with(|idx| view.get_str(idx))?,
-                    opacity: byte(args[3])?,
-                },
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::InteractionFeedback as u16,
-        |world, entity, _, _, _, _| {
-            world.insert(entity, InteractionFeedback);
-            Ok(())
-        },
-    );
-    registry.register_enchant(EnchantId::Hidden as u16, |world, entity, _, _, _, _| {
-        Visible::apply(world, entity, false);
-        Ok(())
-    });
-    registry.register_enchant(
-        EnchantId::InputBlocked as u16,
-        |world, entity, _, _, _, _| {
-            world.insert(entity, InputBlocked);
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::TabContent as u16,
-        |world, entity, args, view, _, scratch| {
-            let Some(tab_bar) = enchant_entity(world, args[0], view, scratch)? else {
-                return Ok(());
-            };
-            world.insert(
-                entity,
-                TabContent {
-                    tab_bar,
-                    index: byte(args[1])?,
-                },
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::ScrollConfig as u16,
-        |world, entity, args, _, _, _| {
-            world.insert(
-                entity,
-                ScrollConfig {
-                    direction: decode_variant(
+    for desc in mirui_schema::enchant::BUILTIN_ENCHANTS {
+        let handler: crate::linker::EnchantApplierFn = match EnchantId::from_u16(desc.id)
+            .expect("valid built-in enchant ID")
+        {
+            EnchantId::IgnoreHitTest => |world, entity, _, _, _, _| {
+                world.insert(entity, IgnoreHitTest);
+                Ok(())
+            },
+            EnchantId::HitTarget => |world, entity, _, _, _, _| {
+                world.insert(entity, HitTarget);
+                Ok(())
+            },
+            EnchantId::RespectSafeArea => |world, entity, _, _, _, _| {
+                world.insert(entity, RespectSafeArea);
+                Ok(())
+            },
+            EnchantId::Focusable => |world, entity, _, _, _, _| {
+                world.insert(entity, Focusable);
+                Ok(())
+            },
+            EnchantId::PointerFocus => |world, entity, args, _, _, _| {
+                world.insert(
+                    entity,
+                    decode_variant(args[0], &[PointerFocus::Automatic, PointerFocus::Preserve])?,
+                );
+                Ok(())
+            },
+            EnchantId::UserState => |world, entity, args, _, _, _| {
+                world.insert(
+                    entity,
+                    decode_variant(args[0], &[UserState::Disabled, UserState::Errored])?,
+                );
+                Ok(())
+            },
+            EnchantId::TouchAction => |world, entity, args, _, _, _| {
+                world.insert(
+                    entity,
+                    decode_variant(
                         args[0],
                         &[
-                            ScrollAxis::Vertical,
-                            ScrollAxis::Horizontal,
-                            ScrollAxis::Both,
+                            TouchAction::Auto,
+                            TouchAction::None,
+                            TouchAction::PanX,
+                            TouchAction::PanY,
                         ],
                     )?,
-                    elastic: args[1].as_bool()?,
-                    content_height: args[2].as_fixed()?,
-                    content_width: args[3].as_fixed()?,
-                    transition: transition(args[4])?,
-                },
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::ScrollOffset as u16,
-        |world, entity, args, _, _, _| {
-            world.insert(
-                entity,
-                ScrollOffset {
-                    x: args[0].as_fixed()?,
-                    y: args[1].as_fixed()?,
-                },
-            );
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::WidgetTransform as u16,
-        |world, entity, args, view, arena, _| {
-            world.insert(entity, WidgetTransform(args[0].as_transform(view, arena)?));
-            Ok(())
-        },
-    );
-    registry.register_enchant(
-        EnchantId::WidgetTransform3D as u16,
-        |world, entity, args, view, arena, _| {
-            world.insert(
-                entity,
-                WidgetTransform3D(args[0].as_transform_3d(view, arena)?),
-            );
-            Ok(())
-        },
-    );
+                );
+                Ok(())
+            },
+            EnchantId::OffscreenRender => |world, entity, args, _, _, _| {
+                let scale = args[0].as_fixed()?;
+                if scale <= Fixed::ZERO {
+                    return Err(VmError::TypeMismatch);
+                }
+                world.insert(
+                    entity,
+                    OffscreenRender::with_scale(scale).with_opacity(byte(args[1])?),
+                );
+                Ok(())
+            },
+            EnchantId::TransformOrigin => |world, entity, args, _, _, _| {
+                world.insert(
+                    entity,
+                    TransformOrigin::new(args[0].as_fixed()?, args[1].as_fixed()?),
+                );
+                Ok(())
+            },
+            EnchantId::Text => |world, entity, args, view, _, scratch| {
+                let text = String::from(args[0].as_transient_str(view, scratch)?);
+                world.insert(
+                    entity,
+                    if args[1].as_bool()? {
+                        Text::label(text)
+                    } else {
+                        Text::new(text)
+                    },
+                );
+                Ok(())
+            },
+            EnchantId::Placeholder => |world, entity, args, view, _, scratch| {
+                world.insert(
+                    entity,
+                    Placeholder::new(String::from(args[0].as_transient_str(view, scratch)?)),
+                );
+                Ok(())
+            },
+            EnchantId::DropShadow => |world, entity, args, view, _, scratch| {
+                let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
+                    return Ok(());
+                };
+                world.insert(
+                    entity,
+                    DropShadow {
+                        source,
+                        blur_radius: args[1].as_fixed()?,
+                        offset: (args[2].as_fixed()?, args[3].as_fixed()?),
+                        color: args[4].as_themed_color_with(|idx| view.get_str(idx))?,
+                        opacity: byte(args[5])?,
+                    },
+                );
+                Ok(())
+            },
+            EnchantId::BackgroundBlur => |world, entity, args, _, _, _| {
+                world.insert(
+                    entity,
+                    BackgroundBlur {
+                        radius: args[0].as_fixed()?,
+                        spread: args[1].as_fixed()?,
+                    },
+                );
+                Ok(())
+            },
+            EnchantId::FollowBounds => |world, entity, args, view, _, scratch| {
+                let Some(target) = enchant_entity(world, args[0], view, scratch)? else {
+                    return Ok(());
+                };
+                world.insert(
+                    entity,
+                    FollowBounds {
+                        target,
+                        content: args[1].as_bool()?,
+                        outset: args[2].as_fixed()?,
+                        offset: Point::new(args[3].as_fixed()?, args[4].as_fixed()?),
+                        transition: transition(args[5])?,
+                    },
+                );
+                Ok(())
+            },
+            EnchantId::MirrorOf => |world, entity, args, view, _, scratch| {
+                let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
+                    return Ok(());
+                };
+                world.insert(entity, MirrorOf::new(source).with_fade(byte(args[1])?));
+                Ok(())
+            },
+            EnchantId::TemporalMix => |world, entity, args, view, _, scratch| {
+                let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
+                    return Ok(());
+                };
+                world.insert(entity, TemporalMix::new(source).with_mix(byte(args[1])?));
+                Ok(())
+            },
+            EnchantId::LayoutContainer => |world, entity, _, _, _, _| {
+                world.insert(entity, LayoutContainer);
+                Ok(())
+            },
+            EnchantId::DropGlow => |world, entity, args, view, _, scratch| {
+                let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
+                    return Ok(());
+                };
+                world.insert(
+                    entity,
+                    DropGlow {
+                        source,
+                        blur_radius: args[1].as_fixed()?,
+                        color: args[2].as_themed_color_with(|idx| view.get_str(idx))?,
+                        opacity: byte(args[3])?,
+                    },
+                );
+                Ok(())
+            },
+            EnchantId::InteractionFeedback => |world, entity, _, _, _, _| {
+                world.insert(entity, InteractionFeedback);
+                Ok(())
+            },
+            EnchantId::Hidden => |world, entity, _, _, _, _| {
+                Visible::apply(world, entity, false);
+                Ok(())
+            },
+            EnchantId::InputBlocked => |world, entity, _, _, _, _| {
+                world.insert(entity, InputBlocked);
+                Ok(())
+            },
+            EnchantId::TabContent => |world, entity, args, view, _, scratch| {
+                let Some(tab_bar) = enchant_entity(world, args[0], view, scratch)? else {
+                    return Ok(());
+                };
+                world.insert(
+                    entity,
+                    TabContent {
+                        tab_bar,
+                        index: byte(args[1])?,
+                    },
+                );
+                Ok(())
+            },
+            EnchantId::ScrollConfig => |world, entity, args, _, _, _| {
+                world.insert(
+                    entity,
+                    ScrollConfig {
+                        direction: decode_variant(
+                            args[0],
+                            &[
+                                ScrollAxis::Vertical,
+                                ScrollAxis::Horizontal,
+                                ScrollAxis::Both,
+                            ],
+                        )?,
+                        elastic: args[1].as_bool()?,
+                        content_height: args[2].as_fixed()?,
+                        content_width: args[3].as_fixed()?,
+                        transition: transition(args[4])?,
+                    },
+                );
+                Ok(())
+            },
+            EnchantId::ScrollOffset => |world, entity, args, _, _, _| {
+                world.insert(
+                    entity,
+                    ScrollOffset {
+                        x: args[0].as_fixed()?,
+                        y: args[1].as_fixed()?,
+                    },
+                );
+                Ok(())
+            },
+            EnchantId::WidgetTransform => |world, entity, args, view, arena, _| {
+                world.insert(entity, WidgetTransform(args[0].as_transform(view, arena)?));
+                Ok(())
+            },
+            EnchantId::WidgetTransform3D => |world, entity, args, view, arena, _| {
+                world.insert(
+                    entity,
+                    WidgetTransform3D(args[0].as_transform_3d(view, arena)?),
+                );
+                Ok(())
+            },
+        };
+        registry.register_enchant(desc.id, handler);
+    }
 }
 
 fn byte(val: Val) -> Result<u8, VmError> {
@@ -400,56 +338,69 @@ fn enchant_entity(
 
 /// Register mirui's standard widget spawners via [`ModuleRegistry::register_widget`].
 pub fn register_default_widgets(registry: &mut ModuleRegistry) {
-    registry.register_widget(WidgetId::View as u16, spawn_view);
-    registry.register_widget(WidgetId::Row as u16, spawn_row);
-    registry.register_widget(WidgetId::Column as u16, spawn_column);
-    registry.register_widget(WidgetId::Stack as u16, spawn_stack);
-    registry.register_widget(WidgetId::Scroll as u16, spawn_scroll);
-    registry.register_widget(WidgetId::Spacer as u16, spawn_spacer);
-    registry.register_widget(WidgetId::Text as u16, spawn_text);
-    registry.register_widget(WidgetId::Button as u16, spawn_button);
-    registry.register_widget(WidgetId::Switch as u16, spawn_switch);
-    registry.register_widget(WidgetId::Checkbox as u16, spawn_checkbox);
-    registry.register_widget(WidgetId::Slider as u16, spawn_slider);
-    registry.register_widget(WidgetId::ProgressBar as u16, spawn_progress_bar);
-    registry.register_widget(WidgetId::TextInput as u16, spawn_text_input);
-    registry.register_widget(WidgetId::LazyList as u16, spawn_lazy_list);
-    registry.register_widget(WidgetId::Image as u16, spawn_image);
-    registry.register_widget(WidgetId::Icon as u16, spawn_icon);
-    registry.register_widget(WidgetId::PageView as u16, spawn_page_view);
-    registry.register_widget(WidgetId::NavigationStack as u16, spawn_navigation_stack);
-    registry.register_widget(WidgetId::MirrorOf as u16, spawn_mirror_of);
+    for desc in mirui_schema::widget::BUILTIN_WIDGETS {
+        let handler: crate::linker::WidgetSpawnerFn = match desc.id {
+            WidgetId::View => spawn_view,
+            WidgetId::Row => spawn_row,
+            WidgetId::Column => spawn_column,
+            WidgetId::Stack => spawn_stack,
+            WidgetId::Scroll => spawn_scroll,
+            WidgetId::Spacer => spawn_spacer,
+            WidgetId::Text => spawn_text,
+            WidgetId::Button => spawn_button,
+            WidgetId::Switch => spawn_switch,
+            WidgetId::Checkbox => spawn_checkbox,
+            WidgetId::Slider => spawn_slider,
+            WidgetId::ProgressBar => spawn_progress_bar,
+            WidgetId::TextInput => spawn_text_input,
+            WidgetId::LazyList => spawn_lazy_list,
+            WidgetId::Image => spawn_image,
+            WidgetId::Icon => spawn_icon,
+            WidgetId::PageView => spawn_page_view,
+            WidgetId::NavigationStack => spawn_navigation_stack,
+            WidgetId::MirrorOf => spawn_mirror_of,
+        };
+        registry.register_widget(desc.id as u16, handler);
+    }
 }
 
 /// Register mirui's standard event binders via [`ModuleRegistry::register_event_binder`].
 pub fn register_default_events(registry: &mut ModuleRegistry) {
-    registry.register_event_binder(EventId::Tap as u16, bind_tap);
-    registry.register_event_binder(EventId::DoubleTap as u16, bind_double_tap);
-    registry.register_event_binder(EventId::LongPress as u16, bind_long_press);
-    registry.register_event_binder(EventId::Pinch as u16, bind_pinch);
-    registry.register_event_binder(EventId::Rotate as u16, bind_rotate);
-    registry.register_event_binder(EventId::DragStart as u16, bind_drag_start);
-    registry.register_event_binder(EventId::DragMove as u16, bind_drag_move);
-    registry.register_event_binder(EventId::DragEnd as u16, bind_drag_end);
-    registry.register_event_binder(EventId::DragCancel as u16, bind_drag_cancel);
-    registry.register_event_binder(EventId::Pressed as u16, bind_pressed);
-    registry.register_event_binder(EventId::Released as u16, bind_released);
-    registry.register_event_binder(EventId::PressCancelled as u16, bind_press_cancelled);
-    registry.register_event_binder(EventId::HoverChanged as u16, bind_hover_changed);
-    registry.register_event_binder(EventId::FocusChanged as u16, bind_focus_changed);
-    registry.register_event_binder(EventId::ValueChanged as u16, bind_value_changed);
-    registry.register_event_binder(EventId::Toggled as u16, bind_toggled);
-    registry.register_event_binder(EventId::Submitted as u16, bind_submitted);
-    registry.register_event_binder(EventId::TextChanged as u16, bind_text_changed);
-    registry.register_event_binder(EventId::CreateCell as u16, bind_create_cell);
-    registry.register_event_binder(EventId::CreatePage as u16, bind_create_page);
-    registry.register_event_binder(EventId::ScrollStarted as u16, bind_scroll_started);
-    registry.register_event_binder(EventId::ScrollChanged as u16, bind_scroll_changed);
-    registry.register_event_binder(EventId::ScrollEnded as u16, bind_scroll_ended);
-    registry.register_event_binder(EventId::Started as u16, bind_app_started);
-    registry.register_event_binder(EventId::Resumed as u16, bind_app_resumed);
-    registry.register_event_binder(EventId::Suspended as u16, bind_app_suspended);
-    registry.register_event_binder(EventId::Quitting as u16, bind_app_quitting);
+    for desc in mirui_schema::event::BUILTIN_EVENTS {
+        let handler: crate::linker::EventBinderFn = match desc.id {
+            EventId::Tap => bind_tap,
+            EventId::DoubleTap => bind_double_tap,
+            EventId::LongPress => bind_long_press,
+            EventId::Pinch => bind_pinch,
+            EventId::Rotate => bind_rotate,
+            EventId::DragStart => bind_drag_start,
+            EventId::DragMove => bind_drag_move,
+            EventId::DragEnd => bind_drag_end,
+            EventId::DragCancel => bind_drag_cancel,
+            EventId::Pressed => bind_pressed,
+            EventId::Released => bind_released,
+            EventId::PressCancelled => bind_press_cancelled,
+            EventId::HoverChanged => bind_hover_changed,
+            EventId::FocusChanged => bind_focus_changed,
+            EventId::ValueChanged => bind_value_changed,
+            EventId::Toggled => bind_toggled,
+            EventId::Submitted => bind_submitted,
+            EventId::TextChanged => bind_text_changed,
+            EventId::CreateCell => bind_create_cell,
+            EventId::CreatePage => bind_create_page,
+            EventId::ScrollStarted => bind_scroll_started,
+            EventId::ScrollChanged => bind_scroll_changed,
+            EventId::ScrollEnded => bind_scroll_ended,
+            EventId::Started => bind_app_started,
+            EventId::Resumed => bind_app_resumed,
+            EventId::Suspended => bind_app_suspended,
+            EventId::Quitting => bind_app_quitting,
+            // Reserved wire IDs have no core event source.
+            EventId::Swipe => |_, _, _| Err(VmError::TypeMismatch),
+            EventId::PageChanged => |_, _, _| Err(VmError::TypeMismatch),
+        };
+        registry.register_event_binder(desc.id as u16, handler);
+    }
 }
 
 fn spawn_with_schema(

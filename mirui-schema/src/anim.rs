@@ -1,67 +1,56 @@
 //! Built-in property animation descriptors.
 
-/// An animatable built-in widget field.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum AnimSlot {
-    BgColor,
-    BorderColor,
-    BorderWidth,
-    BorderRadius,
-    TextColor,
-    ButtonNormalColor,
-    TranslateX,
-    TranslateY,
-    ScaleX,
-    ScaleY,
-    RotateDeg,
-    Width,
-    Height,
-    MinWidth,
-    MaxWidth,
-    MinHeight,
-    MaxHeight,
-    Left,
-    Top,
-    RowGap,
-    ColumnGap,
-    FontSize,
-    Opacity,
+macro_rules! anim_table {
+    ($($id:ident => ($name:literal, $aliases:expr)),+ $(,)?) => {
+        /// An animatable built-in widget field.
+        #[repr(u8)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum AnimSlot {
+            $($id),+
+        }
+
+        impl AnimSlot {
+            pub const COUNT: usize = ANIM_SLOTS.len();
+
+            pub const fn from_u8(raw: u8) -> Option<Self> {
+                match raw {
+                    $(raw if raw == Self::$id as u8 => Some(Self::$id),)+
+                    _ => None,
+                }
+            }
+        }
+
+        /// Slot ID, canonical authoring key, and any shorthand keys including the slot.
+        pub const ANIM_SLOTS: &[(AnimSlot, &str, &[&str])] = &[
+            $((AnimSlot::$id, $name, $aliases)),+
+        ];
+    };
 }
 
-/// Slot ID, canonical authoring key, and any shorthand keys including the slot.
-pub const ANIM_SLOTS: &[(AnimSlot, &str, &[&str])] = &[
-    (AnimSlot::BgColor, "bg_color", &[]),
-    (AnimSlot::BorderColor, "border_color", &[]),
-    (AnimSlot::BorderWidth, "border_width", &[]),
-    (AnimSlot::BorderRadius, "border_radius", &[]),
-    (AnimSlot::TextColor, "text_color", &[]),
-    (AnimSlot::ButtonNormalColor, "normal_color", &[]),
-    (AnimSlot::TranslateX, "translate_x", &["translate"]),
-    (AnimSlot::TranslateY, "translate_y", &["translate"]),
-    (AnimSlot::ScaleX, "scale_x", &["scale"]),
-    (AnimSlot::ScaleY, "scale_y", &["scale"]),
-    (AnimSlot::RotateDeg, "rotate_deg", &["rotate"]),
-    (AnimSlot::Width, "width", &["frame"]),
-    (AnimSlot::Height, "height", &["frame"]),
-    (AnimSlot::MinWidth, "min_width", &[]),
-    (AnimSlot::MaxWidth, "max_width", &[]),
-    (AnimSlot::MinHeight, "min_height", &[]),
-    (AnimSlot::MaxHeight, "max_height", &[]),
-    (AnimSlot::Left, "left", &[]),
-    (AnimSlot::Top, "top", &[]),
-    (AnimSlot::RowGap, "row_gap", &["gap"]),
-    (AnimSlot::ColumnGap, "column_gap", &["gap"]),
-    (AnimSlot::FontSize, "font_size", &[]),
-    (AnimSlot::Opacity, "opacity", &[]),
-];
-
-impl AnimSlot {
-    pub const COUNT: usize = ANIM_SLOTS.len();
-
-    pub fn from_u8(id: u8) -> Option<Self> {
-        ANIM_SLOTS.get(usize::from(id)).map(|entry| entry.0)
-    }
+anim_table! {
+    BgColor => ("bg_color", &[]),
+    BorderColor => ("border_color", &[]),
+    BorderWidth => ("border_width", &[]),
+    BorderRadius => ("border_radius", &[]),
+    TextColor => ("text_color", &[]),
+    ButtonNormalColor => ("normal_color", &[]),
+    TranslateX => ("translate_x", &["translate"]),
+    TranslateY => ("translate_y", &["translate"]),
+    ScaleX => ("scale_x", &["scale"]),
+    ScaleY => ("scale_y", &["scale"]),
+    RotateDeg => ("rotate_deg", &["rotate"]),
+    Width => ("width", &["frame"]),
+    Height => ("height", &["frame"]),
+    MinWidth => ("min_width", &[]),
+    MaxWidth => ("max_width", &[]),
+    MinHeight => ("min_height", &[]),
+    MaxHeight => ("max_height", &[]),
+    Left => ("left", &[]),
+    Top => ("top", &[]),
+    RowGap => ("row_gap", &["gap"]),
+    ColumnGap => ("column_gap", &["gap"]),
+    FontSize => ("font_size", &[]),
+    Opacity => ("opacity", &[]),
 }
 
 /// Compact transition descriptor for the bytecode schema.

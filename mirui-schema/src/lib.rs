@@ -303,7 +303,14 @@ mod tests {
 
     #[test]
     fn widget_prop_event_tables_have_unique_ids() {
+        assert_eq!(widget::BUILTIN_WIDGETS.len(), widget::WidgetId::COUNT);
+        assert_eq!(event::BUILTIN_EVENTS.len(), event::EventId::COUNT);
+        assert_eq!(anim::ANIM_SLOTS.len(), anim::AnimSlot::COUNT);
+        for (idx, &(slot, _, _)) in anim::ANIM_SLOTS.iter().enumerate() {
+            assert_eq!(slot as usize, idx);
+        }
         for (idx, widget) in widget::BUILTIN_WIDGETS.iter().enumerate() {
+            assert_eq!(widget.id as usize, idx);
             assert_eq!(widget::widget_by_name(widget.name).unwrap().id, widget.id);
             assert_eq!(widget::widget_by_id(widget.id).unwrap().name, widget.name);
             for other in &widget::BUILTIN_WIDGETS[idx + 1..] {
@@ -325,6 +332,7 @@ mod tests {
             }
         }
         for (idx, event) in event::BUILTIN_EVENTS.iter().enumerate() {
+            assert_eq!(event.id as usize, idx);
             assert_eq!(event::event_by_id(event.id).unwrap().name, event.name);
             for other in &event::BUILTIN_EVENTS[idx + 1..] {
                 assert_ne!(event.id, other.id);
