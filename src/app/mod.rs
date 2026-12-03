@@ -42,6 +42,68 @@ use crate::ui::{Theme, ThemeCatalog, ThemeError, ThemeSource};
 pub use crate::input::event::EventCapacity;
 pub use crate::render::factory::{RendererFactory, SwRendererFactory};
 
+/// Registration scope for an application installer.
+pub struct Setup<'a> {
+    world: &'a mut World,
+    systems: &'a mut SystemScheduler,
+}
+
+impl Setup<'_> {
+    #[doc(hidden)]
+    pub fn __assert_binding<T: crate::core::model::SharedValue>(&mut self, value: &T) {
+        let _owner = crate::core::reactive::OwnerGuard::enter(self.world);
+        value.assert_registered_owner();
+    }
+
+    pub fn add_system(&mut self, system: System) -> &mut Self {
+        system.assert_owner(self.world);
+        self.systems.add(system);
+        self
+    }
+
+    /// Install a generated timer and return its callback entity.
+    pub fn add_timer(&mut self, timer: crate::core::timer::Timer) -> Entity {
+        crate::core::timer::install(self.world, timer)
+    }
+
+    /// Register one widget kind (built-in or user-defined).
+    ///
+    /// Contributed systems are installed in the App scheduler. Register a kind once and include its model-bound systems in the same list; repeated registration adds another descriptor and another set of systems.
+    pub fn with_widget<S>(&mut self, view: View<S>) -> &mut Self
+    where
+        S: IntoIterator,
+        S::Item: Into<System>,
+    {
+        let view = view.install(|system| {
+            self.add_system(system);
+        });
+        if let Some(reg) = self.world.resource_mut::<ViewRegistry>() {
+            reg.insert(view);
+        }
+        self
+    }
+
+    /// Register widget kinds with the same system-source type; also accepts a `ViewRegistry`.
+    ///
+    /// Chain [`Self::with_widget`] calls when system arrays have different lengths or source types.
+    pub fn with_widgets<S>(&mut self, views: impl IntoIterator<Item = View<S>>) -> &mut Self
+    where
+        S: IntoIterator,
+        S::Item: Into<System>,
+    {
+        for view in views {
+            self.with_widget(view);
+        }
+        self
+    }
+
+    /// Install the application's style sheet.
+    pub fn with_style_sheet(&mut self, sheet: crate::ui::StyleSheet) -> &mut Self {
+        crate::ui::StyleSheetPlugin::from_sheet(sheet).install(self.world);
+        self
+    }
+}
+
 /// Viewport used by the frame currently entering layout and rendering.
 ///
 /// Plugins can read this resource from `pre_render` without retaining a
@@ -713,34 +775,39 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
         render_result.and(result)
     }
 
-    /// Register one widget kind (built-in or user-defined).
-    ///
-    /// Contributed systems are installed in the App scheduler. Register a kind once and include its model-bound systems in the same list; repeated registration adds another descriptor and another set of systems.
+    /// Run a group of registrations against this application.
+    pub fn install(&mut self, setup: impl FnOnce(&mut Setup<'_>)) -> &mut Self {
+        setup(&mut self.setup());
+        self
+    }
+
+    fn setup(&mut self) -> Setup<'_> {
+        Setup {
+            world: &mut self.world,
+            systems: &mut self.systems,
+        }
+    }
+
+    pub fn with_style_sheet(&mut self, sheet: crate::ui::StyleSheet) -> &mut Self {
+        self.setup().with_style_sheet(sheet);
+        self
+    }
+
     pub fn with_widget<S>(&mut self, view: View<S>) -> &mut Self
     where
         S: IntoIterator,
         S::Item: Into<System>,
     {
-        let view = view.install(|system| {
-            self.add_system(system);
-        });
-        if let Some(reg) = self.world.resource_mut::<ViewRegistry>() {
-            reg.insert(view);
-        }
+        self.setup().with_widget(view);
         self
     }
 
-    /// Register widget kinds with the same system-source type; also accepts a `ViewRegistry`.
-    ///
-    /// Chain [`Self::with_widget`] calls when system arrays have different lengths or source types.
     pub fn with_widgets<S>(&mut self, views: impl IntoIterator<Item = View<S>>) -> &mut Self
     where
         S: IntoIterator,
         S::Item: Into<System>,
     {
-        for view in views {
-            self.with_widget(view);
-        }
+        self.setup().with_widgets(views);
         self
     }
 
@@ -790,14 +857,13 @@ impl<B: Surface, F: RendererFactory<B>> App<B, F> {
     }
 
     pub fn add_system(&mut self, system: System) -> &mut Self {
-        system.assert_owner(&self.world);
-        self.systems.add(system);
+        self.setup().add_system(system);
         self
     }
 
     /// Install a generated timer and return its callback entity.
     pub fn add_timer(&mut self, timer: crate::core::timer::Timer) -> Entity {
-        crate::core::timer::install(&mut self.world, timer)
+        self.setup().add_timer(timer)
     }
 
     /// Register a plugin. Runs `plugin.build(self)` immediately, then stores

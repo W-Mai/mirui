@@ -303,6 +303,11 @@ impl Rule {
 pub struct StyleSheetPlugin(StyleSheet);
 
 impl StyleSheetPlugin {
+    /// Configure the plugin with a prepared style sheet.
+    pub fn from_sheet(sheet: StyleSheet) -> Self {
+        Self(sheet)
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

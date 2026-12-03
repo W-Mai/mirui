@@ -149,6 +149,7 @@ fn build_counter_mirx(prefix: &str, extra_step_field: bool) -> Rc<[u8]> {
         },
         BlueprintOp::BindEvent {
             event_id: EventId::Tap as u16,
+            captures: None,
             fn_idx: tap_fn,
         },
         BlueprintOp::PopWidget,
@@ -841,6 +842,7 @@ fn custom_plugin_widget_prop_and_event_via_registry_without_builtins() {
         },
         BlueprintOp::BindEvent {
             event_id: CUSTOM_EVENT_ID,
+            captures: None,
             fn_idx: on_custom,
         },
         BlueprintOp::PopWidget,

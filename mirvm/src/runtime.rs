@@ -49,7 +49,7 @@ use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
 use crate::model::{DynamicModelSlot, ModelSlotId};
 use crate::resources::Module;
-use crate::val::{ScratchBuf, TempArena, TempValue, Val, ValTag};
+use crate::val::{HandleKind, ScratchBuf, TempArena, TempValue, Val, ValTag};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModuleId(pub u32);
@@ -485,6 +485,7 @@ pub struct VmRuntime {
     pub(crate) query_cursors: Vec<Option<crate::exec::QueryCursor>>,
     ecs_call_active: bool,
     staged_commands: Vec<VmDeferredCmd>,
+    pub(crate) setup_registrations: Option<Vec<crate::scheduled::SetupRegistration>>,
     staged_values: Vec<Val>,
     staged_strings: Option<ScratchBuf>,
     staged_arena: Option<Box<TempArena>>,
@@ -810,6 +811,7 @@ impl VmRuntime {
             query_cursors: Vec::new(),
             ecs_call_active: false,
             staged_commands: Vec::new(),
+            setup_registrations: None,
             staged_values: Vec::new(),
             staged_strings: None,
             staged_arena: None,
@@ -1888,6 +1890,7 @@ impl VmRuntime {
         let ctx = ExecContext {
             layout_values: [Fixed::ZERO; 4],
             event_fields: [Val::UNIT; 4],
+            event_origin: None,
             compose_args: [Val::UNIT; 8],
             self_entity: Some(parent),
             default_model_slot,
@@ -2000,6 +2003,17 @@ impl VmRuntime {
     ) -> Result<Val, VmError> {
         self.scratch.clear();
         self.arena.reset();
+        self.run_staged_prepared(world, module_id, fn_id, args, ctx)
+    }
+
+    pub(crate) fn run_staged_prepared(
+        &mut self,
+        world: &mut World,
+        module_id: ModuleId,
+        fn_id: FnId,
+        args: &[Val],
+        ctx: ExecContext,
+    ) -> Result<Val, VmError> {
         let mut fuel = self.fuel_budget;
         self.discard_staged_commands();
         self.ecs_call_active = true;
@@ -2573,10 +2587,51 @@ impl VmRuntime {
                         dep_count: count as u8,
                     });
                 }
-                BlueprintOp::BindEvent { event_id, fn_idx } => {
+                BlueprintOp::BindEvent {
+                    event_id,
+                    fn_idx,
+                    captures,
+                } => {
                     if bp_depth <= 1 {
                         return Err(VmError::InvalidEntity);
                     }
+
+                    let compose_args = if let Some(captures) = captures {
+                        let mut values = [Val::UNIT; 8];
+                        let ctx = ExecContext {
+                            compose_args,
+                            default_model_slot,
+                            self_entity: Some(current),
+                            ..ExecContext::default()
+                        };
+                        for (index, slot) in captures
+                            .functions
+                            .into_iter()
+                            .zip(&mut values)
+                            .take(usize::from(captures.count))
+                        {
+                            let value = exec_function(
+                                self,
+                                world,
+                                module_id,
+                                index,
+                                &[],
+                                ctx,
+                                fuel,
+                                depth + 1,
+                            )?;
+                            let model = value.tag == ValTag::Handle as u8
+                                && (value.aux == HandleKind::ModelSlot as u8
+                                    || value.aux == HandleKind::HostModel as u8);
+                            if !model && !crate::format::SystemDesc::scalar_param(value.tag) {
+                                return Err(VmError::TypeMismatch);
+                            }
+                            *slot = value;
+                        }
+                        values
+                    } else {
+                        compose_args
+                    };
                     let binder = self
                         .registry
                         .find_event_binder(event_id)
@@ -2589,6 +2644,7 @@ impl VmRuntime {
                             fn_id: FnId(fn_idx),
                             default_model_slot,
                             compose_args,
+                            deferred: captures.is_some_and(|captures| captures.deferred),
                         },
                     )?;
                 }
@@ -2608,6 +2664,7 @@ impl VmRuntime {
                             fn_id: FnId(fn_idx),
                             default_model_slot,
                             compose_args,
+                            deferred: false,
                         },
                     )?;
                 }
@@ -2629,6 +2686,7 @@ impl VmRuntime {
                         let ctx = ExecContext {
                             layout_values: [Fixed::ZERO; 4],
                             event_fields: [Val::UNIT; 4],
+                            event_origin: None,
                             compose_args,
                             self_entity: Some(current),
                             default_model_slot,
@@ -2739,6 +2797,7 @@ impl VmRuntime {
                             let ctx = ExecContext {
                                 layout_values,
                                 event_fields: [Val::UNIT; 4],
+                                event_origin: None,
                                 compose_args,
                                 self_entity: Some(target_entity),
                                 default_model_slot,
@@ -3215,6 +3274,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 let ctx = ExecContext {
                                     layout_values: [Fixed::ZERO; 4],
                                     event_fields: [Val::UNIT; 4],
+                                    event_origin: None,
                                     compose_args,
                                     self_entity: Some(entity),
                                     default_model_slot,
@@ -3249,6 +3309,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 let ctx = ExecContext {
                                     layout_values: [Fixed::ZERO; 4],
                                     event_fields: [Val::UNIT; 4],
+                                    event_origin: None,
                                     compose_args,
                                     self_entity: Some(entity),
                                     default_model_slot,
@@ -3296,6 +3357,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 let ctx = ExecContext {
                                     layout_values: [Fixed::ZERO; 4],
                                     event_fields: [Val::UNIT; 4],
+                                    event_origin: None,
                                     compose_args,
                                     self_entity: Some(entity),
                                     default_model_slot,
@@ -3647,6 +3709,19 @@ fn invalidate_image_token(world: &mut World, token: &str) {
 /// For managed dynamic loading, host bridges, and file watching, install
 /// [`crate::ModuleResourcesPlugin`].
 pub trait MirvmAppExt {
+    /// Run an exported installer and apply its registrations after successful execution.
+    fn install_module(&mut self, spec: impl Into<crate::InstallSpec>) -> Result<(), VmError>;
+    /// Start loading a module system on the application thread.
+    fn pending_module_system(
+        &mut self,
+        spec: impl Into<crate::SystemExtractSpec>,
+    ) -> crate::PendingSystem;
+    /// Start loading a module timer on the application thread.
+    fn pending_module_timer(
+        &mut self,
+        spec: impl Into<crate::SystemExtractSpec>,
+    ) -> crate::PendingTimer;
+
     fn module_system(
         &mut self,
         spec: impl Into<crate::SystemExtractSpec>,
@@ -3681,6 +3756,23 @@ pub trait MirvmAppExt {
 }
 
 impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
+    fn install_module(&mut self, spec: impl Into<crate::InstallSpec>) -> Result<(), VmError> {
+        crate::scheduled::install_module(self, spec.into())
+    }
+    fn pending_module_system(
+        &mut self,
+        spec: impl Into<crate::SystemExtractSpec>,
+    ) -> crate::PendingSystem {
+        crate::PendingSystem::new(&mut self.world, spec.into())
+    }
+
+    fn pending_module_timer(
+        &mut self,
+        spec: impl Into<crate::SystemExtractSpec>,
+    ) -> crate::PendingTimer {
+        crate::PendingTimer::new(&mut self.world, spec.into())
+    }
+
     fn module_system(
         &mut self,
         spec: impl Into<crate::SystemExtractSpec>,

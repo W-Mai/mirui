@@ -52,6 +52,22 @@ pub struct SystemFnIr {
     pub body: Block,
 }
 
+#[derive(Clone)]
+pub struct EventFnIr {
+    pub name: Ident,
+    pub params: Vec<ComposeParamIr>,
+    pub body: Block,
+}
+
+#[derive(Clone)]
+pub struct InstallFnIr {
+    pub name: Ident,
+    pub exported: bool,
+    pub setup: Ident,
+    pub params: Vec<ComposeParamIr>,
+    pub body: Block,
+}
+
 #[derive(Default)]
 struct SystemArgs {
     slot: Option<SystemSlot>,
@@ -192,6 +208,8 @@ pub struct ModuleIr {
     pub composes: Vec<ComposeFnIr>,
     pub systems: Vec<SystemFnIr>,
     pub timers: Vec<TimerFnIr>,
+    pub events: Vec<EventFnIr>,
+    pub installs: Vec<InstallFnIr>,
     pub helper_fns: Vec<ItemFn>,
     pub submodules: Vec<syn::Ident>,
 }
@@ -357,6 +375,46 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                     item_fn.attrs.iter().find(|a| attr_is(a, "system"))
                 {
                     module.systems.push(parse_system_fn(system_attr, item_fn)?);
+                } else if item_fn.attrs.iter().any(|attr| attr_is(attr, "event")) {
+                    let function = parse_compose_fn(item_fn, false)?;
+                    module.events.push(EventFnIr {
+                        name: function.name,
+                        params: function.params,
+                        body: function.body,
+                    });
+                } else if let Some(attr) =
+                    item_fn.attrs.iter().find(|attr| attr_is(attr, "install"))
+                {
+                    let exported = match &attr.meta {
+                        Meta::Path(_) => false,
+                        Meta::List(list) if list.tokens.is_empty() => false,
+                        _ if attr.parse_args::<Ident>().is_ok_and(|arg| arg == "export") => true,
+                        _ => return Err(syn::Error::new_spanned(attr, "expected bare `export`")),
+                    };
+                    let mut function = parse_compose_fn(item_fn, exported)?;
+                    let Some(first) = function.params.first() else {
+                        return Err(syn::Error::new_spanned(
+                            &item_fn.sig,
+                            "expected a Setup parameter",
+                        ));
+                    };
+                    let valid = matches!(&first.kind, crate::compose::ComposeParamKind::Plain(syn::Type::Reference(reference))
+                        if reference.mutability.is_some() && matches!(reference.elem.as_ref(), syn::Type::Path(path)
+                            if path.path.segments.last().is_some_and(|segment| segment.ident == "Setup")));
+                    if !valid {
+                        return Err(syn::Error::new_spanned(
+                            &item_fn.sig,
+                            "first installer parameter must be `&mut Setup<'_>`",
+                        ));
+                    }
+                    let setup = function.params.remove(0).name;
+                    module.installs.push(InstallFnIr {
+                        name: function.name,
+                        exported,
+                        setup,
+                        params: function.params,
+                        body: function.body,
+                    });
                 } else {
                     module.helper_fns.push(item_fn.clone());
                 }

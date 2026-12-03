@@ -103,6 +103,7 @@ pub struct ModuleMeta {
     pub abi_fingerprint: u64,
     pub capabilities: CapabilityMask,
     pub composes: Vec<String>,
+    pub installs: Vec<String>,
     pub models: Vec<String>,
     pub timer_count: u16,
     pub system_count: u16,
@@ -116,6 +117,7 @@ impl ModuleMeta {
             abi_fingerprint: 0,
             capabilities: CapabilityMask::NONE,
             composes: Vec::new(),
+            installs: Vec::new(),
             models: Vec::new(),
             timer_count: 0,
             system_count: 0,
@@ -125,9 +127,14 @@ impl ModuleMeta {
 
     pub fn from_view(view: ModuleView<'_>) -> Self {
         let mut composes = Vec::new();
+        let mut installs = Vec::new();
         let timer_count = (0..view.system_count())
             .filter_map(|i| view.get_system(i))
             .filter(|desc| desc.timer)
+            .count() as u16;
+        let system_count = (0..view.system_count())
+            .filter_map(|i| view.get_system(i))
+            .filter(|desc| !desc.timer && !desc.install)
             .count() as u16;
         for i in 0..view.export_count() {
             if let Some(exp) = view.get_export(i) {
@@ -135,6 +142,11 @@ impl ModuleMeta {
                     ExportKind::Compose => {
                         if let Some(name) = view.get_str(exp.name_str_idx) {
                             composes.push(String::from(name));
+                        }
+                    }
+                    ExportKind::Install => {
+                        if let Some(name) = view.get_str(exp.name_str_idx) {
+                            installs.push(String::from(name));
                         }
                     }
                     ExportKind::Timer | ExportKind::System | ExportKind::Model => {}
@@ -152,9 +164,10 @@ impl ModuleMeta {
             abi_fingerprint: view.abi_fingerprint,
             capabilities: view.capabilities,
             composes,
+            installs,
             models,
             timer_count,
-            system_count: view.system_count() - timer_count,
+            system_count,
             bundle_asset_count: view.bundle_asset_count(),
         }
     }
@@ -783,6 +796,7 @@ mod file_watcher {
 pub(crate) struct ModuleSyncState {
     managed: Vec<ManagedToken>,
     pending_mounts: Vec<PendingMount>,
+    pending_extractions: Vec<PendingRequest>,
     on_sync: Vec<SyncOutcomeCallback>,
     loader_errors: Rc<RefCell<Vec<(String, String, u64)>>>,
     file_watcher: file_watcher::FileWatcher,
@@ -793,6 +807,7 @@ impl ModuleSyncState {
         Self {
             managed: Vec::new(),
             pending_mounts: Vec::new(),
+            pending_extractions: Vec::new(),
             on_sync: Vec::new(),
             loader_errors,
             file_watcher: file_watcher::FileWatcher::new(),
@@ -1226,6 +1241,92 @@ pub(crate) fn sync_token_now(world: &mut World, token: &str) -> Option<ModuleId>
         .and_then(|s| s.try_borrow().ok()?.module_id_for_token(token))
 }
 
+struct PendingRequest {
+    spec: MountSpec,
+    extraction: crate::scheduled::PendingExtraction,
+}
+
+pub(crate) fn watch_extraction(
+    world: &World,
+    token: &str,
+    spec: MountSpec,
+    extraction: crate::scheduled::PendingExtraction,
+) -> bool {
+    let Some(manager) = world.resource::<ResourceManager<Module>>() else {
+        return false;
+    };
+    let Some(sync) = world.resource::<RefCell<ModuleSyncState>>() else {
+        return false;
+    };
+    let Ok(mut sync) = sync.try_borrow_mut() else {
+        return false;
+    };
+    sync.ensure_watched(manager, token);
+    sync.pending_extractions
+        .retain(|request| request.extraction.is_live());
+    sync.pending_extractions
+        .push(PendingRequest { spec, extraction });
+    true
+}
+
+fn finish_pending_extractions(world: &mut World, errors: &[ModuleSyncEvent]) {
+    let mut index = 0;
+    loop {
+        let ready = {
+            let Some(sync) = world.resource::<RefCell<ModuleSyncState>>() else {
+                return;
+            };
+            let mut sync = sync.borrow_mut();
+            let Some(request) = sync.pending_extractions.get(index) else {
+                return;
+            };
+            if !request.extraction.is_live() {
+                sync.pending_extractions.swap_remove(index);
+                continue;
+            }
+            let ComposeTarget::Named {
+                namespace: Some(token),
+                ..
+            } = &request.spec.target
+            else {
+                unreachable!("only managed tokens are queued");
+            };
+            let outcome = if let Some(id) = sync.module_id_for_token(token) {
+                Ok(id)
+            } else if errors.iter().any(|event| event.token == *token)
+                || world
+                    .resource::<ResourceManager<Module>>()
+                    .is_some_and(|manager| manager.is_failed(token))
+                || sync
+                    .managed
+                    .iter()
+                    .any(|entry| entry.token == *token && entry.last_handle.is_some())
+            {
+                Err(VmError::ModuleNotFound)
+            } else {
+                index += 1;
+                continue;
+            };
+            (sync.pending_extractions.swap_remove(index), outcome)
+        };
+        let (
+            PendingRequest {
+                mut spec,
+                extraction,
+            },
+            outcome,
+        ) = ready;
+        let spec = outcome.map(|id| {
+            let ComposeTarget::Named { entry, .. } = spec.target else {
+                unreachable!("only managed tokens are queued");
+            };
+            spec.target = ComposeTarget::Instance(id, entry);
+            spec
+        });
+        extraction.complete(world, spec);
+    }
+}
+
 fn emit_sync_events(callbacks: &[SyncOutcomeCallback], events: &[ModuleSyncEvent]) {
     for event in events {
         for cb in callbacks {
@@ -1402,6 +1503,7 @@ fn sync_all_managed_tokens(world: &mut World) {
             }
         }
     }
+    finish_pending_extractions(world, &error_events);
 }
 
 /// Target descriptor for declarative [`mount`] and [`try_mount`].
@@ -1443,6 +1545,12 @@ impl ComposeTarget {
                 entry,
             } => String::from(entry.as_ref()),
         }
+    }
+}
+
+impl From<ModuleId> for ComposeTarget {
+    fn from(module: ModuleId) -> Self {
+        Self::Instance(module, Cow::Borrowed("setup"))
     }
 }
 

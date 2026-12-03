@@ -97,6 +97,8 @@ struct Lowerer {
     use_compose_aliases: BTreeMap<String, (String, String)>,
     fns: BTreeMap<String, FnMeta>,
     composes_by_name: BTreeMap<String, ComposeFnIr>,
+    events: BTreeMap<String, (String, miril::module::EventFnIr)>,
+    scheduled_functions: BTreeMap<String, (u16, bool, Vec<miril::compose::ComposeParamIr>)>,
     compose_function_names: BTreeMap<String, String>,
     compiled_models: Vec<CompiledModelInfo>,
     compiled_composes: Vec<CompiledComposeInfo>,
@@ -121,6 +123,8 @@ impl Lowerer {
             use_compose_aliases: BTreeMap::new(),
             fns: BTreeMap::new(),
             composes_by_name: BTreeMap::new(),
+            events: BTreeMap::new(),
+            scheduled_functions: BTreeMap::new(),
             compose_function_names: BTreeMap::new(),
             compiled_models: Vec::new(),
             compiled_composes: Vec::new(),
@@ -495,6 +499,11 @@ impl Lowerer {
             self.composes_by_name.insert(short, compose.clone());
         }
 
+        for (prefix, event) in &program.events {
+            let name = ecs::qualify_local(prefix, &event.name.to_string());
+            self.events.insert(name, (prefix.clone(), event.clone()));
+        }
+
         for (prefix, compose) in &program.composes {
             self.capabilities = self.capabilities.union(CapabilityMask::UI_TREE);
             let name = compose.name.to_string();
@@ -550,6 +559,10 @@ impl Lowerer {
                 &timer.body,
                 desc,
             )?;
+        }
+
+        for (prefix, install) in &program.installs {
+            self.lower_install(prefix, install)?;
         }
 
         self.builder.set_capabilities(self.capabilities);

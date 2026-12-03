@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use miril::compose::ComposeFnIr;
 use miril::model::{ModelImplIr, ModelStructIr};
-use miril::module::{ComponentStructIr, ModuleIr, SystemFnIr, TimerFnIr, parse_module_items};
+use miril::module::{
+    ComponentStructIr, EventFnIr, InstallFnIr, ModuleIr, SystemFnIr, TimerFnIr, parse_module_items,
+};
 use syn::{File, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse};
 
 use crate::error::CompileError;
@@ -27,6 +29,8 @@ pub struct ProgramIr {
     pub composes: Vec<(String, ComposeFnIr)>,
     pub systems: Vec<(String, SystemFnIr)>,
     pub timers: Vec<(String, TimerFnIr)>,
+    pub events: Vec<(String, EventFnIr)>,
+    pub installs: Vec<(String, InstallFnIr)>,
     pub helper_fns: Vec<(String, ItemFn)>,
 }
 
@@ -60,6 +64,16 @@ impl ProgramIr {
         for t in ir.timers {
             self.timers.push((prefix.to_string(), t));
         }
+        self.events.extend(
+            ir.events
+                .into_iter()
+                .map(|event| (prefix.to_string(), event)),
+        );
+        self.installs.extend(
+            ir.installs
+                .into_iter()
+                .map(|install| (prefix.to_string(), install)),
+        );
         for f in ir.helper_fns {
             self.helper_fns.push((prefix.to_string(), f));
         }

@@ -29,6 +29,7 @@ pub(super) struct FnCompiler<'a> {
     pub(super) ret_ty: ExprTy,
     pub(super) compose_env: Option<ComposeEnv>,
     pub(super) event_param: Option<String>,
+    pub(super) named_event: Option<mirui_schema::event::EventId>,
     pub(super) layout_dep_keys: Vec<(String, u8)>,
     pub(super) locals: BTreeMap<String, (u8, ExprTy)>,
     pub(super) next_local: u8,
@@ -54,6 +55,7 @@ impl<'a> FnCompiler<'a> {
             ret_ty,
             compose_env: None,
             event_param: None,
+            named_event: None,
             layout_dep_keys: Vec::new(),
             locals: BTreeMap::new(),
             next_local: 0,
@@ -610,15 +612,38 @@ impl<'a> FnCompiler<'a> {
             // `event.vx`, `event.vy`, `event.scale_delta`, `event.angle`,
             // `event.new`, `event.old`, `event.now`, `event.reason`
             if self.event_param.as_deref() == Some(base.as_str()) {
-                let (ev_idx, ev_ty) = match fname.as_str() {
-                    "x" | "new" => (0u8, ExprTy::Fixed),
-                    "y" | "old" => (1u8, ExprTy::Fixed),
-                    "dx" | "vx" | "scale_delta" | "scale" | "angle" => (2u8, ExprTy::Fixed),
-                    "dy" | "vy" => (3u8, ExprTy::Fixed),
-                    "now" => (0u8, ExprTy::Bool),
-                    "text" => (0u8, ExprTy::Str),
-                    "len" => (1u8, ExprTy::U32),
-                    "reason" => (2u8, ExprTy::Enum(0)),
+                use mirui_schema::event::EventId;
+                let (ev_idx, ev_ty) = match (self.named_event, fname.as_str()) {
+                    (Some(EventId::HoverChanged), "x") => (1, ExprTy::Fixed),
+                    (Some(EventId::HoverChanged), "y") => (2, ExprTy::Fixed),
+                    (Some(EventId::FocusChanged), "related") => (1, ExprTy::Option),
+                    (
+                        Some(EventId::Pressed | EventId::Released | EventId::PressCancelled),
+                        "pointer_id",
+                    ) => (2, ExprTy::U32),
+                    (Some(EventId::PressCancelled), "reason") => (3, ExprTy::Enum(0)),
+                    (
+                        Some(
+                            EventId::Tap
+                            | EventId::DoubleTap
+                            | EventId::LongPress
+                            | EventId::DragStart
+                            | EventId::DragMove
+                            | EventId::DragEnd
+                            | EventId::DragCancel
+                            | EventId::Pinch
+                            | EventId::Rotate,
+                        ),
+                        "target",
+                    ) => (4, ExprTy::Entity),
+                    (_, "x" | "new") => (0u8, ExprTy::Fixed),
+                    (_, "y" | "old") => (1u8, ExprTy::Fixed),
+                    (_, "dx" | "vx" | "scale_delta" | "scale" | "angle") => (2u8, ExprTy::Fixed),
+                    (_, "dy" | "vy") => (3u8, ExprTy::Fixed),
+                    (_, "now" | "hovered" | "focused") => (0u8, ExprTy::Bool),
+                    (_, "text") => (0u8, ExprTy::Str),
+                    (_, "len") => (1u8, ExprTy::U32),
+                    (_, "reason") => (2u8, ExprTy::Enum(0)),
                     _ => {
                         return Err(CompileError::UndefinedSymbol {
                             name: format!("event.{fname}"),
@@ -1190,6 +1215,9 @@ impl<'a> FnCompiler<'a> {
         &mut self,
         mc: &ExprMethodCall,
     ) -> Result<ExprTy, CompileError> {
+        if self.compile_setup_registration(mc)? {
+            return Ok(ExprTy::Unit);
+        }
         if let Some(ty) = self.compile_ecs_method(mc)? {
             return Ok(ty);
         }

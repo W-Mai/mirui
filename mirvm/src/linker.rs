@@ -21,6 +21,7 @@ use crate::val::{ScratchBuf, TempArena, Val};
 /// Copy-only target descriptor passed to registered event binders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EventBindTarget {
+    pub deferred: bool,
     pub module_id: ModuleId,
     pub fn_id: FnId,
     pub default_model_slot: Option<ModelSlotId>,

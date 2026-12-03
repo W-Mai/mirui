@@ -309,6 +309,44 @@ impl<E: Event> EventKey<E> {
         }
     }
 
+    /// Bind an interpreter callback that can queue structural changes.
+    #[doc(hidden)]
+    pub fn __bind_world_commands<C, R>(
+        self,
+        name: &'static str,
+        capacity: Option<CommandCapacity>,
+        body: impl for<'commands> Fn(
+            &mut World,
+            &E,
+            C::Target,
+            Option<DeferredCommands<'commands>>,
+        ) -> R
+        + 'static,
+    ) -> EventCallback<E, C>
+    where
+        C: CallbackContext<E>,
+        R: EventResult<E::Route>,
+    {
+        if capacity.is_none() {
+            return self.__bind_world(name, move |world, event, target| {
+                body(world, event, target, None)
+            });
+        }
+        fn reserve_noop(_: &mut World) {}
+        EventCallback {
+            name,
+            metadata: &[],
+            owner: BindingOwner::unbound(),
+            reserve_params: reserve_noop,
+            run: CallbackRun::Deferred {
+                commands: capacity,
+                run: Rc::new(move |world, event, target, commands| {
+                    Some(body(world, event, target, Some(commands)).into_decision())
+                }),
+            },
+        }
+    }
+
     /// Bind a runtime callback that returns the route [`Decision`] directly (used by `mirvm`).
     #[doc(hidden)]
     pub fn __bind_world_decision<C>(
@@ -474,7 +512,7 @@ pub struct EventCallback<E: Event, C: CallbackContext<E>> {
     metadata: &'static [SystemAccess],
     owner: BindingOwner,
     reserve_params: unsafe fn(&mut World),
-    run: CallbackRun<E, C, ()>,
+    run: CallbackRun<E, C, Option<CommandCapacity>>,
 }
 
 /// A callback rejected before parameter preparation or body execution.
@@ -496,6 +534,16 @@ pub enum PreparationError {
 }
 
 impl<E: Event, C: CallbackContext<E>> EventCallback<E, C> {
+    pub(crate) fn command_capacity(
+        &self,
+        configured: Option<CommandCapacity>,
+    ) -> Option<CommandCapacity> {
+        match self.run {
+            CallbackRun::Plain(_) => Some(CommandCapacity::new()),
+            CallbackRun::Deferred { commands, .. } => commands.or(configured),
+        }
+    }
+
     pub(crate) fn uses_commands(&self) -> bool {
         matches!(self.run, CallbackRun::Deferred { .. })
     }
@@ -559,7 +607,7 @@ impl<E: Event, C: CallbackContext<E>> EventCallback<E, C> {
         })?;
         let run = match self.run {
             CallbackRun::Plain(run) => CallbackRun::Plain(run),
-            CallbackRun::Deferred { run, commands: () } => CallbackRun::Deferred {
+            CallbackRun::Deferred { run, .. } => CallbackRun::Deferred {
                 run,
                 commands: Rc::new(RefCell::new(CommandQueue::bounded(capacity).map_err(
                     |error| PreparationError::Command {
@@ -703,7 +751,7 @@ where
         owner: BindingOwner::unbound(),
         reserve_params: reserve_system_params::<P>,
         run: CallbackRun::Deferred {
-            commands: (),
+            commands: None,
             run: Rc::new(move |world, payload, target, commands| {
                 // SAFETY: prepare validated the immutable complete access plan.
                 // These references are released when the body returns, before the

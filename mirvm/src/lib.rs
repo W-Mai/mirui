@@ -42,5 +42,5 @@ pub use runtime::{
     FnId, MirvmAppExt, ModuleId, MountId, VmComponentIndex, VmComponentInstance, VmFieldStorage,
     VmLocalComponents, VmRuntime,
 };
-pub use scheduled::SystemExtractSpec;
+pub use scheduled::{InstallSpec, PendingSystem, PendingTimer, SystemExtractSpec};
 pub use val::{IntoVal, Val};

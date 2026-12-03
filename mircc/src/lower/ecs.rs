@@ -62,6 +62,62 @@ pub(super) struct EcsBindings {
     values: BTreeMap<String, QueryValue>,
     accesses: BTreeMap<QueryCompRef, bool>,
     pub(super) cursor_depth: u8,
+    setup: Option<String>,
+}
+
+enum EcsFnContext {
+    Scheduled,
+    Install(String),
+    Event(u16),
+}
+
+pub(super) fn named_factory<'a>(
+    expr: &'a Expr,
+    factory: &str,
+) -> Option<(String, &'a syn::ExprCall)> {
+    let Expr::Call(call) = expr else {
+        return None;
+    };
+    let Expr::Path(path) = call.func.as_ref() else {
+        return None;
+    };
+    let mut path = path_to_string(&path.path);
+    let (name, suffix) = path.rsplit_once("::")?;
+    if suffix != factory {
+        return None;
+    }
+    path.truncate(name.len());
+    Some((path, call))
+}
+
+pub(super) fn qualify_local(module: &str, name: &str) -> String {
+    if let Some(name) = name.strip_prefix("crate::") {
+        return name.into();
+    }
+    let mut module = module;
+    let mut name = name.strip_prefix("self::").unwrap_or(name);
+    while let Some(rest) = name.strip_prefix("super::") {
+        module = module.rsplit_once("::").map_or("", |(parent, _)| parent);
+        name = rest;
+    }
+    if module.is_empty() {
+        name.into()
+    } else {
+        format!("{module}::{name}")
+    }
+}
+
+pub(super) fn installation_params(
+    params: &[ComposeParamIr],
+) -> impl Iterator<Item = &ComposeParamIr> + Clone {
+    params.iter().filter(|param| {
+        matches!(
+            param.kind,
+            ComposeParamKind::Plain(_)
+                | ComposeParamKind::ModelRead(_)
+                | ComposeParamKind::ModelMut(_)
+        )
+    })
 }
 
 fn invalid(detail: impl Into<String>) -> CompileError {
@@ -388,13 +444,20 @@ impl FnCompiler<'_> {
             Some(
                 ("MotionPolicy", "Normal")
                 | ("UserState", "Disabled")
-                | ("InteractionState", "Hovered"),
+                | ("InteractionState", "Hovered")
+                | ("ScrollEndReason", "Settled")
+                | ("PressCancelReason", "Scroll"),
             ) => 0,
             Some(
                 ("MotionPolicy", "Reduced")
                 | ("UserState", "Errored")
-                | ("InteractionState", "Pressed"),
+                | ("InteractionState", "Pressed")
+                | ("ScrollEndReason", "Cancelled")
+                | ("PressCancelReason", "Gesture"),
             ) => 1,
+            Some(("PressCancelReason", "Platform")) => 2,
+            Some(("PressCancelReason", "Suspended")) => 3,
+            Some(("PressCancelReason", "Unavailable")) => 4,
             _ => return None,
         };
         let index = self
@@ -1000,8 +1063,72 @@ impl super::Lowerer {
         short_name: &str,
         params: &[ComposeParamIr],
         body: &syn::Block,
-        mut desc: SystemDesc,
+        desc: SystemDesc,
     ) -> Result<(), CompileError> {
+        let (name, desc, signature) = self.compile_ecs_fn(
+            prefix,
+            short_name,
+            params,
+            body,
+            desc,
+            EcsFnContext::Scheduled,
+        )?;
+        let index = self.builder.add_system(&name, desc, signature);
+        self.scheduled_functions
+            .insert(name, (index, desc.timer, params.to_vec()));
+        Ok(())
+    }
+
+    pub(super) fn lower_install(
+        &mut self,
+        prefix: &str,
+        install: &miril::module::InstallFnIr,
+    ) -> Result<(), CompileError> {
+        let desc = SystemDesc {
+            install: true,
+            exported: install.exported,
+            ..Default::default()
+        };
+        let (name, desc, signature) = self.compile_ecs_fn(
+            prefix,
+            &install.name.to_string(),
+            &install.params,
+            &install.body,
+            desc,
+            EcsFnContext::Install(install.setup.to_string()),
+        )?;
+        self.builder.add_system(&name, desc, signature);
+        Ok(())
+    }
+
+    pub(super) fn compile_named_event(
+        &mut self,
+        prefix: &str,
+        event: &miril::module::EventFnIr,
+        event_id: u16,
+    ) -> Result<u16, CompileError> {
+        let name = self.next_synth_name(&event.name.to_string());
+        let (_, desc, _) = self.compile_ecs_fn(
+            prefix,
+            &name,
+            &event.params,
+            &event.body,
+            SystemDesc::default(),
+            EcsFnContext::Event(event_id),
+        )?;
+        Ok(desc.fn_idx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_ecs_fn(
+        &mut self,
+        prefix: &str,
+        short_name: &str,
+        params: &[ComposeParamIr],
+        body: &syn::Block,
+        mut desc: SystemDesc,
+        context: EcsFnContext,
+    ) -> Result<(String, SystemDesc, u64), CompileError> {
         let name = if prefix.is_empty() {
             short_name.into()
         } else {
@@ -1014,12 +1141,43 @@ impl super::Lowerer {
             ..Default::default()
         };
         let mut enum_signature = String::new();
+        let event_id = match context {
+            EcsFnContext::Event(id) => Some(id),
+            _ => None,
+        };
+        fc.named_event = event_id.and_then(mirui_schema::event::EventId::from_u16);
+        if let EcsFnContext::Install(setup) = context {
+            fc.ecs.setup = Some(setup);
+        }
         for param in params {
             let pname = param.name.to_string();
-            if fc.bind_ecs_role(pname.clone(), &param.kind)? {
-                if matches!(param.kind, ComposeParamKind::Entity) && !desc.timer {
+            if let ComposeParamKind::Event(ty) = &param.kind
+                && let Some(event_id) = event_id
+            {
+                let event_name = type_short_name(ty);
+                let compatible = mirui_schema::event::BUILTIN_EVENTS
+                    .get(usize::from(event_id))
+                    .is_some_and(|event| {
+                        event.name == event_name
+                            || (event_name == "Quit" && event.name == "Quitting")
+                            || (event_name == "Tap"
+                                && event.id == mirui_schema::event::EventId::DoubleTap)
+                    });
+                if !compatible || fc.event_param.replace(pname).is_some() {
                     return Err(invalid(
-                        "entity!() requires a contextual entity; systems can query Entity",
+                        "event!() must match the bound event and appear at most once",
+                    ));
+                }
+                continue;
+            }
+            if fc.bind_ecs_role(pname.clone(), &param.kind)? {
+                if desc.install
+                    || (matches!(param.kind, ComposeParamKind::Entity)
+                        && !desc.timer
+                        && event_id.is_none())
+                {
+                    return Err(invalid(
+                        "this function does not provide the requested ECS role",
                     ));
                 }
                 continue;
@@ -1084,7 +1242,11 @@ impl super::Lowerer {
                     };
                     desc.init_param_types[i] = tag as u8;
                     desc.init_param_models[i] = index;
-                    fc.alloc_local(pname, ty)?;
+                    let local = fc.alloc_local(pname, ty)?;
+                    if event_id.is_some() {
+                        fc.emit(Inst::new(Op::LoadComposeArg, i as u8, 0));
+                        fc.emit(Inst::new(Op::StoreLocal, local, 0));
+                    }
                 }
                 _ => {
                     return Err(invalid(format!(
@@ -1102,20 +1264,130 @@ impl super::Lowerer {
         let code = fc.finish();
         desc.fn_idx = self.add_function_checked(
             &name,
-            FunctionFlags::NONE,
-            desc.init_param_count,
+            if event_id.is_some() {
+                FunctionFlags::EVENT
+            } else {
+                FunctionFlags::NONE
+            },
+            if event_id.is_some() {
+                0
+            } else {
+                desc.init_param_count
+            },
             locals,
             32,
             code,
         );
         let signature = super::types::fnv1a64(enum_signature.as_bytes());
-        self.builder.add_system(&name, desc, signature);
         self.capabilities = self.capabilities.union(CapabilityMask::ECS_SYSTEMS);
-        Ok(())
+        Ok((name, desc, signature))
     }
 }
 
 impl FnCompiler<'_> {
+    pub(super) fn compile_installation_arg(
+        &mut self,
+        arg: &Expr,
+        param: &ComposeParamIr,
+    ) -> Result<ExprTy, CompileError> {
+        match &param.kind {
+            ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty) => {
+                let source = match arg {
+                    Expr::MethodCall(call) if call.method == "clone" && call.args.is_empty() => {
+                        call.receiver.as_ref()
+                    }
+                    _ => arg,
+                };
+                let name = path_name(source)
+                    .ok_or_else(|| invalid("expected a model parameter or its clone"))?;
+                let expected = type_short_name(ty);
+                let (aux, index) = match self
+                    .compose_env
+                    .as_ref()
+                    .and_then(|env| env.model_params.get(&name))
+                {
+                    Some(ModelBinding::Local(model)) if *model == expected => {
+                        (0, u16::from(self.lowerer.models[model].slot_index))
+                    }
+                    Some(ModelBinding::Host(model, index)) if *model == expected => (1, *index),
+                    _ => {
+                        return Err(invalid(format!(
+                            "expected a Model binding of type `{expected}`"
+                        )));
+                    }
+                };
+                self.emit(Inst::new(Op::ReadModelBinding, aux, index));
+                Ok(ExprTy::Unknown)
+            }
+            ComposeParamKind::Plain(ty) => {
+                let expected = self.lowerer.resolve_expr_ty(&type_short_name(ty));
+                let actual = self.compile_expr(arg)?;
+                if actual != expected
+                    && actual != ExprTy::Unknown
+                    && !matches!(
+                        (actual, expected),
+                        (ExprTy::I32, ExprTy::U32 | ExprTy::Fixed) | (ExprTy::U32, ExprTy::I32)
+                    )
+                {
+                    return Err(invalid(
+                        "installation argument type does not match its parameter",
+                    ));
+                }
+                self.coerce_top_to(actual, expected);
+                Ok(expected)
+            }
+            _ => Err(invalid("expected an installation parameter")),
+        }
+    }
+
+    pub(super) fn compile_setup_registration(
+        &mut self,
+        call: &ExprMethodCall,
+    ) -> Result<bool, CompileError> {
+        let Some(receiver) = path_name(&call.receiver) else {
+            return Ok(false);
+        };
+        if self.ecs.setup.as_deref() != Some(receiver.as_str()) {
+            return Ok(false);
+        }
+        let (factory, op, timer) = match call.method.to_string().as_str() {
+            "add_system" => ("system", Op::SetupAddSystem, false),
+            "add_timer" => ("timer", Op::SetupAddTimer, true),
+            _ => {
+                return Err(invalid(
+                    "VM installers support add_system and add_timer registrations",
+                ));
+            }
+        };
+        let Some((name, constructor)) = call
+            .args
+            .first()
+            .filter(|_| call.args.len() == 1)
+            .and_then(|arg| named_factory(arg, factory))
+        else {
+            return Err(invalid(format!(
+                "expected a local #[{factory}] function factory"
+            )));
+        };
+        let key = qualify_local(&self.module_path, &name);
+        let (index, _, params) = self
+            .lowerer
+            .scheduled_functions
+            .get(&key)
+            .filter(|(_, is_timer, _)| *is_timer == timer)
+            .cloned()
+            .ok_or(CompileError::UndefinedSymbol { name: key })?;
+        let params = installation_params(&params);
+        if params.clone().count() != constructor.args.len() {
+            return Err(invalid("wrong number of scheduled registration arguments"));
+        }
+        for (arg, param) in constructor.args.iter().zip(params) {
+            self.compile_installation_arg(arg, param)?;
+        }
+        self.emit(Inst::new(op, constructor.args.len() as u8, index));
+        Ok(true)
+    }
+
     fn record_idle_requirements(&self, body: &syn::Block, desc: &mut SystemDesc) {
         // Only skip when all top-level work is inside query loops. Taking
         // the common requirements preserves independently populated queries.

@@ -8,7 +8,7 @@ use mirui_schema::event::EventId;
 use mirui_schema::extension::ExtensionWidgetDesc;
 use mirui_schema::prop::{PropId, PropValueKind};
 use mirui_schema::widget::WidgetId;
-use mirvm::format::{BlueprintOp, FunctionFlags, Inst, Op};
+use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, Inst, Op};
 use mirvm::val::Val;
 use syn::{Block, Expr, ExprClosure, Pat, Stmt};
 
@@ -1662,6 +1662,7 @@ impl Lowerer {
                 ops.push(BlueprintOp::BindEvent {
                     event_id: EventId::CreatePage as u16,
                     fn_idx,
+                    captures: None,
                 });
                 return Ok(());
             }
@@ -1711,6 +1712,46 @@ impl Lowerer {
                 detail: format!("unknown event `{}`", ev.name),
             });
         };
+        if let Some((name, call)) = super::ecs::named_factory(&ev.callback, "callback") {
+            let key = super::ecs::qualify_local(&env.module_path, &name);
+            let (prefix, event) = self
+                .events
+                .get(&key)
+                .cloned()
+                .ok_or(CompileError::UndefinedSymbol { name: key })?;
+            let params = super::ecs::installation_params(&event.params);
+            if params.clone().count() != call.args.len() || call.args.len() > 4 {
+                return Err(CompileError::Unsupported {
+                    detail: "wrong number of named event arguments (maximum four)".into(),
+                });
+            }
+            let fn_idx = self.compile_named_event(&prefix, &event, event_id_raw)?;
+            let mut functions = [0; 4];
+            for ((arg, param), index) in call.args.iter().zip(params).zip(&mut functions) {
+                let name = self.next_synth_name("event_capture");
+                let mut fc = FnCompiler::new(self, None, false, ExprTy::Unknown);
+                fc.module_path = env.module_path.clone();
+                fc.compose_env = Some(env.clone());
+                fc.compile_installation_arg(arg, param)?;
+                fc.emit(Inst::op(Op::ReturnVal));
+                let locals = fc.local_count();
+                let code = fc.finish();
+                *index = self.add_function_checked(&name, FunctionFlags::NONE, 0, locals, 32, code);
+            }
+            ops.push(BlueprintOp::BindEvent {
+                event_id: event_id_raw,
+                fn_idx,
+                captures: Some(EventCaptures {
+                    deferred: event
+                        .params
+                        .iter()
+                        .any(|param| matches!(param.kind, ComposeParamKind::Commands)),
+                    count: call.args.len() as u8,
+                    functions,
+                }),
+            });
+            return Ok(());
+        }
         let (event_param, body_expr) = match &ev.callback {
             Expr::Closure(ExprClosure { inputs, body, .. }) => {
                 let param = inputs.first().and_then(|pat| match pat {
@@ -1731,6 +1772,7 @@ impl Lowerer {
         ops.push(BlueprintOp::BindEvent {
             event_id: event_id_raw,
             fn_idx,
+            captures: None,
         });
         Ok(())
     }

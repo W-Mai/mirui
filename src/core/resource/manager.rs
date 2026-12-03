@@ -185,6 +185,11 @@ impl<T: HasSize + 'static> ResourceManager<T> {
         self.inner.borrow_mut().signal_for(Cow::Owned(token.into()))
     }
 
+    /// Return whether the most recent load for this token failed.
+    pub fn is_failed(&self, token: &str) -> bool {
+        self.inner.borrow().is_failed(token)
+    }
+
     pub fn clear_failed(&self, token: &str) {
         self.inner.borrow_mut().clear_failed(token);
     }

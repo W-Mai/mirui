@@ -249,8 +249,8 @@ pub mod __macro_support {
 pub mod gallery;
 
 pub use mirui_macros::{
-    animate, com, component, compose, event, model, module, path, resource, scene, style, system,
-    timer, trace_fn, trace_span, ui, view,
+    animate, com, component, compose, event, install, model, module, path, resource, scene, style,
+    system, timer, trace_fn, trace_span, ui, view,
 };
 
 /// Glob-imports the types and macros nearly every application file
@@ -267,7 +267,7 @@ pub mod prelude {
         Animatable, AnimatedValue, BOUNCY, INTERACTIVE, MotionPolicy, Presence, PresencePhase,
         SMOOTH, SNAPPY, Transition, with_transition, without_animation,
     };
-    pub use crate::app::{App, EventCapacity, RendererFactory};
+    pub use crate::app::{App, EventCapacity, RendererFactory, Setup};
     pub use crate::core::reactive::{Computed, Effect, Signal};
     pub use crate::ecs::{CommandCapacity, Component, Entity, IntoBundle, MonoClock};
     pub use crate::input::event::contract::{Event, EventKey};
@@ -315,7 +315,7 @@ pub mod prelude {
     pub use crate::ui::{WidgetMut, property};
 
     pub use mirui_macros::{
-        animate, com, component, compose, event, model, path, scene, style, system, timer,
+        animate, com, component, compose, event, install, model, path, scene, style, system, timer,
         trace_fn, trace_span, ui, view,
     };
 

@@ -678,6 +678,7 @@ fn atomic_reload_rollback_preserves_ui_state_and_cleans_up_app_listeners() {
         if with_lifecycle {
             ops.push(BlueprintOp::BindEvent {
                 event_id: EventId::Resumed as u16,
+                captures: None,
                 fn_idx: on_life,
             });
         }

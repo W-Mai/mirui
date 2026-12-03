@@ -36,6 +36,31 @@ where
     }
 }
 
+/// An exported installer and its captured arguments.
+/// A bare module ID selects the `setup` export.
+#[derive(Clone, Debug)]
+pub struct InstallSpec(MountSpec);
+
+impl<T> From<T> for InstallSpec
+where
+    MountSpec: From<T>,
+{
+    fn from(spec: T) -> Self {
+        Self(MountSpec::from(spec))
+    }
+}
+
+impl From<ModuleId> for InstallSpec {
+    fn from(module: ModuleId) -> Self {
+        Self((module, "setup").into())
+    }
+}
+
+pub(crate) enum SetupRegistration {
+    System(System),
+    Timer(Timer),
+}
+
 #[derive(Clone, Copy)]
 struct Resolved {
     desc: SystemDesc,
@@ -79,16 +104,29 @@ fn lookup(
     view: ModuleView<'_>,
     name: &str,
     kind: ExportKind,
+    private: bool,
 ) -> Result<(SystemDesc, u64), VmError> {
-    let export = (0..view.export_count())
+    if let Some(export) = (0..view.export_count())
         .filter_map(|i| view.get_export(i))
         .find(|export| export.kind == kind && view.get_str(export.name_str_idx) == Some(name))
-        .ok_or(VmError::FunctionNotFound)?;
-    let desc = view
-        .get_system(export.target_idx)
-        .filter(|desc| desc.exported)
-        .ok_or(VmError::FunctionNotFound)?;
-    Ok((desc, export.sig_hash))
+    {
+        let desc = view
+            .get_system(export.target_idx)
+            .ok_or(VmError::FunctionNotFound)?;
+        return Ok((desc, export.sig_hash));
+    }
+    if private {
+        return (0..view.system_count())
+            .filter_map(|i| view.get_system(i))
+            .find(|desc| {
+                !desc.install
+                    && desc.timer == (kind == ExportKind::Timer)
+                    && view.get_str(desc.name_str_idx) == Some(name)
+            })
+            .map(|desc| (desc, 0))
+            .ok_or(VmError::FunctionNotFound);
+    }
+    Err(VmError::FunctionNotFound)
 }
 
 fn parameter_name(view: ModuleView<'_>, desc: SystemDesc, i: usize) -> Option<&str> {
@@ -214,6 +252,7 @@ struct DynamicBinding {
     init_names: [Option<Box<str>>; 4],
     init_strings: [Option<Box<str>>; 4],
     signature: u64,
+    private: bool,
     module_position: Cell<Option<usize>>,
     revision: Cell<u64>,
     resolved: Cell<Option<Resolved>>,
@@ -248,8 +287,33 @@ impl DynamicBinding {
             .ok_or(VmError::ModuleNotFound)?;
         let position = rt.module_position(module).ok_or(VmError::ModuleNotFound)?;
         let loaded = rt.module_at(position).ok_or(VmError::ModuleNotFound)?;
+        let (desc, signature) = lookup(loaded.view(), &name, kind, false)?;
+        Self::from_desc(
+            rt,
+            position,
+            name,
+            kind,
+            desc,
+            signature,
+            supplied,
+            supplied_len,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn from_desc(
+        rt: &VmRuntime,
+        position: usize,
+        name: Cow<'static, str>,
+        kind: ExportKind,
+        desc: SystemDesc,
+        signature: u64,
+        supplied: [Val; 8],
+        supplied_len: u8,
+    ) -> Result<Self, VmError> {
+        let loaded = rt.module_at(position).ok_or(VmError::ModuleNotFound)?;
         let view = loaded.view();
-        let (desc, signature) = lookup(view, &name, kind)?;
+        let module = loaded.id;
         let resolved = resolve(
             rt,
             loaded,
@@ -275,6 +339,7 @@ impl DynamicBinding {
                 }
             }),
             signature,
+            private: !desc.exported,
             module_position: Cell::new(Some(position)),
             revision: Cell::new(loaded.revision),
             resolved: Cell::new(Some(resolved)),
@@ -285,18 +350,20 @@ impl DynamicBinding {
     fn rebind(&self, rt: &VmRuntime, loaded: &LoadedModule) {
         self.revision.set(loaded.revision);
         self.faulted.set(false);
-        let result = lookup(loaded.view(), &self.name, self.kind).and_then(|(desc, signature)| {
-            if signature != self.signature {
-                return Err(VmError::TypeMismatch);
-            }
-            resolve(
-                rt,
-                loaded,
-                desc,
-                &self.supplied[..usize::from(self.supplied_len)],
-                Some(self),
-            )
-        });
+        let result = lookup(loaded.view(), &self.name, self.kind, self.private).and_then(
+            |(desc, signature)| {
+                if signature != self.signature {
+                    return Err(VmError::TypeMismatch);
+                }
+                resolve(
+                    rt,
+                    loaded,
+                    desc,
+                    &self.supplied[..usize::from(self.supplied_len)],
+                    Some(self),
+                )
+            },
+        );
         match result {
             Ok(resolved) => {
                 if Schedule::from_desc(resolved.desc) != self.schedule {
@@ -420,11 +487,21 @@ impl VmRuntime {
         world: &mut World,
         spec: impl Into<SystemExtractSpec>,
     ) -> Result<System, VmError> {
-        let binding = Rc::new(DynamicBinding::extract(
-            world,
-            spec.into(),
-            ExportKind::System,
-        )?);
+        DynamicBinding::extract(world, spec.into(), ExportKind::System)?.into_system(world)
+    }
+
+    /// Extract an exported VM timer for installation with the native timer scheduler.
+    pub fn module_timer(
+        world: &mut World,
+        spec: impl Into<SystemExtractSpec>,
+    ) -> Result<Timer, VmError> {
+        DynamicBinding::extract(world, spec.into(), ExportKind::Timer)?.into_timer(world)
+    }
+}
+
+impl DynamicBinding {
+    fn into_system(self, world: &World) -> Result<System, VmError> {
+        let binding = Rc::new(self);
         let slot = binding
             .resolved
             .get()
@@ -441,16 +518,8 @@ impl VmRuntime {
         ))
     }
 
-    /// Extract an exported VM timer for installation with the native timer scheduler.
-    pub fn module_timer(
-        world: &mut World,
-        spec: impl Into<SystemExtractSpec>,
-    ) -> Result<Timer, VmError> {
-        let binding = Rc::new(DynamicBinding::extract(
-            world,
-            spec.into(),
-            ExportKind::Timer,
-        )?);
+    fn into_timer(self, world: &World) -> Result<Timer, VmError> {
+        let binding = Rc::new(self);
         let schedule = binding.schedule.timer().ok_or(VmError::TypeMismatch)?;
         Ok(dynamic_world_timer(
             schedule,
@@ -461,4 +530,230 @@ impl VmRuntime {
             }),
         ))
     }
+}
+
+/// Shared state owned by a future. The module watcher holds only a weak reference.
+pub(crate) struct PendingExtractSlot<T> {
+    result: Option<Result<T, VmError>>,
+    waker: Option<core::task::Waker>,
+}
+
+impl<T> PendingExtractSlot<T> {
+    fn complete(&mut self, result: Result<T, VmError>) -> Option<core::task::Waker> {
+        self.result = Some(result);
+        self.waker.take()
+    }
+
+    fn take_result(&mut self) -> core::task::Poll<Result<T, VmError>> {
+        match self.result.take() {
+            Some(result) => core::task::Poll::Ready(result),
+            None => core::task::Poll::Pending,
+        }
+    }
+}
+
+pub(crate) enum PendingExtraction {
+    System(alloc::rc::Weak<core::cell::RefCell<PendingExtractSlot<System>>>),
+    Timer(alloc::rc::Weak<core::cell::RefCell<PendingExtractSlot<Timer>>>),
+}
+
+macro_rules! pending_extract {
+    ($name:ident, $ty:ty, $variant:ident, $extract:ident) => {
+        /// Waits for a managed module export on the application thread.
+        #[must_use = "poll the pending extraction to obtain its result"]
+        pub struct $name {
+            slot: Rc<core::cell::RefCell<PendingExtractSlot<$ty>>>,
+            token: Option<Cow<'static, str>>,
+        }
+
+        impl $name {
+            pub(crate) fn new(world: &mut World, spec: SystemExtractSpec) -> Self {
+                let slot = Rc::new(core::cell::RefCell::new(PendingExtractSlot {
+                    result: None,
+                    waker: None,
+                }));
+                let token = match &spec.0.target {
+                    ComposeTarget::Named {
+                        namespace: Some(token),
+                        ..
+                    } => Some(token.clone()),
+                    _ => None,
+                };
+                if let Some(token) = &token {
+                    if crate::resources::watch_extraction(
+                        world,
+                        token,
+                        spec.0,
+                        PendingExtraction::$variant(Rc::downgrade(&slot)),
+                    ) {
+                        sync_token_now(world, token);
+                    } else {
+                        slot.borrow_mut().complete(Err(VmError::ModuleNotFound));
+                    }
+                } else {
+                    slot.borrow_mut().complete(VmRuntime::$extract(world, spec));
+                }
+                Self { slot, token }
+            }
+
+            /// Advance resource loading using the application's resource driver.
+            pub fn poll_ready<B: mirui::surface::Surface, F: mirui::app::RendererFactory<B>>(
+                &mut self,
+                app: &mut mirui::app::App<B, F>,
+            ) -> core::task::Poll<Result<$ty, VmError>> {
+                if self.slot.borrow().result.is_none()
+                    && let Some(token) = &self.token
+                {
+                    mirui::app::plugins::ResourcePlugin::poll_manager::<crate::Module>(&app.world);
+                    sync_token_now(&mut app.world, token);
+                }
+                self.slot.borrow_mut().take_result()
+            }
+        }
+
+        impl core::future::Future for $name {
+            type Output = Result<$ty, VmError>;
+
+            fn poll(
+                self: core::pin::Pin<&mut Self>,
+                cx: &mut core::task::Context<'_>,
+            ) -> core::task::Poll<Self::Output> {
+                let mut slot = self.slot.borrow_mut();
+                let result = slot.take_result();
+                if result.is_pending()
+                    && slot.waker.as_ref().is_none_or(|w| !w.will_wake(cx.waker()))
+                {
+                    slot.waker = Some(cx.waker().clone());
+                }
+                result
+            }
+        }
+    };
+}
+
+pending_extract!(PendingSystem, System, System, module_system);
+pending_extract!(PendingTimer, Timer, Timer, module_timer);
+
+impl PendingExtraction {
+    pub(crate) fn is_live(&self) -> bool {
+        match self {
+            Self::System(slot) => slot.strong_count() != 0,
+            Self::Timer(slot) => slot.strong_count() != 0,
+        }
+    }
+
+    pub(crate) fn complete(self, world: &mut World, spec: Result<MountSpec, VmError>) {
+        let waker = match self {
+            Self::System(slot) => slot.upgrade().and_then(|slot| {
+                let result = spec.and_then(|spec| VmRuntime::module_system(world, spec));
+                slot.borrow_mut().complete(result)
+            }),
+            Self::Timer(slot) => slot.upgrade().and_then(|slot| {
+                let result = spec.and_then(|spec| VmRuntime::module_timer(world, spec));
+                slot.borrow_mut().complete(result)
+            }),
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+impl VmRuntime {
+    pub(crate) fn stage_setup_registration(
+        &mut self,
+        world: &World,
+        module: ModuleId,
+        index: u16,
+        args: &[Val],
+    ) -> Result<(), VmError> {
+        if self.setup_registrations.is_none() {
+            return Err(VmError::PermissionDenied);
+        }
+        let position = self
+            .module_position(module)
+            .ok_or(VmError::ModuleNotFound)?;
+        let loaded = self.module_at(position).ok_or(VmError::ModuleNotFound)?;
+        let view = loaded.view();
+        let desc = view
+            .get_system(index)
+            .filter(|desc| !desc.install)
+            .ok_or(VmError::FunctionNotFound)?;
+        let kind = if desc.timer {
+            ExportKind::Timer
+        } else {
+            ExportKind::System
+        };
+        let name = view
+            .get_str(desc.name_str_idx)
+            .ok_or(VmError::FunctionNotFound)?;
+        let mut supplied = [Val::UNIT; 8];
+        supplied[..args.len()].copy_from_slice(args);
+        let signature = lookup(view, name, kind, true)?.1;
+        let binding = DynamicBinding::from_desc(
+            self,
+            position,
+            Cow::Owned(name.into()),
+            kind,
+            desc,
+            signature,
+            supplied,
+            args.len() as u8,
+        )?;
+        let registration = if desc.timer {
+            SetupRegistration::Timer(binding.into_timer(world)?)
+        } else {
+            SetupRegistration::System(binding.into_system(world)?)
+        };
+        let registrations = self
+            .setup_registrations
+            .as_mut()
+            .ok_or(VmError::PermissionDenied)?;
+        registrations.push(registration);
+        Ok(())
+    }
+}
+
+pub(crate) fn install_module<B: mirui::surface::Surface, F: mirui::app::RendererFactory<B>>(
+    app: &mut mirui::app::App<B, F>,
+    spec: InstallSpec,
+) -> Result<(), VmError> {
+    let binding = DynamicBinding::extract(
+        &mut app.world,
+        SystemExtractSpec(spec.0),
+        ExportKind::Install,
+    )?;
+    let resolved = binding.resolved.get().ok_or(VmError::FunctionNotFound)?;
+    let registrations = VmRuntime::with_runtime_checked(&mut app.world, false, |rt, world| {
+        rt.setup_registrations = Some(alloc::vec::Vec::new());
+        let result = rt.run_staged(
+            world,
+            binding.module,
+            FnId(resolved.desc.fn_idx),
+            &resolved.args[..usize::from(resolved.desc.init_param_count)],
+            ExecContext::default(),
+        );
+        let registrations = rt
+            .setup_registrations
+            .take()
+            .ok_or(VmError::PermissionDenied)?;
+        rt.discard_staged_commands();
+        result.map(|_| registrations)
+    });
+    let result = registrations.map(|registrations| {
+        app.install(|setup| {
+            for registration in registrations {
+                match registration {
+                    SetupRegistration::System(system) => {
+                        setup.add_system(system);
+                    }
+                    SetupRegistration::Timer(timer) => {
+                        setup.add_timer(timer);
+                    }
+                }
+            }
+        });
+    });
+    flush_reactive(&mut app.world);
+    result
 }

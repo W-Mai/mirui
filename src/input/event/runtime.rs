@@ -6,7 +6,7 @@ use core::cell::Cell;
 use core::mem::{align_of, size_of};
 
 use crate::ecs::world::WorldId;
-use crate::ecs::{CommandCapacity, CommandError, Entity, World};
+use crate::ecs::{CommandError, Entity, World};
 use crate::ui::view::ViewRegistry;
 
 use super::binding::EntityInstallRoute;
@@ -363,14 +363,9 @@ where
     let runtime = runtime(world).expect("initialized event runtime");
     runtime.check_owner(world)?;
     let configuration = runtime.configuration.get();
-    let capacity = if callback.uses_commands() {
-        configuration
-            .limits()
-            .commands
-            .ok_or(RuntimeInstallError::MissingCommandCapacity)?
-    } else {
-        CommandCapacity::new()
-    };
+    let capacity = callback
+        .command_capacity(configuration.limits().commands)
+        .ok_or(RuntimeInstallError::MissingCommandCapacity)?;
     let callback = callback
         .prepare(world, capacity)
         .map_err(ListenerError::from)?;
@@ -396,14 +391,9 @@ where
     let runtime = runtime(world).expect("initialized event runtime");
     runtime.check_owner(world)?;
     let configuration = runtime.configuration.get();
-    let capacity = if callback.uses_commands() {
-        configuration
-            .limits()
-            .commands
-            .ok_or(RuntimeInstallError::MissingCommandCapacity)?
-    } else {
-        CommandCapacity::new()
-    };
+    let capacity = callback
+        .command_capacity(configuration.limits().commands)
+        .ok_or(RuntimeInstallError::MissingCommandCapacity)?;
     let app_slot = runtime.listeners.has_app_notifications(world)?;
     runtime.prepare_notifications::<E>(world, callback.uses_commands(), app_slot)?;
     let callback = callback
@@ -519,13 +509,9 @@ where
     runtime.check_owner(world)?;
     let configuration = runtime.configuration.get();
     let limits = configuration.limits();
-    let commands = if callback.uses_commands() {
-        limits
-            .commands
-            .ok_or(RuntimeInstallError::MissingCommandCapacity)?
-    } else {
-        CommandCapacity::new()
-    };
+    let commands = callback
+        .command_capacity(limits.commands)
+        .ok_or(RuntimeInstallError::MissingCommandCapacity)?;
     runtime.prepare(world, 1)?;
     let app_slot = runtime.listeners.has_app_notifications(world)?
         || TypeId::of::<E::Route>() == TypeId::of::<AppNotification>();
@@ -595,13 +581,9 @@ where
     runtime.check_owner(world)?;
     let configuration = runtime.configuration.get();
     let limits = configuration.limits();
-    let commands = if callback.uses_commands() {
-        limits
-            .commands
-            .ok_or(RuntimeInstallError::MissingCommandCapacity)?
-    } else {
-        CommandCapacity::new()
-    };
+    let commands = callback
+        .command_capacity(limits.commands)
+        .ok_or(RuntimeInstallError::MissingCommandCapacity)?;
     runtime.prepare(world, 1)?;
     let app_slot = runtime.listeners.has_app_notifications(world)?;
     runtime.prepare_notifications::<E>(world, callback.uses_commands(), app_slot)?;

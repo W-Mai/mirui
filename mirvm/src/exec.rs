@@ -24,6 +24,7 @@ pub const MAX_CALL_DEPTH: usize = 16;
 pub struct ExecContext {
     pub layout_values: [Fixed; 4],
     pub event_fields: [Val; 4],
+    pub event_origin: Option<Entity>,
     pub compose_args: [Val; 8],
     pub self_entity: Option<Entity>,
     pub default_model_slot: Option<ModelSlotId>,
@@ -367,6 +368,31 @@ fn exec_function_inner(
                     }
                     frame.push(load_field(rt, world, entity, view, id, inst.aux)?)?;
                 }
+            }
+            Op::SetupAddSystem | Op::SetupAddTimer => {
+                let start = frame
+                    .sp
+                    .checked_sub(usize::from(inst.aux))
+                    .ok_or(VmError::StackUnderflow)?;
+                rt.stage_setup_registration(
+                    world,
+                    module_id,
+                    inst.imm,
+                    &frame.stack[start..frame.sp],
+                )?;
+                frame.sp = start;
+            }
+            Op::ReadModelBinding => {
+                let value = if inst.aux == 0 {
+                    let slot = rt
+                        .module_model_slots(module_id)
+                        .and_then(|slots| slots.get(usize::from(inst.imm)))
+                        .ok_or(VmError::ModelSlotNotFound)?;
+                    Val::handle(HandleKind::ModelSlot, slot.0)
+                } else {
+                    Val::handle(HandleKind::HostModel, u32::from(inst.imm))
+                };
+                frame.push(value)?;
             }
             Op::ReadBuiltinRes => {
                 frame.push(crate::ecs_bridge::read_resource(world, inst.imm, inst.aux)?)?
@@ -965,6 +991,10 @@ fn exec_function_inner(
             }
             Op::LoadEventField => {
                 let field = usize::from(inst.aux);
+                if field == 4 {
+                    frame.push(ctx.event_origin.map_or(Val::NONE, Val::from_entity))?;
+                    continue;
+                }
                 let val = ctx
                     .event_fields
                     .get(field)

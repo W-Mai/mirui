@@ -12,6 +12,7 @@ mod compose_input;
 mod diag;
 mod event_attr;
 mod function_attrs;
+mod install_attr;
 mod layout_reactive;
 mod style;
 mod ui;
@@ -454,3 +455,12 @@ mod typed_on_tests;
 #[cfg(test)]
 #[path = "../tests/unit/widget_kind_tests.rs"]
 mod widget_kind_tests;
+
+/** Declare an application installer. Captured arguments are supplied before
+passing the resulting closure to `App::install`. */
+#[proc_macro_attribute]
+pub fn install(attr: TokenStream, item: TokenStream) -> TokenStream {
+    install_attr::expand(attr.into(), item.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}

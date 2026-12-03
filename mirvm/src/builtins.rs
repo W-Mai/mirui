@@ -9,9 +9,9 @@
 use alloc::string::String;
 
 use mirui::__macro_support::{
-    AppContext, NodeContext, install_app_event_tracked, install_entity_event,
+    AppContext, DeferredCommands, NodeContext, install_app_event_tracked, install_entity_event,
 };
-use mirui::ecs::{Entity, World};
+use mirui::ecs::{CommandCapacity, CommandCommitError, DeferredOperation, Entity, World};
 use mirui::input::event::InputBlocked;
 use mirui::input::event::contract::Event;
 use mirui::input::event::focus::{FocusChanged, Focusable, PointerFocus};
@@ -551,24 +551,81 @@ fn invoke_event_fn(
     target_entity: Entity,
     bind: EventBindTarget,
     event_fields: [Val; 4],
+    event_origin: Option<Entity>,
+    commands: Option<DeferredCommands<'_>>,
 ) {
-    let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-        let ctx = ExecContext {
-            layout_values: [Fixed::ZERO; 4],
-            event_fields,
-            compose_args: bind.compose_args,
-            self_entity: Some(target_entity),
-            default_model_slot: bind.default_model_slot,
-        };
-        let _ = rt.call_inner(world, bind.module_id, bind.fn_id, &[], ctx);
+    let ctx = ExecContext {
+        event_fields,
+        event_origin,
+        compose_args: bind.compose_args,
+        self_entity: Some(target_entity),
+        default_model_slot: bind.default_model_slot,
+        ..ExecContext::default()
+    };
+    run_event(world, bind, commands, |rt, world| {
+        rt.run_staged(world, bind.module_id, bind.fn_id, &[], ctx)
     });
+}
+
+fn run_event(
+    world: &mut World,
+    bind: EventBindTarget,
+    commands: Option<DeferredCommands<'_>>,
+    run: impl FnOnce(&mut VmRuntime, &mut World) -> Result<Val, VmError>,
+) {
+    let result = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+        if let Err(error) = run(rt, world) {
+            rt.discard_staged_commands();
+            return Err(error);
+        }
+        if commands.is_none() {
+            rt.flush_staged_commands_direct(world)?;
+            return Ok(false);
+        }
+        Ok(rt.has_staged_commands())
+    });
+    if let (Ok(true), Some(mut commands)) = (result.as_ref(), commands) {
+        commands.enqueue(CommitEventCommands);
+        return;
+    }
+    if bind.deferred
+        && let Err(error) = result
+    {
+        mirui::warn!(target: "mirvm::event", "module {} callback {} faulted: {}", bind.module_id.0, bind.fn_id.0, error);
+    }
+    flush_event_effects(world);
+}
+
+fn flush_event_effects(world: &mut World) {
     install_pending_effects(world);
+    mirui::core::reactive::flush_signal_dirty(world);
+}
+
+struct CommitEventCommands;
+
+fn event_command_capacity(bind: EventBindTarget) -> Option<CommandCapacity> {
+    bind.deferred
+        .then(|| CommandCapacity::new().enqueue::<CommitEventCommands>(1))
+}
+
+impl DeferredOperation for CommitEventCommands {
+    fn apply(self, world: &mut World) -> Result<(), CommandCommitError> {
+        if let Err(error) = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+            rt.flush_staged_commands_direct(world)
+        }) {
+            mirui::warn!(target: "mirvm::event", "could not commit callback commands: {}", error);
+        }
+        flush_event_effects(world);
+        Ok(())
+    }
 }
 
 fn bind_tap(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb =
-        Tap::EVENT.__bind_world::<NodeContext, _>("mirvm::Tap", move |world, event, target| {
+    let cb = Tap::EVENT.__bind_world_commands::<NodeContext, _>(
+        "mirvm::Tap",
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -579,8 +636,11 @@ fn bind_tap(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<
                     Val::UNIT,
                     Val::UNIT,
                 ],
+                Some(event.target),
+                commands,
             );
-        });
+        },
+    );
     install_entity_event(world, entity, Tap::EVENT, cb);
     Ok(())
 }
@@ -591,9 +651,10 @@ fn bind_long_press(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = LongPress::EVENT.__bind_world::<NodeContext, _>(
+    let cb = LongPress::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::LongPress",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -604,6 +665,8 @@ fn bind_long_press(
                     Val::UNIT,
                     Val::UNIT,
                 ],
+                Some(event.target),
+                commands,
             );
         },
     );
@@ -613,9 +676,10 @@ fn bind_long_press(
 
 fn bind_pressed(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = Pressed::EVENT.__bind_world::<NodeContext, _>(
+    let cb = Pressed::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::Pressed",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -623,9 +687,11 @@ fn bind_pressed(world: &mut World, entity: Entity, bind: EventBindTarget) -> Res
                 [
                     Val::fixed(event.x),
                     Val::fixed(event.y),
-                    Val::UNIT,
+                    Val::u32(u32::from(event.pointer_id)),
                     Val::UNIT,
                 ],
+                None,
+                commands,
             );
         },
     );
@@ -635,9 +701,10 @@ fn bind_pressed(world: &mut World, entity: Entity, bind: EventBindTarget) -> Res
 
 fn bind_released(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = Released::EVENT.__bind_world::<NodeContext, _>(
+    let cb = Released::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::Released",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -645,9 +712,11 @@ fn bind_released(world: &mut World, entity: Entity, bind: EventBindTarget) -> Re
                 [
                     Val::fixed(event.x),
                     Val::fixed(event.y),
-                    Val::UNIT,
+                    Val::u32(u32::from(event.pointer_id)),
                     Val::UNIT,
                 ],
+                None,
+                commands,
             );
         },
     );
@@ -661,10 +730,23 @@ fn bind_press_cancelled(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = PressCancelled::EVENT.__bind_world::<NodeContext, _>(
+    let cb = PressCancelled::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::PressCancelled",
-        move |world, _event, target| {
-            invoke_event_fn(world, target, bind, [Val::UNIT; 4]);
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::u32(u32::from(event.pointer_id)),
+                    Val::enum_val(0, event.reason as u32),
+                ],
+                None,
+                commands,
+            );
         },
     );
     install_entity_event(world, entity, PressCancelled::EVENT, cb);
@@ -677,14 +759,22 @@ fn bind_hover_changed(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = HoverChanged::EVENT.__bind_world::<NodeContext, _>(
+    let cb = HoverChanged::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::HoverChanged",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
                 bind,
-                [Val::bool(event.hovered), Val::UNIT, Val::UNIT, Val::UNIT],
+                [
+                    Val::bool(event.hovered),
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::UNIT,
+                ],
+                None,
+                commands,
             );
         },
     );
@@ -698,14 +788,22 @@ fn bind_focus_changed(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = FocusChanged::EVENT.__bind_world::<NodeContext, _>(
+    let cb = FocusChanged::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::FocusChanged",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
                 bind,
-                [Val::bool(event.focused), Val::UNIT, Val::UNIT, Val::UNIT],
+                [
+                    Val::bool(event.focused),
+                    event.related.map_or(Val::NONE, Val::from_entity),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+                None,
+                commands,
             );
         },
     );
@@ -722,9 +820,10 @@ fn bind_value_changed(
     if !world.has::<Slider>(entity) {
         return Err(VmError::TypeMismatch);
     }
-    let cb = Slider::ValueChanged.__bind_world::<NodeContext, _>(
+    let cb = Slider::ValueChanged.__bind_world_commands::<NodeContext, _>(
         "mirvm::Slider::ValueChanged",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -735,6 +834,8 @@ fn bind_value_changed(
                     Val::UNIT,
                     Val::UNIT,
                 ],
+                None,
+                commands,
             );
         },
     );
@@ -745,14 +846,17 @@ fn bind_value_changed(
 fn bind_toggled(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     mark_interactive(world, entity);
     if world.has::<Switch>(entity) {
-        let cb = Switch::Toggled.__bind_world::<NodeContext, _>(
+        let cb = Switch::Toggled.__bind_world_commands::<NodeContext, _>(
             "mirvm::Switch::Toggled",
-            move |world, event, target| {
+            event_command_capacity(bind),
+            move |world, event, target, commands| {
                 invoke_event_fn(
                     world,
                     target,
                     bind,
                     [Val::bool(event.now), Val::UNIT, Val::UNIT, Val::UNIT],
+                    None,
+                    commands,
                 );
             },
         );
@@ -760,14 +864,17 @@ fn bind_toggled(world: &mut World, entity: Entity, bind: EventBindTarget) -> Res
         return Ok(());
     }
     if world.has::<Checkbox>(entity) {
-        let cb = Checkbox::Toggled.__bind_world::<NodeContext, _>(
+        let cb = Checkbox::Toggled.__bind_world_commands::<NodeContext, _>(
             "mirvm::Checkbox::Toggled",
-            move |world, event, target| {
+            event_command_capacity(bind),
+            move |world, event, target, commands| {
                 invoke_event_fn(
                     world,
                     target,
                     bind,
                     [Val::bool(event.now), Val::UNIT, Val::UNIT, Val::UNIT],
+                    None,
+                    commands,
                 );
             },
         );
@@ -791,6 +898,7 @@ fn bind_create_cell(
                     let ctx = ExecContext {
                         layout_values: [Fixed::ZERO; 4],
                         event_fields: [idx_val, Val::UNIT, Val::UNIT, Val::UNIT],
+                        event_origin: None,
                         compose_args: bind.compose_args,
                         self_entity: Some(target),
                         default_model_slot: bind.default_model_slot,
@@ -821,6 +929,7 @@ fn bind_create_page(
                 let ctx = ExecContext {
                     layout_values: [Fixed::ZERO; 4],
                     event_fields: [route_val, Val::UNIT, Val::UNIT, Val::UNIT],
+                    event_origin: None,
                     compose_args: bind.compose_args,
                     self_entity: Some(target),
                     default_model_slot: bind.default_model_slot,
@@ -862,27 +971,35 @@ fn bind_double_tap(
     let key = Tap::EVENT
         .configure((2,))
         .map_err(|_| VmError::TypeMismatch)?;
-    let cb = key.__bind_world::<NodeContext, _>("mirvm::DoubleTap", move |world, event, target| {
-        invoke_event_fn(
-            world,
-            target,
-            bind,
-            [
-                Val::fixed(event.x),
-                Val::fixed(event.y),
-                Val::UNIT,
-                Val::UNIT,
-            ],
-        );
-    });
+    let cb = key.__bind_world_commands::<NodeContext, _>(
+        "mirvm::DoubleTap",
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::fixed(event.x),
+                    Val::fixed(event.y),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+                Some(event.target),
+                commands,
+            );
+        },
+    );
     install_entity_event(world, entity, key, cb);
     Ok(())
 }
 
 fn bind_pinch(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb =
-        Pinch::EVENT.__bind_world::<NodeContext, _>("mirvm::Pinch", move |world, event, target| {
+    let cb = Pinch::EVENT.__bind_world_commands::<NodeContext, _>(
+        "mirvm::Pinch",
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -893,17 +1010,21 @@ fn bind_pinch(world: &mut World, entity: Entity, bind: EventBindTarget) -> Resul
                     Val::fixed(event.scale_delta.to_fixed()),
                     Val::UNIT,
                 ],
+                Some(event.target),
+                commands,
             );
-        });
+        },
+    );
     install_entity_event(world, entity, Pinch::EVENT, cb);
     Ok(())
 }
 
 fn bind_rotate(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = Rotate::EVENT.__bind_world::<NodeContext, _>(
+    let cb = Rotate::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::Rotate",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -914,6 +1035,8 @@ fn bind_rotate(world: &mut World, entity: Entity, bind: EventBindTarget) -> Resu
                     Val::fixed(event.angle),
                     Val::UNIT,
                 ],
+                Some(event.target),
+                commands,
             );
         },
     );
@@ -927,9 +1050,10 @@ fn bind_drag_start(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = DragStart::EVENT.__bind_world::<NodeContext, _>(
+    let cb = DragStart::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::DragStart",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -940,6 +1064,8 @@ fn bind_drag_start(
                     Val::UNIT,
                     Val::UNIT,
                 ],
+                Some(event.target),
+                commands,
             );
         },
     );
@@ -949,9 +1075,10 @@ fn bind_drag_start(
 
 fn bind_drag_move(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = DragMove::EVENT.__bind_world::<NodeContext, _>(
+    let cb = DragMove::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::DragMove",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -962,6 +1089,8 @@ fn bind_drag_move(world: &mut World, entity: Entity, bind: EventBindTarget) -> R
                     Val::fixed(event.dx),
                     Val::fixed(event.dy),
                 ],
+                Some(event.target),
+                commands,
             );
         },
     );
@@ -971,9 +1100,10 @@ fn bind_drag_move(world: &mut World, entity: Entity, bind: EventBindTarget) -> R
 
 fn bind_drag_end(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = DragEnd::EVENT.__bind_world::<NodeContext, _>(
+    let cb = DragEnd::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::DragEnd",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -984,6 +1114,8 @@ fn bind_drag_end(world: &mut World, entity: Entity, bind: EventBindTarget) -> Re
                     Val::fixed(event.vx),
                     Val::fixed(event.vy),
                 ],
+                Some(event.target),
+                commands,
             );
         },
     );
@@ -997,9 +1129,10 @@ fn bind_drag_cancel(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    let cb = DragCancel::EVENT.__bind_world::<NodeContext, _>(
+    let cb = DragCancel::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::DragCancel",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -1010,6 +1143,8 @@ fn bind_drag_cancel(
                     Val::UNIT,
                     Val::UNIT,
                 ],
+                Some(event.target),
+                commands,
             );
         },
     );
@@ -1022,8 +1157,9 @@ fn invoke_text_event_fn(
     target_entity: Entity,
     bind: EventBindTarget,
     len_override: Option<u32>,
+    commands: Option<DeferredCommands<'_>>,
 ) {
-    let _ = world.with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
+    run_event(world, bind, commands, |rt, world| {
         rt.scratch.clear();
         rt.arena.reset();
         let mut text_val = Val::UNIT;
@@ -1041,33 +1177,24 @@ fn invoke_text_event_fn(
         let ctx = ExecContext {
             layout_values: [Fixed::ZERO; 4],
             event_fields: [text_val, Val::u32(text_len), Val::UNIT, Val::UNIT],
+            event_origin: None,
             compose_args: bind.compose_args,
             self_entity: Some(target_entity),
             default_model_slot: bind.default_model_slot,
         };
-        let mut fuel = rt.fuel_budget;
-        let _ = crate::exec::exec_function(
-            rt,
-            world,
-            bind.module_id,
-            bind.fn_id.0,
-            &[],
-            ctx,
-            &mut fuel,
-            0,
-        );
+        rt.run_staged_prepared(world, bind.module_id, bind.fn_id, &[], ctx)
     });
-    install_pending_effects(world);
 }
 
 fn bind_submitted(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
     if !world.has::<TextEditing>(entity) {
         return Err(VmError::TypeMismatch);
     }
-    let cb = TextEditing::Submitted.__bind_world::<NodeContext, _>(
+    let cb = TextEditing::Submitted.__bind_world_commands::<NodeContext, _>(
         "mirvm::Submitted",
-        move |world, _event, target| {
-            invoke_text_event_fn(world, target, bind, None);
+        event_command_capacity(bind),
+        move |world, _event, target, commands| {
+            invoke_text_event_fn(world, target, bind, None, commands);
         },
     );
     install_entity_event(world, entity, TextEditing::Submitted, cb);
@@ -1082,10 +1209,11 @@ fn bind_text_changed(
     if !world.has::<TextEditing>(entity) {
         return Err(VmError::TypeMismatch);
     }
-    let cb = TextEditing::Changed.__bind_world::<NodeContext, _>(
+    let cb = TextEditing::Changed.__bind_world_commands::<NodeContext, _>(
         "mirvm::TextChanged",
-        move |world, event, target| {
-            invoke_text_event_fn(world, target, bind, Some(event.len));
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
+            invoke_text_event_fn(world, target, bind, Some(event.len), commands);
         },
     );
     install_entity_event(world, entity, TextEditing::Changed, cb);
@@ -1104,9 +1232,10 @@ fn bind_scroll_started(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     ensure_scroll_offset(world, entity);
-    let cb = ScrollStarted::EVENT.__bind_world::<NodeContext, _>(
+    let cb = ScrollStarted::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::ScrollStarted",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -1117,6 +1246,8 @@ fn bind_scroll_started(
                     Val::UNIT,
                     Val::UNIT,
                 ],
+                None,
+                commands,
             );
         },
     );
@@ -1130,9 +1261,10 @@ fn bind_scroll_changed(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     ensure_scroll_offset(world, entity);
-    let cb = ScrollChanged::EVENT.__bind_world::<NodeContext, _>(
+    let cb = ScrollChanged::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::ScrollChanged",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             invoke_event_fn(
                 world,
                 target,
@@ -1143,6 +1275,8 @@ fn bind_scroll_changed(
                     Val::fixed(event.old.x),
                     Val::fixed(event.old.y),
                 ],
+                None,
+                commands,
             );
         },
     );
@@ -1156,9 +1290,10 @@ fn bind_scroll_ended(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     ensure_scroll_offset(world, entity);
-    let cb = ScrollEnded::EVENT.__bind_world::<NodeContext, _>(
+    let cb = ScrollEnded::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::ScrollEnded",
-        move |world, event, target| {
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
             let reason = match event.reason {
                 ScrollEndReason::Settled => 0,
                 ScrollEndReason::Cancelled => 1,
@@ -1173,6 +1308,8 @@ fn bind_scroll_ended(
                     Val::enum_val(0, reason),
                     Val::UNIT,
                 ],
+                None,
+                commands,
             );
         },
     );
@@ -1185,11 +1322,12 @@ fn bind_app_started(
     entity: Entity,
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
-    let cb = Started::EVENT.__bind_world::<AppContext, _>(
+    let cb = Started::EVENT.__bind_world_commands::<AppContext, _>(
         "mirvm::Started",
-        move |world, _event, _target| {
+        event_command_capacity(bind),
+        move |world, _event, _target, commands| {
             if world.is_alive(entity) {
-                invoke_event_fn(world, entity, bind, [Val::UNIT; 4]);
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands);
             }
         },
     );
@@ -1204,11 +1342,12 @@ fn bind_app_resumed(
     entity: Entity,
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
-    let cb = Resumed::EVENT.__bind_world::<AppContext, _>(
+    let cb = Resumed::EVENT.__bind_world_commands::<AppContext, _>(
         "mirvm::Resumed",
-        move |world, _event, _target| {
+        event_command_capacity(bind),
+        move |world, _event, _target, commands| {
             if world.is_alive(entity) {
-                invoke_event_fn(world, entity, bind, [Val::UNIT; 4]);
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands);
             }
         },
     );
@@ -1223,11 +1362,12 @@ fn bind_app_suspended(
     entity: Entity,
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
-    let cb = Suspended::EVENT.__bind_world::<AppContext, _>(
+    let cb = Suspended::EVENT.__bind_world_commands::<AppContext, _>(
         "mirvm::Suspended",
-        move |world, _event, _target| {
+        event_command_capacity(bind),
+        move |world, _event, _target, commands| {
             if world.is_alive(entity) {
-                invoke_event_fn(world, entity, bind, [Val::UNIT; 4]);
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands);
             }
         },
     );
@@ -1242,12 +1382,15 @@ fn bind_app_quitting(
     entity: Entity,
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
-    let cb =
-        Quit::EVENT.__bind_world::<AppContext, _>("mirvm::Quit", move |world, _event, _target| {
+    let cb = Quit::EVENT.__bind_world_commands::<AppContext, _>(
+        "mirvm::Quit",
+        event_command_capacity(bind),
+        move |world, _event, _target, commands| {
             if world.is_alive(entity) {
-                invoke_event_fn(world, entity, bind, [Val::UNIT; 4]);
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands);
             }
-        });
+        },
+    );
     if let Some(id) = install_app_event_tracked(world, Quit::EVENT, cb) {
         record_app_listener(world, bind.module_id, entity, id);
     }

@@ -233,9 +233,12 @@ pub enum Op {
     Swap = 111,
     ReadSelfEntity = 112,
     EcsMissing = 113,
+    SetupAddSystem = 114, // imm: scheduled descriptor, aux: capture count
+    SetupAddTimer = 115,
+    ReadModelBinding = 116, // imm: model or import index, aux: local (0) or host (1)
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
-    MakeTransition = 86,     // aux: kind, pops duration and spring bounce
-    BitNot = 83,             // pops i32 or u32 -> !a
+    MakeTransition = 86,    // aux: kind, pops duration and spring bounce
+    BitNot = 83,            // pops i32 or u32 -> !a
 }
 
 impl Op {
@@ -354,6 +357,9 @@ impl Op {
             111 => Some(Self::Swap),
             112 => Some(Self::ReadSelfEntity),
             113 => Some(Self::EcsMissing),
+            114 => Some(Self::SetupAddSystem),
+            115 => Some(Self::SetupAddTimer),
+            116 => Some(Self::ReadModelBinding),
             95 => Some(Self::LocalCompLoadField),
             _ => None,
         }
@@ -515,6 +521,7 @@ pub enum ExportKind {
     Compose = 1,
     Timer = 2,
     System = 3,
+    Install = 4,
 }
 
 pub const TIMER_MODE_AFTER: u8 = 0;
@@ -534,6 +541,7 @@ pub struct SystemDesc {
     pub slot: u8,
     pub exported: bool,
     pub timer: bool,
+    pub install: bool,
     pub init_param_count: u8,
     pub init_param_types: [u8; 4],
     /// Model or import index, or the enum type ID for an enum parameter.
@@ -574,7 +582,9 @@ impl SystemDesc {
         out.extend_from_slice(&self.name_str_idx.to_le_bytes());
         out.extend_from_slice(&self.fn_idx.to_le_bytes());
         out.push(self.slot);
-        out.push(u8::from(self.exported) | (u8::from(self.timer) << 1));
+        out.push(
+            u8::from(self.exported) | (u8::from(self.timer) << 1) | (u8::from(self.install) << 2),
+        );
         out.push(self.init_param_count);
         out.extend_from_slice(&self.init_param_types);
         for model in self.init_param_models {
@@ -592,7 +602,7 @@ impl SystemDesc {
 
     fn decode(bytes: &[u8]) -> Option<Self> {
         let flags = bytes[5];
-        if flags & !3 != 0 {
+        if flags & !7 != 0 {
             return None;
         }
         let read_array = |off| read_u16(bytes, off).unwrap_or_default();
@@ -602,6 +612,7 @@ impl SystemDesc {
             slot: bytes[4],
             exported: flags & 1 != 0,
             timer: flags & 2 != 0,
+            install: flags & 4 != 0,
             init_param_count: bytes[6],
             init_param_types: bytes[7..11].try_into().ok()?,
             init_param_models: core::array::from_fn(|i| read_array(11 + i * 2)),
@@ -612,6 +623,16 @@ impl SystemDesc {
             timer_period_ms: read_u32(bytes, 45)?,
             timer_aux: read_u32(bytes, 49)?,
         })
+    }
+
+    fn export_kind(self) -> ExportKind {
+        if self.install {
+            ExportKind::Install
+        } else if self.timer {
+            ExportKind::Timer
+        } else {
+            ExportKind::System
+        }
     }
 
     pub fn scalar_param(tag: u8) -> bool {
@@ -657,6 +678,14 @@ pub struct BundleAssetEntry {
     pub name_str_idx: u16,
     pub mirx_chunk_index: u16,
     pub size_hint: u16,
+}
+
+/// Functions evaluated once when installing a named event callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventCaptures {
+    pub deferred: bool,
+    pub count: u8,
+    pub functions: [u16; 4],
 }
 
 /// Compact UI tree blueprint operation encoded flat in the `Blueprints` section
@@ -743,6 +772,7 @@ pub enum BlueprintOp {
     BindEvent {
         event_id: u16,
         fn_idx: u16,
+        captures: Option<EventCaptures>,
     },
     /// Bind a `WidgetConstruction` callback (`LazyList::CreateCell`) returning `Entity`.
     BindCreateCell {
@@ -821,6 +851,7 @@ const BP_TAG_ATTACH_ENCHANT: u8 = 23;
 const BP_TAG_ATTACH_ENCHANT_DYNAMIC: u8 = 24;
 const BP_TAG_SET_PRESENCE: u8 = 25;
 const BP_TAG_ATTACH_LOCAL_COMPONENT: u8 = 26;
+const BP_TAG_BIND_NAMED_EVENT: u8 = 27;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -1118,6 +1149,7 @@ impl<'a> ModuleView<'a> {
             1 => ExportKind::Compose,
             2 => ExportKind::Timer,
             3 => ExportKind::System,
+            4 => ExportKind::Install,
             _ => return None,
         };
         Some(ExportEntry {
@@ -1522,7 +1554,7 @@ impl Iterator for BlueprintIter<'_> {
                     dep_named_strs,
                 }
             }
-            BP_TAG_BIND_EVENT => {
+            BP_TAG_BIND_EVENT | BP_TAG_BIND_NAMED_EVENT => {
                 let (Some(event_id), Some(fn_idx)) = (
                     read_u16(self.bytes, self.pos),
                     read_u16(self.bytes, self.pos + 2),
@@ -1530,7 +1562,36 @@ impl Iterator for BlueprintIter<'_> {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
                 self.pos += 4;
-                BlueprintOp::BindEvent { event_id, fn_idx }
+                let captures = if tag == BP_TAG_BIND_NAMED_EVENT {
+                    let Some(&header) = self.bytes.get(self.pos) else {
+                        return Some(Err(VerifyError::InvalidBlueprint));
+                    };
+                    self.pos += 1;
+                    let count = header & 0x7f;
+                    if count > 4 {
+                        return Some(Err(VerifyError::InvalidBlueprint));
+                    }
+                    let mut functions = [0; 4];
+                    for function in &mut functions[..usize::from(count)] {
+                        let Some(index) = read_u16(self.bytes, self.pos) else {
+                            return Some(Err(VerifyError::InvalidBlueprint));
+                        };
+                        *function = index;
+                        self.pos += 2;
+                    }
+                    Some(EventCaptures {
+                        deferred: header & 0x80 != 0,
+                        count,
+                        functions,
+                    })
+                } else {
+                    None
+                };
+                BlueprintOp::BindEvent {
+                    event_id,
+                    fn_idx,
+                    captures,
+                }
             }
             BP_TAG_BIND_CREATE_CELL => {
                 let Some(fn_idx) = read_u16(self.bytes, self.pos) else {
@@ -1810,7 +1871,8 @@ fn op_stack_effect(inst: Inst) -> (u16, u16) {
         Op::HasComponent => (1, 1),
         Op::BuiltinCompLoadField => (1, 1),
         Op::BuiltinCompStoreField => (2, 0),
-        Op::ReadBuiltinRes => (0, 1),
+        Op::ReadBuiltinRes | Op::ReadModelBinding => (0, 1),
+        Op::SetupAddSystem | Op::SetupAddTimer => (u16::from(inst.aux), 0),
         Op::CmdInsertEnchant => (1 + u16::from(inst.aux), 0),
         Op::CmdInsertLocalComp => (1 + u16::from(inst.aux), 0),
         Op::CmdRemoveComp => (1, 0),
@@ -2340,6 +2402,7 @@ pub fn verify_module<'a>(
         let desc = view.get_system(i).ok_or(invalid)?;
         let function = view.get_function(desc.fn_idx).ok_or(invalid)?;
         if view.get_str(desc.name_str_idx).is_none()
+            || (desc.install && desc.timer)
             || desc.init_param_count > 4
             || function.arity != desc.init_param_count
             || desc.required_builtin_count > 8
@@ -2373,11 +2436,7 @@ pub fn verify_module<'a>(
         {
             return Err(invalid);
         }
-        let kind = if desc.timer {
-            ExportKind::Timer
-        } else {
-            ExportKind::System
-        };
+        let kind = desc.export_kind();
         let matching = (0..view.export_count())
             .filter_map(|i| view.get_export(i))
             .filter(|export| export.kind == kind && export.target_idx == i)
@@ -2412,11 +2471,11 @@ pub fn verify_module<'a>(
                 }
                 required_caps = required_caps.union(CapabilityMask::UI_TREE);
             }
-            ExportKind::Timer | ExportKind::System => {
+            ExportKind::Timer | ExportKind::System | ExportKind::Install => {
                 if !view.get_system(exp.target_idx).is_some_and(|desc| {
                     desc.exported
                         && desc.name_str_idx == exp.name_str_idx
-                        && desc.timer == (exp.kind == ExportKind::Timer)
+                        && desc.export_kind() == exp.kind
                 }) {
                     return Err(VerifyError::InvalidExport { index: i });
                 }
@@ -2510,6 +2569,20 @@ pub fn verify_module<'a>(
                         .and_then(|comp| comp.fields().get(usize::from(inst.aux)))
                         .is_some_and(|field| inst.op == Op::BuiltinCompLoadField || field.writable)
                 }
+                Op::SetupAddSystem | Op::SetupAddTimer => {
+                    view.get_system(inst.imm).is_some_and(|desc| {
+                        !desc.install
+                            && desc.timer == (inst.op == Op::SetupAddTimer)
+                            && desc.init_param_count == inst.aux
+                    })
+                }
+                Op::ReadModelBinding => match inst.aux {
+                    0 => inst.imm < model_count,
+                    1 => view
+                        .get_import(inst.imm)
+                        .is_some_and(|import| import.kind == ImportKind::HostModel),
+                    _ => false,
+                },
                 Op::ReadBuiltinRes => inst.aux <= 2 && usize::from(inst.imm) < RESOURCE_NAMES.len(),
                 Op::ReadSelfEntity | Op::CmdDespawn | Op::EcsMissing => {
                     inst.aux == 0 && inst.imm == 0
@@ -2543,6 +2616,9 @@ pub fn verify_module<'a>(
                     | Op::BuiltinCompLoadField
                     | Op::BuiltinCompStoreField
                     | Op::ReadBuiltinRes
+                    | Op::ReadModelBinding
+                    | Op::SetupAddSystem
+                    | Op::SetupAddTimer
                     | Op::ReadSelfEntity
                     | Op::EcsMissing
                     | Op::CmdInsertEnchant
@@ -2767,7 +2843,7 @@ pub fn verify_module<'a>(
                     required_caps = required_caps.union(CapabilityMask::UI_TREE);
                 }
                 Op::LoadLayoutValue | Op::LoadEventField => {
-                    if inst.aux >= 4 {
+                    if inst.aux >= if inst.op == Op::LoadEventField { 5 } else { 4 } {
                         return Err(VerifyError::LocalOutOfBounds {
                             fn_index: fn_idx,
                             local: inst.aux,
@@ -3095,7 +3171,32 @@ pub fn verify_module<'a>(
                         return Err(VerifyError::LimitExceeded("text capacity"));
                     }
                 }
-                BlueprintOp::BindEvent { fn_idx, .. } | BlueprintOp::BindCreateCell { fn_idx } => {
+                BlueprintOp::BindEvent {
+                    fn_idx,
+                    captures: Some(captures),
+                    ..
+                } => {
+                    let arity_is_zero = |idx| {
+                        view.get_function(idx)
+                            .is_some_and(|function| function.arity == 0)
+                    };
+                    if depth == 0
+                        || !arity_is_zero(fn_idx)
+                        || captures
+                            .functions
+                            .iter()
+                            .take(usize::from(captures.count))
+                            .any(|&idx| !arity_is_zero(idx))
+                    {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
+                BlueprintOp::BindEvent {
+                    fn_idx,
+                    captures: None,
+                    ..
+                }
+                | BlueprintOp::BindCreateCell { fn_idx } => {
                     if depth == 0 || fn_idx >= fn_count {
                         return Err(VerifyError::InvalidBlueprint);
                     }
@@ -3520,11 +3621,7 @@ impl ModuleBuilder {
         desc.name_str_idx = self.add_str(name);
         let idx = self.systems.len() as u16;
         if desc.exported {
-            let kind = if desc.timer {
-                ExportKind::Timer
-            } else {
-                ExportKind::System
-            };
+            let kind = desc.export_kind();
             self.add_export(kind, name, idx, signature);
         }
         self.systems.push(desc);
@@ -3794,10 +3891,25 @@ impl ModuleBuilder {
                             data.extend_from_slice(&dep_named_strs[i].to_le_bytes());
                         }
                     }
-                    BlueprintOp::BindEvent { event_id, fn_idx } => {
-                        data.push(BP_TAG_BIND_EVENT);
+                    BlueprintOp::BindEvent {
+                        event_id,
+                        fn_idx,
+                        captures,
+                    } => {
+                        data.push(if captures.is_some() {
+                            BP_TAG_BIND_NAMED_EVENT
+                        } else {
+                            BP_TAG_BIND_EVENT
+                        });
                         data.extend_from_slice(&event_id.to_le_bytes());
                         data.extend_from_slice(&fn_idx.to_le_bytes());
+                        if let Some(captures) = captures {
+                            data.push(captures.count | (u8::from(captures.deferred) << 7));
+                            for index in captures.functions.iter().take(usize::from(captures.count))
+                            {
+                                data.extend_from_slice(&index.to_le_bytes());
+                            }
+                        }
                     }
                     BlueprintOp::BindCreateCell { fn_idx } => {
                         data.push(BP_TAG_BIND_CREATE_CELL);
@@ -4459,6 +4571,55 @@ mod local_component_format_tests {
         );
         assert_eq!(after.get_system(1).unwrap().timer_aux, u32::MAX);
         assert_eq!(after.get_export(1).unwrap().kind, ExportKind::Timer);
+    }
+
+    #[test]
+    fn pack_preserves_verified_installers_and_rejects_bad_registration_operands() {
+        let build = |operation| {
+            let mut builder = scheduled_builder();
+            let function = builder.add_function(
+                "setup",
+                FunctionFlags::NONE,
+                0,
+                0,
+                1,
+                vec![operation, Inst::op(Op::Return)],
+            );
+            builder.add_system(
+                "setup",
+                SystemDesc {
+                    fn_idx: function,
+                    exported: true,
+                    install: true,
+                    ..SystemDesc::default()
+                },
+                0,
+            );
+            builder.encode()
+        };
+        let bytes = build(Inst::new(Op::SetupAddSystem, 0, 0));
+        let packed = crate::ModulePackage::new(bytes.as_slice())
+            .with_i18n(mirui::core::i18n::Locale::EnUs, "test", "Asset")
+            .encode_mirx()
+            .unwrap();
+        let module = crate::Module::from_mirx(packed).unwrap();
+        let view = module.view().unwrap();
+        assert_eq!(view.get_export(2).unwrap().kind, ExportKind::Install);
+        assert!(view.get_system(2).unwrap().install);
+        assert_eq!(module.meta().installs, ["setup"]);
+        assert_eq!(module.meta().system_count, 1);
+
+        for operation in [
+            Inst::new(Op::SetupAddTimer, 0, 0),
+            Inst::new(Op::SetupAddSystem, 1, 0),
+            Inst::new(Op::SetupAddSystem, 0, 2),
+        ] {
+            let bytes = build(operation);
+            assert!(matches!(
+                verify_module(&bytes, &VerifyLimits::default()),
+                Err(VerifyError::InvalidOpcode { .. })
+            ));
+        }
     }
 
     #[test]
