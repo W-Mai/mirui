@@ -1140,13 +1140,40 @@ impl Lowerer {
         style_ir: &StyleIr,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
+        self.lower_style_ir_impl(style_ir, ops, false)
+    }
+
+    pub(super) fn lower_class_style_ir(
+        &mut self,
+        style_ir: &StyleIr,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        self.lower_style_ir_impl(style_ir, ops, true)
+    }
+
+    fn lower_style_ir_impl(
+        &mut self,
+        style_ir: &StyleIr,
+        ops: &mut Vec<BlueprintOp>,
+        class: bool,
+    ) -> Result<(), CompileError> {
         let empty_env = ComposeEnv::default();
         for entry in &style_ir.common {
+            let start = ops.len();
             match entry {
                 StyleEntryIr::Field {
-                    attr_name, value, ..
+                    spec,
+                    attr_name,
+                    value,
                 } => {
-                    self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
+                    if !class || !self.lower_class_field(spec.id, value, ops)? {
+                        self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
+                    }
+                }
+                StyleEntryIr::Gap { value } if class => {
+                    for name in ["row_gap", "column_gap"] {
+                        self.lower_static_style_attr(name, value, &empty_env, ops)?;
+                    }
                 }
                 StyleEntryIr::Gap { value } => {
                     if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(value) {
@@ -1182,6 +1209,13 @@ impl Lowerer {
                         const_idx: ch,
                     });
                 }
+                StyleEntryIr::Border { color, width } if class => {
+                    self.lower_static_style_attr("border_color", color, &empty_env, ops)?;
+                    self.lower_static_style_attr("border_width", width, &empty_env, ops)?;
+                    if ops.len() != start + 2 {
+                        return Err(nonconstant_class_field("border"));
+                    }
+                }
                 StyleEntryIr::Border { color, width } => {
                     if let Ok(ConstValue::Scalar(cval, _)) = self.eval_const_expr(color) {
                         let cc = self.builder.add_const(cval);
@@ -1202,20 +1236,105 @@ impl Lowerer {
                     }
                 }
             }
+            if class && ops.len() == start {
+                let name = match entry {
+                    StyleEntryIr::Field { attr_name, .. } => attr_name.as_str(),
+                    _ => "style",
+                };
+                return Err(nonconstant_class_field(name));
+            }
         }
-        for (_, attr_name, value) in &style_ir.button {
-            self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
+        for (spec, attr_name, value) in &style_ir.button {
+            let start = ops.len();
+            if !class || !self.lower_class_field(spec.id, value, ops)? {
+                self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
+            }
+            if class && ops.len() == start {
+                return Err(nonconstant_class_field(attr_name));
+            }
+        }
+        if class && style_ir.implies_absolute_position {
+            self.lower_class_field(
+                mirui_schema::style::StyleFieldId::Position,
+                &syn::parse_quote!(Position::Absolute),
+                ops,
+            )?;
+        }
+        if class && style_ir.paragraph.is_present() {
+            let paragraph = &style_ir.paragraph;
+            let mut base = paragraph
+                .base
+                .clone()
+                .unwrap_or_else(|| syn::parse_quote!(ParagraphStyle::new()));
+            for (method, value) in [
+                ("with_align", &paragraph.text_align),
+                ("with_wrap", &paragraph.text_wrap),
+                ("with_overflow", &paragraph.overflow),
+                ("with_max_lines", &paragraph.max_lines),
+                ("with_line_height", &paragraph.line_height),
+            ] {
+                if let Some(value) = value {
+                    let method = syn::Ident::new(method, proc_macro2::Span::call_site());
+                    base = syn::parse_quote!((#base).#method(#value));
+                }
+            }
+            let start = ops.len();
+            self.lower_static_style_attr("paragraph", &base, &empty_env, ops)?;
+            if ops.len() == start {
+                return Err(nonconstant_class_field("paragraph"));
+            }
         }
         for transform in &style_ir.transforms {
             let (name, expr) = match transform {
                 TransformStyleEntry::Field(name, expr) => (*name, expr),
                 TransformStyleEntry::UniformScale(expr) => ("scale", expr),
             };
+            if class && name == "origin" {
+                return Err(nonconstant_class_field(name));
+            }
             self.lower_transform_attr(name, expr, false, &empty_env, ops)?;
         }
         self.lower_transitions(&style_ir.transitions, None, ops)?;
         self.lower_presence(style_ir.enter.as_ref(), style_ir.exit.as_ref(), false, ops)?;
         Ok(())
+    }
+
+    fn lower_class_field(
+        &mut self,
+        field: mirui_schema::style::StyleFieldId,
+        expr: &Expr,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<bool, CompileError> {
+        use mirui_schema::style::StyleFieldId;
+        let value = match field {
+            StyleFieldId::Position | StyleFieldId::Wrap => {
+                let variant = path_tail(expr);
+                let code = match (field, variant.as_deref()) {
+                    (StyleFieldId::Position, Some("Flex"))
+                    | (StyleFieldId::Wrap, Some("NoWrap")) => 0,
+                    (StyleFieldId::Position, Some("Absolute"))
+                    | (StyleFieldId::Wrap, Some("Wrap")) => 1,
+                    _ => return Err(nonconstant_class_field("position or wrap")),
+                };
+                Val::u32(code)
+            }
+            StyleFieldId::PressedTextColor | StyleFieldId::ClipChildren | StyleFieldId::Shrink => {
+                let ConstValue::Scalar(value, ty) = self.eval_const_expr(expr)? else {
+                    return Err(nonconstant_class_field(
+                        "pressed_text_color, clip_children, or shrink",
+                    ));
+                };
+                if field == StyleFieldId::Shrink && ty == ExprTy::I32 {
+                    Val::fixed(Fixed::from_int(value.as_i32().expect("integer constant")))
+                } else {
+                    value
+                }
+            }
+            _ => return Ok(false),
+        };
+        let const_idx = self.builder.add_const(value);
+        ops.push(BlueprintOp::SetClassField { field, const_idx });
+        Ok(true)
     }
 
     fn lower_presence(
@@ -1901,4 +2020,10 @@ fn transform_block_tail(
     };
     *expr = transform(expr)?;
     Ok(())
+}
+
+fn nonconstant_class_field(name: &str) -> CompileError {
+    CompileError::Unsupported {
+        detail: format!("unsupported or non-constant style class field `{name}`"),
+    }
 }

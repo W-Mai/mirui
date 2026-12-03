@@ -212,7 +212,12 @@ impl<'a> FnCompiler<'a> {
                     self.bind_query_value(pi.ident.to_string(), value);
                     return Ok(());
                 }
-                let expr_ty = self.compile_expr_as_val(&init.expr)?;
+                let expr_ty = if self.is_style_sheet_initializer(&init.expr) {
+                    self.compile_style_sheet(&init.expr)?;
+                    ExprTy::StyleSheet
+                } else {
+                    self.compile_expr_as_val(&init.expr)?
+                };
                 let ty = if let Some(t) = annotated_ty.as_deref() {
                     let target = self.lowerer.resolve_expr_ty(t);
                     if target != ExprTy::Unknown {
@@ -988,17 +993,36 @@ impl<'a> FnCompiler<'a> {
             (Some("preset"), Some("Tween" | "Spring")) if call.args.len() == 3 => {
                 return self.compile_motion(&call.args[2], &call.args[0], &call.args[1], 1);
             }
-            (Some("new"), Some("Tween")) if matches!(call.args.len(), 4 | 5) => {
+            (Some("ease_to"), Some("Tween")) if call.args.len() == 3 => {
+                let duration = &call.args[2];
+                let config = syn::parse_quote!(TweenConfig::new(#duration, &ease::OUT_QUAD));
+                return self.compile_motion(&config, &call.args[0], &call.args[1], 1);
+            }
+            (Some("new"), Some("Tween")) => {
+                if call.args.len() != 5 {
+                    return Err(CompileError::Unsupported {
+                        detail: "Tween::new requires five arguments, including PlayMode".into(),
+                    });
+                }
                 let duration = &call.args[2];
                 let ease = &call.args[3];
                 let config: Expr = syn::parse_quote!(TweenConfig::new(#duration, #ease));
-                let mode = match call
-                    .args
-                    .get(4)
-                    .and_then(super::types::path_tail)
-                    .as_deref()
-                {
-                    None if call.args.len() == 4 => 1,
+                let mode_variant = match &call.args[4] {
+                    Expr::Path(path) => {
+                        let mut segments = path.path.segments.iter().rev();
+                        let variant = segments.next();
+                        if segments
+                            .next()
+                            .is_some_and(|segment| segment.ident == "PlayMode")
+                        {
+                            variant.map(|segment| segment.ident.to_string())
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                let mode = match mode_variant.as_deref() {
                     Some("Once") => 1,
                     Some("Loop") => 2,
                     Some("PingPong") => 3,

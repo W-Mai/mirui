@@ -1,6 +1,7 @@
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::rc::Rc;
+use alloc::vec::Vec;
 use core::cell::Cell;
 
 use mirui::__macro_support::{
@@ -8,6 +9,7 @@ use mirui::__macro_support::{
 };
 use mirui::core::timer::Timer;
 use mirui::ecs::{CommandCommitError, CommandError, DeferredOperation, Entity, System, World};
+use mirui::ui::StyleSheet;
 
 use crate::exec::ExecContext;
 use crate::format::{
@@ -56,9 +58,60 @@ impl From<ModuleId> for InstallSpec {
     }
 }
 
-pub(crate) enum SetupRegistration {
+enum SetupRegistration {
     System(System),
     Timer(Timer),
+    StyleSheet(StyleSheet),
+}
+
+#[derive(Default)]
+pub(crate) struct PendingInstall {
+    registrations: Vec<SetupRegistration>,
+    sheets: Vec<Option<StyleSheet>>,
+}
+
+impl PendingInstall {
+    pub(crate) fn new_style_sheet(&mut self) -> Result<Val, VmError> {
+        let index = u32::try_from(self.sheets.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
+        self.sheets.push(Some(StyleSheet::new()));
+        Ok(Val::handle(HandleKind::InstallStyleSheet, index))
+    }
+
+    fn sheet_slot(&mut self, handle: Val) -> Result<&mut Option<StyleSheet>, VmError> {
+        if handle.tag_enum() != Some(ValTag::Handle)
+            || handle.aux != HandleKind::InstallStyleSheet as u8
+        {
+            return Err(VmError::TypeMismatch);
+        }
+        self.sheets
+            .get_mut(handle.data as usize)
+            .ok_or(VmError::TypeMismatch)
+    }
+
+    pub(crate) fn add_style_class(
+        &mut self,
+        handle: Val,
+        view: ModuleView<'_>,
+        descriptor: u16,
+    ) -> Result<(), VmError> {
+        let sheet = self
+            .sheet_slot(handle)?
+            .as_mut()
+            .ok_or(VmError::TypeMismatch)?;
+        let (name, rule) = crate::style_class::decode(view, descriptor)?;
+        sheet.set(Cow::Owned(name.into()), rule);
+        Ok(())
+    }
+
+    pub(crate) fn install_style_sheet(&mut self, handle: Val) -> Result<(), VmError> {
+        let sheet = self
+            .sheet_slot(handle)?
+            .take()
+            .ok_or(VmError::TypeMismatch)?;
+        self.registrations
+            .push(SetupRegistration::StyleSheet(sheet));
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -668,7 +721,7 @@ impl VmRuntime {
         index: u16,
         args: &[Val],
     ) -> Result<(), VmError> {
-        if self.setup_registrations.is_none() {
+        if self.pending_install.is_none() {
             return Err(VmError::PermissionDenied);
         }
         let position = self
@@ -706,11 +759,11 @@ impl VmRuntime {
         } else {
             SetupRegistration::System(binding.into_system(world)?)
         };
-        let registrations = self
-            .setup_registrations
+        self.pending_install
             .as_mut()
-            .ok_or(VmError::PermissionDenied)?;
-        registrations.push(registration);
+            .ok_or(VmError::PermissionDenied)?
+            .registrations
+            .push(registration);
         Ok(())
     }
 }
@@ -726,7 +779,7 @@ pub(crate) fn install_module<B: mirui::surface::Surface, F: mirui::app::Renderer
     )?;
     let resolved = binding.resolved.get().ok_or(VmError::FunctionNotFound)?;
     let registrations = VmRuntime::with_runtime_checked(&mut app.world, false, |rt, world| {
-        rt.setup_registrations = Some(alloc::vec::Vec::new());
+        rt.pending_install = Some(PendingInstall::default());
         let result = rt.run_staged(
             world,
             binding.module,
@@ -734,12 +787,12 @@ pub(crate) fn install_module<B: mirui::surface::Surface, F: mirui::app::Renderer
             &resolved.args[..usize::from(resolved.desc.init_param_count)],
             ExecContext::default(),
         );
-        let registrations = rt
-            .setup_registrations
-            .take()
-            .ok_or(VmError::PermissionDenied)?;
+        let pending = rt.pending_install.take().ok_or(VmError::PermissionDenied)?;
         rt.discard_staged_commands();
-        result.map(|_| registrations)
+        if result? != Val::UNIT {
+            return Err(VmError::TypeMismatch);
+        }
+        Ok(pending.registrations)
     });
     let result = registrations.map(|registrations| {
         app.install(|setup| {
@@ -750,6 +803,9 @@ pub(crate) fn install_module<B: mirui::surface::Surface, F: mirui::app::Renderer
                     }
                     SetupRegistration::Timer(timer) => {
                         setup.add_timer(timer);
+                    }
+                    SetupRegistration::StyleSheet(sheet) => {
+                        setup.with_style_sheet(sheet);
                     }
                 }
             }

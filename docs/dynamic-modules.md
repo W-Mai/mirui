@@ -159,6 +159,8 @@ app.add_timer(refresh);
 
 Group registrations in a `#[install]` function that takes `&mut Setup<'_>`. Call `app.install(setup)` for native registrations or `app.install_module(module_id)?` for the module’s `#[install(export)]` function named `setup`. Use `(module_id, "installer")` to select another exported installer. VM registrations take effect after the complete installer succeeds.
 
+Register class rules inside an installer with `app.with_style_sheet(StyleSheet::new().class("accent", ACCENT_STYLE))`. Dynamic modules accept constant style presets and inline `style!(...)` rules, including button-specific presets. An installer can also build a local sheet with `StyleSheet::default()` and `sheet.set("accent", ACCENT_STYLE)` before registering it.
+
 For resource-managed modules, `app.pending_module_system("token::Pulse")` and `app.pending_module_timer("token::refresh")` return application-thread futures. Await them while the resource driver runs, or call `poll_ready(&mut app)` from a synchronous loop. Register the returned `System` or `Timer` when ready.
 
 Registered exports rebind on hot reload when their signatures and schedules match. A trap suspends the affected registration and discards its staged commands. A compatible reload can resume execution.

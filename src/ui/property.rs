@@ -992,13 +992,7 @@ pub mod schema_dispatch {
         {
             return Ok(PropertyChange::Unchanged);
         }
-        let target_token = match token {
-            "default" => crate::render::font::FontToken::Default,
-            "heading" => crate::render::font::FontToken::Heading,
-            "mono" => crate::render::font::FontToken::Mono,
-            other => crate::render::font::FontToken::dynamic(alloc::string::String::from(other)),
-        };
-        let stack = crate::render::font::FontStack::new(target_token);
+        let stack = decode_font_family(token);
         let Some(style) = world.get_mut_with_change::<crate::ui::Style>(
             entity,
             crate::ecs::world::ComponentChangeKind::InheritedStyle(crate::ui::style::FONT_STACK),
@@ -1009,6 +1003,18 @@ pub mod schema_dispatch {
         super::invalidate_for_change(world, entity, PropertyChange::Layout);
         Ok(PropertyChange::Layout)
     }
+    #[doc(hidden)]
+    pub fn decode_font_family(token: &str) -> crate::render::font::FontStack {
+        use crate::render::font::{FontStack, FontToken};
+        let token = match token {
+            "default" => FontToken::Default,
+            "heading" => FontToken::Heading,
+            "mono" => FontToken::Mono,
+            other => FontToken::dynamic(alloc::string::String::from(other)),
+        };
+        FontStack::new(token)
+    }
+
     fn apply_text_path(
         _: &mut World,
         _: Entity,
@@ -1182,14 +1188,21 @@ pub mod schema_dispatch {
         entity: Entity,
         value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        use crate::ui::widgets::{
-            ParagraphStyle, TextAlign, TextDirection, TextOverflow, TextVerticalAlign, TextWrap,
-        };
-
         let DynamicPropValue::Str(spec) = value else {
             return Err(PropDispatchError::TypeMismatch {
                 prop: PropId::Paragraph,
             });
+        };
+        let style = decode_paragraph_style(spec)?;
+        Ok(apply_to_world::<prop::Paragraph>(world, entity, style))
+    }
+
+    #[doc(hidden)]
+    pub fn decode_paragraph_style(
+        spec: &str,
+    ) -> Result<crate::ui::widgets::ParagraphStyle, PropDispatchError> {
+        use crate::ui::widgets::{
+            ParagraphStyle, TextAlign, TextDirection, TextOverflow, TextVerticalAlign, TextWrap,
         };
         let mut parts = spec.split(';');
         let base = parts.next().unwrap_or("");
@@ -1293,7 +1306,7 @@ pub mod schema_dispatch {
                 }
             }
         }
-        Ok(apply_to_world::<prop::Paragraph>(world, entity, style))
+        Ok(style)
     }
 
     fn apply_mirror_source(

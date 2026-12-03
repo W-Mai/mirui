@@ -18,16 +18,7 @@ pub fn panel() -> Entity {
     ui! {
         Row () {
             View (id: "finite", width: 2, height: 6, bg_color: Color::rgb(255, 0, 0)) [
-                PulseX(
-                    Tween::new(
-                            Fixed::from_int(2),
-                            Fixed::from_int(20),
-                            80,
-                            &ease::LINEAR,
-                            PlayMode::Once,
-                        )
-                        .into(),
-                ),
+                PulseX(Tween::ease_to(Fixed::from_int(2), Fixed::from_int(20), 80).into()),
             ]
             View (id: "ping", width: 2, height: 6, bg_color: Color::rgb(0, 255, 0)) [
                 PulseX(

@@ -91,6 +91,7 @@ pub enum HandleKind {
     Signal = 4,
     StringSlot = 5,
     Motion = 6,
+    InstallStyleSheet = 7,
 }
 
 /// Strictly 8-byte, `Copy`, heap-free VM stack/field value.

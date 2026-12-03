@@ -1,14 +1,14 @@
 //! Lower ECS role parameters and compile-time query row bindings.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use miril::compose::{ComposeParamIr, ComposeParamKind, QueryItemIr};
 use miril::module::{TimerFnIr, TimerScheduleIr};
 use mirui_schema::ecs::{BuiltinCompId, BuiltinResId, EcsFieldKind, MAX_QUERY_CURSORS};
 use mirui_schema::enchant::enchant_by_name;
 use mirvm::format::{
-    CapabilityMask, FunctionFlags, INIT_HOST_MODEL, INIT_MODEL_SLOT, Inst, Op, SystemDesc,
-    TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
+    BlueprintOp, CapabilityMask, FunctionFlags, INIT_HOST_MODEL, INIT_MODEL_SLOT, Inst, Op,
+    SystemDesc, TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
 };
 use mirvm::val::{Val, ValTag};
 use syn::{Expr, ExprField, ExprForLoop, ExprMethodCall, GenericArgument, Pat, Type};
@@ -125,6 +125,17 @@ fn invalid(detail: impl Into<String>) -> CompileError {
     CompileError::Unsupported {
         detail: detail.into(),
     }
+}
+
+fn is_style_sheet_constructor(expr: &Expr) -> bool {
+    let Expr::Call(call) = expr else { return false };
+    let Some(name) = path_name(&call.func) else {
+        return false;
+    };
+    let mut segments = name.rsplit("::");
+    call.args.is_empty()
+        && matches!(segments.next(), Some("new" | "default"))
+        && segments.next() == Some("StyleSheet")
 }
 
 fn path_name(expr: &Expr) -> Option<String> {
@@ -1183,8 +1194,30 @@ impl super::Lowerer {
         if let EcsFnContext::Install(setup) = context {
             fc.ecs.setup = Some(setup);
         }
+        let mut animation_commands = false;
+        let mut animation_names = BTreeSet::new();
         for param in params {
             let pname = param.name.to_string();
+            if animation.is_some() {
+                if !animation_names.insert(pname.clone()) {
+                    return Err(invalid(format!("duplicate #[animate] parameter `{pname}`")));
+                }
+                match param.kind {
+                    ComposeParamKind::Motion
+                    | ComposeParamKind::Entity
+                    | ComposeParamKind::Component { .. }
+                    | ComposeParamKind::ModelRead(_) => {}
+                    ComposeParamKind::Commands if !animation_commands => animation_commands = true,
+                    ComposeParamKind::Commands => {
+                        return Err(invalid("commands!() can appear at most once in #[animate]"));
+                    }
+                    _ => {
+                        return Err(invalid(
+                            "#[animate] accepts only motion!(), entity!(), component!(), model!(), and commands!() parameters",
+                        ));
+                    }
+                }
+            }
             if let ComposeParamKind::Event(ty) = &param.kind
                 && let Some(event_id) = event_id
             {
@@ -1498,6 +1531,71 @@ impl FnCompiler<'_> {
         }
     }
 
+    pub(super) fn is_style_sheet_initializer(&self, expr: &Expr) -> bool {
+        self.ecs.setup.is_some()
+            && match expr {
+                Expr::MethodCall(call) => self.is_style_sheet_initializer(&call.receiver),
+                Expr::Paren(paren) => self.is_style_sheet_initializer(&paren.expr),
+                expr => is_style_sheet_constructor(expr),
+            }
+    }
+
+    pub(super) fn compile_style_sheet(&mut self, expr: &Expr) -> Result<(), CompileError> {
+        match expr {
+            Expr::Paren(paren) => self.compile_style_sheet(&paren.expr),
+            Expr::MethodCall(call) if call.method == "class" => {
+                self.compile_style_sheet(&call.receiver)?;
+                self.compile_style_class(call)
+            }
+            _ if is_style_sheet_constructor(expr) => {
+                self.emit(Inst::op(Op::SetupNewStyleSheet));
+                Ok(())
+            }
+            _ => {
+                let local = path_name(expr)
+                    .and_then(|name| self.locals.get(&name))
+                    .filter(|(_, ty)| *ty == ExprTy::StyleSheet)
+                    .map(|(slot, _)| *slot)
+                    .ok_or_else(|| invalid("expected StyleSheet::new()/default(), a .class(...) chain, or a local StyleSheet populated with .set(...); dynamic bind_class is unsupported"))?;
+                self.emit(Inst::new(Op::LoadLocal, local, 0));
+                Ok(())
+            }
+        }
+    }
+
+    fn compile_style_class(&mut self, call: &ExprMethodCall) -> Result<(), CompileError> {
+        if call.args.len() != 2 {
+            return Err(invalid("expected a class name and constant style preset"));
+        }
+        let name = &call.args[0];
+        let preset = &call.args[1];
+        let env = self.compose_env.as_ref().expect("installer environment");
+        let name = self
+            .lowerer
+            .try_eval_str(name, env)
+            .ok_or_else(|| invalid("style class names must be constant strings"))?;
+        let preset = path_name(preset)
+            .and_then(|name| {
+                self.lowerer
+                    .consts
+                    .get(&qualify_local(&self.module_path, &name))
+                    .cloned()
+            })
+            .or_else(|| self.lowerer.eval_const_with_env(preset, env).ok());
+        let Some(ConstValue::StylePreset(preset)) = preset else {
+            return Err(invalid(
+                "style class rules require a constant StylePreset or inline style!(...)",
+            ));
+        };
+        let name_idx = self.lowerer.builder.add_str(&name);
+        let mut ops = vec![BlueprintOp::StyleClass { name_idx }];
+        self.lowerer.lower_class_style_ir(&preset, &mut ops)?;
+        ops.push(BlueprintOp::End);
+        let descriptor = self.lowerer.add_blueprint_checked(ops);
+        self.emit(Inst::new(Op::SetupAddStyleClass, 0, descriptor));
+        Ok(())
+    }
+
     pub(super) fn compile_setup_registration(
         &mut self,
         call: &ExprMethodCall,
@@ -1506,14 +1604,35 @@ impl FnCompiler<'_> {
             return Ok(false);
         };
         if self.ecs.setup.as_deref() != Some(receiver.as_str()) {
-            return Ok(false);
+            let Some(&(slot, ExprTy::StyleSheet)) = self.locals.get(&receiver) else {
+                return Ok(false);
+            };
+            if call.method != "set" {
+                return Err(invalid(
+                    "local StyleSheet rules require .set(name, constant_style); dynamic bind_class is unsupported",
+                ));
+            }
+            self.emit(Inst::new(Op::LoadLocal, slot, 0));
+            self.compile_style_class(call)?;
+            self.emit(Inst::op(Op::Pop));
+            return Ok(true);
         }
         let (factory, op, timer) = match call.method.to_string().as_str() {
+            "with_style_sheet" => {
+                let mut args = call.args.iter();
+                let sheet = args
+                    .next()
+                    .filter(|_| args.len() == 0)
+                    .ok_or_else(|| invalid("with_style_sheet requires one StyleSheet"))?;
+                self.compile_style_sheet(sheet)?;
+                self.emit(Inst::op(Op::SetupInstallStyleSheet));
+                return Ok(true);
+            }
             "add_system" => ("system", Op::SetupAddSystem, false),
             "add_timer" => ("timer", Op::SetupAddTimer, true),
             _ => {
                 return Err(invalid(
-                    "VM installers support add_system and add_timer registrations",
+                    "VM installers support add_system, add_timer, and with_style_sheet registrations",
                 ));
             }
         };

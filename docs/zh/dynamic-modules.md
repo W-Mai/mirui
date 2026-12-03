@@ -159,6 +159,8 @@ app.add_timer(refresh);
 
 可用接收 `&mut Setup<'_>` 的 `#[install]` 函数集中注册。原生代码调用 `app.install(setup)`。动态模块调用 `app.install_module(module_id)?`，执行名为 `setup` 的 `#[install(export)]` 函数。也可通过 `(module_id, "installer")` 指定其他导出的安装函数。动态安装函数完整执行成功后才提交注册。
 
+在安装函数中调用 `app.with_style_sheet(StyleSheet::new().class("accent", ACCENT_STYLE))` 注册样式类。动态模块支持常量样式预设和内联 `style!(...)` 规则，包括按钮专用预设。也可用 `StyleSheet::default()` 创建局部样式表，调用 `sheet.set("accent", ACCENT_STYLE)` 添加规则，再注册样式表。
+
 使用资源系统加载模块时，`app.pending_module_system("token::Pulse")` 和 `app.pending_module_timer("token::refresh")` 返回在应用线程使用的 Future。可在资源驱动运行期间等待 Future，也可在同步循环中调用 `poll_ready(&mut app)`。就绪后注册取得的 `System` 或 `Timer`。
 
 热重载时，已注册入口在签名和调度配置兼容的情况下重新绑定。运行时陷阱会暂停相应注册项，并丢弃该次暂存的命令。兼容的热重载可恢复执行。

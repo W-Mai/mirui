@@ -29,6 +29,28 @@ pub struct ClassRule {
     presence: Presences,
 }
 
+impl ClassRule {
+    #[doc(hidden)]
+    pub fn from_compiled_style(
+        common: StyleFields,
+        button: Option<ButtonStyleFields>,
+        paragraph: Option<ParagraphStyle>,
+        transitions: Transitions,
+        presence: Presences,
+    ) -> Self {
+        let widget = button
+            .map(RuleWidget::Button)
+            .or_else(|| paragraph.map(RuleWidget::Text))
+            .unwrap_or(RuleWidget::Any);
+        Self {
+            common,
+            widget,
+            transitions,
+            presence,
+        }
+    }
+}
+
 #[derive(PartialEq, Eq)]
 enum RuleWidget {
     Any,
@@ -141,6 +163,21 @@ pub struct StyleSheet {
 }
 
 impl StyleSheet {
+    /// Create an empty style sheet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add or replace a class rule and return the style sheet.
+    pub fn class(
+        mut self,
+        name: impl Into<Cow<'static, str>>,
+        style: impl Into<ClassRule>,
+    ) -> Self {
+        self.set(name, style);
+        self
+    }
+
     fn next_change_order(&mut self) -> u64 {
         self.change_order = self
             .change_order

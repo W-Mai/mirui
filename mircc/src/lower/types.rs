@@ -18,6 +18,7 @@ use crate::error::CompileError;
 pub(super) enum ExprTy {
     Transition,
     Motion,
+    StyleSheet,
     Transform,
     Transform3D,
     Unit,

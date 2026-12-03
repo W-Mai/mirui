@@ -370,6 +370,22 @@ fn exec_function_inner(
                     frame.push(load_field(rt, world, entity, view, id, inst.aux)?)?;
                 }
             }
+            Op::SetupNewStyleSheet | Op::SetupAddStyleClass | Op::SetupInstallStyleSheet => {
+                let pending = rt
+                    .pending_install
+                    .as_mut()
+                    .ok_or(VmError::PermissionDenied)?;
+                match inst.op {
+                    Op::SetupNewStyleSheet => frame.push(pending.new_style_sheet()?)?,
+                    Op::SetupAddStyleClass => {
+                        let sheet = frame.pop()?;
+                        pending.add_style_class(sheet, view, inst.imm)?;
+                        frame.push(sheet)?;
+                    }
+                    Op::SetupInstallStyleSheet => pending.install_style_sheet(frame.pop()?)?,
+                    _ => unreachable!(),
+                }
+            }
             Op::SetupAddSystem | Op::SetupAddTimer => {
                 let start = frame
                     .sp

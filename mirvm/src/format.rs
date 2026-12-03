@@ -240,6 +240,9 @@ pub enum Op {
     MotionAdvance = 118,
     MotionRetire = 119,
     MotionSetMode = 120,
+    SetupNewStyleSheet = 121,
+    SetupAddStyleClass = 122, // imm: class descriptor in the blueprint section
+    SetupInstallStyleSheet = 123,
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
     MakeTransition = 86,     // aux: kind, pops duration and spring bounce
     BitNot = 83,             // pops i32 or u32 -> !a
@@ -368,6 +371,9 @@ impl Op {
             118 => Some(Self::MotionAdvance),
             119 => Some(Self::MotionRetire),
             120 => Some(Self::MotionSetMode),
+            121 => Some(Self::SetupNewStyleSheet),
+            122 => Some(Self::SetupAddStyleClass),
+            123 => Some(Self::SetupInstallStyleSheet),
             95 => Some(Self::LocalCompLoadField),
             _ => None,
         }
@@ -700,6 +706,15 @@ pub struct EventCaptures {
 /// so `mirvm` mounts widgets directly from `&[u8]` with zero intermediate AST allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlueprintOp {
+    /// Header of a class descriptor, followed by constant style operations.
+    StyleClass {
+        name_idx: u16,
+    },
+    /// A class field with no corresponding widget property opcode.
+    SetClassField {
+        field: mirui_schema::style::StyleFieldId,
+        const_idx: u16,
+    },
     AttachLocalComponent {
         type_id: u16,
         init_fn_idx: u16,
@@ -860,6 +875,8 @@ const BP_TAG_ATTACH_ENCHANT_DYNAMIC: u8 = 24;
 const BP_TAG_SET_PRESENCE: u8 = 25;
 const BP_TAG_ATTACH_LOCAL_COMPONENT: u8 = 26;
 const BP_TAG_BIND_NAMED_EVENT: u8 = 27;
+const BP_TAG_STYLE_CLASS: u8 = 28;
+const BP_TAG_SET_CLASS_FIELD: u8 = 29;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -1732,6 +1749,26 @@ impl Iterator for BlueprintIter<'_> {
             BP_TAG_SET_PRESENCE => {
                 return Some(self.read_presence().ok_or(VerifyError::InvalidBlueprint));
             }
+            BP_TAG_STYLE_CLASS => {
+                let Some(name) = self.take() else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                BlueprintOp::StyleClass {
+                    name_idx: u16::from_le_bytes(name),
+                }
+            }
+            BP_TAG_SET_CLASS_FIELD => {
+                let (Some([raw]), Some(index)) = (self.take(), self.take()) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                let Some(field) = mirui_schema::style::StyleFieldId::from_u8(raw) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                BlueprintOp::SetClassField {
+                    field,
+                    const_idx: u16::from_le_bytes(index),
+                }
+            }
             BP_TAG_END => BlueprintOp::End,
             _ => return Some(Err(VerifyError::InvalidBlueprint)),
         };
@@ -1805,6 +1842,104 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         components,
         systems,
     }
+}
+
+fn verify_style_class(
+    view: ModuleView<'_>,
+    mut stream: BlueprintIter<'_>,
+    limit: u16,
+) -> Result<(), VerifyError> {
+    use mirui_schema::prop::PropId;
+    use mirui_schema::style::StyleFieldId;
+    let invalid = VerifyError::InvalidBlueprint;
+    let Some(Ok(BlueprintOp::StyleClass { name_idx })) = stream.next() else {
+        return Err(invalid);
+    };
+    if view.get_str(name_idx).is_none() {
+        return Err(invalid);
+    }
+    for _ in 1..limit {
+        let valid = match stream.next().ok_or(invalid)?? {
+            BlueprintOp::End if stream.pos == stream.bytes.len() => return Ok(()),
+            BlueprintOp::SetConstProp { prop_id, const_idx } => {
+                view.get_const(const_idx).is_some()
+                    && matches!(
+                        PropId::from_u16(prop_id),
+                        Some(
+                            PropId::BackgroundColor
+                                | PropId::BorderColor
+                                | PropId::BorderRadius
+                                | PropId::BorderWidth
+                                | PropId::TextColor
+                                | PropId::FontSize
+                                | PropId::FontFamily
+                                | PropId::Direction
+                                | PropId::AlignItems
+                                | PropId::JustifyContent
+                                | PropId::Width
+                                | PropId::MinWidth
+                                | PropId::MaxWidth
+                                | PropId::Height
+                                | PropId::MinHeight
+                                | PropId::MaxHeight
+                                | PropId::Left
+                                | PropId::Top
+                                | PropId::RowGap
+                                | PropId::ColumnGap
+                                | PropId::ButtonNormalColor
+                                | PropId::ButtonPressedColor
+                                | PropId::TranslateX
+                                | PropId::TranslateY
+                                | PropId::ScaleX
+                                | PropId::ScaleY
+                                | PropId::RotateDeg
+                                | PropId::Opacity
+                                | PropId::Paragraph
+                        )
+                    )
+            }
+            BlueprintOp::SetClassField { field, const_idx } => {
+                view.get_const(const_idx).is_some()
+                    && matches!(
+                        field,
+                        StyleFieldId::PressedTextColor
+                            | StyleFieldId::ClipChildren
+                            | StyleFieldId::Wrap
+                            | StyleFieldId::Position
+                            | StyleFieldId::Shrink
+                    )
+            }
+            BlueprintOp::SetGapPx { .. }
+            | BlueprintOp::SetGrow { .. }
+            | BlueprintOp::SetPaddingPx { .. }
+            | BlueprintOp::SetPaddingHvPx { .. } => true,
+            BlueprintOp::SetAnimSlot {
+                slot,
+                kind_or_ease,
+                duration_ms,
+                param_raw,
+            } => {
+                mirui_schema::anim::AnimSlot::from_u8(slot).is_some()
+                    && AnimTransitionSpec {
+                        kind_or_ease,
+                        duration_ms,
+                        param_raw,
+                        pad: 0,
+                    }
+                    .is_valid()
+            }
+            BlueprintOp::SetPresence {
+                spec,
+                is_ui_layer: false,
+                ..
+            } => spec.is_valid(),
+            _ => false,
+        };
+        if !valid {
+            return Err(invalid);
+        }
+    }
+    Err(VerifyError::LimitExceeded("blueprint ops"))
 }
 
 fn verify_enchant(depth: usize, id: u16, count: u8) -> Result<(), VerifyError> {
@@ -1890,6 +2025,9 @@ fn op_stack_effect(inst: Inst) -> (u16, u16) {
         Op::BuiltinCompLoadField => (1, 1),
         Op::BuiltinCompStoreField => (2, 0),
         Op::ReadBuiltinRes | Op::ReadModelBinding => (0, 1),
+        Op::SetupNewStyleSheet => (0, 1),
+        Op::SetupAddStyleClass => (1, 1),
+        Op::SetupInstallStyleSheet => (1, 0),
         Op::SetupAddSystem | Op::SetupAddTimer => (u16::from(inst.aux), 0),
         Op::CmdInsertEnchant => (1 + u16::from(inst.aux), 0),
         Op::CmdInsertLocalComp => (1 + u16::from(inst.aux), 0),
@@ -2418,9 +2556,17 @@ pub fn verify_module<'a>(
         });
     }
     let bp_count = view.blueprint_count();
-    if bp_count > 0 {
+    let is_style_class = |index| {
+        matches!(
+            view.blueprint_stream(index)
+                .and_then(|mut stream| stream.next()),
+            Some(Ok(BlueprintOp::StyleClass { .. }))
+        )
+    };
+    if (0..bp_count).any(|index| !is_style_class(index)) {
         required_caps = required_caps.union(CapabilityMask::UI_TREE);
     }
+    let mut installers = alloc::vec![false; usize::from(fn_count)];
 
     for i in 0..view.system_count() {
         use mirui_schema::ecs::BuiltinCompId;
@@ -2462,6 +2608,7 @@ pub fn verify_module<'a>(
         {
             return Err(invalid);
         }
+        installers[usize::from(desc.fn_idx)] |= desc.install;
         let kind = desc.export_kind();
         let matching = (0..view.export_count())
             .filter_map(|i| view.get_export(i))
@@ -2596,6 +2743,12 @@ pub fn verify_module<'a>(
                         .and_then(|comp| comp.fields().get(usize::from(inst.aux)))
                         .is_some_and(|field| inst.op == Op::BuiltinCompLoadField || field.writable)
                 }
+                Op::SetupNewStyleSheet | Op::SetupInstallStyleSheet => {
+                    installers[usize::from(fn_idx)] && inst.aux == 0 && inst.imm == 0
+                }
+                Op::SetupAddStyleClass => {
+                    installers[usize::from(fn_idx)] && inst.aux == 0 && is_style_class(inst.imm)
+                }
                 Op::SetupAddSystem | Op::SetupAddTimer => {
                     view.get_system(inst.imm).is_some_and(|desc| {
                         !desc.install
@@ -2654,6 +2807,9 @@ pub fn verify_module<'a>(
                     | Op::ReadModelBinding
                     | Op::SetupAddSystem
                     | Op::SetupAddTimer
+                    | Op::SetupNewStyleSheet
+                    | Op::SetupAddStyleClass
+                    | Op::SetupInstallStyleSheet
                     | Op::ReadSelfEntity
                     | Op::EcsMissing
                     | Op::CmdInsertEnchant
@@ -2908,7 +3064,7 @@ pub fn verify_module<'a>(
                 }
                 Op::MountBlueprint => {
                     required_caps = required_caps.union(CapabilityMask::UI_TREE);
-                    if inst.imm >= bp_count {
+                    if inst.imm >= bp_count || is_style_class(inst.imm) {
                         return Err(VerifyError::BlueprintOutOfBounds {
                             fn_index: fn_idx,
                             index: inst.imm,
@@ -3072,6 +3228,11 @@ pub fn verify_module<'a>(
         let iter = view
             .blueprint_stream(bp_idx)
             .ok_or(VerifyError::InvalidBlueprint)?;
+        if is_style_class(bp_idx) {
+            verify_style_class(view, iter, limits.max_blueprint_ops)?;
+            walk_edges.push(Vec::new());
+            continue;
+        }
         let mut depth: usize = 0;
         let mut op_count: u16 = 0;
         let mut edges = Vec::new();
@@ -3084,6 +3245,9 @@ pub fn verify_module<'a>(
                 return Err(VerifyError::LimitExceeded("blueprint ops"));
             }
             match op {
+                BlueprintOp::StyleClass { .. } | BlueprintOp::SetClassField { .. } => {
+                    return Err(VerifyError::InvalidBlueprint);
+                }
                 BlueprintOp::SpawnWidget { .. } => {
                     depth = depth.saturating_add(1);
                     // Blueprint runtime parent_stack has 32 slots (slot 0 = host parent).
@@ -3305,6 +3469,7 @@ pub fn verify_module<'a>(
                     if depth == 0
                         || count_fn_idx >= fn_count
                         || item_bp_idx >= bp_count
+                        || is_style_class(item_bp_idx)
                         || var_arg_idx >= 8
                     {
                         return Err(VerifyError::InvalidBlueprint);
@@ -3878,6 +4043,14 @@ impl ModuleBuilder {
             let start = data.len();
             for op in bp {
                 match *op {
+                    BlueprintOp::StyleClass { name_idx } => {
+                        data.push(BP_TAG_STYLE_CLASS);
+                        data.extend_from_slice(&name_idx.to_le_bytes());
+                    }
+                    BlueprintOp::SetClassField { field, const_idx } => {
+                        data.extend_from_slice(&[BP_TAG_SET_CLASS_FIELD, field as u8]);
+                        data.extend_from_slice(&const_idx.to_le_bytes());
+                    }
                     BlueprintOp::SpawnWidget { widget_id } => {
                         data.push(BP_TAG_SPAWN_WIDGET);
                         data.extend_from_slice(&widget_id.to_le_bytes());
@@ -4668,6 +4841,62 @@ mod local_component_format_tests {
             assert!(matches!(
                 verify_module(&bytes, &VerifyLimits::default()),
                 Err(VerifyError::InvalidOpcode { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn style_class_descriptors_are_constant_and_install_only() {
+        let build = |install, class, operations: &[BlueprintOp]| {
+            let mut builder = ModuleBuilder::new();
+            builder.capabilities = CapabilityMask::ECS_SYSTEMS;
+            let name_idx = builder.add_str("accent");
+            let mut ops = vec![BlueprintOp::StyleClass { name_idx }];
+            ops.extend_from_slice(operations);
+            ops.push(BlueprintOp::End);
+            builder.add_blueprint(ops);
+            let function = builder.add_function(
+                "setup",
+                FunctionFlags::NONE,
+                0,
+                0,
+                1,
+                vec![
+                    Inst::op(Op::SetupNewStyleSheet),
+                    Inst::new(Op::SetupAddStyleClass, 0, class),
+                    Inst::op(Op::SetupInstallStyleSheet),
+                    Inst::op(Op::Return),
+                ],
+            );
+            builder.add_system(
+                "setup",
+                SystemDesc {
+                    fn_idx: function,
+                    install,
+                    ..SystemDesc::default()
+                },
+                0,
+            );
+            builder.encode()
+        };
+        let limits = VerifyLimits::default();
+        assert!(verify_module(&build(true, 0, &[]), &limits).is_ok());
+        for bytes in [build(false, 0, &[]), build(true, 1, &[])] {
+            assert!(matches!(
+                verify_module(&bytes, &limits),
+                Err(VerifyError::InvalidOpcode { .. })
+            ));
+        }
+        for op in [
+            BlueprintOp::SetConstProp {
+                prop_id: mirui_schema::prop::PropId::Width as u16,
+                const_idx: 0,
+            },
+            BlueprintOp::SpawnWidget { widget_id: 0 },
+        ] {
+            assert!(matches!(
+                verify_module(&build(true, 0, &[op]), &limits),
+                Err(VerifyError::InvalidBlueprint)
             ));
         }
     }

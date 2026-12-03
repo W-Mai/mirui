@@ -502,7 +502,7 @@ pub struct VmRuntime {
     pub(crate) query_cursors: Vec<Option<crate::exec::QueryCursor>>,
     ecs_call_active: bool,
     staged_commands: Vec<VmDeferredCmd>,
-    pub(crate) setup_registrations: Option<Vec<crate::scheduled::SetupRegistration>>,
+    pub(crate) pending_install: Option<crate::scheduled::PendingInstall>,
     staged_values: Vec<Val>,
     staged_strings: Option<ScratchBuf>,
     staged_arena: Option<Box<TempArena>>,
@@ -949,7 +949,7 @@ impl VmRuntime {
             query_cursors: Vec::new(),
             ecs_call_active: false,
             staged_commands: Vec::new(),
-            setup_registrations: None,
+            pending_install: None,
             staged_values: Vec::new(),
             staged_strings: None,
             staged_arena: None,
@@ -2510,6 +2510,9 @@ impl VmRuntime {
                     } else {
                         self.apply_enchant(world, view, pending, call, fuel, depth + 1)?;
                     }
+                }
+                BlueprintOp::StyleClass { .. } | BlueprintOp::SetClassField { .. } => {
+                    return Err(VmError::TypeMismatch);
                 }
                 BlueprintOp::SetPresence {
                     spec,

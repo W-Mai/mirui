@@ -160,3 +160,35 @@ fn native_and_vm_advance_render_and_retire_together() {
         );
     }
 }
+
+#[test]
+fn compiler_rejects_vm_only_animation_syntax() {
+    for role in [
+        "res!(DeltaTimeMs)",
+        "query!(Style)",
+        "model!(mut Counter)",
+        "i32",
+    ] {
+        let source = format!(
+            "#[animate(component = Pulse, export)] fn pulse(value: motion!(), other: {role}) {{}}"
+        );
+        let Err(error) = Compiler::new().compile_str(&source) else {
+            panic!("accepted animate parameter {role}");
+        };
+        assert!(
+            error.to_string().contains("#[animate] accepts only"),
+            "{error}"
+        );
+    }
+
+    let source = include_str!("fixtures/animate_parity.rs").replace("PlayMode::Once,", "");
+    let Err(error) = Compiler::new().compile_str(&source) else {
+        panic!("accepted four-argument Tween::new");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("Tween::new requires five arguments"),
+        "{error}"
+    );
+}
