@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -10,7 +11,11 @@ use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
 use mirui::ui::layout::{AlignItems, JustifyContent};
-use mirvm::{CapabilityMask, MirvmAppExt, Module, ModulePackage, ModuleResourcesPlugin, mount};
+use mirvm::{
+    CapabilityMask, MirvmAppExt, Module, ModuleId, ModulePackage, ModuleResourcesPlugin, mount,
+};
+
+use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView};
 
 mod palette;
 pub mod presets;
@@ -32,6 +37,7 @@ pub enum BundleTheme {
     Telemetry,
     TrackHud,
     MotionLab,
+    EcsLab,
 }
 
 impl BundleTheme {
@@ -39,6 +45,7 @@ impl BundleTheme {
         match raw {
             "track" => Self::TrackHud,
             "motion" => Self::MotionLab,
+            "ecs" => Self::EcsLab,
             _ => Self::Telemetry,
         }
     }
@@ -50,7 +57,9 @@ fn build_emblem_rgba(theme: BundleTheme) -> Vec<u8> {
     let cx = 11.5f32;
     let cy = 11.5f32;
     let (ar, ag, ab) = match theme {
-        BundleTheme::Telemetry | BundleTheme::MotionLab => (92u8, 114u8, 255u8),
+        BundleTheme::Telemetry | BundleTheme::MotionLab | BundleTheme::EcsLab => {
+            (92u8, 114u8, 255u8)
+        }
         BundleTheme::TrackHud => (52u8, 178u8, 84u8),
     };
     for y in 0..N {
@@ -122,7 +131,7 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
     let font = mirx::font::Font::from_mirx(BUNDLE_MONO_MIRX)
         .map_err(|err| format!("decode bundled font mirx: {err}"))?;
     let icon_path = match theme {
-        BundleTheme::Telemetry | BundleTheme::MotionLab => &BOLT_PATH,
+        BundleTheme::Telemetry | BundleTheme::MotionLab | BundleTheme::EcsLab => &BOLT_PATH,
         BundleTheme::TrackHud => &APEX_CREST_PATH,
     };
     let pulse_bytes;
@@ -153,6 +162,15 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
                 24,
                 build_emblem_rgba(BundleTheme::TrackHud),
             ),
+        BundleTheme::EcsLab => pkg
+            .with_i18n(Locale::EnUs, "ecs.title", "Signal Beacon")
+            .with_i18n(Locale::ZhCn, "ecs.title", "信号灯")
+            .with_i18n(Locale::EnUs, "ecs.beat", "Clock")
+            .with_i18n(Locale::ZhCn, "ecs.beat", "时钟")
+            .with_i18n(Locale::EnUs, "ecs.caption", "A spring shapes each pulse.")
+            .with_i18n(Locale::ZhCn, "ecs.caption", "脉冲由弹簧动效驱动。")
+            .with_i18n(Locale::EnUs, "ecs.pulse", "Send pulse")
+            .with_i18n(Locale::ZhCn, "ecs.pulse", "发送脉冲"),
         BundleTheme::MotionLab => {
             pulse_bytes = pulse_frames().map_err(|err| format!("encode pulse frames: {err:?}"))?;
             let frames = mirx::frames::FramesView::open(
@@ -181,6 +199,7 @@ fn format_capabilities(mask: CapabilityMask) -> Vec<&'static str> {
         (CapabilityMask::HOST_READ, "HOST_READ"),
         (CapabilityMask::HOST_WRITE, "HOST_WRITE"),
         (CapabilityMask::BUNDLE_ASSETS, "BUNDLE_ASSETS"),
+        (CapabilityMask::ECS_SYSTEMS, "ECS_SYSTEMS"),
     ];
     for &(flag, name) in table {
         if mask.allows(flag) {
@@ -188,6 +207,46 @@ fn format_capabilities(mask: CapabilityMask) -> Vec<&'static str> {
         }
     }
     caps
+}
+
+fn scheduled_exports(view: ModuleView<'_>) -> impl Iterator<Item = (ExportKind, &str, bool)> {
+    (0..view.export_count()).filter_map(move |index| {
+        let export = view.get_export(index)?;
+        if !matches!(
+            export.kind,
+            ExportKind::System | ExportKind::Timer | ExportKind::Install
+        ) {
+            return None;
+        }
+        let name = view.get_str(export.name_str_idx)?;
+        let desc = view.get_system(export.target_idx)?;
+        let can_autobind = desc.init_param_types[..usize::from(desc.init_param_count)]
+            .iter()
+            .all(|&tag| tag == INIT_MODEL_SLOT);
+        Some((export.kind, name, can_autobind))
+    })
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScheduleCounts {
+    pub systems: usize,
+    pub timers: usize,
+    pub installs: usize,
+}
+
+impl ScheduleCounts {
+    fn from_view(view: ModuleView<'_>) -> Self {
+        let mut counts = Self::default();
+        for (kind, _, _) in scheduled_exports(view) {
+            match kind {
+                ExportKind::System => counts.systems += 1,
+                ExportKind::Timer => counts.timers += 1,
+                ExportKind::Install => counts.installs += 1,
+                _ => {}
+            }
+        }
+        counts
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -199,6 +258,7 @@ pub struct CompileReport {
     pub fn_count: usize,
     pub blueprint_count: usize,
     pub capabilities: Vec<&'static str>,
+    pub schedule: ScheduleCounts,
     pub models: Vec<String>,
     pub composes: Vec<String>,
     pub bind_rs: String,
@@ -228,6 +288,11 @@ impl CompileReport {
             self.blueprint_count,
             self.is_reload,
             self.elapsed_ms,
+        );
+        let _ = write!(
+            out,
+            "\"systems\":{},\"timers\":{},\"installs\":{},",
+            self.schedule.systems, self.schedule.timers, self.schedule.installs,
         );
         out.push_str("\"capabilities\":");
         push_json_str_array(&mut out, &self.capabilities);
@@ -271,9 +336,9 @@ fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
-#[derive(Clone)]
 struct PendingCompile {
     mirx: Rc<RefCell<Option<Vec<u8>>>>,
+    sync: Rc<RefCell<Option<Result<ModuleId, String>>>>,
 }
 
 #[compose]
@@ -299,6 +364,8 @@ pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
     last_report: CompileReport,
     showing_fault: bool,
     reloads: u32,
+    systems: BTreeSet<String>,
+    timers: BTreeSet<String>,
 }
 
 impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
@@ -331,6 +398,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             fn_count: initial_out.summary.function_count,
             blueprint_count: initial_out.summary.blueprint_count,
             capabilities: format_capabilities(initial_out.summary.capabilities),
+            schedule: ScheduleCounts::default(),
             models: initial_out
                 .summary
                 .models
@@ -350,16 +418,32 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
 
         let pending = PendingCompile {
             mirx: Rc::new(RefCell::new(Some(initial_mirx))),
+            sync: Rc::new(RefCell::new(None)),
         };
         let loader_buf = Rc::clone(&pending.mirx);
 
-        app.add_plugin(ModuleResourcesPlugin::new().with_byte_loader(move |token| {
-            if token != "playground" {
-                return None;
-            }
-            let bytes = loader_buf.borrow().clone()?;
-            Some(Ok::<Vec<u8>, String>(bytes))
-        }));
+        let observed_sync = Rc::clone(&pending.sync);
+        app.add_plugin(
+            ModuleResourcesPlugin::new()
+                .with_byte_loader(move |token| {
+                    if token != "playground" {
+                        return None;
+                    }
+                    let bytes = loader_buf.borrow().clone()?;
+                    Some(Ok::<Vec<u8>, String>(bytes))
+                })
+                .on_sync(move |event| {
+                    if event.token == "playground" {
+                        let outcome = match &event.error {
+                            Some(error) => Err(error.clone()),
+                            None => event
+                                .module_id
+                                .ok_or_else(|| "Missing preview module".to_owned()),
+                        };
+                        *observed_sync.borrow_mut() = Some(outcome);
+                    }
+                }),
+        );
 
         let root = app.spawn_root().id();
         app.compose(root, stage_shell(String::from("playground::panel")));
@@ -372,6 +456,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             last_report: initial_report,
             showing_fault: false,
             reloads: 0,
+            systems: BTreeSet::new(),
+            timers: BTreeSet::new(),
         })
     }
 
@@ -399,6 +485,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                     fn_count: self.last_report.fn_count,
                     blueprint_count: self.last_report.blueprint_count,
                     capabilities: self.last_report.capabilities.clone(),
+                    schedule: self.last_report.schedule,
                     models: self.last_report.models.clone(),
                     composes: self.last_report.composes.clone(),
                     bind_rs: self.last_report.bind_rs.clone(),
@@ -419,6 +506,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 fn_count: compiled.summary.function_count,
                 blueprint_count: compiled.summary.blueprint_count,
                 capabilities: format_capabilities(compiled.summary.capabilities),
+                schedule: ScheduleCounts::default(),
                 models: compiled
                     .summary
                     .models
@@ -449,6 +537,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                     fn_count: self.last_report.fn_count,
                     blueprint_count: self.last_report.blueprint_count,
                     capabilities: self.last_report.capabilities.clone(),
+                    schedule: self.last_report.schedule,
                     models: self.last_report.models.clone(),
                     composes: self.last_report.composes.clone(),
                     bind_rs: compiled.bind_rs,
@@ -459,22 +548,26 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         };
 
         // Pre-verify the complete MIRX module before committing the hot reload.
-        if let Err(err) = Module::from_mirx(mirx_bytes.clone()) {
-            return CompileReport {
-                ok: false,
-                error: Some(err.to_string()),
-                mirx_bytes: self.last_report.mirx_bytes,
-                mrvm_bytes: self.last_report.mrvm_bytes,
-                fn_count: self.last_report.fn_count,
-                blueprint_count: self.last_report.blueprint_count,
-                capabilities: self.last_report.capabilities.clone(),
-                models: self.last_report.models.clone(),
-                composes: self.last_report.composes.clone(),
-                bind_rs: compiled.bind_rs,
-                is_reload: false,
-                elapsed_ms,
-            };
-        }
+        let module = match Module::from_mirx(mirx_bytes.clone()) {
+            Ok(module) => module,
+            Err(err) => {
+                return CompileReport {
+                    ok: false,
+                    error: Some(err.to_string()),
+                    mirx_bytes: self.last_report.mirx_bytes,
+                    mrvm_bytes: self.last_report.mrvm_bytes,
+                    fn_count: self.last_report.fn_count,
+                    blueprint_count: self.last_report.blueprint_count,
+                    capabilities: self.last_report.capabilities.clone(),
+                    schedule: self.last_report.schedule,
+                    models: self.last_report.models.clone(),
+                    composes: self.last_report.composes.clone(),
+                    bind_rs: compiled.bind_rs,
+                    is_reload: false,
+                    elapsed_ms,
+                };
+            }
+        };
 
         if self.showing_fault {
             self.remount_stage("playground::panel");
@@ -482,6 +575,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         }
 
         let mirx_len = mirx_bytes.len();
+        self.pending.sync.borrow_mut().take();
         *self.pending.mirx.borrow_mut() = Some(mirx_bytes);
         if let Err(err) = self.app.reload_module_token("playground") {
             return CompileReport {
@@ -492,6 +586,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 fn_count: self.last_report.fn_count,
                 blueprint_count: self.last_report.blueprint_count,
                 capabilities: self.last_report.capabilities.clone(),
+                schedule: self.last_report.schedule,
                 models: self.last_report.models.clone(),
                 composes: self.last_report.composes.clone(),
                 bind_rs: compiled.bind_rs,
@@ -500,16 +595,26 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             };
         }
         self.app.step();
+        let outcome = self
+            .pending
+            .sync
+            .borrow_mut()
+            .take()
+            .unwrap_or_else(|| Err("Preview reload did not complete".to_owned()));
+        let view = module.view().expect("verified module");
+        let is_reload = outcome.is_ok();
+        let error = outcome.and_then(|id| self.activate_exports(id, view)).err();
         self.reloads = self.reloads.saturating_add(1);
 
         let report = CompileReport {
-            ok: true,
-            error: None,
+            ok: error.is_none(),
+            error,
             mirx_bytes: mirx_len,
             mrvm_bytes: mrvm_len,
             fn_count: compiled.summary.function_count,
             blueprint_count: compiled.summary.blueprint_count,
             capabilities: format_capabilities(compiled.summary.capabilities),
+            schedule: ScheduleCounts::from_view(view),
             models: compiled
                 .summary
                 .models
@@ -523,11 +628,54 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                 .map(|c| c.name.clone())
                 .collect(),
             bind_rs: compiled.bind_rs,
-            is_reload: true,
+            is_reload,
             elapsed_ms,
         };
         self.last_report = report.clone();
         report
+    }
+
+    fn activate_exports(&mut self, id: ModuleId, view: ModuleView<'_>) -> Result<(), String> {
+        let exports = || {
+            scheduled_exports(view)
+                .filter_map(|(kind, name, can_autobind)| can_autobind.then_some((kind, name)))
+        };
+
+        // Run explicit registrations first, including private bindings and
+        // bindings with arguments. Apply style rules on every successful reload.
+        for (_, name) in exports().filter(|(kind, _)| *kind == ExportKind::Install) {
+            self.app
+                .install_module_filtered((id, name.to_owned()), |kind, name| match kind {
+                    ExportKind::System => self.systems.insert(name.to_owned()),
+                    ExportKind::Timer => self.timers.insert(name.to_owned()),
+                    _ => false,
+                })
+                .map_err(|err| format!("install {name}: {err}"))?;
+        }
+
+        // Existing preview bindings follow the module revision.
+        for (kind, name) in exports() {
+            match kind {
+                ExportKind::System if !self.systems.contains(name) => {
+                    let system = self
+                        .app
+                        .module_system((id, name.to_owned()))
+                        .map_err(|err| format!("register {name}: {err}"))?;
+                    self.app.add_system(system);
+                    self.systems.insert(name.to_owned());
+                }
+                ExportKind::Timer if !self.timers.contains(name) => {
+                    let timer = self
+                        .app
+                        .module_timer((id, name.to_owned()))
+                        .map_err(|err| format!("register {name}: {err}"))?;
+                    self.app.add_timer(timer);
+                    self.timers.insert(name.to_owned());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub fn show_fault_demo(&mut self, missing_target: &str) {
@@ -655,6 +803,133 @@ mod tests {
         let components = app.world.get::<VmLocalComponents>(entity).unwrap();
         assert!(components.get(id, 0).is_none());
         assert!(components.get(id, 1).is_none());
+    }
+
+    #[test]
+    fn ecs_lab_runs_and_rebinds_across_preview_reloads() {
+        use mirui::input::event::gesture::GestureEvent;
+        use mirui::ui::Style;
+        use mirui::ui::widgets::drop_shadow::DropShadow;
+        use mirvm::VmLocalComponents;
+
+        let mut host = PlaygroundHost::new(App::headless(380, 280), true).unwrap();
+        host.app.add_resource(MonoClock::manual(0));
+        let reload = |host: &mut PlaygroundHost<_, _>, source, theme| {
+            let report = host.compile_and_reload(source, theme, 0.0);
+            assert!(report.ok, "{:?}", report.error);
+            report
+        };
+        let tick = |host: &mut PlaygroundHost<_, _>, ms| {
+            host.app
+                .world
+                .resource_mut::<MonoClock>()
+                .unwrap()
+                .advance_ms(ms);
+            host.app.step();
+        };
+        let field = |host: &PlaygroundHost<_, _>, name, index| {
+            let entity = host.app.world.find_by_id(name).unwrap();
+            host.app.world.get::<VmLocalComponents>(entity).unwrap().0[0]
+                .fields
+                .as_slice()[index]
+        };
+        let radius = |host: &PlaygroundHost<_, _>| {
+            let card = host.app.world.find_by_id("beacon-card").unwrap();
+            host.app.world.get::<Style>(card).unwrap().border_radius
+        };
+        let module = host.app.module_id("playground").unwrap();
+        let report = reload(&mut host, presets::ECS_LAB, BundleTheme::EcsLab);
+        assert!(report.capabilities.contains(&"ECS_SYSTEMS"));
+        assert_eq!(
+            (
+                report.schedule.systems,
+                report.schedule.timers,
+                report.schedule.installs
+            ),
+            (2, 1, 1)
+        );
+        tick(&mut host, 16);
+        assert_eq!(radius(&host), Fixed::from_int(14));
+        assert_eq!(field(&host, "beacon", 1), Val::i32(1));
+        assert_eq!(host.app.world.query::<DropShadow>().iter().count(), 1);
+
+        let beacon = host.app.world.find_by_id("beacon").unwrap();
+        for _ in 0..24 {
+            tick(&mut host, 16);
+        }
+        let width = host.app.world.get::<Style>(beacon).unwrap().layout.width;
+        assert!(matches!(width, Dimension::Px(width) if width > Fixed::from_int(100)));
+        mirui::__macro_support::dispatch_entity_gesture(
+            &mut host.app.world,
+            &GestureEvent::Tap {
+                x: Fixed::ONE,
+                y: Fixed::ONE,
+                target: beacon,
+            },
+            1,
+        )
+        .unwrap();
+        tick(&mut host, 16);
+        assert_eq!(field(&host, "beacon", 1), Val::i32(2));
+
+        reload(&mut host, presets::ECS_LAB, BundleTheme::EcsLab);
+        let updated = presets::ECS_LAB.replace("border_radius: 14", "border_radius: 19");
+        reload(&mut host, updated.as_str(), BundleTheme::EcsLab);
+        let elapsed = field(&host, "beacon", 0).as_i32().unwrap();
+        let beats = field(&host, "beat", 0).as_i32().unwrap();
+        tick(&mut host, 16);
+        assert_eq!(radius(&host), Fixed::from_int(19));
+        assert_eq!(field(&host, "beacon", 0), Val::i32(elapsed + 16));
+        for _ in 0..15 {
+            tick(&mut host, 16);
+        }
+        assert_eq!(field(&host, "beat", 0), Val::i32(beats + 1));
+
+        let extended = format!(
+            r#"{updated}
+            #[system(export)]
+            fn new_system(rows: query!(Entity, mut Beacon)) {{
+                for (_, beacon) in rows {{
+                    beacon.pulses = beacon.pulses + 10;
+                }}
+            }}
+            #[timer(every = 16, export)]
+            fn new_timer(rows: query!(Entity, mut Beat)) {{
+                for (_, beat) in rows {{
+                    beat.count = beat.count + 100;
+                }}
+            }}
+        "#
+        );
+        reload(&mut host, extended.as_str(), BundleTheme::EcsLab);
+        let pulses = field(&host, "beacon", 1).as_i32().unwrap();
+        let beats = field(&host, "beat", 0).as_i32().unwrap();
+        tick(&mut host, 16);
+        assert_eq!(field(&host, "beacon", 1), Val::i32(pulses + 10));
+        tick(&mut host, 16);
+        assert_eq!(field(&host, "beat", 0), Val::i32(beats + 100));
+
+        for (source, theme) in [
+            (presets::TELEMETRY_HUD, BundleTheme::Telemetry),
+            (presets::ECS_LAB, BundleTheme::EcsLab),
+            (presets::MOTION_LAB, BundleTheme::MotionLab),
+            (presets::ECS_LAB, BundleTheme::EcsLab),
+        ] {
+            reload(&mut host, source, theme);
+            tick(&mut host, 16);
+            assert_eq!(host.app.module_id("playground"), Some(module));
+        }
+        assert_eq!(field(&host, "beacon", 1), Val::i32(1));
+
+        for dark in [true, false] {
+            host.set_dark(dark);
+            for (zh, title) in [(false, "Signal Beacon"), (true, "信号灯")] {
+                host.set_locale(zh);
+                let labels = collect_texts(&host.app.world, host.root);
+                assert!(labels.iter().any(|label| label == title));
+                assert!(host.app.snapshot().unwrap().is_some());
+            }
+        }
     }
 
     #[test]

@@ -59,8 +59,8 @@ impl From<ModuleId> for InstallSpec {
 }
 
 enum SetupRegistration {
-    System(System),
-    Timer(Timer),
+    System(Rc<DynamicBinding>, System),
+    Timer(Rc<DynamicBinding>, Timer),
     StyleSheet(StyleSheet),
 }
 
@@ -541,7 +541,12 @@ impl VmRuntime {
         world: &mut World,
         spec: impl Into<SystemExtractSpec>,
     ) -> Result<System, VmError> {
-        DynamicBinding::extract(world, spec.into(), ExportKind::System)?.into_system(world)
+        Rc::new(DynamicBinding::extract(
+            world,
+            spec.into(),
+            ExportKind::System,
+        )?)
+        .into_system(world)
     }
 
     /// Extract an exported VM timer for installation with the native timer scheduler.
@@ -549,14 +554,18 @@ impl VmRuntime {
         world: &mut World,
         spec: impl Into<SystemExtractSpec>,
     ) -> Result<Timer, VmError> {
-        DynamicBinding::extract(world, spec.into(), ExportKind::Timer)?.into_timer(world)
+        Rc::new(DynamicBinding::extract(
+            world,
+            spec.into(),
+            ExportKind::Timer,
+        )?)
+        .into_timer(world)
     }
 }
 
 impl DynamicBinding {
-    fn into_system(self, world: &World) -> Result<System, VmError> {
-        let binding = Rc::new(self);
-        let slot = binding
+    fn into_system(self: Rc<Self>, world: &World) -> Result<System, VmError> {
+        let slot = self
             .resolved
             .get()
             .and_then(|r| r.desc.system_slot())
@@ -566,20 +575,19 @@ impl DynamicBinding {
             slot,
             world,
             Rc::new(move |world, commands| {
-                binding.tick(world, None, commands);
+                self.tick(world, None, commands);
                 Ok::<(), CommandError>(())
             }),
         ))
     }
 
-    fn into_timer(self, world: &World) -> Result<Timer, VmError> {
-        let binding = Rc::new(self);
-        let schedule = binding.schedule.timer().ok_or(VmError::TypeMismatch)?;
+    fn into_timer(self: Rc<Self>, world: &World) -> Result<Timer, VmError> {
+        let schedule = self.schedule.timer().ok_or(VmError::TypeMismatch)?;
         Ok(dynamic_world_timer(
             schedule,
             world,
             Rc::new(move |world, entity, commands| {
-                binding.tick(world, Some(entity), commands);
+                self.tick(world, Some(entity), commands);
                 Ok(())
             }),
         ))
@@ -744,7 +752,7 @@ impl VmRuntime {
         let mut supplied = [Val::UNIT; 8];
         supplied[..args.len()].copy_from_slice(args);
         let signature = lookup(view, name, kind, true)?.1;
-        let binding = DynamicBinding::from_desc(
+        let binding = Rc::new(DynamicBinding::from_desc(
             self,
             position,
             Cow::Owned(name.into()),
@@ -753,11 +761,13 @@ impl VmRuntime {
             signature,
             supplied,
             args.len() as u8,
-        )?;
+        )?);
         let registration = if desc.timer {
-            SetupRegistration::Timer(binding.into_timer(world)?)
+            let timer = Rc::clone(&binding).into_timer(world)?;
+            SetupRegistration::Timer(binding, timer)
         } else {
-            SetupRegistration::System(binding.into_system(world)?)
+            let system = Rc::clone(&binding).into_system(world)?;
+            SetupRegistration::System(binding, system)
         };
         self.pending_install
             .as_mut()
@@ -771,6 +781,7 @@ impl VmRuntime {
 pub(crate) fn install_module<B: mirui::surface::Surface, F: mirui::app::RendererFactory<B>>(
     app: &mut mirui::app::App<B, F>,
     spec: InstallSpec,
+    mut register: impl FnMut(ExportKind, &str) -> bool,
 ) -> Result<(), VmError> {
     let binding = DynamicBinding::extract(
         &mut app.world,
@@ -798,11 +809,15 @@ pub(crate) fn install_module<B: mirui::surface::Surface, F: mirui::app::Renderer
         app.install(|setup| {
             for registration in registrations {
                 match registration {
-                    SetupRegistration::System(system) => {
-                        setup.add_system(system);
+                    SetupRegistration::System(binding, system) => {
+                        if register(ExportKind::System, &binding.name) {
+                            setup.add_system(system);
+                        }
                     }
-                    SetupRegistration::Timer(timer) => {
-                        setup.add_timer(timer);
+                    SetupRegistration::Timer(binding, timer) => {
+                        if register(ExportKind::Timer, &binding.name) {
+                            setup.add_timer(timer);
+                        }
                     }
                     SetupRegistration::StyleSheet(sheet) => {
                         setup.with_style_sheet(sheet);

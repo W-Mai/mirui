@@ -23,12 +23,12 @@ use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
 use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
 use mirui::ui::widgets::{Button, Text};
-use mirvm::{Module, ModulePackage, ModuleResourcesPlugin, ModuleSyncEvent, mount};
+use mirvm::{MirvmAppExt, Module, ModulePackage, ModuleResourcesPlugin, ModuleSyncEvent, mount};
 
 #[path = "mirvm_hot_reload/panel.rs"]
 mod panel;
 
-use panel::panel as aot_panel;
+use panel::panel_view as aot_panel;
 
 const VIEWPORT: (u16, u16) = (760, 468);
 const EMBEDDED_STUDIO_FONT_MIRX: &[u8] =
@@ -87,267 +87,6 @@ const DOCK_BTN_SUBTLE: StylePreset<Button> = style! {
     border_radius: 8,
     font_size: 11,
 };
-
-const TRACK_HUD_VARIANT_SRC: &str = r#"
-    const PANEL_CARD: StylePreset = style! {
-        padding: 14,
-        gap: 12,
-        bg_color: ColorToken::Surface,
-        border: (ColorToken::Primary, 1),
-        border_radius: 10,
-    };
-
-    const GAUGE_WELL: StylePreset = style! {
-        padding: 4,
-        bg_color: ColorToken::SurfaceVariant,
-        border: (ColorToken::Outline, 1),
-        border_radius: 7,
-    };
-
-    const BTN_PRIMARY: StylePreset<Button> = style! {
-        normal_color: ColorToken::Primary,
-        pressed_color: ColorToken::Secondary,
-        text_color: ColorToken::OnPrimary,
-        border_radius: 8,
-        font_size: 11,
-    };
-
-    const BTN_NEUTRAL: StylePreset<Button> = style! {
-        normal_color: ColorToken::SurfaceVariant,
-        pressed_color: ColorToken::Outline,
-        text_color: ColorToken::OnSurface,
-        border: (ColorToken::Outline, 1),
-        border_radius: 8,
-        font_size: 11,
-    };
-
-    const BTN_GHOST: StylePreset<Button> = style! {
-        normal_color: ColorToken::Surface,
-        pressed_color: ColorToken::SurfaceVariant,
-        text_color: ColorToken::OnSurfaceVariant,
-        border: (ColorToken::Outline, 1),
-        border_radius: 8,
-        font_size: 11,
-    };
-
-    const BUNDLE_STRIP: StylePreset = style! {
-        padding: Padding::hv_px(12, 8),
-        bg_color: ColorToken::SurfaceVariant,
-        border: (ColorToken::Outline, 1),
-        border_radius: 12,
-        align: AlignItems::Center,
-        justify: JustifyContent::SpaceBetween,
-    };
-
-    const ASSET_CHIP: StylePreset = style! {
-        height: 28,
-        padding: Padding::hv_px(10, 0),
-        gap: 8,
-        bg_color: ColorToken::Surface,
-        border: (ColorToken::Outline, 1),
-        border_radius: 8,
-        align: AlignItems::Center,
-    };
-
-    pub enum DriveMode {
-        Eco,
-        Sport,
-        Boost,
-    }
-
-    #[model(export)]
-    pub struct Telemetry {
-        #[observe]
-        pub rpm: i32,
-        #[observe]
-        pub mode: DriveMode,
-        #[observe]
-        pub alert_open: bool,
-    }
-
-    #[model]
-    impl Telemetry {
-        pub fn new() -> Self {
-            Self { rpm: 4800, mode: DriveMode::Sport, alert_open: false }
-        }
-        pub fn rev(&mut self, delta: i32) {
-            let bonus = match self.mode {
-                DriveMode::Eco => 0,
-                DriveMode::Sport => 350,
-                DriveMode::Boost => 700,
-            };
-            self.rpm = (self.rpm + delta + bonus).clamp(800, 9000);
-        }
-        pub fn cycle_mode(&mut self) {
-            self.mode = match self.mode {
-                DriveMode::Eco => DriveMode::Sport,
-                DriveMode::Sport => DriveMode::Boost,
-                DriveMode::Boost => DriveMode::Eco,
-            };
-        }
-        pub fn toggle_alert(&mut self) {
-            self.alert_open = !self.alert_open;
-        }
-
-        pub fn reset(&mut self) {
-            self.rpm = 3000;
-            self.mode = DriveMode::Sport;
-        }
-    }
-
-    #[compose(export)]
-    pub fn panel(state: model!(Telemetry)) -> Entity {
-        ui! {
-            Column (style: PANEL_CARD, width: Dimension::FULL, height: 224, container: true) {
-                Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
-                    Row (gap: 8, align: AlignItems::Center) {
-                        Image (src: "track_emblem", frame: (22, 22))
-                        Column (gap: 1) {
-                            Text (
-                                font_size: 14,
-                                text_color: ColorToken::OnSurface,
-                                t!("track.banner")
-                            )
-                            Text (
-                                font_size: 10,
-                                text_color: ColorToken::Primary,
-                                "HOT-SWAPPED | STATE KEPT"
-                            )
-                        }
-                    }
-                    Row (
-                        padding: Padding::hv(9, 3),
-                        gap: 5,
-                        border_radius: 10,
-                        align: AlignItems::Center,
-                        bg_color: ColorToken::SurfaceVariant,
-                        border: (ColorToken::Primary, 1)
-                    ) {
-                        Column (
-                            frame: (6, 6),
-                            border_radius: 3,
-                            bg_color: ColorToken::Success
-                        )
-                        Text (
-                            capacity: 16,
-                            font_size: 10,
-                            text_color: ColorToken::OnSurface,
-                            ${
-                                match state.mode() {
-                                    DriveMode::Eco => "CRUISE",
-                                    DriveMode::Sport => "ATTACK",
-                                    DriveMode::Boost => "OVERDRIVE",
-                                }
-                            }
-                        )
-                    }
-                }
-                Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
-                    Row (gap: 6, align: AlignItems::FlexEnd) {
-                        Text (
-                            capacity: 12,
-                            font_size: @width { if width < Fixed::from_int(310) { 26_u16 } else { 34_u16 } },
-                            text_color: ColorToken::OnSurface,
-                            ${ format_args!("{:04}", state.rpm()) }
-                        )
-                        Text (
-                            font_size: 11,
-                            text_color: ColorToken::OnSurfaceVariant,
-                            "RPM"
-                        )
-                    }
-                    Column (gap: 3, align: AlignItems::FlexEnd) {
-                        Text (
-                            capacity: 24,
-                            font_size: 11,
-                            text_color: ColorToken::OnSurface,
-                            ${ format_args!("LOAD  {:.1}%", Fixed::from_int(state.rpm()) / Fixed::from_int(90)) }
-                        )
-                        Text (
-                            capacity: 24,
-                            font_size: 11,
-                            text_color: ColorToken::OnSurfaceVariant,
-                            ${ format_args!("HEX   0x{:04X}", state.rpm()) }
-                        )
-                    }
-                }
-                Column (style: GAUGE_WELL, width: Dimension::FULL, height: 24) {
-                    Row (width: Dimension::FULL, gap: 3, padding: @width { if width < Fixed::from_int(310) { Padding::px(0) } else { Padding::hv_px(2, 0) } }, align: AlignItems::Center) {
-                        walk 0..14 with idx {
-                            Column (
-                                grow: 1,
-                                height: 14,
-                                animate: (bg_color = SNAPPY, border_radius = SMOOTH),
-                                border_radius: ${ if state.rpm() >= (idx + 1) * 600 { 3 } else { 1 } },
-                                bg_color: ${
-                                    if state.rpm() >= (idx + 1) * 600 {
-                                        if idx >= 10 { ColorToken::Error } else { ColorToken::Success }
-                                    } else {
-                                        ColorToken::Surface
-                                    }
-                                }
-                            )
-                        }
-                    }
-                }
-                Row (width: Dimension::FULL, gap: 8) {
-                    Button (style: BTN_PRIMARY, grow: 1.25, height: 30, capacity: 16, "+600 REV") on Tap { state.rev(600); }
-                    Button (style: BTN_NEUTRAL, grow: 1, height: 30, capacity: 12, "Map") on Tap { state.cycle_mode(); }
-                    Button (style: BTN_GHOST, grow: 1, height: 30, capacity: 12, "Zero") on Tap { state.reset(); }
-                }
-                Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
-                    Button (style: BTN_NEUTRAL, frame: (92, 24), "Alert") on Tap { state.toggle_alert(); }
-                    Stack (grow: 1, height: 24) {
-                        if ${ state.alert_open() } {
-                            View (
-                                    width: Dimension::FULL,
-                                height: 24,
-                                padding: Padding::hv_px(8, 3),
-                                bg_color: ColorToken::SurfaceVariant,
-                                border_radius: 6,
-                                enter: SNAPPY.slide_px(0, 10).fade(),
-                                exit: INTERACTIVE.fade()
-                            ) [OffscreenRender::new()] {
-                                Text (font_size: 11, "Signal above threshold")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[compose(export)]
-    pub fn bundle_strip() -> Entity {
-        ui! {
-            Row (style: BUNDLE_STRIP, frame: (724, 48)) {
-                Row (style: ASSET_CHIP) {
-                    Image (src: "track_emblem", frame: (18, 18))
-                    Text (font_size: 11, text_color: ColorToken::OnSurface, "IMG Track 24x24")
-                }
-                Row (style: ASSET_CHIP) {
-                    Image (src: "bolt_vec", frame: (18, 18), color: ColorToken::Success)
-                    Text (font_size: 11, text_color: ColorToken::OnSurface, "VEC Apex Crest")
-                }
-                Row (style: ASSET_CHIP) {
-                    Text (
-                        font: FontToken::custom("hud_mono"),
-                        font_size: 10,
-                        text_color: ColorToken::OnSurface,
-                        "FONT hud_mono"
-                    )
-                }
-                Row (style: ASSET_CHIP) {
-                    Text (
-                        font_size: 11,
-                        text_color: ColorToken::OnSurfaceVariant,
-                        t!("bundle.tag")
-                    )
-                }
-            }
-        }
-    }
-"#;
 
 #[derive(Clone, Copy)]
 enum BundleTheme {
@@ -449,6 +188,8 @@ struct StudioStatus {
     has_error: bool,
     #[observe]
     message: String,
+    #[observe]
+    track: bool,
 }
 
 #[model]
@@ -459,10 +200,11 @@ impl StudioStatus {
             mirx_bytes: 0,
             has_error: false,
             message: String::from("Live | 0 reloads"),
+            track: false,
         }
     }
 
-    fn record_sync(&mut self, event: &ModuleSyncEvent, show_reload_timing: bool) {
+    fn record_sync(&mut self, event: &ModuleSyncEvent, show_reload_timing: bool, track: bool) {
         if let Some(err) = &event.error {
             self.has_error = true;
             let end = err.char_indices().nth(24).map_or(err.len(), |(idx, _)| idx);
@@ -473,6 +215,7 @@ impl StudioStatus {
             self.mirx_bytes = event.mirx_len as u32;
         }
         self.has_error = false;
+        self.track = track;
         if event.is_reload {
             self.reloads = self.reloads.saturating_add(1);
             self.message = format!("Swapped #{}", self.reloads);
@@ -542,7 +285,14 @@ impl ActiveSource {
             }
             SwapAction::TrackHudVariant => {
                 let out = compiler
-                    .compile_str(TRACK_HUD_VARIANT_SRC)
+                    .compile_str(
+                        &std::fs::read_to_string(&source_path)
+                            .map_err(|err| err.to_string())?
+                            .replace(
+                                "const TRACK_HUD: bool = false;",
+                                "const TRACK_HUD: bool = true;",
+                            ),
+                    )
                     .map_err(|err| err.to_string())?;
                 package_bundle(out.mrvm_bytes, BundleTheme::TrackHud)
             }
@@ -690,7 +440,11 @@ fn studio_shell(status: model!(StudioStatus), aot_telemetry: model!(panel::Telem
                             "rustc + mirui-macros"
                         )
                     }
-                    aot_panel (aot_telemetry)
+                    if ${ status.track() } {
+                        aot_panel (aot_telemetry, true)
+                    } else {
+                        aot_panel (aot_telemetry, false)
+                    }
                 }
                 Column (style: PANE_FRAME, width: 355) {
                     Row (
@@ -737,6 +491,7 @@ fn setup_demo<B: Surface, F: RendererFactory<B>>(
     show_reload_timing: bool,
 ) -> (Entity, ActiveSource, TelemetryHandle) {
     showcase_theme::install(app);
+    app.install(panel::setup);
 
     let source = ActiveSource::new(SwapAction::DefaultFromDisk);
     app.add_resource(source.clone());
@@ -746,18 +501,30 @@ fn setup_demo<B: Surface, F: RendererFactory<B>>(
 
     let loader_source = source.clone();
     let status_for_sync = status.clone();
+    let source_for_sync = source.clone();
     app.add_plugin(
         ModuleResourcesPlugin::new()
             .with_byte_loader(move |token| {
                 (token == "telemetry_panel").then(|| loader_source.compile())
             })
             .watch_file("telemetry_panel", panel_source_path())
-            .on_sync(move |event| status_for_sync.record_sync(event, show_reload_timing)),
+            .on_sync(move |event| {
+                if let Some(error) = &event.error {
+                    eprintln!("telemetry module: {error}");
+                }
+                let track = matches!(source_for_sync.action.get(), SwapAction::TrackHudVariant);
+                status_for_sync.record_sync(event, show_reload_timing, track);
+            }),
     );
 
     let root = app.spawn_root().id();
     app.compose(root, register_studio_fonts());
     app.compose(root, studio_shell(status, aot_telemetry.clone()));
+    let module = app
+        .module_id("telemetry_panel")
+        .expect("load telemetry module");
+    app.install_module(module)
+        .expect("install telemetry module");
     (root, source, aot_telemetry)
 }
 
@@ -788,14 +555,17 @@ fn main() {
 }
 
 #[cfg(feature = "snapshot")]
-fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
-    use mirvm::{MirvmAppExt, Val};
+fn prepare_snapshot<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    track_variant: bool,
+    light_theme: bool,
+) {
+    use mirvm::Val;
 
-    let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
     app.with_default_widgets();
     app.with_default_systems();
     app.world.insert_resource(MonoClock::manual(0));
-    let (_root, source, _) = setup_demo(&mut app, false);
+    let (_root, source, native) = setup_demo(app, false);
     if light_theme {
         app.set_theme(showcase_theme::LIGHT_ID)
             .expect("switch to showcase-light");
@@ -815,10 +585,22 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
         let slot_id = app
             .module_model_slot(vm_module_id, "Telemetry")
             .expect("Telemetry slot");
-        app.call_model_method(vm_module_id, slot_id, "rev", &[Val::i32(600)])
-            .expect("rev telemetry 1");
-        app.call_model_method(vm_module_id, slot_id, "rev", &[Val::i32(600)])
-            .expect("rev telemetry 2");
+        native.rev(600, true);
+        app.call_model_method(
+            vm_module_id,
+            slot_id,
+            "rev",
+            &[Val::i32(600), Val::bool(true)],
+        )
+        .expect("rev telemetry 1");
+        native.rev(600, true);
+        app.call_model_method(
+            vm_module_id,
+            slot_id,
+            "rev",
+            &[Val::i32(600), Val::bool(true)],
+        )
+        .expect("rev telemetry 2");
         app.step();
     }
 
@@ -829,11 +611,18 @@ fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
             .advance_ms(16);
         app.step();
     }
+}
+
+#[cfg(feature = "snapshot")]
+fn render_snapshot(out_path: &Path, track_variant: bool, light_theme: bool) {
+    let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
+    prepare_snapshot(&mut app, track_variant, light_theme);
     let texture = app
         .snapshot()
         .expect("snapshot render")
         .expect("root present");
     let pixels = texture.pixels().expect("pixels").expect("cpu pixels");
+
     if let Some(parent) = out_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -855,10 +644,46 @@ fn render_snapshot(_out_path: &Path, _track_variant: bool, _light_theme: bool) {
 
 #[cfg(all(test, feature = "snapshot"))]
 #[test]
+fn both_panes_render_identically_in_each_variant_and_theme() {
+    for track in [false, true] {
+        for light in [false, true] {
+            let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
+            prepare_snapshot(&mut app, track, light);
+            let texture = app.snapshot().unwrap().unwrap();
+            let pixels = texture.pixels().unwrap().unwrap();
+            use mirui::ui::{ComputedRect, branch::is_hidden_in_tree, widgets::TransformOrigin};
+            let panels: Vec<_> = app
+                .world
+                .query::<TransformOrigin>()
+                .iter()
+                .filter(|(entity, _)| !is_hidden_in_tree(&app.world, *entity))
+                .map(|(entity, _)| app.world.get::<ComputedRect>(entity).unwrap().0)
+                .collect();
+            assert_eq!(panels.len(), 2, "one visible panel per implementation");
+            let [a, b] = [panels[0], panels[1]];
+            assert_eq!((a.w, a.h, a.y), (b.w, b.h, b.y), "panel geometry");
+            let bytes = pixels.bytes();
+            let stride = pixels.stride();
+            let width = a.w.round().to_int() as usize * 4;
+            let ay = a.y.round().to_int() as usize;
+            let ax = a.x.round().to_int() as usize * 4;
+            let bx = b.x.round().to_int() as usize * 4;
+            for y in ay..ay + a.h.round().to_int() as usize {
+                let row = y * stride;
+                assert!(
+                    bytes[row + ax..row + ax + width] == bytes[row + bx..row + bx + width],
+                    "AOT and VM panels differ at row {y}, track={track}, light={light} ({a:?} vs {b:?})"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "snapshot"))]
+#[test]
 fn both_panes_enter_and_exit_with_either_module() {
     use mirui::anim::is_exiting;
     use mirui::ui::{OffscreenRender, branch::is_hidden_in_tree};
-    use mirvm::MirvmAppExt;
 
     for track in [false, true] {
         let mut app = App::headless(VIEWPORT.0, VIEWPORT.1);
@@ -878,6 +703,10 @@ fn both_panes_enter_and_exit_with_either_module() {
             .query::<OffscreenRender>()
             .iter()
             .map(|(entity, _)| entity)
+            .filter(|&entity| {
+                let parent = app.world.get::<mirui::ui::Parent>(entity).unwrap().0;
+                !is_hidden_in_tree(&app.world, parent)
+            })
             .collect();
         assert_eq!(cards.len(), 2, "one presence card in each pane");
         assert!(

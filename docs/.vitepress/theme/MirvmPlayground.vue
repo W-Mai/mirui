@@ -41,6 +41,15 @@ const PRESETS = [
     code: sourceByName.MOTION_LAB,
   },
   {
+    id: 'ecs',
+    theme: 'ecs',
+    en: 'ECS Lab',
+    zh: 'ECS 实验室',
+    tipEn: 'Tap the beacon or Send pulse to fire the spring. Edit the setup class to restyle the card.',
+    tipZh: '点击信号灯或「发送脉冲」触发弹簧动效。编辑 setup 中的样式类可调整卡片外观。',
+    code: sourceByName.ECS_LAB,
+  },
+  {
     id: 'counter',
     theme: 'telemetry',
     en: 'Minimal Counter',
@@ -228,6 +237,9 @@ const report = ref({
   mrvm_bytes: 0,
   fn_count: 0,
   blueprint_count: 0,
+  systems: 0,
+  timers: 0,
+  installs: 0,
   capabilities: [],
   models: [],
   composes: [],
@@ -848,6 +860,11 @@ onBeforeUnmount(() => {
               <span class="mv-stat-k">{{ zh ? '编译耗时' : 'Compile time' }}</span>
               <strong class="mv-stat-v">{{ Number(report.elapsed_ms || 0).toFixed(1) }} ms</strong>
             </div>
+          </div>
+
+          <div v-if="report.systems || report.timers || report.installs" class="mv-inspect-block">
+            <span class="mv-stat-k">{{ zh ? '系统 / 定时器 / 安装函数' : 'Systems / Timers / Installers' }}</span>
+            <strong class="mv-stat-v">{{ report.systems }} / {{ report.timers }} / {{ report.installs }}</strong>
           </div>
 
           <div class="mv-inspect-block">

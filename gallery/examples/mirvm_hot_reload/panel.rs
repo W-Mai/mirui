@@ -9,7 +9,7 @@ use mirui::render::font::FontToken;
 use mirui::t;
 use mirui::ui::OffscreenRender;
 use mirui::ui::layout::{AlignItems, JustifyContent, Padding};
-use mirui::ui::widgets::{Button, Image, Text};
+use mirui::ui::widgets::{Button, Image, Text, TransformOrigin};
 
 const PANEL_CARD: StylePreset = style! {
     padding: 14,
@@ -106,11 +106,23 @@ impl Telemetry {
         }
     }
 
-    pub fn rev(&mut self, delta: i32) {
+    pub fn rev(&mut self, delta: i32, track: bool) {
         let bonus = match self.mode {
             DriveMode::Eco => 0,
-            DriveMode::Sport => 300,
-            DriveMode::Boost => 600,
+            DriveMode::Sport => {
+                if track {
+                    350
+                } else {
+                    300
+                }
+            }
+            DriveMode::Boost => {
+                if track {
+                    700
+                } else {
+                    600
+                }
+            }
         };
         self.rpm = (self.rpm + delta + bonus).clamp(800, 9000);
     }
@@ -127,29 +139,69 @@ impl Telemetry {
         self.alert_open = !self.alert_open;
     }
 
-    pub fn reset(&mut self) {
-        self.rpm = 2400;
-        self.mode = DriveMode::Eco;
+    pub fn reset(&mut self, track: bool) {
+        self.rpm = if track { 3000 } else { 2400 };
+        self.mode = if track {
+            DriveMode::Sport
+        } else {
+            DriveMode::Eco
+        };
     }
+}
+
+// The host compiles the track variant with this default enabled.
+const TRACK_HUD: bool = false;
+
+#[component]
+struct IndicatorStart;
+
+#[system(export)]
+fn start_indicator(rows: query!(Entity, IndicatorStart), commands: commands!()) {
+    for (entity, _) in rows {
+        commands.insert(
+            entity,
+            IndicatorSweep(SNAPPY.motion(Fixed::from_int(6), Fixed::from_int(16))),
+        );
+        commands.remove::<IndicatorStart>(entity);
+    }
+}
+
+#[animate(component = IndicatorSweep, export)]
+fn sweep_indicator(value: motion!(), style: component!(mut Style)) {
+    style.layout.width = Dimension::Px(value);
+}
+
+#[install(export)]
+pub fn setup(app: &mut Setup<'_>) {
+    app.with_style_sheet(StyleSheet::new().class("telemetry-indicator", style!(border_radius: 3)));
+    app.add_system(start_indicator::system());
+    app.add_system(IndicatorSweep::system());
 }
 
 #[compose(export)]
 pub fn panel(state: model!(Telemetry)) -> Entity {
     ui! {
-        Column (style: PANEL_CARD, width: Dimension::FULL, height: 224, container: true) {
+        panel_view (state, TRACK_HUD)
+    }
+}
+
+#[compose]
+pub fn panel_view(state: model!(Telemetry), track: bool) -> Entity {
+    ui! {
+        Column (style: PANEL_CARD, width: Dimension::FULL, height: 224, container: true) [TransformOrigin::CENTRE] {
             Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                 Row (gap: 8, align: AlignItems::Center) {
-                    Image (src: "emblem_img", frame: (22, 22))
+                    Image (src: if track { "track_emblem" } else { "emblem_img" }, frame: (22, 22))
                     Column (gap: 1) {
-                        Text (
-                            font_size: 14,
-                            text_color: ColorToken::OnSurface,
-                            t!("hud.banner")
-                        )
+                        if ${ track } {
+                            Text (font_size: 14, text_color: ColorToken::OnSurface, t!("track.banner"))
+                        } else {
+                            Text (font_size: 14, text_color: ColorToken::OnSurface, t!("hud.banner"))
+                        }
                         Text (
                             font_size: 10,
                             text_color: ColorToken::OnSurfaceVariant,
-                            "ECU | CAN-FD 500K"
+                            if track { "TRACK | CAN-FD 500K" } else { "ECU | CAN-FD 500K" }
                         )
                     }
                 }
@@ -163,7 +215,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 ) {
                     Column (
                         frame: (6, 6),
-                        border_radius: 3,
+                        class: "telemetry-indicator",
                         bg_color: ${
                             match state.mode() {
                                 DriveMode::Eco => ColorToken::Success,
@@ -171,16 +223,16 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                                 DriveMode::Boost => ColorToken::Error,
                             }
                         }
-                    )
+                    ) [IndicatorStart]
                     Text (
-                        capacity: 12,
+                        capacity: 16,
                         font_size: 10,
                         text_color: ColorToken::OnSurface,
                         ${
                             match state.mode() {
-                                DriveMode::Eco => "ECO",
-                                DriveMode::Sport => "SPORT",
-                                DriveMode::Boost => "BOOST",
+                                DriveMode::Eco => if track { "CRUISE" } else { "ECO" },
+                                DriveMode::Sport => if track { "ATTACK" } else { "SPORT" },
+                                DriveMode::Boost => if track { "OVERDRIVE" } else { "BOOST" },
                             }
                         }
                     )
@@ -200,23 +252,40 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                         "RPM"
                     )
                 }
-                Column (gap: 3, align: AlignItems::FlexEnd) {
-                    Text (
-                        capacity: 20,
-                        font_size: 11,
-                        text_color: ColorToken::OnSurface,
-                        ${
-                            format_args!(
-                                "BOOST +{}.{} BAR", (state.rpm() / 400 + 2) / 10, (state.rpm() / 400 + 2) % 10
-                            )
-                        }
-                    )
-                    Text (
-                        capacity: 20,
-                        font_size: 11,
-                        text_color: ColorToken::OnSurfaceVariant,
-                        ${ format_args!("OIL  {}.{} C", 72 + state.rpm() / 320, (state.rpm() / 32) % 10) }
-                    )
+                if ${ track } {
+                    Column (gap: 3, align: AlignItems::FlexEnd) {
+                        Text (
+                            capacity: 24,
+                            font_size: 11,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            ${ format_args!("LOAD  {}.{}%", ((state.rpm() * 10 + 45) / 90) / 10, ((state.rpm() * 10 + 45) / 90) % 10) }
+                        )
+                        Text (
+                            capacity: 24,
+                            font_size: 11,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            ${ format_args!("HEX   0x{:04X}", state.rpm()) }
+                        )
+                    }
+                } else {
+                    Column (gap: 3, align: AlignItems::FlexEnd) {
+                        Text (
+                            capacity: 20,
+                            font_size: 11,
+                            text_color: ColorToken::OnSurface,
+                            ${
+                                format_args!(
+                                    "BOOST +{}.{} BAR", (state.rpm() / 400 + 2) / 10, (state.rpm() / 400 + 2) % 10
+                                )
+                            }
+                        )
+                        Text (
+                            capacity: 20,
+                            font_size: 11,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            ${ format_args!("OIL  {}.{} C", 72 + state.rpm() / 320, (state.rpm() / 32) % 10) }
+                        )
+                    }
                 }
             }
             Column (style: GAUGE_WELL, width: Dimension::FULL, height: 24) {
@@ -229,7 +298,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                             border_radius: ${ if state.rpm() >= (idx + 1) * 600 { 3 } else { 1 } },
                             bg_color: ${
                                 if state.rpm() >= (idx + 1) * 600 {
-                                    if idx >= 11 { ColorToken::Error } else { ColorToken::Primary }
+                                    if idx >= (if track { 10 } else { 11 }) { ColorToken::Error } else if track { ColorToken::Success } else { ColorToken::Primary }
                                 } else {
                                     ColorToken::Surface
                                 }
@@ -239,12 +308,12 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
                 }
             }
             Row (width: Dimension::FULL, gap: 8) {
-                Button (style: BTN_PRIMARY, grow: 1.25, height: 30, capacity: 16, "+400 RPM") on Tap { state.rev(400); }
-                Button (style: BTN_NEUTRAL, grow: 1, height: 30, capacity: 12, "Mode") on Tap { state.cycle_mode(); }
-                Button (style: BTN_GHOST, grow: 1, height: 30, capacity: 12, "Reset") on Tap { state.reset(); }
+                Button (style: BTN_PRIMARY, grow: 1.25, height: 30, capacity: 16, if track { "+600 REV" } else { "+400 RPM" }) on Tap { state.rev(if track { 600 } else { 400 }, track); }
+                Button (style: BTN_NEUTRAL, grow: 1, height: 30, capacity: 12, if track { "Map" } else { "Mode" }) on Tap { state.cycle_mode(); }
+                Button (style: BTN_GHOST, grow: 1, height: 30, capacity: 12, if track { "Zero" } else { "Reset" }) on Tap { state.reset(track); }
             }
             Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
-                Button (style: BTN_NEUTRAL, frame: (92, 24), "Alert") on Tap { state.toggle_alert(); }
+                Button (style: BTN_NEUTRAL, frame: (92, 28), "Alert") on Tap { state.toggle_alert(); }
                 Stack (grow: 1, height: 24) {
                     if ${ state.alert_open() } {
                         View (
@@ -270,12 +339,23 @@ pub fn bundle_strip() -> Entity {
     ui! {
         Row (style: BUNDLE_STRIP, frame: (724, 48)) {
             Row (style: ASSET_CHIP) {
-                Image (src: "emblem_img", frame: (18, 18))
-                Text (font_size: 11, text_color: ColorToken::OnSurface, "IMG 24x24")
+                Image (
+                    src: if TRACK_HUD { "track_emblem" } else { "emblem_img" },
+                    frame: (18, 18)
+                )
+                Text (
+                    font_size: 11,
+                    text_color: ColorToken::OnSurface,
+                    if TRACK_HUD { "IMG Track 24x24" } else { "IMG 24x24" }
+                )
             }
             Row (style: ASSET_CHIP) {
                 Image (src: "bolt_vec", frame: (18, 18), color: ColorToken::Primary)
-                Text (font_size: 11, text_color: ColorToken::OnSurface, "VEC 24vb")
+                Text (
+                    font_size: 11,
+                    text_color: ColorToken::OnSurface,
+                    if TRACK_HUD { "VEC Apex Crest" } else { "VEC 24vb" }
+                )
             }
             Row (style: ASSET_CHIP) {
                 Text (

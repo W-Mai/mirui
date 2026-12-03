@@ -3891,6 +3891,15 @@ fn invalidate_image_token(world: &mut World, token: &str) {
 pub trait MirvmAppExt {
     /// Run an exported installer and apply its registrations after successful execution.
     fn install_module(&mut self, spec: impl Into<crate::InstallSpec>) -> Result<(), VmError>;
+    /// Run an installer while letting the host retain existing scheduler bindings.
+    ///
+    /// The filter runs after the installer succeeds, once per staged system or
+    /// timer. Style sheets are always applied. Return true to attach a binding.
+    fn install_module_filtered(
+        &mut self,
+        spec: impl Into<crate::InstallSpec>,
+        register: impl FnMut(crate::format::ExportKind, &str) -> bool,
+    ) -> Result<(), VmError>;
     /// Start loading a module system on the application thread.
     fn pending_module_system(
         &mut self,
@@ -3937,7 +3946,15 @@ pub trait MirvmAppExt {
 
 impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
     fn install_module(&mut self, spec: impl Into<crate::InstallSpec>) -> Result<(), VmError> {
-        crate::scheduled::install_module(self, spec.into())
+        self.install_module_filtered(spec, |_, _| true)
+    }
+
+    fn install_module_filtered(
+        &mut self,
+        spec: impl Into<crate::InstallSpec>,
+        register: impl FnMut(crate::format::ExportKind, &str) -> bool,
+    ) -> Result<(), VmError> {
+        crate::scheduled::install_module(self, spec.into(), register)
     }
     fn pending_module_system(
         &mut self,
