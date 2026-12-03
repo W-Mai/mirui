@@ -11,7 +11,6 @@ use alloc::string::String;
 use mirui::__macro_support::{
     AppContext, NodeContext, install_app_event_tracked, install_entity_event,
 };
-use mirui::anim::Transition;
 use mirui::ecs::{Entity, World};
 use mirui::input::event::InputBlocked;
 use mirui::input::event::contract::Event;
@@ -49,6 +48,7 @@ use mirui_schema::enchant::EnchantId;
 use mirui_schema::event::EventId;
 use mirui_schema::widget::{WidgetId, widget_by_id};
 
+use crate::ecs_bridge::{byte, transition};
 use crate::error::VmError;
 use crate::exec::ExecContext;
 use crate::format::ModuleView;
@@ -133,15 +133,23 @@ pub fn register_default_enchants(registry: &mut ModuleRegistry) {
                 Ok(())
             },
             EnchantId::Text => |world, entity, args, view, _, scratch| {
-                let text = String::from(args[0].as_transient_str(view, scratch)?);
-                world.insert(
-                    entity,
-                    if args[1].as_bool()? {
-                        Text::label(text)
-                    } else {
-                        Text::new(text)
-                    },
-                );
+                let value = args[0].as_transient_str(view, scratch)?;
+                let paragraph = if args[1].as_bool()? {
+                    ParagraphStyle::label()
+                } else {
+                    ParagraphStyle::default()
+                };
+                if let Some(text) = world.get_mut::<Text>(entity)
+                    && text.capacity().is_none()
+                {
+                    text.try_set_str(value).map_err(|_| VmError::TypeMismatch)?;
+                    text.set_paragraph(paragraph);
+                } else {
+                    world.insert(
+                        entity,
+                        Text::new(String::from(value)).with_paragraph(paragraph),
+                    );
+                }
                 Ok(())
             },
             EnchantId::Placeholder => |world, entity, args, view, _, scratch| {
@@ -297,24 +305,12 @@ pub fn register_default_enchants(registry: &mut ModuleRegistry) {
     }
 }
 
-fn byte(val: Val) -> Result<u8, VmError> {
-    u8::try_from(val.as_u32()?).map_err(|_| VmError::TypeMismatch)
-}
-
 fn decode_variant<T: Copy>(val: Val, variants: &[T]) -> Result<T, VmError> {
     let index = val.enum_discriminant().or_else(|_| val.as_u32())?;
     variants
         .get(index as usize)
         .copied()
         .ok_or(VmError::TypeMismatch)
-}
-
-fn transition(val: Val) -> Result<Option<Transition>, VmError> {
-    if val.is_none() {
-        Ok(None)
-    } else {
-        val.as_transition().map(Some)
-    }
 }
 
 fn enchant_entity(

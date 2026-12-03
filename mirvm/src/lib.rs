@@ -12,6 +12,8 @@ extern crate std;
 
 #[cfg(feature = "builtins")]
 pub mod builtins;
+#[doc(hidden)]
+pub mod ecs_bridge;
 pub mod error;
 pub mod exec;
 pub mod format;

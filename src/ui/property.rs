@@ -225,7 +225,8 @@ pub fn apply_to_world<P: Property>(
     change
 }
 
-pub(crate) fn invalidate_for_change(world: &mut World, entity: Entity, change: PropertyChange) {
+#[doc(hidden)]
+pub fn invalidate_for_change(world: &mut World, entity: Entity, change: PropertyChange) {
     match change {
         PropertyChange::Unchanged => {}
         PropertyChange::Visual => world.invalidate_visual(entity),

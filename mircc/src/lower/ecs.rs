@@ -1,0 +1,962 @@
+//! Lower ECS role parameters and compile-time query row bindings.
+
+use std::collections::BTreeMap;
+
+use miril::compose::{ComposeParamKind, QueryItemIr};
+use mirui_schema::enchant::enchant_by_name;
+use mirvm::ecs_bridge::{BuiltinComp, FieldKind, MAX_QUERY_CURSORS, RESOURCE_NAMES};
+use mirvm::format::{CapabilityMask, Inst, Op};
+use mirvm::val::Val;
+use syn::{Expr, ExprField, ExprForLoop, ExprMethodCall, GenericArgument, Pat, Type};
+
+use super::enchant::{ComponentShape, enchant_path, normalize, wrapped_call};
+use super::expr::FnCompiler;
+use super::types::{
+    ExprTy, LoopTarget, expected_ty_for_value_kind, path_tail, path_to_string, type_short_name,
+};
+use crate::error::CompileError;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct QueryCompRef(u16);
+
+#[derive(Clone, Copy)]
+struct QueryItem {
+    comp: QueryCompRef,
+    mutable: bool,
+    optional: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct QueryParamMeta {
+    items: Vec<Option<QueryItem>>,
+    required: Vec<QueryCompRef>,
+    excluded: Vec<QueryCompRef>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct QueryRowBinding {
+    entity_local: u8,
+    item: QueryItem,
+}
+
+#[derive(Clone)]
+pub(super) struct QueryValue {
+    entity_local: u8,
+    items: Vec<Option<QueryItem>>,
+    component_option: bool,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct EcsBindings {
+    queries: BTreeMap<String, QueryParamMeta>,
+    commands: Vec<String>,
+    entities: Vec<String>,
+    row_entities: Vec<String>,
+    resources: BTreeMap<String, (u16, bool)>,
+    rows: BTreeMap<String, QueryRowBinding>,
+    values: BTreeMap<String, QueryValue>,
+    accesses: BTreeMap<QueryCompRef, bool>,
+    pub(super) cursor_depth: u8,
+}
+
+fn invalid(detail: impl Into<String>) -> CompileError {
+    CompileError::Unsupported {
+        detail: detail.into(),
+    }
+}
+
+fn path_name(expr: &Expr) -> Option<String> {
+    let Expr::Path(path) = expr else {
+        return None;
+    };
+    Some(path_to_string(&path.path))
+}
+
+fn field_path(expr: &Expr) -> (&Expr, String) {
+    let mut base = expr;
+    let mut members = Vec::new();
+    while let Expr::Field(field) = base {
+        let member = &field.member;
+        members.push(quote::quote!(#member).to_string());
+        base = &field.base;
+    }
+    members.reverse();
+    (base, members.join("."))
+}
+
+impl FnCompiler<'_> {
+    fn ecs_capability(&mut self) {
+        self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::ECS_SYSTEMS);
+    }
+
+    pub(super) fn shadow_ecs_binding(&mut self, name: &str) {
+        self.ecs.rows.remove(name);
+        self.ecs.row_entities.retain(|entity| entity != name);
+        self.ecs.values.remove(name);
+        self.ecs.resources.remove(name);
+        self.ecs.entities.retain(|value| value != name);
+        self.ecs.commands.retain(|value| value != name);
+        self.ecs.queries.remove(name);
+    }
+
+    fn component_key(&self, name: &str) -> String {
+        if let Some(name) = name.strip_prefix("crate::") {
+            return name.into();
+        }
+        let mut module = self
+            .compose_env
+            .as_ref()
+            .map_or(self.module_path.as_str(), |env| env.module_path.as_str());
+        let mut name = name.strip_prefix("self::").unwrap_or(name);
+        while let Some(rest) = name.strip_prefix("super::") {
+            name = rest;
+            module = module.rsplit_once("::").map_or("", |(parent, _)| parent);
+        }
+        if module.is_empty() {
+            name.into()
+        } else {
+            format!("{module}::{name}")
+        }
+    }
+
+    fn component_ref(&self, ty: &Type) -> Result<QueryCompRef, CompileError> {
+        let Type::Path(path) = ty else {
+            return Err(invalid("query component must name a type"));
+        };
+        let key = self.component_key(&path_to_string(&path.path));
+        if let Some(comp) = self.lowerer.components.get(&key) {
+            return Ok(QueryCompRef(comp.type_id));
+        }
+        BuiltinComp::named(&type_short_name(ty))
+            .map(|comp| QueryCompRef(comp.wire()))
+            .ok_or_else(|| invalid(format!("unknown ECS component `{key}`")))
+    }
+
+    pub(super) fn bind_ecs_role(
+        &mut self,
+        name: String,
+        role: &ComposeParamKind,
+    ) -> Result<bool, CompileError> {
+        match role {
+            ComposeParamKind::Commands => self.ecs.commands.push(name),
+            ComposeParamKind::Entity => self.ecs.entities.push(name),
+            ComposeParamKind::ResourceRead(ty) | ComposeParamKind::ResourceOptional(ty) => {
+                let resource = type_short_name(ty);
+                let id = RESOURCE_NAMES
+                    .iter()
+                    .position(|&n| n == resource)
+                    .ok_or_else(|| invalid(format!("unsupported VM resource `{resource}`")))?;
+                self.ecs.resources.insert(
+                    name,
+                    (
+                        id as u16,
+                        matches!(role, ComposeParamKind::ResourceOptional(_)),
+                    ),
+                );
+            }
+            ComposeParamKind::ResourceMut(_) => {
+                return Err(invalid("VM built-in resources are read-only"));
+            }
+            ComposeParamKind::Event(_) => {
+                return Err(invalid("event bindings require an event callback"));
+            }
+            ComposeParamKind::Query(query) => {
+                let mut meta = QueryParamMeta {
+                    items: Vec::new(),
+                    required: Vec::new(),
+                    excluded: Vec::new(),
+                };
+                for item in &query.items {
+                    match item {
+                        QueryItemIr::Entity => meta.items.push(None),
+                        QueryItemIr::Component {
+                            ty,
+                            mutable,
+                            optional,
+                        } => {
+                            let comp = self.component_ref(ty)?;
+                            if let Some(&previous) = self.ecs.accesses.get(&comp)
+                                && (previous || *mutable)
+                            {
+                                return Err(invalid(format!(
+                                    "conflicting query access to `{}`",
+                                    type_short_name(ty)
+                                )));
+                            }
+                            self.ecs.accesses.insert(comp, *mutable);
+                            if !optional && !meta.required.contains(&comp) {
+                                meta.required.push(comp);
+                            }
+                            meta.items.push(Some(QueryItem {
+                                comp,
+                                mutable: *mutable,
+                                optional: *optional,
+                            }));
+                        }
+                    }
+                }
+                for ty in &query.with {
+                    let comp = self.component_ref(ty)?;
+                    if !meta.required.contains(&comp) {
+                        meta.required.push(comp);
+                    }
+                }
+                for ty in &query.without {
+                    let comp = self.component_ref(ty)?;
+                    if meta.required.contains(&comp) {
+                        return Err(invalid("query excludes a required component"));
+                    }
+                    meta.excluded.push(comp);
+                }
+                self.ecs.queries.insert(name, meta);
+            }
+            _ => return Ok(false),
+        }
+        self.ecs_capability();
+        Ok(true)
+    }
+
+    fn emit_descriptor(&mut self, query: &QueryParamMeta) -> Result<u16, CompileError> {
+        let slot = self.ecs.cursor_depth;
+        if slot >= MAX_QUERY_CURSORS {
+            return Err(invalid("too many active query cursors"));
+        }
+        let pc = self.emit(Inst::new(Op::QueryOpen, slot, query.required[0].0));
+        for comp in &query.required[1..] {
+            self.emit(Inst::new(Op::QueryWith, slot, comp.0));
+        }
+        for comp in &query.excluded {
+            self.emit(Inst::new(Op::QueryWithout, slot, comp.0));
+        }
+        u16::try_from(pc).map_err(|_| invalid("query descriptor exceeds function size"))
+    }
+
+    fn bind_row(
+        &mut self,
+        pat: &Pat,
+        items: &[Option<QueryItem>],
+        slot: u8,
+        mutable: bool,
+    ) -> Result<(), CompileError> {
+        if let Pat::Wild(_) = pat {
+            return Ok(());
+        }
+        if let Pat::Reference(reference) = pat {
+            return self.bind_row(
+                &reference.pat,
+                items,
+                slot,
+                mutable && reference.mutability.is_some(),
+            );
+        }
+        if let Pat::Tuple(tuple) = pat {
+            if tuple.elems.len() != items.len() {
+                return Err(invalid("query pattern has the wrong number of elements"));
+            }
+            for (pat, item) in tuple.elems.iter().zip(items) {
+                self.bind_row(pat, core::slice::from_ref(item), slot, mutable)?;
+            }
+            return Ok(());
+        }
+        let (Pat::Ident(ident), [item]) = (pat, items) else {
+            return Err(invalid("query row needs an identifier or tuple pattern"));
+        };
+        if ident.subpat.is_some() {
+            return Err(invalid("query binding cannot use a subpattern"));
+        }
+        let name = ident.ident.to_string();
+        self.shadow_ecs_binding(&name);
+        self.locals.remove(&name);
+        if let Some(mut item) = *item {
+            item.mutable &= mutable;
+            self.ecs.rows.insert(
+                name,
+                QueryRowBinding {
+                    entity_local: slot,
+                    item,
+                },
+            );
+        } else {
+            self.ecs.row_entities.push(name.clone());
+            self.locals.insert(name, (slot, ExprTy::Entity));
+        }
+        Ok(())
+    }
+
+    pub(super) fn compile_query_loop(
+        &mut self,
+        loop_expr: &ExprForLoop,
+    ) -> Result<Option<ExprTy>, CompileError> {
+        let (receiver, mutable) = match loop_expr.expr.as_ref() {
+            Expr::MethodCall(call)
+                if (call.method == "iter" || call.method == "iter_mut") && call.args.is_empty() =>
+            {
+                (call.receiver.as_ref(), call.method == "iter_mut")
+            }
+            Expr::Reference(reference) => (reference.expr.as_ref(), reference.mutability.is_some()),
+            expr => (expr, true),
+        };
+        let Some(query) = path_name(receiver).and_then(|name| self.ecs.queries.get(&name).cloned())
+        else {
+            return Ok(None);
+        };
+        if loop_expr.label.is_some() {
+            return Err(invalid("labeled query loops are unsupported"));
+        }
+        let saved_ecs = self.ecs.clone();
+        let saved_locals = self.locals.clone();
+        let saved_next_local = self.next_local;
+        let slot = self.ecs.cursor_depth;
+        self.emit_descriptor(&query)?;
+        self.ecs.cursor_depth += 1;
+        let entity = self.reserve_local()?;
+        let start = self.code.len();
+        self.emit(Inst::new(Op::QueryNext, slot, 0));
+        self.emit(Inst::new(Op::StoreLocal, entity, 0));
+        self.emit(Inst::new(Op::LoadLocal, entity, 0));
+        self.emit(Inst::op(Op::IsNone));
+        let end = self.emit(Inst::new(Op::JumpIfTrue, 0, 0));
+        self.bind_row(&loop_expr.pat, &query.items, entity, mutable)?;
+        self.loops.push(LoopTarget {
+            continue_pc: Some(start),
+            continue_jumps: Vec::new(),
+            break_jumps: vec![end],
+        });
+        let ty = self.compile_block_value(&loop_expr.body)?;
+        if ty != ExprTy::Unit {
+            self.emit(Inst::op(Op::Pop));
+        }
+        self.emit(Inst::new(Op::Jump, 0, start as u16));
+        let close = self.emit(Inst::new(Op::QueryClose, slot, 0));
+        for jump in self.loops.pop().unwrap().break_jumps {
+            self.patch_jump(jump, close);
+        }
+        self.locals = saved_locals;
+        self.ecs = saved_ecs;
+        self.next_local = saved_next_local;
+        Ok(Some(ExprTy::Unit))
+    }
+
+    pub(super) fn close_queries_from(&mut self, depth: u8) {
+        for slot in (depth..self.ecs.cursor_depth).rev() {
+            self.emit(Inst::new(Op::QueryClose, slot, 0));
+        }
+    }
+
+    fn resource_value(&mut self, id: u16) -> ExprTy {
+        self.ecs_capability();
+        self.emit(Inst::new(Op::ReadBuiltinRes, 0, id));
+        match id {
+            0 => ExprTy::U32,
+            2 => ExprTy::Enum(0),
+            _ => ExprTy::Entity,
+        }
+    }
+
+    pub(super) fn compile_ecs_path(&mut self, name: &str) -> Result<Option<ExprTy>, CompileError> {
+        if self.ecs.entities.iter().any(|entity| entity == name) {
+            self.emit(Inst::op(Op::ReadSelfEntity));
+            return Ok(Some(ExprTy::Entity));
+        }
+        if let Some(&(id, optional)) = self.ecs.resources.get(name) {
+            if optional {
+                self.emit(Inst::new(Op::ReadBuiltinRes, 1, id));
+                return Ok(Some(ExprTy::Option));
+            }
+            if id == 2 {
+                return Ok(Some(self.resource_value(2)));
+            }
+        }
+        if let Some(&binding) = self.ecs.rows.get(name)
+            && !binding.item.optional
+        {
+            return self.load_query_field(binding, "").map(Some);
+        }
+        Ok(None)
+    }
+
+    pub(super) fn compile_ecs_enum(&mut self, name: &str) -> Option<ExprTy> {
+        let discriminant = match name
+            .rsplit_once("::")
+            .map(|(path, variant)| (path.rsplit("::").next().unwrap_or(path), variant))
+        {
+            Some(
+                ("MotionPolicy", "Normal")
+                | ("UserState", "Disabled")
+                | ("InteractionState", "Hovered"),
+            ) => 0,
+            Some(
+                ("MotionPolicy", "Reduced")
+                | ("UserState", "Errored")
+                | ("InteractionState", "Pressed"),
+            ) => 1,
+            _ => return None,
+        };
+        let index = self
+            .lowerer
+            .builder
+            .add_const(Val::enum_val(0, discriminant));
+        self.emit(Inst::new(Op::PushConst, 0, index));
+        Some(ExprTy::Enum(0))
+    }
+
+    fn query_field(
+        &self,
+        comp: QueryCompRef,
+        name: &str,
+    ) -> Result<(u8, ExprTy, bool), CompileError> {
+        let missing = || invalid(format!("component has no scalar field `{name}`"));
+        if let Some(comp) = BuiltinComp::from_wire(comp.0) {
+            let (index, field) = comp
+                .fields()
+                .iter()
+                .enumerate()
+                .find(|(_, f)| f.name == name)
+                .ok_or_else(missing)?;
+            let ty = match field.kind {
+                FieldKind::Bool => ExprTy::Bool,
+                FieldKind::U32 => ExprTy::U32,
+                FieldKind::Fixed => ExprTy::Fixed,
+                FieldKind::Color => ExprTy::Color,
+                FieldKind::Dimension => ExprTy::Dimension,
+                FieldKind::Enum => ExprTy::Enum(0),
+                FieldKind::Str => ExprTy::Str,
+            };
+            return Ok((index as u8, ty, field.writable));
+        }
+        let (index, field) = self
+            .lowerer
+            .components
+            .values()
+            .find(|metadata| metadata.type_id == comp.0)
+            .and_then(|meta| {
+                meta.fields
+                    .iter()
+                    .enumerate()
+                    .find(|(_, field)| field.name == name)
+            })
+            .ok_or_else(missing)?;
+        Ok((
+            index as u8,
+            if field.optional {
+                ExprTy::Option
+            } else {
+                field.ty
+            },
+            true,
+        ))
+    }
+
+    fn load_query_field(
+        &mut self,
+        binding: QueryRowBinding,
+        path: &str,
+    ) -> Result<ExprTy, CompileError> {
+        if binding.item.optional {
+            return Err(invalid(
+                "unwrap the optional component before reading its fields",
+            ));
+        }
+        let (index, ty, _) = self.query_field(binding.item.comp, path)?;
+        let id = binding.item.comp.0;
+        let op = if BuiltinComp::from_wire(id).is_some() {
+            Op::BuiltinCompLoadField
+        } else {
+            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+            Op::LocalCompLoadField
+        };
+        self.emit(Inst::new(Op::LoadLocal, binding.entity_local, 0));
+        self.emit(Inst::new(op, index, id));
+        Ok(ty)
+    }
+
+    pub(super) fn compile_ecs_field(
+        &mut self,
+        field: &ExprField,
+    ) -> Result<Option<ExprTy>, CompileError> {
+        let expr = Expr::Field(field.clone());
+        let (base, path) = field_path(&expr);
+        if let Some(name) = path_name(base) {
+            if let Some(&binding) = self.ecs.rows.get(&name) {
+                return self.load_query_field(binding, &path).map(Some);
+            }
+            if let Some(&(id, false)) = self.ecs.resources.get(&name) {
+                return self.resource_field(id, &path).map(Some);
+            }
+        }
+        if let Expr::Macro(mac) = base
+            && mac.mac.path.is_ident("res")
+        {
+            let id = self.parse_resource_macro(mac)?;
+            return self.resource_field(id, &path).map(Some);
+        }
+        if let Some(value) = self.compile_query_unwrap(base)? {
+            let [Some(item)] = value.items.as_slice() else {
+                return Err(invalid(
+                    "destructure the query row before accessing its fields",
+                ));
+            };
+            return self
+                .load_query_field(
+                    QueryRowBinding {
+                        entity_local: value.entity_local,
+                        item: *item,
+                    },
+                    &path,
+                )
+                .map(Some);
+        }
+        Ok(None)
+    }
+
+    fn resource_field(&mut self, id: u16, path: &str) -> Result<ExprTy, CompileError> {
+        if !matches!((id, path), (0 | 1, "0") | (3, "focused")) {
+            return Err(invalid(format!("resource has no field `{path}`")));
+        }
+        Ok(self.resource_value(id))
+    }
+
+    pub(super) fn parse_resource_macro(&self, mac: &syn::ExprMacro) -> Result<u16, CompileError> {
+        let ty: Type = syn::parse2(mac.mac.tokens.clone()).map_err(|e| invalid(e.to_string()))?;
+        RESOURCE_NAMES
+            .iter()
+            .position(|&name| name == type_short_name(&ty))
+            .map(|i| i as u16)
+            .ok_or_else(|| invalid("unknown VM resource"))
+    }
+
+    pub(super) fn compile_resource_macro(
+        &mut self,
+        mac: &syn::ExprMacro,
+    ) -> Result<ExprTy, CompileError> {
+        let id = self.parse_resource_macro(mac)?;
+        Ok(self.resource_value(id))
+    }
+
+    pub(super) fn store_ecs_field(
+        &mut self,
+        expr: &Expr,
+        rhs: ExprTy,
+    ) -> Result<bool, CompileError> {
+        let target = if let Expr::Unary(unary) = expr
+            && matches!(unary.op, syn::UnOp::Deref(_))
+        {
+            unary.expr.as_ref()
+        } else {
+            expr
+        };
+        let (base, path) = field_path(target);
+        let binding = if let Some(name) = path_name(base) {
+            if self.ecs.row_entities.contains(&name) {
+                return Err(invalid("cannot replace the entity underlying a query row"));
+            }
+            self.ecs.rows.get(&name).copied()
+        } else if let Some(value) = self.compile_query_unwrap(base)? {
+            match value.items.as_slice() {
+                [Some(item)] => Some(QueryRowBinding {
+                    entity_local: value.entity_local,
+                    item: *item,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let Some(binding) = binding else {
+            return Ok(false);
+        };
+        let (index, ty, writable) = self.query_field(binding.item.comp, &path)?;
+        if binding.item.optional || !binding.item.mutable || !writable {
+            return Err(invalid(format!(
+                "cannot write field `{path}` through an immutable or optional query binding"
+            )));
+        }
+        if ty == ExprTy::Dimension && matches!(rhs, ExprTy::I32 | ExprTy::U32 | ExprTy::Fixed) {
+            self.coerce_top_to(rhs, ExprTy::Fixed);
+            self.emit(Inst::op(Op::MakeDimensionPx));
+        } else {
+            self.coerce_top_to(rhs, ty);
+        }
+        self.emit(Inst::new(Op::LoadLocal, binding.entity_local, 0));
+        self.emit(Inst::op(Op::Swap));
+        let id = binding.item.comp.0;
+        let op = if BuiltinComp::from_wire(id).is_some() {
+            Op::BuiltinCompStoreField
+        } else {
+            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+            Op::LocalCompStoreField
+        };
+        self.emit(Inst::new(op, index, id));
+        Ok(true)
+    }
+
+    fn compile_query_unwrap(&mut self, expr: &Expr) -> Result<Option<QueryValue>, CompileError> {
+        let Expr::MethodCall(call) = expr else {
+            return Ok(None);
+        };
+        if call.method != "unwrap" || !call.args.is_empty() {
+            return Ok(None);
+        }
+        let Some(mut value) = self.compile_query_value(&call.receiver)? else {
+            return Ok(None);
+        };
+        self.query_option_test(&value, true);
+        let found = self.emit(Inst::new(Op::JumpIfTrue, 0, 0));
+        self.emit(Inst::op(Op::EcsMissing));
+        self.patch_jump(found, self.code.len());
+        if value.component_option {
+            value.items[0].as_mut().unwrap().optional = false;
+        }
+        Ok(Some(value))
+    }
+
+    pub(super) fn compile_query_value(
+        &mut self,
+        expr: &Expr,
+    ) -> Result<Option<QueryValue>, CompileError> {
+        if let Some(name) = path_name(expr) {
+            if let Some(value) = self.ecs.values.get(&name) {
+                return Ok(Some(value.clone()));
+            }
+            if let Some(binding) = self.ecs.rows.get(&name)
+                && binding.item.optional
+            {
+                return Ok(Some(QueryValue {
+                    entity_local: binding.entity_local,
+                    items: vec![Some(binding.item)],
+                    component_option: true,
+                }));
+            }
+        }
+        if let Expr::Macro(mac) = expr
+            && mac.mac.path.is_ident("com")
+        {
+            struct ComponentExpr(Expr, Type);
+            impl syn::parse::Parse for ComponentExpr {
+                fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+                    let entity = input.parse()?;
+                    input.parse::<syn::Token![,]>()?;
+                    let ty = input.parse()?;
+                    input.parse::<Option<syn::Token![,]>>()?;
+                    Ok(Self(entity, ty))
+                }
+            }
+            let ComponentExpr(entity, ty) =
+                syn::parse2(mac.mac.tokens.clone()).map_err(|e| invalid(e.to_string()))?;
+            let comp = self.component_ref(&ty)?;
+            self.ecs_capability();
+            self.compile_expr_as_val(&entity)?;
+            let slot = self.reserve_local()?;
+            self.emit(Inst::new(Op::StoreLocal, slot, 0));
+            return Ok(Some(QueryValue {
+                entity_local: slot,
+                items: vec![Some(QueryItem {
+                    comp,
+                    mutable: false,
+                    optional: true,
+                })],
+                component_option: true,
+            }));
+        }
+        let Expr::MethodCall(call) = expr else {
+            return Ok(None);
+        };
+        let Some(query) =
+            path_name(&call.receiver).and_then(|name| self.ecs.queries.get(&name).cloned())
+        else {
+            return Ok(None);
+        };
+        if (call.method != "get" && call.method != "get_mut") || call.args.len() != 1 {
+            return Ok(None);
+        }
+        let desc = self.emit_descriptor(&query)?;
+        self.emit(Inst::new(Op::QueryClose, self.ecs.cursor_depth, 0));
+        self.compile_expr_as_val(&call.args[0])?;
+        let slot = self.reserve_local()?;
+        self.emit(Inst::new(Op::StoreLocal, slot, 0));
+        self.emit(Inst::new(Op::LoadLocal, slot, 0));
+        self.emit(Inst::new(Op::QueryTest, 0, desc));
+        let found = self.emit(Inst::new(Op::JumpIfTrue, 0, 0));
+        let none = self.lowerer.builder.add_const(Val::NONE);
+        self.emit(Inst::new(Op::PushConst, 0, none));
+        self.emit(Inst::new(Op::StoreLocal, slot, 0));
+        self.patch_jump(found, self.code.len());
+        let mut items = query.items;
+        if call.method == "get" {
+            for item in items.iter_mut().flatten() {
+                item.mutable = false;
+            }
+        }
+        Ok(Some(QueryValue {
+            entity_local: slot,
+            items,
+            component_option: false,
+        }))
+    }
+
+    pub(super) fn bind_query_value(&mut self, name: String, value: QueryValue) {
+        self.shadow_ecs_binding(&name);
+        self.locals.remove(&name);
+        self.ecs.values.insert(name, value);
+    }
+
+    fn query_option_test(&mut self, value: &QueryValue, present: bool) {
+        self.emit(Inst::new(Op::LoadLocal, value.entity_local, 0));
+        if value.component_option {
+            let comp = value.items[0].unwrap().comp;
+            self.emit(Inst::new(Op::HasComponent, 0, comp.0));
+        } else {
+            self.emit(Inst::op(Op::IsNone));
+        }
+        if present != value.component_option {
+            self.emit(Inst::op(Op::Not));
+        }
+    }
+
+    pub(super) fn emit_query_option(&mut self, value: &QueryValue) -> ExprTy {
+        self.query_option_test(value, true);
+        let absent = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+        self.emit(Inst::new(Op::LoadLocal, value.entity_local, 0));
+        let end = self.emit(Inst::new(Op::Jump, 0, 0));
+        self.patch_jump(absent, self.code.len());
+        let none = self.lowerer.builder.add_const(Val::NONE);
+        self.emit(Inst::new(Op::PushConst, 0, none));
+        self.patch_jump(end, self.code.len());
+        ExprTy::Option
+    }
+
+    pub(super) fn compile_query_condition(
+        &mut self,
+        pat: &Pat,
+        expr: &Expr,
+    ) -> Result<Option<Vec<usize>>, CompileError> {
+        if let Some((id, true)) =
+            path_name(expr).and_then(|name| self.ecs.resources.get(&name).copied())
+        {
+            let Pat::TupleStruct(pattern) = pat else {
+                return Err(invalid("use Some(resource) to bind an optional resource"));
+            };
+            let Some(Pat::Ident(bind)) = pattern.elems.first() else {
+                return Err(invalid("use Some(resource) to bind an optional resource"));
+            };
+            if !pattern.path.is_ident("Some") || pattern.elems.len() != 1 || bind.subpat.is_some() {
+                return Err(invalid("use Some(resource) to bind an optional resource"));
+            }
+            self.emit(Inst::new(Op::ReadBuiltinRes, 2, id));
+            let fail = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+            let name = bind.ident.to_string();
+            self.shadow_ecs_binding(&name);
+            self.locals.remove(&name);
+            self.ecs.resources.insert(name, (id, false));
+            return Ok(Some(vec![fail]));
+        }
+        let Some(mut value) = self.compile_query_value(expr)? else {
+            return Ok(None);
+        };
+        let Pat::TupleStruct(pattern) = pat else {
+            return Err(invalid("use Some(pattern) to bind a query value"));
+        };
+        if !pattern.path.is_ident("Some") || pattern.elems.len() != 1 {
+            return Err(invalid("use Some(pattern) to bind a query value"));
+        }
+        self.query_option_test(&value, true);
+        let fail = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+        if value.component_option {
+            value.items[0].as_mut().unwrap().optional = false;
+        }
+        self.bind_row(&pattern.elems[0], &value.items, value.entity_local, true)?;
+        Ok(Some(vec![fail]))
+    }
+
+    pub(super) fn compile_ecs_method(
+        &mut self,
+        call: &ExprMethodCall,
+    ) -> Result<Option<ExprTy>, CompileError> {
+        if let Some(name) = path_name(&call.receiver) {
+            if self.ecs.commands.contains(&name) {
+                return self.compile_command(call).map(Some);
+            }
+            if let Some(query) = self.ecs.queries.get(&name).cloned()
+                && call.args.is_empty()
+                && (call.method == "len" || call.method == "is_empty")
+            {
+                let descriptor = self.emit_descriptor(&query)?;
+                self.emit(Inst::new(Op::QueryClose, self.ecs.cursor_depth, 0));
+                let is_empty = call.method == "is_empty";
+                self.emit(Inst::new(Op::QueryMeasure, u8::from(is_empty), descriptor));
+                return Ok(Some(if is_empty { ExprTy::Bool } else { ExprTy::U32 }));
+            }
+        }
+        if call.args.is_empty()
+            && (call.method == "is_some" || call.method == "is_none")
+            && let Some((id, true)) =
+                path_name(&call.receiver).and_then(|name| self.ecs.resources.get(&name).copied())
+        {
+            self.emit(Inst::new(Op::ReadBuiltinRes, 2, id));
+            if call.method == "is_none" {
+                self.emit(Inst::op(Op::Not));
+            }
+            return Ok(Some(ExprTy::Bool));
+        }
+        if call.args.is_empty()
+            && (call.method == "is_some" || call.method == "is_none")
+            && let Some(value) = self.compile_query_value(&call.receiver)?
+        {
+            self.query_option_test(&value, call.method == "is_some");
+            return Ok(Some(ExprTy::Bool));
+        }
+        if (call.method == "get" || call.method == "get_mut")
+            && let Some(value) = self.compile_query_value(&Expr::MethodCall(call.clone()))?
+        {
+            return Ok(Some(self.emit_query_option(&value)));
+        }
+        Ok(None)
+    }
+
+    fn compile_command(&mut self, call: &ExprMethodCall) -> Result<ExprTy, CompileError> {
+        match (call.method.to_string().as_str(), call.args.len()) {
+            ("despawn", 1) if call.turbofish.is_none() => {
+                self.compile_expr_as_val(&call.args[0])?;
+                self.emit(Inst::op(Op::CmdDespawn));
+            }
+            ("remove", 1) => {
+                let ty = call
+                    .turbofish
+                    .as_ref()
+                    .filter(|args| args.args.len() == 1)
+                    .and_then(|args| match args.args.first()? {
+                        GenericArgument::Type(ty) => Some(ty),
+                        _ => None,
+                    })
+                    .ok_or_else(|| {
+                        invalid("commands.remove requires one component type argument")
+                    })?;
+                let Type::Path(path) = ty else {
+                    return Err(invalid("commands.remove requires a component type"));
+                };
+                let key = self.component_key(&path_to_string(&path.path));
+                let (kind, id) = if let Some(component) = self.lowerer.components.get(&key) {
+                    (0, component.type_id)
+                } else {
+                    (1, enchant_by_name(&type_short_name(ty)).ok_or_else(|| invalid("commands.remove only accepts local components and built-in enchants"))?.id)
+                };
+                self.compile_expr_as_val(&call.args[0])?;
+                self.emit(Inst::new(Op::CmdRemoveComp, kind, id));
+            }
+            ("insert", 2) if call.turbofish.is_none() => {
+                self.compile_expr_as_val(&call.args[0])?;
+                self.compile_command_insert(&call.args[1])?;
+            }
+            _ => return Err(invalid("unsupported commands method or argument count")),
+        }
+        Ok(ExprTy::Unit)
+    }
+
+    fn compile_command_insert(&mut self, expr: &Expr) -> Result<(), CompileError> {
+        let (path, constructor) =
+            enchant_path(expr).ok_or_else(|| invalid("expected a component initializer"))?;
+        let key = self.component_key(&path_to_string(path));
+        if let Some(component) = self.lowerer.components.get(&key).cloned() {
+            let mut values = vec![None; component.fields.len()];
+            let shape = match expr {
+                Expr::Path(_) => ComponentShape::Unit,
+                Expr::Call(call) if values.len() == call.args.len() => {
+                    for (slot, expr) in values.iter_mut().zip(&call.args) {
+                        *slot = Some(expr);
+                    }
+                    ComponentShape::Tuple
+                }
+                Expr::Struct(value) if value.rest.is_none() => {
+                    for field in &value.fields {
+                        let member = &field.member;
+                        let name = quote::quote!(#member).to_string();
+                        let index = component
+                            .fields
+                            .iter()
+                            .position(|f| f.name == name)
+                            .ok_or_else(|| invalid(format!("unknown component field `{name}`")))?;
+                        if values[index].replace(&field.expr).is_some() {
+                            return Err(invalid("duplicate component field"));
+                        }
+                    }
+                    ComponentShape::Named
+                }
+                _ => return Err(invalid("invalid component initializer")),
+            };
+            if shape != component.shape {
+                return Err(invalid(
+                    "initializer does not match the component declaration",
+                ));
+            }
+            for (field, value) in component.fields.iter().zip(values) {
+                if let Some(value) = value {
+                    let expr = if field.optional {
+                        wrapped_call(value, "Some").unwrap_or(value)
+                    } else {
+                        value
+                    };
+                    let ty = self.compile_expr_as_val(expr)?;
+                    self.coerce_top_to(ty, field.ty);
+                } else {
+                    let index = self.lowerer.builder.add_const(field.default);
+                    self.emit(Inst::new(Op::PushConst, 0, index));
+                }
+            }
+            self.emit(Inst::new(
+                Op::CmdInsertLocalComp,
+                component.fields.len() as u8,
+                component.type_id,
+            ));
+            return Ok(());
+        }
+        let name = path
+            .segments
+            .iter()
+            .rev()
+            .nth(usize::from(constructor))
+            .ok_or_else(|| invalid("missing enchant type"))?
+            .ident
+            .to_string();
+        let (id, args, supports_id_ref) = if let Some(enchant) = enchant_by_name(&name) {
+            (enchant.id, enchant.args, enchant.supports_id_ref)
+        } else {
+            let (id, enchant) = self
+                .lowerer
+                .find_ext_enchant(&name)
+                .ok_or_else(|| invalid(format!("unknown enchant `{name}`")))?;
+            (id, enchant.args, enchant.supports_id_ref)
+        };
+        let values = normalize(expr, &name, args)
+            .ok_or_else(|| invalid(format!("invalid initializer for enchant `{name}`")))?;
+        let env = self.compose_env.clone().unwrap_or_default();
+        for (value, arg) in values.iter().zip(args) {
+            let mut inner = if arg.optional {
+                wrapped_call(value, "Some").unwrap_or(value)
+            } else {
+                value
+            };
+            if supports_id_ref && arg.kind == mirui_schema::prop::PropValueKind::Entity {
+                inner = wrapped_call(inner, "id").unwrap_or(inner);
+            }
+            let constant = if arg.optional && path_tail(inner).as_deref() == Some("None") {
+                Some(Val::NONE)
+            } else {
+                self.lowerer.enchant_const(inner, &env, arg.kind)
+            };
+            if let Some(value) = constant {
+                let value = super::types::coerce_const_for_value_kind(arg.kind, value);
+                let index = self.lowerer.builder.add_const(value);
+                self.emit(Inst::new(Op::PushConst, 0, index));
+            } else {
+                let target = expected_ty_for_value_kind(arg.kind);
+                let ty = self.compile_expr_as_val(inner)?;
+                self.coerce_top_to(ty, target);
+            }
+        }
+        if args.len() > 6 {
+            return Err(invalid("enchant has more than six arguments"));
+        }
+        self.emit(Inst::new(Op::CmdInsertEnchant, args.len() as u8, id));
+        Ok(())
+    }
+}

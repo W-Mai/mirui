@@ -61,7 +61,7 @@ pub use offscreen::{
 pub use outputs::{Output, Outputs};
 pub use prop::Prop;
 pub use property::WidgetMut;
-pub use retirement::{despawn_subtree, retire_or_despawn_subtree};
+pub use retirement::{despawn_subtree, retire_or_despawn_subtree, retire_or_despawn_subtree_if};
 pub use scope::UiScope;
 pub use state::{InteractionState, UserState};
 pub use style::{ClassList, FontSize, StylePreset, StyleSheet, StyleSheetPlugin, Typography};

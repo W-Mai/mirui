@@ -373,3 +373,25 @@ fn snapping_an_ancestor_finalizes_nested_hides() {
         assert!(!world.has::<TransformState>(entity));
     }
 }
+
+#[test]
+fn guarded_retirement_restores_pose_when_completion_is_denied() {
+    let mut world = World::new();
+    let entity = node(&mut world);
+    declare(&mut world, entity, None, EXIT);
+    TransformState::default().apply(&mut world, entity);
+    crate::ui::retire_or_despawn_subtree_if(&mut world, entity, |world, target| {
+        world
+            .get::<Children>(target)
+            .is_none_or(|children| children.0.is_empty())
+    });
+    assert!(is_exiting(&world, entity));
+    let child = node(&mut world);
+    world.insert(entity, Children(alloc::vec![child]));
+    world.insert(child, crate::ui::Parent(entity));
+    finish(&mut world);
+    assert!(!is_exiting(&world, entity));
+    assert!(world.is_alive(entity));
+    assert!(world.is_alive(child));
+    assert_eq!(state(&world, entity), TransformState::default());
+}

@@ -29,7 +29,8 @@ impl CapabilityMask {
     pub const HOST_READ: Self = Self(1 << 2);
     pub const HOST_WRITE: Self = Self(1 << 3);
     pub const BUNDLE_ASSETS: Self = Self(1 << 4);
-    pub const ALL: Self = Self(0x1f);
+    pub const ECS_SYSTEMS: Self = Self(1 << 5);
+    pub const ALL: Self = Self(0x3f);
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -214,9 +215,27 @@ pub enum Op {
     ComposeTransform = 93,
     LocalCompStoreField = 94, // imm: type_id, aux: field_idx (pops entity, value)
     LocalCompLoadField = 95,  // imm: type_id, aux: field_idx (pops entity)
-    ReadAnimatedSignal = 88,  // aux: compose argument holding the owner entity
-    MakeTransition = 86,      // aux: kind, pops duration and spring bounce
-    BitNot = 83,              // pops i32 or u32 -> !a
+    QueryOpen = 96,           // aux: cursor slot, imm: driver ID, followed by filter operands
+    QueryNext = 97,           // aux: cursor slot, pushes Entity or None
+    QueryClose = 98,          // aux: cursor slot
+    QueryWith = 99,           // aux: cursor slot, imm: required component ID
+    QueryWithout = 100,       // aux: cursor slot, imm: excluded component ID
+    HasComponent = 101,       // imm: component ID, replaces Entity with Bool
+    BuiltinCompLoadField = 102, // imm: built-in component ID, aux: field ID
+    BuiltinCompStoreField = 103, // imm: built-in component ID, aux: field ID
+    ReadBuiltinRes = 104,     // imm: resource ID, aux: required/optional/presence
+    CmdInsertEnchant = 105,   // imm: enchant ID, aux: argument count
+    CmdInsertLocalComp = 106, // imm: local component ID, aux: field count
+    CmdRemoveComp = 107,      // imm: ID, aux: local component or enchant
+    CmdDespawn = 108,
+    QueryTest = 109,    // imm: descriptor's QueryOpen PC, replaces Entity with Bool
+    QueryMeasure = 110, // imm: descriptor's QueryOpen PC, aux: count or emptiness
+    Swap = 111,
+    ReadSelfEntity = 112,
+    EcsMissing = 113,
+    ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
+    MakeTransition = 86,     // aux: kind, pops duration and spring bounce
+    BitNot = 83,             // pops i32 or u32 -> !a
 }
 
 impl Op {
@@ -317,6 +336,24 @@ impl Op {
             92 => Some(Self::MakeTransformSkew),
             93 => Some(Self::ComposeTransform),
             94 => Some(Self::LocalCompStoreField),
+            96 => Some(Self::QueryOpen),
+            97 => Some(Self::QueryNext),
+            98 => Some(Self::QueryClose),
+            99 => Some(Self::QueryWith),
+            100 => Some(Self::QueryWithout),
+            101 => Some(Self::HasComponent),
+            102 => Some(Self::BuiltinCompLoadField),
+            103 => Some(Self::BuiltinCompStoreField),
+            104 => Some(Self::ReadBuiltinRes),
+            105 => Some(Self::CmdInsertEnchant),
+            106 => Some(Self::CmdInsertLocalComp),
+            107 => Some(Self::CmdRemoveComp),
+            108 => Some(Self::CmdDespawn),
+            109 => Some(Self::QueryTest),
+            110 => Some(Self::QueryMeasure),
+            111 => Some(Self::Swap),
+            112 => Some(Self::ReadSelfEntity),
+            113 => Some(Self::EcsMissing),
             95 => Some(Self::LocalCompLoadField),
             _ => None,
         }
@@ -1656,6 +1693,22 @@ fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
 fn op_stack_effect(inst: Inst) -> (u16, u16) {
     match inst.op {
         Op::Nop | Op::Jump | Op::Return | Op::ModelCommit | Op::PopAnimOverride => (0, 0),
+        Op::QueryOpen | Op::EcsMissing => (0, 0),
+        Op::QueryNext => (0, 1),
+        Op::QueryClose => (0, 0),
+        Op::QueryWith => (0, 0),
+        Op::QueryWithout => (0, 0),
+        Op::HasComponent => (1, 1),
+        Op::BuiltinCompLoadField => (1, 1),
+        Op::BuiltinCompStoreField => (2, 0),
+        Op::ReadBuiltinRes => (0, 1),
+        Op::CmdInsertEnchant => (1 + u16::from(inst.aux), 0),
+        Op::CmdInsertLocalComp => (1 + u16::from(inst.aux), 0),
+        Op::CmdRemoveComp => (1, 0),
+        Op::CmdDespawn => (1, 0),
+        Op::QueryTest => (1, 1),
+        Op::QueryMeasure | Op::ReadSelfEntity => (0, 1),
+        Op::Swap => (2, 2),
         Op::LocalCompStoreField => (2, 0),
         Op::LocalCompLoadField => (1, 1),
         Op::PushAnimOverride => (u16::from(inst.aux), 0),
@@ -1943,6 +1996,9 @@ pub fn verify_module<'a>(
         return Err(VerifyError::InvalidSectionTable);
     }
     let component_count = view.component_count();
+    if component_count >= crate::ecs_bridge::BUILTIN_COMP_BIT {
+        return Err(VerifyError::LimitExceeded("component ID range"));
+    }
     if component_count > limits.max_components {
         return Err(VerifyError::LimitExceeded("components"));
     }
@@ -2205,6 +2261,7 @@ pub fn verify_module<'a>(
 
     let mut stack_heights: Vec<Option<u16>> = Vec::new();
     let mut override_depths: Vec<Option<u8>> = Vec::new();
+    let mut cursor_masks: Vec<Option<u8>> = Vec::new();
     let mut worklist: Vec<(usize, u16)> = Vec::new();
 
     for fn_idx in 0..fn_count {
@@ -2240,6 +2297,7 @@ pub fn verify_module<'a>(
         }
 
         let mut has_animation_scope = false;
+        let mut active_descriptor = None;
         // First pass: decode and verify every instruction's operands & capabilities.
         for pc in 0..inst_count {
             let off = pc * 4;
@@ -2254,6 +2312,88 @@ pub fn verify_module<'a>(
                 pc: pc as u32,
                 opcode: raw[0],
             })?;
+            use crate::ecs_bridge::{
+                BuiltinComp, MAX_QUERY_CURSORS, MAX_QUERY_FILTERS, RESOURCE_NAMES,
+            };
+            let valid_comp = |id: u16| id < component_count || BuiltinComp::from_wire(id).is_some();
+            let valid_descriptor = || {
+                let start = usize::from(inst.imm) * 4;
+                fn_code
+                    .get(start..start + 4)
+                    .is_some_and(|bytes| bytes[0] == Op::QueryOpen as u8)
+            };
+            if !matches!(inst.op, Op::QueryWith | Op::QueryWithout) {
+                active_descriptor = None;
+            }
+            let valid_ecs = match inst.op {
+                Op::QueryOpen => {
+                    active_descriptor = Some((inst.aux, 0usize));
+                    inst.aux < MAX_QUERY_CURSORS && valid_comp(inst.imm)
+                }
+                Op::QueryWith | Op::QueryWithout => {
+                    active_descriptor.as_mut().is_some_and(|(slot, count)| {
+                        *count += 1;
+                        *slot == inst.aux && *count <= MAX_QUERY_FILTERS && valid_comp(inst.imm)
+                    })
+                }
+                Op::QueryNext | Op::QueryClose => inst.aux < MAX_QUERY_CURSORS && inst.imm == 0,
+                Op::QueryTest => inst.aux == 0 && valid_descriptor(),
+                Op::QueryMeasure => inst.aux <= 1 && valid_descriptor(),
+                Op::HasComponent => inst.aux == 0 && valid_comp(inst.imm),
+                Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
+                    BuiltinComp::from_wire(inst.imm)
+                        .and_then(|comp| comp.fields().get(usize::from(inst.aux)))
+                        .is_some_and(|field| inst.op == Op::BuiltinCompLoadField || field.writable)
+                }
+                Op::ReadBuiltinRes => inst.aux <= 2 && usize::from(inst.imm) < RESOURCE_NAMES.len(),
+                Op::ReadSelfEntity | Op::CmdDespawn | Op::EcsMissing => {
+                    inst.aux == 0 && inst.imm == 0
+                }
+                Op::CmdInsertEnchant => {
+                    inst.aux <= 6
+                        && (mirui_schema::enchant::enchant_by_id(inst.imm)
+                            .is_some_and(|desc| desc.args.len() == usize::from(inst.aux))
+                            || inst.imm >= mirui_schema::extension::EXTENSION_ID_BASE)
+                }
+                Op::CmdInsertLocalComp => component_schemas
+                    .get(usize::from(inst.imm))
+                    .is_some_and(|schema| schema.field_count == inst.aux),
+                Op::CmdRemoveComp => match inst.aux {
+                    0 => inst.imm < component_count,
+                    1 => mirui_schema::enchant::enchant_by_id(inst.imm).is_some(),
+                    _ => false,
+                },
+                _ => false,
+            };
+            if matches!(
+                inst.op,
+                Op::QueryOpen
+                    | Op::QueryNext
+                    | Op::QueryClose
+                    | Op::QueryWith
+                    | Op::QueryWithout
+                    | Op::QueryTest
+                    | Op::QueryMeasure
+                    | Op::HasComponent
+                    | Op::BuiltinCompLoadField
+                    | Op::BuiltinCompStoreField
+                    | Op::ReadBuiltinRes
+                    | Op::ReadSelfEntity
+                    | Op::EcsMissing
+                    | Op::CmdInsertEnchant
+                    | Op::CmdInsertLocalComp
+                    | Op::CmdRemoveComp
+                    | Op::CmdDespawn
+            ) {
+                if !valid_ecs {
+                    return Err(VerifyError::InvalidOpcode {
+                        fn_index: fn_idx,
+                        pc: pc as u32,
+                        opcode: raw[0],
+                    });
+                }
+                required_caps = required_caps.union(CapabilityMask::ECS_SYSTEMS);
+            }
             match inst.op {
                 Op::LocalCompStoreField | Op::LocalCompLoadField => {
                     required_caps = required_caps.union(CapabilityMask::UI_TREE);
@@ -2512,6 +2652,9 @@ pub fn verify_module<'a>(
             override_depths.clear();
             override_depths.resize(inst_count, None);
             override_depths[0] = Some(0);
+            cursor_masks.clear();
+            cursor_masks.resize(inst_count, None);
+            cursor_masks[0] = Some(0);
             worklist.clear();
             stack_heights[0] = Some(0);
             worklist.push((0, 0));
@@ -2553,13 +2696,40 @@ pub fn verify_module<'a>(
                     Op::Return | Op::ReturnVal if scope_depth > 0 => return Err(bad_scope()),
                     _ => scope_depth,
                 };
+                let invalid_cursor = || VerifyError::InvalidOpcode {
+                    fn_index: fn_idx,
+                    pc: pc as u32,
+                    opcode: inst.op as u8,
+                };
+                let mask = cursor_masks[pc].expect("reachable instruction");
+                let bit = 1u8.checked_shl(u32::from(inst.aux)).unwrap_or(0);
+                let next_mask = match inst.op {
+                    Op::QueryOpen if mask & bit == 0 => mask | bit,
+                    Op::QueryClose if mask & bit != 0 => mask & !bit,
+                    Op::QueryNext | Op::QueryWith | Op::QueryWithout if mask & bit != 0 => mask,
+                    Op::QueryOpen
+                    | Op::QueryClose
+                    | Op::QueryNext
+                    | Op::QueryWith
+                    | Op::QueryWithout => return Err(invalid_cursor()),
+                    Op::Return | Op::ReturnVal if mask != 0 => return Err(invalid_cursor()),
+                    _ => mask,
+                };
                 let mut push_succ = |target: usize, d: u16| -> Result<(), VerifyError> {
+                    if target >= inst_count && next_mask != 0 {
+                        return Err(invalid_cursor());
+                    }
                     if target >= inst_count {
                         return if next_scope_depth == 0 {
                             Ok(())
                         } else {
                             Err(bad_scope())
                         };
+                    }
+                    match cursor_masks[target] {
+                        Some(mask) if mask != next_mask => return Err(invalid_cursor()),
+                        None => cursor_masks[target] = Some(next_mask),
+                        _ => {}
                     }
                     match override_depths[target] {
                         Some(depth) if depth != next_scope_depth => return Err(bad_scope()),
@@ -2583,7 +2753,7 @@ pub fn verify_module<'a>(
                     Ok(())
                 };
                 match inst.op {
-                    Op::Return | Op::ReturnVal => {}
+                    Op::Return | Op::ReturnVal | Op::EcsMissing => {}
                     Op::Jump => {
                         push_succ(usize::from(inst.imm), next_depth)?;
                     }
@@ -4113,6 +4283,82 @@ mod local_component_format_tests {
         let end = bytes.len() - 4;
         let crc = crc32_ieee(&bytes[..end]);
         bytes[end..].copy_from_slice(&crc.to_le_bytes());
+    }
+
+    #[test]
+    fn verifies_ecs_capability_operands_cursor_scope_and_truncation() {
+        use crate::ecs_bridge::{BuiltinComp, MAX_QUERY_CURSORS};
+        let style = BuiltinComp::Style.wire();
+        let code = vec![
+            Inst::new(Op::QueryOpen, 0, style),
+            Inst::new(Op::QueryWithout, 0, BuiltinComp::Hidden.wire()),
+            Inst::new(Op::QueryNext, 0, 0),
+            Inst::op(Op::Pop),
+            Inst::new(Op::QueryClose, 0, 0),
+            Inst::op(Op::Return),
+        ];
+        let encode = |caps, code| {
+            let mut builder = ModuleBuilder::new().with_capabilities(caps);
+            builder.add_function("query", FunctionFlags::NONE, 0, 0, 2, code);
+            builder.encode()
+        };
+        let limits = VerifyLimits::default();
+        let good = encode(CapabilityMask::ECS_SYSTEMS, code.clone());
+        verify_module(&good, &limits).unwrap();
+        for end in good.len() - 4..good.len() {
+            assert!(verify_module(&good[..end], &limits).is_err());
+        }
+        for body in [
+            code.clone(),
+            vec![
+                Inst::op(Op::PushUnit),
+                Inst::op(Op::CmdDespawn),
+                Inst::op(Op::Return),
+            ],
+        ] {
+            assert!(matches!(
+                verify_module(&encode(CapabilityMask::NONE, body), &limits),
+                Err(VerifyError::CapabilityDenied { .. })
+            ));
+        }
+        let denied = VerifyLimits {
+            allowed_capabilities: CapabilityMask::UI_TREE,
+            ..limits
+        };
+        assert!(matches!(
+            verify_module(&good, &denied),
+            Err(VerifyError::CapabilityDenied { .. })
+        ));
+        for (index, invalid) in [
+            (0, Inst::new(Op::QueryOpen, MAX_QUERY_CURSORS, style)),
+            (0, Inst::new(Op::QueryOpen, 0, u16::MAX)),
+            (1, Inst::new(Op::QueryWithout, 1, style)),
+            (2, Inst::new(Op::QueryNext, 1, 0)),
+            (4, Inst::op(Op::Nop)),
+            (2, Inst::new(Op::QueryMeasure, 0, 100)),
+            (2, Inst::new(Op::BuiltinCompLoadField, 100, style)),
+            (
+                2,
+                Inst::new(
+                    Op::BuiltinCompStoreField,
+                    0,
+                    BuiltinComp::ComputedRect.wire(),
+                ),
+            ),
+            (2, Inst::new(Op::ReadBuiltinRes, 0, 100)),
+            (2, Inst::new(Op::CmdInsertEnchant, 7, 0)),
+            (2, Inst::new(Op::CmdInsertLocalComp, 0, 100)),
+            (2, Inst::new(Op::CmdRemoveComp, 1, 100)),
+        ] {
+            let mut bad = code.clone();
+            bad[index] = invalid;
+            let bytes = encode(CapabilityMask::ECS_SYSTEMS, bad);
+            let result = verify_module(&bytes, &limits);
+            assert!(
+                matches!(result, Err(VerifyError::InvalidOpcode { .. })),
+                "{index}: {invalid:?}"
+            );
+        }
     }
 
     #[test]

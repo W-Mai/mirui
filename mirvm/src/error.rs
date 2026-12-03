@@ -202,6 +202,7 @@ pub enum VmError {
     InvalidProp(PropId),
     PropDispatch(PropDispatchError),
     InvalidEntity,
+    PermissionDenied,
     UnsupportedWidget { widget_id: u16 },
     AssetLoadFailed,
     ResourceLimitExceeded,
@@ -232,6 +233,7 @@ impl fmt::Display for VmError {
             Self::InvalidProp(prop) => write!(f, "invalid property {prop:?}"),
             Self::PropDispatch(err) => write!(f, "property dispatch error: {err:?}"),
             Self::InvalidEntity => f.write_str("invalid or unowned target entity"),
+            Self::PermissionDenied => f.write_str("module does not own the ECS target"),
             Self::UnsupportedWidget { widget_id } => {
                 write!(f, "unsupported widget id {widget_id}")
             }

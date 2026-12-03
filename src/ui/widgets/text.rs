@@ -595,7 +595,7 @@ impl Text {
                     capacity,
                 });
             }
-            return Ok(self.commit_bounded_content(value.as_ref()));
+            return Ok(self.commit_owned_content(value.as_ref()));
         }
         let changed = self.content != content;
         if changed {
@@ -616,7 +616,7 @@ impl Text {
                     capacity,
                 });
             }
-            return Ok(self.commit_bounded_content(value));
+            return Ok(self.commit_owned_content(value));
         }
         if let TextContent::Plain(current) = &self.content
             && current.as_ref() == value
@@ -624,6 +624,9 @@ impl Text {
             self.last_content_error = None;
             self.has_valid_content = true;
             return Ok(false);
+        }
+        if matches!(self.content, TextContent::Plain(Cow::Owned(_))) {
+            return Ok(self.commit_owned_content(value));
         }
         self.try_set_content(alloc::string::String::from(value))
     }
@@ -650,7 +653,7 @@ impl Text {
                 capacity: writer.bytes.len(),
             });
         }
-        Ok(self.commit_bounded_content(writer.as_str()))
+        Ok(self.commit_owned_content(writer.as_str()))
     }
 
     pub fn try_set_bounded<const N: usize>(
@@ -682,12 +685,12 @@ impl Text {
                 capacity,
             });
         }
-        Ok(self.commit_bounded_content(buffer.as_str()))
+        Ok(self.commit_owned_content(buffer.as_str()))
     }
 
-    fn commit_bounded_content(&mut self, value: &str) -> bool {
+    fn commit_owned_content(&mut self, value: &str) -> bool {
         let TextContent::Plain(Cow::Owned(current)) = &mut self.content else {
-            unreachable!("bounded text owns its content storage");
+            unreachable!("text update requires owned content storage");
         };
         let changed = !self.has_valid_content || current != value;
         if changed {

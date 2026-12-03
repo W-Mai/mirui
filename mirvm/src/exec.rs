@@ -29,6 +29,72 @@ pub struct ExecContext {
     pub default_model_slot: Option<ModelSlotId>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct QueryCursor {
+    descriptor: usize,
+    next: usize,
+}
+
+fn instruction_at(code: &[u8], pc: usize) -> Option<Inst> {
+    Inst::from_bytes(code.get(pc * 4..pc * 4 + 4)?.try_into().ok()?)
+}
+
+fn query_matches(
+    world: &World,
+    module: ModuleId,
+    code: &[u8],
+    descriptor: usize,
+    entity: Entity,
+) -> bool {
+    use crate::ecs_bridge::has_component;
+    let Some(open) = instruction_at(code, descriptor) else {
+        return false;
+    };
+    if !has_component(world, module, entity, open.imm) {
+        return false;
+    }
+    for pc in descriptor + 1.. {
+        let Some(filter) = instruction_at(code, pc) else {
+            break;
+        };
+        match filter.op {
+            Op::QueryWith if !has_component(world, module, entity, filter.imm) => return false,
+            Op::QueryWithout if has_component(world, module, entity, filter.imm) => return false,
+            Op::QueryWith | Op::QueryWithout => {}
+            _ => break,
+        }
+    }
+    true
+}
+
+impl QueryCursor {
+    fn next(
+        &mut self,
+        world: &World,
+        module: ModuleId,
+        code: &[u8],
+        fuel: &mut u32,
+    ) -> Result<Option<Entity>, VmError> {
+        let driver = instruction_at(code, self.descriptor)
+            .ok_or(VmError::TypeMismatch)?
+            .imm;
+        let entities = match crate::ecs_bridge::BuiltinComp::from_wire(driver) {
+            Some(comp) => world.component_entities(comp.type_id()),
+            None => world
+                .resource::<crate::runtime::VmComponentIndex>()
+                .map_or(&[][..], |index| index.entities(module, driver)),
+        };
+        for &entity in &entities[self.next.min(entities.len())..] {
+            *fuel = fuel.checked_sub(1).ok_or(VmError::OutOfFuel)?;
+            self.next += 1;
+            if query_matches(world, module, code, self.descriptor, entity) {
+                return Ok(Some(entity));
+            }
+        }
+        Ok(None)
+    }
+}
+
 struct Frame {
     stack: [Val; MAX_STACK_DEPTH],
     sp: usize,
@@ -86,7 +152,34 @@ pub(crate) fn exec_function(
     if depth >= MAX_CALL_DEPTH {
         return Err(VmError::CallDepthExceeded);
     }
+    let cursor_base = rt.query_cursors.len();
+    let result = exec_function_inner(
+        rt,
+        world,
+        module_id,
+        fn_idx,
+        args,
+        ctx,
+        fuel,
+        depth,
+        cursor_base,
+    );
+    rt.query_cursors.truncate(cursor_base);
+    result
+}
 
+#[allow(clippy::too_many_arguments)]
+fn exec_function_inner(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    module_id: ModuleId,
+    fn_idx: u16,
+    args: &[Val],
+    ctx: ExecContext,
+    fuel: &mut u32,
+    depth: usize,
+    cursor_base: usize,
+) -> Result<Val, VmError> {
     let (hdr, module) = {
         let loaded = rt.get_module(module_id).ok_or(VmError::ModuleNotFound)?;
         let view = loaded.view();
@@ -201,6 +294,117 @@ pub(crate) fn exec_function(
                     return Err(VmError::InvalidLocal { index: inst.aux });
                 }
                 frame.locals[idx] = frame.pop()?;
+            }
+            Op::QueryOpen => {
+                let index = cursor_base + usize::from(inst.aux);
+                if index >= rt.query_cursors.len() {
+                    rt.query_cursors.resize(index + 1, None);
+                }
+                rt.query_cursors[index] = Some(QueryCursor {
+                    descriptor: pc - 1,
+                    next: 0,
+                });
+            }
+            Op::QueryWith | Op::QueryWithout => {}
+            Op::QueryNext => {
+                let slot = &mut rt.query_cursors[cursor_base + usize::from(inst.aux)];
+                let next = slot
+                    .as_mut()
+                    .ok_or(VmError::TypeMismatch)?
+                    .next(world, module_id, code, fuel)?;
+                if next.is_none() {
+                    *slot = None;
+                }
+                frame.push(next.map_or(Val::NONE, Val::from_entity))?;
+            }
+            Op::QueryClose => rt.query_cursors[cursor_base + usize::from(inst.aux)] = None,
+            Op::QueryTest => {
+                let value = frame.pop()?;
+                let matches = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
+                    query_matches(world, module_id, code, usize::from(inst.imm), entity)
+                });
+                frame.push(Val::bool(matches))?;
+            }
+            Op::QueryMeasure => {
+                let mut cursor = QueryCursor {
+                    descriptor: usize::from(inst.imm),
+                    next: 0,
+                };
+                let mut count = 0;
+                while cursor.next(world, module_id, code, fuel)?.is_some() {
+                    count += 1;
+                    if inst.aux == 1 {
+                        break;
+                    }
+                }
+                frame.push(if inst.aux == 1 {
+                    Val::bool(count == 0)
+                } else {
+                    Val::u32(count)
+                })?;
+            }
+            Op::HasComponent => {
+                let value = frame.pop()?;
+                let has = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
+                    crate::ecs_bridge::has_component(world, module_id, entity, inst.imm)
+                });
+                frame.push(Val::bool(has))?;
+            }
+            Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
+                use crate::ecs_bridge::{BuiltinComp, in_query_scope, load_field, store_field};
+                let id = BuiltinComp::from_wire(inst.imm).ok_or(VmError::TypeMismatch)?;
+                if inst.op == Op::BuiltinCompStoreField {
+                    let value = frame.pop()?;
+                    let entity = decode_entity_with_ctx(frame.pop()?, ctx)?;
+                    if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
+                        return Err(VmError::PermissionDenied);
+                    }
+                    store_field(rt, world, module_id, entity, view, id, inst.aux, value)?;
+                } else {
+                    let entity = decode_entity_with_ctx(frame.pop()?, ctx)?;
+                    if !in_query_scope(world, module_id, entity) {
+                        return Err(VmError::PermissionDenied);
+                    }
+                    frame.push(load_field(rt, world, entity, view, id, inst.aux)?)?;
+                }
+            }
+            Op::ReadBuiltinRes => {
+                frame.push(crate::ecs_bridge::read_resource(world, inst.imm, inst.aux)?)?
+            }
+            Op::EcsMissing => return Err(VmError::InvalidEntity),
+            Op::ReadSelfEntity => {
+                frame.push(ctx.self_entity.map_or(Val::NONE, Val::from_entity))?
+            }
+            Op::CmdInsertEnchant | Op::CmdInsertLocalComp | Op::CmdRemoveComp | Op::CmdDespawn => {
+                use crate::runtime::DeferredKind;
+                let (kind, count) = match inst.op {
+                    Op::CmdInsertEnchant => {
+                        (DeferredKind::InsertEnchant(inst.imm), usize::from(inst.aux))
+                    }
+                    Op::CmdInsertLocalComp => {
+                        (DeferredKind::InsertLocal(inst.imm), usize::from(inst.aux))
+                    }
+                    Op::CmdRemoveComp if inst.aux == 0 => (DeferredKind::RemoveLocal(inst.imm), 0),
+                    Op::CmdRemoveComp => (DeferredKind::RemoveEnchant(inst.imm), 0),
+                    _ => (DeferredKind::Despawn, 0),
+                };
+                let value_start = frame.sp.checked_sub(count).ok_or(VmError::StackUnderflow)?;
+                let entity_slot = value_start.checked_sub(1).ok_or(VmError::StackUnderflow)?;
+                let entity = decode_entity_with_ctx(frame.stack[entity_slot], ctx)?;
+                rt.stage_command(
+                    world,
+                    module_id,
+                    entity,
+                    kind,
+                    &frame.stack[value_start..frame.sp],
+                )?;
+                frame.sp = entity_slot;
+            }
+            Op::Swap => {
+                let top = frame.pop()?;
+                let next = frame.pop()?;
+                frame.push(top)?;
+                frame.push(next)?;
             }
             Op::LocalCompStoreField | Op::LocalCompLoadField => {
                 use crate::runtime::VmLocalComponents;

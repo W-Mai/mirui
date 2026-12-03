@@ -13,6 +13,7 @@ use syn::{
 };
 
 use super::Lowerer;
+use super::ecs::EcsBindings;
 use super::types::{
     ComposeEnv, ConstValue, ExprTy, LoopTarget, ModelBinding, host_field_slot_hint,
     parse_format_spec_flags, path_to_string, type_short_name,
@@ -21,6 +22,8 @@ use crate::error::CompileError;
 
 pub(super) struct FnCompiler<'a> {
     pub(super) lowerer: &'a mut Lowerer,
+    pub(super) ecs: EcsBindings,
+    pub(super) module_path: String,
     pub(super) self_model: Option<(String, u8)>,
     pub(super) mut_self: bool,
     pub(super) ret_ty: ExprTy,
@@ -29,9 +32,10 @@ pub(super) struct FnCompiler<'a> {
     pub(super) layout_dep_keys: Vec<(String, u8)>,
     pub(super) locals: BTreeMap<String, (u8, ExprTy)>,
     pub(super) next_local: u8,
+    max_local_count: u8,
     pub(super) code: Vec<Inst>,
     pub(super) loops: Vec<LoopTarget>,
-    animation_returns: Vec<Vec<(usize, ExprTy)>>,
+    animation_returns: Vec<(u8, Vec<(usize, ExprTy)>)>,
 }
 
 impl<'a> FnCompiler<'a> {
@@ -43,6 +47,8 @@ impl<'a> FnCompiler<'a> {
     ) -> Self {
         Self {
             lowerer,
+            ecs: EcsBindings::default(),
+            module_path: String::new(),
             self_model,
             mut_self,
             ret_ty,
@@ -51,6 +57,7 @@ impl<'a> FnCompiler<'a> {
             layout_dep_keys: Vec::new(),
             locals: BTreeMap::new(),
             next_local: 0,
+            max_local_count: 0,
             code: Vec::new(),
             loops: Vec::new(),
             animation_returns: Vec::new(),
@@ -58,6 +65,13 @@ impl<'a> FnCompiler<'a> {
     }
 
     pub(super) fn alloc_local(&mut self, name: String, ty: ExprTy) -> Result<u8, CompileError> {
+        let idx = self.reserve_local()?;
+        self.shadow_ecs_binding(&name);
+        self.locals.insert(name, (idx, ty));
+        Ok(idx)
+    }
+
+    pub(super) fn reserve_local(&mut self) -> Result<u8, CompileError> {
         let idx = self.next_local;
         if usize::from(idx) >= mirvm::format::MAX_LOCALS {
             return Err(CompileError::Unsupported {
@@ -65,12 +79,12 @@ impl<'a> FnCompiler<'a> {
             });
         }
         self.next_local += 1;
-        self.locals.insert(name, (idx, ty));
+        self.max_local_count = self.max_local_count.max(self.next_local);
         Ok(idx)
     }
 
     pub(super) fn local_count(&self) -> u8 {
-        self.next_local
+        self.max_local_count.max(self.next_local)
     }
 
     pub(super) fn emit(&mut self, inst: Inst) -> usize {
@@ -120,6 +134,7 @@ impl<'a> FnCompiler<'a> {
 
     pub(super) fn compile_block_value(&mut self, block: &Block) -> Result<ExprTy, CompileError> {
         let saved_locals = self.locals.clone();
+        let saved_ecs = self.ecs.clone();
         let len = block.stmts.len();
         let mut last_ty = ExprTy::Unit;
         let res: Result<ExprTy, CompileError> = (|| {
@@ -162,6 +177,7 @@ impl<'a> FnCompiler<'a> {
             Ok(last_ty)
         })();
         self.locals = saved_locals;
+        self.ecs = saved_ecs;
         res
     }
 
@@ -190,6 +206,10 @@ impl<'a> FnCompiler<'a> {
                 Ok(())
             }
             Pat::Ident(pi) => {
+                if let Some(value) = self.compile_query_value(&init.expr)? {
+                    self.bind_query_value(pi.ident.to_string(), value);
+                    return Ok(());
+                }
                 let expr_ty = self.compile_expr_as_val(&init.expr)?;
                 let ty = if let Some(t) = annotated_ty.as_deref() {
                     let target = self.lowerer.resolve_expr_ty(t);
@@ -303,13 +323,20 @@ impl<'a> FnCompiler<'a> {
                         Some(value) => self.compile_expr(value)?,
                         None => ExprTy::Unit,
                     };
+                    let entry_depth = self.animation_returns.last().unwrap().0;
+                    self.close_queries_from(entry_depth);
                     let jump = self.emit(Inst::new(Op::Jump, 0, 0));
-                    self.animation_returns.last_mut().unwrap().push((jump, ty));
+                    self.animation_returns
+                        .last_mut()
+                        .unwrap()
+                        .1
+                        .push((jump, ty));
                     return Ok(ExprTy::Unit);
                 }
                 let self_slot = self.self_model.as_ref().map_or(0xff, |&(_, slot)| slot);
                 if let Some(val_expr) = &ret.expr {
                     let ty = self.compile_expr(val_expr)?;
+                    self.close_queries_from(0);
                     if self.mut_self {
                         self.emit(Inst::new(Op::ModelCommit, self_slot, 0));
                     }
@@ -320,6 +347,7 @@ impl<'a> FnCompiler<'a> {
                         self.emit(Inst::op(Op::ReturnVal));
                     }
                 } else {
+                    self.close_queries_from(0);
                     if self.mut_self {
                         self.emit(Inst::new(Op::ModelCommit, self_slot, 0));
                     }
@@ -425,6 +453,9 @@ impl<'a> FnCompiler<'a> {
 
     pub(super) fn compile_path(&mut self, path: &ExprPath) -> Result<ExprTy, CompileError> {
         let name = path_to_string(&path.path);
+        if let Some(ty) = self.compile_ecs_path(&name)? {
+            return Ok(ty);
+        }
 
         // 1. Check layout dependency placeholder (rewritten from `@(width)` / `@(id(x).width)`)
         if let Some(&(_, dep_idx)) = self.layout_dep_keys.iter().find(|(k, _)| k == &name) {
@@ -492,6 +523,9 @@ impl<'a> FnCompiler<'a> {
         if let Ok(c) = self.lowerer.eval_const_path(path) {
             return self.emit_const_value(&c);
         }
+        if let Some(ty) = self.compile_ecs_enum(&name) {
+            return Ok(ty);
+        }
 
         Err(CompileError::UndefinedSymbol { name })
     }
@@ -519,6 +553,9 @@ impl<'a> FnCompiler<'a> {
         &mut self,
         f: &syn::ExprField,
     ) -> Result<ExprTy, CompileError> {
+        if let Some(ty) = self.compile_ecs_field(f)? {
+            return Ok(ty);
+        }
         let syn::Member::Named(field_ident) = &f.member else {
             return Err(CompileError::Unsupported {
                 detail: "tuple index access not yet supported".into(),
@@ -816,6 +853,9 @@ impl<'a> FnCompiler<'a> {
         target: &Expr,
         rhs_ty: ExprTy,
     ) -> Result<(), CompileError> {
+        if self.store_ecs_field(target, rhs_ty)? {
+            return Ok(());
+        }
         match target {
             Expr::Path(p) => {
                 let name = path_to_string(&p.path);
@@ -955,9 +995,10 @@ impl<'a> FnCompiler<'a> {
             }
             self.emit(Inst::new(Op::PushAnimOverride, arg as u8, 0));
             let outer_loops = core::mem::take(&mut self.loops);
-            self.animation_returns.push(Vec::new());
+            self.animation_returns
+                .push((self.ecs.cursor_depth, Vec::new()));
             let result = self.compile_expr(&closure.body);
-            let returns = self
+            let (_, returns) = self
                 .animation_returns
                 .pop()
                 .expect("inline animation scope");
@@ -992,7 +1033,9 @@ impl<'a> FnCompiler<'a> {
             self.coerce_top_to(t, ExprTy::Fixed);
             return Ok(ExprTy::Fixed);
         }
-        if name.ends_with("Dimension::px") && call.args.len() == 1 {
+        if (name.ends_with("Dimension::Px") || name.ends_with("Dimension::px"))
+            && call.args.len() == 1
+        {
             let t = self.compile_expr(&call.args[0])?;
             self.coerce_top_to(t, ExprTy::Fixed);
             self.emit(Inst::op(Op::MakeDimensionPx));
@@ -1147,6 +1190,9 @@ impl<'a> FnCompiler<'a> {
         &mut self,
         mc: &ExprMethodCall,
     ) -> Result<ExprTy, CompileError> {
+        if let Some(ty) = self.compile_ecs_method(mc)? {
+            return Ok(ty);
+        }
         let mname = mc.method.to_string();
         if mname == "get"
             && mc.args.is_empty()
@@ -1542,7 +1588,12 @@ impl<'a> FnCompiler<'a> {
 
     pub(super) fn compile_if(&mut self, expr_if: &ExprIf) -> Result<ExprTy, CompileError> {
         let saved_locals = self.locals.clone();
-        let jmp_else = if let Expr::Let(expr_let) = expr_if.cond.as_ref() {
+        let saved_ecs = self.ecs.clone();
+        let jmp_else = if let Expr::Let(expr_let) = expr_if.cond.as_ref()
+            && let Some(jumps) = self.compile_query_condition(&expr_let.pat, &expr_let.expr)?
+        {
+            jumps
+        } else if let Expr::Let(expr_let) = expr_if.cond.as_ref() {
             let scrut_ty = self.compile_expr_as_val(&expr_let.expr)?;
             let scrut_slot = self.alloc_local(format!("__iflet_{}", self.next_local), scrut_ty)?;
             self.emit(Inst::new(Op::StoreLocal, scrut_slot, 0));
@@ -1555,6 +1606,7 @@ impl<'a> FnCompiler<'a> {
         };
         let then_res = self.compile_block_value(&expr_if.then_branch);
         self.locals = saved_locals.clone();
+        self.ecs = saved_ecs;
         let then_ty = then_res?;
         if let Some((_, else_expr)) = &expr_if.else_branch {
             let jmp_end = self.emit(Inst::new(Op::Jump, 0, 0));
@@ -2010,6 +2062,9 @@ impl<'a> FnCompiler<'a> {
         &mut self,
         fl: &syn::ExprForLoop,
     ) -> Result<ExprTy, CompileError> {
+        if let Some(ty) = self.compile_query_loop(fl)? {
+            return Ok(ty);
+        }
         let Pat::Ident(pi) = fl.pat.as_ref() else {
             return Err(CompileError::Unsupported {
                 detail: "`for` loop pattern must be a simple identifier".into(),
@@ -2155,6 +2210,14 @@ impl<'a> FnCompiler<'a> {
     }
 
     pub(super) fn compile_macro(&mut self, m: &ExprMacro) -> Result<ExprTy, CompileError> {
+        if m.mac.path.is_ident("res") {
+            return self.compile_resource_macro(m);
+        }
+        if m.mac.path.is_ident("com")
+            && let Some(value) = self.compile_query_value(&Expr::Macro(m.clone()))?
+        {
+            return Ok(self.emit_query_option(&value));
+        }
         let mname = m
             .mac
             .path

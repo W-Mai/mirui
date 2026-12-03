@@ -232,7 +232,8 @@ pub(crate) fn config(world: &World, entity: Entity) -> Option<OffscreenRender> {
         .or_else(|| texture_requested(world, entity).then(OffscreenRender::default))
 }
 
-pub(crate) fn reconcile_texture_outputs(world: &World) {
+#[doc(hidden)]
+pub fn reconcile_texture_outputs(world: &World) {
     if let Some(outputs) = world.resource::<crate::ui::Outputs<WidgetTexture>>() {
         outputs.reconcile_textures(
             |entity| world.get::<OffscreenRender>(entity).is_some(),

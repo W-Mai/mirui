@@ -552,6 +552,14 @@ impl World {
             .map_or(0, |storage| storage.entities().len())
     }
 
+    /// Borrow a component's dense entity list for a type-erased query driver.
+    #[doc(hidden)]
+    pub fn component_entities(&self, kind: TypeId) -> &[Entity] {
+        self.storages
+            .get(&kind)
+            .map_or(&[], |storage| storage.entities())
+    }
+
     pub fn insert<T: 'static>(&mut self, entity: Entity, component: T) {
         if !self.is_alive(entity) {
             return;

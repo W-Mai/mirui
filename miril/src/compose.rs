@@ -1,6 +1,166 @@
 //! Normalized IR for `#[compose]` / `#[compose(export)]` functions and role parameters.
 
-use syn::{Block, FnArg, Ident, ItemFn, Pat, ReturnType, Type};
+use syn::parse::{Parse, ParseStream};
+use syn::{Block, FnArg, Ident, ItemFn, Pat, ReturnType, Token, Type};
+
+mod keyword {
+    syn::custom_keyword!(optional);
+    syn::custom_keyword!(with);
+    syn::custom_keyword!(without);
+}
+
+pub const MAX_QUERY_ARITY: usize = 8;
+
+#[derive(Clone)]
+pub enum QueryItemIr {
+    Entity,
+    Component {
+        ty: Box<Type>,
+        mutable: bool,
+        optional: bool,
+    },
+}
+
+#[derive(Clone)]
+pub struct QueryIr {
+    pub items: Vec<QueryItemIr>,
+    pub with: Vec<Type>,
+    pub without: Vec<Type>,
+}
+
+impl Parse for QueryIr {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        use quote::ToTokens;
+
+        let mut items = Vec::new();
+        while !input.is_empty()
+            && !input.peek(Token![;])
+            && !input.peek(keyword::with)
+            && !input.peek(keyword::without)
+        {
+            let mut optional = input.parse::<Option<keyword::optional>>()?.is_some();
+            let mut mutable = input.parse::<Option<Token![mut]>>()?.is_some();
+            if optional && mutable {
+                return Err(input.error("use Option<&mut T> for optional mutable query items"));
+            }
+            let mut ty: Type = input.parse()?;
+            if let Type::Path(path) = &ty
+                && let Some(segment) = path.path.segments.last()
+                && segment.ident == "Option"
+                && let syn::PathArguments::AngleBracketed(args) = &segment.arguments
+                && args.args.len() == 1
+                && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
+            {
+                if optional || mutable {
+                    return Err(input.error("put the access mode inside Option"));
+                }
+                optional = true;
+                ty = inner.clone();
+            }
+            let referenced = matches!(ty, Type::Reference(_));
+            if let Type::Reference(reference) = ty {
+                if mutable || reference.lifetime.is_some() {
+                    return Err(input.error("invalid query reference"));
+                }
+                mutable = reference.mutability.is_some();
+                ty = *reference.elem;
+            }
+            if matches!(&ty, Type::Path(path) if path.path.is_ident("Entity")) {
+                if mutable
+                    || optional
+                    || referenced
+                    || items.iter().any(|item| matches!(item, QueryItemIr::Entity))
+                {
+                    return Err(input.error("Entity must appear at most once as a bare query item"));
+                }
+                items.push(QueryItemIr::Entity);
+            } else {
+                items.push(QueryItemIr::Component {
+                    ty: Box::new(ty),
+                    mutable,
+                    optional,
+                });
+            }
+            if items.len() > MAX_QUERY_ARITY {
+                return Err(input.error("query has too many returned items"));
+            }
+            if input.is_empty() || input.peek(Token![;]) {
+                break;
+            }
+            input.parse::<Token![,]>()?;
+        }
+        if items.is_empty() {
+            return Err(input.error("query requires at least one returned item"));
+        }
+        input.parse::<Option<Token![;]>>()?;
+        let mut with = Vec::<Type>::new();
+        let mut without = Vec::<Type>::new();
+        while !input.is_empty() {
+            let required = if input.peek(keyword::with) {
+                input.parse::<keyword::with>()?;
+                true
+            } else {
+                input.parse::<keyword::without>()?;
+                false
+            };
+            let equals = input.parse::<Option<Token![=]>>()?.is_some();
+            let types = match input.parse::<Type>()? {
+                Type::Tuple(tuple) if equals => tuple.elems.into_iter().collect(),
+                Type::Paren(paren) if equals => vec![*paren.elem],
+                ty => vec![ty],
+            };
+            if types.is_empty() {
+                return Err(input.error("query filter requires at least one component"));
+            }
+            for ty in types {
+                if with.len() + without.len() == MAX_QUERY_ARITY {
+                    return Err(input.error("query has too many filters"));
+                }
+                let key = ty.to_token_stream().to_string();
+                if with
+                    .iter()
+                    .chain(&without)
+                    .any(|previous| previous.to_token_stream().to_string() == key)
+                {
+                    return Err(syn::Error::new_spanned(
+                        ty,
+                        "duplicate or conflicting query filter",
+                    ));
+                }
+                if required {
+                    with.push(ty);
+                } else {
+                    without.push(ty);
+                }
+            }
+            if equals {
+                if !input.is_empty() {
+                    input.parse::<Token![,]>()?;
+                }
+            } else {
+                input.parse::<Token![;]>()?;
+            }
+        }
+        if with.is_empty()
+            && !items.iter().any(|item| {
+                matches!(
+                    item,
+                    QueryItemIr::Component {
+                        optional: false,
+                        ..
+                    }
+                )
+            })
+        {
+            return Err(input.error("query needs a required component item or with filter"));
+        }
+        Ok(Self {
+            items,
+            with,
+            without,
+        })
+    }
+}
 
 #[derive(Clone)]
 pub enum ComposeParamKind {
@@ -12,6 +172,10 @@ pub enum ComposeParamKind {
     ResourceMut(Type),
     ResourceOptional(Type),
     Prop(Type),
+    Query(QueryIr),
+    Commands,
+    Entity,
+    Event(Type),
 }
 
 #[derive(Clone)]
@@ -29,7 +193,7 @@ pub struct ComposeFnIr {
     pub body: Block,
 }
 
-fn parse_role_type(ty: &Type) -> syn::Result<ComposeParamKind> {
+pub fn parse_role_type(ty: &Type) -> syn::Result<ComposeParamKind> {
     let Type::Macro(mac) = ty else {
         return Ok(ComposeParamKind::Plain(ty.clone()));
     };
@@ -38,7 +202,22 @@ fn parse_role_type(ty: &Type) -> syn::Result<ComposeParamKind> {
     };
     let name = ident.to_string();
     let tokens = mac.mac.tokens.clone();
+    if matches!(
+        name.as_str(),
+        "query" | "commands" | "entity" | "event" | "res"
+    ) && !matches!(mac.mac.delimiter, syn::MacroDelimiter::Paren(_))
+    {
+        return Err(syn::Error::new_spanned(
+            mac,
+            "binding roles use parentheses",
+        ));
+    }
     match name.as_str() {
+        "query" => syn::parse2(tokens).map(ComposeParamKind::Query),
+        "commands" if tokens.is_empty() => Ok(ComposeParamKind::Commands),
+        "entity" if tokens.is_empty() => Ok(ComposeParamKind::Entity),
+        "commands" | "entity" => Err(syn::Error::new_spanned(mac, "role takes no arguments")),
+        "event" => syn::parse2(tokens).map(ComposeParamKind::Event),
         "model" => {
             let mut iter = tokens.into_iter().peekable();
             let mode = iter.peek().map(ToString::to_string);

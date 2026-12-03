@@ -2,6 +2,7 @@
 //! closures, atomic hot-reload (`ModelSlotId`), and co-packaged asset scoping.
 
 use alloc::borrow::Cow;
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -48,7 +49,7 @@ use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
 use crate::model::{DynamicModelSlot, ModelSlotId};
 use crate::resources::Module;
-use crate::val::{ScratchBuf, TempArena, Val, ValTag};
+use crate::val::{ScratchBuf, TempArena, TempValue, Val, ValTag};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModuleId(pub u32);
@@ -482,8 +483,302 @@ pub struct VmRuntime {
     free_string_slots: Vec<u32>,
     mounts: Vec<ActiveMount>,
     pending_effects: Vec<PendingEffect>,
+    pub(crate) query_cursors: Vec<Option<crate::exec::QueryCursor>>,
+    ecs_call_active: bool,
+    staged_commands: Vec<VmDeferredCmd>,
+    staged_values: Vec<Val>,
+    staged_strings: Option<ScratchBuf>,
+    staged_arena: Option<Box<TempArena>>,
     next_module_id: u32,
     next_mount_id: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DeferredKind {
+    InsertEnchant(u16),
+    InsertLocal(u16),
+    RemoveEnchant(u16),
+    RemoveLocal(u16),
+    Despawn,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct VmDeferredCmd {
+    module: ModuleId,
+    entity: Entity,
+    kind: DeferredKind,
+    start: usize,
+    count: usize,
+}
+
+fn owns_subtree(world: &World, module: ModuleId, entity: Entity, depth: u8) -> bool {
+    depth < 64
+        && is_entity_owned_by_module(world, entity, module)
+        && world
+            .get::<mirui::ui::Children>(entity)
+            .is_none_or(|children| {
+                children
+                    .0
+                    .iter()
+                    .all(|&child| owns_subtree(world, module, child, depth + 1))
+            })
+}
+
+fn retiring_subtree_is_owned(world: &World, entity: Entity) -> bool {
+    world
+        .get::<VmEntityOwner>(entity)
+        .is_some_and(|owner| owns_subtree(world, owner.0, entity, 0))
+}
+
+fn copy_staged_text(scratch: &mut Option<ScratchBuf>, text: &str) -> Result<Val, VmError> {
+    let scratch = scratch.get_or_insert_with(|| ScratchBuf::with_capacity(512));
+    let offset = u16::try_from(scratch.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
+    let len = u16::try_from(text.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
+    scratch.push_str_bounded(text)?;
+    Ok(Val::scratch_str(offset, len))
+}
+
+impl VmRuntime {
+    /// Execute a verified ECS function with an optional contextual entity.
+    /// Staged commands become visible only after the function returns successfully.
+    pub fn exec_ecs_fn(
+        world: &mut World,
+        module: ModuleId,
+        function: FnId,
+        args: &[Val],
+        ctx: ExecContext,
+    ) -> Result<Val, VmError> {
+        Self::with_runtime_checked(world, false, |rt, world| {
+            rt.call_inner(world, module, function, args, ctx)
+        })
+    }
+
+    /// Clear all staged effects while retaining their storage for future ticks.
+    pub fn discard_staged_commands(&mut self) {
+        self.staged_commands.clear();
+        self.staged_values.clear();
+        if let Some(scratch) = &mut self.staged_strings {
+            scratch.clear();
+        }
+        if let Some(arena) = &mut self.staged_arena {
+            arena.reset();
+        }
+    }
+
+    pub(crate) fn stage_command(
+        &mut self,
+        world: &World,
+        module: ModuleId,
+        entity: Entity,
+        kind: DeferredKind,
+        values: &[Val],
+    ) -> Result<(), VmError> {
+        if !self.ecs_call_active
+            || !is_entity_owned_by_module(world, entity, module)
+            || (matches!(kind, DeferredKind::Despawn) && !owns_subtree(world, module, entity, 0))
+        {
+            return Err(VmError::PermissionDenied);
+        }
+        let owned_module = self
+            .get_module(module)
+            .ok_or(VmError::ModuleNotFound)?
+            .module
+            .clone();
+        let view = owned_module.view().ok_or(VmError::ModuleNotFound)?;
+        if let DeferredKind::InsertLocal(type_id) = kind {
+            let schema = view.get_component(type_id).ok_or(VmError::TypeMismatch)?;
+            for (idx, &value) in values.iter().enumerate() {
+                if !schema
+                    .get_field(idx as u8)
+                    .is_some_and(|field| field.accepts(value))
+                {
+                    return Err(VmError::TypeMismatch);
+                }
+                let scalar = if value.tag_enum() == Some(ValTag::EnumPayload) {
+                    value.enum_unwrap_payload()?
+                } else {
+                    value
+                };
+                if let Ok(slot) = scalar.as_string_slot() {
+                    self.string_get(module, slot)?;
+                }
+                if matches!(
+                    scalar.tag_enum(),
+                    Some(ValTag::ConstStr | ValTag::CustomColorToken)
+                ) && view.get_str(scalar.flags).is_none()
+                {
+                    return Err(VmError::TypeMismatch);
+                }
+            }
+        }
+        if let DeferredKind::InsertEnchant(id) = kind
+            && self.registry.enchant_applier(id).is_none()
+        {
+            return Err(VmError::TypeMismatch);
+        }
+
+        let start = self.staged_values.len();
+        for &value in values {
+            let stored = match value.tag_enum() {
+                Some(ValTag::ScratchStr) => {
+                    let text = value.as_transient_str(view, &self.scratch)?;
+                    copy_staged_text(&mut self.staged_strings, text)?
+                }
+                Some(ValTag::Handle) if matches!(kind, DeferredKind::InsertEnchant(_)) => {
+                    let slot = value.as_string_slot()?;
+                    let text = self
+                        .string_slots
+                        .get(slot as usize)
+                        .and_then(Option::as_ref)
+                        .filter(|entry| entry.owner_module == module)
+                        .ok_or(VmError::TypeMismatch)?
+                        .buf
+                        .as_str();
+                    copy_staged_text(&mut self.staged_strings, text)?
+                }
+                Some(ValTag::TempArena) => {
+                    if value.aux >= self.arena.len() {
+                        return Err(VmError::TypeMismatch);
+                    }
+                    let arena = self
+                        .staged_arena
+                        .get_or_insert_with(|| Box::new(TempArena::new()));
+                    match *self.arena.get(value.aux).ok_or(VmError::TypeMismatch)? {
+                        TempValue::Transform(v) => arena.alloc_transform(v)?,
+                        TempValue::Transform3D(v) => arena.alloc_transform_3d(v)?,
+                        TempValue::Padding(v) => arena.alloc_padding(v)?,
+                        TempValue::Origin(v) => arena.alloc_origin(v)?,
+                        TempValue::Empty => return Err(VmError::TypeMismatch),
+                    }
+                }
+                _ => value,
+            };
+            self.staged_values.push(stored);
+        }
+        if let DeferredKind::InsertEnchant(id) = kind {
+            crate::ecs_bridge::validate_builtin_enchant_args(
+                id,
+                &self.staged_values[start..],
+                view,
+                self.staged_arena.as_deref().unwrap_or(&self.arena),
+                self.staged_strings.as_ref().unwrap_or(&self.scratch),
+            )?;
+        }
+        self.staged_commands.push(VmDeferredCmd {
+            module,
+            entity,
+            kind,
+            start,
+            count: values.len(),
+        });
+        Ok(())
+    }
+
+    /// Apply staged commands in source order after successful VM execution.
+    pub fn flush_staged_commands_direct(&mut self, world: &mut World) -> Result<(), VmError> {
+        let result = self.apply_staged_commands(world);
+        self.discard_staged_commands();
+        result
+    }
+
+    fn apply_staged_commands(&mut self, world: &mut World) -> Result<(), VmError> {
+        for index in 0..self.staged_commands.len() {
+            let VmDeferredCmd {
+                module,
+                entity,
+                kind,
+                start,
+                count,
+            } = self.staged_commands[index];
+            if !world.is_alive(entity) {
+                continue;
+            }
+            if !is_entity_owned_by_module(world, entity, module) {
+                return Err(VmError::PermissionDenied);
+            }
+            let loaded = self.get_module(module).ok_or(VmError::ModuleNotFound)?;
+            let owned_module = loaded.module.clone();
+            let view = owned_module.view().ok_or(VmError::ModuleNotFound)?;
+            match kind {
+                DeferredKind::InsertEnchant(id) => {
+                    let applier = self
+                        .registry
+                        .enchant_applier(id)
+                        .ok_or(VmError::TypeMismatch)?;
+                    applier(
+                        world,
+                        entity,
+                        &self.staged_values[start..start + count],
+                        view,
+                        self.staged_arena.as_deref().unwrap_or(&self.arena),
+                        self.staged_strings.as_ref().unwrap_or(&self.scratch),
+                    )?;
+                    if id == mirui_schema::enchant::EnchantId::OffscreenRender as u16 {
+                        mirui::ui::offscreen::reconcile_texture_outputs(world);
+                    }
+                    mirui::ui::attach_handlers_for(world, entity);
+                    mirui::ui::property::invalidate_for_change(
+                        world,
+                        entity,
+                        mirui::ui::property::PropertyChange::Layout,
+                    );
+                }
+                DeferredKind::InsertLocal(type_id) => {
+                    if !world
+                        .get::<VmLocalComponents>(entity)
+                        .is_some_and(|cs| cs.get(module, type_id).is_some())
+                    {
+                        attach_local_component(world, entity, module, view, type_id)?;
+                    }
+                    let fields = world
+                        .get_mut::<VmLocalComponents>(entity)
+                        .and_then(|cs| cs.get_mut(module, type_id))
+                        .ok_or(VmError::TypeMismatch)?;
+                    for (i, field) in fields.fields.as_mut_slice().iter_mut().enumerate() {
+                        let mut value = self.staged_values[start + i];
+                        if value.tag_enum() == Some(ValTag::ScratchStr) {
+                            let text = self
+                                .staged_strings
+                                .as_ref()
+                                .and_then(|scratch| scratch.slice(value.data as u16, value.flags))
+                                .ok_or(VmError::TypeMismatch)?;
+                            let mut bytes = [0; MAX_STRING_SLOT_BYTES];
+                            let len = clamp_utf8_len(text, bytes.len());
+                            bytes[..len].copy_from_slice(&text.as_bytes()[..len]);
+                            let text = core::str::from_utf8(&bytes[..len])
+                                .map_err(|_| VmError::TypeMismatch)?;
+                            value = Val::string_slot(self.alloc_string_slot(module, text)?);
+                        }
+                        *field = value;
+                    }
+                }
+                DeferredKind::RemoveLocal(type_id) => {
+                    if let Some(components) = world.get_mut::<VmLocalComponents>(entity) {
+                        components
+                            .0
+                            .retain(|c| c.module_id != module || c.type_id != type_id);
+                    }
+                    if let Some(index) = world.resource_mut::<VmComponentIndex>() {
+                        index.remove(module, type_id, entity);
+                    }
+                }
+                DeferredKind::RemoveEnchant(id) => {
+                    crate::ecs_bridge::remove_enchant(world, entity, id)?
+                }
+                DeferredKind::Despawn => {
+                    if !owns_subtree(world, module, entity, 0) {
+                        return Err(VmError::PermissionDenied);
+                    }
+                    mirui::ui::retire_or_despawn_subtree_if(
+                        world,
+                        entity,
+                        retiring_subtree_is_owned,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Default for VmRuntime {
@@ -513,6 +808,12 @@ impl VmRuntime {
             free_string_slots: Vec::new(),
             mounts: Vec::new(),
             pending_effects: Vec::new(),
+            query_cursors: Vec::new(),
+            ecs_call_active: false,
+            staged_commands: Vec::new(),
+            staged_values: Vec::new(),
+            staged_strings: None,
+            staged_arena: None,
             next_module_id: 1,
             next_mount_id: 1,
         }
@@ -1685,7 +1986,20 @@ impl VmRuntime {
         self.scratch.clear();
         self.arena.reset();
         let mut fuel = self.fuel_budget;
-        exec_function(self, world, module_id, fn_id.0, args, ctx, &mut fuel, 0)
+        self.discard_staged_commands();
+        self.ecs_call_active = true;
+        let result = exec_function(self, world, module_id, fn_id.0, args, ctx, &mut fuel, 0);
+        self.ecs_call_active = false;
+        match result {
+            Ok(value) => {
+                self.flush_staged_commands_direct(world)?;
+                Ok(value)
+            }
+            Err(error) => {
+                self.discard_staged_commands();
+                Err(error)
+            }
+        }
     }
 
     fn unmount_inner(&mut self, world: &mut World, mount_id: MountId) -> bool {

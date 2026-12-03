@@ -114,6 +114,8 @@ impl Lowerer {
                     detail: "`#[compose]` supports at most 8 combined plain parameters and prologue bindings".into(),
                 });
             }
+            // MountBlueprint reads its forwarded arguments from contiguous locals.
+            let slot = fc.reserve_local()?;
             let init_ty = if let Expr::Macro(expr) = init_expr
                 && expr
                     .mac
@@ -176,8 +178,9 @@ impl Lowerer {
             } else {
                 fc.compile_expr(init_expr)?
             };
-            let slot = fc.alloc_local(lname.clone(), init_ty)?;
             fc.emit(Inst::new(Op::StoreLocal, slot, 0));
+            fc.locals.insert(lname.clone(), (slot, init_ty));
+            fc.next_local = slot + 1;
             new_plain_params.push((lname.clone(), init_ty));
         }
         let fwd_count = new_plain_params.len() as u8;

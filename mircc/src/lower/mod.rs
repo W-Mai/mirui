@@ -3,6 +3,7 @@
 
 mod blueprint;
 mod const_eval;
+mod ecs;
 mod enchant;
 mod expr;
 mod types;
@@ -679,6 +680,10 @@ impl Lowerer {
         ret_ty: ExprTy,
     ) -> Result<u16, CompileError> {
         let mut fc = FnCompiler::new(self, None, false, ret_ty);
+        fc.module_path = full_name
+            .rsplit_once("::")
+            .map_or("", |(module, _)| module)
+            .into();
         let mut arity = 0u8;
         for arg in &func.sig.inputs {
             let FnArg::Typed(pt) = arg else {
@@ -689,6 +694,14 @@ impl Lowerer {
                     detail: "complex parameter pattern".into(),
                 });
             };
+            let role = miril::compose::parse_role_type(&pt.ty).map_err(|err| {
+                CompileError::Unsupported {
+                    detail: err.to_string(),
+                }
+            })?;
+            if fc.bind_ecs_role(pi.ident.to_string(), &role)? {
+                continue;
+            }
             let ty_name = type_short_name(&pt.ty);
             let ty = fc.lowerer.resolve_expr_ty(&ty_name);
             fc.alloc_local(pi.ident.to_string(), ty)?;
@@ -708,7 +721,7 @@ impl Lowerer {
         }
         let locals = fc.local_count();
         let code = fc.finish();
-        Ok(self.add_function_checked(full_name, FunctionFlags::NONE, arity, locals, 32, code))
+        Ok(self.add_function_checked(full_name, FunctionFlags::NONE, arity, locals, 64, code))
     }
 
     fn compile_model_method(

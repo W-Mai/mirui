@@ -279,6 +279,7 @@ pub(crate) enum ExitCompletion {
 
 pub(crate) struct Exiting {
     completion: ExitCompletion,
+    pub(crate) despawn_guard: Option<fn(&World, Entity) -> bool>,
     resting_transform: Option<TransformState>,
     resting_opacity: Option<u8>,
     pinned_layout: Option<PinnedLayout>,
@@ -620,6 +621,7 @@ pub(crate) fn begin_exit(world: &mut World, entity: Entity, completion: ExitComp
         entity,
         Exiting {
             completion,
+            despawn_guard: None,
             resting_transform,
             resting_opacity,
             pinned_layout,
@@ -710,7 +712,11 @@ pub(crate) fn finalize_exit(world: &mut World, entity: Entity) {
     let Some(exiting) = world.remove::<Exiting>(entity) else {
         return;
     };
-    if exiting.completion == ExitCompletion::Despawn {
+    if exiting.completion == ExitCompletion::Despawn
+        && exiting
+            .despawn_guard
+            .is_none_or(|guard| guard(world, entity))
+    {
         crate::ui::retirement::despawn_subtree(world, entity);
         invalidate_hit_test_geometry(world);
         return;
@@ -737,11 +743,13 @@ pub(crate) fn finalize_exit(world: &mut World, entity: Entity) {
                 branch.selected = false;
             }
         }
-        ExitCompletion::Despawn => unreachable!(),
+        ExitCompletion::Despawn => world.mark_subtree_dirty(entity),
     }
     invalidate_hit_test_geometry(world);
     PropertyAnimationPool::snap_subtree(world, entity);
-    world.clear_subtree_dirty(entity);
+    if exiting.completion != ExitCompletion::Despawn {
+        world.clear_subtree_dirty(entity);
+    }
     invalidate_parent(world, entity);
     crate::ui::style::resume_class_reconciliation(world, entity);
     crate::ui::state::clear_hidden_interaction_states(world);

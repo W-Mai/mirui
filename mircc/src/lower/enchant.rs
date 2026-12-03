@@ -19,25 +19,25 @@ use super::{FnCompiler, Lowerer};
 use crate::error::CompileError;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ComponentShape {
+pub(super) enum ComponentShape {
     Unit,
     Tuple,
     Named,
 }
 
 #[derive(Clone)]
-struct LocalField {
-    name: String,
-    ty: ExprTy,
-    optional: bool,
-    default: Val,
+pub(super) struct LocalField {
+    pub(super) name: String,
+    pub(super) ty: ExprTy,
+    pub(super) optional: bool,
+    pub(super) default: Val,
 }
 
 #[derive(Clone)]
 pub(super) struct LocalComponentMeta {
-    type_id: u16,
-    shape: ComponentShape,
-    fields: Vec<LocalField>,
+    pub(super) type_id: u16,
+    pub(super) shape: ComponentShape,
+    pub(super) fields: Vec<LocalField>,
 }
 
 fn local_component_key(module: &str, name: &str) -> String {
@@ -422,7 +422,12 @@ impl Lowerer {
         Ok((early, op))
     }
 
-    fn enchant_const(&mut self, expr: &Expr, env: &ComposeEnv, kind: PropValueKind) -> Option<Val> {
+    pub(super) fn enchant_const(
+        &mut self,
+        expr: &Expr,
+        env: &ComposeEnv,
+        kind: PropValueKind,
+    ) -> Option<Val> {
         match kind {
             PropValueKind::Fixed => return self.eval_fixed(expr, env).ok().map(Val::fixed),
             PropValueKind::Transition => return self.eval_transition(expr).ok(),
@@ -449,7 +454,7 @@ impl Lowerer {
     }
 }
 
-fn wrapped_call<'a>(expr: &'a Expr, name: &str) -> Option<&'a Expr> {
+pub(super) fn wrapped_call<'a>(expr: &'a Expr, name: &str) -> Option<&'a Expr> {
     if let Expr::Call(call) = unwrap_expr_wrappers(expr)
         && path_tail(&call.func).as_deref() == Some(name)
         && call.args.len() == 1
@@ -459,7 +464,7 @@ fn wrapped_call<'a>(expr: &'a Expr, name: &str) -> Option<&'a Expr> {
     None
 }
 
-fn enchant_path(expr: &Expr) -> Option<(&Path, bool)> {
+pub(super) fn enchant_path(expr: &Expr) -> Option<(&Path, bool)> {
     match unwrap_expr_wrappers(expr) {
         Expr::MethodCall(call) => enchant_path(&call.receiver),
         Expr::Struct(value) => Some((&value.path, false)),
@@ -550,7 +555,7 @@ fn default_args(name: &str) -> Vec<Option<Expr>> {
     }
 }
 
-fn normalize(expr: &Expr, name: &str, schema: &[EnchantArgDesc]) -> Option<Vec<Expr>> {
+pub(super) fn normalize(expr: &Expr, name: &str, schema: &[EnchantArgDesc]) -> Option<Vec<Expr>> {
     let fields = normalize_fields(expr, name, schema)?;
     fields
         .into_iter()

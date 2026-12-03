@@ -257,6 +257,93 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_ecs_roles_and_both_query_filter_forms() {
+        use crate::compose::{ComposeParamKind, QueryItemIr};
+
+        let source = r#"
+            #[compose]
+            fn sample(
+                rows: query!(Entity, Spin, mut TransformState, Option<&UserState>,
+                    with = (HitTarget, Focusable), without = Hidden),
+                commands: commands!(), entity: entity!(), event: event!(Tap),
+                dt: res!(DeltaTimeMs), root: res!(optional WidgetRoot),
+                resource: res!(mut Cache), model: model!(Model), prop: prop!(i32),
+                canonical: query!(optional Text, &mut Style; with Active; without Hidden;),
+                optional_mut: query!(Entity, Option<&mut Text>; with Active;),
+            ) {}
+        "#;
+        let module = parse_module_str(source).unwrap();
+        let params = &module.composes[0].params;
+        let ComposeParamKind::Query(query) = &params[0].kind else {
+            panic!("missing query")
+        };
+        assert_eq!(
+            (query.items.len(), query.with.len(), query.without.len()),
+            (4, 2, 1)
+        );
+        assert!(matches!(query.items[0], QueryItemIr::Entity));
+        assert!(matches!(
+            query.items[1],
+            QueryItemIr::Component {
+                mutable: false,
+                optional: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            query.items[2],
+            QueryItemIr::Component {
+                mutable: true,
+                optional: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            query.items[3],
+            QueryItemIr::Component {
+                mutable: false,
+                optional: true,
+                ..
+            }
+        ));
+        assert!(matches!(params[1].kind, ComposeParamKind::Commands));
+        assert!(matches!(params[2].kind, ComposeParamKind::Entity));
+        assert!(
+            matches!(&params[3].kind, ComposeParamKind::Event(ty) if quote::quote!(#ty).to_string() == "Tap")
+        );
+        assert!(
+            matches!(&params[4].kind, ComposeParamKind::ResourceRead(ty) if quote::quote!(#ty).to_string() == "DeltaTimeMs")
+        );
+        assert!(matches!(
+            params[5].kind,
+            ComposeParamKind::ResourceOptional(_)
+        ));
+        assert!(matches!(params[6].kind, ComposeParamKind::ResourceMut(_)));
+        assert!(matches!(params[7].kind, ComposeParamKind::ModelRead(_)));
+        assert!(matches!(params[8].kind, ComposeParamKind::Prop(_)));
+        assert!(
+            matches!(&params[9].kind, ComposeParamKind::Query(query) if query.with.len() == 1 && query.without.len() == 1)
+        );
+        assert!(
+            matches!(&params[10].kind, ComposeParamKind::Query(query) if matches!(query.items[1], QueryItemIr::Component { mutable: true, optional: true, .. }))
+        );
+    }
+
+    #[test]
+    fn rejects_queries_without_drivers_and_conflicting_filters() {
+        for params in [
+            "q: query!(Entity, Option<&Text>)",
+            "q: query!(Style; with Active; without Active;)",
+            "q: query!(Entity, Entity, Style)",
+            "c: commands!(Text)",
+            "e: entity!(Entity)",
+        ] {
+            let src = format!("#[compose] fn invalid({params}) {{}}");
+            assert!(parse_module_str(&src).is_err(), "{src}");
+        }
+    }
+
+    #[test]
     fn parses_dual_mode_module_file_with_exports() {
         let ir = parse_module_str(
             r#"

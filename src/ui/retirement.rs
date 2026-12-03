@@ -46,10 +46,32 @@ fn contains_active_root(world: &World, target: Entity) -> bool {
 /// Retire a subtree after its exit transition, if one can run.
 #[doc(hidden)]
 pub fn retire_or_despawn_subtree(world: &mut World, entity: Entity) {
+    retire_or_despawn_subtree_inner(world, entity, None);
+}
+
+/// Recheck a caller's subtree policy when an animated retirement completes.
+#[doc(hidden)]
+pub fn retire_or_despawn_subtree_if(
+    world: &mut World,
+    entity: Entity,
+    guard: fn(&World, Entity) -> bool,
+) {
+    if guard(world, entity) {
+        retire_or_despawn_subtree_inner(world, entity, Some(guard));
+    }
+}
+
+fn retire_or_despawn_subtree_inner(
+    world: &mut World,
+    entity: Entity,
+    guard: Option<fn(&World, Entity) -> bool>,
+) {
     if contains_active_root(world, entity)
         || !crate::anim::begin_exit(world, entity, crate::anim::ExitCompletion::Despawn)
     {
         despawn_subtree(world, entity);
+    } else if let Some(exiting) = world.get_mut::<crate::anim::Exiting>(entity) {
+        exiting.despawn_guard = guard;
     }
 }
 
