@@ -894,7 +894,9 @@ impl Lowerer {
                     expr,
                     reactive,
                 } => {
-                    if !miril::anim::transform_fields(name).is_empty() {
+                    if !miril::anim::transform_fields(name).is_empty()
+                        && !ext_widget.is_some_and(|ext| Self::find_ext_prop(ext, name).is_some())
+                    {
                         self.lower_transform_attr(name, expr, *reactive, env, ops)?;
                         continue;
                     }

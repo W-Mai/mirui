@@ -579,7 +579,9 @@ impl DsRune for UiLowerer {
 
         let widget_name = name.to_string();
         let widget_id = widget_by_name(&widget_name).map(|d| d.id);
-        if let Err(error) = crate::anim::validate_transform_attributes(attrs) {
+        if widget_id.is_some()
+            && let Err(error) = crate::anim::validate_transform_attributes(attrs)
+        {
             self.record_error(error);
         }
         let (enter, exit) = match crate::anim::parse_presence(attrs) {

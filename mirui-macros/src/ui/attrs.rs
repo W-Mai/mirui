@@ -76,12 +76,13 @@ impl MiruiRune {
                 Err(error) => errors.push(error.to_compile_error()),
             }
         }
+        let is_builtin_widget = mirui_schema::widget::widget_by_name(widget_name).is_some();
         let mut transform_names = std::collections::BTreeSet::new();
         let mut style_fields = std::collections::BTreeSet::new();
         let mut frame_set = false;
         let mut border_set = false;
         let mut static_border_color: Option<proc_macro2::TokenStream> = None;
-        if let Err(error) = miril::anim::validate_transform_attributes(attrs) {
+        if is_builtin_widget && let Err(error) = miril::anim::validate_transform_attributes(attrs) {
             errors.push(error.to_compile_error());
         }
         let mut component_inserts = Vec::new();
@@ -175,7 +176,11 @@ impl MiruiRune {
                 .map(|n| n.span())
                 .unwrap_or_else(|| syn::spanned::Spanned::span(&attr.value));
 
-            let channels = miril::anim::transform_fields(&name);
+            let channels = if is_builtin_widget {
+                miril::anim::transform_fields(&name)
+            } else {
+                &[]
+            };
             if !channels.is_empty() {
                 if channels.iter().any(|field| !transform_names.insert(*field)) {
                     errors.push(
