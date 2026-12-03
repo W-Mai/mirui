@@ -1,10 +1,13 @@
 use mirui::app::App;
+use mirui::render::ProjectiveFallback;
 use mirui::render::web_canvas::WebCanvasRendererFactory;
 use mirui::surface::web_canvas::WebCanvasSurface;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
 use crate::{BundleTheme, PlaygroundHost};
+
+const PROJECTIVE_FALLBACK_BYTES: usize = 2 * 1024 * 1024;
 
 fn now_ms() -> f64 {
     web_sys::window()
@@ -22,7 +25,9 @@ impl MirvmPlayground {
     #[wasm_bindgen(constructor)]
     pub fn new(canvas: HtmlCanvasElement, dark: bool) -> Result<Self, JsError> {
         let surface = WebCanvasSurface::new(canvas);
-        let app = App::with_factory(surface, WebCanvasRendererFactory::new());
+        let factory = WebCanvasRendererFactory::new()
+            .with_projective_fallback(ProjectiveFallback::new(vec![0; PROJECTIVE_FALLBACK_BYTES]));
+        let app = App::with_factory(surface, factory);
         let mut host = PlaygroundHost::new(app, dark).map_err(|err| JsError::new(&err))?;
         host.app
             .prepare_text_layout()
@@ -55,6 +60,7 @@ impl MirvmPlayground {
 
     pub fn set_locale(&mut self, zh: bool) {
         self.host.set_locale(zh);
+        let _ = self.host.app.prepare_text_layout();
     }
 
     pub fn tick(&mut self) -> bool {

@@ -137,7 +137,7 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
     let pulse_bytes;
     let mut pkg = ModulePackage::new(mrvm_bytes)
         .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
-        .with_i18n(Locale::ZhCn, "hud.banner", "动力遥测")
+        .with_i18n(Locale::ZhCn, "hud.banner", "遥测面板")
         .with_font("hud_mono", 8, font)
         .with_image_rgba(
             "emblem_img",
@@ -166,9 +166,9 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
             .with_i18n(Locale::EnUs, "ecs.title", "Signal Beacon")
             .with_i18n(Locale::ZhCn, "ecs.title", "信号灯")
             .with_i18n(Locale::EnUs, "ecs.beat", "Clock")
-            .with_i18n(Locale::ZhCn, "ecs.beat", "时钟")
+            .with_i18n(Locale::ZhCn, "ecs.beat", "心跳")
             .with_i18n(Locale::EnUs, "ecs.caption", "A spring shapes each pulse.")
-            .with_i18n(Locale::ZhCn, "ecs.caption", "脉冲由弹簧动效驱动。")
+            .with_i18n(Locale::ZhCn, "ecs.caption", "脉冲由弹性动效驱动。")
             .with_i18n(Locale::EnUs, "ecs.pulse", "Send pulse")
             .with_i18n(Locale::ZhCn, "ecs.pulse", "发送脉冲"),
         BundleTheme::MotionLab => {
@@ -181,9 +181,9 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
             pkg.with_i18n(Locale::EnUs, "motion.title", "Motion Lab")
                 .with_i18n(Locale::ZhCn, "motion.title", "动效实验室")
                 .with_i18n(Locale::EnUs, "motion.toggle", "Toggle alert")
-                .with_i18n(Locale::ZhCn, "motion.toggle", "切换提醒")
+                .with_i18n(Locale::ZhCn, "motion.toggle", "切换提示")
                 .with_i18n(Locale::EnUs, "motion.alert", "Signal above threshold")
-                .with_i18n(Locale::ZhCn, "motion.alert", "信号已超过阈值")
+                .with_i18n(Locale::ZhCn, "motion.alert", "信号已超过上限")
                 .with_frames("pulse_frames", frames)
         }
     };
@@ -370,6 +370,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
     pub fn new(mut app: App<B, F>, dark: bool) -> Result<Self, String> {
         app.with_theme(palette::studio(dark));
         app.with_default_widgets().with_default_systems();
+        app.with_offscreen_pool_budget(2 * 1024 * 1024);
         let limits = &mirx::reader::PayloadLimits::HOST;
         let base_font = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits)
             .map_err(|err| format!("decode studio font: {err:?}"))?;
@@ -1141,5 +1142,128 @@ mod tests {
             find_rpm_font(&wide_host.app.world, wide_host.root),
             Some(FontSize::pixels(44))
         );
+    }
+
+    #[test]
+    fn all_playground_texts_have_mapped_glyphs_in_studio_fonts() {
+        let limits = &mirx::reader::PayloadLimits::HOST;
+        let base_font = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits).unwrap();
+        let fallback_font =
+            Font::from_mirx("MiSans Studio", 12, FALLBACK_CJK_MIRX, limits).unwrap();
+
+        let mut host = PlaygroundHost::new(App::headless(431, 420), false).unwrap();
+        let mut missing = Vec::new();
+
+        for (name, source, theme) in [
+            ("telemetry", presets::TELEMETRY_HUD, BundleTheme::Telemetry),
+            ("track", presets::TRACK_HUD, BundleTheme::TrackHud),
+            ("motion", presets::MOTION_LAB, BundleTheme::MotionLab),
+            ("ecs", presets::ECS_LAB, BundleTheme::EcsLab),
+        ] {
+            let report = host.compile_and_reload(source, theme, 0.0);
+            assert!(report.ok, "{name}: {:?}", report.error);
+            if name == "motion" {
+                let module = host.app.module("playground").unwrap().id();
+                let slot = host.app.module_model_slot(module, "MotionLab").unwrap();
+                host.app
+                    .call_model_method(module, slot, "toggle_alert", &[])
+                    .unwrap();
+                host.app.step();
+            }
+            for zh in [false, true] {
+                host.set_locale(zh);
+                for text in collect_texts(&host.app.world, host.root) {
+                    for ch in text.chars().filter(|ch| !ch.is_whitespace()) {
+                        let mapped = base_font.map_char(ch).is_some()
+                            || fallback_font.map_char(ch).is_some();
+                        if !mapped {
+                            missing.push((name, zh, ch, text.clone()));
+                        }
+                    }
+                }
+            }
+        }
+
+        assert!(
+            missing.is_empty(),
+            "unmapped playground characters (would render as blank .notdef): {missing:?}"
+        );
+    }
+
+    #[test]
+    fn ecs_lab_renders_beacon_drop_shadow_caption_and_button() {
+        use mirui::ui::ComputedRect;
+
+        let mut host = PlaygroundHost::new(App::headless(431, 420), false).unwrap();
+        host.app.add_resource(MonoClock::manual(0));
+        let report = host.compile_and_reload(presets::ECS_LAB, BundleTheme::EcsLab, 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        host.set_locale(true);
+        host.app.step();
+
+        let snap = host.app.snapshot().unwrap().unwrap();
+        let view = snap.pixels().unwrap().unwrap();
+        let stride = view.stride();
+        let bytes = view.bytes();
+        let pixel = |x: i32, y: i32| -> [u8; 4] {
+            let offset = y as usize * stride + x as usize * 4;
+            [
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ]
+        };
+
+        let beacon = host.app.world.find_by_id("beacon").unwrap();
+        let beacon_rect = host.app.world.get::<ComputedRect>(beacon).unwrap().0;
+        let bx = (beacon_rect.x + beacon_rect.w / Fixed::from_int(2)).to_int();
+        let by = (beacon_rect.y + beacon_rect.h / Fixed::from_int(2)).to_int();
+        let beacon_px = pixel(bx, by);
+        assert!(
+            beacon_px[2] > 200 && beacon_px[0] < 80,
+            "expected primary blue beacon pixel at ({bx},{by}), got {beacon_px:?}"
+        );
+
+        // Drop shadow sits just below the beacon inside the SurfaceVariant stage.
+        let stage_bg = pixel(beacon_rect.x.to_int() - 24, by);
+        let shadow_y = (beacon_rect.y + beacon_rect.h).to_int() + 3;
+        let shadow_px = pixel(bx, shadow_y);
+        assert!(
+            shadow_px[0] < stage_bg[0] && shadow_px[1] < stage_bg[1] && shadow_px[2] < stage_bg[2],
+            "expected drop shadow darker than stage bg {stage_bg:?} at ({bx},{shadow_y}), got {shadow_px:?}"
+        );
+
+        // Verify caption and button text rects contain dark ink pixels (frame did not abort).
+        let i18n = host.app.world.resource::<I18n>();
+        let mut stack = vec![host.root];
+        let mut checked = 0usize;
+        while let Some(entity) = stack.pop() {
+            if let Some(text) = host.app.world.get::<Text>(entity) {
+                let resolved = text.resolve(i18n);
+                if matches!(
+                    resolved.as_ref(),
+                    "脉冲由弹性动效驱动。" | "发送脉冲" | "心跳"
+                ) {
+                    let rect = host.app.world.get::<ComputedRect>(entity).unwrap().0;
+                    let x0 = rect.x.to_int().max(0);
+                    let y0 = rect.y.to_int().max(0);
+                    let x1 = (rect.x + rect.w).to_int().min(430);
+                    let y1 = (rect.y + rect.h).to_int().min(419);
+                    let has_ink = (y0..=y1).any(|y| (x0..=x1).any(|x| pixel(x, y)[0] < 180));
+                    assert!(
+                        has_ink,
+                        "expected rendered ink pixels for {:?} in rect {:?}",
+                        resolved.as_ref(),
+                        rect
+                    );
+                    checked += 1;
+                }
+            }
+            if let Some(children) = host.app.world.get::<Children>(entity) {
+                stack.extend(children.0.iter().copied());
+            }
+        }
+        assert_eq!(checked, 3);
     }
 }

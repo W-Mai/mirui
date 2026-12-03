@@ -37,7 +37,7 @@ const PRESETS = [
     en: 'Motion Lab',
     zh: '动效实验室',
     tipEn: 'Toggle the alert to animate the tile and readout together. Toggle again during exit to reverse the card. Resize the preview to change the header layout.',
-    tipZh: '切换提醒，观察色块与读数同步变化。卡片退场时再次切换可反向进场。调整预览宽度可改变标题布局。',
+    tipZh: '切换提示，观察色块与读数同步变化。卡片退场时再次切换可反向进场。调整预览宽度可改变标题布局。',
     code: sourceByName.MOTION_LAB,
   },
   {
