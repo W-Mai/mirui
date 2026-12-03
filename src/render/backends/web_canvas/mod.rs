@@ -1292,6 +1292,44 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
 }
 
 impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
+    fn is_polygonal_path(path: &Path) -> bool {
+        path.cmds.iter().all(|cmd| {
+            matches!(
+                cmd,
+                PathCmd::MoveTo(_) | PathCmd::LineTo(_) | PathCmd::Close
+            )
+        })
+    }
+
+    fn build_projected_polygon_path(
+        &self,
+        path: &Path,
+        transform: &Transform,
+        projective: &Transform3D,
+    ) -> Result<(), RenderError> {
+        let ctx = self.ctx();
+        ctx.begin_path();
+        for cmd in path.cmds.iter() {
+            match cmd {
+                PathCmd::MoveTo(p) => {
+                    let pt = projective
+                        .apply_point(transform.apply_point(*p))
+                        .ok_or(RenderError::InvalidGeometry)?;
+                    ctx.move_to(pt.x.to_f32() as f64, pt.y.to_f32() as f64);
+                }
+                PathCmd::LineTo(p) => {
+                    let pt = projective
+                        .apply_point(transform.apply_point(*p))
+                        .ok_or(RenderError::InvalidGeometry)?;
+                    ctx.line_to(pt.x.to_f32() as f64, pt.y.to_f32() as f64);
+                }
+                PathCmd::Close => ctx.close_path(),
+                _ => return Err(RenderError::Unsupported(RenderFeature::ProjectiveGeometry)),
+            }
+        }
+        Ok(())
+    }
+
     fn route(&self, request: &DrawRequest<'_, '_>) -> Result<RenderRoute, RenderError> {
         // Restoring a clip does not sample geometry or require fallback storage.
         if matches!(request.command, DrawCommand::PopClip) {
@@ -1300,6 +1338,15 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
         request.validate_projection()?;
         request.validate_texture()?;
         request.validate_write_boundary(self.viewport)?;
+        if let DrawCommand::PushClip { path, .. } = request.command
+            && !request.projective.is_identity()
+        {
+            return if Self::is_polygonal_path(path) {
+                Ok(RenderRoute::Native)
+            } else {
+                Err(RenderError::Unsupported(RenderFeature::ProjectiveGeometry))
+            };
+        }
         if let DrawCommand::ApplyBlur { alpha, region } = request.command {
             if !request.projective.is_identity() {
                 return Err(RenderError::Unsupported(RenderFeature::ProjectiveGeometry));
@@ -1315,9 +1362,6 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
             );
         }
         let paint_fallback = Self::needs_paint_fallback(request);
-        if paint_fallback && !request.projective.is_identity() {
-            return Err(RenderError::Unsupported(RenderFeature::ProjectiveGeometry));
-        }
         if !paint_fallback {
             Self::classify_request(request)?;
         }
@@ -1373,13 +1417,42 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
     ) -> Result<(), RenderError> {
         request.validate_projection()?;
         request.validate_texture()?;
+        if let DrawCommand::PushClip {
+            path,
+            transform,
+            fill_rule,
+        } = request.command
+            && !request.projective.is_identity()
+        {
+            if route != RenderRoute::Native {
+                return Err(RenderError::InvalidGeometry);
+            }
+            self.begin_path_clip();
+            let dpr = self.dpr();
+            self.ctx()
+                .set_transform(dpr, 0.0, 0.0, dpr, 0.0, 0.0)
+                .map_err(|_| RenderError::BackendFailure)?;
+            if let Err(err) =
+                self.build_projected_polygon_path(path, transform, &request.projective)
+            {
+                let _ = self.end_path_clip();
+                return Err(err);
+            }
+            match fill_rule {
+                crate::render::raster::FillRule::EvenOdd => {
+                    self.ctx()
+                        .clip_with_canvas_winding_rule(CanvasWindingRule::Evenodd);
+                }
+                crate::render::raster::FillRule::NonZero => {
+                    self.ctx().clip();
+                }
+            }
+            return Ok(());
+        }
         if let DrawCommand::ApplyBlur { alpha, region } = request.command {
             return self.blur_target_region(*alpha, region);
         }
         let paint_fallback = Self::needs_paint_fallback(request);
-        if paint_fallback && !request.projective.is_identity() {
-            return Err(RenderError::Unsupported(RenderFeature::ProjectiveGeometry));
-        }
         if !paint_fallback {
             Self::classify_request(request)?;
         }
@@ -1438,22 +1511,16 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
         &self,
         src: &Rect,
     ) -> Result<Option<crate::render::texture::Texture<'static>>, RenderError> {
-        let Some(phys) = self.physical_clip_rect(src) else {
+        let (sx0, sy0, sx1, sy1) = self.viewport.rect_to_physical_pixel_bounds(*src);
+        let (pw, ph) = self.viewport.physical_size();
+        if sx0 >= i32::from(pw) || sy0 >= i32::from(ph) || sx1 <= 0 || sy1 <= 0 {
             return Ok(None);
-        };
-        let img = self
-            .ctx()
-            .get_image_data(
-                f64::from(phys.x()),
-                f64::from(phys.y()),
-                f64::from(phys.width()),
-                f64::from(phys.height()),
-            )
-            .map_err(|_| RenderError::BackendFailure)?;
-        let w = phys.width();
-        let h = phys.height();
-        crate::render::texture::Texture::from_vec(img.data().0, w, h, ColorFormat::RGBA8888)
-            .map(Some)
+        }
+        let w = u16::try_from((sx1 - sx0).max(1)).map_err(|_| RenderError::InvalidGeometry)?;
+        let h = u16::try_from((sy1 - sy0).max(1)).map_err(|_| RenderError::InvalidGeometry)?;
+        let mut tex = crate::render::texture::Texture::owned(w, h, ColorFormat::RGBA8888)?;
+        self.read_target_region(src, &mut tex)?;
+        Ok(Some(tex))
     }
 
     fn read_target_region(
@@ -1489,12 +1556,34 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> WebCanvasRenderer<'_, S> {
         let Some(phys) = self.physical_clip_rect(src) else {
             return Ok(false);
         };
+        let (sx0, sy0, _, _) = self.viewport.rect_to_physical_pixel_bounds(*src);
         let pixels = tex.read_pixels()?;
         let rgba = pixels.rgba8_upload_pixels()?;
+        let tex_w = usize::from(tex.width);
+        let cw = usize::from(phys.width());
+        let ch = usize::from(phys.height());
+        let cropped: alloc::borrow::Cow<'_, [u8]> = if sx0 == i32::from(phys.x())
+            && sy0 == i32::from(phys.y())
+            && tex.width == phys.width()
+            && tex.height == phys.height()
+        {
+            rgba
+        } else {
+            let ox = (i32::from(phys.x()) - sx0).max(0) as usize;
+            let oy = (i32::from(phys.y()) - sy0).max(0) as usize;
+            let mut out = alloc::vec![0u8; cw * ch * 4];
+            for row in 0..ch {
+                let src_start = ((oy + row) * tex_w + ox) * 4;
+                let dst_start = row * cw * 4;
+                out[dst_start..dst_start + cw * 4]
+                    .copy_from_slice(&rgba[src_start..src_start + cw * 4]);
+            }
+            alloc::borrow::Cow::Owned(out)
+        };
         let Ok(img) = web_sys::ImageData::new_with_u8_clamped_array_and_sh(
-            wasm_bindgen::Clamped(rgba.as_ref()),
-            tex.width as u32,
-            tex.height as u32,
+            wasm_bindgen::Clamped(cropped.as_ref()),
+            u32::from(phys.width()),
+            u32::from(phys.height()),
         ) else {
             return Err(RenderError::BackendFailure);
         };

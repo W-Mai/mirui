@@ -333,7 +333,11 @@ async function boot() {
     playground.set_locale(localeZh.value);
     report.value = parseReport(playground.initial_report_json());
     status.value = 'ready';
-    draw();
+    if (activePreset.value !== PRESETS[0].id || source.value !== PRESETS[0].code) {
+      compileNow();
+    } else {
+      draw();
+    }
   } catch (err) {
     if (generation !== current) return;
     console.warn('[mirvm-playground] wasm bundle unavailable:', err);
@@ -344,11 +348,13 @@ async function boot() {
 function compileNow() {
   closeAutocomplete();
   if (!playground) return;
-  faultMode.value = false;
   const next = parseReport(playground.compile_and_reload(source.value, bundleTheme.value));
   report.value = next;
-  if (next.ok && next.is_reload) {
-    reloadCount.value += 1;
+  if (next.ok) {
+    faultMode.value = false;
+    if (next.is_reload) {
+      reloadCount.value += 1;
+    }
   }
   if (rafId === undefined) draw();
 }
@@ -359,9 +365,10 @@ function selectPreset(preset) {
   bundleTheme.value = preset.theme;
   source.value = preset.code;
   activeLine.value = 1;
-  faultMode.value = false;
   if (playground) {
     compileNow();
+  } else {
+    faultMode.value = false;
   }
 }
 

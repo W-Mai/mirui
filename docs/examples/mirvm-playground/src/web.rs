@@ -7,7 +7,7 @@ use web_sys::HtmlCanvasElement;
 
 use crate::{BundleTheme, PlaygroundHost};
 
-const PROJECTIVE_FALLBACK_BYTES: usize = 2 * 1024 * 1024;
+const PROJECTIVE_FALLBACK_BYTES: usize = 8 * 1024 * 1024;
 
 fn now_ms() -> f64 {
     web_sys::window()

@@ -370,7 +370,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
     pub fn new(mut app: App<B, F>, dark: bool) -> Result<Self, String> {
         app.with_theme(palette::studio(dark));
         app.with_default_widgets().with_default_systems();
-        app.with_offscreen_pool_budget(2 * 1024 * 1024);
+        app.with_offscreen_pool_budget(4 * 1024 * 1024);
         let limits = &mirx::reader::PayloadLimits::HOST;
         let base_font = Font::from_mirx("Geist Studio", 12, UI_FONT_MIRX, limits)
             .map_err(|err| format!("decode studio font: {err:?}"))?;
@@ -601,6 +601,11 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         let view = module.view().expect("verified module");
         let is_reload = outcome.is_ok();
         let error = outcome.and_then(|id| self.activate_exports(id, view)).err();
+        if error.is_none() {
+            // Re-run layout/paint so StyleSheet updates installed by `setup()` appear
+            // immediately without running user systems/timers a second time.
+            let _ = self.app.render_dirty();
+        }
         self.reloads = self.reloads.saturating_add(1);
 
         let report = CompileReport {
