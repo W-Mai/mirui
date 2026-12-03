@@ -485,6 +485,16 @@ const FRAC_BITS_64: i64 = 16;
 const SCALE_64: i64 = 1 << FRAC_BITS_64;
 
 impl Fixed64 {
+    /// Construct from the raw Q48.16 representation.
+    pub const fn from_bits(bits: i64) -> Self {
+        Self(bits)
+    }
+
+    /// Return the raw Q48.16 representation.
+    pub const fn to_bits(self) -> i64 {
+        self.0
+    }
+
     pub const ZERO: Self = Self(0);
     pub const ONE: Self = Self(SCALE_64);
 

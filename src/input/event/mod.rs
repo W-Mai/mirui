@@ -11,6 +11,7 @@ pub mod input;
 pub mod layout;
 pub mod lifecycle;
 pub(crate) mod listeners;
+pub use listeners::InputBlocked;
 pub mod multi_tap;
 pub(crate) mod notification;
 pub(crate) mod physical_key;

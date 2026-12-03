@@ -9,7 +9,7 @@ use mirui::ecs::{Entity, World};
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::layout::FlexDirection;
 use mirui::ui::{Children, Parent, Style, Widget};
-use mirui_schema::extension::ExtensionSchema;
+use mirui_schema::extension::{EXTENSION_ID_BASE, ExtensionEnchantDesc, ExtensionSchema};
 use mirui_schema::widget::DefaultDirection;
 
 use crate::error::VmError;
@@ -37,6 +37,10 @@ pub type EventBinderFn = fn(&mut World, Entity, EventBindTarget) -> Result<(), V
 /// or overridden properties.
 pub type PropApplierFn =
     fn(&mut World, Entity, Val, ModuleView<'_>, &TempArena, &ScratchBuf) -> Result<(), VmError>;
+
+/// Apply one component enchant with arguments borrowed from the current evaluation.
+pub type EnchantApplierFn =
+    fn(&mut World, Entity, &[Val], ModuleView<'_>, &TempArena, &ScratchBuf) -> Result<(), VmError>;
 
 /// Canonical widget-entity scaffolding shared by both built-in and plugin widget spawners.
 pub fn spawn_widget_entity(
@@ -103,6 +107,7 @@ pub trait HostFnBridge: 'static {
 #[derive(Default)]
 pub struct ModuleRegistry {
     widgets: Vec<(u16, WidgetSpawnerFn)>,
+    enchants: Vec<(u16, EnchantApplierFn)>,
     event_binders: Vec<(u16, EventBinderFn)>,
     prop_appliers: Vec<(u16, PropApplierFn)>,
     host_models: Vec<(String, Box<dyn HostModelBridge>)>,
@@ -116,6 +121,32 @@ pub struct ModuleRegistry {
 impl ModuleRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn register_enchant(&mut self, enchant_id: u16, applier: EnchantApplierFn) {
+        if let Some(entry) = self.enchants.iter_mut().find(|entry| entry.0 == enchant_id) {
+            entry.1 = applier;
+        } else {
+            self.enchants.push((enchant_id, applier));
+        }
+    }
+
+    pub fn enchant_applier(&self, enchant_id: u16) -> Option<EnchantApplierFn> {
+        self.enchants
+            .iter()
+            .find(|entry| entry.0 == enchant_id)
+            .map(|entry| entry.1)
+    }
+
+    pub(crate) fn extension_enchant(
+        &self,
+        enchant_id: u16,
+    ) -> Option<&'static ExtensionEnchantDesc> {
+        let local_id = enchant_id.checked_sub(EXTENSION_ID_BASE)?;
+        self.extensions
+            .iter()
+            .flat_map(|schema| schema.enchants)
+            .find(|desc| desc.local_id == local_id)
     }
 
     /// Register or override a widget spawner for `widget_id` (built-in or extension).

@@ -6,12 +6,16 @@
 //! Embedded builds with tight flash budgets can start from [`crate::runtime::VmRuntime::empty`]
 //! and register only the subset of widgets and events they actually use.
 
+use alloc::string::String;
+
 use mirui::__macro_support::{
     AppContext, NodeContext, install_app_event_tracked, install_entity_event,
 };
+use mirui::anim::Transition;
 use mirui::ecs::{Entity, World};
+use mirui::input::event::InputBlocked;
 use mirui::input::event::contract::Event;
-use mirui::input::event::focus::FocusChanged;
+use mirui::input::event::focus::{FocusChanged, Focusable, PointerFocus};
 use mirui::input::event::gesture::{
     DragCancel, DragEnd, DragMove, DragStart, LongPress, Pinch, Rotate, Tap,
 };
@@ -19,31 +23,379 @@ use mirui::input::event::hover::HoverChanged;
 use mirui::input::event::lifecycle::{Quit, Resumed, Started, Suspended};
 use mirui::input::event::press::{PressCancelled, Pressed, Released};
 use mirui::input::event::scroll::{
-    ScrollChanged, ScrollConfig, ScrollEndReason, ScrollEnded, ScrollOffset, ScrollStarted,
+    ScrollAxis, ScrollChanged, ScrollConfig, ScrollEndReason, ScrollEnded, ScrollOffset,
+    ScrollStarted, TouchAction,
 };
-use mirui::types::Fixed;
+use mirui::types::{Fixed, Point};
+use mirui::ui::property::{Property, prop::Visible};
+use mirui::ui::widgets::background_blur::BackgroundBlur;
+use mirui::ui::widgets::drop_shadow::{DropGlow, DropShadow};
+use mirui::ui::widgets::follow_bounds::FollowBounds;
 use mirui::ui::widgets::mirror::MirrorOf;
 use mirui::ui::widgets::navigation::NavigationStack;
 use mirui::ui::widgets::page_view::PageView;
+use mirui::ui::widgets::temporal_mix::TemporalMix;
 use mirui::ui::widgets::text_editing::TextEditing;
 use mirui::ui::widgets::{
-    Button, Checkbox, Icon, Image, LazyList, ParagraphStyle, ProgressBar, Slider, Switch, Text,
-    TextInput,
+    Button, Checkbox, Icon, Image, LazyList, ParagraphStyle, Placeholder, ProgressBar, Slider,
+    Switch, TabContent, Text, TextInput, TransformOrigin, WidgetTransform, WidgetTransform3D,
 };
-use mirui::ui::{HitTarget, IgnoreHitTest};
+use mirui::ui::{
+    HitTarget, IgnoreHitTest, InteractionFeedback, LayoutContainer, OffscreenRender,
+    RespectSafeArea, UserState,
+};
+
+use mirui_schema::enchant::EnchantId;
 use mirui_schema::event::EventId;
 use mirui_schema::widget::{WidgetId, widget_by_id};
 
 use crate::error::VmError;
 use crate::exec::ExecContext;
+use crate::format::ModuleView;
 use crate::linker::{EventBindTarget, ModuleRegistry, spawn_widget_entity};
 use crate::runtime::{VmRuntime, install_pending_effects, record_app_listener};
-use crate::val::Val;
+use crate::val::{ScratchBuf, Val};
 
-/// Register all default mirui built-in widgets and events into `registry`.
+/// Register mirui’s built-in widgets, events, and enchants.
 pub fn register_defaults(registry: &mut ModuleRegistry) {
     register_default_widgets(registry);
     register_default_events(registry);
+    register_default_enchants(registry);
+}
+
+/// Register component appliers for mirui's built-in enchant schema.
+pub fn register_default_enchants(registry: &mut ModuleRegistry) {
+    registry.register_enchant(
+        EnchantId::IgnoreHitTest as u16,
+        |world, entity, _, _, _, _| {
+            world.insert(entity, IgnoreHitTest);
+            Ok(())
+        },
+    );
+    registry.register_enchant(EnchantId::HitTarget as u16, |world, entity, _, _, _, _| {
+        world.insert(entity, HitTarget);
+        Ok(())
+    });
+    registry.register_enchant(
+        EnchantId::RespectSafeArea as u16,
+        |world, entity, _, _, _, _| {
+            world.insert(entity, RespectSafeArea);
+            Ok(())
+        },
+    );
+    registry.register_enchant(EnchantId::Focusable as u16, |world, entity, _, _, _, _| {
+        world.insert(entity, Focusable);
+        Ok(())
+    });
+    registry.register_enchant(
+        EnchantId::PointerFocus as u16,
+        |world, entity, args, _, _, _| {
+            world.insert(
+                entity,
+                decode_variant(args[0], &[PointerFocus::Automatic, PointerFocus::Preserve])?,
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::UserState as u16,
+        |world, entity, args, _, _, _| {
+            world.insert(
+                entity,
+                decode_variant(args[0], &[UserState::Disabled, UserState::Errored])?,
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::TouchAction as u16,
+        |world, entity, args, _, _, _| {
+            world.insert(
+                entity,
+                decode_variant(
+                    args[0],
+                    &[
+                        TouchAction::Auto,
+                        TouchAction::None,
+                        TouchAction::PanX,
+                        TouchAction::PanY,
+                    ],
+                )?,
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::OffscreenRender as u16,
+        |world, entity, args, _, _, _| {
+            let scale = args[0].as_fixed()?;
+            if scale <= Fixed::ZERO {
+                return Err(VmError::TypeMismatch);
+            }
+            world.insert(
+                entity,
+                OffscreenRender::with_scale(scale).with_opacity(byte(args[1])?),
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::TransformOrigin as u16,
+        |world, entity, args, _, _, _| {
+            world.insert(
+                entity,
+                TransformOrigin::new(args[0].as_fixed()?, args[1].as_fixed()?),
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::Text as u16,
+        |world, entity, args, view, _, scratch| {
+            let text = String::from(args[0].as_transient_str(view, scratch)?);
+            world.insert(
+                entity,
+                if args[1].as_bool()? {
+                    Text::label(text)
+                } else {
+                    Text::new(text)
+                },
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::Placeholder as u16,
+        |world, entity, args, view, _, scratch| {
+            world.insert(
+                entity,
+                Placeholder::new(String::from(args[0].as_transient_str(view, scratch)?)),
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::DropShadow as u16,
+        |world, entity, args, view, _, scratch| {
+            let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
+                return Ok(());
+            };
+            world.insert(
+                entity,
+                DropShadow {
+                    source,
+                    blur_radius: args[1].as_fixed()?,
+                    offset: (args[2].as_fixed()?, args[3].as_fixed()?),
+                    color: args[4].as_themed_color_with(|idx| view.get_str(idx))?,
+                    opacity: byte(args[5])?,
+                },
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::BackgroundBlur as u16,
+        |world, entity, args, _, _, _| {
+            world.insert(
+                entity,
+                BackgroundBlur {
+                    radius: args[0].as_fixed()?,
+                    spread: args[1].as_fixed()?,
+                },
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::FollowBounds as u16,
+        |world, entity, args, view, _, scratch| {
+            let Some(target) = enchant_entity(world, args[0], view, scratch)? else {
+                return Ok(());
+            };
+            world.insert(
+                entity,
+                FollowBounds {
+                    target,
+                    content: args[1].as_bool()?,
+                    outset: args[2].as_fixed()?,
+                    offset: Point::new(args[3].as_fixed()?, args[4].as_fixed()?),
+                    transition: transition(args[5])?,
+                },
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::MirrorOf as u16,
+        |world, entity, args, view, _, scratch| {
+            let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
+                return Ok(());
+            };
+            world.insert(entity, MirrorOf::new(source).with_fade(byte(args[1])?));
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::TemporalMix as u16,
+        |world, entity, args, view, _, scratch| {
+            let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
+                return Ok(());
+            };
+            world.insert(entity, TemporalMix::new(source).with_mix(byte(args[1])?));
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::LayoutContainer as u16,
+        |world, entity, _, _, _, _| {
+            world.insert(entity, LayoutContainer);
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::DropGlow as u16,
+        |world, entity, args, view, _, scratch| {
+            let Some(source) = enchant_entity(world, args[0], view, scratch)? else {
+                return Ok(());
+            };
+            world.insert(
+                entity,
+                DropGlow {
+                    source,
+                    blur_radius: args[1].as_fixed()?,
+                    color: args[2].as_themed_color_with(|idx| view.get_str(idx))?,
+                    opacity: byte(args[3])?,
+                },
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::InteractionFeedback as u16,
+        |world, entity, _, _, _, _| {
+            world.insert(entity, InteractionFeedback);
+            Ok(())
+        },
+    );
+    registry.register_enchant(EnchantId::Hidden as u16, |world, entity, _, _, _, _| {
+        Visible::apply(world, entity, false);
+        Ok(())
+    });
+    registry.register_enchant(
+        EnchantId::InputBlocked as u16,
+        |world, entity, _, _, _, _| {
+            world.insert(entity, InputBlocked);
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::TabContent as u16,
+        |world, entity, args, view, _, scratch| {
+            let Some(tab_bar) = enchant_entity(world, args[0], view, scratch)? else {
+                return Ok(());
+            };
+            world.insert(
+                entity,
+                TabContent {
+                    tab_bar,
+                    index: byte(args[1])?,
+                },
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::ScrollConfig as u16,
+        |world, entity, args, _, _, _| {
+            world.insert(
+                entity,
+                ScrollConfig {
+                    direction: decode_variant(
+                        args[0],
+                        &[
+                            ScrollAxis::Vertical,
+                            ScrollAxis::Horizontal,
+                            ScrollAxis::Both,
+                        ],
+                    )?,
+                    elastic: args[1].as_bool()?,
+                    content_height: args[2].as_fixed()?,
+                    content_width: args[3].as_fixed()?,
+                    transition: transition(args[4])?,
+                },
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::ScrollOffset as u16,
+        |world, entity, args, _, _, _| {
+            world.insert(
+                entity,
+                ScrollOffset {
+                    x: args[0].as_fixed()?,
+                    y: args[1].as_fixed()?,
+                },
+            );
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::WidgetTransform as u16,
+        |world, entity, args, view, arena, _| {
+            world.insert(entity, WidgetTransform(args[0].as_transform(view, arena)?));
+            Ok(())
+        },
+    );
+    registry.register_enchant(
+        EnchantId::WidgetTransform3D as u16,
+        |world, entity, args, view, arena, _| {
+            world.insert(
+                entity,
+                WidgetTransform3D(args[0].as_transform_3d(view, arena)?),
+            );
+            Ok(())
+        },
+    );
+}
+
+fn byte(val: Val) -> Result<u8, VmError> {
+    u8::try_from(val.as_u32()?).map_err(|_| VmError::TypeMismatch)
+}
+
+fn decode_variant<T: Copy>(val: Val, variants: &[T]) -> Result<T, VmError> {
+    let index = val.enum_discriminant().or_else(|_| val.as_u32())?;
+    variants
+        .get(index as usize)
+        .copied()
+        .ok_or(VmError::TypeMismatch)
+}
+
+fn transition(val: Val) -> Result<Option<Transition>, VmError> {
+    if val.is_none() {
+        Ok(None)
+    } else {
+        val.as_transition().map(Some)
+    }
+}
+
+fn enchant_entity(
+    world: &World,
+    val: Val,
+    view: ModuleView<'_>,
+    scratch: &ScratchBuf,
+) -> Result<Option<Entity>, VmError> {
+    if let Some(entity) = val.as_entity() {
+        return Ok(Some(entity));
+    }
+    let id = val.as_transient_str(view, scratch)?;
+    let target = world
+        .find_by_id(id)
+        .filter(|&entity| world.is_alive(entity));
+    if target.is_none() {
+        mirui::warn!("unresolved enchant entity ID {}", id);
+    }
+    Ok(target)
 }
 
 /// Register mirui's standard widget spawners via [`ModuleRegistry::register_widget`].

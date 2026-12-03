@@ -764,14 +764,19 @@ impl Lowerer {
         }
 
         if node.is_container {
-            ops.push(BlueprintOp::SetContainer);
+            ops.push(BlueprintOp::AttachEnchant {
+                enchant_id: mirui_schema::enchant::EnchantId::LayoutContainer as u16,
+                arg_count: 0,
+                const_args: [0; 6],
+            });
         }
+        let mut late_enchants = Vec::new();
         for enchant in &node.enchants {
-            if let Some((scale, opacity)) = self.eval_offscreen_render(enchant, env)? {
-                ops.push(BlueprintOp::SetOffscreenRender {
-                    scale_raw: scale.to_bits(),
-                    opacity,
-                });
+            let (early, op) = self.lower_enchant(enchant, env)?;
+            if early {
+                ops.push(op);
+            } else {
+                late_enchants.push(op);
             }
         }
 
@@ -1162,36 +1167,7 @@ impl Lowerer {
             }
         }
 
-        // 5. Enchants (`[IgnoreHitTest]`, `[HitTarget]`, etc.) — support built-in markers, fail-fast on others
-        for enchant in &node.enchants {
-            if self.eval_offscreen_render(enchant, env)?.is_some() {
-                continue;
-            }
-            match path_tail(enchant).as_deref() {
-                Some("IgnoreHitTest") => {
-                    let c = self.builder.add_const(Val::bool(false));
-                    ops.push(BlueprintOp::SetConstProp {
-                        prop_id: PropId::Interactive as u16,
-                        const_idx: c,
-                    });
-                }
-                Some("HitTarget") => {
-                    let c = self.builder.add_const(Val::bool(true));
-                    ops.push(BlueprintOp::SetConstProp {
-                        prop_id: PropId::Interactive as u16,
-                        const_idx: c,
-                    });
-                }
-                _ => {
-                    return Err(CompileError::Unsupported {
-                        detail: format!(
-                            "unsupported component enchant on `{}` in dynamic module",
-                            node.name
-                        ),
-                    });
-                }
-            }
-        }
+        ops.extend(late_enchants);
 
         // 6. Events (`on Tap`, `on DoubleTap`, `on Pinch`, `on Submitted`, `on ScrollChanged`, etc.)
         for ev in &node.events {
@@ -1305,55 +1281,6 @@ impl Lowerer {
             }
         }
         Ok(())
-    }
-
-    fn eval_offscreen_render(
-        &self,
-        expr: &Expr,
-        env: &ComposeEnv,
-    ) -> Result<Option<(Fixed, u8)>, CompileError> {
-        let invalid = || CompileError::Unsupported {
-            detail: format!(
-                "invalid constant OffscreenRender expression `{}`",
-                quote::quote!(#expr)
-            ),
-        };
-        let (scale, opacity) = match unwrap_expr_wrappers(expr) {
-            Expr::Call(call) if let Expr::Path(path) = call.func.as_ref() => {
-                let name = path_to_string(&path.path);
-                match (name.as_str(), call.args.len()) {
-                    (name, 0)
-                        if name.ends_with("OffscreenRender::new")
-                            || name.ends_with("OffscreenRender::default") =>
-                    {
-                        (Fixed::ONE, 255)
-                    }
-                    (name, 1) if name.ends_with("OffscreenRender::with_scale") => {
-                        (self.eval_fixed(&call.args[0], env)?, 255)
-                    }
-                    _ => return Ok(None),
-                }
-            }
-            Expr::MethodCall(call) => {
-                let Some((scale, opacity)) = self.eval_offscreen_render(&call.receiver, env)?
-                else {
-                    return Ok(None);
-                };
-                match (call.method.to_string().as_str(), call.args.len()) {
-                    ("with_scale", 1) => (self.eval_fixed(&call.args[0], env)?, opacity),
-                    ("with_opacity", 1) => (
-                        scale,
-                        u8::try_from(self.eval_int(&call.args[0], env)?).map_err(|_| invalid())?,
-                    ),
-                    _ => return Err(invalid()),
-                }
-            }
-            _ => return Ok(None),
-        };
-        if scale <= Fixed::ZERO {
-            return Err(invalid());
-        }
-        Ok(Some((scale, opacity)))
     }
 
     fn lower_transitions(
@@ -1631,7 +1558,7 @@ impl Lowerer {
         Ok(())
     }
 
-    fn compile_expr_fn(
+    pub(super) fn compile_expr_fn(
         &mut self,
         prefix: &str,
         expr: &Expr,

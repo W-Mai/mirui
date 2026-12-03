@@ -4,6 +4,7 @@
 //! widgets and properties through [`ExtensionSchema`] rather than hardcoding
 //! widget names into `mirui-macros`, `mircc`, or `mirvm`.
 
+use crate::enchant::EnchantArgDesc;
 use crate::event::EventRouteKind;
 use crate::prop::PropValueKind;
 use crate::widget::DefaultDirection;
@@ -40,8 +41,18 @@ pub struct ExtensionWidgetDesc {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExtensionEnchantDesc {
+    pub local_id: u16,
+    pub name: &'static str,
+    pub args: &'static [EnchantArgDesc],
+    pub supports_id_ref: bool,
+    pub run_before_props: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExtensionSchema {
     pub namespace: &'static str,
     pub version: u16,
     pub widgets: &'static [ExtensionWidgetDesc],
+    pub enchants: &'static [ExtensionEnchantDesc],
 }

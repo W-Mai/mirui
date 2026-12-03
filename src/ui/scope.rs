@@ -1,4 +1,9 @@
-use crate::ecs::{Entity, World};
+use core::any::{Any, TypeId};
+
+use crate::ecs::{Component, Entity, World};
+
+use super::property::{Property, prop::Visible};
+use super::{Hidden, IdMap, NamedId};
 
 /// A construction scope supplied by `App::compose`.
 ///
@@ -11,6 +16,97 @@ pub struct UiScope<'w> {
 }
 
 impl<'w> UiScope<'w> {
+    /// Attach or replace a component on a live widget.
+    ///
+    /// Pass `OffscreenRender` in the recipe given to `spawn` when the widget's
+    /// initial opacity binding needs to target the offscreen layer.
+    pub fn attach<C: Component>(&mut self, entity: Entity, component: C) {
+        if !self.can_edit_component::<C>(entity) {
+            return;
+        }
+        if TypeId::of::<C>() == TypeId::of::<Hidden>() {
+            Visible::apply(self.world, entity, false);
+        } else {
+            if let Some(name) = (&component as &dyn Any).downcast_ref::<NamedId>() {
+                let previous = self.world.get::<NamedId>(entity).map(|id| id.0.clone());
+                if self.world.resource::<IdMap>().is_none() {
+                    self.world.insert_resource(IdMap::new());
+                }
+                let ids = self.world.resource_mut::<IdMap>().unwrap();
+                // Validate the replacement before removing the current mapping.
+                ids.insert(name.0.clone(), entity);
+                if let Some(previous) = previous
+                    && previous != name.0
+                    && ids.get(&previous) == Some(entity)
+                {
+                    ids.remove(&previous);
+                }
+            }
+            self.world.insert(entity, component);
+        }
+        self.finish_component_edit(entity);
+    }
+
+    /// Remove a component from a live widget and return its previous value.
+    pub fn detach<C: Component>(&mut self, entity: Entity) -> Option<C> {
+        if !self.can_edit_component::<C>(entity) {
+            return None;
+        }
+        let mut removed = None;
+        if let Some(hidden) = (&mut removed as &mut dyn Any).downcast_mut::<Option<Hidden>>() {
+            *hidden = self.world.has::<Hidden>(entity).then_some(Hidden);
+            Visible::apply(self.world, entity, true);
+        } else {
+            removed = self.world.remove::<C>(entity);
+        }
+        if let Some(name) = removed
+            .as_ref()
+            .and_then(|c| (c as &dyn Any).downcast_ref::<NamedId>())
+            && let Some(ids) = self.world.resource_mut::<IdMap>()
+            && ids.get(name.as_str()) == Some(entity)
+        {
+            ids.remove(name.as_str());
+        }
+        if removed.is_some() && TypeId::of::<C>() == TypeId::of::<super::OffscreenRender>() {
+            super::offscreen::reconcile_texture_outputs(self.world);
+        }
+        self.finish_component_edit(entity);
+        removed
+    }
+
+    fn can_edit_component<C: Component>(&self, entity: Entity) -> bool {
+        if !self.world.is_alive(entity) || !self.world.has::<super::Widget>(entity) {
+            return false;
+        }
+        let internal = [
+            TypeId::of::<super::Widget>(),
+            TypeId::of::<super::Parent>(),
+            TypeId::of::<super::Children>(),
+            TypeId::of::<crate::core::timer::Timer>(),
+            TypeId::of::<super::dirty::Dirty>(),
+            TypeId::of::<super::dirty::VisualDirty>(),
+            TypeId::of::<super::layout_binding::LayoutBinding>(),
+        ];
+        if internal.contains(&TypeId::of::<C>()) {
+            crate::warn!(
+                "cannot attach or detach internal component {}",
+                core::any::type_name::<C>()
+            );
+            debug_assert!(
+                false,
+                "cannot attach or detach internal component {}",
+                core::any::type_name::<C>()
+            );
+            return false;
+        }
+        true
+    }
+
+    fn finish_component_edit(&mut self, entity: Entity) {
+        super::lifecycle::attach_handlers_for(self.world, entity);
+        self.world.invalidate(entity);
+    }
+
     /// Construct a child from static components and typed widget builders.
     ///
     /// Tuples insert their static components in order. Parent and ID registration precede View attachment, initial property bindings, and event installation. Every node receives default `Widget`, `Style`, and `Children` components.
@@ -220,6 +316,139 @@ impl<'w> UiScope<'w> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attach_and_detach_edit_live_widgets_and_keep_ids_in_sync() {
+        use crate::ui::{UserState, widgets::TransformOrigin};
+
+        #[derive(Debug, PartialEq, Eq)]
+        struct Custom(u8);
+        impl Component for Custom {}
+
+        let mut world = World::new();
+        let root = world.spawn_empty();
+        let node = super::super::construction::spawn_widget(&mut world);
+        let mut scope = UiScope::new(&mut world, root);
+        scope.attach(root, Custom(0));
+        assert_eq!(scope.detach::<Custom>(root), None);
+        scope.attach(node, Custom(7));
+        scope.attach(node, UserState::Errored);
+        scope.attach(node, TransformOrigin::TOP_LEFT);
+        scope.attach(node, NamedId::new("first"));
+        assert_eq!(scope.world.find_by_id("first"), Some(node));
+        scope.attach(node, NamedId::new("second"));
+        assert_eq!(scope.world.find_by_id("first"), None);
+        assert_eq!(scope.world.find_by_id("second"), Some(node));
+        assert_eq!(scope.detach::<NamedId>(node), Some(NamedId::new("second")));
+        assert_eq!(scope.world.find_by_id("second"), None);
+        assert_eq!(scope.detach::<Custom>(node), Some(Custom(7)));
+        assert_eq!(scope.detach::<UserState>(node), Some(UserState::Errored));
+        assert_eq!(
+            scope.detach::<TransformOrigin>(node),
+            Some(TransformOrigin::TOP_LEFT)
+        );
+        scope.world.despawn(node);
+        scope.attach(node, Custom(9));
+        assert_eq!(scope.detach::<Custom>(node), None);
+    }
+
+    #[test]
+    fn attach_hidden_retires_focus_and_detach_restores_visibility() {
+        use crate::input::event::focus::FocusState;
+        use crate::ui::InteractionState;
+
+        let mut world = World::new();
+        let root = world.spawn_empty();
+        let node = super::super::construction::spawn_widget(&mut world);
+        world.insert_resource(FocusState {
+            focused: Some(node),
+        });
+        world.insert(node, InteractionState::Pressed);
+        let mut scope = UiScope::new(&mut world, root);
+        scope.attach(node, Hidden);
+        assert_eq!(scope.world.resource::<FocusState>().unwrap().focused, None);
+        assert!(!scope.world.has::<InteractionState>(node));
+        assert!(scope.world.has::<Hidden>(node));
+        assert!(scope.detach::<Hidden>(node).is_some());
+        assert!(!scope.world.has::<Hidden>(node));
+        assert!(scope.detach::<Hidden>(node).is_none());
+    }
+
+    #[test]
+    fn attach_and_detach_follow_bounds_activate_and_retire_its_view() {
+        use crate::ui::widgets::follow_bounds::{self, FollowBounds};
+
+        let mut app = crate::prelude::App::headless(20, 20);
+        app.with_widget(follow_bounds::view());
+        let root = app.spawn_root().id();
+        let node = super::super::construction::spawn_widget(&mut app.world);
+        let mut scope = UiScope::new(&mut app.world, root);
+        scope.attach(node, FollowBounds::new(root));
+        assert!(follow_bounds::active(scope.world));
+        assert!(scope.detach::<FollowBounds>(node).is_some());
+        assert!(!follow_bounds::active(scope.world));
+    }
+
+    #[test]
+    fn detach_offscreen_reconciles_published_texture() {
+        use crate::types::Dimension;
+        use crate::ui::{OffscreenRender, Outputs, Style, WidgetTexture};
+
+        let mut app = crate::prelude::App::headless(20, 20);
+        app.with_default_widgets().with_default_systems();
+        app.with_offscreen_pool_budget(32_000);
+        let root = app.spawn_root().id();
+        let node = super::super::construction::spawn_widget(&mut app.world);
+        super::super::construction::finish_widget_static(&mut app.world, root, node);
+        let style = app.world.get_mut::<Style>(node).unwrap();
+        style.layout.width = Dimension::px(10);
+        style.layout.height = Dimension::px(10);
+        UiScope::new(&mut app.world, root).attach(node, OffscreenRender::new());
+        app.step();
+        assert!(
+            app.world
+                .resource::<Outputs<WidgetTexture>>()
+                .unwrap()
+                .get(node)
+                .is_some()
+        );
+
+        assert!(
+            UiScope::new(&mut app.world, root)
+                .detach::<OffscreenRender>(node)
+                .is_some()
+        );
+        assert!(
+            app.world
+                .resource::<Outputs<WidgetTexture>>()
+                .unwrap()
+                .get(node)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn internal_components_cannot_be_detached() {
+        fn rejects<C: Component>(scope: &mut UiScope<'_>, node: Entity) {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                assert!(scope.detach::<C>(node).is_none());
+            }));
+            assert_eq!(result.is_err(), cfg!(debug_assertions));
+        }
+
+        let mut world = World::new();
+        let root = world.spawn_empty();
+        let node = super::super::construction::spawn_widget(&mut world);
+        world.insert(node, crate::ui::Parent(root));
+        let mut scope = UiScope::new(&mut world, root);
+        rejects::<crate::ui::Widget>(&mut scope, node);
+        rejects::<crate::ui::Parent>(&mut scope, node);
+        rejects::<crate::ui::Children>(&mut scope, node);
+        rejects::<crate::core::timer::Timer>(&mut scope, node);
+        assert!(scope.world.has::<crate::ui::Widget>(node));
+        assert!(scope.world.has::<crate::ui::Parent>(node));
+        assert!(scope.world.has::<crate::ui::Children>(node));
+    }
 
     #[test]
     fn scope_holds_world_and_parent() {

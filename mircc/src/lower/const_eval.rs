@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 
 use miril::style::parse_style;
 use mirui::anim::{BOUNCY, INTERACTIVE, Presence, SMOOTH, SNAPPY, Transition};
-use mirui::types::{Color, Fixed};
+use mirui::types::{Color, Fixed, Transform, Transform3D};
 use mirui_schema::color::color_token_by_name;
 use mirui_schema::{
     anim::{AnimTransitionSpec, PresenceSpec},
     ease::{EaseId, ease_by_name},
 };
-use mirvm::val::Val;
+use mirvm::val::{Transform3DConstructor, Val};
 use syn::{
     Block, Expr, ExprCall, ExprLit, ExprMacro, ExprPath, ExprUnary, FieldValue, Lit, Stmt, UnOp,
 };
@@ -255,6 +255,75 @@ impl Lowerer {
             _ => return Err(invalid()),
         };
         presence.try_into().map_err(|_| invalid())
+    }
+
+    pub(super) fn eval_transform_3d(
+        &self,
+        expr: &Expr,
+        env: &ComposeEnv,
+    ) -> Result<Transform3D, CompileError> {
+        match unwrap_expr_wrappers(expr) {
+            Expr::Path(path) if path_to_string(&path.path).ends_with("Transform3D::IDENTITY") => {
+                Ok(Transform3D::IDENTITY)
+            }
+            Expr::Call(call) if let Expr::Path(path) = call.func.as_ref() => {
+                let kind = transform_3d_constructor(&path_to_string(&path.path))
+                    .ok_or_else(invalid_transform)?;
+                if call.args.len() != usize::from(kind.arity()) {
+                    return Err(invalid_transform());
+                }
+                let a = self.eval_fixed(&call.args[0], env)?;
+                let b = call
+                    .args
+                    .get(1)
+                    .map(|arg| self.eval_fixed(arg, env))
+                    .transpose()?
+                    .unwrap_or(Fixed::ZERO);
+                Ok(kind.apply(a, b))
+            }
+            Expr::MethodCall(call) if call.method == "compose" && call.args.len() == 1 => {
+                let lhs = self.eval_transform_3d(&call.receiver, env)?;
+                let rhs = self.eval_transform_3d(&call.args[0], env)?;
+                Ok(lhs.compose(&rhs))
+            }
+            Expr::Reference(reference) => self.eval_transform_3d(&reference.expr, env),
+            _ => Err(invalid_transform()),
+        }
+    }
+
+    pub(super) fn eval_enchant_transform(
+        &self,
+        expr: &Expr,
+        env: &ComposeEnv,
+    ) -> Result<Transform, CompileError> {
+        match unwrap_expr_wrappers(expr) {
+            Expr::Path(path) if path_to_string(&path.path).ends_with("Transform::IDENTITY") => {
+                Ok(Transform::IDENTITY)
+            }
+            Expr::Call(call) if let Expr::Path(path) = call.func.as_ref() => {
+                let name = path_to_string(&path.path);
+                let mut parts = name.rsplit("::");
+                let method = parts.next().ok_or_else(invalid_transform)?;
+                if parts.next() != Some("Transform") {
+                    return Err(invalid_transform());
+                }
+                let fixed = |index| self.eval_fixed(&call.args[index], env);
+                match (method, call.args.len()) {
+                    ("translate", 2) => Ok(Transform::translate(fixed(0)?, fixed(1)?)),
+                    ("scale", 2) => Ok(Transform::scale(fixed(0)?, fixed(1)?)),
+                    ("skew_deg", 2) => Ok(Transform::skew_deg(fixed(0)?, fixed(1)?)),
+                    ("rotate_deg", 1) => Ok(Transform::rotate_deg(fixed(0)?)),
+                    _ => Err(invalid_transform()),
+                }
+            }
+            Expr::MethodCall(call) if call.method == "compose" && call.args.len() == 1 => {
+                let lhs = self.eval_enchant_transform(&call.receiver, env)?;
+                let rhs = self.eval_enchant_transform(&call.args[0], env)?;
+                Ok(lhs.compose(&rhs))
+            }
+            Expr::Reference(reference) => self.eval_enchant_transform(&reference.expr, env),
+            _ => Err(invalid_transform()),
+        }
     }
 
     pub(super) fn eval_int(&self, expr: &Expr, env: &ComposeEnv) -> Result<i32, CompileError> {
@@ -1012,5 +1081,32 @@ pub(super) fn transition_parts(expr: &Expr) -> Option<TransitionParts<'_>> {
             None
         }
         _ => None,
+    }
+}
+
+pub(super) fn transform_3d_constructor(path: &str) -> Option<Transform3DConstructor> {
+    use Transform3DConstructor::*;
+    let mut parts = path.rsplit("::");
+    let method = parts.next()?;
+    if parts.next()? != "Transform3D" {
+        return None;
+    }
+    Some(match method {
+        "translate" => Translate,
+        "scale" => Scale,
+        "rotate_deg" => RotateZ,
+        "rotate_x_deg" => RotateX,
+        "rotate_y_deg" => RotateY,
+        "perspective" => Perspective,
+        "rotate_x_perspective" => RotateXPerspective,
+        "rotate_y_perspective" => RotateYPerspective,
+        "perspective_xy" => PerspectiveXY,
+        _ => return None,
+    })
+}
+
+pub(super) fn invalid_transform() -> CompileError {
+    CompileError::Unsupported {
+        detail: "invalid transform expression".into(),
     }
 }

@@ -315,7 +315,6 @@ impl<Systems> View<Systems> {
         self.definition.retire
     }
 
-    #[cfg(test)]
     pub(crate) fn with_attach(mut self, attach: fn(&mut crate::ui::UiScope<'_>)) -> Self {
         self.definition.auto_attach = Some(
             crate::input::event::view_attach::Attachment::Composition(attach),

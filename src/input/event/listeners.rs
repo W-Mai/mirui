@@ -243,7 +243,8 @@ enum DispatchStep {
     },
 }
 
-pub(crate) struct InputBlocked;
+/// Excludes a widget and its descendants from input routing.
+pub struct InputBlocked;
 impl crate::ecs::Component for InputBlocked {}
 
 pub(crate) struct InputBranch {

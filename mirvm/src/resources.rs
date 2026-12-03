@@ -50,8 +50,8 @@ use mirui_schema::widget::DefaultDirection;
 use crate::error::VmError;
 use crate::format::{CapabilityMask, ExportKind, ModuleView, VerifyLimits, verify_module};
 use crate::linker::{
-    EventBinderFn, HostComposeBridge, HostFnBridge, HostModelBridge, ModuleRegistry, PropApplierFn,
-    WidgetSpawnerFn, spawn_widget_entity,
+    EnchantApplierFn, EventBinderFn, HostComposeBridge, HostFnBridge, HostModelBridge,
+    ModuleRegistry, PropApplierFn, WidgetSpawnerFn, spawn_widget_entity,
 };
 use crate::runtime::{ModuleId, VmRuntime};
 use crate::val::{IntoVal, Val};
@@ -971,6 +971,14 @@ impl ModuleResourcesPlugin {
     pub fn with_host_fn(mut self, bridge: impl HostFnBridge) -> Self {
         self.registry_configs
             .push(Box::new(move |reg| reg.register_host_fn(bridge)));
+        self
+    }
+
+    /// Register a component enchant applier in the module registry.
+    pub fn with_enchant(mut self, enchant_id: u16, applier: EnchantApplierFn) -> Self {
+        self.registry_configs.push(Box::new(move |reg| {
+            reg.register_enchant(enchant_id, applier)
+        }));
         self
     }
 

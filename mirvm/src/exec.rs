@@ -597,11 +597,41 @@ pub(crate) fn exec_function(
                 let r = frame.pop()?.as_i32()?.clamp(0, 255) as u8;
                 frame.push(Val::color(Color::rgba(r, g, b, a)))?;
             }
+            Op::MakeTransform3D => {
+                let kind = crate::val::Transform3DConstructor::from_u8(inst.aux)
+                    .ok_or(VmError::TypeMismatch)?;
+                let b = if kind.arity() == 2 {
+                    frame.pop()?.as_fixed()?
+                } else {
+                    Fixed::ZERO
+                };
+                let a = frame.pop()?.as_fixed()?;
+                frame.push(rt.arena.alloc_transform_3d(kind.apply(a, b))?)?;
+            }
+            Op::ComposeTransform3D => {
+                let b = frame.pop()?.as_transform_3d(view, &rt.arena)?;
+                let a = frame.pop()?.as_transform_3d(view, &rt.arena)?;
+                frame.push(rt.arena.alloc_transform_3d(a.compose(&b))?)?;
+            }
             Op::MakeTransformTranslate => {
                 let ty = frame.pop()?.as_fixed()?;
                 let tx = frame.pop()?.as_fixed()?;
                 let handle = rt.arena.alloc_transform(Transform::translate(tx, ty))?;
                 frame.push(handle)?;
+            }
+            Op::MakeTransformRotate => {
+                let angle = frame.pop()?.as_fixed()?;
+                frame.push(rt.arena.alloc_transform(Transform::rotate_deg(angle))?)?;
+            }
+            Op::MakeTransformSkew => {
+                let y = frame.pop()?.as_fixed()?;
+                let x = frame.pop()?.as_fixed()?;
+                frame.push(rt.arena.alloc_transform(Transform::skew_deg(x, y))?)?;
+            }
+            Op::ComposeTransform => {
+                let b = frame.pop()?.as_transform(view, &rt.arena)?;
+                let a = frame.pop()?.as_transform(view, &rt.arena)?;
+                frame.push(rt.arena.alloc_transform(a.compose(&b))?)?;
             }
             Op::MakeTransformScale => {
                 let sy = frame.pop()?.as_fixed()?;
@@ -1243,10 +1273,7 @@ pub(crate) fn resolve_str_val<'a>(
     string_slots: &'a [Option<crate::runtime::DynamicStringSlot>],
 ) -> Result<&'a str, VmError> {
     match val.tag_enum() {
-        Some(ValTag::ConstStr) => view.get_str(val.flags).ok_or(VmError::TypeMismatch),
-        Some(ValTag::ScratchStr) => scratch
-            .slice(val.data as u16, val.flags)
-            .ok_or(VmError::TypeMismatch),
+        Some(ValTag::ConstStr | ValTag::ScratchStr) => val.as_transient_str(view, scratch),
         Some(ValTag::Handle) if val.as_string_slot().is_ok() => {
             let sid = val.as_string_slot()?;
             string_slots
@@ -1405,15 +1432,7 @@ pub(crate) fn apply_val_to_prop(
             };
             DynamicPropValue::FlexDirection(dir)
         }
-        PropId::Transform => {
-            if val.tag != ValTag::TempArena as u8 {
-                return Err(VmError::TypeMismatch);
-            }
-            let Some(TempValue::Transform(t)) = arena.get(val.aux) else {
-                return Err(VmError::TypeMismatch);
-            };
-            DynamicPropValue::Transform(*t)
-        }
+        PropId::Transform => DynamicPropValue::Transform(val.as_transform(view, arena)?),
         PropId::Origin => {
             if val.tag_enum() != Some(ValTag::TempArena) {
                 return Err(VmError::TypeMismatch);

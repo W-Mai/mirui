@@ -3,6 +3,7 @@
 
 mod blueprint;
 mod const_eval;
+mod enchant;
 mod expr;
 mod types;
 
@@ -10,7 +11,8 @@ use std::collections::BTreeMap;
 
 use miril::compose::{ComposeFnIr, ComposeParamKind};
 use mirui_schema::extension::{
-    EXTENSION_ID_BASE, ExtensionEventDesc, ExtensionPropDesc, ExtensionSchema, ExtensionWidgetDesc,
+    EXTENSION_ID_BASE, ExtensionEnchantDesc, ExtensionEventDesc, ExtensionPropDesc,
+    ExtensionSchema, ExtensionWidgetDesc,
 };
 use mirui_schema::schema_abi_fingerprint;
 use mirvm::format::{
@@ -123,6 +125,14 @@ impl Lowerer {
             bp_count: 0,
             fn_count: 0,
         }
+    }
+
+    fn find_ext_enchant(&self, name: &str) -> Option<(u16, &'static ExtensionEnchantDesc)> {
+        self.extensions
+            .iter()
+            .flat_map(|schema| schema.enchants)
+            .find(|desc| desc.name == name)
+            .and_then(|desc| Some((EXTENSION_ID_BASE.checked_add(desc.local_id)?, desc)))
     }
 
     pub(super) fn find_ext_widget(
@@ -581,6 +591,8 @@ impl Lowerer {
             "i8" | "i16" | "i32" | "isize" => ExprTy::I32,
             "u8" | "u16" | "u32" | "usize" | "FlexDirection" => ExprTy::U32,
             "Fixed" => ExprTy::Fixed,
+            "Transform" => ExprTy::Transform,
+            "Transform3D" => ExprTy::Transform3D,
             "Transition" | "SpringConfig" | "TweenConfig" => ExprTy::Transition,
             "Color" => ExprTy::Color,
             "ColorToken" => ExprTy::ColorToken,

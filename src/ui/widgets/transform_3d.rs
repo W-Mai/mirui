@@ -19,6 +19,8 @@ pub struct TransformOrigin {
     pub y: Fixed,
 }
 
+impl crate::ecs::Component for TransformOrigin {}
+
 impl TransformOrigin {
     pub const CENTRE: Self = Self {
         x: Fixed::HALF,

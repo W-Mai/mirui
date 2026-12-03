@@ -17,6 +17,8 @@ use crate::error::CompileError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ExprTy {
     Transition,
+    Transform,
+    Transform3D,
     Unit,
     Bool,
     I32,

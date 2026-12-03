@@ -82,6 +82,7 @@ pub enum SectionKind {
     FormatSpecs = 8,
     Blueprints = 9,
     BundleAssets = 10,
+    ConstBlobs = 13,
 }
 
 #[repr(u8)]
@@ -173,6 +174,11 @@ pub enum Op {
     PushAnimOverride = 84,
     PopAnimOverride = 85,
     MakeOrigin = 87,
+    MakeTransform3D = 89,
+    ComposeTransform3D = 90,
+    MakeTransformRotate = 91,
+    MakeTransformSkew = 92,
+    ComposeTransform = 93,
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
     MakeTransition = 86,     // aux: kind, pops duration and spring bounce
     BitNot = 83,             // pops i32 or u32 -> !a
@@ -270,6 +276,11 @@ impl Op {
             86 => Some(Self::MakeTransition),
             87 => Some(Self::MakeOrigin),
             88 => Some(Self::ReadAnimatedSignal),
+            89 => Some(Self::MakeTransform3D),
+            90 => Some(Self::ComposeTransform3D),
+            91 => Some(Self::MakeTransformRotate),
+            92 => Some(Self::MakeTransformSkew),
+            93 => Some(Self::ComposeTransform),
             _ => None,
         }
     }
@@ -478,10 +489,15 @@ pub struct BundleAssetEntry {
 /// so `mirvm` mounts widgets directly from `&[u8]` with zero intermediate AST allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlueprintOp {
-    SetContainer,
-    SetOffscreenRender {
-        scale_raw: i32,
-        opacity: u8,
+    AttachEnchant {
+        enchant_id: u16,
+        arg_count: u8,
+        const_args: [u16; 6],
+    },
+    AttachEnchantDynamic {
+        enchant_id: u16,
+        arg_count: u8,
+        arg_fns: [u16; 6],
     },
     SetPresence {
         spec: PresenceSpec,
@@ -623,8 +639,8 @@ pub const MAX_ANIM_OVERRIDE_DEPTH: u8 = 8;
 const BP_TAG_BIND_ANIMATED_SIGNAL: u8 = 20;
 const BP_TAG_BIND_BRANCH_VISIBILITY: u8 = 21;
 const BP_TAG_MOUNT_LOCAL_COMPOSE: u8 = 22;
-const BP_TAG_SET_CONTAINER: u8 = 23;
-const BP_TAG_SET_OFFSCREEN_RENDER: u8 = 24;
+const BP_TAG_ATTACH_ENCHANT: u8 = 23;
+const BP_TAG_ATTACH_ENCHANT_DYNAMIC: u8 = 24;
 const BP_TAG_SET_PRESENCE: u8 = 25;
 const BP_TAG_END: u8 = 255;
 
@@ -638,6 +654,7 @@ pub struct ModuleView<'a> {
     module_name_str_idx: u16,
     strings: &'a [u8],
     const_pool: &'a [u8],
+    const_blobs: &'a [u8],
     models: &'a [u8],
     functions: &'a [u8],
     code: &'a [u8],
@@ -724,6 +741,14 @@ impl<'a> ModuleView<'a> {
         let end = off.checked_add(8)?;
         let slice = self.const_pool.get(off..end)?;
         Some(Val::from_le_bytes(slice.try_into().ok()?))
+    }
+
+    pub fn get_const_blob(self, index: u16) -> Option<&'a [u8; 72]> {
+        let start = usize::from(index).checked_mul(72)?;
+        self.const_blobs
+            .get(start..start.checked_add(72)?)?
+            .try_into()
+            .ok()
     }
 
     pub fn function_count(self) -> u16 {
@@ -1291,14 +1316,33 @@ impl Iterator for BlueprintIter<'_> {
                 self.pos += 2;
                 BlueprintOp::BindBranchVisibility { fn_idx }
             }
-            BP_TAG_SET_CONTAINER => BlueprintOp::SetContainer,
-            BP_TAG_SET_OFFSCREEN_RENDER => {
-                let (Some(scale), Some([opacity])) = (self.take(), self.take()) else {
+            BP_TAG_ATTACH_ENCHANT | BP_TAG_ATTACH_ENCHANT_DYNAMIC => {
+                let (Some(id), Some([arg_count])) = (self.take(), self.take()) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
-                BlueprintOp::SetOffscreenRender {
-                    scale_raw: i32::from_le_bytes(scale),
-                    opacity,
+                let enchant_id = u16::from_le_bytes(id);
+                let mut indices = [0; 6];
+                let Some(args) = indices.get_mut(..usize::from(arg_count)) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                for arg in args {
+                    let Some(bytes) = self.take() else {
+                        return Some(Err(VerifyError::InvalidBlueprint));
+                    };
+                    *arg = u16::from_le_bytes(bytes);
+                }
+                if tag == BP_TAG_ATTACH_ENCHANT {
+                    BlueprintOp::AttachEnchant {
+                        enchant_id,
+                        arg_count,
+                        const_args: indices,
+                    }
+                } else {
+                    BlueprintOp::AttachEnchantDynamic {
+                        enchant_id,
+                        arg_count,
+                        arg_fns: indices,
+                    }
                 }
             }
             BP_TAG_SET_PRESENCE => {
@@ -1321,6 +1365,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
 
     let mut strings: &[u8] = &[];
     let mut const_pool: &[u8] = &[];
+    let mut const_blobs: &[u8] = &[];
     let mut models: &[u8] = &[];
     let mut functions: &[u8] = &[];
     let mut code: &[u8] = &[];
@@ -1347,6 +1392,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             8 => format_specs = slice,
             9 => blueprints = slice,
             10 => bundle_assets = slice,
+            13 => const_blobs = slice,
             _ => {}
         }
     }
@@ -1359,6 +1405,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         module_name_str_idx,
         strings,
         const_pool,
+        const_blobs,
         models,
         functions,
         code,
@@ -1367,6 +1414,32 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         format_specs,
         blueprints,
         bundle_assets,
+    }
+}
+
+fn verify_enchant(depth: usize, id: u16, count: u8) -> Result<(), VerifyError> {
+    use mirui_schema::{enchant::enchant_by_id, extension::EXTENSION_ID_BASE};
+    if depth == 0 || count > 6 {
+        return Err(VerifyError::InvalidBlueprint);
+    }
+    match enchant_by_id(id) {
+        Some(desc)
+            if desc.args.len() == usize::from(count)
+                && !(desc.supports_id_ref && desc.run_before_props) =>
+        {
+            Ok(())
+        }
+        None if id >= EXTENSION_ID_BASE => Ok(()),
+        _ => Err(VerifyError::InvalidBlueprint),
+    }
+}
+
+fn encode_enchant(data: &mut Vec<u8>, tag: u8, id: u16, count: u8, indices: [u16; 6]) {
+    data.push(tag);
+    data.extend_from_slice(&id.to_le_bytes());
+    data.push(count);
+    for index in indices.into_iter().take(usize::from(count)) {
+        data.extend_from_slice(&index.to_le_bytes());
     }
 }
 
@@ -1389,6 +1462,7 @@ fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
         Some(ValTag::BuiltinColorToken) => crate::val::builtin_token_from_u8(val.aux).is_ok(),
         Some(ValTag::CustomColorToken | ValTag::ConstStr) => view.get_str(val.flags).is_some(),
         Some(ValTag::Dimension) => val.aux <= 3,
+        Some(ValTag::ConstBlob) => view.get_const_blob(val.flags).is_some(),
         Some(ValTag::Transition) => val
             .transition_spec()
             .is_some_and(AnimTransitionSpec::is_valid),
@@ -1405,7 +1479,6 @@ fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
         // Disallow forged runtime-only handles, entities, scratch/arena pointers, and event refs.
         Some(
             ValTag::ScratchStr
-            | ValTag::ConstBlob
             | ValTag::TempArena
             | ValTag::Handle
             | ValTag::EventRef
@@ -1419,6 +1492,15 @@ fn op_stack_effect(inst: Inst) -> (u16, u16) {
     match inst.op {
         Op::Nop | Op::Jump | Op::Return | Op::ModelCommit | Op::PopAnimOverride => (0, 0),
         Op::PushAnimOverride => (u16::from(inst.aux), 0),
+        Op::MakeTransform3D => (
+            u16::from(
+                crate::val::Transform3DConstructor::from_u8(inst.aux)
+                    .map_or(0, |kind| kind.arity()),
+            ),
+            1,
+        ),
+        Op::MakeTransformRotate => (1, 1),
+        Op::ComposeTransform3D | Op::MakeTransformSkew | Op::ComposeTransform => (2, 1),
         Op::MakeTransition => (1 + u16::from(inst.aux == AnimTransitionSpec::SPRING), 1),
         Op::PushConst
         | Op::PushUnit
@@ -1558,6 +1640,7 @@ pub fn verify_module<'a>(
 
     let mut strings: &'a [u8] = &[];
     let mut const_pool: &'a [u8] = &[];
+    let mut const_blobs: &'a [u8] = &[];
     let mut models: &'a [u8] = &[];
     let mut functions: &'a [u8] = &[];
     let mut code: &'a [u8] = &[];
@@ -1571,7 +1654,7 @@ pub fn verify_module<'a>(
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
         let kind = read_u16(bytes, entry_off).ok_or(VerifyError::InvalidSectionTable)?;
-        if (1..=10).contains(&kind) {
+        if (1..=10).contains(&kind) || kind == SectionKind::ConstBlobs as u16 {
             let bit = 1u32 << kind;
             if (seen_sections & bit) != 0 {
                 return Err(VerifyError::DuplicateSection { section: kind });
@@ -1606,11 +1689,15 @@ pub fn verify_module<'a>(
             8 => format_specs = slice,
             9 => blueprints = slice,
             10 => bundle_assets = slice,
+            13 => const_blobs = slice,
             _ => unreachable!(),
         }
     }
 
     // Validate exact table strides and non-truncating u16 counts.
+    if const_blobs.len() % 72 != 0 || u16::try_from(const_blobs.len() / 72).is_err() {
+        return Err(VerifyError::InvalidSectionTable);
+    }
     if const_pool.len() % 8 != 0 || u16::try_from(const_pool.len() / 8).is_err() {
         return Err(VerifyError::InvalidSectionTable);
     }
@@ -1642,6 +1729,7 @@ pub fn verify_module<'a>(
         module_name_str_idx,
         strings,
         const_pool,
+        const_blobs,
         models,
         functions,
         code,
@@ -1922,6 +2010,28 @@ pub fn verify_module<'a>(
                 opcode: raw[0],
             })?;
             match inst.op {
+                Op::MakeTransform3D
+                    if inst.imm != 0
+                        || crate::val::Transform3DConstructor::from_u8(inst.aux).is_none() =>
+                {
+                    return Err(VerifyError::InvalidOpcode {
+                        fn_index: fn_idx,
+                        pc: pc as u32,
+                        opcode: raw[0],
+                    });
+                }
+                Op::ComposeTransform3D
+                | Op::MakeTransformRotate
+                | Op::MakeTransformSkew
+                | Op::ComposeTransform
+                    if inst.imm != 0 || inst.aux != 0 =>
+                {
+                    return Err(VerifyError::InvalidOpcode {
+                        fn_index: fn_idx,
+                        pc: pc as u32,
+                        opcode: raw[0],
+                    });
+                }
                 Op::ReadAnimatedSignal if inst.aux >= 8 || inst.imm != 0 => {
                     return Err(VerifyError::InvalidAnimationScope {
                         fn_index: fn_idx,
@@ -2460,13 +2570,37 @@ pub fn verify_module<'a>(
                     }
                     edges.push(item_bp_idx);
                 }
-                BlueprintOp::SetContainer => {
-                    if depth == 0 {
+                BlueprintOp::AttachEnchant {
+                    enchant_id,
+                    arg_count,
+                    const_args,
+                } => {
+                    verify_enchant(depth, enchant_id, arg_count)?;
+                    if const_args[..usize::from(arg_count)]
+                        .iter()
+                        .any(|&idx| idx >= view.const_count())
+                    {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    if enchant_id == mirui_schema::enchant::EnchantId::OffscreenRender as u16
+                        && view
+                            .get_const(const_args[0])
+                            .and_then(|val| val.as_fixed().ok())
+                            .is_none_or(|scale| scale <= mirui::types::Fixed::ZERO)
+                    {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
-                BlueprintOp::SetOffscreenRender { scale_raw, .. } => {
-                    if depth == 0 || scale_raw <= 0 {
+                BlueprintOp::AttachEnchantDynamic {
+                    enchant_id,
+                    arg_count,
+                    arg_fns,
+                } => {
+                    verify_enchant(depth, enchant_id, arg_count)?;
+                    if arg_fns[..usize::from(arg_count)]
+                        .iter()
+                        .any(|&idx| !view.get_function(idx).is_some_and(|fun| fun.arity == 0))
+                    {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
@@ -2548,6 +2682,7 @@ pub struct ModuleBuilder {
     module_name_str_idx: u16,
     strings: Vec<String>,
     consts: Vec<Val>,
+    const_blobs: Vec<u8>,
     models: Vec<ModelSchema>,
     functions: Vec<(FunctionHeader, Vec<Inst>)>,
     imports: Vec<ImportEntry>,
@@ -2564,6 +2699,7 @@ impl Default for ModuleBuilder {
             module_name_str_idx: u16::MAX,
             strings: Vec::new(),
             consts: Vec::new(),
+            const_blobs: Vec::new(),
             models: Vec::new(),
             functions: Vec::new(),
             imports: Vec::new(),
@@ -2625,6 +2761,20 @@ impl ModuleBuilder {
         let idx = self.consts.len() as u16;
         self.consts.push(val);
         idx
+    }
+
+    pub fn add_const_blob(&mut self, blob: [u8; 72]) -> Val {
+        if let Some(idx) = self
+            .const_blobs
+            .chunks_exact(72)
+            .position(|item| item == blob)
+        {
+            return Val::const_blob(idx as u16);
+        }
+        let idx = u16::try_from(self.const_blobs.len() / 72).expect("constant blob pool full");
+        assert!(idx < u16::MAX, "constant blob pool full");
+        self.const_blobs.extend_from_slice(&blob);
+        Val::const_blob(idx)
     }
 
     pub fn add_model(&mut self, name: &str, exported: bool, fields: &[(&str, u16, Val)]) -> u16 {
@@ -2742,7 +2892,7 @@ impl ModuleBuilder {
         let bp_sec = self.encode_blueprints();
         let assets_sec = self.encode_bundle_assets();
 
-        let sections: [(SectionKind, &[u8]); 10] = [
+        let sections: [(SectionKind, &[u8]); 11] = [
             (SectionKind::Strings, &strings_sec),
             (SectionKind::ConstPool, &const_sec),
             (SectionKind::Models, &models_sec),
@@ -2753,6 +2903,7 @@ impl ModuleBuilder {
             (SectionKind::FormatSpecs, &fmt_sec),
             (SectionKind::Blueprints, &bp_sec),
             (SectionKind::BundleAssets, &assets_sec),
+            (SectionKind::ConstBlobs, &self.const_blobs),
         ];
 
         let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -3059,11 +3210,31 @@ impl ModuleBuilder {
                             data.extend_from_slice(&fn_idx.to_le_bytes());
                         }
                     }
-                    BlueprintOp::SetContainer => data.push(BP_TAG_SET_CONTAINER),
-                    BlueprintOp::SetOffscreenRender { scale_raw, opacity } => {
-                        data.push(BP_TAG_SET_OFFSCREEN_RENDER);
-                        data.extend_from_slice(&scale_raw.to_le_bytes());
-                        data.push(opacity);
+                    BlueprintOp::AttachEnchant {
+                        enchant_id,
+                        arg_count,
+                        const_args,
+                    } => {
+                        encode_enchant(
+                            &mut data,
+                            BP_TAG_ATTACH_ENCHANT,
+                            enchant_id,
+                            arg_count,
+                            const_args,
+                        );
+                    }
+                    BlueprintOp::AttachEnchantDynamic {
+                        enchant_id,
+                        arg_count,
+                        arg_fns,
+                    } => {
+                        encode_enchant(
+                            &mut data,
+                            BP_TAG_ATTACH_ENCHANT_DYNAMIC,
+                            enchant_id,
+                            arg_count,
+                            arg_fns,
+                        );
                     }
                     BlueprintOp::SetPresence {
                         spec,
@@ -3199,7 +3370,7 @@ pub fn append_bundle_assets(
     }
     strings_sec.extend_from_slice(&string_data);
 
-    let sections: [(SectionKind, &[u8]); 10] = [
+    let sections: [(SectionKind, &[u8]); 11] = [
         (SectionKind::Strings, &strings_sec),
         (SectionKind::ConstPool, view.const_pool),
         (SectionKind::Models, view.models),
@@ -3210,6 +3381,7 @@ pub fn append_bundle_assets(
         (SectionKind::FormatSpecs, view.format_specs),
         (SectionKind::Blueprints, view.blueprints),
         (SectionKind::BundleAssets, &bundle_assets),
+        (SectionKind::ConstBlobs, view.const_blobs),
     ];
 
     let capabilities = view.capabilities.union(CapabilityMask::BUNDLE_ASSETS);
@@ -3277,6 +3449,18 @@ mod presence_blueprint_tests {
 
     fn encoded(ops: Vec<BlueprintOp>) -> Vec<u8> {
         let mut builder = ModuleBuilder::new();
+        builder.add_const(Val::fixed(mirui::types::Fixed::ONE));
+        builder.add_const(Val::u32(255));
+        builder.add_const(Val::fixed(mirui::types::Fixed::ZERO));
+        builder.add_const(Val::fixed(mirui::types::Fixed::from_int(-1)));
+        builder.add_function(
+            "arg",
+            FunctionFlags::EFFECT,
+            0,
+            0,
+            1,
+            vec![Inst::op(Op::PushUnit), Inst::op(Op::ReturnVal)],
+        );
         builder.add_blueprint(ops);
         builder.encode()
     }
@@ -3350,15 +3534,90 @@ mod presence_blueprint_tests {
     }
 
     #[test]
+    fn enchant_stream_encodes_only_present_arguments() {
+        let ops = [
+            BlueprintOp::AttachEnchant {
+                enchant_id: 7,
+                arg_count: 2,
+                const_args: [0, 1, 0, 0, 0, 0],
+            },
+            BlueprintOp::AttachEnchantDynamic {
+                enchant_id: 25,
+                arg_count: 1,
+                arg_fns: [0; 6],
+            },
+            BlueprintOp::AttachEnchant {
+                enchant_id: 16,
+                arg_count: 0,
+                const_args: [0; 6],
+            },
+        ];
+        for (op, size) in ops.into_iter().zip([8, 6, 4]) {
+            let bytes = encoded(widget(op));
+            let view = verify_module(&bytes, &VerifyLimits::default()).unwrap();
+            let mut stream = view.blueprint_stream(0).unwrap();
+            stream.next().unwrap().unwrap();
+            let start = stream.pos;
+            assert_eq!(stream.next().unwrap().unwrap(), op);
+            assert_eq!(stream.pos - start, size);
+        }
+    }
+
+    #[test]
+    fn transform_3d_round_trips_through_constants_and_temporary_arena() {
+        use crate::val::TempArena;
+        use mirui::types::{Fixed, Transform3D};
+
+        let matrix = Transform3D::rotate_y_perspective(25.into(), 120.into())
+            .compose(&Transform3D::translate(Fixed::HALF, Fixed::ONE));
+        let mut builder = ModuleBuilder::new();
+        let val = builder.add_const_blob(Val::encode_transform_3d(matrix));
+        let index = builder.add_const(val);
+        let bytes = builder.encode();
+        let bytes =
+            append_bundle_assets(&bytes, &[(BundleAssetKind::Image, "asset", 1, 0)]).unwrap();
+        let limits = VerifyLimits {
+            allowed_capabilities: CapabilityMask::ALL,
+            ..VerifyLimits::default()
+        };
+        let view = verify_module(&bytes, &limits).unwrap();
+        let mut arena = TempArena::new();
+        assert_eq!(core::mem::size_of::<Val>(), 8);
+        assert_eq!(
+            view.get_const(index)
+                .unwrap()
+                .as_transform_3d(view, &arena)
+                .unwrap(),
+            matrix
+        );
+        let temporary = arena.alloc_transform_3d(matrix).unwrap();
+        assert_eq!(temporary.as_transform_3d(view, &arena).unwrap(), matrix);
+        arena.reset();
+        assert!(temporary.as_transform_3d(view, &arena).is_err());
+    }
+
+    #[test]
     fn verifier_rejects_truncated_or_invalid_presence_container_and_offscreen_ops() {
         let limits = VerifyLimits::default();
-        let offscreen = BlueprintOp::SetOffscreenRender {
-            scale_raw: 1,
-            opacity: 255,
+        let container = BlueprintOp::AttachEnchant {
+            enchant_id: 16,
+            arg_count: 0,
+            const_args: [0; 6],
+        };
+        let offscreen = BlueprintOp::AttachEnchant {
+            enchant_id: 7,
+            arg_count: 2,
+            const_args: [0, 1, 0, 0, 0, 0],
+        };
+        let dynamic = BlueprintOp::AttachEnchantDynamic {
+            enchant_id: 25,
+            arg_count: 1,
+            arg_fns: [0; 6],
         };
         for op in [
-            BlueprintOp::SetContainer,
+            container,
             offscreen,
+            dynamic,
             presence(PresenceSpec::ALL_MASK),
         ] {
             let bytes = encoded(widget(op));
@@ -3389,12 +3648,38 @@ mod presence_blueprint_tests {
         spec.transition.pad = 1;
         for ops in [
             widget(invalid),
-            widget(BlueprintOp::SetOffscreenRender {
-                scale_raw: 0,
-                opacity: 0,
+            widget(BlueprintOp::AttachEnchant {
+                enchant_id: 7,
+                arg_count: 2,
+                const_args: [2, 1, 0, 0, 0, 0],
             }),
-            vec![BlueprintOp::SetContainer, BlueprintOp::End],
-            vec![BlueprintOp::End, BlueprintOp::SetContainer],
+            widget(BlueprintOp::AttachEnchant {
+                enchant_id: 7,
+                arg_count: 2,
+                const_args: [3, 1, 0, 0, 0, 0],
+            }),
+            widget(BlueprintOp::AttachEnchant {
+                enchant_id: 7,
+                arg_count: 2,
+                const_args: [0, u16::MAX, 0, 0, 0, 0],
+            }),
+            widget(BlueprintOp::AttachEnchantDynamic {
+                enchant_id: 25,
+                arg_count: 1,
+                arg_fns: [u16::MAX; 6],
+            }),
+            widget(BlueprintOp::AttachEnchant {
+                enchant_id: 26,
+                arg_count: 0,
+                const_args: [0; 6],
+            }),
+            widget(BlueprintOp::AttachEnchant {
+                enchant_id: 16,
+                arg_count: 7,
+                const_args: [0; 6],
+            }),
+            vec![container, BlueprintOp::End],
+            vec![BlueprintOp::End, container],
         ] {
             assert!(matches!(
                 verify_module(&encoded(ops), &limits),

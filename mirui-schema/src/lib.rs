@@ -10,6 +10,7 @@ pub mod anim;
 pub mod binding;
 pub mod color;
 pub mod ease;
+pub mod enchant;
 pub mod event;
 pub mod extension;
 pub mod prop;
@@ -153,6 +154,8 @@ pub const fn schema_abi_fingerprint() -> u64 {
         i += 1;
     }
 
+    hash = hash_enchants(hash, enchant::BUILTIN_ENCHANTS);
+
     hash = fnv_str(hash, "BUILTIN_EVENTS");
     hash = fnv_u16(hash, event::BUILTIN_EVENTS.len() as u16);
     let mut i = 0;
@@ -197,6 +200,31 @@ pub const fn schema_abi_fingerprint() -> u64 {
     hash
 }
 
+const fn hash_enchants(mut hash: u64, enchants: &[enchant::EnchantDesc]) -> u64 {
+    hash = fnv_str(hash, "BUILTIN_ENCHANTS");
+    hash = fnv_u16(hash, enchants.len() as u16);
+    let mut i = 0;
+    while i < enchants.len() {
+        let desc = &enchants[i];
+        hash = fnv_u16(hash, desc.id);
+        hash = fnv_str(hash, desc.name);
+        hash = fnv_u8(hash, desc.supports_id_ref as u8);
+        hash = fnv_u8(hash, desc.run_before_props as u8);
+        hash = fnv_u16(hash, desc.args.len() as u16);
+        let mut a = 0;
+        while a < desc.args.len() {
+            let arg = &desc.args[a];
+            hash = fnv_str(hash, arg.name);
+            hash = fnv_u8(hash, arg.kind as u8);
+            hash = fnv_u8(hash, arg.optional as u8);
+            a += 1;
+        }
+        i += 1;
+    }
+
+    hash
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +235,54 @@ mod tests {
         let second = schema_abi_fingerprint();
         assert_ne!(first, 0);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn enchant_abi_changes_with_wire_layout_and_scheduling() {
+        let base = enchant::BUILTIN_ENCHANTS[7];
+        let fingerprint = hash_enchants(FNV_OFFSET_BASIS, &[base]);
+        for modified in [
+            enchant::EnchantDesc {
+                id: base.id + 1,
+                ..base
+            },
+            enchant::EnchantDesc {
+                name: "Other",
+                ..base
+            },
+            enchant::EnchantDesc {
+                run_before_props: false,
+                ..base
+            },
+            enchant::EnchantDesc {
+                supports_id_ref: true,
+                ..base
+            },
+            enchant::EnchantDesc { args: &[], ..base },
+        ] {
+            assert_ne!(fingerprint, hash_enchants(FNV_OFFSET_BASIS, &[modified]));
+        }
+        assert_ne!(
+            hash_enchants(
+                FNV_OFFSET_BASIS,
+                &[enchant::EnchantDesc {
+                    args: &[
+                        enchant::EnchantArgDesc {
+                            name: "scale",
+                            kind: prop::PropValueKind::Transform3D,
+                            optional: false
+                        },
+                        enchant::EnchantArgDesc {
+                            name: "opacity",
+                            kind: prop::PropValueKind::U8,
+                            optional: false
+                        }
+                    ],
+                    ..base
+                }]
+            ),
+            fingerprint
+        );
     }
 
     #[test]

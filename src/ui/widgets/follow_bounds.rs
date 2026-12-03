@@ -102,6 +102,10 @@ fn follow_bounds() {}
 pub fn view() -> View {
     follow_bounds::view()
         .with_prepared_layout::<FollowPlan>()
+        .with_attach(|scope| {
+            let entity = scope.parent();
+            prepare(scope.world_mut(), entity);
+        })
         .with_reconcile(prepare)
         .with_retire(retire)
         .with_systems(

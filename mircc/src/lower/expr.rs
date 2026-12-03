@@ -461,6 +461,20 @@ impl<'a> FnCompiler<'a> {
             return Ok(ty);
         }
 
+        let identity_ty = if name.ends_with("Transform3D::IDENTITY") {
+            Some(ExprTy::Transform3D)
+        } else if name.ends_with("Transform::IDENTITY") {
+            Some(ExprTy::Transform)
+        } else {
+            None
+        };
+        if let Some(ty) = identity_ty {
+            let value = Val::encode_transform_3d(mirui::types::Transform3D::IDENTITY);
+            let val = self.lowerer.builder.add_const_blob(value);
+            let index = self.lowerer.builder.add_const(val);
+            self.emit(Inst::new(Op::PushConst, 0, index));
+            return Ok(ty);
+        }
         if name.ends_with("TransformOrigin::CENTRE") || name.ends_with("TransformOrigin::TOP_LEFT")
         {
             let half = name.ends_with("::CENTRE");
@@ -1001,22 +1015,34 @@ impl<'a> FnCompiler<'a> {
             self.emit(Inst::op(Op::MakeColorRgba));
             return Ok(ExprTy::Color);
         }
-        if name.ends_with("Transform::translate") && call.args.len() == 2 {
-            for a in &call.args {
-                let t = self.compile_expr(a)?;
-                self.coerce_top_to(t, ExprTy::Fixed);
+        if let Some(kind) = super::const_eval::transform_3d_constructor(&name) {
+            if call.args.len() != usize::from(kind.arity()) {
+                return Err(super::const_eval::invalid_transform());
             }
-            self.emit(Inst::op(Op::MakeTransformTranslate));
-            return Ok(ExprTy::Unknown);
-        }
-        if name.ends_with("Transform::scale") && call.args.len() == 2 {
-            for a in &call.args {
-                let t = self.compile_expr(a)?;
-                self.coerce_top_to(t, ExprTy::Fixed);
+            for arg in &call.args {
+                let ty = self.compile_expr(arg)?;
+                self.coerce_top_to(ty, ExprTy::Fixed);
             }
-            self.emit(Inst::op(Op::MakeTransformScale));
-            return Ok(ExprTy::Unknown);
+            self.emit(Inst::new(Op::MakeTransform3D, kind as u8, 0));
+            return Ok(ExprTy::Transform3D);
         }
+        let mut path = name.rsplit("::");
+        let affine_op = match (path.next(), path.next(), call.args.len()) {
+            (Some("translate"), Some("Transform"), 2) => Some(Op::MakeTransformTranslate),
+            (Some("scale"), Some("Transform"), 2) => Some(Op::MakeTransformScale),
+            (Some("rotate_deg"), Some("Transform"), 1) => Some(Op::MakeTransformRotate),
+            (Some("skew_deg"), Some("Transform"), 2) => Some(Op::MakeTransformSkew),
+            _ => None,
+        };
+        if let Some(op) = affine_op {
+            for arg in &call.args {
+                let ty = self.compile_expr(arg)?;
+                self.coerce_top_to(ty, ExprTy::Fixed);
+            }
+            self.emit(Inst::op(op));
+            return Ok(ExprTy::Transform);
+        }
+
         if (name.ends_with("Padding::all") || name.ends_with("Padding::px")) && call.args.len() == 1
         {
             let t = self.compile_expr(&call.args[0])?;
@@ -1272,6 +1298,19 @@ impl<'a> FnCompiler<'a> {
         // 2. Signal, Option, Result, String, construction-event, and builtin scalar methods
         let rty = self.compile_expr(&mc.receiver)?;
         match mname.as_str() {
+            "compose"
+                if matches!(rty, ExprTy::Transform | ExprTy::Transform3D) && mc.args.len() == 1 =>
+            {
+                if self.compile_expr(&mc.args[0])? != rty {
+                    return Err(super::const_eval::invalid_transform());
+                }
+                self.emit(Inst::op(if rty == ExprTy::Transform {
+                    Op::ComposeTransform
+                } else {
+                    Op::ComposeTransform3D
+                }));
+                Ok(rty)
+            }
             "get" | "get_untracked" if rty == ExprTy::Signal && mc.args.is_empty() => {
                 self.emit(Inst::op(Op::SignalGet));
                 Ok(ExprTy::Unknown)

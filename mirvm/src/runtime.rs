@@ -267,7 +267,16 @@ pub(crate) fn read_animated_signal(
 }
 
 #[derive(Clone, Copy)]
+struct EnchantCall {
+    id: u16,
+    count: u8,
+    dynamic: bool,
+    indices: [u16; 6],
+}
+
+#[derive(Clone, Copy)]
 enum PendingEffectKind {
+    DeferredEnchant(EnchantCall),
     BranchVisibility {
         fn_id: FnId,
         parent: Entity,
@@ -1385,6 +1394,68 @@ impl VmRuntime {
         )
     }
 
+    fn apply_enchant(
+        &mut self,
+        world: &mut World,
+        view: ModuleView<'_>,
+        pending: PendingEffect,
+        call: EnchantCall,
+        fuel: &mut u32,
+        depth: usize,
+    ) -> Result<(), VmError> {
+        let applier = self
+            .registry
+            .enchant_applier(call.id)
+            .ok_or(VmError::TypeMismatch)?;
+        let ctx = ExecContext {
+            compose_args: pending.compose_args,
+            default_model_slot: pending.default_model_slot,
+            self_entity: Some(pending.entity),
+            ..ExecContext::default()
+        };
+        let mut args = [Val::UNIT; 6];
+        let args = &mut args[..usize::from(call.count)];
+        let arena_len = self.arena.len();
+        let scratch_len = self.scratch.len();
+        let result = (|| {
+            for (arg, idx) in args.iter_mut().zip(call.indices) {
+                *arg = if call.dynamic {
+                    exec_function(self, world, pending.module_id, idx, &[], ctx, fuel, depth)?
+                } else {
+                    view.get_const(idx).ok_or(VmError::TypeMismatch)?
+                };
+                if let Ok(slot) = arg.as_string_slot() {
+                    let string = self
+                        .string_slots
+                        .get(slot as usize)
+                        .and_then(Option::as_ref)
+                        .filter(|slot| slot.owner_module == pending.module_id)
+                        .map(|slot| slot.buf.as_str())
+                        .ok_or(VmError::TypeMismatch)?;
+                    let start = u16::try_from(self.scratch.len())
+                        .map_err(|_| VmError::ScratchBufferOverflow)?;
+                    let len =
+                        u16::try_from(string.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
+                    self.scratch.push_str_bounded(string)?;
+                    *arg = Val::scratch_str(start, len);
+                }
+            }
+            applier(
+                world,
+                pending.entity,
+                args,
+                view,
+                &self.arena,
+                &self.scratch,
+            )?;
+            mirui::ui::attach_handlers_for(world, pending.entity);
+            Ok(())
+        })();
+        self.arena.truncate(arena_len);
+        self.scratch.truncate(scratch_len);
+        result
+    }
+
     pub(crate) fn call_inner(
         &mut self,
         world: &mut World,
@@ -1648,15 +1719,47 @@ impl VmRuntime {
                         },
                     });
                 }
-                BlueprintOp::SetContainer => {
-                    world.insert(current, mirui::ui::LayoutContainer);
+                BlueprintOp::AttachEnchant {
+                    enchant_id,
+                    arg_count,
+                    const_args: indices,
                 }
-                BlueprintOp::SetOffscreenRender { scale_raw, opacity } => {
-                    world.insert(
-                        current,
-                        mirui::ui::OffscreenRender::with_scale(Fixed::from_bits(scale_raw))
-                            .with_opacity(opacity),
-                    );
+                | BlueprintOp::AttachEnchantDynamic {
+                    enchant_id,
+                    arg_count,
+                    arg_fns: indices,
+                } => {
+                    let (args, deferred, early) =
+                        if let Some(desc) = mirui_schema::enchant::enchant_by_id(enchant_id) {
+                            (desc.args, desc.supports_id_ref, desc.run_before_props)
+                        } else {
+                            let desc = self
+                                .registry
+                                .extension_enchant(enchant_id)
+                                .ok_or(VmError::TypeMismatch)?;
+                            (desc.args, desc.supports_id_ref, desc.run_before_props)
+                        };
+                    if (deferred && early) || args.len() != usize::from(arg_count) {
+                        return Err(VmError::TypeMismatch);
+                    }
+                    let call = EnchantCall {
+                        id: enchant_id,
+                        count: arg_count,
+                        dynamic: matches!(op, BlueprintOp::AttachEnchantDynamic { .. }),
+                        indices,
+                    };
+                    let pending = PendingEffect {
+                        entity: current,
+                        module_id,
+                        default_model_slot,
+                        compose_args,
+                        kind: PendingEffectKind::DeferredEnchant(call),
+                    };
+                    if deferred {
+                        self.pending_effects.push(pending);
+                    } else {
+                        self.apply_enchant(world, view, pending, call, fuel, depth + 1)?;
+                    }
                 }
                 BlueprintOp::SetPresence {
                     spec,
@@ -2209,6 +2312,26 @@ pub(crate) fn install_pending_effects(world: &mut World) {
             let default_model_slot = pe.default_model_slot;
             let compose_args = pe.compose_args;
             match pe.kind {
+                PendingEffectKind::DeferredEnchant(call) => {
+                    with_world(|world| {
+                        if !world.is_alive(entity) {
+                            return;
+                        }
+                        let result = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                            let module = rt
+                                .get_module(module_id)
+                                .ok_or(VmError::ModuleNotFound)?
+                                .module
+                                .clone();
+                            let view = module.view().ok_or(VmError::ModuleNotFound)?;
+                            let mut fuel = rt.fuel_budget;
+                            rt.apply_enchant(world, view, *pe, call, &mut fuel, 0)
+                        });
+                        if let Err(error) = result {
+                            mirui::warn!("deferred enchant {} failed: {}", call.id, error);
+                        }
+                    });
+                }
                 PendingEffectKind::BranchVisibility { fn_id, parent } => {
                     let branch = [alloc::vec![entity]];
                     if !with_world(|world| {

@@ -90,6 +90,11 @@ pub enum PropValueKind {
     Str = 12,
     Opaque = 13,
     ScrollOffset = 14,
+    U8 = 15,
+    Entity = 16,
+    Transition = 17,
+    Enum = 18,
+    Transform3D = 19,
 }
 
 #[repr(u8)]

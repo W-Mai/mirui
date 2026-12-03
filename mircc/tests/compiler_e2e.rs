@@ -953,6 +953,7 @@ fn extension_schema_widget_prop_and_event_compile_via_mircc() {
         events: COMPASS_EVENTS,
     }];
     static COMPASS_EXT: ExtensionSchema = ExtensionSchema {
+        enchants: &[],
         namespace: "nav",
         version: 1,
         widgets: COMPASS_WIDGETS,

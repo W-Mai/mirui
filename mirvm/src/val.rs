@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-use mirui::types::{Color, Dimension, Fixed, Transform};
+use mirui::types::{Color, Dimension, Fixed, Fixed64, Transform, Transform3D};
 use mirui::ui::layout::Padding;
 use mirui::ui::theme::{ColorToken, ColorTokenKey, ThemedColor};
 use mirui_schema::color::ColorTokenId;
@@ -78,6 +78,7 @@ pub enum TempKind {
     Transform = 0,
     Padding = 1,
     Origin = 2,
+    Transform3D = 3,
 }
 
 #[repr(u8)]
@@ -619,6 +620,101 @@ impl Val {
         }
     }
 
+    /// Read a 2D affine transform from a constant or temporary value.
+    pub fn as_transform(
+        self,
+        view: crate::format::ModuleView<'_>,
+        arena: &TempArena,
+    ) -> Result<Transform, VmError> {
+        if self.tag_enum() == Some(ValTag::ConstBlob) {
+            let matrix = self.as_transform_3d(view, arena)?;
+            if matrix.m20 != Fixed64::ZERO
+                || matrix.m21 != Fixed64::ZERO
+                || matrix.m22 != Fixed64::ONE
+            {
+                return Err(VmError::TypeMismatch);
+            }
+            Ok(Transform {
+                m00: matrix.m00.to_fixed(),
+                m01: matrix.m01.to_fixed(),
+                m10: matrix.m10.to_fixed(),
+                m11: matrix.m11.to_fixed(),
+                tx: matrix.m02.to_fixed(),
+                ty: matrix.m12.to_fixed(),
+            })
+        } else {
+            arena.get_transform(self).ok_or(VmError::TypeMismatch)
+        }
+    }
+
+    /// Borrow a constant or scratch string for the current VM evaluation.
+    pub fn as_transient_str<'a>(
+        self,
+        view: crate::format::ModuleView<'a>,
+        scratch: &'a ScratchBuf,
+    ) -> Result<&'a str, VmError> {
+        match self.tag_enum() {
+            Some(ValTag::ConstStr) => view.get_str(self.flags),
+            Some(ValTag::ScratchStr) => scratch.slice(self.data as u16, self.flags),
+            _ => None,
+        }
+        .ok_or(VmError::TypeMismatch)
+    }
+
+    /// Read a homography from a module constant or the current evaluation arena.
+    pub fn as_transform_3d(
+        self,
+        view: crate::format::ModuleView<'_>,
+        arena: &TempArena,
+    ) -> Result<Transform3D, VmError> {
+        match self.tag_enum() {
+            Some(ValTag::ConstBlob) => {
+                let bytes = view
+                    .get_const_blob(self.flags)
+                    .ok_or(VmError::TypeMismatch)?;
+                let raw = |index: usize| {
+                    Fixed64::from_bits(i64::from_le_bytes(
+                        bytes[index * 8..(index + 1) * 8].try_into().unwrap(),
+                    ))
+                };
+                Ok(Transform3D {
+                    m00: raw(0),
+                    m01: raw(1),
+                    m02: raw(2),
+                    m10: raw(3),
+                    m11: raw(4),
+                    m12: raw(5),
+                    m20: raw(6),
+                    m21: raw(7),
+                    m22: raw(8),
+                })
+            }
+            Some(ValTag::TempArena)
+                if self.flags == TempKind::Transform3D as u16 && self.aux < arena.len =>
+            {
+                match arena.get(self.aux) {
+                    Some(TempValue::Transform3D(value)) => Ok(*value),
+                    _ => Err(VmError::TypeMismatch),
+                }
+            }
+            _ => Err(VmError::TypeMismatch),
+        }
+    }
+
+    pub fn encode_transform_3d(value: Transform3D) -> [u8; 72] {
+        let mut bytes = [0; 72];
+        for (raw, chunk) in [
+            value.m00, value.m01, value.m02, value.m10, value.m11, value.m12, value.m20, value.m21,
+            value.m22,
+        ]
+        .into_iter()
+        .zip(bytes.chunks_exact_mut(8))
+        {
+            chunk.copy_from_slice(&raw.to_bits().to_le_bytes());
+        }
+        bytes
+    }
+
     pub const fn temp_arena(slot: u8, kind: TempKind) -> Self {
         Self {
             tag: ValTag::TempArena as u8,
@@ -799,6 +895,64 @@ pub enum TempValue {
     Transform(Transform),
     Padding(Padding),
     Origin(mirui::ui::widgets::TransformOrigin),
+    Transform3D(Transform3D),
+}
+
+/// Constructors shared by the compiler constant evaluator and the VM.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+pub enum Transform3DConstructor {
+    Translate,
+    Scale,
+    RotateZ,
+    RotateX,
+    RotateY,
+    Perspective,
+    RotateXPerspective,
+    RotateYPerspective,
+    PerspectiveXY,
+}
+
+impl Transform3DConstructor {
+    pub fn from_u8(value: u8) -> Option<Self> {
+        use Transform3DConstructor::*;
+        [
+            Translate,
+            Scale,
+            RotateZ,
+            RotateX,
+            RotateY,
+            Perspective,
+            RotateXPerspective,
+            RotateYPerspective,
+            PerspectiveXY,
+        ]
+        .get(usize::from(value))
+        .copied()
+    }
+
+    pub const fn arity(self) -> u8 {
+        use Transform3DConstructor::*;
+        match self {
+            RotateZ | RotateX | RotateY | Perspective => 1,
+            _ => 2,
+        }
+    }
+
+    pub fn apply(self, a: Fixed, b: Fixed) -> Transform3D {
+        use Transform3DConstructor::*;
+        match self {
+            Translate => Transform3D::translate(a, b),
+            Scale => Transform3D::scale(a, b),
+            RotateZ => Transform3D::rotate_deg(a),
+            RotateX => Transform3D::rotate_x_deg(a),
+            RotateY => Transform3D::rotate_y_deg(a),
+            Perspective => Transform3D::perspective(a),
+            RotateXPerspective => Transform3D::rotate_x_perspective(a, b),
+            RotateYPerspective => Transform3D::rotate_y_perspective(a, b),
+            PerspectiveXY => Transform3D::perspective_xy(a, b),
+        }
+    }
 }
 
 /// Fixed 8-slot stack arena for dynamic compound values (`Transform`, `Padding`)
@@ -827,8 +981,19 @@ impl TempArena {
         self.len = 0;
     }
 
+    pub(crate) fn len(&self) -> u8 {
+        self.len
+    }
+
+    pub(crate) fn truncate(&mut self, len: u8) {
+        self.len = len;
+    }
+
     pub fn get_transform(&self, val: Val) -> Option<Transform> {
-        if val.tag != ValTag::TempArena as u8 || val.flags != TempKind::Transform as u16 {
+        if val.tag != ValTag::TempArena as u8
+            || val.flags != TempKind::Transform as u16
+            || val.aux >= self.len
+        {
             return None;
         }
         match self.slots.get(usize::from(val.aux))? {
@@ -845,6 +1010,16 @@ impl TempArena {
         self.slots[usize::from(slot)] = TempValue::Transform(value);
         self.len += 1;
         Ok(Val::temp_arena(slot, TempKind::Transform))
+    }
+
+    pub fn alloc_transform_3d(&mut self, value: Transform3D) -> Result<Val, VmError> {
+        let slot = self.len;
+        *self
+            .slots
+            .get_mut(usize::from(slot))
+            .ok_or(VmError::TempArenaExhausted)? = TempValue::Transform3D(value);
+        self.len += 1;
+        Ok(Val::temp_arena(slot, TempKind::Transform3D))
     }
 
     pub fn alloc_origin(
@@ -897,6 +1072,10 @@ impl ScratchBuf {
 
     pub fn len(&self) -> usize {
         self.bytes.len()
+    }
+
+    pub(crate) fn truncate(&mut self, len: usize) {
+        self.bytes.truncate(len);
     }
 
     pub fn is_empty(&self) -> bool {
