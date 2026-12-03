@@ -266,7 +266,7 @@ fn reload_rebinds_and_recovers_after_a_trap_or_incompatible_export() {
 }
 
 #[test]
-fn token_extraction_and_timer_reload_keep_the_installed_period() {
+fn token_extraction_and_timer_reload_update_the_installed_period() {
     let mut app = App::headless(20, 20);
     app.add_plugin(mirvm::ModuleResourcesPlugin::new().with_static("clock", compile(LIFECYCLE)));
     app.add_resource(MonoClock::manual(0));
@@ -305,7 +305,11 @@ fn token_extraction_and_timer_reload_keep_the_installed_period() {
         .replace("c.add(amount);", "c.add(amount * 3);");
     app.reload_module(id, &compile(&updated)).unwrap();
     step(&mut app, 4);
-    step(&mut app, 5);
+    step(&mut app, 11);
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2));
+    step(&mut app, 12);
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(5));
+    step(&mut app, 21);
     assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(8));
 }
 

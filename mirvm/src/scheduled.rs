@@ -10,12 +10,14 @@ use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 use mirui::__macro_support::{
     DeferredCommands, ScopeWorldAccess, TimerSchedule, WorldToken, dynamic_deferred_system,
-    dynamic_world_timer,
+    dynamic_world_timer, reschedule_timer,
 };
 
 use mirui::app::{App, RendererFactory, Setup};
 use mirui::core::timer::Timer;
-use mirui::ecs::{CommandCommitError, CommandError, DeferredOperation, Entity, System, World};
+use mirui::ecs::{
+    CommandCommitError, CommandError, DeferredOperation, Entity, MonoClock, System, World,
+};
 use mirui::surface::Surface;
 use mirui::ui::{StyleSheet, UiScope};
 
@@ -299,7 +301,12 @@ impl Schedule {
         Some(match mode {
             TIMER_MODE_AFTER => TimerSchedule::after(period),
             TIMER_MODE_EVERY => TimerSchedule::every(period),
-            TIMER_MODE_REPEAT => TimerSchedule::repeat(aux, period),
+            TIMER_MODE_REPEAT => {
+                if aux == 0 {
+                    return None;
+                }
+                TimerSchedule::repeat(aux, period)
+            }
             TIMER_MODE_UNTIL => TimerSchedule::until(aux, period),
             _ => return None,
         })
@@ -454,11 +461,11 @@ fn resolve(
 }
 
 /// The binding shared by the native system and timer callback adapters.
-struct DynamicBinding {
+pub(crate) struct DynamicBinding {
     module: ModuleId,
     name: Cow<'static, str>,
     kind: ExportKind,
-    schedule: Schedule,
+    schedule: Cell<Schedule>,
     system_slot: Option<mirui::ecs::SystemSlot>,
     supplied: [Val; 8],
     supplied_len: u8,
@@ -472,6 +479,7 @@ struct DynamicBinding {
     revision: Cell<u64>,
     resolved: Cell<Option<Resolved>>,
     faulted: Cell<bool>,
+    timer_entity: Cell<Option<Entity>>,
 }
 
 impl DynamicBinding {
@@ -551,7 +559,7 @@ impl DynamicBinding {
             module,
             name,
             kind,
-            schedule: Schedule::from_desc(desc),
+            schedule: Cell::new(Schedule::from_desc(desc)),
             system_slot: desc.system_slot(),
             supplied,
             supplied_len,
@@ -571,10 +579,29 @@ impl DynamicBinding {
             revision: Cell::new(location.map_or(0, |(_, revision)| revision)),
             resolved: Cell::new(location.map(|_| resolved)),
             faulted: Cell::new(false),
+            timer_entity: Cell::new(None),
         }
     }
 
-    fn rebind(&self, rt: &VmRuntime, loaded: &LoadedModule) {
+    fn register_timer_entity(self: &Rc<Self>, world: &mut World, entity: Entity) {
+        self.timer_entity.set(Some(entity));
+        if let Some(loaded) = world
+            .resource_mut::<VmRuntime>()
+            .and_then(|rt| rt.get_module_mut(self.module))
+        {
+            loaded.timer_bindings.retain(|weak| weak.strong_count() > 0);
+            let weak = Rc::downgrade(self);
+            if !loaded
+                .timer_bindings
+                .iter()
+                .any(|existing| existing.ptr_eq(&weak))
+            {
+                loaded.timer_bindings.push(weak);
+            }
+        }
+    }
+
+    fn rebind(&self, rt: &VmRuntime, loaded: &LoadedModule) -> Option<(Schedule, TimerSchedule)> {
         self.revision.set(loaded.revision);
         self.faulted.set(false);
         let result = lookup(loaded.view(), &self.name, self.kind, self.private).and_then(
@@ -593,14 +620,26 @@ impl DynamicBinding {
         );
         match result {
             Ok(resolved) => {
-                if Schedule::from_desc(resolved.desc) != self.schedule {
-                    mirui::warn!(target: "mirvm::scheduler", "module {} export {} changed order or timer schedule; retaining installed schedule", self.module.0, self.name);
-                }
+                let next_schedule = Schedule::from_desc(resolved.desc);
+                let timer_update = if next_schedule != self.schedule.get() {
+                    if self.kind == ExportKind::Timer {
+                        next_schedule
+                            .timer()
+                            .map(|timer_schedule| (next_schedule, timer_schedule))
+                    } else {
+                        mirui::warn!(target: "mirvm::scheduler", "module {} export {} changed system order; retaining installed slot", self.module.0, self.name);
+                        None
+                    }
+                } else {
+                    None
+                };
                 self.resolved.set(Some(resolved));
+                timer_update
             }
             Err(error) => {
                 self.resolved.set(None);
                 mirui::warn!(target: "mirvm::scheduler", "module {} export {} could not rebind: {}", self.module.0, self.name, error);
+                None
             }
         }
     }
@@ -633,31 +672,47 @@ impl DynamicBinding {
         entity: Option<Entity>,
         mut commands: DeferredCommands<'_>,
     ) {
-        let loaded = world.resource::<VmRuntime>().and_then(|rt| {
-            if let Some(loaded) = self
-                .module_position
-                .get()
-                .and_then(|position| rt.module_at(position))
-                .filter(|m| m.id == self.module)
-            {
-                return Some((rt, loaded));
+        if let Some(entity) = entity
+            && self.timer_entity.get() != Some(entity)
+        {
+            self.register_timer_entity(world, entity);
+        }
+        let timer_update = {
+            let loaded = world.resource::<VmRuntime>().and_then(|rt| {
+                if let Some(loaded) = self
+                    .module_position
+                    .get()
+                    .and_then(|position| rt.module_at(position))
+                    .filter(|m| m.id == self.module)
+                {
+                    return Some((rt, loaded));
+                }
+                // Find the initial position or recover after compaction on unload.
+                if self.module_position.get().is_none() && self.revision.get() != 0 {
+                    return None;
+                }
+                let updated = rt.module_position(self.module);
+                self.module_position.set(updated);
+                Some((rt, rt.module_at(updated?)?))
+            });
+            let Some((rt, loaded)) = loaded else {
+                if let Some(entity) = entity {
+                    commands.despawn(entity);
+                }
+                return;
+            };
+            if self.revision.get() != loaded.revision {
+                self.rebind(rt, loaded)
+            } else {
+                None
             }
-            // Find the initial position or recover after compaction on unload.
-            if self.module_position.get().is_none() && self.revision.get() != 0 {
-                return None;
-            }
-            let updated = rt.module_position(self.module);
-            self.module_position.set(updated);
-            Some((rt, rt.module_at(updated?)?))
-        });
-        let Some((rt, loaded)) = loaded else {
-            if let Some(entity) = entity {
-                commands.despawn(entity);
-            }
-            return;
         };
-        if self.revision.get() != loaded.revision {
-            self.rebind(rt, loaded);
+        if let (Some(entity), Some((next_schedule, timer_schedule))) = (entity, timer_update) {
+            let now_ms = world.resource::<MonoClock>().map(|clock| clock.now_ms());
+            if let Some(timer) = world.get_mut::<Timer>(entity) {
+                reschedule_timer(timer, timer_schedule, now_ms);
+                self.schedule.set(next_schedule);
+            }
         }
         let Some(resolved) = self.resolved.get().filter(|_| !self.faulted.get()) else {
             return;
@@ -753,7 +808,7 @@ impl DynamicBinding {
     }
 
     fn into_timer(self: Rc<Self>, owner: impl Into<WorldToken>) -> Result<Timer, VmError> {
-        let schedule = self.schedule.timer().ok_or(VmError::TypeMismatch)?;
+        let schedule = self.schedule.get().timer().ok_or(VmError::TypeMismatch)?;
         Ok(dynamic_world_timer(
             schedule,
             owner,
@@ -892,6 +947,31 @@ impl VmRuntime {
 }
 
 impl VmRuntime {
+    pub(crate) fn resync_module_timers(&mut self, world: &mut World, mod_pos: usize) {
+        if let Some(loaded) = self.module_at_mut(mod_pos) {
+            loaded.timer_bindings.retain(|weak| weak.strong_count() > 0);
+        }
+        let now_ms = world.resource::<MonoClock>().map(|clock| clock.now_ms());
+        let Some(loaded) = self.module_at(mod_pos) else {
+            return;
+        };
+        for idx in 0..loaded.timer_bindings.len() {
+            let Some(binding) = loaded.timer_bindings[idx].upgrade() else {
+                continue;
+            };
+            let Some(entity) = binding.timer_entity.get() else {
+                continue;
+            };
+            let Some(timer) = world.get_mut::<Timer>(entity) else {
+                continue;
+            };
+            if let Some((next_schedule, timer_schedule)) = binding.rebind(self, loaded) {
+                reschedule_timer(timer, timer_schedule, now_ms);
+                binding.schedule.set(next_schedule);
+            }
+        }
+    }
+
     /// Register scheduler exports that need no host-supplied arguments.
     #[doc(hidden)]
     pub fn install_scheduler_exports<B: Surface, F: RendererFactory<B>>(
@@ -1026,7 +1106,8 @@ fn apply_registrations(setup: &mut Setup<'_>, registrations: Vec<SetupRegistrati
                 setup.add_system(system);
             }
             SetupRegistration::Timer(binding, timer) if binding.record_installation(setup) => {
-                setup.add_timer(timer);
+                let entity = setup.add_timer(timer);
+                binding.register_timer_entity(setup.__mirui_world(), entity);
             }
             SetupRegistration::StyleSheet(sheet) => {
                 setup.with_style_sheet(sheet);

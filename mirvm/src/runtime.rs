@@ -370,6 +370,7 @@ pub(crate) struct LoadedModule {
     pub(crate) module: Module,
     pub(crate) live: Rc<RefCell<Option<Module>>>,
     pub(crate) installed_exports: Vec<crate::scheduled::InstalledExport>,
+    pub(crate) timer_bindings: Vec<alloc::rc::Weak<crate::scheduled::DynamicBinding>>,
     pub(crate) model_slots: Vec<ModelSlotId>,
     app_listeners: Vec<(Entity, ListenerId)>,
     assets: ScopedAssets,
@@ -1336,6 +1337,10 @@ impl VmRuntime {
         self.modules.get(position)
     }
 
+    pub(crate) fn module_at_mut(&mut self, position: usize) -> Option<&mut LoadedModule> {
+        self.modules.get_mut(position)
+    }
+
     pub(crate) fn get_module(&self, id: ModuleId) -> Option<&LoadedModule> {
         self.module_at(self.module_position(id)?)
     }
@@ -1789,6 +1794,7 @@ impl VmRuntime {
             namespace,
             live: Rc::new(RefCell::new(Some(module.clone()))),
             installed_exports: Vec::new(),
+            timer_bindings: Vec::new(),
             module,
             model_slots,
             app_listeners: Vec::new(),
@@ -1974,6 +1980,7 @@ impl VmRuntime {
         self.modules[mod_pos].module = new_module;
         self.modules[mod_pos].revision = self.modules[mod_pos].revision.wrapping_add(1);
         self.modules[mod_pos].model_slots = updated_slots;
+        self.resync_module_timers(world, mod_pos);
         let mut old_assets = old_assets;
         old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
 

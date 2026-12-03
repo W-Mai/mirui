@@ -1266,4 +1266,58 @@ mod tests {
         }
         assert_eq!(checked, 3);
     }
+
+    #[test]
+    fn ecs_lab_reschedules_timer_period_on_hot_reload() {
+        use mirvm::runtime::VmLocalComponents;
+
+        let mut host = PlaygroundHost::new(App::headless(380, 280), true).unwrap();
+        host.app.add_resource(MonoClock::manual(0));
+        let report = host.compile_and_reload(presets::ECS_LAB, BundleTheme::EcsLab, 0.0);
+        assert!(report.ok, "{:?}", report.error);
+
+        let tick = |host: &mut PlaygroundHost<_, _>, ms| {
+            host.app
+                .world
+                .resource_mut::<MonoClock>()
+                .unwrap()
+                .advance_ms(ms);
+            host.app.step();
+        };
+        let beats = |host: &PlaygroundHost<_, _>| {
+            let entity = host.app.world.find_by_id("beat").unwrap();
+            host.app.world.get::<VmLocalComponents>(entity).unwrap().0[0]
+                .fields
+                .as_slice()[0]
+                .as_i32()
+                .unwrap()
+        };
+
+        // Arm the initial 250ms timer and advance 100ms: should not fire yet.
+        tick(&mut host, 0);
+        for _ in 0..4 {
+            tick(&mut host, 25);
+        }
+        assert_eq!(beats(&host), 0);
+
+        // Hot-reload `every = 250` -> `every = 25`: cadence must update immediately.
+        let faster = presets::ECS_LAB.replace("every = 250", "every = 25");
+        let report = host.compile_and_reload(&faster, BundleTheme::EcsLab, 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        for _ in 0..4 {
+            tick(&mut host, 25);
+        }
+        assert_eq!(beats(&host), 4);
+
+        // Hot-reload `every = 25` -> `every = 2000`: remount resets Beat to 0 and slows cadence immediately.
+        let slower = presets::ECS_LAB.replace("every = 250", "every = 2000");
+        let report = host.compile_and_reload(&slower, BundleTheme::EcsLab, 0.0);
+        assert!(report.ok, "{:?}", report.error);
+        for _ in 0..4 {
+            tick(&mut host, 25);
+        }
+        assert_eq!(beats(&host), 0);
+        tick(&mut host, 1900);
+        assert_eq!(beats(&host), 1);
+    }
 }

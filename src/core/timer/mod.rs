@@ -235,6 +235,21 @@ pub(crate) mod generated {
             Some(owner.into().0),
         )
     }
+
+    /// Update an installed timer's schedule in place (for dynamic module hot reload).
+    pub fn reschedule_timer(timer: &mut Timer, schedule: TimerSchedule, now_ms: Option<u32>) {
+        timer.period_ms = schedule.period_ms();
+        timer.mode = schedule.mode();
+        match now_ms {
+            Some(now_ms) if timer.paused_at_ms.is_none() => {
+                timer.next_at_ms = now_ms.wrapping_add(timer.period_ms);
+                timer.armed = true;
+            }
+            _ => {
+                timer.armed = false;
+            }
+        }
+    }
 }
 
 #[derive(Default)]

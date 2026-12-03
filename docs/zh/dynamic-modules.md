@@ -188,7 +188,7 @@ app.install_module(&hud)?;
 
 可调用 `app.with_style_sheet(StyleSheet::new().class("accent", ACCENT_STYLE))` 注册样式类。动态模块支持常量样式预设和内联 `style!(...)` 规则，包括按钮专用预设。也可通过 `StyleSheet::default()` 创建局部样式表，再用 `sheet.set("accent", ACCENT_STYLE)` 添加规则。
 
-热重载后可重新调用 `install_module`，应用更新后的样式规则并添加新注册的导出入口。具有相同入口和绑定参数的现有注册会保留，并重新绑定到兼容代码。运行时陷阱会暂停受影响的调度注册项，并丢弃该次暂存的命令。兼容的热重载可恢复执行。
+热重载后可重新调用 `install_module`，应用更新后的样式规则并添加新注册的导出入口。具有相同入口和绑定参数的现有注册会保留，并重新绑定到兼容代码；已安装的定时器会在 `#[timer(...)]` 调度参数变化时就地更新周期与模式。运行时陷阱会暂停受影响的调度注册项，并丢弃该次暂存的命令。兼容的热重载可恢复执行。
 
 维护者可运行 `cargo xtask schema sync` 重新生成 schema 镜像，再运行 `cargo xtask schema check` 校验镜像和 schema 分类。
 

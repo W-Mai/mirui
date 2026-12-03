@@ -514,3 +514,95 @@ fn installer_cannot_publish_model_writes_during_preparation() {
     app.systems.run_all(&mut app.world).unwrap();
     assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(0));
 }
+
+#[test]
+fn timer_hot_reload_updates_schedule_for_installed_and_manual_timers() {
+    let source = |timer_attr: &str| {
+        format!(
+            r#"
+            #[model(export)]
+            struct Count {{ #[observe] n: i32 }}
+            #[model]
+            impl Count {{
+                fn new() -> Self {{ Self {{ n: 0 }} }}
+                fn add(&mut self, delta: i32) {{ self.n += delta; }}
+            }}
+            #[timer({timer_attr}, export)]
+            fn tick(c: model!(mut Count)) {{ c.add(1); }}
+            #[install(export)]
+            fn setup(app: &mut Setup<'_>, c: model!(mut Count)) {{
+                app.add_timer(tick::timer(c.clone()));
+            }}
+        "#
+        )
+    };
+
+    // 1. Installer-registered timer updates immediately from `every = 500` -> `every = 25` -> `repeat = (2, 20)`.
+    let mut app = App::headless(32, 20);
+    app.with_default_systems()
+        .add_resource(MonoClock::manual(0));
+    let hud = app.load_module(&compile(&source("every = 500"))).unwrap();
+    let slot = app.module_model_slot(&hud, "Count").unwrap();
+    app.install_module(&hud).unwrap();
+    app.step(); // arm at t=0, next=500
+    app.world
+        .resource_mut::<MonoClock>()
+        .unwrap()
+        .advance_ms(100);
+    app.step();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(0));
+
+    app.reload_module(&hud, &compile(&source("every = 25")))
+        .unwrap();
+    app.install_module(&hud).unwrap();
+    for _ in 0..3 {
+        app.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .advance_ms(25);
+        app.step();
+    }
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(3));
+
+    app.reload_module(&hud, &compile(&source("repeat = (2, 20)")))
+        .unwrap();
+    for _ in 0..4 {
+        app.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .advance_ms(20);
+        app.step();
+    }
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(5));
+
+    // 2. Manually extracted `hud.timer("tick")` also reschedules after hot reload.
+    let mut manual = App::headless(32, 20);
+    manual
+        .with_default_systems()
+        .add_resource(MonoClock::manual(0));
+    let hud = manual.load_module(&compile(&source("every = 50"))).unwrap();
+    let slot = manual.module_model_slot(&hud, "Count").unwrap();
+    let timer = hud.timer("tick").unwrap();
+    manual.add_timer(timer);
+    manual.step(); // arm at t=0, next=50
+    manual
+        .world
+        .resource_mut::<MonoClock>()
+        .unwrap()
+        .advance_ms(50);
+    manual.step(); // first tick registers entity with module
+    assert_eq!(manual.read_model_field(slot, "n").unwrap(), Val::i32(1));
+
+    manual
+        .reload_module(&hud, &compile(&source("every = 10")))
+        .unwrap();
+    for _ in 0..3 {
+        manual
+            .world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .advance_ms(10);
+        manual.step();
+    }
+    assert_eq!(manual.read_model_field(slot, "n").unwrap(), Val::i32(4));
+}
