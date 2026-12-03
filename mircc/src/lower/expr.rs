@@ -36,7 +36,7 @@ pub(super) struct FnCompiler<'a> {
     max_local_count: u8,
     pub(super) code: Vec<Inst>,
     pub(super) loops: Vec<LoopTarget>,
-    animation_returns: Vec<(u8, Vec<(usize, ExprTy)>)>,
+    pub(super) animation_returns: Vec<(u8, Vec<(usize, ExprTy)>)>,
 }
 
 impl<'a> FnCompiler<'a> {
@@ -983,6 +983,36 @@ impl<'a> FnCompiler<'a> {
         };
         let name = path_to_string(&p.path);
 
+        let mut constructor = name.rsplit("::");
+        match (constructor.next(), constructor.next()) {
+            (Some("preset"), Some("Tween" | "Spring")) if call.args.len() == 3 => {
+                return self.compile_motion(&call.args[2], &call.args[0], &call.args[1], 1);
+            }
+            (Some("new"), Some("Tween")) if matches!(call.args.len(), 4 | 5) => {
+                let duration = &call.args[2];
+                let ease = &call.args[3];
+                let config: Expr = syn::parse_quote!(TweenConfig::new(#duration, #ease));
+                let mode = match call
+                    .args
+                    .get(4)
+                    .and_then(super::types::path_tail)
+                    .as_deref()
+                {
+                    None if call.args.len() == 4 => 1,
+                    Some("Once") => 1,
+                    Some("Loop") => 2,
+                    Some("PingPong") => 3,
+                    _ => {
+                        return Err(crate::error::CompileError::Unsupported {
+                            detail: "expected a Tween PlayMode variant".into(),
+                        });
+                    }
+                };
+                return self.compile_motion(&config, &call.args[0], &call.args[1], mode);
+            }
+            _ => {}
+        }
+
         let is_scope = matches!(
             p.path
                 .segments
@@ -1211,6 +1241,33 @@ impl<'a> FnCompiler<'a> {
         Err(CompileError::UndefinedSymbol { name })
     }
 
+    fn compile_motion(
+        &mut self,
+        transition: &Expr,
+        from: &Expr,
+        to: &Expr,
+        mode: u8,
+    ) -> Result<ExprTy, CompileError> {
+        self.compile_motion_endpoints(from, to)?;
+        if self.compile_expr_as_val(transition)? != ExprTy::Transition {
+            return Err(super::const_eval::invalid_transition());
+        }
+        self.emit(Inst::new(Op::MotionFromTransition, mode, 0));
+        Ok(ExprTy::Motion)
+    }
+
+    fn compile_motion_endpoints(&mut self, from: &Expr, to: &Expr) -> Result<(), CompileError> {
+        for endpoint in [from, to] {
+            let ty = self.compile_expr_as_val(endpoint)?;
+            if self.coerce_top_to(ty, ExprTy::Fixed) != ExprTy::Fixed {
+                return Err(CompileError::TypeMismatch {
+                    detail: "motion endpoints require Fixed values".into(),
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn compile_method_call(
         &mut self,
         mc: &ExprMethodCall,
@@ -1371,6 +1428,11 @@ impl<'a> FnCompiler<'a> {
 
         // 2. Signal, Option, Result, String, construction-event, and builtin scalar methods
         let rty = self.compile_expr(&mc.receiver)?;
+        if rty == ExprTy::Transition && mname == "motion" && mc.args.len() == 2 {
+            self.compile_motion_endpoints(&mc.args[0], &mc.args[1])?;
+            self.emit(Inst::op(Op::MotionFromTransition));
+            return Ok(ExprTy::Motion);
+        }
         match mname.as_str() {
             "compose"
                 if matches!(rty, ExprTy::Transform | ExprTy::Transform3D) && mc.args.len() == 1 =>
@@ -1451,6 +1513,18 @@ impl<'a> FnCompiler<'a> {
                 let keep_pc = self.code.len();
                 self.patch_jump(jmp_keep, keep_pc);
                 Ok(def_ty)
+            }
+            "into" if rty == ExprTy::Motion && mc.args.is_empty() => Ok(ExprTy::Motion),
+            "looping" | "ping_pong" | "repeat" if rty == ExprTy::Motion && mc.args.is_empty() => {
+                let mode = if mname == "ping_pong" {
+                    3
+                } else if mname == "looping" {
+                    2
+                } else {
+                    1
+                };
+                self.emit(Inst::new(Op::MotionSetMode, mode, 0));
+                Ok(ExprTy::Motion)
             }
             "as_str" if rty == ExprTy::Str && mc.args.is_empty() => Ok(ExprTy::Str),
             "to_string" | "to_owned" | "into" if rty == ExprTy::Str && mc.args.is_empty() => {

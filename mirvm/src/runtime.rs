@@ -197,6 +197,9 @@ impl VmComponentIndex {
     }
 }
 
+#[derive(Default)]
+struct DespawnedMotions(Vec<(ModuleId, Val)>);
+
 fn on_vm_local_components_despawn(world: &mut World, entity: Entity) {
     let count = world
         .get::<VmLocalComponents>(entity)
@@ -207,6 +210,19 @@ fn on_vm_local_components_despawn(world: &mut World, entity: Entity) {
             .expect("hook component")
             .0[i];
         let (module_id, type_id) = (instance.module_id, instance.type_id);
+        let motion = instance
+            .fields
+            .as_slice()
+            .first()
+            .copied()
+            .filter(|value| value.motion_slot().is_some());
+        if let Some(motion) = motion {
+            if let Some(rt) = world.resource_mut::<VmRuntime>() {
+                rt.motions.release(module_id, motion);
+            } else if let Some(queue) = world.resource_mut::<DespawnedMotions>() {
+                queue.0.push((module_id, motion));
+            }
+        }
         if let Some(index) = world.resource_mut::<VmComponentIndex>() {
             index.remove(module_id, type_id, entity);
         }
@@ -469,6 +485,7 @@ struct PendingEffect {
 
 /// Per-`App` VM runtime stored as a [`World`] resource. Zero global static state.
 pub struct VmRuntime {
+    pub(crate) motions: VmMotionPool,
     pub registry: ModuleRegistry,
     pub limits: VerifyLimits,
     pub fuel_budget: u32,
@@ -491,6 +508,108 @@ pub struct VmRuntime {
     staged_arena: Option<Box<TempArena>>,
     next_module_id: u32,
     next_mount_id: u32,
+}
+
+#[derive(Default)]
+pub(crate) struct VmMotionPool {
+    slots: Vec<Option<(ModuleId, mirui::anim::Motion)>>,
+    free: Vec<u32>,
+    pending: Vec<Val>,
+}
+
+impl VmMotionPool {
+    pub(crate) fn allocate(
+        &mut self,
+        module: ModuleId,
+        motion: mirui::anim::Motion,
+    ) -> Result<Val, VmError> {
+        let slot = if let Some(slot) = self.free.pop() {
+            self.slots[slot as usize] = Some((module, motion));
+            slot
+        } else {
+            let slot = u32::try_from(self.slots.len()).map_err(|_| VmError::TypeMismatch)?;
+            self.slots.push(Some((module, motion)));
+            if self.free.capacity() < self.slots.len() {
+                self.free.reserve(self.slots.len() - self.free.len());
+            }
+            slot
+        };
+        let handle = Val::handle(HandleKind::Motion, slot);
+        self.pending.push(handle);
+        Ok(handle)
+    }
+
+    pub(crate) fn get_mut(
+        &mut self,
+        module: ModuleId,
+        handle: Val,
+    ) -> Result<&mut mirui::anim::Motion, VmError> {
+        let slot = handle.motion_slot().ok_or(VmError::TypeMismatch)?;
+        self.slots
+            .get_mut(slot as usize)
+            .and_then(Option::as_mut)
+            .filter(|(owner, _)| *owner == module)
+            .map(|(_, motion)| motion)
+            .ok_or(VmError::TypeMismatch)
+    }
+
+    pub(crate) fn release(&mut self, module: ModuleId, handle: Val) {
+        if let Some(id) = handle.motion_slot()
+            && let Some(slot) = self.slots.get_mut(id as usize)
+            && slot.as_ref().is_some_and(|(owner, _)| *owner == module)
+        {
+            *slot = None;
+            self.free.push(id);
+        }
+    }
+
+    pub(crate) fn claim(&mut self, module: ModuleId, handle: Val) -> Result<(), VmError> {
+        self.check_pending(module, handle)?;
+        let pending = self
+            .pending
+            .iter()
+            .position(|value| *value == handle)
+            .ok_or(VmError::TypeMismatch)?;
+        self.pending.swap_remove(pending);
+        Ok(())
+    }
+
+    fn check_pending(&self, module: ModuleId, handle: Val) -> Result<(), VmError> {
+        let id = handle.motion_slot().ok_or(VmError::TypeMismatch)?;
+        if self.pending.contains(&handle)
+            && self
+                .slots
+                .get(id as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|(owner, _)| *owner == module)
+        {
+            Ok(())
+        } else {
+            Err(VmError::TypeMismatch)
+        }
+    }
+
+    fn release_pending(&mut self) {
+        for value in self.pending.drain(..) {
+            let id = value.data;
+            if self.slots[id as usize].take().is_some() {
+                self.free.push(id);
+            }
+        }
+    }
+
+    fn release_module(&mut self, module: ModuleId, keep: &[u32]) {
+        for (id, slot) in self.slots.iter_mut().enumerate() {
+            if slot.as_ref().is_some_and(|(owner, _)| *owner == module)
+                && !keep.contains(&(id as u32))
+            {
+                *slot = None;
+                self.free.push(id as u32);
+            }
+        }
+        self.pending
+            .retain(|value| self.slots[value.data as usize].is_some());
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -557,6 +676,7 @@ impl VmRuntime {
     pub fn discard_staged_commands(&mut self) {
         self.staged_commands.clear();
         self.staged_values.clear();
+        self.motions.release_pending();
         if let Some(scratch) = &mut self.staged_strings {
             scratch.clear();
         }
@@ -588,11 +708,15 @@ impl VmRuntime {
         if let DeferredKind::InsertLocal(type_id) = kind {
             let schema = view.get_component(type_id).ok_or(VmError::TypeMismatch)?;
             for (idx, &value) in values.iter().enumerate() {
-                if !schema
-                    .get_field(idx as u8)
-                    .is_some_and(|field| field.accepts(value))
-                {
+                let field = schema.get_field(idx as u8).ok_or(VmError::TypeMismatch)?;
+                if !field.accepts(value) {
                     return Err(VmError::TypeMismatch);
+                }
+                if field.ty_tag == ValTag::Handle as u8 {
+                    self.motions.check_pending(module, value)?;
+                    if self.staged_values.contains(&value) {
+                        return Err(VmError::TypeMismatch);
+                    }
                 }
                 let scalar = if value.tag_enum() == Some(ValTag::EnumPayload) {
                     value.enum_unwrap_payload()?
@@ -749,14 +873,27 @@ impl VmRuntime {
                                 .map_err(|_| VmError::TypeMismatch)?;
                             value = Val::string_slot(self.alloc_string_slot(module, text)?);
                         }
+                        if value.motion_slot().is_some() {
+                            self.motions.claim(module, value)?;
+                            self.motions.release(module, *field);
+                        } else if field.motion_slot().is_some() {
+                            return Err(VmError::TypeMismatch);
+                        }
                         *field = value;
                     }
                 }
                 DeferredKind::RemoveLocal(type_id) => {
                     if let Some(components) = world.get_mut::<VmLocalComponents>(entity) {
-                        components
-                            .0
-                            .retain(|c| c.module_id != module || c.type_id != type_id);
+                        components.0.retain(|c| {
+                            if c.module_id == module && c.type_id == type_id {
+                                for &field in c.fields.as_slice() {
+                                    self.motions.release(module, field);
+                                }
+                                false
+                            } else {
+                                true
+                            }
+                        });
                     }
                     if let Some(index) = world.resource_mut::<VmComponentIndex>() {
                         index.remove(module, type_id, entity);
@@ -795,6 +932,7 @@ impl VmRuntime {
     /// call [`crate::builtins::register_defaults`] to install mirui's catalog.
     pub fn empty() -> Self {
         Self {
+            motions: VmMotionPool::default(),
             registry: ModuleRegistry::new(),
             limits: VerifyLimits::default(),
             fuel_budget: DEFAULT_FUEL,
@@ -1012,11 +1150,14 @@ impl VmRuntime {
         world: &World,
         module_id: ModuleId,
         slots: &[ModelSlotId],
-    ) -> (Vec<u32>, Vec<u32>) {
+    ) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+        let mut motions = Vec::new();
         let mut signals = Vec::new();
         let mut strings = Vec::new();
         let mut retain = |value: Val| {
-            if let Ok(id) = value.as_signal_slot() {
+            if let Some(id) = value.motion_slot() {
+                motions.push(id);
+            } else if let Ok(id) = value.as_signal_slot() {
                 signals.push(id);
             } else if let Ok(id) = value.as_string_slot() {
                 strings.push(id);
@@ -1045,7 +1186,7 @@ impl VmRuntime {
                 }
             }
         }
-        (signals, strings)
+        (signals, strings, motions)
     }
 
     /// Read a module's pooled dynamic string slot (for host inspection & tests).
@@ -1225,6 +1366,7 @@ impl VmRuntime {
         }
         if world.resource::<VmComponentIndex>().is_none() {
             world.insert_resource(VmComponentIndex::default());
+            world.insert_resource(DespawnedMotions::default());
             world.register_component_despawn_hook::<VmLocalComponents>(
                 on_vm_local_components_despawn,
             );
@@ -1254,7 +1396,18 @@ impl VmRuntime {
             world.insert_resource(VmRuntimeCheckedOut(true));
         }
         let res = world
-            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| f(rt, world))
+            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
+                let result = f(rt, world);
+                if let Some(queue) = world.resource_mut::<DespawnedMotions>() {
+                    for (module, handle) in queue.0.drain(..) {
+                        rt.motions.release(module, handle);
+                    }
+                }
+                if !rt.has_staged_commands() {
+                    rt.motions.release_pending();
+                }
+                result
+            })
             .ok_or(VmError::Reentrancy)?;
         if let Some(guard) = world.resource_mut::<VmRuntimeCheckedOut>() {
             guard.0 = false;
@@ -1305,6 +1458,12 @@ impl VmRuntime {
                 .get_module(module_id)
                 .ok_or(VmError::ModuleNotFound)?
                 .view();
+            if view
+                .get_component(type_id)
+                .is_some_and(|schema| schema.has_motion())
+            {
+                return Err(VmError::TypeMismatch);
+            }
             attach_local_component(world, entity, module_id, view, type_id)
         })
     }
@@ -1753,10 +1912,16 @@ impl VmRuntime {
             let _ = remove_event_listener(world, lid);
         }
         migrate_local_components(world, module_id, self.modules[mod_pos].view(), new_view);
-        let (keep_signals, keep_strings) =
+        let (keep_signals, keep_strings, keep_motions) =
             self.collect_retained_handles(world, module_id, &updated_slots);
         self.release_module_signals(module_id, &keep_signals);
         self.release_module_strings(module_id, &keep_strings);
+        if let Some(queue) = world.resource_mut::<DespawnedMotions>() {
+            for (module, handle) in queue.0.drain(..) {
+                self.motions.release(module, handle);
+            }
+        }
+        self.motions.release_module(module_id, &keep_motions);
 
         // 7. Refresh exported compose table (preserving module namespace), swap module & assets.
         let new_namespace = String::from(
@@ -2074,6 +2239,7 @@ impl VmRuntime {
         remove_module_local_components(world, module_id);
         self.release_module_signals(module_id, &[]);
         self.release_module_strings(module_id, &[]);
+        self.motions.release_module(module_id, &[]);
         loaded.assets.unload(world);
         self.registry.unregister_module_exports(module_id);
         true
@@ -2275,6 +2441,14 @@ impl VmRuntime {
                     type_id,
                     init_fn_idx,
                 } => {
+                    if let Some(previous) = world
+                        .get::<VmLocalComponents>(current)
+                        .and_then(|components| components.get(module_id, type_id))
+                    {
+                        for &field in previous.fields.as_slice() {
+                            self.motions.release(module_id, field);
+                        }
+                    }
                     attach_local_component(world, current, module_id, view, type_id)?;
                     if init_fn_idx != u16::MAX {
                         let ctx = ExecContext {
@@ -2976,6 +3150,9 @@ fn migrate_local_components(
                 if let Some(value) = remap_local_component_value(value, old, new) {
                     *dst = value;
                 }
+            }
+            if new_schema.has_motion() && fields.as_slice()[0].motion_slot().is_none() {
+                return false;
             }
             instance.fields = fields;
             instance.type_id = new_type_id as u16;
@@ -3871,6 +4048,92 @@ mod local_component_tests {
             })
             .collect();
         builder.add_component(name, fields)
+    }
+
+    #[test]
+    fn motion_handles_survive_schema_remapping_and_release_with_their_owners() {
+        let build = |shift_component_id, include_motion| {
+            let mut builder = ModuleBuilder::new();
+            if shift_component_id {
+                component(&mut builder, "Neighbor", &[]);
+            }
+            if include_motion {
+                component(&mut builder, "Pulse", &[("0", ValTag::Handle, Val::NONE)]);
+            }
+            Module::from_mrvm(builder.encode()).unwrap()
+        };
+        let mut world = World::new();
+        let id = VmRuntime::instantiate_module(&mut world, &build(false, true)).unwrap();
+        let entity = world.spawn_empty();
+        let motion = || mirui::anim::SNAPPY.motion(Fixed::ZERO, Fixed::ONE);
+        let (handle, unclaimed) =
+            VmRuntime::with_runtime_checked(&mut world, false, |rt, world| {
+                let module = rt.get_module(id).unwrap().module.clone();
+                attach_local_component(world, entity, id, module.view().unwrap(), 0)?;
+                let handle = rt.motions.allocate(id, motion())?;
+                assert!(rt.motions.claim(ModuleId(id.0 + 1), handle).is_err());
+                rt.motions.claim(id, handle)?;
+                assert!(rt.motions.claim(id, handle).is_err());
+                world
+                    .get_mut::<VmLocalComponents>(entity)
+                    .unwrap()
+                    .get_mut(id, 0)
+                    .unwrap()
+                    .fields
+                    .as_mut_slice()[0] = handle;
+                let unclaimed = rt.motions.allocate(id, motion())?;
+                Ok((handle, unclaimed))
+            })
+            .unwrap();
+        let rt = world.resource_mut::<VmRuntime>().unwrap();
+        assert!(rt.motions.get_mut(id, unclaimed).is_err());
+        rt.motions.get_mut(id, handle).unwrap().tick(16);
+        let value = rt.motions.get_mut(id, handle).unwrap().value();
+
+        VmRuntime::reload_module(&mut world, id, &build(true, true)).unwrap();
+        let instance = world
+            .get::<VmLocalComponents>(entity)
+            .unwrap()
+            .get(id, 1)
+            .unwrap();
+        assert_eq!(instance.fields.as_slice(), &[handle]);
+        let rt = world.resource_mut::<VmRuntime>().unwrap();
+        assert_eq!(rt.motions.get_mut(id, handle).unwrap().value(), value);
+        world.despawn(entity);
+        assert!(
+            world
+                .resource_mut::<VmRuntime>()
+                .unwrap()
+                .motions
+                .get_mut(id, handle)
+                .is_err()
+        );
+
+        let entity = world.spawn_empty();
+        let handle = VmRuntime::with_runtime_checked(&mut world, false, |rt, world| {
+            let module = rt.get_module(id).unwrap().module.clone();
+            attach_local_component(world, entity, id, module.view().unwrap(), 1)?;
+            let handle = rt.motions.allocate(id, motion())?;
+            rt.motions.claim(id, handle)?;
+            world
+                .get_mut::<VmLocalComponents>(entity)
+                .unwrap()
+                .get_mut(id, 1)
+                .unwrap()
+                .fields
+                .as_mut_slice()[0] = handle;
+            Ok(handle)
+        })
+        .unwrap();
+        VmRuntime::reload_module(&mut world, id, &build(true, false)).unwrap();
+        assert!(
+            world
+                .resource_mut::<VmRuntime>()
+                .unwrap()
+                .motions
+                .get_mut(id, handle)
+                .is_err()
+        );
     }
 
     #[test]

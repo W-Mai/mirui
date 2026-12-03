@@ -135,6 +135,10 @@ ui! {
 1. **从当前显示值起跳（Retargeting）**：在 `motion.rs` 的 `aim_progress` 系统里，每当 `goal` 改变，新的补间都是从**当前已经画在屏幕上的 `progress.0`** 出发（`settings.0.motion(progress.0, goal)`）。
 2. **动画结束即卸载**：`#[animate(component = AnimateProgress)]` 在每一帧更新 `Progress`，一旦抵达终点就会自动从实体上移除 `AnimateProgress` 组件，静止帧零额外开销。
 
+### 动态模块中的程序化动效 {#dynamic-procedural-motion}
+
+`animate:` 用于属性过渡，`animated!` 用于共享动画值，`enter:` / `exit:` 用于进退场。程序化动效可声明 `#[animate(component = Pulse, export)]`，再将 `Pulse(motion)` 挂载到控件。原生代码注册 `Pulse::system()`，[动态模块宿主](../dynamic-modules#registering-systems) 则使用 `app.add_system` 注册 `app.module_system((module_id, "Pulse"))?` 返回的系统。
+
 ## 在本机运行 {#run}
 
 ```sh

@@ -174,6 +174,8 @@ pub enum ComposeParamKind {
     Prop(Type),
     Query(QueryIr),
     Commands,
+    Motion,
+    Component { ty: Type, mutable: bool },
     Entity,
     Event(Type),
 }
@@ -204,7 +206,7 @@ pub fn parse_role_type(ty: &Type) -> syn::Result<ComposeParamKind> {
     let tokens = mac.mac.tokens.clone();
     if matches!(
         name.as_str(),
-        "query" | "commands" | "entity" | "event" | "res"
+        "query" | "commands" | "entity" | "event" | "res" | "motion" | "component"
     ) && !matches!(mac.mac.delimiter, syn::MacroDelimiter::Paren(_))
     {
         return Err(syn::Error::new_spanned(
@@ -216,7 +218,20 @@ pub fn parse_role_type(ty: &Type) -> syn::Result<ComposeParamKind> {
         "query" => syn::parse2(tokens).map(ComposeParamKind::Query),
         "commands" if tokens.is_empty() => Ok(ComposeParamKind::Commands),
         "entity" if tokens.is_empty() => Ok(ComposeParamKind::Entity),
-        "commands" | "entity" => Err(syn::Error::new_spanned(mac, "role takes no arguments")),
+        "motion" if tokens.is_empty() => Ok(ComposeParamKind::Motion),
+        "component" => syn::parse::Parser::parse2(
+            |input: syn::parse::ParseStream| {
+                let mutable = input.parse::<Option<syn::Token![mut]>>()?.is_some();
+                Ok(ComposeParamKind::Component {
+                    ty: input.parse()?,
+                    mutable,
+                })
+            },
+            tokens,
+        ),
+        "commands" | "entity" | "motion" => {
+            Err(syn::Error::new_spanned(mac, "role takes no arguments"))
+        }
         "event" => syn::parse2(tokens).map(ComposeParamKind::Event),
         "model" => {
             let mut iter = tokens.into_iter().peekable();

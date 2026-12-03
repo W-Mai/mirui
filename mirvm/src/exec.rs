@@ -394,6 +394,69 @@ fn exec_function_inner(
                 };
                 frame.push(value)?;
             }
+            Op::MotionFromTransition => {
+                use mirui::anim::{Motion, PlayMode, Spring, Transition, Tween};
+                let config = if inst.aux == 0 {
+                    None
+                } else {
+                    Some(frame.pop()?.as_transition()?)
+                };
+                let to = frame.pop()?.as_fixed()?;
+                let from = frame.pop()?.as_fixed()?;
+                let transition = match config {
+                    Some(transition) => transition,
+                    None => frame.pop()?.as_transition()?,
+                };
+                let motion = match (inst.aux, transition) {
+                    (0, transition) => transition.motion(from, to),
+                    (1..=3, Transition::Tween(config)) => {
+                        let mode = match inst.aux {
+                            2 => PlayMode::Loop,
+                            3 => PlayMode::PingPong,
+                            _ => PlayMode::Once,
+                        };
+                        Motion::from(Tween::new(from, to, config.duration_ms, config.ease, mode))
+                    }
+                    (1, Transition::Spring(config)) => Spring::preset(from, to, config).into(),
+                    _ => return Err(VmError::TypeMismatch),
+                };
+                frame.push(rt.motions.allocate(module_id, motion)?)?;
+            }
+            Op::MotionSetMode => {
+                use mirui::anim::Motion;
+                let handle = frame.pop()?;
+                let motion = rt.motions.get_mut(module_id, handle)?;
+                match (motion, inst.aux) {
+                    (Motion::Tween(tween), 2) => *tween = tween.looping(),
+                    (Motion::Tween(tween), 3) => *tween = tween.ping_pong(),
+                    (Motion::Spring(spring), 1) => *spring = spring.repeat(),
+                    _ => return Err(VmError::TypeMismatch),
+                }
+                frame.push(handle)?;
+            }
+            Op::MotionAdvance => {
+                let dt = frame.pop()?;
+                let dt = if dt.is_none() {
+                    16
+                } else {
+                    u16::try_from(dt.as_u32()?).map_err(|_| VmError::TypeMismatch)?
+                };
+                let handle = frame.pop()?;
+                let motion = rt.motions.get_mut(module_id, handle)?;
+                motion.tick(dt);
+                frame.push(Val::fixed(motion.value()))?;
+                frame.push(Val::bool(motion.is_done()))?;
+            }
+            Op::MotionRetire => {
+                let entity = decode_entity_with_ctx(frame.pop()?, ctx)?;
+                rt.stage_command(
+                    world,
+                    module_id,
+                    entity,
+                    crate::runtime::DeferredKind::RemoveLocal(inst.imm),
+                    &[],
+                )?;
+            }
             Op::ReadBuiltinRes => {
                 frame.push(crate::ecs_bridge::read_resource(world, inst.imm, inst.aux)?)?
             }
@@ -481,6 +544,12 @@ fn exec_function_inner(
                         let text = core::str::from_utf8(&buf[..count])
                             .map_err(|_| VmError::TypeMismatch)?;
                         value = Val::string_slot(rt.alloc_string_slot(module_id, text)?);
+                    }
+                    if value.motion_slot().is_some() {
+                        rt.motions.claim(module_id, value)?;
+                        rt.motions.release(module_id, *field);
+                    } else if schema.ty_tag == ValTag::Handle as u8 {
+                        return Err(VmError::TypeMismatch);
                     }
                     *field = value;
                 } else {

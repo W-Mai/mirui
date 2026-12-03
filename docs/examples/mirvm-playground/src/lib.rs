@@ -585,6 +585,79 @@ mod tests {
     }
 
     #[test]
+    fn exported_motion_runs_after_explicit_registration() {
+        use mirui::ui::{IdMap, Style};
+        use mirvm::{VmLocalComponents, VmRuntime};
+
+        let source = r#"
+            #[component]
+            struct Start;
+
+            #[system(export)]
+            fn launch(rows: query!(Entity, Start), commands: commands!()) {
+                for (entity, _) in rows {
+                    commands.insert(entity, Pulse(SNAPPY.motion(8, 24)));
+                    commands.remove::<Start>(entity);
+                }
+            }
+
+            #[animate(component = Pulse, export)]
+            fn apply_width(value: motion!(), style: component!(mut Style)) {
+                style.layout.width = Dimension::Px(value);
+            }
+
+            #[install(export)]
+            fn setup(app: &mut Setup<'_>) {
+                app.add_system(launch::system());
+            }
+
+            #[compose(export)]
+            fn panel() -> Entity {
+                ui! {
+                    View (id: "pulse", width: 8, height: 12) [
+                        Start,
+                    ]
+                }
+            }
+        "#;
+        let compiled = Compiler::new().compile_str(source).unwrap();
+        let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
+        let mut app = App::headless(40, 20);
+        app.with_default_systems();
+        app.add_resource(MonoClock::manual(0));
+        let root = app.spawn_root().id();
+        let id = app.instantiate_module(&module).unwrap();
+        VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+        let entity = app.world.resource::<IdMap>().unwrap().get("pulse").unwrap();
+        app.step();
+        assert!(
+            app.world
+                .get::<VmLocalComponents>(entity)
+                .unwrap()
+                .get(id, 0)
+                .is_some()
+        );
+
+        app.install_module(id).unwrap();
+        let pulse = app.module_system((id, "Pulse")).unwrap();
+        app.add_system(pulse);
+        for _ in 0..60 {
+            app.world
+                .resource_mut::<MonoClock>()
+                .unwrap()
+                .advance_ms(16);
+            app.step();
+        }
+        assert_eq!(
+            app.world.get::<Style>(entity).unwrap().layout.width,
+            Dimension::Px(Fixed::from_int(24))
+        );
+        let components = app.world.get::<VmLocalComponents>(entity).unwrap();
+        assert!(components.get(id, 0).is_none());
+        assert!(components.get(id, 1).is_none());
+    }
+
+    #[test]
     fn motion_lab_plays_frames_and_animates_alert_presence() {
         use mirui::anim::{TransformState, is_exiting};
         use mirui::ui::OffscreenRender;

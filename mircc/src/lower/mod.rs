@@ -260,6 +260,7 @@ impl Lowerer {
         }
 
         self.register_local_components(&program.components)?;
+        self.register_motion_components(&program.animates)?;
 
         // 2. Evaluate consts (including `style! { ... }` presets & const arrays)
         for (prefix, item_const) in &program.consts {
@@ -537,6 +538,9 @@ impl Lowerer {
             });
         }
 
+        for (prefix, animation) in &program.animates {
+            self.lower_animation(prefix, animation)?;
+        }
         for (prefix, system) in &program.systems {
             self.lower_scheduled_fn(
                 prefix,

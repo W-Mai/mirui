@@ -53,6 +53,57 @@ pub struct SystemFnIr {
 }
 
 #[derive(Clone)]
+pub struct AnimateFnIr {
+    pub component_name: Ident,
+    pub fn_name: Ident,
+    pub exported: bool,
+    pub params: Vec<ComposeParamIr>,
+    pub body: Block,
+}
+
+fn parse_animate_fn(attr: &Attribute, item: &ItemFn) -> syn::Result<AnimateFnIr> {
+    let (component_name, exported) = attr.parse_args_with(|input: ParseStream| {
+        let mut component = None;
+        let mut exported = false;
+        while !input.is_empty() {
+            let key: Ident = input.parse()?;
+            if key == "export" {
+                parse_export(&key, &mut exported)?;
+            } else if key == "component" && component.is_none() {
+                input.parse::<Token![=]>()?;
+                component = Some(input.parse::<Ident>()?);
+            } else {
+                return Err(syn::Error::new(
+                    key.span(),
+                    "unexpected or duplicate animate argument",
+                ));
+            }
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
+            }
+        }
+        Ok((
+            component.ok_or_else(|| input.error("expected component = Name"))?,
+            exported,
+        ))
+    })?;
+    let function = parse_compose_fn(item, exported)?;
+    if !matches!(function.return_ty, syn::ReturnType::Default) {
+        return Err(syn::Error::new_spanned(
+            function.return_ty,
+            "animations return () implicitly",
+        ));
+    }
+    Ok(AnimateFnIr {
+        component_name,
+        fn_name: function.name,
+        exported,
+        params: function.params,
+        body: function.body,
+    })
+}
+
+#[derive(Clone)]
 pub struct EventFnIr {
     pub name: Ident,
     pub params: Vec<ComposeParamIr>,
@@ -207,6 +258,7 @@ pub struct ModuleIr {
     pub model_impls: Vec<ModelImplIr>,
     pub composes: Vec<ComposeFnIr>,
     pub systems: Vec<SystemFnIr>,
+    pub animates: Vec<AnimateFnIr>,
     pub timers: Vec<TimerFnIr>,
     pub events: Vec<EventFnIr>,
     pub installs: Vec<InstallFnIr>,
@@ -375,6 +427,8 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                     item_fn.attrs.iter().find(|a| attr_is(a, "system"))
                 {
                     module.systems.push(parse_system_fn(system_attr, item_fn)?);
+                } else if let Some(attr) = item_fn.attrs.iter().find(|a| attr_is(a, "animate")) {
+                    module.animates.push(parse_animate_fn(attr, item_fn)?);
                 } else if item_fn.attrs.iter().any(|attr| attr_is(attr, "event")) {
                     let function = parse_compose_fn(item_fn, false)?;
                     module.events.push(EventFnIr {

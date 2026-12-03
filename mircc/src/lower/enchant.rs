@@ -49,6 +49,41 @@ fn local_component_key(module: &str, name: &str) -> String {
 }
 
 impl Lowerer {
+    pub(super) fn register_motion_components(
+        &mut self,
+        animates: &[(String, miril::module::AnimateFnIr)],
+    ) -> Result<(), CompileError> {
+        for (prefix, animation) in animates {
+            let name = local_component_key(prefix, &animation.component_name.to_string());
+            if self.components.contains_key(&name) || self.components.len() >= usize::from(u16::MAX)
+            {
+                return Err(CompileError::Unsupported {
+                    detail: format!("cannot declare motion component '{name}'"),
+                });
+            }
+            let field = ComponentFieldSchema {
+                name_str_idx: self.builder.add_str("0"),
+                ty_tag: ValTag::Handle as u8,
+                default_val: Val::NONE,
+            };
+            let type_id = self.builder.add_component(&name, vec![field]);
+            self.components.insert(
+                name,
+                LocalComponentMeta {
+                    type_id,
+                    shape: ComponentShape::Tuple,
+                    fields: vec![LocalField {
+                        name: "0".into(),
+                        ty: ExprTy::Motion,
+                        optional: false,
+                        default: Val::NONE,
+                    }],
+                },
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn register_local_components(
         &mut self,
         components: &[(String, ComponentStructIr)],
@@ -237,6 +272,14 @@ impl Lowerer {
             Expr::Call(call) => {
                 if !call.args.is_empty() && call.args.len() != component.fields.len() {
                     return Err(invalid("incorrect number of tuple fields"));
+                }
+                if call.args.is_empty()
+                    && component
+                        .fields
+                        .first()
+                        .is_some_and(|field| field.ty == ExprTy::Motion)
+                {
+                    return Err(invalid("motion components require a Motion initializer"));
                 }
                 values.extend(call.args.iter().enumerate());
             }

@@ -236,9 +236,13 @@ pub enum Op {
     SetupAddSystem = 114, // imm: scheduled descriptor, aux: capture count
     SetupAddTimer = 115,
     ReadModelBinding = 116, // imm: model or import index, aux: local (0) or host (1)
+    MotionFromTransition = 117,
+    MotionAdvance = 118,
+    MotionRetire = 119,
+    MotionSetMode = 120,
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
-    MakeTransition = 86,    // aux: kind, pops duration and spring bounce
-    BitNot = 83,            // pops i32 or u32 -> !a
+    MakeTransition = 86,     // aux: kind, pops duration and spring bounce
+    BitNot = 83,             // pops i32 or u32 -> !a
 }
 
 impl Op {
@@ -360,6 +364,10 @@ impl Op {
             114 => Some(Self::SetupAddSystem),
             115 => Some(Self::SetupAddTimer),
             116 => Some(Self::ReadModelBinding),
+            117 => Some(Self::MotionFromTransition),
+            118 => Some(Self::MotionAdvance),
+            119 => Some(Self::MotionRetire),
+            120 => Some(Self::MotionSetMode),
             95 => Some(Self::LocalCompLoadField),
             _ => None,
         }
@@ -893,6 +901,9 @@ pub struct ComponentFieldSchema {
 
 impl ComponentFieldSchema {
     pub(crate) fn accepts(self, val: Val) -> bool {
+        if self.ty_tag == ValTag::Handle as u8 {
+            return val.motion_slot().is_some();
+        }
         if val.is_none() {
             return self.ty_tag & OPTIONAL_COMPONENT_FIELD != 0
                 || self.ty_tag == ValTag::Entity as u8;
@@ -923,6 +934,13 @@ pub struct ComponentView<'a> {
     /// Number of scalar fields.
     pub field_count: u8,
     fields: &'a [u8],
+}
+
+impl ComponentView<'_> {
+    pub(crate) fn has_motion(self) -> bool {
+        self.get_field(0)
+            .is_some_and(|field| field.ty_tag == ValTag::Handle as u8)
+    }
 }
 
 impl ComponentView<'_> {
@@ -1879,7 +1897,10 @@ fn op_stack_effect(inst: Inst) -> (u16, u16) {
         Op::CmdDespawn => (1, 0),
         Op::QueryTest => (1, 1),
         Op::QueryMeasure | Op::ReadSelfEntity => (0, 1),
-        Op::Swap => (2, 2),
+        Op::Swap | Op::MotionAdvance => (2, 2),
+        Op::MotionFromTransition => (3, 1),
+        Op::MotionSetMode => (1, 1),
+        Op::MotionRetire => (1, 0),
         Op::LocalCompStoreField => (2, 0),
         Op::LocalCompLoadField => (1, 1),
         Op::PushAnimOverride => (u16::from(inst.aux), 0),
@@ -2216,9 +2237,14 @@ pub fn verify_module<'a>(
                                 | ValTag::ConstStr
                                 | ValTag::Entity
                                 | ValTag::Transition
+                                | ValTag::Handle
                         )
                     )
-                    || !field.accepts(field.default_val)
+                    || (field.ty_tag & !OPTIONAL_COMPONENT_FIELD == ValTag::Handle as u8
+                        && (schema.field_count != 1
+                            || field.ty_tag != ValTag::Handle as u8
+                            || !field.default_val.is_none()))
+                    || (field.ty_tag != ValTag::Handle as u8 && !field.accepts(field.default_val))
                     || !validate_const_val(view, field.default_val)
                     || (0..idx).any(|other| {
                         schema
@@ -2596,6 +2622,14 @@ pub fn verify_module<'a>(
                 Op::CmdInsertLocalComp => component_schemas
                     .get(usize::from(inst.imm))
                     .is_some_and(|schema| schema.field_count == inst.aux),
+                Op::MotionAdvance => inst.aux == 0 && inst.imm == 0,
+                Op::MotionRetire => {
+                    inst.aux == 0
+                        && component_schemas
+                            .get(usize::from(inst.imm))
+                            .and_then(|s| s.get_field(0))
+                            .is_some_and(|f| f.ty_tag == ValTag::Handle as u8)
+                }
                 Op::CmdRemoveComp => match inst.aux {
                     0 => inst.imm < component_count,
                     1 => mirui_schema::enchant::enchant_by_id(inst.imm).is_some(),
@@ -2625,6 +2659,8 @@ pub fn verify_module<'a>(
                     | Op::CmdInsertLocalComp
                     | Op::CmdRemoveComp
                     | Op::CmdDespawn
+                    | Op::MotionAdvance
+                    | Op::MotionRetire
             ) {
                 if !valid_ecs {
                     return Err(VerifyError::InvalidOpcode {
@@ -2647,6 +2683,17 @@ pub fn verify_module<'a>(
                             field_idx: inst.aux,
                         });
                     }
+                }
+                Op::MotionFromTransition | Op::MotionSetMode
+                    if inst.imm != 0
+                        || inst.aux > 3
+                        || (inst.op == Op::MotionSetMode && inst.aux == 0) =>
+                {
+                    return Err(VerifyError::InvalidOpcode {
+                        fn_index: fn_idx,
+                        pc: pc as u32,
+                        opcode: raw[0],
+                    });
                 }
                 Op::MakeTransform3D
                     if inst.imm != 0
@@ -3303,6 +3350,8 @@ pub fn verify_module<'a>(
                 } => {
                     if depth == 0
                         || type_id >= component_count
+                        || (init_fn_idx == u16::MAX
+                            && component_schemas[usize::from(type_id)].has_motion())
                         || (init_fn_idx != u16::MAX
                             && !view
                                 .get_function(init_fn_idx)

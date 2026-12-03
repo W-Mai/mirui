@@ -123,6 +123,48 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 - **支持能力**：`#[model(export)]` 结构体与 `impl` 方法、`#[compose(export)]`、`#[timer]`、`const style! { ... }` 预设、完整 `ui!` 控件树（`Column`、`Row`、`Stack`、`Text`、`Button`、`Image`、`Slider`、`Switch`、`Checkbox`、`ProgressBar`、`LazyList` 等）、`${ ... }` 响应式绑定、`@width` / `@(width, height)` 响应式布局查询、`walk range with idx`、`if` / `match` / 循环、`i32` / `bool` / `Fixed` / `Color` / `ColorToken` / `FontToken::custom(...)` / 枚举 / `Option` / `Result`、`format_args!`、`t!("key")`、多文件 `mod sub;` 模块图，以及宿主注册的 `ExtensionSchema` 自定义控件与事件。
 - **编译期直接拒绝**：`unsafe` 代码块/函数/Trait、裸指针、`extern` / FFI、`async` / `await`、`std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`、任意 Trait 实现及非子集宏。一旦命中立即报错中止，绝不产出不受信任的字节码。
 
+### 附加组件 {#enchants}
+
+在 UI 节点的方括号列表中挂载内置组件或宿主注册的组件。原生和动态模块共用内置附加组件的 schema。
+
+| 类别 | 内置附加组件 |
+| --- | --- |
+| 输入、焦点和状态 | `IgnoreHitTest`、`HitTarget`、`Focusable`、`PointerFocus`、`UserState`、`TouchAction`、`InteractionFeedback`、`Hidden`、`InputBlocked` |
+| 布局和导航 | `RespectSafeArea`、`LayoutContainer`、`TabContent`、`ScrollConfig`、`ScrollOffset` |
+| 文本 | `Text`、`Placeholder` |
+| 合成和特效 | `OffscreenRender`、`DropShadow`、`DropGlow`、`BackgroundBlur`、`FollowBounds`、`MirrorOf`、`TemporalMix` |
+| 变换 | `TransformOrigin`、`WidgetTransform`、`WidgetTransform3D` |
+
+`DropShadow`、`DropGlow`、`FollowBounds`、`MirrorOf`、`TemporalMix` 和 `TabContent` 的目标字段可用 `id("name")` 引用树中稍后声明的控件。运行时在树完成 ID 注册后解析目标。自定义附加组件需在 `ExtensionSchema::enchants` 中向编译器声明参数 schema，并在宿主中用 `ModuleResourcesPlugin::with_enchant` 注册同一个 ID。
+
+### 模块局部 ECS {#module-ecs}
+
+使用 `#[component]` 声明模块局部的单元组件、元组组件或具名字段组件。可在节点的方括号列表中初始化组件，也可通过 `commands!()` 插入组件。`query!(Entity, mut Counter)` 读取实体和组件行，`res!(DeltaTimeMs)` 读取内置资源，`entity!()` 在相应声明中绑定当前实体，`com!` 按实体访问组件。插入、移除和销毁命令在回调成功后提交。
+
+字节码验证器要求系统和命令操作具备 `CapabilityMask::ECS_SYSTEMS` 权限。运行时用 `VmEntityOwner` 标记挂载实体所属的模块。ECS 写入和命令仅能作用于执行模块拥有的实体。
+
+### 注册系统、定时器和安装函数 {#registering-systems}
+
+声明定义行为。系统和定时器经注册后执行。使用 `#[system(export)]`、`#[timer(every = 250, export)]` 和 `#[animate(component = Pulse, export)]` 暴露入口。动画按组件名导出，在 Animation 槽位执行，通过 `motion!()` 传入 `Fixed`，并在有限动效完成后移除生成的组件。通过 `#[event]` 声明具名回调，再用 `on Tap(handler::callback(...))` 绑定。
+
+引入 `MirvmAppExt` 后，可提取原生的 `System` 或 `Timer` 并注册到应用。
+
+```rust,ignore
+let pulse = app.module_system((module_id, "Pulse"))?;
+app.add_system(pulse);
+
+let refresh = app.module_timer((module_id, "refresh"))?;
+app.add_timer(refresh);
+```
+
+可用接收 `&mut Setup<'_>` 的 `#[install]` 函数集中注册。原生代码调用 `app.install(setup)`。动态模块调用 `app.install_module(module_id)?`，执行名为 `setup` 的 `#[install(export)]` 函数。也可通过 `(module_id, "installer")` 指定其他导出的安装函数。动态安装函数完整执行成功后才提交注册。
+
+使用资源系统加载模块时，`app.pending_module_system("token::Pulse")` 和 `app.pending_module_timer("token::refresh")` 返回在应用线程使用的 Future。可在资源驱动运行期间等待 Future，也可在同步循环中调用 `poll_ready(&mut app)`。就绪后注册取得的 `System` 或 `Timer`。
+
+热重载时，已注册入口在签名和调度配置兼容的情况下重新绑定。运行时陷阱会暂停相应注册项，并丢弃该次暂存的命令。兼容的热重载可恢复执行。
+
+维护者可运行 `cargo xtask schema sync` 重新生成 schema 镜像，再运行 `cargo xtask schema check` 校验镜像和 schema 分类。
+
 ## 使用 `mircc` 编译（Rust API 与 CLI） {#compiling}
 
 ### 链式 `mircc::Compiler` API {#compiler-api}

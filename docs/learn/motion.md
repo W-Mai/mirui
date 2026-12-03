@@ -135,6 +135,10 @@ Double-tap a row while the progress bar is still moving—watch it reverse smoot
 1. **Retargeting from the displayed value**: In `motion.rs`, whenever `goal` changes, `aim_progress` starts a new tween from the **currently displayed** `progress.0` (`settings.0.motion(progress.0, goal)`).
 2. **Zero cost at rest**: `#[animate(component = AnimateProgress)]` updates `Progress` each frame and removes `AnimateProgress` from the entity as soon as the tween settles.
 
+### Procedural motion in dynamic modules {#dynamic-procedural-motion}
+
+Use `animate:` for property transitions, `animated!` for shared animated values, and `enter:` / `exit:` for presence. For procedural motion, declare `#[animate(component = Pulse, export)]` and attach `Pulse(motion)` to a widget. Register `Pulse::system()` in native code, or pass the system returned by `app.module_system((module_id, "Pulse"))?` to `app.add_system` in a [dynamic module host](../dynamic-modules#registering-systems).
+
 ## Run on your machine {#run}
 
 ```sh

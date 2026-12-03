@@ -90,6 +90,7 @@ pub enum HandleKind {
     Opaque = 3,
     Signal = 4,
     StringSlot = 5,
+    Motion = 6,
 }
 
 /// Strictly 8-byte, `Copy`, heap-free VM stack/field value.
@@ -722,6 +723,11 @@ impl Val {
             flags: kind as u16,
             data: 0,
         }
+    }
+
+    pub(crate) fn motion_slot(self) -> Option<u32> {
+        (self.tag == ValTag::Handle as u8 && self.aux == HandleKind::Motion as u8)
+            .then_some(self.data)
     }
 
     pub const fn handle(kind: HandleKind, id: u32) -> Self {

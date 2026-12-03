@@ -213,6 +213,24 @@ let (panel, slider) = app.compose(root, |tree| {
 
 ---
 
+### 在 UI 作用域中挂载组件 {#scope-components}
+
+在 `App::compose` 中调用 `scope.attach(entity, component)`，可将组件挂载到仍然存活的控件上，或替换已有组件。使用 `scope.detach::<ComponentType>(entity)` 移除组件，并在组件存在时取回其值。作用域负责标记控件失效，并同步框架管理的挂载状态。
+
+### 集中配置应用 {#application-setup}
+
+安装函数通过 `&mut Setup<'_>` 集中完成注册。绑定好安装函数的输入后，将其传给 `App::install`。在应用或安装上下文中调用 `with_style_sheet` 可应用样式表。
+
+```rust,ignore
+#[install]
+fn setup(app: &mut Setup<'_>) {
+    app.add_system(AnimateOpacity::system());
+}
+
+app.install(setup);
+app.with_style_sheet(sheet);
+```
+
 ## 系统、查询与定时器 (`#[system]`、`#[timer]`、`#[animate]`) {#systems-queries-and-timers}
 
 `#[system]` 函数通过参数角色显式声明所需的模型、资源、组件查询与延迟命令，无需接收裸 `World`：

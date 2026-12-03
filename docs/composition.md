@@ -213,6 +213,24 @@ Typed builders retain their widget type across `bind_property`, `on_event`, and 
 
 ---
 
+### Attaching components in a UI scope {#scope-components}
+
+Inside `App::compose`, use `scope.attach(entity, component)` to attach or replace a component on a live widget. Use `scope.detach::<ComponentType>(entity)` to remove it and retrieve its value if present. The scope applies widget invalidation and keeps framework-managed attachments in sync.
+
+### Grouping application setup {#application-setup}
+
+An installer groups registration code behind `&mut Setup<'_>`. Pass the installer to `App::install` after binding its inputs. Use `with_style_sheet` on the application or on the setup context to apply a stylesheet.
+
+```rust,ignore
+#[install]
+fn setup(app: &mut Setup<'_>) {
+    app.add_system(AnimateOpacity::system());
+}
+
+app.install(setup);
+app.with_style_sheet(sheet);
+```
+
 ## Systems, queries, and timers (`#[system]`, `#[timer]`, `#[animate]`) {#systems-queries-and-timers}
 
 Systems declare model, resource, query, and deferred-command roles explicitly. The authored function does not receive `World`:

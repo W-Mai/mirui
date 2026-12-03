@@ -67,6 +67,7 @@ pub(super) struct EcsBindings {
 
 enum EcsFnContext {
     Scheduled,
+    Animation(u16),
     Install(String),
     Event(u16),
 }
@@ -964,6 +965,9 @@ impl FnCompiler<'_> {
                         value
                     };
                     let ty = self.compile_expr_as_val(expr)?;
+                    if field.ty == ExprTy::Motion && ty != ExprTy::Motion {
+                        return Err(invalid("motion components require a Motion initializer"));
+                    }
                     self.coerce_top_to(ty, field.ty);
                 } else {
                     let index = self.lowerer.builder.add_const(field.default);
@@ -1079,6 +1083,34 @@ impl super::Lowerer {
         Ok(())
     }
 
+    pub(super) fn lower_animation(
+        &mut self,
+        prefix: &str,
+        animation: &miril::module::AnimateFnIr,
+    ) -> Result<(), CompileError> {
+        let short_name = animation.component_name.to_string();
+        let type_id = self.components[&qualify_local(prefix, &short_name)].type_id;
+        let desc = SystemDesc {
+            slot: miril::module::SystemSlot::Animation as u8,
+            exported: animation.exported,
+            required_local_count: 1,
+            required_locals: [type_id, 0, 0, 0, 0, 0, 0, 0],
+            ..Default::default()
+        };
+        let (name, desc, signature) = self.compile_ecs_fn(
+            prefix,
+            &short_name,
+            &animation.params,
+            &animation.body,
+            desc,
+            EcsFnContext::Animation(type_id),
+        )?;
+        let index = self.builder.add_system(&name, desc, signature);
+        self.scheduled_functions
+            .insert(name, (index, false, animation.params.clone()));
+        Ok(())
+    }
+
     pub(super) fn lower_install(
         &mut self,
         prefix: &str,
@@ -1146,6 +1178,10 @@ impl super::Lowerer {
             _ => None,
         };
         fc.named_event = event_id.and_then(mirui_schema::event::EventId::from_u16);
+        let animation = match context {
+            EcsFnContext::Animation(id) => Some(id),
+            _ => None,
+        };
         if let EcsFnContext::Install(setup) = context {
             fc.ecs.setup = Some(setup);
         }
@@ -1168,6 +1204,16 @@ impl super::Lowerer {
                         "event!() must match the bound event and appear at most once",
                     ));
                 }
+                continue;
+            }
+            if animation.is_some()
+                && matches!(
+                    param.kind,
+                    ComposeParamKind::Motion
+                        | ComposeParamKind::Entity
+                        | ComposeParamKind::Component { .. }
+                )
+            {
                 continue;
             }
             if fc.bind_ecs_role(pname.clone(), &param.kind)? {
@@ -1256,9 +1302,13 @@ impl super::Lowerer {
             }
             desc.init_param_count += 1;
         }
-        fc.record_idle_requirements(body, &mut desc);
         fc.compose_env = Some(env);
-        fc.compile_block_value(body)?;
+        if let Some(type_id) = animation {
+            fc.compile_animation_body(type_id, params, body)?;
+        } else {
+            fc.record_idle_requirements(body, &mut desc);
+            fc.compile_block_value(body)?;
+        }
         fc.emit(Inst::op(Op::Return));
         let locals = fc.local_count();
         let code = fc.finish();
@@ -1285,6 +1335,112 @@ impl super::Lowerer {
 }
 
 impl FnCompiler<'_> {
+    fn compile_animation_body(
+        &mut self,
+        type_id: u16,
+        params: &[ComposeParamIr],
+        body: &syn::Block,
+    ) -> Result<(), CompileError> {
+        let motion_component = QueryCompRef(type_id);
+        self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+        let mut row = QueryParamMeta {
+            items: Vec::new(),
+            required: vec![motion_component],
+            excluded: Vec::new(),
+        };
+        let entity = self.reserve_local()?;
+        self.ecs.accesses.insert(motion_component, true);
+        let mut motion_value = None;
+        let mut entity_seen = false;
+        for param in params {
+            let name = param.name.to_string();
+            match &param.kind {
+                ComposeParamKind::Component { ty, mutable } => {
+                    let comp = self.component_ref(ty)?;
+                    if row.required.len() == 7 || row.required.contains(&comp) {
+                        return Err(invalid(
+                            "animations bind at most six distinct additional components",
+                        ));
+                    }
+                    if let Some(previous) = self.ecs.accesses.insert(comp, *mutable)
+                        && (previous || *mutable)
+                    {
+                        return Err(invalid(format!(
+                            "conflicting animation access to '{}'",
+                            type_short_name(ty)
+                        )));
+                    }
+                    row.required.push(comp);
+                    self.ecs.rows.insert(
+                        name,
+                        QueryRowBinding {
+                            entity_local: entity,
+                            item: QueryItem {
+                                comp,
+                                mutable: *mutable,
+                                optional: false,
+                            },
+                        },
+                    );
+                }
+                ComposeParamKind::Entity => {
+                    if core::mem::replace(&mut entity_seen, true) {
+                        return Err(invalid("entity!() can appear at most once"));
+                    }
+                    self.ecs.row_entities.push(name.clone());
+                    self.locals.insert(name, (entity, ExprTy::Entity));
+                }
+                ComposeParamKind::Motion => {
+                    if motion_value.is_some() {
+                        return Err(invalid("motion!() can appear at most once"));
+                    }
+                    motion_value = Some(self.alloc_local(name, ExprTy::Fixed)?);
+                }
+                _ => {}
+            }
+        }
+        let done = self.reserve_local()?;
+        self.emit_descriptor(&row)?;
+        self.ecs.cursor_depth += 1;
+        let start = self.code.len();
+        self.emit(Inst::new(Op::QueryNext, 0, 0));
+        self.emit(Inst::new(Op::StoreLocal, entity, 0));
+        self.emit(Inst::new(Op::LoadLocal, entity, 0));
+        self.emit(Inst::op(Op::IsNone));
+        let end = self.emit(Inst::new(Op::JumpIfTrue, 0, 0));
+        self.emit(Inst::new(Op::LoadLocal, entity, 0));
+        self.emit(Inst::new(Op::LocalCompLoadField, 0, type_id));
+        self.emit(Inst::new(Op::ReadBuiltinRes, 1, 0));
+        self.emit(Inst::op(Op::MotionAdvance));
+        self.emit(Inst::new(Op::StoreLocal, done, 0));
+        if let Some(value) = motion_value {
+            self.emit(Inst::new(Op::StoreLocal, value, 0));
+        } else {
+            self.emit(Inst::op(Op::Pop));
+        }
+
+        self.animation_returns
+            .push((self.ecs.cursor_depth, Vec::new()));
+        let ty = self.compile_block_value(body)?;
+        let (_, returns) = self.animation_returns.pop().expect("animation body");
+        if ty != ExprTy::Unit || returns.iter().any(|(_, ty)| *ty != ExprTy::Unit) {
+            return Err(invalid("animations return () implicitly"));
+        }
+        let finish_body = self.code.len();
+        for (jump, _) in returns {
+            self.patch_jump(jump, finish_body);
+        }
+
+        self.emit(Inst::new(Op::LoadLocal, done, 0));
+        self.emit(Inst::new(Op::JumpIfFalse, 0, start as u16));
+        self.emit(Inst::new(Op::LoadLocal, entity, 0));
+        self.emit(Inst::new(Op::MotionRetire, 0, type_id));
+        self.emit(Inst::new(Op::Jump, 0, start as u16));
+        let close = self.emit(Inst::new(Op::QueryClose, 0, 0));
+        self.patch_jump(end, close);
+        Ok(())
+    }
+
     pub(super) fn compile_installation_arg(
         &mut self,
         arg: &Expr,

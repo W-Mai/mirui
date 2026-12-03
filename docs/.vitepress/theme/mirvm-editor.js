@@ -201,7 +201,18 @@ const GENERAL_COMPLETIONS = [
   { label: '#[model(export)]', insert: '#[model(export)]', kind: 'attr', detail: 'Exported reactive model' },
   { label: '#[compose(export)]', insert: '#[compose(export)]', kind: 'attr', detail: 'Exported UI entry' },
   { label: '#[observe]', insert: '#[observe]', kind: 'attr', detail: 'Reactive model field' },
-  { label: '#[timer(100)]', insert: '#[timer(100)]', kind: 'attr', detail: 'Periodic VM timer' },
+  { label: '#[timer(every = 100, export)]', insert: '#[timer(every = 100, export)]', kind: 'attr', detail: 'Exported periodic timer' },
+  { label: '#[component]', insert: '#[component]', kind: 'attr', detail: 'Module-local component' },
+  { label: '#[system(export)]', insert: '#[system(export)]', kind: 'attr', detail: 'Exported system' },
+  { label: '#[event]', insert: '#[event]', kind: 'attr', detail: 'Named event callback' },
+  { label: '#[install(export)]', insert: '#[install(export)]', kind: 'attr', detail: 'Exported installer' },
+  { label: '#[animate(component = Pulse, export)]', insert: '#[animate(component = Pulse, export)]', kind: 'attr', detail: 'Exported scalar motion system' },
+  { label: 'query!', insert: 'query!(Entity, )', kind: 'macro', detail: 'Query role' },
+  { label: 'commands!', insert: 'commands!()', kind: 'macro', detail: 'Deferred commands role' },
+  { label: 'res!', insert: 'res!(DeltaTimeMs)', kind: 'macro', detail: 'Resource role' },
+  { label: 'entity!', insert: 'entity!()', kind: 'macro', detail: 'Current entity role' },
+  { label: 'com!', insert: 'com!(entity, )', kind: 'macro', detail: 'Entity component access' },
+  { label: 'motion!', insert: 'motion!()', kind: 'macro', detail: 'Current motion value' },
   // Types & tokens
   { label: 'ColorToken', insert: 'ColorToken::', kind: 'type', detail: 'Semantic color token' },
   { label: 'AlignItems', insert: 'AlignItems::', kind: 'type', detail: 'Cross-axis alignment' },
@@ -212,7 +223,10 @@ const GENERAL_COMPLETIONS = [
   { label: 'Fixed', insert: 'Fixed::', kind: 'type', detail: 'Q24.8 fixed-point' },
   { label: 'StylePreset', insert: 'StylePreset', kind: 'type', detail: 'Reusable style const' },
   { label: 'Entity', insert: 'Entity', kind: 'type', detail: 'Spawned UI node' },
-  ...['Transition', 'Presence', 'PageTransition', 'OffscreenRender', 'FlexDirection']
+  { label: 'Setup', insert: "Setup<'_>", kind: 'type', detail: 'Application registration context' },
+  ...['DropShadow', 'DropGlow', 'BackgroundBlur', 'FollowBounds', 'TemporalMix', 'WidgetTransform3D', 'TransformOrigin']
+    .map(name => ({ label: name, insert: name, kind: 'type', detail: 'Built-in enchant' })),
+  ...['Transition', 'Presence', 'PageTransition', 'OffscreenRender', 'FlexDirection', 'Transform3D']
     .map(name => ({ label: name, insert: `${name}::`, kind: 'type', detail: 'mirui built-in' })),
   ...['SNAPPY', 'SMOOTH', 'BOUNCY', 'INTERACTIVE']
     .map(name => ({ label: name, insert: name, kind: 'const', detail: 'Spring preset' })),

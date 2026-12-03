@@ -123,6 +123,48 @@ Give nested `#[compose]` functions an explicit widget root when assigning presen
 - **Supported**: `#[model(export)]` structs and `impl` blocks, `#[compose(export)]`, `#[timer]`, `const style! { ... }` presets, `ui!` trees (`Column`, `Row`, `Stack`, `Text`, `Button`, `Image`, `Slider`, `Switch`, `Checkbox`, `ProgressBar`, `LazyList`, etc.), `${ ... }` reactive expressions, `@width` / `@(width, height)` responsive layout queries, `walk range with idx`, `if` / `match` / loops, `i32` / `bool` / `Fixed` / `Color` / `ColorToken` / `FontToken::custom(...)` / enums / `Option` / `Result`, `format_args!`, `t!("key")`, multi-file `mod sub;` graphs, and host `ExtensionSchema` widgets/events.
 - **Rejected at compile time**: `unsafe` blocks/functions/traits, raw pointers, `extern` / FFI items, `async` / `await`, `std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`, arbitrary trait impls, and non-subset macros. Compilation fails immediately with a clear diagnostic and never writes untrusted bytecode.
 
+### Enchants {#enchants}
+
+Use the bracket list on a UI node to attach built-in or host-registered components. Built-in enchants share a schema across native and dynamic modules.
+
+| Area | Built-in enchants |
+| --- | --- |
+| Input, focus, and state | `IgnoreHitTest`, `HitTarget`, `Focusable`, `PointerFocus`, `UserState`, `TouchAction`, `InteractionFeedback`, `Hidden`, `InputBlocked` |
+| Layout and navigation | `RespectSafeArea`, `LayoutContainer`, `TabContent`, `ScrollConfig`, `ScrollOffset` |
+| Text | `Text`, `Placeholder` |
+| Compositing and effects | `OffscreenRender`, `DropShadow`, `DropGlow`, `BackgroundBlur`, `FollowBounds`, `MirrorOf`, `TemporalMix` |
+| Transforms | `TransformOrigin`, `WidgetTransform`, `WidgetTransform3D` |
+
+The target fields on `DropShadow`, `DropGlow`, `FollowBounds`, `MirrorOf`, `TemporalMix`, and `TabContent` accept `id("name")` for a widget declared later in the tree. The runtime resolves those fields once the tree has registered its IDs. For custom enchants, declare the argument schema in `ExtensionSchema::enchants` for the compiler and register the same ID with `ModuleResourcesPlugin::with_enchant` in the host.
+
+### Module-local ECS {#module-ecs}
+
+Declare module-local unit, tuple, or named-field components with `#[component]`. Initialize them in a node’s bracket list or with `commands!()`. Use `query!(Entity, mut Counter)` for entity and component rows, `res!(DeltaTimeMs)` for a built-in resource, `entity!()` for the current entity where the declaration provides one, and `com!` for entity-scoped component access. Commands queue insertions, removals, and despawns for successful callback completion.
+
+The bytecode verifier requires `CapabilityMask::ECS_SYSTEMS` for system and command operations. The runtime uses `VmEntityOwner` to identify the module responsible for each mounted entity. ECS writes and commands are limited to entities owned by the executing module.
+
+### Registering systems, timers, and installers {#registering-systems}
+
+A declaration defines behavior. Register a system or timer to run it. Use `#[system(export)]`, `#[timer(every = 250, export)]`, and `#[animate(component = Pulse, export)]` to expose entry points. The animation export uses the component name, runs in the Animation slot, passes a `Fixed` value through `motion!()`, and removes the generated component when finite motion completes. Use `#[event]` for a named callback and bind it with `on Tap(handler::callback(...))`.
+
+With `MirvmAppExt` in scope, extract a native `System` or `Timer` and register it with the application.
+
+```rust,ignore
+let pulse = app.module_system((module_id, "Pulse"))?;
+app.add_system(pulse);
+
+let refresh = app.module_timer((module_id, "refresh"))?;
+app.add_timer(refresh);
+```
+
+Group registrations in a `#[install]` function that takes `&mut Setup<'_>`. Call `app.install(setup)` for native registrations or `app.install_module(module_id)?` for the module’s `#[install(export)]` function named `setup`. Use `(module_id, "installer")` to select another exported installer. VM registrations take effect after the complete installer succeeds.
+
+For resource-managed modules, `app.pending_module_system("token::Pulse")` and `app.pending_module_timer("token::refresh")` return application-thread futures. Await them while the resource driver runs, or call `poll_ready(&mut app)` from a synchronous loop. Register the returned `System` or `Timer` when ready.
+
+Registered exports rebind on hot reload when their signatures and schedules match. A trap suspends the affected registration and discards its staged commands. A compatible reload can resume execution.
+
+Maintainers can run `cargo xtask schema sync` to regenerate schema mirrors and `cargo xtask schema check` to verify them and the schema classifications.
+
 ## Compiling with `mircc` (Rust API & CLI) {#compiling}
 
 ### Chainable `mircc::Compiler` API {#compiler-api}

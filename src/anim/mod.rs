@@ -142,6 +142,28 @@ impl Tween {
         }
     }
 
+    /// Restart this tween in loop mode.
+    pub fn looping(self) -> Self {
+        Self::new(
+            self.from,
+            self.to,
+            self.duration_ms,
+            self.ease,
+            PlayMode::Loop,
+        )
+    }
+
+    /// Restart this tween in alternating forward and reverse cycles.
+    pub fn ping_pong(self) -> Self {
+        Self::new(
+            self.from,
+            self.to,
+            self.duration_ms,
+            self.ease,
+            PlayMode::PingPong,
+        )
+    }
+
     pub fn ease_to(from: Fixed, to: Fixed, duration_ms: u16) -> Self {
         Self::new(from, to, duration_ms, &ease::OUT_QUAD, PlayMode::Once)
     }
