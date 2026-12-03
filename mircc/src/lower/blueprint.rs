@@ -1,7 +1,6 @@
 //! UI blueprint, compose, timer, widget, style, and event handler lowering.
 
 use miril::compose::{ComposeFnIr, ComposeParamKind};
-use miril::module::{TimerFnIr, TimerScheduleIr};
 use miril::style::{StyleEntryIr, StyleIr, TransformStyleEntry};
 use miril::ui::{EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui};
 use mirui::types::Fixed;
@@ -9,10 +8,7 @@ use mirui_schema::event::EventId;
 use mirui_schema::extension::ExtensionWidgetDesc;
 use mirui_schema::prop::{PropId, PropValueKind};
 use mirui_schema::widget::WidgetId;
-use mirvm::format::{
-    BlueprintOp, FunctionFlags, Inst, Op, TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT,
-    TIMER_MODE_UNTIL, pack_timer_schedule,
-};
+use mirvm::format::{BlueprintOp, FunctionFlags, Inst, Op};
 use mirvm::val::Val;
 use syn::{Block, Expr, ExprClosure, Pat, Stmt};
 
@@ -220,65 +216,6 @@ impl Lowerer {
             16,
             code,
         ))
-    }
-
-    pub(super) fn lower_timer_fn(
-        &mut self,
-        export_name: &str,
-        timer: &TimerFnIr,
-    ) -> Result<(u16, u64), CompileError> {
-        let eval_u32 = |expr: &Expr| -> Result<u32, CompileError> {
-            match self.eval_const_expr(expr)? {
-                ConstValue::Scalar(v, _) => Ok(v.as_i32().unwrap_or(0).max(0) as u32),
-                _ => Err(CompileError::Unsupported {
-                    detail: "`#[timer]` schedule argument must be a constant integer".into(),
-                }),
-            }
-        };
-        let packed = match &timer.schedule {
-            TimerScheduleIr::After(ms) => pack_timer_schedule(TIMER_MODE_AFTER, 0, eval_u32(ms)?),
-            TimerScheduleIr::Every(ms) => pack_timer_schedule(TIMER_MODE_EVERY, 0, eval_u32(ms)?),
-            TimerScheduleIr::Repeat { count, period } => {
-                pack_timer_schedule(TIMER_MODE_REPEAT, eval_u32(count)?, eval_u32(period)?)
-            }
-            TimerScheduleIr::Until { deadline, period } => {
-                pack_timer_schedule(TIMER_MODE_UNTIL, eval_u32(deadline)?, eval_u32(period)?)
-            }
-        };
-
-        let mut env = ComposeEnv::default();
-        for param in &timer.params {
-            let pname = param.name.to_string();
-            match &param.kind {
-                ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty) => {
-                    let mname = type_short_name(ty);
-                    if self.models.contains_key(&mname) {
-                        env.model_params.insert(pname, ModelBinding::Local(mname));
-                    } else {
-                        let imp_idx = self.ensure_host_model_import(&mname);
-                        env.model_params
-                            .insert(pname, ModelBinding::Host(mname, imp_idx));
-                    }
-                }
-                _ => {
-                    return Err(CompileError::Unsupported {
-                        detail: format!(
-                            "unsupported parameter `{pname}` on `#[timer]` function `{export_name}` (only `model!(...)` parameters are supported)"
-                        ),
-                    });
-                }
-            }
-        }
-
-        let mut fc = FnCompiler::new(self, None, false, ExprTy::Unit);
-        fc.compose_env = Some(env);
-        fc.compile_block_value(&timer.body)?;
-        fc.emit(Inst::op(Op::Return));
-        let locals = fc.local_count();
-        let code = fc.finish();
-        let fn_idx =
-            self.add_function_checked(export_name, FunctionFlags::NONE, 0, locals, 32, code);
-        Ok((fn_idx, packed))
     }
 
     pub(super) fn lower_ui_nodes(

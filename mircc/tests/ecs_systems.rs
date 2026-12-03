@@ -47,7 +47,6 @@ fn panel() {
     }
 }
 
-#[system]
 fn tick(
     q: query!(Entity, mut Speed, &mut TransformState, Option<&mut UserState>, with = (Mark, HitTarget), without = Hidden),
     c: commands!(), dt: res!(DeltaTimeMs)

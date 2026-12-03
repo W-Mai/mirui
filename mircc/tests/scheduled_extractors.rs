@@ -1,0 +1,432 @@
+use mircc::Compiler;
+use mirui::app::App;
+use mirui::core::timer::Timer;
+use mirui::ecs::{DeltaTimeMs, Entity, MonoClock, SystemSlot};
+use mirui::types::Fixed;
+use mirui::ui::{Hidden, IdMap};
+use mirvm::{MirvmAppExt, Module, Val, VmError, VmLocalComponents, VmRuntime};
+
+#[path = "fixtures/scheduled_parity.rs"]
+mod native;
+#[path = "../../tests/support/tracking_allocator.rs"]
+mod tracking_allocator;
+
+#[mirui::component]
+struct Driver;
+
+#[mirui::view(component = Driver)]
+fn driver() {}
+
+fn compile(src: &str) -> Module {
+    Module::from_mrvm(Compiler::new().compile_str(src).unwrap().mrvm_bytes).unwrap()
+}
+
+fn entity(world: &mirui::ecs::World, name: &str) -> Entity {
+    world.resource::<IdMap>().unwrap().get(name).unwrap()
+}
+
+#[test]
+fn identical_source_runs_in_native_and_dynamic_schedulers() {
+    let module = compile(include_str!("fixtures/scheduled_parity.rs"));
+    let mut aot = App::headless(40, 28);
+    aot.with_default_systems();
+    aot.add_resource(MonoClock::manual(0));
+    let root = aot.spawn_root().id();
+    let clock = aot.add_model(native::Clock::new()).finish();
+    aot.compose(root, native::panel(clock.clone()));
+    aot.add_system(native::spin::system());
+    aot.add_system(native::spin::system());
+    aot.add_timer(native::pulse::timer(clock.clone()));
+
+    let mut vm = App::headless(40, 28);
+    vm.with_default_systems();
+    vm.add_resource(MonoClock::manual(0));
+    let root = vm.spawn_root().id();
+    let id = vm.instantiate_module(&module).unwrap();
+    let slot = vm.module_model_slot(id, "Clock").unwrap();
+    VmRuntime::mount(&mut vm.world, root, id, "panel", &[]).unwrap();
+    let system = vm.module_system((id, "spin")).unwrap();
+    assert_eq!(system.priority(), SystemSlot::Animation.priority());
+    assert_eq!(system.name, "mirvm::system");
+    vm.add_system(system);
+    let system_in_view = vm.module_system((id, "spin")).unwrap();
+    vm.with_widget(driver::view().with_systems([system_in_view]));
+    let timer = vm.module_timer((id, "pulse", slot)).unwrap();
+    vm.add_timer(timer);
+
+    for (frame, ms) in [0, 32, 64, 96].into_iter().enumerate() {
+        aot.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .set_ns(ms * 1_000_000);
+        vm.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .set_ns(ms * 1_000_000);
+        aot.step();
+        vm.step();
+        let aot_speed = aot
+            .world
+            .get::<native::Spin>(entity(&aot.world, "moving"))
+            .unwrap()
+            .speed;
+        let vm_speed = vm
+            .world
+            .get::<VmLocalComponents>(entity(&vm.world, "moving"))
+            .unwrap()
+            .get(id, 0)
+            .unwrap()
+            .fields
+            .as_slice()[0];
+        assert_eq!(aot_speed, Fixed::from_int(3 + 2 * frame as i32));
+        assert_eq!(vm_speed, Val::fixed(aot_speed));
+        assert_eq!(clock.pulses(), frame as i32);
+        assert_eq!(
+            vm.read_model_field(slot, "pulses").unwrap(),
+            Val::i32(clock.pulses())
+        );
+        let aot_frame = aot.snapshot().unwrap().unwrap();
+        let vm_frame = vm.snapshot().unwrap().unwrap();
+        let aot_pixels = aot_frame.read_pixels().unwrap();
+        let vm_pixels = vm_frame.read_pixels().unwrap();
+        for y in 0..28 {
+            for x in 0..40 {
+                assert_eq!(
+                    aot_pixels.get_pixel(x, y),
+                    vm_pixels.get_pixel(x, y),
+                    "pixel at ({x}, {y})"
+                );
+            }
+        }
+    }
+}
+
+const LIFECYCLE: &str = r#"
+    #[model(export)]
+    struct Count { n: i32 }
+
+    #[model]
+    impl Count {
+        fn add(&mut self, amount: i32) { self.n += amount; }
+    }
+
+    #[component]
+    struct Spin { speed: Fixed }
+
+    #[compose(export)]
+    fn panel() {
+        ui! {
+            View (id: "moving") [
+                Spin { speed: Fixed::ONE },
+            ]
+        }
+    }
+
+    #[system]
+    fn private_system(c: model!(mut Count)) { c.add(1000); }
+
+    #[timer(every = 1)]
+    fn private_timer(c: model!(mut Count)) { c.add(1000); }
+
+    #[system(export)]
+    fn update(c: model!(mut Count), amount: i32, q: query!(Entity, Spin), cmd: commands!()) {
+        for (e, _) in q {
+            c.add(amount);
+            cmd.insert(e, Hidden);
+        }
+    }
+
+    #[timer(every = 1, export)]
+    fn timer(c: model!(mut Count), amount: i32, q: query!(mut Spin), e: entity!()) {
+        for mut row in q.iter_mut() {
+            row.speed += Fixed::ONE;
+        }
+        let timer_entity = e; c.add(amount);
+    }
+"#;
+
+#[test]
+fn definitions_require_installation_and_extraction_validates_arguments() {
+    let module = compile(LIFECYCLE);
+    let mut app = App::headless(20, 20);
+    app.with_default_systems();
+    app.add_resource(MonoClock::manual(0));
+    let root = app.spawn_root().id();
+    let id = app.instantiate_module(&module).unwrap();
+    let slot = app.module_model_slot(id, "Count").unwrap();
+    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+    assert!(matches!(
+        app.module_system((id, "private_system")),
+        Err(VmError::FunctionNotFound)
+    ));
+    assert!(matches!(
+        app.module_timer((id, "private_timer")),
+        Err(VmError::FunctionNotFound)
+    ));
+    assert!(matches!(
+        app.module_system((id, "timer")),
+        Err(VmError::FunctionNotFound)
+    ));
+    assert!(matches!(
+        app.module_timer((id, "update")),
+        Err(VmError::FunctionNotFound)
+    ));
+    assert!(matches!(
+        app.module_system((id, "update")),
+        Err(VmError::TypeMismatch)
+    ));
+    assert!(matches!(
+        app.module_system((id, "update", true)),
+        Err(VmError::TypeMismatch)
+    ));
+    assert!(matches!(
+        app.module_system((id, "update", mirvm::ModelSlotId(u32::MAX), 3)),
+        Err(VmError::ModelSlotNotFound)
+    ));
+    let args = [Val::i32(3)];
+    let system = app
+        .module_system(((id, "update"), args.as_slice()))
+        .unwrap();
+    let timer = app.module_timer((id, "timer", 4)).unwrap();
+    for ms in 0..3 {
+        app.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .set_ns(ms * 1_000_000);
+        app.step();
+    }
+    assert_eq!(module.meta().system_count, 2);
+    assert_eq!(module.meta().timer_count, 2);
+    assert!(!app.world.has_any_by_id(core::any::TypeId::of::<Timer>()));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(0));
+
+    app.add_system(system);
+    let timer_entity = app.add_timer(timer);
+    for ms in 3..5 {
+        app.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .set_ns(ms * 1_000_000);
+        app.step();
+    }
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(10));
+    assert!(app.unload_module(id));
+    assert!(app.world.is_alive(timer_entity));
+    app.world
+        .resource_mut::<MonoClock>()
+        .unwrap()
+        .set_ns(5_000_000);
+    app.step();
+    assert!(!app.world.is_alive(timer_entity));
+}
+
+#[test]
+fn reload_rebinds_and_recovers_after_a_trap_or_incompatible_export() {
+    let mut app = App::headless(20, 20);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    let id = app.instantiate_module(&compile(LIFECYCLE)).unwrap();
+    let slot = app.module_model_slot(id, "Count").unwrap();
+    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+    let sys = app.module_system((id, "update", 2)).unwrap();
+    app.add_system(sys);
+    app.systems.run_all(&mut app.world).unwrap();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2));
+
+    let broken = LIFECYCLE.replace(
+        "cmd.insert(e, Hidden);",
+        "cmd.insert(e, Hidden); let result = 1 / (amount - amount);",
+    );
+    app.reload_module(id, &compile(&broken)).unwrap();
+    let moving = entity(&app.world, "moving");
+    app.systems.run_all(&mut app.world).unwrap();
+    assert!(!app.world.has::<Hidden>(moving));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(4));
+    app.systems.run_all(&mut app.world).unwrap();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(4));
+
+    for source in [
+        LIFECYCLE.replace("#[system(export)]", "#[system]"),
+        LIFECYCLE
+            .replace("amount: i32, q: query!", "amount: Fixed, q: query!")
+            .replace("c.add(amount);", "c.add(1);"),
+    ] {
+        app.reload_module(id, &compile(&source)).unwrap();
+        app.systems.run_all(&mut app.world).unwrap();
+        assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(4));
+    }
+    let updated = LIFECYCLE
+        .replace("#[system(export)]", "#[system(export, order = PreRender)]")
+        .replace("c.add(amount);", "c.add(amount * 3);");
+    app.reload_module(id, &compile(&updated)).unwrap();
+    app.systems.run_all(&mut app.world).unwrap();
+    assert_eq!(app.module_model_slot(id, "Count"), Some(slot));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(10));
+}
+
+#[test]
+fn token_extraction_and_timer_reload_keep_the_installed_period() {
+    let mut app = App::headless(20, 20);
+    app.add_plugin(mirvm::ModuleResourcesPlugin::new().with_static("clock", compile(LIFECYCLE)));
+    app.add_resource(MonoClock::manual(0));
+    app.add_system(mirui::core::timer::timer_system::system());
+    assert!(matches!(
+        app.module_timer("missing::timer"),
+        Err(VmError::ModuleNotFound)
+    ));
+    let timer = app.module_timer(("clock::timer", 1)).unwrap();
+    app.add_timer(timer);
+    let id = app.module_id("clock").unwrap();
+    let slot = app.module_model_slot(id, "Count").unwrap();
+
+    let step = |app: &mut App<_>, ms: u64| {
+        app.world
+            .resource_mut::<MonoClock>()
+            .unwrap()
+            .set_ns(ms * 1_000_000);
+        app.systems.run_all(&mut app.world).unwrap();
+    };
+    step(&mut app, 0);
+    step(&mut app, 1);
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(1));
+
+    let broken = LIFECYCLE.replace(
+        "let timer_entity = e; c.add(amount);",
+        "let timer_entity = e; c.add(amount); let fail = 1 / (amount - amount);",
+    );
+    app.reload_module(id, &compile(&broken)).unwrap();
+    step(&mut app, 2);
+    step(&mut app, 3);
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2));
+
+    let updated = LIFECYCLE
+        .replace("every = 1, export", "every = 9, export")
+        .replace("c.add(amount);", "c.add(amount * 3);");
+    app.reload_module(id, &compile(&updated)).unwrap();
+    step(&mut app, 4);
+    step(&mut app, 5);
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(8));
+}
+
+#[test]
+fn enum_arguments_rebind_when_the_enum_id_moves_and_reject_changed_variants() {
+    let source = r#"
+        enum Mode { Idle, Active }
+        #[model]
+        struct Count { n: i32 }
+        #[model]
+        impl Count {
+            fn add(&mut self, amount: i32) { self.n += amount; }
+        }
+        #[system(export)]
+        fn count(c: model!(mut Count), mode: Mode, enabled: bool, amount: i32) {
+            if enabled && mode == Mode::Active { c.add(amount); }
+        }
+    "#;
+    let mut app = App::headless(20, 20);
+    let id = app.instantiate_module(&compile(source)).unwrap();
+    let slot = app.module_model_slot(id, "Count").unwrap();
+    let system = app
+        .module_system((id, "count", slot, Val::enum_val(0, 1), true, 2))
+        .unwrap();
+    app.add_system(system);
+    app.systems.run_all(&mut app.world).unwrap();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2));
+
+    let shifted = compile(&format!("enum Unrelated {{ Value }}\n{source}"));
+    app.reload_module(id, &shifted).unwrap();
+    app.systems.run_all(&mut app.world).unwrap();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(4));
+
+    let changed = compile(&source.replace("Idle, Active", "Active, Idle"));
+    app.reload_module(id, &changed).unwrap();
+    app.systems.run_all(&mut app.world).unwrap();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(4));
+}
+
+#[test]
+fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
+    let module = compile(
+        r#"
+        #[component]
+        struct Spin { speed: Fixed }
+        #[component]
+        struct Mark;
+        #[component]
+        struct Absent;
+        #[compose(export)]
+        fn panel() {
+            ui! {
+                View () [
+                    Spin { speed: Fixed::ONE },
+                    Mark,
+                ]
+            }
+        }
+        #[system(export)]
+        fn update(q: query!(Entity, mut Spin), c: commands!(), dt: res!(DeltaTimeMs)) {
+            for (e, mut row) in q.iter_mut() {
+                row.speed += Fixed::from_int(dt.0 as i32);
+                c.insert(e, Mark);
+            }
+        }
+        #[system(export)]
+        fn idle(q: query!(Absent)) {
+            for _ in q {
+                let impossible = 1 / 0;
+            }
+        }
+        #[timer(every = 1, export)]
+        fn repeat(q: query!(Entity, mut Spin), c: commands!()) {
+            for (e, mut row) in q.iter_mut() {
+                row.speed += Fixed::ONE;
+                c.insert(e, Mark);
+            }
+        }
+    "#,
+    );
+    let mut app = App::headless(20, 20);
+    app.with_default_widgets();
+    app.add_resource(MonoClock::manual(0));
+    app.add_resource(DeltaTimeMs(1));
+    let root = app.spawn_root().id();
+    let id = app.instantiate_module(&module).unwrap();
+    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+    let update = app.module_system((id, "update")).unwrap();
+    app.add_system(update);
+    let mut idle_scheduler = mirui::ecs::SystemScheduler::new();
+    idle_scheduler.add(app.module_system((id, "idle")).unwrap());
+    app.add_system(mirui::core::timer::timer_system::system());
+    let timer = app.module_timer((id, "repeat")).unwrap();
+    app.add_timer(timer);
+    let mut tick = |ms| {
+        app.world.resource_mut::<MonoClock>().unwrap().set_ns(ms);
+        app.systems.run_all(&mut app.world).unwrap();
+    };
+    for i in 0..4 {
+        tick(i * 1_000_000);
+    }
+    assert_eq!(
+        tracking_allocator::tracked_allocations(|| {
+            for i in 4..24 {
+                tick(i * 1_000_000);
+            }
+        }),
+        0
+    );
+    let index = app.world.resource::<mirvm::VmComponentIndex>().unwrap();
+    let active = index.entities(id, 0)[0];
+    let spin = app.world.get::<VmLocalComponents>(active).unwrap();
+    assert_eq!(
+        spin.get(id, 0).unwrap().fields.as_slice(),
+        &[Val::fixed(Fixed::from_int(48))]
+    );
+    assert_eq!(
+        tracking_allocator::tracked_allocations(|| {
+            for _ in 0..20 {
+                idle_scheduler.run_all(&mut app.world).unwrap();
+            }
+        }),
+        0
+    );
+}

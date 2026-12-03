@@ -2,17 +2,22 @@
 
 use std::collections::BTreeMap;
 
-use miril::compose::{ComposeParamKind, QueryItemIr};
+use miril::compose::{ComposeParamIr, ComposeParamKind, QueryItemIr};
+use miril::module::{TimerFnIr, TimerScheduleIr};
 use mirui_schema::enchant::enchant_by_name;
 use mirvm::ecs_bridge::{BuiltinComp, FieldKind, MAX_QUERY_CURSORS, RESOURCE_NAMES};
-use mirvm::format::{CapabilityMask, Inst, Op};
-use mirvm::val::Val;
+use mirvm::format::{
+    CapabilityMask, FunctionFlags, INIT_HOST_MODEL, INIT_MODEL_SLOT, Inst, Op, SystemDesc,
+    TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
+};
+use mirvm::val::{Val, ValTag};
 use syn::{Expr, ExprField, ExprForLoop, ExprMethodCall, GenericArgument, Pat, Type};
 
 use super::enchant::{ComponentShape, enchant_path, normalize, wrapped_call};
 use super::expr::FnCompiler;
 use super::types::{
-    ExprTy, LoopTarget, expected_ty_for_value_kind, path_tail, path_to_string, type_short_name,
+    ComposeEnv, ConstValue, ExprTy, LoopTarget, ModelBinding, expected_ty_for_value_kind,
+    path_tail, path_to_string, type_short_name,
 };
 use crate::error::CompileError;
 
@@ -958,5 +963,204 @@ impl FnCompiler<'_> {
         }
         self.emit(Inst::new(Op::CmdInsertEnchant, args.len() as u8, id));
         Ok(())
+    }
+}
+
+impl super::Lowerer {
+    pub(super) fn timer_descriptor(&self, timer: &TimerFnIr) -> Result<SystemDesc, CompileError> {
+        let eval = |expr: &Expr| match self.eval_const_expr(expr)? {
+            ConstValue::Scalar(value, _) => value
+                .as_u32()
+                .map_err(|_| invalid("timer schedule requires a nonnegative integer")),
+            _ => Err(invalid("timer schedule requires a constant integer")),
+        };
+        let (slot, aux, period) = match &timer.schedule {
+            TimerScheduleIr::After(ms) => (TIMER_MODE_AFTER, 0, eval(ms)?),
+            TimerScheduleIr::Every(ms) => (TIMER_MODE_EVERY, 0, eval(ms)?),
+            TimerScheduleIr::Repeat { count, period } => {
+                (TIMER_MODE_REPEAT, eval(count)?, eval(period)?)
+            }
+            TimerScheduleIr::Until { deadline, period } => {
+                (TIMER_MODE_UNTIL, eval(deadline)?, eval(period)?)
+            }
+        };
+        Ok(SystemDesc {
+            slot,
+            exported: timer.exported,
+            timer: true,
+            timer_period_ms: period,
+            timer_aux: aux,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn lower_scheduled_fn(
+        &mut self,
+        prefix: &str,
+        short_name: &str,
+        params: &[ComposeParamIr],
+        body: &syn::Block,
+        mut desc: SystemDesc,
+    ) -> Result<(), CompileError> {
+        let name = if prefix.is_empty() {
+            short_name.into()
+        } else {
+            format!("{prefix}::{short_name}")
+        };
+        let mut fc = FnCompiler::new(self, None, false, ExprTy::Unit);
+        fc.module_path = prefix.into();
+        let mut env = ComposeEnv {
+            module_path: fc.module_path.clone(),
+            ..Default::default()
+        };
+        let mut enum_signature = String::new();
+        for param in params {
+            let pname = param.name.to_string();
+            if fc.bind_ecs_role(pname.clone(), &param.kind)? {
+                if matches!(param.kind, ComposeParamKind::Entity) && !desc.timer {
+                    return Err(invalid(
+                        "entity!() requires a contextual entity; systems can query Entity",
+                    ));
+                }
+                continue;
+            }
+            let i = usize::from(desc.init_param_count);
+            if i == desc.init_param_types.len() {
+                return Err(invalid(format!(
+                    "scheduled function `{name}` supports at most four installation parameters"
+                )));
+            }
+            match &param.kind {
+                ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty) => {
+                    let model_name = type_short_name(ty);
+                    let binding = if let Some(model) = fc.lowerer.models.get(&model_name) {
+                        desc.init_param_types[i] = INIT_MODEL_SLOT;
+                        desc.init_param_models[i] = u16::from(model.slot_index);
+                        ModelBinding::Local(model_name)
+                    } else {
+                        let import = fc.lowerer.ensure_host_model_import(&model_name);
+                        desc.init_param_types[i] = INIT_HOST_MODEL;
+                        desc.init_param_models[i] = import;
+                        ModelBinding::Host(model_name, import)
+                    };
+                    env.model_params.insert(pname, binding);
+                    fc.reserve_local()?;
+                }
+                ComposeParamKind::Plain(ty) => {
+                    let type_name = type_short_name(ty);
+                    let ty = fc.lowerer.resolve_expr_ty(&type_name);
+                    let (tag, index) = match ty {
+                        ExprTy::Bool => (ValTag::Bool, 0),
+                        ExprTy::I32 => (ValTag::I32, 0),
+                        ExprTy::U32 => (ValTag::U32, 0),
+                        ExprTy::Fixed => (ValTag::Fixed, 0),
+                        ExprTy::Color => (ValTag::Color, 0),
+                        ExprTy::ColorToken => (ValTag::BuiltinColorToken, 0),
+                        ExprTy::Dimension => (ValTag::Dimension, 0),
+                        ExprTy::Entity => (ValTag::Entity, 0),
+                        ExprTy::Enum(id) => {
+                            use core::fmt::Write;
+                            let meta = &fc.lowerer.enums[&type_name];
+                            if meta.has_payloads {
+                                return Err(invalid(
+                                    "scheduled enum parameters require a unit enum",
+                                ));
+                            }
+                            // The module-wide numeric enum ID can shift on reload.
+                            // Compare the declared variants before remapping its Val.
+                            let _ = write!(&mut enum_signature, "{i}:{type_name}");
+                            for (variant, (discriminant, _)) in &meta.variants {
+                                let _ = write!(&mut enum_signature, ":{variant}={discriminant}");
+                            }
+                            enum_signature.push(';');
+                            (ValTag::Enum, id)
+                        }
+                        ExprTy::Str => (ValTag::ConstStr, 0),
+                        _ => {
+                            return Err(invalid(format!(
+                                "unsupported installation type for `{pname}`"
+                            )));
+                        }
+                    };
+                    desc.init_param_types[i] = tag as u8;
+                    desc.init_param_models[i] = index;
+                    fc.alloc_local(pname, ty)?;
+                }
+                _ => {
+                    return Err(invalid(format!(
+                        "unsupported scheduled function parameter `{pname}`"
+                    )));
+                }
+            }
+            desc.init_param_count += 1;
+        }
+        fc.record_idle_requirements(body, &mut desc);
+        fc.compose_env = Some(env);
+        fc.compile_block_value(body)?;
+        fc.emit(Inst::op(Op::Return));
+        let locals = fc.local_count();
+        let code = fc.finish();
+        desc.fn_idx = self.add_function_checked(
+            &name,
+            FunctionFlags::NONE,
+            desc.init_param_count,
+            locals,
+            32,
+            code,
+        );
+        let signature = super::types::fnv1a64(enum_signature.as_bytes());
+        self.builder.add_system(&name, desc, signature);
+        self.capabilities = self.capabilities.union(CapabilityMask::ECS_SYSTEMS);
+        Ok(())
+    }
+}
+
+impl FnCompiler<'_> {
+    fn record_idle_requirements(&self, body: &syn::Block, desc: &mut SystemDesc) {
+        // Only skip when all top-level work is inside query loops. Taking
+        // the common requirements preserves independently populated queries.
+        let mut stmts = body.stmts.iter();
+        let query = |stmt: &syn::Stmt| -> Option<&QueryParamMeta> {
+            let syn::Stmt::Expr(Expr::ForLoop(loop_expr), _) = stmt else {
+                return None;
+            };
+            let receiver = match loop_expr.expr.as_ref() {
+                Expr::MethodCall(call)
+                    if (call.method == "iter" || call.method == "iter_mut")
+                        && call.args.is_empty() =>
+                {
+                    call.receiver.as_ref()
+                }
+                Expr::Reference(reference) => reference.expr.as_ref(),
+                expr => expr,
+            };
+            self.ecs.queries.get(&path_name(receiver)?)
+        };
+        let Some(first) = stmts.next().and_then(query) else {
+            return;
+        };
+        for component in &first.required {
+            if !stmts
+                .clone()
+                .all(|stmt| query(stmt).is_some_and(|q| q.required.contains(component)))
+            {
+                continue;
+            }
+            if let Some(builtin) = BuiltinComp::from_wire(component.0) {
+                if let Some(slot) = desc
+                    .required_builtins
+                    .get_mut(usize::from(desc.required_builtin_count))
+                {
+                    *slot = builtin as u8;
+                    desc.required_builtin_count += 1;
+                }
+            } else if let Some(slot) = desc
+                .required_locals
+                .get_mut(usize::from(desc.required_local_count))
+            {
+                *slot = component.0;
+                desc.required_local_count += 1;
+            }
+        }
     }
 }

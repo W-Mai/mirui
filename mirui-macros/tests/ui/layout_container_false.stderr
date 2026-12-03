@@ -1,4 +1,4 @@
-error: `container` only accepts `true`
+error: `container` only accepts static `true`
  --> tests/ui/layout_container_false.rs:9:30
   |
 9 |             View (container: false)

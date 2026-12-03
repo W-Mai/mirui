@@ -19,10 +19,102 @@ pub enum TimerScheduleIr {
 
 #[derive(Clone)]
 pub struct TimerFnIr {
+    pub exported: bool,
     pub name: Ident,
     pub schedule: TimerScheduleIr,
     pub params: Vec<ComposeParamIr>,
     pub body: Block,
+}
+
+/// Scheduling order of a system declaration.
+#[derive(Clone, Copy, Default)]
+#[repr(u8)]
+pub enum SystemSlot {
+    SimInput,
+    DeltaTime,
+    InteractionState,
+    Animation,
+    Timer,
+    ScrollInertia,
+    LazyList,
+    TabPages,
+    #[default]
+    Normal,
+    PreRender,
+}
+
+#[derive(Clone)]
+pub struct SystemFnIr {
+    pub name: Ident,
+    pub slot: SystemSlot,
+    pub exported: bool,
+    pub params: Vec<ComposeParamIr>,
+    pub body: Block,
+}
+
+#[derive(Default)]
+struct SystemArgs {
+    slot: Option<SystemSlot>,
+    exported: bool,
+}
+
+impl Parse for SystemArgs {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let mut args = Self::default();
+        while !input.is_empty() {
+            let key: Ident = input.parse()?;
+            if key == "export" {
+                parse_export(&key, &mut args.exported)?;
+            } else if key == "order" && args.slot.is_none() {
+                input.parse::<Token![=]>()?;
+                let slot: Ident = input.parse()?;
+                args.slot = Some(match slot.to_string().as_str() {
+                    "SimInput" => SystemSlot::SimInput,
+                    "DeltaTime" => SystemSlot::DeltaTime,
+                    "InteractionState" => SystemSlot::InteractionState,
+                    "Animation" => SystemSlot::Animation,
+                    "Timer" => SystemSlot::Timer,
+                    "ScrollInertia" => SystemSlot::ScrollInertia,
+                    "LazyList" => SystemSlot::LazyList,
+                    "TabPages" => SystemSlot::TabPages,
+                    "Normal" => SystemSlot::Normal,
+                    "PreRender" => SystemSlot::PreRender,
+                    _ => return Err(syn::Error::new(slot.span(), "unknown SystemSlot")),
+                });
+            } else {
+                return Err(syn::Error::new(
+                    key.span(),
+                    "unexpected or duplicate system argument",
+                ));
+            }
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
+            }
+        }
+        Ok(args)
+    }
+}
+
+fn parse_export(key: &Ident, exported: &mut bool) -> syn::Result<()> {
+    if core::mem::replace(exported, true) {
+        return Err(syn::Error::new(key.span(), "duplicate `export`"));
+    }
+    Ok(())
+}
+
+fn parse_system_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<SystemFnIr> {
+    let args = match &attr.meta {
+        Meta::Path(_) => SystemArgs::default(),
+        _ => attr.parse_args()?,
+    };
+    let function = parse_compose_fn(item_fn, args.exported)?;
+    Ok(SystemFnIr {
+        name: function.name,
+        slot: args.slot.unwrap_or_default(),
+        exported: args.exported,
+        params: function.params,
+        body: function.body,
+    })
 }
 
 /// Module-local component declaration with its original Rust field shape.
@@ -98,64 +190,83 @@ pub struct ModuleIr {
     pub models: Vec<ModelStructIr>,
     pub model_impls: Vec<ModelImplIr>,
     pub composes: Vec<ComposeFnIr>,
+    pub systems: Vec<SystemFnIr>,
     pub timers: Vec<TimerFnIr>,
     pub helper_fns: Vec<ItemFn>,
     pub submodules: Vec<syn::Ident>,
 }
 
-struct ParsedTimerArgs(TimerScheduleIr);
+struct ParsedTimerArgs {
+    schedule: TimerScheduleIr,
+    exported: bool,
+}
 
 impl Parse for ParsedTimerArgs {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let key: Ident = input.parse()?;
-        input.parse::<Token![=]>()?;
-        let schedule = match key.to_string().as_str() {
-            "after" => TimerScheduleIr::After(input.parse()?),
-            "every" => TimerScheduleIr::Every(input.parse()?),
-            "repeat" => {
-                let content;
-                syn::parenthesized!(content in input);
-                let count: Expr = content.parse()?;
-                content.parse::<Token![,]>()?;
-                let period: Expr = content.parse()?;
-                if !content.is_empty() {
-                    let _ = content.parse::<Token![,]>();
+        let mut schedule = None;
+        let mut exported = false;
+        while !input.is_empty() {
+            let key: Ident = input.parse()?;
+            if key == "export" {
+                parse_export(&key, &mut exported)?;
+            } else {
+                if schedule.is_some() {
+                    return Err(syn::Error::new(
+                        key.span(),
+                        "timer schedules are mutually exclusive",
+                    ));
                 }
-                TimerScheduleIr::Repeat { count, period }
+                input.parse::<Token![=]>()?;
+                schedule = Some(match key.to_string().as_str() {
+                    "after" => TimerScheduleIr::After(input.parse()?),
+                    "every" => TimerScheduleIr::Every(input.parse()?),
+                    "repeat" | "until" => {
+                        let content;
+                        syn::parenthesized!(content in input);
+                        let first: Expr = content.parse()?;
+                        content.parse::<Token![,]>()?;
+                        let period: Expr = content.parse()?;
+                        if !content.is_empty() {
+                            content.parse::<Token![,]>()?;
+                        }
+                        if !content.is_empty() {
+                            return Err(content.error("expected two timer schedule arguments"));
+                        }
+                        if key == "repeat" {
+                            TimerScheduleIr::Repeat {
+                                count: first,
+                                period,
+                            }
+                        } else {
+                            TimerScheduleIr::Until {
+                                deadline: first,
+                                period,
+                            }
+                        }
+                    }
+                    _ => return Err(syn::Error::new(key.span(), "unknown timer schedule")),
+                });
             }
-            "until" => {
-                let content;
-                syn::parenthesized!(content in input);
-                let deadline: Expr = content.parse()?;
-                content.parse::<Token![,]>()?;
-                let period: Expr = content.parse()?;
-                if !content.is_empty() {
-                    let _ = content.parse::<Token![,]>();
-                }
-                TimerScheduleIr::Until { deadline, period }
+            if !input.is_empty() {
+                input.parse::<Token![,]>()?;
             }
-            _ => {
-                return Err(syn::Error::new(
-                    key.span(),
-                    "unknown `#[timer]` schedule; expected `after`, `every`, `repeat`, or `until`",
-                ));
-            }
-        };
-        if !input.is_empty() {
-            let _ = input.parse::<Token![,]>();
         }
-        Ok(Self(schedule))
+        Ok(Self {
+            schedule: schedule.ok_or_else(|| input.error("expected a timer schedule"))?,
+            exported,
+        })
     }
 }
 
 fn parse_timer_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<TimerFnIr> {
-    let ParsedTimerArgs(schedule) = attr.parse_args()?;
-    let compose_like = parse_compose_fn(item_fn, false)?;
+    let ParsedTimerArgs { schedule, exported } = attr.parse_args()?;
+    let function = parse_compose_fn(item_fn, exported)?;
     Ok(TimerFnIr {
-        name: compose_like.name,
+        name: function.name,
         schedule,
-        params: compose_like.params,
-        body: compose_like.body,
+        exported,
+        params: function.params,
+        body: function.body,
     })
 }
 
@@ -242,6 +353,10 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                 } else if let Some(timer_attr) = item_fn.attrs.iter().find(|a| attr_is(a, "timer"))
                 {
                     module.timers.push(parse_timer_fn(timer_attr, item_fn)?);
+                } else if let Some(system_attr) =
+                    item_fn.attrs.iter().find(|a| attr_is(a, "system"))
+                {
+                    module.systems.push(parse_system_fn(system_attr, item_fn)?);
                 } else {
                     module.helper_fns.push(item_fn.clone());
                 }

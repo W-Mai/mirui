@@ -514,23 +514,123 @@ pub enum ExportKind {
     Model = 0,
     Compose = 1,
     Timer = 2,
+    System = 3,
 }
 
-/// Timer schedule modes packed into `ExportEntry::sig_hash` for `ExportKind::Timer`.
 pub const TIMER_MODE_AFTER: u8 = 0;
 pub const TIMER_MODE_EVERY: u8 = 1;
 pub const TIMER_MODE_REPEAT: u8 = 2;
 pub const TIMER_MODE_UNTIL: u8 = 3;
 
-pub const fn pack_timer_schedule(mode: u8, aux_param: u32, period_ms: u32) -> u64 {
-    ((mode as u64 & 0x0f) << 60) | (((aux_param & 0x0fff_ffff) as u64) << 32) | (period_ms as u64)
+/// Installation parameter tags that carry an index in the descriptor.
+pub const INIT_MODEL_SLOT: u8 = 0x80;
+pub const INIT_HOST_MODEL: u8 = 0x81;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SystemDesc {
+    pub name_str_idx: u16,
+    pub fn_idx: u16,
+    /// Scheduling slot, or schedule mode for a timer.
+    pub slot: u8,
+    pub exported: bool,
+    pub timer: bool,
+    pub init_param_count: u8,
+    pub init_param_types: [u8; 4],
+    /// Model or import index, or the enum type ID for an enum parameter.
+    pub init_param_models: [u16; 4],
+    pub required_builtin_count: u8,
+    pub required_builtins: [u8; 8],
+    pub required_local_count: u8,
+    pub required_locals: [u16; 8],
+    pub timer_period_ms: u32,
+    pub timer_aux: u32,
 }
 
-pub const fn unpack_timer_schedule(sig_hash: u64) -> (u8, u32, u32) {
-    let mode = ((sig_hash >> 60) & 0x0f) as u8;
-    let aux_param = ((sig_hash >> 32) & 0x0fff_ffff) as u32;
-    let period_ms = (sig_hash & 0xffff_ffff) as u32;
-    (mode, aux_param, period_ms)
+impl SystemDesc {
+    const LEN: usize = 53;
+
+    pub fn system_slot(self) -> Option<mirui::ecs::SystemSlot> {
+        use mirui::ecs::SystemSlot::*;
+        if self.timer {
+            return None;
+        }
+        [
+            SimInput,
+            DeltaTime,
+            InteractionState,
+            Animation,
+            Timer,
+            ScrollInertia,
+            LazyList,
+            TabPages,
+            Normal,
+            PreRender,
+        ]
+        .get(usize::from(self.slot))
+        .copied()
+    }
+
+    fn encode(self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.name_str_idx.to_le_bytes());
+        out.extend_from_slice(&self.fn_idx.to_le_bytes());
+        out.push(self.slot);
+        out.push(u8::from(self.exported) | (u8::from(self.timer) << 1));
+        out.push(self.init_param_count);
+        out.extend_from_slice(&self.init_param_types);
+        for model in self.init_param_models {
+            out.extend_from_slice(&model.to_le_bytes());
+        }
+        out.push(self.required_builtin_count);
+        out.extend_from_slice(&self.required_builtins);
+        out.push(self.required_local_count);
+        for local in self.required_locals {
+            out.extend_from_slice(&local.to_le_bytes());
+        }
+        out.extend_from_slice(&self.timer_period_ms.to_le_bytes());
+        out.extend_from_slice(&self.timer_aux.to_le_bytes());
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let flags = bytes[5];
+        if flags & !3 != 0 {
+            return None;
+        }
+        let read_array = |off| read_u16(bytes, off).unwrap_or_default();
+        Some(Self {
+            name_str_idx: read_u16(bytes, 0)?,
+            fn_idx: read_u16(bytes, 2)?,
+            slot: bytes[4],
+            exported: flags & 1 != 0,
+            timer: flags & 2 != 0,
+            init_param_count: bytes[6],
+            init_param_types: bytes[7..11].try_into().ok()?,
+            init_param_models: core::array::from_fn(|i| read_array(11 + i * 2)),
+            required_builtin_count: bytes[19],
+            required_builtins: bytes[20..28].try_into().ok()?,
+            required_local_count: bytes[28],
+            required_locals: core::array::from_fn(|i| read_array(29 + i * 2)),
+            timer_period_ms: read_u32(bytes, 45)?,
+            timer_aux: read_u32(bytes, 49)?,
+        })
+    }
+
+    pub fn scalar_param(tag: u8) -> bool {
+        matches!(
+            ValTag::from_u8(tag),
+            Some(
+                ValTag::Bool
+                    | ValTag::I32
+                    | ValTag::U32
+                    | ValTag::Fixed
+                    | ValTag::Color
+                    | ValTag::BuiltinColorToken
+                    | ValTag::Dimension
+                    | ValTag::Enum
+                    | ValTag::ConstStr
+                    | ValTag::Entity
+            )
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -846,9 +946,17 @@ impl<'a> ModuleView<'a> {
         self.iter_components().nth(usize::from(type_id))
     }
 
-    /// Count system declarations in the reserved systems section.
+    /// Count system and timer declarations.
     pub fn system_count(self) -> u16 {
         read_u16(self.systems, 0).unwrap_or(0)
+    }
+
+    pub fn get_system(self, index: u16) -> Option<SystemDesc> {
+        if index >= self.system_count() {
+            return None;
+        }
+        let start = 2 + usize::from(index) * SystemDesc::LEN;
+        SystemDesc::decode(self.systems.get(start..start + SystemDesc::LEN)?)
     }
 }
 
@@ -1009,6 +1117,7 @@ impl<'a> ModuleView<'a> {
             0 => ExportKind::Model,
             1 => ExportKind::Compose,
             2 => ExportKind::Timer,
+            3 => ExportKind::System,
             _ => return None,
         };
         Some(ExportEntry {
@@ -1992,8 +2101,10 @@ pub fn verify_module<'a>(
     if view.system_count() > limits.max_systems {
         return Err(VerifyError::LimitExceeded("systems"));
     }
-    if !systems.is_empty() && systems != [0, 0] {
-        return Err(VerifyError::InvalidSectionTable);
+    if !systems.is_empty()
+        && systems.len() != 2 + usize::from(view.system_count()) * SystemDesc::LEN
+    {
+        return Err(VerifyError::Truncated);
     }
     let component_count = view.component_count();
     if component_count >= crate::ecs_bridge::BUILTIN_COMP_BIT {
@@ -2223,6 +2334,60 @@ pub fn verify_module<'a>(
         required_caps = required_caps.union(CapabilityMask::UI_TREE);
     }
 
+    for i in 0..view.system_count() {
+        use crate::ecs_bridge::{BUILTIN_COMP_BIT, BuiltinComp};
+        let invalid = VerifyError::InvalidSystem { index: i };
+        let desc = view.get_system(i).ok_or(invalid)?;
+        let function = view.get_function(desc.fn_idx).ok_or(invalid)?;
+        if view.get_str(desc.name_str_idx).is_none()
+            || desc.init_param_count > 4
+            || function.arity != desc.init_param_count
+            || desc.required_builtin_count > 8
+            || desc.required_local_count > 8
+            || (desc.timer
+                && (desc.slot > TIMER_MODE_UNTIL
+                    || (desc.slot == TIMER_MODE_REPEAT && desc.timer_aux == 0)))
+            || (!desc.timer && desc.system_slot().is_none())
+        {
+            return Err(invalid);
+        }
+        for n in 0..usize::from(desc.init_param_count) {
+            let idx = desc.init_param_models[n];
+            let valid = match desc.init_param_types[n] {
+                INIT_MODEL_SLOT => idx < model_count,
+                INIT_HOST_MODEL => view
+                    .get_import(idx)
+                    .is_some_and(|import| import.kind == ImportKind::HostModel),
+                tag => SystemDesc::scalar_param(tag),
+            };
+            if !valid {
+                return Err(invalid);
+            }
+        }
+        if desc.required_builtins[..usize::from(desc.required_builtin_count)]
+            .iter()
+            .any(|&id| BuiltinComp::from_wire(BUILTIN_COMP_BIT | u16::from(id)).is_none())
+            || desc.required_locals[..usize::from(desc.required_local_count)]
+                .iter()
+                .any(|&id| id >= component_count)
+        {
+            return Err(invalid);
+        }
+        let kind = if desc.timer {
+            ExportKind::Timer
+        } else {
+            ExportKind::System
+        };
+        let matching = (0..view.export_count())
+            .filter_map(|i| view.get_export(i))
+            .filter(|export| export.kind == kind && export.target_idx == i)
+            .count();
+        if matching != usize::from(desc.exported) {
+            return Err(invalid);
+        }
+        required_caps = required_caps.union(CapabilityMask::ECS_SYSTEMS);
+    }
+
     // Validate Exports now that fn_count and model_count are known.
     let export_count = view.export_count();
     for i in 0..export_count {
@@ -2247,12 +2412,12 @@ pub fn verify_module<'a>(
                 }
                 required_caps = required_caps.union(CapabilityMask::UI_TREE);
             }
-            ExportKind::Timer => {
-                if exp.target_idx >= fn_count {
-                    return Err(VerifyError::InvalidExport { index: i });
-                }
-                let (mode, _, _) = unpack_timer_schedule(exp.sig_hash);
-                if mode > TIMER_MODE_UNTIL {
+            ExportKind::Timer | ExportKind::System => {
+                if !view.get_system(exp.target_idx).is_some_and(|desc| {
+                    desc.exported
+                        && desc.name_str_idx == exp.name_str_idx
+                        && desc.timer == (exp.kind == ExportKind::Timer)
+                }) {
                     return Err(VerifyError::InvalidExport { index: i });
                 }
             }
@@ -3126,6 +3291,7 @@ pub struct ModuleBuilder {
     const_blobs: Vec<u8>,
     models: Vec<ModelSchema>,
     components: Vec<(u16, Vec<ComponentFieldSchema>)>,
+    systems: Vec<SystemDesc>,
     functions: Vec<(FunctionHeader, Vec<Inst>)>,
     imports: Vec<ImportEntry>,
     exports: Vec<ExportEntry>,
@@ -3144,6 +3310,7 @@ impl Default for ModuleBuilder {
             const_blobs: Vec::new(),
             models: Vec::new(),
             components: Vec::new(),
+            systems: Vec::new(),
             functions: Vec::new(),
             imports: Vec::new(),
             exports: Vec::new(),
@@ -3349,6 +3516,22 @@ impl ModuleBuilder {
         idx
     }
 
+    pub fn add_system(&mut self, name: &str, mut desc: SystemDesc, signature: u64) -> u16 {
+        desc.name_str_idx = self.add_str(name);
+        let idx = self.systems.len() as u16;
+        if desc.exported {
+            let kind = if desc.timer {
+                ExportKind::Timer
+            } else {
+                ExportKind::System
+            };
+            self.add_export(kind, name, idx, signature);
+        }
+        self.systems.push(desc);
+        self.capabilities = self.capabilities.union(CapabilityMask::ECS_SYSTEMS);
+        idx
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let strings_sec = self.encode_strings();
         let const_sec = self.encode_consts();
@@ -3360,6 +3543,11 @@ impl ModuleBuilder {
         let bp_sec = self.encode_blueprints();
         let assets_sec = self.encode_bundle_assets();
         let components_sec = self.encode_components();
+        let mut systems_sec = Vec::with_capacity(2 + self.systems.len() * SystemDesc::LEN);
+        systems_sec.extend_from_slice(&(self.systems.len() as u16).to_le_bytes());
+        for desc in &self.systems {
+            desc.encode(&mut systems_sec);
+        }
 
         let sections = [
             (SectionKind::Strings, strings_sec.as_slice()),
@@ -3373,7 +3561,7 @@ impl ModuleBuilder {
             (SectionKind::Blueprints, &bp_sec),
             (SectionKind::BundleAssets, &assets_sec),
             (SectionKind::Components, &components_sec),
-            (SectionKind::Systems, &[0, 0]),
+            (SectionKind::Systems, &systems_sec),
             (SectionKind::ConstBlobs, &self.const_blobs),
         ];
 
@@ -4211,10 +4399,46 @@ mod local_component_format_tests {
         builder
     }
 
+    fn scheduled_builder() -> ModuleBuilder {
+        let mut builder = component_builder();
+        let fn_idx = builder.add_function(
+            "update",
+            FunctionFlags::NONE,
+            0,
+            0,
+            1,
+            vec![Inst::op(Op::PushUnit), Inst::op(Op::Return)],
+        );
+        builder.add_system(
+            "update",
+            SystemDesc {
+                fn_idx,
+                slot: 3,
+                exported: true,
+                required_local_count: 1,
+                ..SystemDesc::default()
+            },
+            0,
+        );
+        builder.add_system(
+            "timer",
+            SystemDesc {
+                fn_idx,
+                slot: TIMER_MODE_REPEAT,
+                exported: true,
+                timer: true,
+                timer_period_ms: 32,
+                timer_aux: u32::MAX,
+                ..SystemDesc::default()
+            },
+            0,
+        );
+        builder
+    }
+
     #[test]
     fn pack_keeps_components_and_systems() {
-        let builder = component_builder();
-        let original = builder.encode();
+        let original = scheduled_builder().encode();
         let before = verify_module(&original, &VerifyLimits::default()).unwrap();
         let unchecked = verify_module_unchecked_slice(&original);
         assert_eq!(unchecked.components, before.components);
@@ -4228,7 +4452,56 @@ mod local_component_format_tests {
         assert_eq!(after.bundle_asset_count(), 1);
         assert_eq!(before.components, after.components);
         assert_eq!(before.systems, after.systems);
-        assert_eq!(after.systems, [0, 0]);
+        assert_eq!(after.system_count(), 2);
+        assert_eq!(
+            after.get_system(0).unwrap().system_slot(),
+            Some(mirui::ecs::SystemSlot::Animation)
+        );
+        assert_eq!(after.get_system(1).unwrap().timer_aux, u32::MAX);
+        assert_eq!(after.get_export(1).unwrap().kind, ExportKind::Timer);
+    }
+
+    #[test]
+    fn verifier_rejects_invalid_scheduled_metadata_and_truncation() {
+        let limits = VerifyLimits::default();
+        for mutate in [
+            |desc: &mut SystemDesc| desc.fn_idx = u16::MAX,
+            |desc: &mut SystemDesc| desc.slot = u8::MAX,
+            |desc: &mut SystemDesc| desc.init_param_count = 5,
+            |desc: &mut SystemDesc| desc.required_locals[0] = 1,
+            |desc: &mut SystemDesc| {
+                desc.required_builtin_count = 1;
+                desc.required_builtins[0] = u8::MAX;
+            },
+            |desc: &mut SystemDesc| desc.name_str_idx = u16::MAX,
+        ] {
+            let mut builder = scheduled_builder();
+            mutate(&mut builder.systems[0]);
+            assert!(matches!(
+                verify_module(&builder.encode(), &limits),
+                Err(VerifyError::InvalidSystem { index: 0 })
+            ));
+        }
+        let mut builder = scheduled_builder();
+        builder.exports[0].name_str_idx = builder.add_str("wrong");
+        assert!(matches!(
+            verify_module(&builder.encode(), &limits),
+            Err(VerifyError::InvalidExport { index: 0 })
+        ));
+
+        let original = scheduled_builder().encode();
+        let directory = MRVM_HEADER_LEN + 11 * SECTION_ENTRY_LEN;
+        for len in 1..(2 + 2 * SystemDesc::LEN) {
+            let mut bytes = original.clone();
+            bytes[directory + 8..directory + 12].copy_from_slice(&(len as u32).to_le_bytes());
+            let payload_end = bytes.len() - 4;
+            let checksum = crc32_ieee(&bytes[..payload_end]);
+            bytes[payload_end..].copy_from_slice(&checksum.to_le_bytes());
+            assert!(
+                matches!(verify_module(&bytes, &limits), Err(VerifyError::Truncated)),
+                "descriptor prefix {len}"
+            );
+        }
     }
 
     #[test]

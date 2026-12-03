@@ -25,7 +25,7 @@ fn once(timer: entity!(), commands: commands!()) {
     commands.insert(timer, Marker);
 }
 
-#[timer(every = 20)]
+#[timer(every = 20, export)]
 fn periodic(counter: model!(Counter), timer: entity!(), commands: commands!()) {
     counter.advance();
     commands.remove::<Marker>(timer);
@@ -41,7 +41,7 @@ mod nested {
     }
 }
 
-#[timer(repeat = (3, 30))]
+#[timer(repeat = (3, 30), export)]
 fn bounded_count() {}
 
 #[timer(until = (120, 40))]

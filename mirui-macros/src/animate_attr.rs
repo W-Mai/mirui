@@ -14,8 +14,18 @@ struct AnimateArgs {
 impl Parse for AnimateArgs {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         let mut component = None;
+        let mut exported = false;
         while !input.is_empty() {
             let key = input.parse::<Ident>()?;
+            if key == "export" {
+                if core::mem::replace(&mut exported, true) {
+                    return Err(syn::Error::new(key.span(), "duplicate `export`"));
+                }
+                if !input.is_empty() {
+                    input.parse::<Token![,]>()?;
+                }
+                continue;
+            }
             input.parse::<Token![=]>()?;
             match key.to_string().as_str() {
                 "component" => {
@@ -399,5 +409,17 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("generated motion component"));
+    }
+}
+
+#[cfg(test)]
+mod export_arg_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_bare_export_in_either_position() {
+        assert!(syn::parse_str::<AnimateArgs>("export, component = Comp").is_ok());
+        assert!(syn::parse_str::<AnimateArgs>("component = Comp, export").is_ok());
+        assert!(syn::parse_str::<AnimateArgs>("component = Comp, export, export").is_err());
     }
 }

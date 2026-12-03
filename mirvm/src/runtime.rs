@@ -349,7 +349,6 @@ pub(crate) struct LoadedModule {
     pub(crate) namespace: String,
     pub(crate) module: Module,
     pub(crate) model_slots: Vec<ModelSlotId>,
-    timer_entities: Vec<Entity>,
     app_listeners: Vec<(Entity, ListenerId)>,
     assets: ScopedAssets,
 }
@@ -1170,8 +1169,16 @@ impl VmRuntime {
         self
     }
 
+    pub(crate) fn module_position(&self, id: ModuleId) -> Option<usize> {
+        self.modules.binary_search_by_key(&id.0, |m| m.id.0).ok()
+    }
+
+    pub(crate) fn module_at(&self, position: usize) -> Option<&LoadedModule> {
+        self.modules.get(position)
+    }
+
     pub(crate) fn get_module(&self, id: ModuleId) -> Option<&LoadedModule> {
-        self.modules.iter().find(|m| m.id == id)
+        self.module_at(self.module_position(id)?)
     }
 
     pub fn get_model_slot(&self, id: ModelSlotId) -> Option<&DynamicModelSlot> {
@@ -1222,7 +1229,7 @@ impl VmRuntime {
         }
     }
 
-    fn with_runtime_checked<R>(
+    pub(crate) fn with_runtime_checked<R>(
         world: &mut World,
         install_if_missing: bool,
         f: impl FnOnce(&mut VmRuntime, &mut World) -> Result<R, VmError>,
@@ -1593,16 +1600,12 @@ impl VmRuntime {
             }
         }
 
-        let default_model_slot = model_slots.first().copied();
-        let timer_entities = install_module_timers(world, view, id, default_model_slot);
-
         self.modules.push(LoadedModule {
             revision: 1,
             id,
             namespace,
             module,
             model_slots,
-            timer_entities,
             app_listeners: Vec::new(),
             assets,
         });
@@ -1774,20 +1777,11 @@ impl VmRuntime {
                     .register_module_compose(&new_namespace, ename, module_id);
             }
         }
-        let old_timers = core::mem::take(&mut self.modules[mod_pos].timer_entities);
-        for timer_e in old_timers {
-            if world.is_alive(timer_e) {
-                world.despawn(timer_e);
-            }
-        }
-        let default_model_slot = updated_slots.first().copied();
-        let new_timers = install_module_timers(world, new_view, module_id, default_model_slot);
         let old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
         self.modules[mod_pos].namespace = new_namespace;
         self.modules[mod_pos].module = new_module;
         self.modules[mod_pos].revision = self.modules[mod_pos].revision.wrapping_add(1);
         self.modules[mod_pos].model_slots = updated_slots;
-        self.modules[mod_pos].timer_entities = new_timers;
         let mut old_assets = old_assets;
         old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
 
@@ -1983,13 +1977,7 @@ impl VmRuntime {
         args: &[Val],
         ctx: ExecContext,
     ) -> Result<Val, VmError> {
-        self.scratch.clear();
-        self.arena.reset();
-        let mut fuel = self.fuel_budget;
-        self.discard_staged_commands();
-        self.ecs_call_active = true;
-        let result = exec_function(self, world, module_id, fn_id.0, args, ctx, &mut fuel, 0);
-        self.ecs_call_active = false;
+        let result = self.run_staged(world, module_id, fn_id, args, ctx);
         match result {
             Ok(value) => {
                 self.flush_staged_commands_direct(world)?;
@@ -2000,6 +1988,28 @@ impl VmRuntime {
                 Err(error)
             }
         }
+    }
+
+    pub(crate) fn run_staged(
+        &mut self,
+        world: &mut World,
+        module_id: ModuleId,
+        fn_id: FnId,
+        args: &[Val],
+        ctx: ExecContext,
+    ) -> Result<Val, VmError> {
+        self.scratch.clear();
+        self.arena.reset();
+        let mut fuel = self.fuel_budget;
+        self.discard_staged_commands();
+        self.ecs_call_active = true;
+        let result = exec_function(self, world, module_id, fn_id.0, args, ctx, &mut fuel, 0);
+        self.ecs_call_active = false;
+        result
+    }
+
+    pub(crate) fn has_staged_commands(&self) -> bool {
+        !self.staged_commands.is_empty()
     }
 
     fn unmount_inner(&mut self, world: &mut World, mount_id: MountId) -> bool {
@@ -2041,11 +2051,6 @@ impl VmRuntime {
         let mut loaded = self.modules.remove(pos);
         for (_, lid) in loaded.app_listeners.drain(..) {
             let _ = remove_event_listener(world, lid);
-        }
-        for timer_e in loaded.timer_entities.drain(..) {
-            if world.is_alive(timer_e) {
-                world.despawn(timer_e);
-            }
         }
         for slot_id in &loaded.model_slots {
             if let Some(slot) = self.model_slots.get_mut(slot_id.0 as usize) {
@@ -3642,6 +3647,15 @@ fn invalidate_image_token(world: &mut World, token: &str) {
 /// For managed dynamic loading, host bridges, and file watching, install
 /// [`crate::ModuleResourcesPlugin`].
 pub trait MirvmAppExt {
+    fn module_system(
+        &mut self,
+        spec: impl Into<crate::SystemExtractSpec>,
+    ) -> Result<mirui::ecs::System, VmError>;
+    fn module_timer(
+        &mut self,
+        spec: impl Into<crate::SystemExtractSpec>,
+    ) -> Result<mirui::core::timer::Timer, VmError>;
+
     fn instantiate_module(&mut self, module: &Module) -> Result<ModuleId, VmError>;
     fn reload_module(&mut self, module_id: ModuleId, new_module: &Module) -> Result<(), VmError>;
     fn unload_module(&mut self, module_id: ModuleId) -> bool;
@@ -3667,6 +3681,20 @@ pub trait MirvmAppExt {
 }
 
 impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
+    fn module_system(
+        &mut self,
+        spec: impl Into<crate::SystemExtractSpec>,
+    ) -> Result<mirui::ecs::System, VmError> {
+        VmRuntime::module_system(&mut self.world, spec)
+    }
+
+    fn module_timer(
+        &mut self,
+        spec: impl Into<crate::SystemExtractSpec>,
+    ) -> Result<mirui::core::timer::Timer, VmError> {
+        VmRuntime::module_timer(&mut self.world, spec)
+    }
+
     fn instantiate_module(&mut self, module: &Module) -> Result<ModuleId, VmError> {
         VmRuntime::instantiate_module(&mut self.world, module)
     }
@@ -3733,55 +3761,6 @@ fn clamp_utf8_len(s: &str, max_bytes: usize) -> usize {
         end -= 1;
     }
     end
-}
-
-fn install_module_timers(
-    world: &mut World,
-    view: ModuleView<'_>,
-    module_id: ModuleId,
-    default_model_slot: Option<ModelSlotId>,
-) -> Vec<Entity> {
-    use crate::format::{
-        ExportKind, TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
-        unpack_timer_schedule,
-    };
-    use mirui::__macro_support::{TimerSchedule, install_world_timer};
-
-    let mut installed = Vec::new();
-    for i in 0..view.export_count() {
-        let Some(exp) = view.get_export(i) else {
-            continue;
-        };
-        if exp.kind != ExportKind::Timer {
-            continue;
-        }
-        let (mode, aux_param, period_ms) = unpack_timer_schedule(exp.sig_hash);
-        let schedule = match mode {
-            TIMER_MODE_AFTER => TimerSchedule::after(period_ms),
-            TIMER_MODE_EVERY => TimerSchedule::every(period_ms),
-            TIMER_MODE_REPEAT => TimerSchedule::repeat(aux_param.max(1), period_ms),
-            TIMER_MODE_UNTIL => TimerSchedule::until(aux_param, period_ms),
-            _ => continue,
-        };
-        let fn_id = FnId(exp.target_idx);
-        let timer_entity = install_world_timer(world, schedule, move |world, timer_e| {
-            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
-                let ctx = ExecContext {
-                    layout_values: [Fixed::ZERO; 4],
-                    event_fields: [Val::UNIT; 4],
-                    compose_args: [Val::UNIT; 8],
-                    self_entity: Some(timer_e),
-                    default_model_slot,
-                };
-                let _ = rt.call_inner(world, module_id, fn_id, &[], ctx);
-                Ok(())
-            });
-            install_pending_effects(world);
-            mirui::core::reactive::flush_signal_dirty(world);
-        });
-        installed.push(timer_entity);
-    }
-    installed
 }
 
 #[cfg(test)]

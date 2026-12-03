@@ -35,7 +35,7 @@ mod nested {
         5
     }
 
-    #[system(expect = self::Active)]
+    #[system(order = Animation, expect = self::Active, export)]
     #[doc = "A relative-path system."]
     #[allow(clippy::let_and_return)]
     #[cfg_attr(all(), cfg(all()), doc = "A typed system callback.", inline)]
@@ -54,7 +54,7 @@ mod nested {
         }
     }
 
-    #[system]
+    #[system(export)]
     #[cfg(any())]
     pub fn disabled() {
         unresolved_when_enabled();

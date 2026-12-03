@@ -105,6 +105,7 @@ pub struct ModuleMeta {
     pub composes: Vec<String>,
     pub models: Vec<String>,
     pub timer_count: u16,
+    pub system_count: u16,
     pub bundle_asset_count: u16,
 }
 
@@ -117,13 +118,17 @@ impl ModuleMeta {
             composes: Vec::new(),
             models: Vec::new(),
             timer_count: 0,
+            system_count: 0,
             bundle_asset_count: 0,
         }
     }
 
     pub fn from_view(view: ModuleView<'_>) -> Self {
         let mut composes = Vec::new();
-        let mut timer_count = 0u16;
+        let timer_count = (0..view.system_count())
+            .filter_map(|i| view.get_system(i))
+            .filter(|desc| desc.timer)
+            .count() as u16;
         for i in 0..view.export_count() {
             if let Some(exp) = view.get_export(i) {
                 match exp.kind {
@@ -132,10 +137,7 @@ impl ModuleMeta {
                             composes.push(String::from(name));
                         }
                     }
-                    ExportKind::Timer => {
-                        timer_count = timer_count.saturating_add(1);
-                    }
-                    ExportKind::Model => {}
+                    ExportKind::Timer | ExportKind::System | ExportKind::Model => {}
                 }
             }
         }
@@ -152,6 +154,7 @@ impl ModuleMeta {
             composes,
             models,
             timer_count,
+            system_count: view.system_count() - timer_count,
             bundle_asset_count: view.bundle_asset_count(),
         }
     }
@@ -1497,6 +1500,9 @@ pub struct MountSpec {
 }
 
 impl MountSpec {
+    pub(crate) fn into_parts(self) -> (ComposeTarget, [Val; 8], u8) {
+        (self.target, self.args, self.arg_len)
+    }
     fn from_slice(target: ComposeTarget, slice: &[Val]) -> Self {
         let mut args = [Val::UNIT; 8];
         let len = slice.len().min(8);

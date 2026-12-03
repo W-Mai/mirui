@@ -21,6 +21,7 @@ pub enum VerifyError {
     InvalidUtf8 { string_index: u16 },
     InvalidConst { index: u16 },
     InvalidImport { index: u16 },
+    InvalidSystem { index: u16 },
     InvalidExport { index: u16 },
     InvalidFormatSpec { index: u16 },
     InvalidBundleAsset { index: u16 },
@@ -78,6 +79,9 @@ impl fmt::Display for VerifyError {
                 write!(f, "disallowed or malformed constant at index {index}")
             }
             Self::InvalidImport { index } => write!(f, "invalid import entry at index {index}"),
+            Self::InvalidSystem { index } => {
+                write!(f, "invalid system or timer descriptor {index}")
+            }
             Self::InvalidExport { index } => write!(f, "invalid export entry at index {index}"),
             Self::InvalidFormatSpec { index } => {
                 write!(f, "invalid format spec at index {index}")

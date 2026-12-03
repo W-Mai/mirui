@@ -17,6 +17,12 @@ use crate::val::{HandleKind, Val, ValTag};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModelSlotId(pub u32);
 
+impl crate::val::IntoVal for ModelSlotId {
+    fn into_val(self) -> Val {
+        Val::handle(crate::val::HandleKind::ModelSlot, self.0)
+    }
+}
+
 pub struct DynamicField {
     pub name: String,
     pub value: Val,

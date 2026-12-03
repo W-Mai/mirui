@@ -444,6 +444,20 @@ impl From<&System> for System {
 pub(crate) mod generated {
     use super::{CommandError, DeferredCommands, System, SystemAccess, World};
 
+    /// Construct an owner-bound system for a dynamic module.
+    pub fn dynamic_deferred_system(
+        name: &'static str,
+        slot: super::SystemSlot,
+        owner: &World,
+        run: alloc::rc::Rc<super::BoundDeferredCallback>,
+    ) -> System {
+        System {
+            callback: super::SystemCallback::BoundDeferred(run),
+            owner: Some(owner.id()),
+            ..System::deferred(name, slot.priority(), |_, _| Ok(()))
+        }
+    }
+
     /// # Safety
     ///
     /// `run` may access the whole [`World`]. The caller must ensure that any

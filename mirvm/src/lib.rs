@@ -23,6 +23,7 @@ pub mod model;
 pub mod package;
 pub mod resources;
 pub mod runtime;
+mod scheduled;
 pub mod val;
 
 pub use error::{VerifyError, VmError};
@@ -41,4 +42,5 @@ pub use runtime::{
     FnId, MirvmAppExt, ModuleId, MountId, VmComponentIndex, VmComponentInstance, VmFieldStorage,
     VmLocalComponents, VmRuntime,
 };
+pub use scheduled::SystemExtractSpec;
 pub use val::{IntoVal, Val};

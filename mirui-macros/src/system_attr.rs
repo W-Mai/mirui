@@ -20,8 +20,18 @@ impl Parse for SystemArgs {
         let mut name = None;
         let mut order = None;
         let mut expect = None;
+        let mut exported = false;
         while !input.is_empty() {
             let key = input.parse::<Ident>()?;
+            if key == "export" {
+                if core::mem::replace(&mut exported, true) {
+                    return Err(syn::Error::new(key.span(), "duplicate `export`"));
+                }
+                if !input.is_empty() {
+                    input.parse::<Token![,]>()?;
+                }
+                continue;
+            }
             input.parse::<Token![=]>()?;
             match key.to_string().as_str() {
                 "name" => {
@@ -500,5 +510,17 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(path.contains("expects a bare SystemSlot name"));
+    }
+}
+
+#[cfg(test)]
+mod export_arg_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_bare_export_in_either_position() {
+        assert!(syn::parse_str::<SystemArgs>("export, order = Animation").is_ok());
+        assert!(syn::parse_str::<SystemArgs>("order = Animation, export").is_ok());
+        assert!(syn::parse_str::<SystemArgs>("order = Animation, export, export").is_err());
     }
 }

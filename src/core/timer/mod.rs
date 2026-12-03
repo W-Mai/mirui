@@ -28,7 +28,11 @@ pub enum TimerMode {
 
 type StaticTimerCallback = for<'commands> fn(Entity, DeferredCommands<'commands>);
 type BoundTimerCallback = dyn for<'commands> Fn(Entity, DeferredCommands<'commands>);
-type WorldTimerCallback = dyn Fn(&mut World, Entity);
+type WorldTimerCallback = dyn for<'commands> Fn(
+    &mut World,
+    Entity,
+    DeferredCommands<'commands>,
+) -> Result<(), CommandError>;
 
 #[derive(Clone)]
 enum TimerCallback {
@@ -42,7 +46,7 @@ impl TimerCallback {
         match self {
             Self::Static(run) => run(entity, commands),
             Self::Bound(run) => run(entity, commands),
-            Self::WorldBound(_) => {}
+            Self::WorldBound(_) => debug_assert!(false, "world-bound timer needs a World"),
         }
     }
 }
@@ -219,19 +223,13 @@ pub(crate) mod generated {
         timer.require_model(model)
     }
 
-    /// Install a world-bound timer directly on `world` (used by `mirvm` dynamic `#[timer]` modules).
-    pub fn install_world_timer(
-        world: &mut super::World,
+    /// Construct an owner-bound timer for a dynamic module.
+    pub fn dynamic_world_timer(
         schedule: TimerSchedule,
-        run: impl Fn(&mut super::World, Entity) + 'static,
-    ) -> Entity {
-        let owner = world.id();
-        let timer = Timer::new(
-            schedule,
-            TimerCallback::WorldBound(Rc::new(run)),
-            Some(owner),
-        );
-        super::install(world, timer)
+        owner: &super::World,
+        run: Rc<super::WorldTimerCallback>,
+    ) -> Timer {
+        Timer::new(schedule, TimerCallback::WorldBound(run), Some(owner.id()))
     }
 }
 
@@ -273,17 +271,15 @@ impl TimerRuntime {
                 timer.callback.clone()
             };
 
+            let mut batch = self.commands.begin();
             let result = match &callback {
-                TimerCallback::WorldBound(run) => {
-                    run(world, entity);
+                TimerCallback::WorldBound(run) => run(world, entity, batch.commands()),
+                _ => {
+                    callback.invoke(entity, batch.commands());
                     Ok(())
                 }
-                _ => {
-                    let mut batch = self.commands.begin();
-                    callback.invoke(entity, batch.commands());
-                    batch.finish(world)
-                }
-            };
+            }
+            .and_then(|()| batch.finish(world));
             world.callback_completed();
 
             if let Some(timer) = world.get_mut::<Timer>(entity) {

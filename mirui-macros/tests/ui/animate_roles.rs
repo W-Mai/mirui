@@ -25,7 +25,7 @@ struct Marker;
 
 impl Component for Marker {}
 
-#[animate(component = AnimateTarget)]
+#[animate(component = AnimateTarget, export)]
 #[doc = "A typed motion component."]
 #[cfg_attr(all(), cfg(all()), doc = "Motion callback.", inline)]
 fn apply_target(

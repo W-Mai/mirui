@@ -1,0 +1,464 @@
+use alloc::borrow::Cow;
+use alloc::boxed::Box;
+use alloc::rc::Rc;
+use core::cell::Cell;
+
+use mirui::__macro_support::{
+    DeferredCommands, TimerSchedule, dynamic_deferred_system, dynamic_world_timer,
+};
+use mirui::core::timer::Timer;
+use mirui::ecs::{CommandCommitError, CommandError, DeferredOperation, Entity, System, World};
+
+use crate::ecs_bridge::{BUILTIN_COMP_BIT, BuiltinComp};
+use crate::exec::ExecContext;
+use crate::format::{
+    ExportKind, INIT_HOST_MODEL, INIT_MODEL_SLOT, ModuleView, SystemDesc, TIMER_MODE_AFTER,
+    TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
+};
+use crate::resources::sync_token_now;
+use crate::runtime::{LoadedModule, install_pending_effects};
+use crate::val::{HandleKind, ValTag};
+use crate::{ComposeTarget, FnId, ModuleId, MountSpec, Val, VmComponentIndex, VmError, VmRuntime};
+
+/// Export target and up to four installation-time arguments.
+///
+/// Accepts `(module_id, "export")`, `"token::export"`, and those targets with
+/// additional scalar arguments or a slice of VM values.
+#[derive(Clone, Debug)]
+pub struct SystemExtractSpec(MountSpec);
+
+impl<T> From<T> for SystemExtractSpec
+where
+    MountSpec: From<T>,
+{
+    fn from(spec: T) -> Self {
+        Self(MountSpec::from(spec))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Resolved {
+    desc: SystemDesc,
+    args: [Val; 4],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Schedule {
+    System(u8),
+    Timer { mode: u8, period: u32, aux: u32 },
+}
+
+impl Schedule {
+    fn from_desc(desc: SystemDesc) -> Self {
+        if desc.timer {
+            Self::Timer {
+                mode: desc.slot,
+                period: desc.timer_period_ms,
+                aux: desc.timer_aux,
+            }
+        } else {
+            Self::System(desc.slot)
+        }
+    }
+
+    fn timer(self) -> Option<TimerSchedule> {
+        let Self::Timer { mode, period, aux } = self else {
+            return None;
+        };
+        Some(match mode {
+            TIMER_MODE_AFTER => TimerSchedule::after(period),
+            TIMER_MODE_EVERY => TimerSchedule::every(period),
+            TIMER_MODE_REPEAT => TimerSchedule::repeat(aux, period),
+            TIMER_MODE_UNTIL => TimerSchedule::until(aux, period),
+            _ => return None,
+        })
+    }
+}
+
+fn lookup(
+    view: ModuleView<'_>,
+    name: &str,
+    kind: ExportKind,
+) -> Result<(SystemDesc, u64), VmError> {
+    let export = (0..view.export_count())
+        .filter_map(|i| view.get_export(i))
+        .find(|export| export.kind == kind && view.get_str(export.name_str_idx) == Some(name))
+        .ok_or(VmError::FunctionNotFound)?;
+    let desc = view
+        .get_system(export.target_idx)
+        .filter(|desc| desc.exported)
+        .ok_or(VmError::FunctionNotFound)?;
+    Ok((desc, export.sig_hash))
+}
+
+fn parameter_name(view: ModuleView<'_>, desc: SystemDesc, i: usize) -> Option<&str> {
+    let index = desc.init_param_models[i];
+    match desc.init_param_types[i] {
+        INIT_MODEL_SLOT => view
+            .iter_models()
+            .nth(usize::from(index))
+            .flatten()
+            .and_then(|model| view.get_str(model.name_str_idx)),
+        INIT_HOST_MODEL => view
+            .get_import(index)
+            .and_then(|import| view.get_str(import.name_str_idx)),
+        _ => None,
+    }
+}
+
+fn is_handle(arg: Val, kind: HandleKind) -> bool {
+    arg.tag == ValTag::Handle as u8 && arg.aux == kind as u8
+}
+
+fn resolve(
+    rt: &VmRuntime,
+    loaded: &LoadedModule,
+    desc: SystemDesc,
+    supplied: &[Val],
+    previous: Option<&DynamicBinding>,
+) -> Result<Resolved, VmError> {
+    let view = loaded.view();
+    let mut args = [Val::UNIT; 4];
+    let mut supplied = supplied.iter().copied().peekable();
+    for (i, arg) in args
+        .iter_mut()
+        .enumerate()
+        .take(usize::from(desc.init_param_count))
+    {
+        let index = desc.init_param_models[i];
+        let tag = desc.init_param_types[i];
+        let matches_signature = previous.is_none_or(|binding| {
+            tag == binding.init_types[i]
+                && parameter_name(view, desc, i) == binding.init_names[i].as_deref()
+        });
+        if !matches_signature {
+            return Err(VmError::TypeMismatch);
+        }
+        *arg = match tag {
+            INIT_MODEL_SLOT => {
+                let model = loaded
+                    .model_slots
+                    .get(usize::from(index))
+                    .ok_or(VmError::ModelSlotNotFound)?;
+                let expected = Val::handle(HandleKind::ModelSlot, model.0);
+                if supplied
+                    .peek()
+                    .is_some_and(|v| is_handle(*v, HandleKind::ModelSlot))
+                    && supplied.next() != Some(expected)
+                {
+                    return Err(VmError::ModelSlotNotFound);
+                }
+                expected
+            }
+            INIT_HOST_MODEL => {
+                let provided = supplied.next().ok_or(VmError::TypeMismatch)?;
+                let expected = Val::handle(HandleKind::HostModel, u32::from(index));
+                let name = parameter_name(view, desc, i).ok_or(VmError::TypeMismatch)?;
+                if !is_handle(provided, HandleKind::HostModel)
+                    || (previous.is_none() && provided != expected)
+                {
+                    return Err(VmError::TypeMismatch);
+                }
+                rt.registry
+                    .find_host_model(name)
+                    .ok_or(VmError::ImportNotLinked { index })?;
+                expected
+            }
+            _ => {
+                let provided = supplied
+                    .next()
+                    .filter(|v| v.tag == tag)
+                    .ok_or(VmError::TypeMismatch)?;
+                if tag == ValTag::ConstStr as u8 {
+                    if let Some(binding) = previous {
+                        let text = binding.init_strings[i]
+                            .as_deref()
+                            .ok_or(VmError::TypeMismatch)?;
+                        let index = (0..view.string_count())
+                            .find(|&idx| view.get_str(idx) == Some(text))
+                            .ok_or(VmError::TypeMismatch)?;
+                        *arg = Val::const_str(index);
+                        continue;
+                    }
+                    view.get_str(provided.flags).ok_or(VmError::TypeMismatch)?;
+                }
+                if tag == ValTag::Enum as u8 {
+                    if previous.is_none() && provided.flags != index {
+                        return Err(VmError::TypeMismatch);
+                    }
+                    Val::enum_val(index, provided.data)
+                } else {
+                    provided
+                }
+            }
+        };
+    }
+    if supplied.next().is_some()
+        || previous.is_some_and(|p| p.init_param_count != desc.init_param_count)
+    {
+        return Err(VmError::TypeMismatch);
+    }
+    Ok(Resolved { desc, args })
+}
+
+/// The binding shared by the native system and timer callback adapters.
+struct DynamicBinding {
+    module: ModuleId,
+    name: Cow<'static, str>,
+    kind: ExportKind,
+    schedule: Schedule,
+    supplied: [Val; 8],
+    supplied_len: u8,
+    init_param_count: u8,
+    init_types: [u8; 4],
+    init_names: [Option<Box<str>>; 4],
+    init_strings: [Option<Box<str>>; 4],
+    signature: u64,
+    module_position: Cell<Option<usize>>,
+    revision: Cell<u64>,
+    resolved: Cell<Option<Resolved>>,
+    faulted: Cell<bool>,
+}
+
+impl DynamicBinding {
+    fn extract(
+        world: &mut World,
+        spec: SystemExtractSpec,
+        kind: ExportKind,
+    ) -> Result<Self, VmError> {
+        let (target, supplied, supplied_len) = spec.0.into_parts();
+        if supplied_len > 4 {
+            return Err(VmError::TypeMismatch);
+        }
+        let (module, name) = match target {
+            ComposeTarget::Instance(module, name) => (module, name),
+            ComposeTarget::Named {
+                namespace: Some(token),
+                entry,
+            } => (
+                sync_token_now(world, &token).ok_or(VmError::ModuleNotFound)?,
+                entry,
+            ),
+            ComposeTarget::Named {
+                namespace: None, ..
+            } => return Err(VmError::ModuleNotFound),
+        };
+        let rt = world
+            .resource::<VmRuntime>()
+            .ok_or(VmError::ModuleNotFound)?;
+        let position = rt.module_position(module).ok_or(VmError::ModuleNotFound)?;
+        let loaded = rt.module_at(position).ok_or(VmError::ModuleNotFound)?;
+        let view = loaded.view();
+        let (desc, signature) = lookup(view, &name, kind)?;
+        let resolved = resolve(
+            rt,
+            loaded,
+            desc,
+            &supplied[..usize::from(supplied_len)],
+            None,
+        )?;
+        Ok(Self {
+            module,
+            name,
+            kind,
+            schedule: Schedule::from_desc(desc),
+            supplied,
+            supplied_len,
+            init_param_count: desc.init_param_count,
+            init_types: desc.init_param_types,
+            init_names: core::array::from_fn(|i| parameter_name(view, desc, i).map(Box::from)),
+            init_strings: resolved.args.map(|arg| {
+                if arg.tag == ValTag::ConstStr as u8 {
+                    view.get_str(arg.flags).map(Box::from)
+                } else {
+                    None
+                }
+            }),
+            signature,
+            module_position: Cell::new(Some(position)),
+            revision: Cell::new(loaded.revision),
+            resolved: Cell::new(Some(resolved)),
+            faulted: Cell::new(false),
+        })
+    }
+
+    fn rebind(&self, rt: &VmRuntime, loaded: &LoadedModule) {
+        self.revision.set(loaded.revision);
+        self.faulted.set(false);
+        let result = lookup(loaded.view(), &self.name, self.kind).and_then(|(desc, signature)| {
+            if signature != self.signature {
+                return Err(VmError::TypeMismatch);
+            }
+            resolve(
+                rt,
+                loaded,
+                desc,
+                &self.supplied[..usize::from(self.supplied_len)],
+                Some(self),
+            )
+        });
+        match result {
+            Ok(resolved) => {
+                if Schedule::from_desc(resolved.desc) != self.schedule {
+                    mirui::warn!(target: "mirvm::scheduler", "module {} export {} changed order or timer schedule; retaining installed schedule", self.module.0, self.name);
+                }
+                self.resolved.set(Some(resolved));
+            }
+            Err(error) => {
+                self.resolved.set(None);
+                mirui::warn!(target: "mirvm::scheduler", "module {} export {} could not rebind: {}", self.module.0, self.name, error);
+            }
+        }
+    }
+
+    fn idle(&self, world: &World, desc: SystemDesc) -> bool {
+        desc.required_builtins[..usize::from(desc.required_builtin_count)]
+            .iter()
+            .any(|&id| {
+                BuiltinComp::from_wire(BUILTIN_COMP_BIT | u16::from(id))
+                    .is_some_and(|component| !world.has_any_by_id(component.type_id()))
+            })
+            || desc.required_locals[..usize::from(desc.required_local_count)]
+                .iter()
+                .any(|&id| {
+                    world
+                        .resource::<VmComponentIndex>()
+                        .is_none_or(|index| index.count(self.module, id) == 0)
+                })
+    }
+
+    fn trap(&self, error: VmError) {
+        self.faulted.set(true);
+        mirui::warn!(target: "mirvm::scheduler", "module {} export {} faulted: {}", self.module.0, self.name, error);
+    }
+
+    fn tick(
+        self: &Rc<Self>,
+        world: &mut World,
+        entity: Option<Entity>,
+        mut commands: DeferredCommands<'_>,
+    ) {
+        let loaded = world.resource::<VmRuntime>().and_then(|rt| {
+            let position = self.module_position.get()?;
+            if let Some(loaded) = rt.module_at(position).filter(|m| m.id == self.module) {
+                return Some((rt, loaded));
+            }
+            // Only compaction on unload can invalidate a cached module position.
+            let updated = rt.module_position(self.module);
+            self.module_position.set(updated);
+            Some((rt, rt.module_at(updated?)?))
+        });
+        let Some((rt, loaded)) = loaded else {
+            if let Some(entity) = entity {
+                commands.despawn(entity);
+            }
+            return;
+        };
+        if self.revision.get() != loaded.revision {
+            self.rebind(rt, loaded);
+        }
+        let Some(resolved) = self.resolved.get().filter(|_| !self.faulted.get()) else {
+            return;
+        };
+        if self.idle(world, resolved.desc) {
+            return;
+        }
+        let result = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+            let ctx = ExecContext {
+                self_entity: entity,
+                ..ExecContext::default()
+            };
+            match rt.run_staged(
+                world,
+                self.module,
+                FnId(resolved.desc.fn_idx),
+                &resolved.args[..usize::from(resolved.desc.init_param_count)],
+                ctx,
+            ) {
+                Ok(_) => Ok(rt.has_staged_commands()),
+                Err(error) => {
+                    rt.discard_staged_commands();
+                    Err(error)
+                }
+            }
+        });
+        match result {
+            Ok(true) => commands.enqueue(CommitVmCommands(Rc::clone(self))),
+            Ok(false) => flush_reactive(world),
+            Err(error) => {
+                self.trap(error);
+                flush_reactive(world);
+            }
+        }
+    }
+}
+
+fn flush_reactive(world: &mut World) {
+    install_pending_effects(world);
+    mirui::core::reactive::flush_signal_dirty(world);
+}
+
+// Native command batches finish synchronously after each callback. Leave the
+// payloads in the runtime's reusable buffers until the native queue commits.
+struct CommitVmCommands(Rc<DynamicBinding>);
+
+impl DeferredOperation for CommitVmCommands {
+    fn apply(self, world: &mut World) -> Result<(), CommandCommitError> {
+        if let Err(error) = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+            rt.flush_staged_commands_direct(world)
+        }) {
+            self.0.trap(error);
+        }
+        flush_reactive(world);
+        Ok(())
+    }
+}
+
+impl VmRuntime {
+    /// Extract an exported VM system for installation with the native scheduler.
+    pub fn module_system(
+        world: &mut World,
+        spec: impl Into<SystemExtractSpec>,
+    ) -> Result<System, VmError> {
+        let binding = Rc::new(DynamicBinding::extract(
+            world,
+            spec.into(),
+            ExportKind::System,
+        )?);
+        let slot = binding
+            .resolved
+            .get()
+            .and_then(|r| r.desc.system_slot())
+            .ok_or(VmError::TypeMismatch)?;
+        Ok(dynamic_deferred_system(
+            "mirvm::system",
+            slot,
+            world,
+            Rc::new(move |world, commands| {
+                binding.tick(world, None, commands);
+                Ok::<(), CommandError>(())
+            }),
+        ))
+    }
+
+    /// Extract an exported VM timer for installation with the native timer scheduler.
+    pub fn module_timer(
+        world: &mut World,
+        spec: impl Into<SystemExtractSpec>,
+    ) -> Result<Timer, VmError> {
+        let binding = Rc::new(DynamicBinding::extract(
+            world,
+            spec.into(),
+            ExportKind::Timer,
+        )?);
+        let schedule = binding.schedule.timer().ok_or(VmError::TypeMismatch)?;
+        Ok(dynamic_world_timer(
+            schedule,
+            world,
+            Rc::new(move |world, entity, commands| {
+                binding.tick(world, Some(entity), commands);
+                Ok(())
+            }),
+        ))
+    }
+}

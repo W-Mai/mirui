@@ -193,7 +193,7 @@ pub mod __macro_support {
         BindingRole, OwnedEffects, effect_with_role, with_owned_effects,
     };
     pub use crate::core::timer::generated::{
-        TimerSchedule, bound_timer, install_world_timer, require_timer_model, static_timer,
+        TimerSchedule, bound_timer, dynamic_world_timer, require_timer_model, static_timer,
     };
     pub use crate::ecs::commands::{CommandCommitError, CommandError, DeferredCommands};
     pub use crate::ecs::query::system::QueryReadScope;
@@ -202,8 +202,8 @@ pub mod __macro_support {
     };
     pub use crate::ecs::system::access::{AccessError, SystemAccess};
     pub use crate::ecs::system::generated::{
-        bound_deferred_system, bound_system, deferred_system, require_same_owner, static_system,
-        with_metadata,
+        bound_deferred_system, bound_system, deferred_system, dynamic_deferred_system,
+        require_same_owner, static_system, with_metadata,
     };
     pub use crate::ecs::system::param::{
         OptionalRes, QueryParam, Res, ResMut, SystemParam, fetch_system_params,

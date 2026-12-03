@@ -2368,12 +2368,12 @@ fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
             }
         }
 
-        #[timer(every = 50)]
+        #[timer(every = 50, export)]
         fn heartbeat(state: model!(mut ClockState)) {
             state.tick();
         }
 
-        #[timer(repeat = (2, 30))]
+        #[timer(repeat = (2, 30), export)]
         fn startup_burst(state: model!(mut ClockState)) {
             state.burst();
         }
@@ -2399,6 +2399,11 @@ fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
         .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
         .expect("load");
     VmRuntime::mount(&mut app.world, root, mod_id, "clock_view", &[]).expect("mount");
+
+    let heartbeat = app.module_timer((mod_id, "heartbeat")).unwrap();
+    let burst = app.module_timer((mod_id, "startup_burst")).unwrap();
+    let heartbeat_entity = app.add_timer(heartbeat);
+    let burst_entity = app.add_timer(burst);
 
     // Step 0 arms timers at t = 0ms
     app.world
@@ -2440,13 +2445,15 @@ fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
     app.step();
     assert_eq!(text_of(&app.world, "clk_txt").as_deref(), Some("T=2 B=2"));
 
-    // Unload module -> timers despawned; advancing clock must not panic or resurrect timers
+    assert!(!app.world.has::<mirui::core::timer::Timer>(burst_entity));
     assert!(app.unload_module(mod_id));
+    assert!(app.world.is_alive(heartbeat_entity));
     app.world
         .resource_mut::<mirui::ecs::MonoClock>()
         .unwrap()
         .set_ns(200_000_000);
     app.step();
+    assert!(!app.world.is_alive(heartbeat_entity));
 }
 
 fn pack_mirx(mrvm: Vec<u8>) -> Vec<u8> {

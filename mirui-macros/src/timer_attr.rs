@@ -45,8 +45,18 @@ struct TimerArgs {
 impl Parse for TimerArgs {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         let mut schedule = None;
+        let mut exported = false;
         while !input.is_empty() {
             let key = input.parse::<Ident>()?;
+            if key == "export" {
+                if core::mem::replace(&mut exported, true) {
+                    return Err(syn::Error::new(key.span(), "duplicate `export`"));
+                }
+                if !input.is_empty() {
+                    input.parse::<Token![,]>()?;
+                }
+                continue;
+            }
             input.parse::<Token![=]>()?;
             if schedule.is_some() {
                 return Err(syn::Error::new(
@@ -546,5 +556,17 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(resource.contains("not available in `#[timer]`"));
+    }
+}
+
+#[cfg(test)]
+mod export_arg_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_bare_export_in_either_position() {
+        assert!(syn::parse_str::<TimerArgs>("export, every = 50").is_ok());
+        assert!(syn::parse_str::<TimerArgs>("every = 50, export").is_ok());
+        assert!(syn::parse_str::<TimerArgs>("every = 50, export, export").is_err());
     }
 }

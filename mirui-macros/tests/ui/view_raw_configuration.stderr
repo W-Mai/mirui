@@ -1,8 +1,13 @@
-error[E0599]: no method named `with_attach` found for struct `mirui::ui::View<Systems>` in the current scope
+error[E0624]: method `with_attach` is private
   --> tests/ui/view_raw_configuration.rs:15:26
    |
 15 |     let _ = tile::view().with_attach(attach);
-   |                          ^^^^^^^^^^^ method not found in `mirui::ui::View`
+   |                          ^^^^^^^^^^^ private method
+   |
+  ::: $WORKSPACE/src/ui/view.rs
+   |
+   |     pub(crate) fn with_attach(mut self, attach: fn(&mut crate::ui::UiScope<'_>)) -> Self {
+   |     ------------------------------------------------------------------------------------ private method defined here
 
 error[E0599]: no method named `with_filter` found for struct `mirui::ui::View<Systems>` in the current scope
   --> tests/ui/view_raw_configuration.rs:16:26

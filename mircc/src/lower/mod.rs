@@ -528,17 +528,28 @@ impl Lowerer {
             });
         }
 
-        // 7. Lower `#[timer(...)]` functions and export their packed schedules
+        for (prefix, system) in &program.systems {
+            self.lower_scheduled_fn(
+                prefix,
+                &system.name.to_string(),
+                &system.params,
+                &system.body,
+                mirvm::format::SystemDesc {
+                    slot: system.slot as u8,
+                    exported: system.exported,
+                    ..Default::default()
+                },
+            )?;
+        }
         for (prefix, timer) in &program.timers {
-            let short = timer.name.to_string();
-            let export_name = if prefix.is_empty() {
-                short
-            } else {
-                format!("{prefix}::{short}")
-            };
-            let (fn_idx, packed_schedule) = self.lower_timer_fn(&export_name, timer)?;
-            self.builder
-                .add_export(ExportKind::Timer, &export_name, fn_idx, packed_schedule);
+            let desc = self.timer_descriptor(timer)?;
+            self.lower_scheduled_fn(
+                prefix,
+                &timer.name.to_string(),
+                &timer.params,
+                &timer.body,
+                desc,
+            )?;
         }
 
         self.builder.set_capabilities(self.capabilities);
