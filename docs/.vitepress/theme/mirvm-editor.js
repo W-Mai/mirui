@@ -390,3 +390,104 @@ export function getMirvmCompletions(source, cursor, force = false) {
   if (!top.length) return null;
   return { from: cursor - prefix.length, to: cursor, items: top };
 }
+
+/**
+ * Apply a completion snippet at `[from, to]` in `source`, preserving the current
+ * line's leading indentation for every subsequent line of a multi-line snippet
+ * and placing the caret inside the snippet's primary edit slot.
+ */
+export function applyMirvmCompletion(source, from, to, insert) {
+  const lineStart = source.lastIndexOf('\n', from - 1) + 1;
+  const baseIndent = (source.slice(lineStart, from).match(/^[ \t]*/) || [''])[0];
+  const indented = insert.replace(/\n/g, `\n${baseIndent}`);
+  const value = source.slice(0, from) + indented + source.slice(to);
+
+  let caret = from + indented.length;
+  const blockNeedle = `{\n${baseIndent}    \n${baseIndent}}`;
+  const blockIdx = indented.indexOf(blockNeedle);
+  if (blockIdx >= 0) {
+    caret = from + blockIdx + 2 + baseIndent.length + 4;
+  } else if (indented.endsWith('""')) {
+    caret = from + indented.length - 1;
+  } else if (indented.endsWith('"")')) {
+    caret = from + indented.length - 2;
+  } else if (indented.endsWith(', )')) {
+    caret = from + indented.length - 1;
+  } else if (indented.endsWith('()')) {
+    caret = from + indented.length - 1;
+  }
+
+  return { value, caret, inserted: indented };
+}
+
+const MATCHING_CLOSE = { '{': '}', '(': ')', '[': ']' };
+const MATCHING_OPEN = { '}': '{', ')': '(', ']': '[' };
+
+/**
+ * Insert a newline at `[start, end]`, auto-indenting after `{`, `(`, `[` and
+ * splitting empty bracket pairs (`{}`, `()`, `[]`) so the closing delimiter aligns
+ * with the opening line's indentation.
+ */
+export function applyMirvmNewline(source, start, end) {
+  const lineStart = source.lastIndexOf('\n', start - 1) + 1;
+  const currentLine = source.slice(lineStart, start);
+  const indent = (currentLine.match(/^[ \t]*/) || [''])[0];
+  const openMatch = currentLine.match(/([{(\[])\s*$/);
+  const nextChar = source[end];
+
+  if (openMatch && MATCHING_CLOSE[openMatch[1]] === nextChar) {
+    const inner = `\n${indent}    `;
+    const insertion = `${inner}\n${indent}`;
+    return {
+      value: source.slice(0, start) + insertion + source.slice(end),
+      caret: start + inner.length,
+    };
+  }
+
+  const extra = openMatch ? '    ' : '';
+  const insertion = `\n${indent}${extra}`;
+  return {
+    value: source.slice(0, start) + insertion + source.slice(end),
+    caret: start + insertion.length,
+  };
+}
+
+/**
+ * Auto-dedent a closing bracket (`}`, `)`, `]`) typed on a whitespace-only line
+ * to align with its matching opening bracket's line indentation.
+ */
+export function applyMirvmClosingBracket(source, start, end, ch) {
+  const open = MATCHING_OPEN[ch];
+  if (!open || start !== end) return null;
+  const lineStart = source.lastIndexOf('\n', start - 1) + 1;
+  const beforeOnLine = source.slice(lineStart, start);
+  if (!/^[ \t]+$/.test(beforeOnLine)) return null;
+
+  let depth = 1;
+  let inStr = false;
+  for (let i = start - 1; i >= 0; i--) {
+    const c = source[i];
+    if (c === '"' && source[i - 1] !== '\\') {
+      inStr = !inStr;
+      continue;
+    }
+    if (inStr) continue;
+    if (c === ch) depth++;
+    else if (c === open) {
+      depth--;
+      if (depth === 0) {
+        const openLineStart = source.lastIndexOf('\n', i - 1) + 1;
+        const targetIndent = (source.slice(openLineStart, i).match(/^[ \t]*/) || [''])[0];
+        if (targetIndent.length < beforeOnLine.length) {
+          const insertion = `${targetIndent}${ch}`;
+          return {
+            value: source.slice(0, lineStart) + insertion + source.slice(end),
+            caret: lineStart + insertion.length,
+          };
+        }
+        return null;
+      }
+    }
+  }
+  return null;
+}

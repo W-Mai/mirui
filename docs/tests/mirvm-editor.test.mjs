@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test';
-import { getMirvmCompletions, highlightMirvmCode } from '../.vitepress/theme/mirvm-editor.js';
+import {
+  applyMirvmClosingBracket,
+  applyMirvmCompletion,
+  applyMirvmNewline,
+  getMirvmCompletions,
+  highlightMirvmCode,
+} from '../.vitepress/theme/mirvm-editor.js';
 
 test('highlightMirvmCode highlights Rust and mirui DSL tokens safely', () => {
   const html = highlightMirvmCode('#[model(export)]\npub fn panel() { ui! { Text(${ state.rpm() }) } } // note');
@@ -43,4 +49,58 @@ fn panel() {
   const memberLabels = memberRes?.items.map(i => i.label) ?? [];
   expect(memberLabels).toContain('rpm()');
   expect(memberLabels).toContain('rev(...)');
+});
+
+test('applyMirvmCompletion indents multi-line snippets to current line and positions caret', () => {
+  const src = '        Column (gap: 8) {\n            But\n        }';
+  const cursor = src.indexOf('But') + 3;
+  const comp = getMirvmCompletions(src, cursor);
+  const button = comp?.items.find(i => i.label === 'Button');
+  expect(button).toBeDefined();
+
+  const res = applyMirvmCompletion(src, comp.from, comp.to, button.insert);
+  expect(res.value).toBe(
+    '        Column (gap: 8) {\n'
+      + '            Button (frame: (96, 30), border_radius: 8, "Click") on Tap {\n'
+      + '                \n'
+      + '            }\n'
+      + '        }',
+  );
+  // Caret lands on the 16-space indented inner line before `\n            }`.
+  expect(res.value.slice(res.caret, res.caret + 14)).toBe('\n            }');
+
+  // `walk` inside nested indent aligns closing `}` to the same column.
+  const walkSrc = '            wa';
+  const walkComp = getMirvmCompletions(walkSrc, walkSrc.length);
+  const walk = walkComp?.items.find(i => i.label === 'walk');
+  expect(walk).toBeDefined();
+  const walkRes = applyMirvmCompletion(walkSrc, walkComp.from, walkComp.to, walk.insert);
+  expect(walkRes.value).toBe('            walk 0..8 with idx {\n                \n            }');
+  expect(walkRes.value.slice(walkRes.caret)).toBe('\n            }');
+
+  // `Text` places caret inside empty string literal `""`.
+  const textSrc = '            Te';
+  const textComp = getMirvmCompletions(textSrc, textSrc.length);
+  const textItem = textComp?.items.find(i => i.label === 'Text');
+  expect(textItem).toBeDefined();
+  const textRes = applyMirvmCompletion(textSrc, textComp.from, textComp.to, textItem.insert);
+  expect(textRes.value.slice(textRes.caret - 1, textRes.caret + 2)).toBe('"")');
+});
+
+test('applyMirvmNewline and applyMirvmClosingBracket align closing delimiters', () => {
+  const openBrace = '        Column () {}';
+  const idx = openBrace.indexOf('{}') + 1;
+  const split = applyMirvmNewline(openBrace, idx, idx);
+  expect(split.value).toBe('        Column () {\n            \n        }');
+  expect(split.value.slice(split.caret)).toBe('\n        }');
+
+  const openParen = '        Text ()';
+  const pIdx = openParen.indexOf('()') + 1;
+  const splitParen = applyMirvmNewline(openParen, pIdx, pIdx);
+  expect(splitParen.value).toBe('        Text (\n            \n        )');
+
+  const dedentSrc = '        Column () {\n            ';
+  const dedented = applyMirvmClosingBracket(dedentSrc, dedentSrc.length, dedentSrc.length, '}');
+  expect(dedented?.value).toBe('        Column () {\n        }');
+  expect(dedented?.caret).toBe(dedented?.value.length);
 });

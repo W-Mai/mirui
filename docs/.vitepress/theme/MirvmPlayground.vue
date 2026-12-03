@@ -3,7 +3,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useData, withBase } from 'vitepress';
 import { mountPreviewFrame } from '../../examples/first-app/preview-frame.js';
 import presetSource from '../../examples/mirvm-playground/src/presets.rs?raw';
-import { getMirvmCompletions, highlightMirvmCode } from './mirvm-editor';
+import {
+  applyMirvmClosingBracket,
+  applyMirvmCompletion,
+  applyMirvmNewline,
+  getMirvmCompletions,
+  highlightMirvmCode,
+} from './mirvm-editor';
 
 const { lang, isDark } = useData();
 const zh = computed(() => lang.value === 'zh-CN');
@@ -528,25 +534,14 @@ function acceptCompletion(item) {
   const el = editorEl.value;
   if (!el || !item) return;
   const { from, to } = ac.value;
-  const insert = item.insert;
-  const nextVal = source.value.slice(0, from) + insert + source.value.slice(to);
-  source.value = nextVal;
-  // Place cursor sensibly inside empty braces/parens if snippet has them
-  let caret = from + insert.length;
-  const emptyPair = insert.indexOf('{\n    \n}');
-  if (emptyPair >= 0) {
-    caret = from + emptyPair + 6;
-  } else if (insert.endsWith('()')) {
-    caret = from + insert.length - 1;
-  } else if (insert.endsWith('""')) {
-    caret = from + insert.length - 1;
-  }
+  const { value, caret, inserted } = applyMirvmCompletion(source.value, from, to, item.insert);
+  source.value = value;
   closeAutocomplete();
   nextTick(() => {
     el.focus();
     el.selectionStart = el.selectionEnd = caret;
     updateCaretMeta(el);
-    if (insert.endsWith('::')) {
+    if (inserted.endsWith('::')) {
       refreshAutocomplete(el, true);
     }
   });
@@ -615,18 +610,30 @@ function onEditorKeydown(event) {
 
   if (event.key === 'Enter') {
     event.preventDefault();
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
-    const lineStart = source.value.lastIndexOf('\n', start - 1) + 1;
-    const currentLine = source.value.slice(lineStart, start);
-    const indent = (currentLine.match(/^\s*/) || [''])[0];
-    const extra = /\{\s*$/.test(currentLine) ? '    ' : '';
-    const insertion = `\n${indent}${extra}`;
-    source.value = source.value.slice(0, start) + insertion + source.value.slice(end);
+    const { value, caret } = applyMirvmNewline(source.value, el.selectionStart, el.selectionEnd);
+    source.value = value;
     nextTick(() => {
-      el.selectionStart = el.selectionEnd = start + insertion.length;
+      el.selectionStart = el.selectionEnd = caret;
       updateCaretMeta(el);
     });
+    return;
+  }
+
+  if (event.key === '}' || event.key === ')' || event.key === ']') {
+    const dedented = applyMirvmClosingBracket(
+      source.value,
+      el.selectionStart,
+      el.selectionEnd,
+      event.key,
+    );
+    if (dedented) {
+      event.preventDefault();
+      source.value = dedented.value;
+      nextTick(() => {
+        el.selectionStart = el.selectionEnd = dedented.caret;
+        updateCaretMeta(el);
+      });
+    }
   }
 }
 
