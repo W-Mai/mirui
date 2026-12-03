@@ -2462,7 +2462,7 @@ fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
 
     assert!(!app.world.has::<mirui::core::timer::Timer>(burst_entity));
     assert!(app.unload_module(mod_id));
-    assert!(app.world.is_alive(heartbeat_entity));
+    assert!(!app.world.is_alive(heartbeat_entity));
     app.world
         .resource_mut::<mirui::ecs::MonoClock>()
         .unwrap()

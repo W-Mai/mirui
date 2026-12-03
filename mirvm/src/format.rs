@@ -2392,7 +2392,8 @@ pub fn verify_module<'a>(
                 let name = view
                     .get_str(field.name_str_idx)
                     .ok_or(VerifyError::InvalidComponentSchema)?;
-                if schema.fields[usize::from(idx) * 12 + 3] != 0
+                if (field.enum_hash != 0
+                    && (field.ty_tag & !OPTIONAL_COMPONENT_FIELD) != ValTag::Enum as u8)
                     || !matches!(
                         ValTag::from_u8(field.ty_tag & !OPTIONAL_COMPONENT_FIELD),
                         Some(

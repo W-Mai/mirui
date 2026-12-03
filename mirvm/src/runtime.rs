@@ -2055,6 +2055,51 @@ impl VmRuntime {
         self.modules[mod_pos].model_slots = updated_slots;
         self.resync_module_timers(world, mod_pos);
 
+        // Release old compose-local handles before remounting (preventing cap exhaustion on reload
+        // and preserving fresh handles created during remount), while keeping any handles referenced
+        // by `old_slots_snapshot` alive until commit in case remount rolls back.
+        let retained_slots = self.modules[mod_pos].model_slots.clone();
+        let (mut keep_signals, mut keep_strings, mut keep_motions) =
+            self.collect_retained_handles(world, module_id, &retained_slots);
+        let mut snapshot_only_signals = Vec::new();
+        let mut snapshot_only_strings = Vec::new();
+        let mut snapshot_only_motions = Vec::new();
+        for (_, snap) in &old_slots_snapshot {
+            for field in &snap.fields {
+                let value = field.value;
+                if let Some(id) = value.motion_slot() {
+                    if !keep_motions.contains(&id) {
+                        keep_motions.push(id);
+                        snapshot_only_motions.push(id);
+                    }
+                } else if let Ok(id) = value.as_signal_slot() {
+                    if !keep_signals.contains(&id) {
+                        keep_signals.push(id);
+                        snapshot_only_signals.push(id);
+                    }
+                } else if let Ok(id) = value.as_string_slot() {
+                    if !keep_strings.contains(&id) {
+                        keep_strings.push(id);
+                        snapshot_only_strings.push(id);
+                    }
+                } else if value.tag == ValTag::EnumPayload as u8
+                    && value.aux == ValTag::Handle as u8
+                    && !keep_strings.contains(&value.data)
+                {
+                    keep_strings.push(value.data);
+                    snapshot_only_strings.push(value.data);
+                }
+            }
+        }
+        self.release_module_signals(module_id, &keep_signals);
+        self.release_module_strings(module_id, &keep_strings);
+        if let Some(queue) = world.resource_mut::<DespawnedMotions>() {
+            for (module, handle) in queue.0.drain(..) {
+                self.motions.release(module, handle);
+            }
+        }
+        self.motions.release_module(module_id, &keep_motions);
+
         // 8. Remount active mounts in place (preserving original sibling position).
         //    If any compose fails at runtime, roll back to `old_module` atomically.
         let pending_before = self.pending_effects.len();
@@ -2125,6 +2170,12 @@ impl VmRuntime {
             }
             failed_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
             self.resync_module_timers(world, mod_pos);
+            let restored_slots = self.modules[mod_pos].model_slots.clone();
+            let (keep_sig, keep_str, keep_mot) =
+                self.collect_retained_handles(world, module_id, &restored_slots);
+            self.release_module_signals(module_id, &keep_sig);
+            self.release_module_strings(module_id, &keep_str);
+            self.motions.release_module(module_id, &keep_mot);
             for remount in &remounts {
                 if let Some(m) = self.mounts.iter_mut().find(|m| m.id == remount.id) {
                     m.args = remount.old_args.clone();
@@ -2157,23 +2208,32 @@ impl VmRuntime {
             return Err(err);
         }
 
-        // 9. Commit: release removed model slots, GC unreferenced handles, and unload replaced assets.
+        // 9. Commit: release removed model slots, snapshot-only dropped field handles, and replaced assets.
         for (i, &sid) in existing_slots.iter().enumerate() {
             if !claimed[i] {
                 self.release_model_slot(sid);
             }
         }
-        let retained_slots = self.modules[mod_pos].model_slots.clone();
-        let (keep_signals, keep_strings, keep_motions) =
-            self.collect_retained_handles(world, module_id, &retained_slots);
-        self.release_module_signals(module_id, &keep_signals);
-        self.release_module_strings(module_id, &keep_strings);
-        if let Some(queue) = world.resource_mut::<DespawnedMotions>() {
-            for (module, handle) in queue.0.drain(..) {
-                self.motions.release(module, handle);
+        for id in snapshot_only_signals {
+            if let Some(slot) = self.signal_slots.get_mut(id as usize)
+                && slot.as_ref().is_some_and(|s| s.owner_module == module_id)
+            {
+                *slot = None;
+                self.free_signal_slots.push(id);
             }
         }
-        self.motions.release_module(module_id, &keep_motions);
+        for id in snapshot_only_strings {
+            if let Some(slot) = self.string_slots.get_mut(id as usize)
+                && slot.as_ref().is_some_and(|s| s.owner_module == module_id)
+            {
+                *slot = None;
+                self.free_string_slots.push(id);
+            }
+        }
+        for id in snapshot_only_motions {
+            self.motions
+                .release(module_id, Val::handle(crate::val::HandleKind::Motion, id));
+        }
         old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
 
         Ok(())
