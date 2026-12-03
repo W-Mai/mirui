@@ -89,6 +89,7 @@ struct Lowerer {
     consts: BTreeMap<String, ConstValue>,
     enums: BTreeMap<String, EnumMeta>,
     models: BTreeMap<String, ModelMeta>,
+    components: BTreeMap<String, enchant::LocalComponentMeta>,
     host_model_imports: BTreeMap<String, u16>,
     host_compose_imports: BTreeMap<String, u16>,
     module_compose_imports: BTreeMap<(String, String), u16>,
@@ -112,6 +113,7 @@ impl Lowerer {
             consts: BTreeMap::new(),
             enums: BTreeMap::new(),
             models: BTreeMap::new(),
+            components: BTreeMap::new(),
             host_model_imports: BTreeMap::new(),
             host_compose_imports: BTreeMap::new(),
             module_compose_imports: BTreeMap::new(),
@@ -251,6 +253,8 @@ impl Lowerer {
             }
             self.enums.insert(enum_name, meta);
         }
+
+        self.register_local_components(&program.components)?;
 
         // 2. Evaluate consts (including `style! { ... }` presets & const arrays)
         for (prefix, item_const) in &program.consts {
@@ -597,7 +601,7 @@ impl Lowerer {
             "Color" => ExprTy::Color,
             "ColorToken" => ExprTy::ColorToken,
             "Dimension" => ExprTy::Dimension,
-            "str" | "&str" | "String" => ExprTy::Str,
+            "str" | "&str" | "String" | "Str" => ExprTy::Str,
             "Entity" => ExprTy::Entity,
             "Option" => ExprTy::Option,
             "Result" => ExprTy::Result,

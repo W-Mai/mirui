@@ -45,12 +45,23 @@ impl EntityAllocator {
     }
 
     pub fn deallocate(&mut self, entity: Entity) -> bool {
+        if !self.retire(entity) {
+            return false;
+        }
+        self.recycle(entity);
+        true
+    }
+
+    pub(super) fn retire(&mut self, entity: Entity) -> bool {
         if !self.is_alive(entity) {
             return false;
         }
         self.generations[entity.id as usize] += 1;
-        self.free_ids.push(entity.id);
         true
+    }
+
+    pub(super) fn recycle(&mut self, entity: Entity) {
+        self.free_ids.push(entity.id);
     }
 
     pub fn is_alive(&self, entity: Entity) -> bool {

@@ -41,13 +41,14 @@ use crate::exec::{
     DEFAULT_FUEL, ExecContext, MAX_CALL_DEPTH, apply_val_to_prop, exec_function, resolve_str_val,
 };
 use crate::format::{
-    BlueprintOp, BundleAssetKind, MAX_LOCALS, ModuleView, VerifyLimits, verify_module,
+    BlueprintOp, BundleAssetKind, ComponentView, MAX_LOCALS, ModuleView, VerifyLimits,
+    append_module_strings, verify_module,
 };
 use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
 use crate::model::{DynamicModelSlot, ModelSlotId};
 use crate::resources::Module;
-use crate::val::{HandleKind, ScratchBuf, TempArena, Val, ValTag};
+use crate::val::{ScratchBuf, TempArena, Val, ValTag};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ModuleId(pub u32);
@@ -57,6 +58,159 @@ pub struct FnId(pub u16);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MountId(pub u32);
+
+/// Scalar fields stored inline for components with up to four fields.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VmFieldStorage {
+    Inline { fields: [Val; 4], len: u8 },
+    Spilled(alloc::boxed::Box<[Val]>),
+}
+
+impl VmFieldStorage {
+    fn defaults(schema: ComponentView<'_>) -> Self {
+        let values = (0..schema.field_count)
+            .map(|idx| schema.get_field(idx).expect("verified field").default_val);
+        if schema.field_count <= 4 {
+            let mut fields = [Val::UNIT; 4];
+            for (field, value) in fields.iter_mut().zip(values) {
+                *field = value;
+            }
+            Self::Inline {
+                fields,
+                len: schema.field_count,
+            }
+        } else {
+            Self::Spilled(values.collect())
+        }
+    }
+
+    /// The initialized fields in schema order.
+    pub fn as_slice(&self) -> &[Val] {
+        match self {
+            Self::Inline { fields, len } => &fields[..usize::from(*len)],
+            Self::Spilled(fields) => fields,
+        }
+    }
+
+    /// The initialized fields in schema order for host-side updates.
+    pub fn as_mut_slice(&mut self) -> &mut [Val] {
+        match self {
+            Self::Inline { fields, len } => &mut fields[..usize::from(*len)],
+            Self::Spilled(fields) => fields,
+        }
+    }
+}
+
+/// An entity's instance of one module-local component type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VmComponentInstance {
+    /// Module that owns this component.
+    pub module_id: ModuleId,
+    /// Type index within the owning module.
+    pub type_id: u16,
+    /// Scalar field values.
+    pub fields: VmFieldStorage,
+}
+
+/// The module-local component instances attached to an entity.
+#[derive(Default)]
+pub struct VmLocalComponents(pub Vec<VmComponentInstance>);
+impl Component for VmLocalComponents {}
+
+impl VmLocalComponents {
+    /// Find the instance owned by the given module and type.
+    pub fn get(&self, module_id: ModuleId, type_id: u16) -> Option<&VmComponentInstance> {
+        self.0
+            .iter()
+            .find(|instance| instance.module_id == module_id && instance.type_id == type_id)
+    }
+
+    pub(crate) fn get_mut(
+        &mut self,
+        module_id: ModuleId,
+        type_id: u16,
+    ) -> Option<&mut VmComponentInstance> {
+        self.0
+            .iter_mut()
+            .find(|instance| instance.module_id == module_id && instance.type_id == type_id)
+    }
+}
+
+/// Entity membership indexed independently of the checked-out VM runtime.
+#[derive(Default)]
+pub struct VmComponentIndex {
+    modules: Vec<Option<alloc::boxed::Box<[Vec<Entity>]>>>,
+}
+
+impl VmComponentIndex {
+    /// Count live attachments of one component type in constant time.
+    pub fn count(&self, module_id: ModuleId, type_id: u16) -> usize {
+        self.entities(module_id, type_id).len()
+    }
+
+    /// Borrow the live attachments of one component type.
+    pub fn entities(&self, module_id: ModuleId, type_id: u16) -> &[Entity] {
+        self.module_entities(module_id)
+            .get(usize::from(type_id))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    fn module_entities(&self, module_id: ModuleId) -> &[Vec<Entity>] {
+        self.modules
+            .get(module_id.0 as usize)
+            .and_then(Option::as_deref)
+            .unwrap_or_default()
+    }
+
+    fn insert(&mut self, module_id: ModuleId, type_id: u16, type_count: u16, entity: Entity) {
+        let slot = module_id.0 as usize;
+        if slot >= self.modules.len() {
+            self.modules.resize_with(slot + 1, || None);
+        }
+        let entries =
+            self.modules[slot].get_or_insert_with(|| (0..type_count).map(|_| Vec::new()).collect());
+        entries[usize::from(type_id)].push(entity);
+    }
+
+    fn remove(&mut self, module_id: ModuleId, type_id: u16, entity: Entity) {
+        if let Some(entries) = self
+            .modules
+            .get_mut(module_id.0 as usize)
+            .and_then(Option::as_deref_mut)
+            && let Some(entities) = entries.get_mut(usize::from(type_id))
+            && let Some(index) = entities.iter().position(|candidate| *candidate == entity)
+        {
+            entities.swap_remove(index);
+        }
+    }
+
+    fn take_module(&mut self, module_id: ModuleId) -> Option<alloc::boxed::Box<[Vec<Entity>]>> {
+        let entries = self.modules.get_mut(module_id.0 as usize)?.take();
+        self.modules.truncate(
+            self.modules
+                .iter()
+                .rposition(Option::is_some)
+                .map_or(0, |i| i + 1),
+        );
+        entries
+    }
+}
+
+fn on_vm_local_components_despawn(world: &mut World, entity: Entity) {
+    let count = world
+        .get::<VmLocalComponents>(entity)
+        .map_or(0, |components| components.0.len());
+    for i in 0..count {
+        let instance = &world
+            .get::<VmLocalComponents>(entity)
+            .expect("hook component")
+            .0[i];
+        let (module_id, type_id) = (instance.module_id, instance.type_id);
+        if let Some(index) = world.resource_mut::<VmComponentIndex>() {
+            index.remove(module_id, type_id, entity);
+        }
+    }
+}
 
 /// Marker component stamped onto every widget entity spawned by a `mirvm` module
 /// so sandbox ownership checks prevent modules from mutating host-owned entities.
@@ -189,6 +343,7 @@ impl ScopedAssets {
 }
 
 pub(crate) struct LoadedModule {
+    pub(crate) revision: u64,
     pub(crate) id: ModuleId,
     pub(crate) namespace: String,
     pub(crate) module: Module,
@@ -550,21 +705,40 @@ impl VmRuntime {
         }
     }
 
-    fn collect_retained_handles(&self, slots: &[ModelSlotId]) -> (Vec<u32>, Vec<u32>) {
+    fn collect_retained_handles(
+        &self,
+        world: &World,
+        module_id: ModuleId,
+        slots: &[ModelSlotId],
+    ) -> (Vec<u32>, Vec<u32>) {
         let mut signals = Vec::new();
         let mut strings = Vec::new();
+        let mut retain = |value: Val| {
+            if let Ok(id) = value.as_signal_slot() {
+                signals.push(id);
+            } else if let Ok(id) = value.as_string_slot() {
+                strings.push(id);
+            } else if value.tag == ValTag::EnumPayload as u8 && value.aux == ValTag::Handle as u8 {
+                strings.push(value.data);
+            }
+        };
         for &sid in slots {
             if let Some(model) = self.model_slots.get(sid.0 as usize) {
                 for field in &model.fields {
-                    let v = field.value;
-                    if v.tag == ValTag::Handle as u8 {
-                        if v.aux == HandleKind::Signal as u8 {
-                            signals.push(v.data);
-                        } else if v.aux == HandleKind::StringSlot as u8 {
-                            strings.push(v.data);
+                    retain(field.value);
+                }
+            }
+        }
+        if let Some(index) = world.resource::<VmComponentIndex>() {
+            for (type_id, entities) in index.module_entities(module_id).iter().enumerate() {
+                for &entity in entities {
+                    if let Some(instance) = world
+                        .get::<VmLocalComponents>(entity)
+                        .and_then(|components| components.get(module_id, type_id as u16))
+                    {
+                        for &value in instance.fields.as_slice() {
+                            retain(value);
                         }
-                    } else if v.tag == ValTag::EnumPayload as u8 && v.aux == ValTag::Handle as u8 {
-                        strings.push(v.data);
                     }
                 }
             }
@@ -739,6 +913,12 @@ impl VmRuntime {
         if world.resource::<VmRuntime>().is_none() {
             world.insert_resource(VmRuntime::new());
         }
+        if world.resource::<VmComponentIndex>().is_none() {
+            world.insert_resource(VmComponentIndex::default());
+            world.register_component_despawn_hook::<VmLocalComponents>(
+                on_vm_local_components_despawn,
+            );
+        }
     }
 
     fn with_runtime_checked<R>(
@@ -801,6 +981,27 @@ impl VmRuntime {
             .map_or_else(VerifyLimits::default, |rt| rt.limits);
         let module = Module::from_mrvm_with(mrvm_bytes, &limits)?;
         Self::instantiate_module(world, &module)
+    }
+
+    /// Install a module-local component's defaults on an entity supplied by the host.
+    pub fn attach_local_component(
+        world: &mut World,
+        module_id: ModuleId,
+        entity: Entity,
+        type_id: u16,
+    ) -> Result<(), VmError> {
+        Self::with_runtime_checked(world, false, |rt, world| {
+            let view = rt
+                .get_module(module_id)
+                .ok_or(VmError::ModuleNotFound)?
+                .view();
+            attach_local_component(world, entity, module_id, view, type_id)
+        })
+    }
+
+    /// Return the revision of a loaded module.
+    pub fn module_revision(&self, id: ModuleId) -> Option<u64> {
+        self.get_module(id).map(|module| module.revision)
     }
 
     /// Resolve a loaded module by optional namespace + exported compose name.
@@ -1095,6 +1296,7 @@ impl VmRuntime {
         let timer_entities = install_module_timers(world, view, id, default_model_slot);
 
         self.modules.push(LoadedModule {
+            revision: 1,
             id,
             namespace,
             module,
@@ -1138,6 +1340,19 @@ impl VmRuntime {
         } else {
             Vec::new()
         };
+
+        // Preserve string-backed component fields before changing any live state.
+        // Asset decoding above uses the incoming container, while execution can use
+        // the standalone payload with a string table extended for retained values.
+        let retained_strings =
+            local_component_strings(world, module_id, self.modules[mod_pos].view(), new_view);
+        let new_module = if retained_strings.is_empty() {
+            new_module
+        } else {
+            let bytes = append_module_strings(new_view, &retained_strings)?;
+            Module::from_mrvm_with(bytes, &self.limits)?
+        };
+        let new_view = new_module.view().expect("verified replacement module");
 
         // 4. Commit decoded assets and retire obsolete ones after swap.
         let mut new_assets = ScopedAssets::new();
@@ -1231,7 +1446,9 @@ impl VmRuntime {
         for (_, lid) in self.modules[mod_pos].app_listeners.drain(..) {
             let _ = remove_event_listener(world, lid);
         }
-        let (keep_signals, keep_strings) = self.collect_retained_handles(&updated_slots);
+        migrate_local_components(world, module_id, self.modules[mod_pos].view(), new_view);
+        let (keep_signals, keep_strings) =
+            self.collect_retained_handles(world, module_id, &updated_slots);
         self.release_module_signals(module_id, &keep_signals);
         self.release_module_strings(module_id, &keep_strings);
 
@@ -1267,6 +1484,7 @@ impl VmRuntime {
         let old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
         self.modules[mod_pos].namespace = new_namespace;
         self.modules[mod_pos].module = new_module;
+        self.modules[mod_pos].revision = self.modules[mod_pos].revision.wrapping_add(1);
         self.modules[mod_pos].model_slots = updated_slots;
         self.modules[mod_pos].timer_entities = new_timers;
         let mut old_assets = old_assets;
@@ -1520,6 +1738,7 @@ impl VmRuntime {
                 slot.release();
             }
         }
+        remove_module_local_components(world, module_id);
         self.release_module_signals(module_id, &[]);
         self.release_module_strings(module_id, &[]);
         loaded.assets.unload(world);
@@ -1718,6 +1937,30 @@ impl VmRuntime {
                             fn_id: FnId(value_fn),
                         },
                     });
+                }
+                BlueprintOp::AttachLocalComponent {
+                    type_id,
+                    init_fn_idx,
+                } => {
+                    attach_local_component(world, current, module_id, view, type_id)?;
+                    if init_fn_idx != u16::MAX {
+                        let ctx = ExecContext {
+                            compose_args,
+                            default_model_slot,
+                            self_entity: Some(current),
+                            ..ExecContext::default()
+                        };
+                        exec_function(
+                            self,
+                            world,
+                            module_id,
+                            init_fn_idx,
+                            &[Val::from_entity(current)],
+                            ctx,
+                            fuel,
+                            depth + 1,
+                        )?;
+                    }
                 }
                 BlueprintOp::AttachEnchant {
                     enchant_id,
@@ -2253,6 +2496,211 @@ impl VmRuntime {
         });
         Ok(first_root)
     }
+}
+
+fn attach_local_component(
+    world: &mut World,
+    entity: Entity,
+    module_id: ModuleId,
+    view: ModuleView<'_>,
+    type_id: u16,
+) -> Result<(), VmError> {
+    if !world.is_alive(entity) {
+        return Err(VmError::InvalidEntity);
+    }
+    let schema = view.get_component(type_id).ok_or(VmError::TypeMismatch)?;
+    let instance = VmComponentInstance {
+        module_id,
+        type_id,
+        fields: VmFieldStorage::defaults(schema),
+    };
+    if let Some(components) = world.get_mut::<VmLocalComponents>(entity) {
+        if let Some(previous) = components.get_mut(module_id, type_id) {
+            *previous = instance;
+            return Ok(());
+        }
+        components.0.push(instance);
+    } else {
+        world.insert(entity, VmLocalComponents(alloc::vec![instance]));
+    }
+    world
+        .resource_mut::<VmComponentIndex>()
+        .expect("installed component index")
+        .insert(module_id, type_id, view.component_count(), entity);
+    Ok(())
+}
+
+fn remove_module_local_components(world: &mut World, module_id: ModuleId) {
+    let Some(entries) = world
+        .resource_mut::<VmComponentIndex>()
+        .and_then(|index| index.take_module(module_id))
+    else {
+        return;
+    };
+    for &entity in entries.iter().flatten() {
+        if let Some(components) = world.get_mut::<VmLocalComponents>(entity) {
+            components
+                .0
+                .retain(|instance| instance.module_id != module_id);
+            if components.0.is_empty() {
+                world.remove::<VmLocalComponents>(entity);
+            }
+        }
+    }
+}
+
+fn migrate_local_components(
+    world: &mut World,
+    module_id: ModuleId,
+    old: ModuleView<'_>,
+    new: ModuleView<'_>,
+) {
+    let Some(entries) = world
+        .resource_mut::<VmComponentIndex>()
+        .and_then(|index| index.take_module(module_id))
+    else {
+        return;
+    };
+    let mut entities: Vec<_> = entries.iter().flatten().copied().collect();
+    entities.sort_unstable_by_key(|entity| (entity.id, entity.generation));
+    entities.dedup();
+    for entity in entities {
+        let Some(components) = world.get_mut::<VmLocalComponents>(entity) else {
+            continue;
+        };
+        components.0.retain_mut(|instance| {
+            if instance.module_id != module_id {
+                return true;
+            }
+            let Some(old_schema) = old.get_component(instance.type_id) else {
+                return false;
+            };
+            let name = old.get_str(old_schema.name_str_idx);
+            let Some((new_type_id, new_schema)) = new
+                .iter_components()
+                .enumerate()
+                .find(|(_, schema)| new.get_str(schema.name_str_idx) == name)
+            else {
+                return false;
+            };
+            let mut fields = VmFieldStorage::defaults(new_schema);
+            for (new_idx, dst) in fields.as_mut_slice().iter_mut().enumerate() {
+                let new_field = new_schema.get_field(new_idx as u8).expect("verified field");
+                let name = new.get_str(new_field.name_str_idx);
+                let Some(old_idx) = (0..old_schema.field_count).find(|&idx| {
+                    old_schema.get_field(idx).is_some_and(|field| {
+                        field.ty_tag == new_field.ty_tag && old.get_str(field.name_str_idx) == name
+                    })
+                }) else {
+                    continue;
+                };
+                let value = instance.fields.as_slice()[usize::from(old_idx)];
+                if let Some(value) = remap_local_component_value(value, old, new) {
+                    *dst = value;
+                }
+            }
+            instance.fields = fields;
+            instance.type_id = new_type_id as u16;
+            true
+        });
+        if components.0.is_empty() {
+            world.remove::<VmLocalComponents>(entity);
+            continue;
+        }
+        let count = components.0.len();
+        for i in 0..count {
+            let instance = &world
+                .get::<VmLocalComponents>(entity)
+                .expect("retained components")
+                .0[i];
+            if instance.module_id == module_id {
+                let type_id = instance.type_id;
+                world
+                    .resource_mut::<VmComponentIndex>()
+                    .expect("installed component index")
+                    .insert(module_id, type_id, new.component_count(), entity);
+            }
+        }
+    }
+}
+
+fn component_value_string_index(value: Val) -> Option<u16> {
+    match value.tag_enum() {
+        Some(ValTag::ConstStr | ValTag::CustomColorToken) => Some(value.flags),
+        Some(ValTag::EnumPayload) if value.aux == ValTag::ConstStr as u8 => {
+            u16::try_from(value.data).ok()
+        }
+        _ => None,
+    }
+}
+
+fn local_component_strings<'a>(
+    world: &World,
+    module_id: ModuleId,
+    old: ModuleView<'a>,
+    new: ModuleView<'_>,
+) -> Vec<&'a str> {
+    let mut retained = Vec::new();
+    let Some(index) = world.resource::<VmComponentIndex>() else {
+        return retained;
+    };
+    for ((old_id, old_schema), entities) in old
+        .iter_components()
+        .enumerate()
+        .zip(index.module_entities(module_id))
+    {
+        let name = old.get_str(old_schema.name_str_idx);
+        let Some(new_schema) = new
+            .iter_components()
+            .find(|schema| new.get_str(schema.name_str_idx) == name)
+        else {
+            continue;
+        };
+        for old_idx in 0..old_schema.field_count {
+            let old_field = old_schema.get_field(old_idx).expect("verified field");
+            let name = old.get_str(old_field.name_str_idx);
+            if !(0..new_schema.field_count).any(|new_idx| {
+                new_schema.get_field(new_idx).is_some_and(|field| {
+                    field.ty_tag == old_field.ty_tag && new.get_str(field.name_str_idx) == name
+                })
+            }) {
+                continue;
+            }
+            for &entity in entities {
+                let value = world
+                    .get::<VmLocalComponents>(entity)
+                    .and_then(|components| components.get(module_id, old_id as u16))
+                    .and_then(|instance| instance.fields.as_slice().get(usize::from(old_idx)))
+                    .copied();
+                if let Some(text) = value
+                    .and_then(component_value_string_index)
+                    .and_then(|idx| old.get_str(idx))
+                    && !retained.contains(&text)
+                    && !(0..new.string_count()).any(|idx| new.get_str(idx) == Some(text))
+                {
+                    retained.push(text);
+                }
+            }
+        }
+    }
+    retained
+}
+
+fn remap_local_component_value(
+    mut value: Val,
+    old: ModuleView<'_>,
+    new: ModuleView<'_>,
+) -> Option<Val> {
+    if let Some(index) = component_value_string_index(value) {
+        let text = old.get_str(index)?;
+        let new_idx = (0..new.string_count()).find(|&idx| new.get_str(idx) == Some(text))?;
+        if value.tag == ValTag::EnumPayload as u8 {
+            value.data = u32::from(new_idx);
+        } else {
+            value.flags = new_idx;
+        }
+    }
+    Some(value)
 }
 
 fn set_anim_slot(
@@ -3020,4 +3468,148 @@ fn install_module_timers(
         installed.push(timer_entity);
     }
     installed
+}
+
+#[cfg(test)]
+mod local_component_tests {
+    use super::*;
+    use crate::format::{ComponentFieldSchema, FunctionFlags, Inst, ModuleBuilder, Op};
+    use alloc::vec;
+
+    fn component(builder: &mut ModuleBuilder, name: &str, fields: &[(&str, ValTag, Val)]) -> u16 {
+        let fields = fields
+            .iter()
+            .map(|&(name, tag, default_val)| ComponentFieldSchema {
+                name_str_idx: builder.add_str(name),
+                ty_tag: tag as u8,
+                default_val,
+            })
+            .collect();
+        builder.add_component(name, fields)
+    }
+
+    #[test]
+    fn reload_migrates_surviving_components_and_retains_referenced_handles() {
+        let mut builder = ModuleBuilder::new();
+        let literal = Val::const_str(builder.add_str("old literal"));
+        let state = component(
+            &mut builder,
+            "State",
+            &[
+                ("count", ValTag::I32, Val::i32(0)),
+                ("name", ValTag::ConstStr, literal),
+                ("signal", ValTag::I32, Val::i32(0)),
+                ("literal", ValTag::ConstStr, literal),
+            ],
+        );
+        let dropped = component(&mut builder, "Dropped", &[]);
+        let first = Module::from_mrvm(builder.encode()).unwrap();
+        let mut world = World::new();
+        let id = VmRuntime::instantiate_module(&mut world, &first).unwrap();
+        let entity = world.spawn_empty();
+        let discarded = world.spawn_empty();
+        VmRuntime::attach_local_component(&mut world, id, entity, state).unwrap();
+        VmRuntime::attach_local_component(&mut world, id, entity, dropped).unwrap();
+        VmRuntime::attach_local_component(&mut world, id, discarded, dropped).unwrap();
+
+        let (signal, string, unused) = {
+            let rt = world.resource_mut::<VmRuntime>().unwrap();
+            assert_eq!(rt.module_revision(id), Some(1));
+            let signal = rt.alloc_signal(id, Val::i32(44)).unwrap();
+            let string = rt.alloc_string_slot(id, "retained").unwrap();
+            let unused = rt.alloc_string_slot(id, "retired").unwrap();
+            (signal, string, unused)
+        };
+        let fields = world
+            .get_mut::<VmLocalComponents>(entity)
+            .unwrap()
+            .get_mut(id, state)
+            .unwrap()
+            .fields
+            .as_mut_slice();
+        fields[..3].copy_from_slice(&[Val::i32(7), Val::string_slot(string), Val::signal(signal)]);
+
+        let mut builder = ModuleBuilder::new();
+        component(&mut builder, "Added", &[]);
+        let default_literal = Val::const_str(builder.add_str("new literal"));
+        let state = component(
+            &mut builder,
+            "State",
+            &[
+                ("signal", ValTag::I32, Val::i32(0)),
+                ("new", ValTag::Bool, Val::bool(true)),
+                ("literal", ValTag::ConstStr, default_literal),
+                ("count", ValTag::I32, Val::i32(0)),
+                ("name", ValTag::ConstStr, default_literal),
+            ],
+        );
+        let read = builder.add_function(
+            "read_count",
+            FunctionFlags::EFFECT,
+            1,
+            1,
+            1,
+            vec![
+                Inst::new(Op::LoadLocal, 0, 0),
+                Inst::new(Op::LocalCompLoadField, 3, state),
+                Inst::op(Op::ReturnVal),
+            ],
+        );
+        let second = Module::from_mrvm(builder.encode()).unwrap();
+        VmRuntime::reload_module(&mut world, id, &second).unwrap();
+        let rt = world.resource::<VmRuntime>().unwrap();
+        assert_eq!(rt.module_revision(id), Some(2));
+        assert_eq!(rt.signal_get(id, signal).unwrap(), Val::i32(44));
+        assert_eq!(rt.read_string_slot(string), Some("retained"));
+        assert_eq!(rt.read_string_slot(unused), None);
+        assert!(!world.has::<VmLocalComponents>(discarded));
+        let fields = world
+            .get::<VmLocalComponents>(entity)
+            .unwrap()
+            .get(id, state)
+            .unwrap()
+            .fields
+            .as_slice();
+        assert_eq!(fields[..2], [Val::signal(signal), Val::bool(true)]);
+        assert_eq!(fields[3..], [Val::i32(7), Val::string_slot(string)]);
+        assert_eq!(
+            rt.get_module(id).unwrap().view().get_str(fields[2].flags),
+            Some("old literal")
+        );
+        assert_eq!(
+            VmRuntime::call(&mut world, id, FnId(read), &[Val::from_entity(entity)]).unwrap(),
+            Val::i32(7)
+        );
+        let index = world.resource::<VmComponentIndex>().unwrap();
+        assert_eq!(index.entities(id, state), &[entity]);
+        assert_eq!(index.count(id, 0), 0);
+
+        // Unloading one module must leave the other module's attachment intact.
+        let other = VmRuntime::instantiate_module(&mut world, &first).unwrap();
+        VmRuntime::attach_local_component(&mut world, other, entity, 0).unwrap();
+        assert!(VmRuntime::unload(&mut world, id));
+        assert!(
+            world
+                .get::<VmLocalComponents>(entity)
+                .unwrap()
+                .get(other, 0)
+                .is_some()
+        );
+        assert_eq!(
+            world
+                .resource::<VmComponentIndex>()
+                .unwrap()
+                .count(id, state),
+            0
+        );
+        assert!(VmRuntime::unload(&mut world, other));
+        assert!(!world.has::<VmLocalComponents>(entity));
+        assert_eq!(
+            world
+                .resource::<VmRuntime>()
+                .unwrap()
+                .read_string_slot(string),
+            None
+        );
+    }
 }

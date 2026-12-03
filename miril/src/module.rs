@@ -25,11 +25,75 @@ pub struct TimerFnIr {
     pub body: Block,
 }
 
+/// Module-local component declaration with its original Rust field shape.
+#[derive(Clone)]
+pub struct ComponentStructIr {
+    /// Declared struct name.
+    pub name: Ident,
+    /// Fields in declaration order.
+    pub fields: syn::Fields,
+}
+
+fn check_component_type(ty: &syn::Type, allow_option: bool) -> syn::Result<()> {
+    use syn::{GenericArgument, PathArguments, Type};
+
+    let invalid = || {
+        syn::Error::new_spanned(
+            ty,
+            "module-local component fields require a scalar (bool, i32, u32, Fixed, Color, ColorToken, Dimension, enum, Entity, Transition, Str) or Option of a scalar",
+        )
+    };
+    let Type::Path(path) = ty else {
+        return Err(invalid());
+    };
+    let segment = path.path.segments.last().ok_or_else(invalid)?;
+    if path.qself.is_some() {
+        return Err(invalid());
+    }
+    if segment.ident == "Option"
+        && allow_option
+        && let PathArguments::AngleBracketed(args) = &segment.arguments
+        && args.args.len() == 1
+        && let Some(GenericArgument::Type(inner)) = args.args.first()
+    {
+        return check_component_type(inner, false);
+    }
+    // A plain path can name an enum declared in another file of the module graph.
+    if segment.ident == "Option"
+        || path
+            .path
+            .segments
+            .iter()
+            .any(|part| !part.arguments.is_empty())
+        || matches!(
+            segment.ident.to_string().as_str(),
+            "f32"
+                | "f64"
+                | "i8"
+                | "i16"
+                | "i64"
+                | "i128"
+                | "u8"
+                | "u16"
+                | "u64"
+                | "u128"
+                | "usize"
+                | "isize"
+                | "char"
+        )
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Default)]
 pub struct ModuleIr {
     pub uses: Vec<ItemUse>,
     pub consts: Vec<ItemConst>,
     pub enums: Vec<ItemEnum>,
+    /// Component declarations in this source module.
+    pub components: Vec<ComponentStructIr>,
     pub plain_structs: Vec<ItemStruct>,
     pub models: Vec<ModelStructIr>,
     pub model_impls: Vec<ModelImplIr>,
@@ -133,6 +197,35 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                     module
                         .models
                         .push(parse_model_struct(item_struct, exported, None)?);
+                } else if let Some(attr) = item_struct.attrs.iter().find(|attr| {
+                    attr.path().is_ident("component")
+                        || attr.path().segments.len() == 2
+                            && attr.path().segments[0].ident == "mirui"
+                            && attr_is(attr, "component")
+                }) {
+                    if !matches!(attr.meta, Meta::Path(_))
+                        || !item_struct.generics.params.is_empty()
+                        || item_struct.generics.where_clause.is_some()
+                    {
+                        return Err(syn::Error::new_spanned(
+                            item_struct,
+                            "expected a non-generic struct with bare #[component]",
+                        ));
+                    }
+                    for field in &item_struct.fields {
+                        if let Some(attr) = field.attrs.iter().find(|attr| attr_is(attr, "animate"))
+                        {
+                            return Err(syn::Error::new_spanned(
+                                attr,
+                                "#[animate] is not a component field attribute",
+                            ));
+                        }
+                        check_component_type(&field.ty, true)?;
+                    }
+                    module.components.push(ComponentStructIr {
+                        name: item_struct.ident.clone(),
+                        fields: item_struct.fields.clone(),
+                    });
                 } else {
                     module.plain_structs.push(item_struct.clone());
                 }
@@ -182,7 +275,11 @@ mod tests {
 
             #[compose(export)]
             pub fn panel(state: model!(Counter), title: prop!(String)) {
-                ui! { Column { Text ("hi") } }
+                ui! {
+                    Column () {
+                        Text ("hi")
+                    }
+                }
             }
             "#,
         )
@@ -195,5 +292,36 @@ mod tests {
         assert_eq!(ir.composes.len(), 1);
         assert!(ir.composes[0].exported);
         assert_eq!(ir.composes[0].params.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod component_tests {
+    use super::*;
+
+    #[test]
+    fn parses_unit_tuple_and_named_components() {
+        let ir = parse_module_str("#[component] struct Tag; #[mirui::component] struct Speed(Fixed); #[component] struct Spin { speed: Fixed, active: Option<bool> }").unwrap();
+        assert!(matches!(ir.components[0].fields, syn::Fields::Unit));
+        assert!(matches!(ir.components[1].fields, syn::Fields::Unnamed(_)));
+        assert!(matches!(ir.components[2].fields, syn::Fields::Named(_)));
+        assert!(ir.plain_structs.is_empty());
+    }
+
+    #[test]
+    fn rejects_unsupported_component_fields() {
+        for (field, expected) in [
+            ("data: Vec<i32>", "scalar"),
+            ("data: Option<Option<bool>>", "scalar"),
+            ("data: f32", "scalar"),
+            (
+                "#[animate(Speed)] data: i32",
+                "not a component field attribute",
+            ),
+        ] {
+            let source = format!("#[component] struct Bad {{ {field} }}");
+            let error = parse_module_str(&source).err().expect("rejected field");
+            assert!(error.to_string().contains(expected), "{error}");
+        }
     }
 }

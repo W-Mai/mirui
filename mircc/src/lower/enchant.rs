@@ -1,22 +1,325 @@
 //! Normalize Rust component syntax into schema-ordered enchant arguments.
 
+use miril::module::ComponentStructIr;
 use mirui::types::{Fixed, Transform3D};
+use mirui_schema::anim::AnimTransitionSpec;
 use mirui_schema::enchant::{EnchantArgDesc, EnchantId, enchant_by_name};
 use mirui_schema::prop::PropValueKind;
-use mirvm::format::{BlueprintOp, FunctionFlags, Inst, Op};
-use mirvm::val::Val;
-use syn::{Expr, Member, Path, parse_quote};
+use mirvm::format::{
+    BlueprintOp, ComponentFieldSchema, FunctionFlags, Inst, OPTIONAL_COMPONENT_FIELD, Op,
+};
+use mirvm::val::{Val, ValTag};
+use syn::{Expr, Fields, GenericArgument, Member, Path, PathArguments, Type, parse_quote};
 
-use super::Lowerer;
-use super::types::{ComposeEnv, ConstValue, ExprTy, path_tail, unwrap_expr_wrappers};
+use super::types::{
+    ComposeEnv, ConstValue, ExprTy, default_val_for_ty, path_tail, path_to_string,
+    unwrap_expr_wrappers,
+};
+use super::{FnCompiler, Lowerer};
 use crate::error::CompileError;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ComponentShape {
+    Unit,
+    Tuple,
+    Named,
+}
+
+#[derive(Clone)]
+struct LocalField {
+    name: String,
+    ty: ExprTy,
+    optional: bool,
+    default: Val,
+}
+
+#[derive(Clone)]
+pub(super) struct LocalComponentMeta {
+    type_id: u16,
+    shape: ComponentShape,
+    fields: Vec<LocalField>,
+}
+
+fn local_component_key(module: &str, name: &str) -> String {
+    if module.is_empty() {
+        name.into()
+    } else {
+        format!("{module}::{name}")
+    }
+}
+
 impl Lowerer {
+    pub(super) fn register_local_components(
+        &mut self,
+        components: &[(String, ComponentStructIr)],
+    ) -> Result<(), CompileError> {
+        if components.len() > usize::from(u16::MAX) {
+            return Err(CompileError::Unsupported {
+                detail: "too many module-local components".into(),
+            });
+        }
+        for (prefix, component) in components {
+            let name = local_component_key(prefix, &component.name.to_string());
+            let invalid = |detail: &str| CompileError::Unsupported {
+                detail: format!("module-local component `{name}` {detail}"),
+            };
+            if self.components.contains_key(&name) {
+                return Err(invalid("is declared more than once"));
+            }
+            if component.fields.len() > usize::from(u8::MAX) {
+                return Err(invalid("has more than 255 fields"));
+            }
+            let (mut fields, mut wire) = (Vec::new(), Vec::new());
+            for (index, field) in component.fields.iter().enumerate() {
+                let field_name = field
+                    .ident
+                    .as_ref()
+                    .map_or_else(|| index.to_string(), ToString::to_string);
+                let Type::Path(field_path) = &field.ty else {
+                    return Err(invalid("requires scalar fields"));
+                };
+                let optional = field_path
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|part| part.ident == "Option");
+                let mut path = &field_path.path;
+                if optional {
+                    let segment = &path.segments[path.segments.len() - 1];
+                    if let PathArguments::AngleBracketed(args) = &segment.arguments
+                        && let Some(GenericArgument::Type(Type::Path(inner))) = args.args.first()
+                    {
+                        path = &inner.path;
+                    }
+                }
+                let scalar = path_to_string(path);
+                let tail = path
+                    .segments
+                    .last()
+                    .map(|segment| segment.ident.to_string())
+                    .unwrap_or_default();
+                let ty = match tail.as_str() {
+                    "bool" | "i32" | "u32" | "Fixed" | "Color" | "ColorToken" | "Dimension"
+                    | "Entity" | "Transition" | "Str" => self.resolve_expr_ty(&tail),
+                    _ => self
+                        .enums
+                        .get(&local_component_key(prefix, &scalar))
+                        .or_else(|| {
+                            self.enums
+                                .get(scalar.strip_prefix("crate::").unwrap_or(&scalar))
+                        })
+                        .map_or(ExprTy::Unknown, |meta| ExprTy::Enum(meta.type_id)),
+                };
+                let wire_tag = match ty {
+                    ExprTy::Bool => ValTag::Bool,
+                    ExprTy::I32 => ValTag::I32,
+                    ExprTy::U32 => ValTag::U32,
+                    ExprTy::Fixed => ValTag::Fixed,
+                    ExprTy::Color => ValTag::Color,
+                    ExprTy::ColorToken => ValTag::BuiltinColorToken,
+                    ExprTy::Dimension => ValTag::Dimension,
+                    ExprTy::Entity => ValTag::Entity,
+                    ExprTy::Transition => ValTag::Transition,
+                    ExprTy::Str => ValTag::ConstStr,
+                    ExprTy::Enum(_) => ValTag::Enum,
+                    _ => {
+                        return Err(invalid(&format!(
+                            "has unsupported field type `{}` on `{field_name}`",
+                            quote::quote!(#path)
+                        )));
+                    }
+                };
+                let default = if optional || ty == ExprTy::Entity {
+                    Val::NONE
+                } else {
+                    match ty {
+                        ExprTy::Str => Val::const_str(self.builder.add_str("")),
+                        ExprTy::Transition => Val::transition(AnimTransitionSpec {
+                            kind_or_ease: mirui_schema::ease::EaseId::Linear as u8,
+                            pad: 0,
+                            duration_ms: 0,
+                            param_raw: 0,
+                        }),
+                        _ => default_val_for_ty(ty),
+                    }
+                };
+                wire.push(ComponentFieldSchema {
+                    name_str_idx: self.builder.add_str(&field_name),
+                    ty_tag: wire_tag as u8
+                        | if optional {
+                            OPTIONAL_COMPONENT_FIELD
+                        } else {
+                            0
+                        },
+                    default_val: default,
+                });
+                fields.push(LocalField {
+                    name: field_name,
+                    ty,
+                    optional,
+                    default,
+                });
+            }
+            let shape = match component.fields {
+                Fields::Unit => ComponentShape::Unit,
+                Fields::Unnamed(_) => ComponentShape::Tuple,
+                Fields::Named(_) => ComponentShape::Named,
+            };
+            let type_id = self.builder.add_component(&name, wire);
+            self.components.insert(
+                name,
+                LocalComponentMeta {
+                    type_id,
+                    shape,
+                    fields,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    fn lower_local_component(
+        &mut self,
+        expr: &Expr,
+        env: &ComposeEnv,
+    ) -> Result<Option<BlueprintOp>, CompileError> {
+        let expr = unwrap_expr_wrappers(expr);
+        let (path, shape) = match expr {
+            Expr::Path(path) => (&path.path, ComponentShape::Unit),
+            Expr::Struct(value) => (&value.path, ComponentShape::Named),
+            Expr::Call(call) if let Expr::Path(path) = call.func.as_ref() => {
+                (&path.path, ComponentShape::Tuple)
+            }
+            _ => return Ok(None),
+        };
+        let name = path_to_string(path);
+        let qualified = if let Some(root) = name.strip_prefix("crate::") {
+            root.to_string()
+        } else {
+            let mut name = name.strip_prefix("self::").unwrap_or(&name);
+            let mut module = env.module_path.as_str();
+            while let Some(rest) = name.strip_prefix("super::") {
+                module = module.rsplit_once("::").map_or("", |(parent, _)| parent);
+                name = rest;
+            }
+            local_component_key(module, name)
+        };
+        let Some(component) = self.components.get(&qualified).cloned() else {
+            return Ok(None);
+        };
+        let invalid = |detail: &str| CompileError::Unsupported {
+            detail: format!("invalid initializer for component `{qualified}`: {detail}"),
+        };
+        if shape != component.shape {
+            return Err(invalid(
+                "use the unit, tuple, or named syntax of the declaration",
+            ));
+        }
+        let mut values = Vec::new();
+        match expr {
+            Expr::Struct(value) => {
+                if value.rest.is_some() {
+                    return Err(invalid("struct update syntax is unsupported"));
+                }
+                for field in &value.fields {
+                    let field_name = &field.member;
+                    let field_name = quote::quote!(#field_name).to_string();
+                    let Some(index) = component.fields.iter().position(|f| f.name == field_name)
+                    else {
+                        return Err(invalid(&format!("unknown field `{field_name}`")));
+                    };
+                    if values.iter().any(|&(seen, _)| seen == index) {
+                        return Err(invalid(&format!("duplicate field `{field_name}`")));
+                    }
+                    values.push((index, &field.expr));
+                }
+            }
+            Expr::Call(call) => {
+                if !call.args.is_empty() && call.args.len() != component.fields.len() {
+                    return Err(invalid("incorrect number of tuple fields"));
+                }
+                values.extend(call.args.iter().enumerate());
+            }
+            _ => {}
+        }
+
+        let type_id = component.type_id;
+        let mut initializers = Vec::new();
+        for (index, expr) in values {
+            let field = &component.fields[index];
+            if field.optional
+                && matches!(expr, Expr::Path(_))
+                && path_tail(expr).as_deref() == Some("None")
+            {
+                continue;
+            }
+            let inner = field.optional.then(|| wrapped_call(expr, "Some")).flatten();
+            let value_expr = inner.unwrap_or(expr);
+            let constant = match self.eval_const_with_env(value_expr, env) {
+                Ok(ConstValue::Scalar(val, ty)) if ty == field.ty => Some(val),
+                Ok(ConstValue::Str(value)) if field.ty == ExprTy::Str => {
+                    Some(Val::const_str(self.builder.add_str(&value)))
+                }
+                _ => None,
+            };
+            if constant != Some(field.default) {
+                initializers.push((index, field, value_expr, inner.is_some(), constant));
+            }
+        }
+        let init_fn_idx = if initializers.is_empty() {
+            u16::MAX
+        } else {
+            let name = self.next_synth_name("local_component_init");
+            let mut compiler = FnCompiler::new(self, None, false, ExprTy::Unit);
+            compiler.compose_env = Some(env.clone());
+            // Local 0 is the implicit entity argument. Keep it outside authored names.
+            compiler.next_local = 1;
+            for (index, field, expr, wrapped, constant) in initializers {
+                compiler.emit(Inst::new(Op::LoadLocal, 0, 0));
+                let ty = if let Some(value) = constant {
+                    let idx = compiler.lowerer.builder.add_const(value);
+                    compiler.emit(Inst::new(Op::PushConst, 0, idx));
+                    field.ty
+                } else {
+                    let ty = compiler.compile_expr_as_val(expr)?;
+                    if field.ty == ExprTy::Dimension && matches!(ty, ExprTy::Fixed | ExprTy::I32) {
+                        compiler.coerce_top_to(ty, ExprTy::Fixed);
+                        compiler.emit(Inst::op(Op::MakeDimensionPx));
+                        ExprTy::Dimension
+                    } else {
+                        compiler.coerce_top_to(ty, field.ty)
+                    }
+                };
+                if ty != ExprTy::Unknown
+                    && ty != field.ty
+                    && !(field.optional && !wrapped && ty == ExprTy::Option)
+                {
+                    return Err(invalid(&format!(
+                        "unexpected type for field `{}`",
+                        field.name
+                    )));
+                }
+                compiler.emit(Inst::new(Op::LocalCompStoreField, index as u8, type_id));
+            }
+            compiler.emit(Inst::op(Op::Return));
+            let locals = compiler.local_count();
+            let code = compiler.finish();
+            self.add_function_checked(&name, FunctionFlags::EFFECT, 1, locals, 64, code)
+        };
+        Ok(Some(BlueprintOp::AttachLocalComponent {
+            type_id,
+            init_fn_idx,
+        }))
+    }
+
     pub(super) fn lower_enchant(
         &mut self,
         expr: &Expr,
         env: &ComposeEnv,
     ) -> Result<(bool, BlueprintOp), CompileError> {
+        if let Some(op) = self.lower_local_component(expr, env)? {
+            return Ok((false, op));
+        }
         let invalid = || CompileError::Unsupported {
             detail: format!("invalid component enchant `{}`", quote::quote!(#expr)),
         };

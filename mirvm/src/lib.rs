@@ -35,5 +35,8 @@ pub use resources::{
     ComposeTarget, Module, ModuleBytes, ModuleLoader, ModuleMeta, ModuleResourcesPlugin,
     ModuleSyncEvent, MountSpec, SourceModuleLoader, mount, try_mount,
 };
-pub use runtime::{FnId, MirvmAppExt, ModuleId, MountId, VmRuntime};
+pub use runtime::{
+    FnId, MirvmAppExt, ModuleId, MountId, VmComponentIndex, VmComponentInstance, VmFieldStorage,
+    VmLocalComponents, VmRuntime,
+};
 pub use val::{IntoVal, Val};

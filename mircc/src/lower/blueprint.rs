@@ -33,7 +33,13 @@ impl Lowerer {
         compose: &ComposeFnIr,
     ) -> Result<u16, CompileError> {
         // Bind parameter names -> model/host/plain env
-        let mut env = ComposeEnv::default();
+        let mut env = ComposeEnv {
+            module_path: export_name
+                .rsplit_once("::")
+                .map_or("", |(path, _)| path)
+                .into(),
+            ..ComposeEnv::default()
+        };
         for param in &compose.params {
             let pname = param.name.to_string();
             match &param.kind {
@@ -687,6 +693,14 @@ impl Lowerer {
             });
         } else {
             let mut sub_env = env.clone();
+            let qualified = self
+                .compose_function_names
+                .get(name)
+                .map_or(name, String::as_str);
+            sub_env.module_path = qualified
+                .rsplit_once("::")
+                .map_or("", |(path, _)| path)
+                .into();
             for (parameter, arg) in compose.params.iter().zip(args) {
                 let name = parameter.name.to_string();
                 if let Expr::Path(path) = arg

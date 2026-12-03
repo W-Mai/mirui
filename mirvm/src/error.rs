@@ -37,6 +37,8 @@ pub enum VerifyError {
     BlueprintOutOfBounds { fn_index: u16, index: u16 },
     InvalidPropId { fn_index: u16, prop_id: u16 },
     InvalidModelField { model_index: u16, field_index: u16 },
+    InvalidComponentSchema,
+    InvalidLocalComponentField { type_id: u16, field_idx: u8 },
     InvalidBlueprint,
     BlueprintCycle { index: u16 },
     LimitExceeded(&'static str),
@@ -158,6 +160,13 @@ impl fmt::Display for VerifyError {
                 f,
                 "invalid animation scope in function {fn_index} at instruction {pc}"
             ),
+            Self::InvalidComponentSchema => f.write_str("invalid module-local component schema"),
+            Self::InvalidLocalComponentField { type_id, field_idx } => {
+                write!(
+                    f,
+                    "invalid field {field_idx} of module-local component {type_id}"
+                )
+            }
             Self::InvalidBlueprint => f.write_str("invalid MRVM UI blueprint"),
             Self::BlueprintCycle { index } => {
                 write!(f, "cyclic reactive walk blueprint at index {index}")

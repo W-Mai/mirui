@@ -72,6 +72,7 @@ pub(super) enum ModelBinding {
 
 #[derive(Clone, Default)]
 pub(super) struct ComposeEnv {
+    pub(super) module_path: String,
     pub(super) model_params: BTreeMap<String, ModelBinding>,
     pub(super) plain_params: Vec<(String, ExprTy)>,
     pub(super) animated_params: BTreeMap<String, (u8, ExprTy)>,

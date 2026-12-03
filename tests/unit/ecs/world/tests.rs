@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::tracked_allocations;
+use alloc::vec::Vec;
 
 #[test]
 fn typed_reads_preserve_type_and_entity_identity_without_allocating() {
@@ -764,4 +765,38 @@ fn replacing_resource_reuses_its_storage() {
 
     assert_eq!(world.resource::<u16>(), Some(&8));
     assert_eq!(world.resource::<u16>().unwrap() as *const u16, original);
+}
+
+#[test]
+fn component_despawn_hook_observes_components_in_direct_and_subtree_retirement() {
+    fn record(world: &mut World, entity: Entity) {
+        let value = *world.get::<u16>(entity).expect("component still present");
+        world.resource_mut::<Vec<u16>>().unwrap().push(value);
+    }
+
+    let mut world = World::new();
+    world.insert_resource(Vec::<u16>::new());
+    world.register_component_despawn_hook::<u16>(record);
+    world.register_component_despawn_hook::<u16>(record);
+
+    let direct = world.spawn_empty();
+    let unmatched = world.spawn_empty();
+    let root = world.spawn_empty();
+    let child = world.spawn_empty();
+    world.insert(direct, 17u16);
+    world.insert(unmatched, 11u32);
+    world.insert(child, 23u16);
+    world.insert(root, crate::ui::Children(alloc::vec![child]));
+    world.insert(child, crate::ui::Parent(root));
+
+    assert_eq!(tracked_allocations(|| assert!(world.despawn(unmatched))), 0);
+    assert!(world.resource::<Vec<u16>>().unwrap().is_empty());
+    assert!(world.despawn(direct));
+    assert!(!world.despawn(direct));
+    crate::ui::despawn_subtree(&mut world, root);
+    assert_eq!(world.resource::<Vec<u16>>().unwrap(), &[17, 23]);
+    assert!(!world.has::<u16>(child));
+    assert!(!world.has::<u16>(direct));
+    assert!(!world.is_alive(root));
+    assert!(!world.is_alive(child));
 }

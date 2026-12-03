@@ -409,6 +409,8 @@ struct WorldDropHook {
     callback: fn(WorldId),
 }
 
+type ComponentDespawnHook = (TypeId, fn(&mut World, Entity));
+
 pub struct World {
     id: WorldId,
     retirement_revision: u64,
@@ -418,6 +420,7 @@ pub struct World {
     watched_component_types: alloc::vec::Vec<WatchedComponentType>,
     component_changes: alloc::vec::Vec<ComponentChange>,
     drop_hooks: RefCell<alloc::vec::Vec<WorldDropHook>>,
+    component_despawn_hooks: alloc::vec::Vec<ComponentDespawnHook>,
     lifetime: Option<Rc<()>>,
     callback_observer: Option<fn(&mut World)>,
     component_lifetimes: Option<Box<ComponentLifetimes>>,
@@ -434,6 +437,7 @@ impl Default for World {
             watched_component_types: alloc::vec::Vec::new(),
             component_changes: alloc::vec::Vec::new(),
             drop_hooks: RefCell::new(alloc::vec::Vec::new()),
+            component_despawn_hooks: alloc::vec::Vec::new(),
             lifetime: Some(Rc::new(())),
             callback_observer: None,
             component_lifetimes: None,
@@ -479,8 +483,24 @@ impl World {
         self.allocator.allocate()
     }
 
+    /// Register the callback for retiring entities that carry `T`.
+    /// The entity is already retired, but the callback can still read its components.
+    #[doc(hidden)]
+    pub fn register_component_despawn_hook<T: 'static>(&mut self, hook: fn(&mut World, Entity)) {
+        let type_id = TypeId::of::<T>();
+        if let Some(registered) = self
+            .component_despawn_hooks
+            .iter_mut()
+            .find(|entry| entry.0 == type_id)
+        {
+            registered.1 = hook;
+        } else {
+            self.component_despawn_hooks.push((type_id, hook));
+        }
+    }
+
     pub fn despawn(&mut self, entity: Entity) -> bool {
-        if !self.allocator.deallocate(entity) {
+        if !self.allocator.retire(entity) {
             return false;
         }
         self.retirement_revision = self
@@ -494,12 +514,19 @@ impl World {
                 self.record_component_change(entity, type_id);
             }
         }
+        for index in 0..self.component_despawn_hooks.len() {
+            let (type_id, hook) = self.component_despawn_hooks[index];
+            if self.has_type(entity, type_id) {
+                hook(self, entity);
+            }
+        }
         for storage in self.storages.values_mut() {
             storage.remove_entity(entity);
         }
         if let Some(lifetimes) = &mut self.component_lifetimes {
             lifetimes.despawn(entity);
         }
+        self.allocator.recycle(entity);
         true
     }
 

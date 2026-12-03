@@ -202,6 +202,67 @@ pub(crate) fn exec_function(
                 }
                 frame.locals[idx] = frame.pop()?;
             }
+            Op::LocalCompStoreField | Op::LocalCompLoadField => {
+                use crate::runtime::VmLocalComponents;
+
+                let value = if inst.op == Op::LocalCompStoreField {
+                    Some(frame.pop()?)
+                } else {
+                    None
+                };
+                let entity = decode_entity_with_ctx(frame.pop()?, ctx)?;
+                if !world.is_alive(entity) {
+                    return Err(VmError::InvalidEntity);
+                }
+                let field_idx = usize::from(inst.aux);
+                if let Some(mut value) = value {
+                    let schema = view
+                        .get_component(inst.imm)
+                        .and_then(|schema| schema.get_field(inst.aux))
+                        .ok_or(VmError::TypeMismatch)?;
+                    if !schema.accepts(value) {
+                        return Err(VmError::TypeMismatch);
+                    }
+                    let field = world
+                        .get_mut::<VmLocalComponents>(entity)
+                        .and_then(|components| components.get_mut(module_id, inst.imm))
+                        .and_then(|instance| instance.fields.as_mut_slice().get_mut(field_idx))
+                        .ok_or(VmError::TypeMismatch)?;
+                    let string_value = if value.tag == ValTag::EnumPayload as u8 {
+                        value.enum_unwrap_payload()?
+                    } else {
+                        value
+                    };
+                    if let Ok(slot) = string_value.as_string_slot() {
+                        rt.string_get(module_id, slot)?;
+                    }
+                    if matches!(
+                        string_value.tag_enum(),
+                        Some(ValTag::ConstStr | ValTag::CustomColorToken)
+                    ) && view.get_str(string_value.flags).is_none()
+                    {
+                        return Err(VmError::TypeMismatch);
+                    }
+                    if value.tag == ValTag::ScratchStr as u8 {
+                        let mut buf = [0u8; crate::runtime::MAX_STRING_SLOT_BYTES];
+                        let text = value.as_transient_str(view, &rt.scratch)?;
+                        let count = clamp_utf8_len_exec(text, buf.len());
+                        buf[..count].copy_from_slice(&text.as_bytes()[..count]);
+                        let text = core::str::from_utf8(&buf[..count])
+                            .map_err(|_| VmError::TypeMismatch)?;
+                        value = Val::string_slot(rt.alloc_string_slot(module_id, text)?);
+                    }
+                    *field = value;
+                } else {
+                    let value = world
+                        .get::<VmLocalComponents>(entity)
+                        .and_then(|components| components.get(module_id, inst.imm))
+                        .and_then(|instance| instance.fields.as_slice().get(field_idx))
+                        .copied()
+                        .ok_or(VmError::TypeMismatch)?;
+                    frame.push(value)?;
+                }
+            }
             Op::Add => {
                 let b = frame.pop()?;
                 let a = frame.pop()?;

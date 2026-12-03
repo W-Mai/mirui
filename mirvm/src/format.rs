@@ -9,7 +9,7 @@ use mirui_schema::schema_abi_fingerprint;
 use mirx::module::{MODULE_FORMAT_MAJOR, MODULE_MAGIC};
 
 use crate::error::VerifyError;
-use crate::val::Val;
+use crate::val::{Val, ValTag};
 
 pub const MRVM_FORMAT_MINOR: u16 = 0;
 pub const MRVM_HEADER_LEN: usize = 24;
@@ -46,6 +46,12 @@ pub struct VerifyLimits {
     pub max_stack: u16,
     pub max_functions: u16,
     pub max_models: u16,
+    /// Maximum module-local component declarations per module.
+    pub max_components: u16,
+    /// Maximum scalar fields per component declaration.
+    pub max_component_fields: u16,
+    /// Maximum system declarations per module.
+    pub max_systems: u16,
     pub max_model_fields: u16,
     pub max_blueprint_ops: u16,
     pub max_text_capacity: u16,
@@ -60,6 +66,9 @@ impl Default for VerifyLimits {
             max_stack: MAX_STACK_DEPTH as u16,
             max_functions: 1024,
             max_models: 64,
+            max_components: 64,
+            max_component_fields: 255,
+            max_systems: 64,
             max_model_fields: 256,
             max_blueprint_ops: 2048,
             max_text_capacity: 2048,
@@ -82,7 +91,31 @@ pub enum SectionKind {
     FormatSpecs = 8,
     Blueprints = 9,
     BundleAssets = 10,
+    Components = 11,
+    Systems = 12,
     ConstBlobs = 13,
+}
+
+impl SectionKind {
+    /// Decode a section directory identifier.
+    pub const fn from_u16(raw: u16) -> Option<Self> {
+        Some(match raw {
+            1 => Self::Strings,
+            2 => Self::ConstPool,
+            3 => Self::Models,
+            4 => Self::Functions,
+            5 => Self::Code,
+            6 => Self::Imports,
+            7 => Self::Exports,
+            8 => Self::FormatSpecs,
+            9 => Self::Blueprints,
+            10 => Self::BundleAssets,
+            11 => Self::Components,
+            12 => Self::Systems,
+            13 => Self::ConstBlobs,
+            _ => return None,
+        })
+    }
 }
 
 #[repr(u8)]
@@ -179,9 +212,11 @@ pub enum Op {
     MakeTransformRotate = 91,
     MakeTransformSkew = 92,
     ComposeTransform = 93,
-    ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
-    MakeTransition = 86,     // aux: kind, pops duration and spring bounce
-    BitNot = 83,             // pops i32 or u32 -> !a
+    LocalCompStoreField = 94, // imm: type_id, aux: field_idx (pops entity, value)
+    LocalCompLoadField = 95,  // imm: type_id, aux: field_idx (pops entity)
+    ReadAnimatedSignal = 88,  // aux: compose argument holding the owner entity
+    MakeTransition = 86,      // aux: kind, pops duration and spring bounce
+    BitNot = 83,              // pops i32 or u32 -> !a
 }
 
 impl Op {
@@ -281,6 +316,8 @@ impl Op {
             91 => Some(Self::MakeTransformRotate),
             92 => Some(Self::MakeTransformSkew),
             93 => Some(Self::ComposeTransform),
+            94 => Some(Self::LocalCompStoreField),
+            95 => Some(Self::LocalCompLoadField),
             _ => None,
         }
     }
@@ -489,6 +526,10 @@ pub struct BundleAssetEntry {
 /// so `mirvm` mounts widgets directly from `&[u8]` with zero intermediate AST allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlueprintOp {
+    AttachLocalComponent {
+        type_id: u16,
+        init_fn_idx: u16,
+    },
     AttachEnchant {
         enchant_id: u16,
         arg_count: u8,
@@ -642,6 +683,7 @@ const BP_TAG_MOUNT_LOCAL_COMPOSE: u8 = 22;
 const BP_TAG_ATTACH_ENCHANT: u8 = 23;
 const BP_TAG_ATTACH_ENCHANT_DYNAMIC: u8 = 24;
 const BP_TAG_SET_PRESENCE: u8 = 25;
+const BP_TAG_ATTACH_LOCAL_COMPONENT: u8 = 26;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -663,6 +705,114 @@ pub struct ModuleView<'a> {
     format_specs: &'a [u8],
     blueprints: &'a [u8],
     bundle_assets: &'a [u8],
+    components: &'a [u8],
+    systems: &'a [u8],
+}
+
+/// The high bit of a component field's type tag represents `Option<scalar>`.
+pub const OPTIONAL_COMPONENT_FIELD: u8 = 0x80;
+
+/// Wire descriptor for a module-local scalar field.
+#[derive(Clone, Copy, Debug)]
+pub struct ComponentFieldSchema {
+    /// Field name in the module's string pool.
+    pub name_str_idx: u16,
+    /// Scalar `ValTag` with the optional-field flag when applicable.
+    pub ty_tag: u8,
+    /// Field value before the initializer runs.
+    pub default_val: Val,
+}
+
+impl ComponentFieldSchema {
+    pub(crate) fn accepts(self, val: Val) -> bool {
+        if val.is_none() {
+            return self.ty_tag & OPTIONAL_COMPONENT_FIELD != 0
+                || self.ty_tag == ValTag::Entity as u8;
+        }
+        match ValTag::from_u8(self.ty_tag & !OPTIONAL_COMPONENT_FIELD) {
+            Some(ValTag::BuiltinColorToken) => matches!(
+                val.tag_enum(),
+                Some(ValTag::BuiltinColorToken | ValTag::CustomColorToken)
+            ),
+            Some(ValTag::ConstStr) => {
+                matches!(val.tag_enum(), Some(ValTag::ConstStr | ValTag::ScratchStr))
+                    || val.as_string_slot().is_ok()
+            }
+            Some(ValTag::Enum) => {
+                matches!(val.tag_enum(), Some(ValTag::Enum | ValTag::EnumPayload))
+            }
+            Some(tag) => val.tag == tag as u8,
+            None => false,
+        }
+    }
+}
+
+/// Borrowed schema for a module-local component.
+#[derive(Clone, Copy, Debug)]
+pub struct ComponentView<'a> {
+    /// Component name in the module's string pool.
+    pub name_str_idx: u16,
+    /// Number of scalar fields.
+    pub field_count: u8,
+    fields: &'a [u8],
+}
+
+impl ComponentView<'_> {
+    /// Read the field at its declaration index.
+    pub fn get_field(self, index: u8) -> Option<ComponentFieldSchema> {
+        let start = usize::from(index) * 12;
+        let bytes = self.fields.get(start..start + 12)?;
+        Some(ComponentFieldSchema {
+            name_str_idx: read_u16(bytes, 0)?,
+            ty_tag: bytes[2],
+            default_val: Val::from_le_bytes(bytes[4..].try_into().ok()?),
+        })
+    }
+}
+
+fn read_component(bytes: &[u8]) -> Option<(ComponentView<'_>, &[u8])> {
+    let name_str_idx = read_u16(bytes, 0)?;
+    let field_count = *bytes.get(2)?;
+    if *bytes.get(3)? != 0 {
+        return None;
+    }
+    let end = 4 + usize::from(field_count) * 12;
+    let fields = bytes.get(4..end)?;
+    Some((
+        ComponentView {
+            name_str_idx,
+            field_count,
+            fields,
+        },
+        &bytes[end..],
+    ))
+}
+
+impl<'a> ModuleView<'a> {
+    /// Count module-local component declarations.
+    pub fn component_count(self) -> u16 {
+        read_u16(self.components, 0).unwrap_or(0)
+    }
+
+    /// Iterate component schemas in local type ID order.
+    pub fn iter_components(self) -> impl Iterator<Item = ComponentView<'a>> {
+        let mut bytes = self.components.get(2..).unwrap_or_default();
+        (0..self.component_count()).map_while(move |_| {
+            let (schema, rest) = read_component(bytes)?;
+            bytes = rest;
+            Some(schema)
+        })
+    }
+
+    /// Resolve a module-local component type ID.
+    pub fn get_component(self, type_id: u16) -> Option<ComponentView<'a>> {
+        self.iter_components().nth(usize::from(type_id))
+    }
+
+    /// Count system declarations in the reserved systems section.
+    pub fn system_count(self) -> u16 {
+        read_u16(self.systems, 0).unwrap_or(0)
+    }
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
@@ -1345,6 +1495,15 @@ impl Iterator for BlueprintIter<'_> {
                     }
                 }
             }
+            BP_TAG_ATTACH_LOCAL_COMPONENT => {
+                let (Some(ty), Some(init)) = (self.take(), self.take()) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                BlueprintOp::AttachLocalComponent {
+                    type_id: u16::from_le_bytes(ty),
+                    init_fn_idx: u16::from_le_bytes(init),
+                }
+            }
             BP_TAG_SET_PRESENCE => {
                 return Some(self.read_presence().ok_or(VerifyError::InvalidBlueprint));
             }
@@ -1374,6 +1533,8 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let mut format_specs: &[u8] = &[];
     let mut blueprints: &[u8] = &[];
     let mut bundle_assets: &[u8] = &[];
+    let mut components: &[u8] = &[];
+    let mut systems: &[u8] = &[];
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
@@ -1392,6 +1553,8 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             8 => format_specs = slice,
             9 => blueprints = slice,
             10 => bundle_assets = slice,
+            11 => components = slice,
+            12 => systems = slice,
             13 => const_blobs = slice,
             _ => {}
         }
@@ -1414,6 +1577,8 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         format_specs,
         blueprints,
         bundle_assets,
+        components,
+        systems,
     }
 }
 
@@ -1491,6 +1656,8 @@ fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
 fn op_stack_effect(inst: Inst) -> (u16, u16) {
     match inst.op {
         Op::Nop | Op::Jump | Op::Return | Op::ModelCommit | Op::PopAnimOverride => (0, 0),
+        Op::LocalCompStoreField => (2, 0),
+        Op::LocalCompLoadField => (1, 1),
         Op::PushAnimOverride => (u16::from(inst.aux), 0),
         Op::MakeTransform3D => (
             u16::from(
@@ -1649,12 +1816,14 @@ pub fn verify_module<'a>(
     let mut format_specs: &'a [u8] = &[];
     let mut blueprints: &'a [u8] = &[];
     let mut bundle_assets: &'a [u8] = &[];
+    let mut components: &'a [u8] = &[];
+    let mut systems: &'a [u8] = &[];
     let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
         let kind = read_u16(bytes, entry_off).ok_or(VerifyError::InvalidSectionTable)?;
-        if (1..=10).contains(&kind) || kind == SectionKind::ConstBlobs as u16 {
+        if SectionKind::from_u16(kind).is_some() {
             let bit = 1u32 << kind;
             if (seen_sections & bit) != 0 {
                 return Err(VerifyError::DuplicateSection { section: kind });
@@ -1689,6 +1858,8 @@ pub fn verify_module<'a>(
             8 => format_specs = slice,
             9 => blueprints = slice,
             10 => bundle_assets = slice,
+            11 => components = slice,
+            12 => systems = slice,
             13 => const_blobs = slice,
             _ => unreachable!(),
         }
@@ -1738,6 +1909,8 @@ pub fn verify_module<'a>(
         format_specs,
         blueprints,
         bundle_assets,
+        components,
+        systems,
     };
 
     let mut required_caps = CapabilityMask::NONE;
@@ -1761,6 +1934,78 @@ pub fn verify_module<'a>(
         return Err(VerifyError::InvalidUtf8 {
             string_index: module_name_str_idx,
         });
+    }
+
+    if view.system_count() > limits.max_systems {
+        return Err(VerifyError::LimitExceeded("systems"));
+    }
+    if !systems.is_empty() && systems != [0, 0] {
+        return Err(VerifyError::InvalidSectionTable);
+    }
+    let component_count = view.component_count();
+    if component_count > limits.max_components {
+        return Err(VerifyError::LimitExceeded("components"));
+    }
+    let mut component_schemas = Vec::with_capacity(usize::from(component_count));
+    if !components.is_empty() {
+        let mut bytes = components
+            .get(2..)
+            .ok_or(VerifyError::InvalidComponentSchema)?;
+        for _ in 0..component_count {
+            let (schema, rest) =
+                read_component(bytes).ok_or(VerifyError::InvalidComponentSchema)?;
+            bytes = rest;
+            let name = view
+                .get_str(schema.name_str_idx)
+                .ok_or(VerifyError::InvalidComponentSchema)?;
+            if component_schemas
+                .iter()
+                .any(|other: &ComponentView<'_>| view.get_str(other.name_str_idx) == Some(name))
+            {
+                return Err(VerifyError::InvalidComponentSchema);
+            }
+            if u16::from(schema.field_count) > limits.max_component_fields {
+                return Err(VerifyError::LimitExceeded("component fields"));
+            }
+            for idx in 0..schema.field_count {
+                let field = schema.get_field(idx).expect("bounded component field");
+                let name = view
+                    .get_str(field.name_str_idx)
+                    .ok_or(VerifyError::InvalidComponentSchema)?;
+                if schema.fields[usize::from(idx) * 12 + 3] != 0
+                    || !matches!(
+                        ValTag::from_u8(field.ty_tag & !OPTIONAL_COMPONENT_FIELD),
+                        Some(
+                            ValTag::Bool
+                                | ValTag::I32
+                                | ValTag::U32
+                                | ValTag::Fixed
+                                | ValTag::Color
+                                | ValTag::BuiltinColorToken
+                                | ValTag::Dimension
+                                | ValTag::Enum
+                                | ValTag::ConstStr
+                                | ValTag::Entity
+                                | ValTag::Transition
+                        )
+                    )
+                    || !field.accepts(field.default_val)
+                    || !validate_const_val(view, field.default_val)
+                    || (0..idx).any(|other| {
+                        schema
+                            .get_field(other)
+                            .and_then(|f| view.get_str(f.name_str_idx))
+                            == Some(name)
+                    })
+                {
+                    return Err(VerifyError::InvalidComponentSchema);
+                }
+            }
+            component_schemas.push(schema);
+        }
+        if !bytes.is_empty() {
+            return Err(VerifyError::InvalidComponentSchema);
+        }
     }
 
     // 2. Validate ConstPool (strict scalar-only whitelist; reject forged Entity/Handle/etc.).
@@ -2010,6 +2255,18 @@ pub fn verify_module<'a>(
                 opcode: raw[0],
             })?;
             match inst.op {
+                Op::LocalCompStoreField | Op::LocalCompLoadField => {
+                    required_caps = required_caps.union(CapabilityMask::UI_TREE);
+                    if !component_schemas
+                        .get(usize::from(inst.imm))
+                        .is_some_and(|schema| inst.aux < schema.field_count)
+                    {
+                        return Err(VerifyError::InvalidLocalComponentField {
+                            type_id: inst.imm,
+                            field_idx: inst.aux,
+                        });
+                    }
+                }
                 Op::MakeTransform3D
                     if inst.imm != 0
                         || crate::val::Transform3DConstructor::from_u8(inst.aux).is_none() =>
@@ -2604,6 +2861,20 @@ pub fn verify_module<'a>(
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
+                BlueprintOp::AttachLocalComponent {
+                    type_id,
+                    init_fn_idx,
+                } => {
+                    if depth == 0
+                        || type_id >= component_count
+                        || (init_fn_idx != u16::MAX
+                            && !view
+                                .get_function(init_fn_idx)
+                                .is_some_and(|fun| fun.arity == 1))
+                    {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
                 BlueprintOp::SetPresence { spec, .. } => {
                     if depth == 0 || !spec.is_valid() {
                         return Err(VerifyError::InvalidBlueprint);
@@ -2684,6 +2955,7 @@ pub struct ModuleBuilder {
     consts: Vec<Val>,
     const_blobs: Vec<u8>,
     models: Vec<ModelSchema>,
+    components: Vec<(u16, Vec<ComponentFieldSchema>)>,
     functions: Vec<(FunctionHeader, Vec<Inst>)>,
     imports: Vec<ImportEntry>,
     exports: Vec<ExportEntry>,
@@ -2701,6 +2973,7 @@ impl Default for ModuleBuilder {
             consts: Vec::new(),
             const_blobs: Vec::new(),
             models: Vec::new(),
+            components: Vec::new(),
             functions: Vec::new(),
             imports: Vec::new(),
             exports: Vec::new(),
@@ -2775,6 +3048,31 @@ impl ModuleBuilder {
         assert!(idx < u16::MAX, "constant blob pool full");
         self.const_blobs.extend_from_slice(&blob);
         Val::const_blob(idx)
+    }
+
+    /// Register a component schema and return its module-local type ID.
+    pub fn add_component(&mut self, name: &str, fields: Vec<ComponentFieldSchema>) -> u16 {
+        let index = u16::try_from(self.components.len()).expect("component type index");
+        let name = self.add_str(name);
+        self.components.push((name, fields));
+        index
+    }
+
+    fn encode_components(&self) -> Vec<u8> {
+        let mut data = Vec::new();
+        let count = u16::try_from(self.components.len()).expect("component type count");
+        data.extend_from_slice(&count.to_le_bytes());
+        for (name, fields) in &self.components {
+            data.extend_from_slice(&name.to_le_bytes());
+            data.push(u8::try_from(fields.len()).expect("component field count"));
+            data.push(0);
+            for field in fields {
+                data.extend_from_slice(&field.name_str_idx.to_le_bytes());
+                data.extend_from_slice(&[field.ty_tag, 0]);
+                data.extend_from_slice(&field.default_val.to_le_bytes());
+            }
+        }
+        data
     }
 
     pub fn add_model(&mut self, name: &str, exported: bool, fields: &[(&str, u16, Val)]) -> u16 {
@@ -2891,9 +3189,10 @@ impl ModuleBuilder {
         let fmt_sec = self.encode_format_specs();
         let bp_sec = self.encode_blueprints();
         let assets_sec = self.encode_bundle_assets();
+        let components_sec = self.encode_components();
 
-        let sections: [(SectionKind, &[u8]); 11] = [
-            (SectionKind::Strings, &strings_sec),
+        let sections = [
+            (SectionKind::Strings, strings_sec.as_slice()),
             (SectionKind::ConstPool, &const_sec),
             (SectionKind::Models, &models_sec),
             (SectionKind::Functions, &funcs_sec),
@@ -2903,6 +3202,8 @@ impl ModuleBuilder {
             (SectionKind::FormatSpecs, &fmt_sec),
             (SectionKind::Blueprints, &bp_sec),
             (SectionKind::BundleAssets, &assets_sec),
+            (SectionKind::Components, &components_sec),
+            (SectionKind::Systems, &[0, 0]),
             (SectionKind::ConstBlobs, &self.const_blobs),
         ];
 
@@ -3236,6 +3537,14 @@ impl ModuleBuilder {
                             arg_fns,
                         );
                     }
+                    BlueprintOp::AttachLocalComponent {
+                        type_id,
+                        init_fn_idx,
+                    } => {
+                        data.push(BP_TAG_ATTACH_LOCAL_COMPONENT);
+                        data.extend_from_slice(&type_id.to_le_bytes());
+                        data.extend_from_slice(&init_fn_idx.to_le_bytes());
+                    }
                     BlueprintOp::SetPresence {
                         spec,
                         is_exit,
@@ -3356,12 +3665,36 @@ pub fn append_bundle_assets(
         bundle_assets.extend_from_slice(&size_hint.to_le_bytes());
     }
 
+    let capabilities = view.capabilities.union(CapabilityMask::BUNDLE_ASSETS);
+    let out = reencode_module_sections(view, &strings, &bundle_assets, capabilities)?;
+    verify_module(&out, &limits)?;
+    Ok(out)
+}
+
+/// Extend a verified executable's string pool while keeping all existing indices.
+pub(crate) fn append_module_strings(
+    view: ModuleView<'_>,
+    additions: &[&str],
+) -> Result<Vec<u8>, VerifyError> {
+    let mut strings: Vec<_> = (0..view.string_count())
+        .map(|idx| view.get_str(idx).expect("verified string"))
+        .collect();
+    strings.extend_from_slice(additions);
+    reencode_module_sections(view, &strings, view.bundle_assets, view.capabilities)
+}
+
+fn reencode_module_sections(
+    view: ModuleView<'_>,
+    strings: &[&str],
+    bundle_assets: &[u8],
+    capabilities: CapabilityMask,
+) -> Result<Vec<u8>, VerifyError> {
     // Encode updated Strings section preserving indices 0..old_count.
     let str_count = u16::try_from(strings.len()).map_err(|_| VerifyError::InvalidSectionTable)?;
     let mut strings_sec = Vec::new();
     strings_sec.extend_from_slice(&str_count.to_le_bytes());
     let mut string_data = Vec::new();
-    for s in &strings {
+    for s in strings {
         let off = u32::try_from(string_data.len()).map_err(|_| VerifyError::InvalidSectionTable)?;
         let len = u16::try_from(s.len()).map_err(|_| VerifyError::InvalidSectionTable)?;
         strings_sec.extend_from_slice(&off.to_le_bytes());
@@ -3370,8 +3703,8 @@ pub fn append_bundle_assets(
     }
     strings_sec.extend_from_slice(&string_data);
 
-    let sections: [(SectionKind, &[u8]); 11] = [
-        (SectionKind::Strings, &strings_sec),
+    let sections = [
+        (SectionKind::Strings, strings_sec.as_slice()),
         (SectionKind::ConstPool, view.const_pool),
         (SectionKind::Models, view.models),
         (SectionKind::Functions, view.functions),
@@ -3380,11 +3713,12 @@ pub fn append_bundle_assets(
         (SectionKind::Exports, view.exports),
         (SectionKind::FormatSpecs, view.format_specs),
         (SectionKind::Blueprints, view.blueprints),
-        (SectionKind::BundleAssets, &bundle_assets),
+        (SectionKind::BundleAssets, bundle_assets),
+        (SectionKind::Components, view.components),
+        (SectionKind::Systems, view.systems),
         (SectionKind::ConstBlobs, view.const_blobs),
     ];
 
-    let capabilities = view.capabilities.union(CapabilityMask::BUNDLE_ASSETS);
     let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
     let mut out = Vec::new();
     out.extend_from_slice(&MODULE_MAGIC);
@@ -3421,7 +3755,6 @@ pub fn append_bundle_assets(
     let crc = crc32_ieee(&out);
     out.extend_from_slice(&crc.to_le_bytes());
 
-    verify_module(&out, &limits)?;
     Ok(out)
 }
 
@@ -3685,6 +4018,151 @@ mod presence_blueprint_tests {
                 verify_module(&encoded(ops), &limits),
                 Err(VerifyError::InvalidBlueprint)
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod local_component_format_tests {
+    use super::*;
+    use alloc::vec;
+
+    fn component_builder() -> ModuleBuilder {
+        let mut builder = ModuleBuilder::new();
+        let field = builder.add_str("speed");
+        builder.add_component(
+            "Speed",
+            vec![ComponentFieldSchema {
+                name_str_idx: field,
+                ty_tag: ValTag::Fixed as u8,
+                default_val: Val::fixed(mirui::types::Fixed::ZERO),
+            }],
+        );
+        builder
+    }
+
+    #[test]
+    fn pack_keeps_components_and_systems() {
+        let builder = component_builder();
+        let original = builder.encode();
+        let before = verify_module(&original, &VerifyLimits::default()).unwrap();
+        let unchecked = verify_module_unchecked_slice(&original);
+        assert_eq!(unchecked.components, before.components);
+        assert_eq!(unchecked.systems, before.systems);
+        let packed = crate::ModulePackage::new(original.as_slice())
+            .with_i18n(mirui::core::i18n::Locale::EnUs, "test", "Asset")
+            .encode_mirx()
+            .unwrap();
+        let packaged = crate::Module::from_mirx(packed).unwrap();
+        let after = packaged.view().unwrap();
+        assert_eq!(after.bundle_asset_count(), 1);
+        assert_eq!(before.components, after.components);
+        assert_eq!(before.systems, after.systems);
+        assert_eq!(after.systems, [0, 0]);
+    }
+
+    #[test]
+    fn verifier_checks_component_count_size_and_defaults() {
+        let limits = VerifyLimits::default();
+        let bytes = component_builder().encode();
+        assert_eq!(
+            verify_module(
+                &bytes,
+                &VerifyLimits {
+                    max_components: 0,
+                    ..limits
+                }
+            )
+            .unwrap_err(),
+            VerifyError::LimitExceeded("components")
+        );
+        assert_eq!(
+            verify_module(
+                &bytes,
+                &VerifyLimits {
+                    max_component_fields: 0,
+                    ..limits
+                }
+            )
+            .unwrap_err(),
+            VerifyError::LimitExceeded("component fields")
+        );
+
+        let entry = MRVM_HEADER_LEN + (SectionKind::Components as usize - 1) * SECTION_ENTRY_LEN;
+        let offset = read_u32(&bytes, entry + 4).unwrap() as usize;
+        let section_len = read_u32(&bytes, entry + 8).unwrap();
+        for len in 1..section_len {
+            let mut truncated = bytes.clone();
+            truncated[entry + 8..entry + 12].copy_from_slice(&len.to_le_bytes());
+            fix_crc(&mut truncated);
+            assert_eq!(
+                verify_module(&truncated, &limits).unwrap_err(),
+                VerifyError::InvalidComponentSchema
+            );
+        }
+        let mut wrong_type = bytes;
+        wrong_type[offset + 8] = ValTag::Bool as u8;
+        fix_crc(&mut wrong_type);
+        assert_eq!(
+            verify_module(&wrong_type, &limits).unwrap_err(),
+            VerifyError::InvalidComponentSchema
+        );
+    }
+
+    fn fix_crc(bytes: &mut [u8]) {
+        let end = bytes.len() - 4;
+        let crc = crc32_ieee(&bytes[..end]);
+        bytes[end..].copy_from_slice(&crc.to_le_bytes());
+    }
+
+    #[test]
+    fn verifier_checks_attachment_and_field_operands() {
+        let limits = VerifyLimits::default();
+        for (type_id, init_fn_idx) in [(1, u16::MAX), (0, 2), (0, 0)] {
+            let mut builder = component_builder();
+            builder.add_function(
+                "wrong_arity",
+                FunctionFlags::EFFECT,
+                0,
+                0,
+                0,
+                vec![Inst::op(Op::Return)],
+            );
+            builder.add_blueprint(vec![
+                BlueprintOp::SpawnWidget {
+                    widget_id: mirui_schema::widget::WidgetId::View as u16,
+                },
+                BlueprintOp::AttachLocalComponent {
+                    type_id,
+                    init_fn_idx,
+                },
+                BlueprintOp::PopWidget,
+                BlueprintOp::End,
+            ]);
+            assert_eq!(
+                verify_module(&builder.encode(), &limits).unwrap_err(),
+                VerifyError::InvalidBlueprint
+            );
+        }
+        for op in [Op::LocalCompLoadField, Op::LocalCompStoreField] {
+            for (type_id, field_idx) in [(1, 0), (0, 1)] {
+                let mut builder = component_builder();
+                let mut code = vec![Inst::new(Op::LoadLocal, 0, 0)];
+                if op == Op::LocalCompStoreField {
+                    code.push(Inst::op(Op::PushUnit));
+                }
+                code.push(Inst::new(op, field_idx, type_id));
+                code.push(Inst::op(if op == Op::LocalCompStoreField {
+                    Op::Return
+                } else {
+                    Op::ReturnVal
+                }));
+                builder.add_function("field_access", FunctionFlags::EFFECT, 1, 1, 2, code);
+                assert_eq!(
+                    verify_module(&builder.encode(), &limits).unwrap_err(),
+                    VerifyError::InvalidLocalComponentField { type_id, field_idx }
+                );
+            }
         }
     }
 }
