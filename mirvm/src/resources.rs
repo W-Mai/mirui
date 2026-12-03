@@ -104,6 +104,8 @@ pub struct ModuleMeta {
     pub capabilities: CapabilityMask,
     pub composes: Vec<String>,
     pub installs: Vec<String>,
+    pub systems: Vec<String>,
+    pub timers: Vec<String>,
     pub models: Vec<String>,
     pub timer_count: u16,
     pub system_count: u16,
@@ -118,6 +120,8 @@ impl ModuleMeta {
             capabilities: CapabilityMask::NONE,
             composes: Vec::new(),
             installs: Vec::new(),
+            systems: Vec::new(),
+            timers: Vec::new(),
             models: Vec::new(),
             timer_count: 0,
             system_count: 0,
@@ -128,6 +132,8 @@ impl ModuleMeta {
     pub fn from_view(view: ModuleView<'_>) -> Self {
         let mut composes = Vec::new();
         let mut installs = Vec::new();
+        let mut systems = Vec::new();
+        let mut timers = Vec::new();
         let timer_count = (0..view.system_count())
             .filter_map(|i| view.get_system(i))
             .filter(|desc| desc.timer)
@@ -136,21 +142,16 @@ impl ModuleMeta {
             .filter_map(|i| view.get_system(i))
             .filter(|desc| !desc.timer && !desc.install)
             .count() as u16;
-        for i in 0..view.export_count() {
-            if let Some(exp) = view.get_export(i) {
-                match exp.kind {
-                    ExportKind::Compose => {
-                        if let Some(name) = view.get_str(exp.name_str_idx) {
-                            composes.push(String::from(name));
-                        }
-                    }
-                    ExportKind::Install => {
-                        if let Some(name) = view.get_str(exp.name_str_idx) {
-                            installs.push(String::from(name));
-                        }
-                    }
-                    ExportKind::Timer | ExportKind::System | ExportKind::Model => {}
-                }
+        for export in (0..view.export_count()).filter_map(|i| view.get_export(i)) {
+            let names = match export.kind {
+                ExportKind::Compose => &mut composes,
+                ExportKind::Install => &mut installs,
+                ExportKind::System => &mut systems,
+                ExportKind::Timer => &mut timers,
+                ExportKind::Model => continue,
+            };
+            if let Some(name) = view.get_str(export.name_str_idx) {
+                names.push(String::from(name));
             }
         }
         let mut models = Vec::new();
@@ -165,6 +166,8 @@ impl ModuleMeta {
             capabilities: view.capabilities,
             composes,
             installs,
+            systems,
+            timers,
             models,
             timer_count,
             system_count,
@@ -179,6 +182,18 @@ impl ModuleMeta {
 
     pub fn has_compose(&self, name: &str) -> bool {
         self.composes.iter().any(|c| c == name)
+    }
+
+    pub fn has_system(&self, name: &str) -> bool {
+        self.systems.iter().any(|entry| entry == name)
+    }
+
+    pub fn has_timer(&self, name: &str) -> bool {
+        self.timers.iter().any(|entry| entry == name)
+    }
+
+    pub fn has_install(&self, name: &str) -> bool {
+        self.installs.iter().any(|entry| entry == name)
     }
 
     pub fn has_model(&self, name: &str) -> bool {
@@ -622,7 +637,7 @@ pub struct ModuleSyncEvent {
 pub type SyncOutcomeCallback = Rc<dyn Fn(&ModuleSyncEvent) + 'static>;
 
 struct ManagedToken {
-    token: String,
+    token: Rc<str>,
     last_handle: Option<Handle<Module>>,
     module_id: Option<ModuleId>,
     _signal: Rc<Signal<()>>,
@@ -796,7 +811,7 @@ mod file_watcher {
 pub(crate) struct ModuleSyncState {
     managed: Vec<ManagedToken>,
     pending_mounts: Vec<PendingMount>,
-    pending_extractions: Vec<PendingRequest>,
+    pending_modules: Vec<PendingRequest>,
     on_sync: Vec<SyncOutcomeCallback>,
     loader_errors: Rc<RefCell<Vec<(String, String, u64)>>>,
     file_watcher: file_watcher::FileWatcher,
@@ -807,7 +822,7 @@ impl ModuleSyncState {
         Self {
             managed: Vec::new(),
             pending_mounts: Vec::new(),
-            pending_extractions: Vec::new(),
+            pending_modules: Vec::new(),
             on_sync: Vec::new(),
             loader_errors,
             file_watcher: file_watcher::FileWatcher::new(),
@@ -815,12 +830,12 @@ impl ModuleSyncState {
     }
 
     fn ensure_watched(&mut self, manager: &ResourceManager<Module>, token: &str) {
-        if self.managed.iter().any(|m| m.token == token) {
+        if self.managed.iter().any(|m| m.token.as_ref() == token) {
             return;
         }
         let signal = manager.subscribe(token);
         self.managed.push(ManagedToken {
-            token: String::from(token),
+            token: Rc::from(token),
             last_handle: None,
             module_id: None,
             _signal: signal,
@@ -830,7 +845,7 @@ impl ModuleSyncState {
     pub(crate) fn module_id_for_token(&self, token: &str) -> Option<ModuleId> {
         self.managed
             .iter()
-            .find(|m| m.token == token)
+            .find(|m| m.token.as_ref() == token)
             .and_then(|m| m.module_id)
     }
 }
@@ -1113,6 +1128,7 @@ impl ModuleResourcesPlugin {
 
     /// Look up the live [`ModuleId`] instantiated for a managed resource `token`,
     /// synchronously resolving and instantiating it if ready in `ResourceManager<Module>`.
+    #[doc(hidden)]
     pub fn resolve_module_id(world: &mut World, token: &str) -> Option<ModuleId> {
         sync_token_now(world, token)
     }
@@ -1242,15 +1258,14 @@ pub(crate) fn sync_token_now(world: &mut World, token: &str) -> Option<ModuleId>
 }
 
 struct PendingRequest {
-    spec: MountSpec,
-    extraction: crate::scheduled::PendingExtraction,
+    token: String,
+    waiter: crate::scheduled::PendingWaiter,
 }
 
-pub(crate) fn watch_extraction(
+pub(crate) fn watch_module(
     world: &World,
     token: &str,
-    spec: MountSpec,
-    extraction: crate::scheduled::PendingExtraction,
+    waiter: crate::scheduled::PendingWaiter,
 ) -> bool {
     let Some(manager) = world.resource::<ResourceManager<Module>>() else {
         return false;
@@ -1262,14 +1277,16 @@ pub(crate) fn watch_extraction(
         return false;
     };
     sync.ensure_watched(manager, token);
-    sync.pending_extractions
-        .retain(|request| request.extraction.is_live());
-    sync.pending_extractions
-        .push(PendingRequest { spec, extraction });
+    sync.pending_modules
+        .retain(|request| request.waiter.strong_count() != 0);
+    sync.pending_modules.push(PendingRequest {
+        token: token.into(),
+        waiter,
+    });
     true
 }
 
-fn finish_pending_extractions(world: &mut World, errors: &[ModuleSyncEvent]) {
+fn finish_pending_modules(world: &mut World, errors: &[ModuleSyncEvent]) {
     let mut index = 0;
     loop {
         let ready = {
@@ -1277,53 +1294,42 @@ fn finish_pending_extractions(world: &mut World, errors: &[ModuleSyncEvent]) {
                 return;
             };
             let mut sync = sync.borrow_mut();
-            let Some(request) = sync.pending_extractions.get(index) else {
+            let Some(request) = sync.pending_modules.get(index) else {
                 return;
             };
-            if !request.extraction.is_live() {
-                sync.pending_extractions.swap_remove(index);
+            if request.waiter.strong_count() == 0 {
+                sync.pending_modules.swap_remove(index);
                 continue;
             }
-            let ComposeTarget::Named {
-                namespace: Some(token),
-                ..
-            } = &request.spec.target
-            else {
-                unreachable!("only managed tokens are queued");
-            };
+            let token = request.token.as_str();
             let outcome = if let Some(id) = sync.module_id_for_token(token) {
                 Ok(id)
-            } else if errors.iter().any(|event| event.token == *token)
+            } else if errors.iter().any(|event| event.token == token)
                 || world
                     .resource::<ResourceManager<Module>>()
                     .is_some_and(|manager| manager.is_failed(token))
                 || sync
                     .managed
                     .iter()
-                    .any(|entry| entry.token == *token && entry.last_handle.is_some())
+                    .any(|entry| entry.token.as_ref() == token && entry.last_handle.is_some())
             {
                 Err(VmError::ModuleNotFound)
             } else {
                 index += 1;
                 continue;
             };
-            (sync.pending_extractions.swap_remove(index), outcome)
+            (sync.pending_modules.swap_remove(index), outcome)
         };
-        let (
-            PendingRequest {
-                mut spec,
-                extraction,
-            },
-            outcome,
-        ) = ready;
-        let spec = outcome.map(|id| {
-            let ComposeTarget::Named { entry, .. } = spec.target else {
-                unreachable!("only managed tokens are queued");
-            };
-            spec.target = ComposeTarget::Instance(id, entry);
-            spec
-        });
-        extraction.complete(world, spec);
+        let (request, outcome) = ready;
+        if let Some(slot) = request.waiter.upgrade() {
+            let result = outcome.and_then(|id| {
+                crate::ModuleHandle::for_world(world, id).ok_or(VmError::ModuleNotFound)
+            });
+            let waker = slot.borrow_mut().complete(result);
+            if let Some(waker) = waker {
+                waker.wake();
+            }
+        }
     }
 }
 
@@ -1346,6 +1352,7 @@ fn sync_all_managed_tokens(world: &mut World) {
             return;
         };
         let pending_errors = core::mem::take(&mut *sync.loader_errors.borrow_mut());
+        let pending_errors_present = !pending_errors.is_empty();
         let events = pending_errors
             .into_iter()
             .map(|(token, msg, elapsed_us)| {
@@ -1360,48 +1367,55 @@ fn sync_all_managed_tokens(world: &mut World) {
                 }
             })
             .collect();
-        (events, sync.on_sync.clone())
+        let callbacks = if pending_errors_present {
+            sync.on_sync.clone()
+        } else {
+            Vec::new()
+        };
+        (events, callbacks)
     };
     if !error_events.is_empty() {
         emit_sync_events(&callbacks, &error_events);
     }
 
-    // 2. Snapshot watched tokens BEFORE calling `manager.resolve` (so a loader invoked
-    //    during `resolve` never collides with an active `ModuleSyncState` borrow).
-    let watched_snapshot: Vec<(String, Option<Handle<Module>>, Option<ModuleId>)> = {
+    // Read each watched entry before calling resolve, which can invoke a loader.
+    // Managed entries are append-only, so their indices stay stable.
+    let changes = {
         let Some(sync_cell) = world.resource::<RefCell<ModuleSyncState>>() else {
+            return;
+        };
+        let Some(manager) = world.resource::<ResourceManager<Module>>() else {
             return;
         };
         let Ok(mut sync) = sync_cell.try_borrow_mut() else {
             return;
         };
-        // Prune pending mounts whose parent or placeholder died.
         sync.pending_mounts
             .retain(|p| world.is_alive(p.parent) && world.is_alive(p.placeholder));
-        sync.managed
-            .iter()
-            .map(|item| (item.token.clone(), item.last_handle.clone(), item.module_id))
-            .collect()
-    };
+        let count = sync.managed.len();
+        drop(sync);
 
-    let changes: Vec<(String, Handle<Module>, Option<ModuleId>)> = {
-        let Some(manager) = world.resource::<ResourceManager<Module>>() else {
-            return;
-        };
-        let mut list = Vec::new();
-        for (token, prev_handle, module_id) in watched_snapshot {
+        let mut changes = Vec::new();
+        for index in 0..count {
+            let (token, prev_handle, module_id) = {
+                let sync = sync_cell.borrow();
+                let entry = &sync.managed[index];
+                (
+                    Rc::clone(&entry.token),
+                    entry.last_handle.clone(),
+                    entry.module_id,
+                )
+            };
             let current = manager.resolve(&token);
-            if current.is_empty() {
-                continue;
-            }
-            let unchanged = prev_handle.as_ref().is_some_and(|prev| {
-                core::ptr::eq(&**prev as *const Module, &*current as *const Module)
-            });
-            if !unchanged {
-                list.push((token, current, module_id));
+            if !current.is_empty()
+                && !prev_handle
+                    .as_ref()
+                    .is_some_and(|prev| core::ptr::eq(&**prev, &*current))
+            {
+                changes.push((token, current, module_id));
             }
         }
-        list
+        changes
     };
 
     for (token, handle, existing_id) in changes {
@@ -1440,14 +1454,14 @@ fn sync_all_managed_tokens(world: &mut World) {
                 Ok(mod_id) => {
                     let mut i = 0;
                     while i < sync.pending_mounts.len() {
-                        if sync.pending_mounts[i].token == token {
+                        if sync.pending_mounts[i].token == token.as_ref() {
                             ready_pending.push(sync.pending_mounts.remove(i));
                         } else {
                             i += 1;
                         }
                     }
                     ModuleSyncEvent {
-                        token: token.clone(),
+                        token: String::from(token.as_ref()),
                         module_id: Some(mod_id),
                         is_reload,
                         mirx_len,
@@ -1456,7 +1470,7 @@ fn sync_all_managed_tokens(world: &mut World) {
                     }
                 }
                 Err(err) => ModuleSyncEvent {
-                    token: token.clone(),
+                    token: String::from(token.as_ref()),
                     module_id: existing_id,
                     is_reload,
                     mirx_len,
@@ -1503,7 +1517,7 @@ fn sync_all_managed_tokens(world: &mut World) {
             }
         }
     }
-    finish_pending_extractions(world, &error_events);
+    finish_pending_modules(world, &error_events);
 }
 
 /// Target descriptor for declarative [`mount`] and [`try_mount`].

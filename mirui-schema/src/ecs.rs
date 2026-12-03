@@ -182,3 +182,30 @@ ecs_res_table! {
     MotionPolicy,
     FocusState,
 }
+
+/// Find a built-in component by its declared name.
+pub fn ecs_comp_by_name(name: &str) -> Option<&'static BuiltinCompDesc> {
+    ecs_comp_by_id(BuiltinCompId::named(name)? as u16)
+}
+
+/// Find a built-in component by its untagged ID.
+pub const fn ecs_comp_by_id(id: u16) -> Option<&'static BuiltinCompDesc> {
+    if (id as usize) < BUILTIN_ECS_COMPS.len() {
+        Some(&BUILTIN_ECS_COMPS[id as usize])
+    } else {
+        None
+    }
+}
+
+/// Find a built-in resource ID by its declared name.
+pub fn ecs_res_by_name(name: &str) -> Option<BuiltinResId> {
+    BuiltinResId::named(name)
+}
+
+/// Find the declared name of a built-in resource by ID.
+pub const fn ecs_res_by_id(id: u16) -> Option<&'static str> {
+    match BuiltinResId::from_u16(id) {
+        Some(resource) => Some(resource.name()),
+        None => None,
+    }
+}

@@ -66,6 +66,13 @@ pub struct CompiledComposeInfo {
 }
 
 #[derive(Clone, Debug)]
+pub struct CompiledScheduledInfo {
+    pub name: String,
+    pub kind: ExportKind,
+    pub params: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug)]
 pub struct CompiledSummary {
     pub module_name: String,
     pub schema_abi_fingerprint: u64,
@@ -73,6 +80,7 @@ pub struct CompiledSummary {
     pub source_files: Vec<String>,
     pub models: Vec<CompiledModelInfo>,
     pub composes: Vec<CompiledComposeInfo>,
+    pub scheduled: Vec<CompiledScheduledInfo>,
     pub function_count: usize,
     pub blueprint_count: usize,
     pub mrvm_bytes_len: usize,
@@ -102,6 +110,7 @@ struct Lowerer {
     compose_function_names: BTreeMap<String, String>,
     compiled_models: Vec<CompiledModelInfo>,
     compiled_composes: Vec<CompiledComposeInfo>,
+    compiled_scheduled: Vec<CompiledScheduledInfo>,
     synth_counter: u32,
     bp_count: usize,
     fn_count: usize,
@@ -128,6 +137,7 @@ impl Lowerer {
             compose_function_names: BTreeMap::new(),
             compiled_models: Vec::new(),
             compiled_composes: Vec::new(),
+            compiled_scheduled: Vec::new(),
             synth_counter: 0,
             bp_count: 0,
             fn_count: 0,
@@ -586,6 +596,7 @@ impl Lowerer {
             source_files: program.files.clone(),
             models: self.compiled_models,
             composes: self.compiled_composes,
+            scheduled: self.compiled_scheduled,
             function_count: self.fn_count,
             blueprint_count: self.bp_count,
             mrvm_bytes_len: mrvm_bytes.len(),

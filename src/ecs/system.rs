@@ -448,12 +448,12 @@ pub(crate) mod generated {
     pub fn dynamic_deferred_system(
         name: &'static str,
         slot: super::SystemSlot,
-        owner: &World,
+        owner: impl Into<crate::ecs::world::WorldToken>,
         run: alloc::rc::Rc<super::BoundDeferredCallback>,
     ) -> System {
         System {
             callback: super::SystemCallback::BoundDeferred(run),
-            owner: Some(owner.id()),
+            owner: Some(owner.into().0),
             ..System::deferred(name, slot.priority(), |_, _| Ok(()))
         }
     }

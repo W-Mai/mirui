@@ -436,11 +436,13 @@ fn runtime_enforces_cross_module_isolation_and_resource_caps() {
     let mut app = App::headless(160, 80);
     let host_root = app.spawn_root().id();
     let mod_a = app
-        .instantiate_module(&load_mrvm_mod(ba.encode()))
-        .expect("load A");
+        .load_module(&load_mrvm_mod(ba.encode()))
+        .expect("load A")
+        .id();
     let mod_b = app
-        .instantiate_module(&load_mrvm_mod(bb.encode()))
-        .expect("load B");
+        .load_module(&load_mrvm_mod(bb.encode()))
+        .expect("load B")
+        .id();
 
     let sig_a = VmRuntime::call(&mut app.world, mod_a, FnId(mk_sig), &[]).expect("mk_sig A");
     let str_a = VmRuntime::call(&mut app.world, mod_a, FnId(mk_str), &[]).expect("mk_str A");
@@ -503,8 +505,9 @@ fn runtime_fixed_arithmetic_wraps_without_panicking_and_nested_host_recursion_hi
 
     let mut app = App::headless(120, 80);
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(b.encode()))
-        .expect("load fixed test");
+        .load_module(&load_mrvm_mod(b.encode()))
+        .expect("load fixed test")
+        .id();
     let out = VmRuntime::call(&mut app.world, mod_id, FnId(f_wrap), &[]).expect("wrapping Fixed");
     assert_eq!(out, Val::fixed(Fixed::from_bits(i32::MIN)));
 
@@ -565,8 +568,9 @@ fn runtime_fixed_arithmetic_wraps_without_panicking_and_nested_host_recursion_hi
         .registry
         .register_host_compose(RecursiveBridge(Rc::clone(&target_slot)));
     let rec_id = app
-        .instantiate_module(&load_mrvm_mod(rb.encode()))
-        .expect("load rec_mod");
+        .load_module(&load_mrvm_mod(rb.encode()))
+        .expect("load rec_mod")
+        .id();
     target_slot.set(Some(rec_id));
     assert_eq!(
         VmRuntime::mount(&mut app.world, root, rec_id, "entry", &[]).unwrap_err(),
@@ -604,8 +608,9 @@ fn runtime_fixed_arithmetic_wraps_without_panicking_and_nested_host_recursion_hi
     );
     sm.add_export(ExportKind::Compose, "loop_ui", self_fn, 0);
     let self_id = app
-        .instantiate_module(&load_mrvm_mod(sm.encode()))
-        .expect("load self_rec");
+        .load_module(&load_mrvm_mod(sm.encode()))
+        .expect("load self_rec")
+        .id();
     let err = VmRuntime::mount(&mut app.world, root, self_id, "loop_ui", &[]).unwrap_err();
     assert!(
         matches!(err, VmError::CallDepthExceeded | VmError::OutOfFuel),
@@ -704,8 +709,9 @@ fn atomic_reload_rollback_preserves_ui_state_and_cleans_up_app_listeners() {
     let mut app = App::headless(200, 80);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(build_v("view", "V1_OK", true)))
-        .expect("load v1");
+        .load_module(&load_mrvm_mod(build_v("view", "V1_OK", true)))
+        .expect("load v1")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "view", &[]).expect("mount v1");
     app.step();
 

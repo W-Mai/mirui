@@ -133,6 +133,7 @@ macro_rules! __mirui_persistence {
 #[doc(hidden)]
 pub mod __macro_support {
     pub use crate::anim::is_exiting;
+    pub use crate::ecs::world::WorldToken;
     pub use crate::ui::retirement::{
         order_exiting_children, order_keyed_children, retire_or_despawn_subtree,
     };

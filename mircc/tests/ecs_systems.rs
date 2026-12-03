@@ -8,7 +8,8 @@ use mirui::ui::state::{InteractionState, UserState};
 use mirui::ui::widgets::{Text, TextContent, WidgetTransform};
 use mirui::ui::{Children, Hidden, HitTarget, IdMap, OffscreenRender, Parent, Style};
 use mirvm::exec::ExecContext;
-use mirvm::{FnId, Module, Val, VmError, VmLocalComponents, VmRuntime};
+use mirvm::runtime::VmLocalComponents;
+use mirvm::{FnId, Module, Val, VmError, VmRuntime};
 
 #[path = "../../tests/support/tracking_allocator.rs"]
 mod tracking_allocator;

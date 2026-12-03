@@ -4,7 +4,8 @@ use mirui::core::timer::Timer;
 use mirui::ecs::{DeltaTimeMs, Entity, MonoClock, SystemSlot};
 use mirui::types::Fixed;
 use mirui::ui::{Hidden, IdMap};
-use mirvm::{MirvmAppExt, Module, Val, VmError, VmLocalComponents, VmRuntime};
+use mirvm::runtime::VmLocalComponents;
+use mirvm::{MirvmAppExt, Module, Val, VmError, VmRuntime};
 
 #[path = "fixtures/scheduled_parity.rs"]
 mod native;
@@ -42,7 +43,7 @@ fn identical_source_runs_in_native_and_dynamic_schedulers() {
     vm.with_default_systems();
     vm.add_resource(MonoClock::manual(0));
     let root = vm.spawn_root().id();
-    let id = vm.instantiate_module(&module).unwrap();
+    let id = vm.load_module(&module).unwrap().id();
     let slot = vm.module_model_slot(id, "Clock").unwrap();
     VmRuntime::mount(&mut vm.world, root, id, "panel", &[]).unwrap();
     let system = vm.module_system((id, "spin")).unwrap();
@@ -152,7 +153,7 @@ fn definitions_require_installation_and_extraction_validates_arguments() {
     app.with_default_systems();
     app.add_resource(MonoClock::manual(0));
     let root = app.spawn_root().id();
-    let id = app.instantiate_module(&module).unwrap();
+    let id = app.load_module(&module).unwrap().id();
     let slot = app.module_model_slot(id, "Count").unwrap();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
     assert!(matches!(
@@ -225,7 +226,7 @@ fn reload_rebinds_and_recovers_after_a_trap_or_incompatible_export() {
     let mut app = App::headless(20, 20);
     app.with_default_widgets();
     let root = app.spawn_root().id();
-    let id = app.instantiate_module(&compile(LIFECYCLE)).unwrap();
+    let id = app.load_module(&compile(LIFECYCLE)).unwrap().id();
     let slot = app.module_model_slot(id, "Count").unwrap();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
     let sys = app.module_system((id, "update", 2)).unwrap();
@@ -276,7 +277,7 @@ fn token_extraction_and_timer_reload_keep_the_installed_period() {
     ));
     let timer = app.module_timer(("clock::timer", 1)).unwrap();
     app.add_timer(timer);
-    let id = app.module_id("clock").unwrap();
+    let id = app.module("clock").unwrap().id();
     let slot = app.module_model_slot(id, "Count").unwrap();
 
     let step = |app: &mut App<_>, ms: u64| {
@@ -324,7 +325,7 @@ fn enum_arguments_rebind_when_the_enum_id_moves_and_reject_changed_variants() {
         }
     "#;
     let mut app = App::headless(20, 20);
-    let id = app.instantiate_module(&compile(source)).unwrap();
+    let id = app.load_module(&compile(source)).unwrap().id();
     let slot = app.module_model_slot(id, "Count").unwrap();
     let system = app
         .module_system((id, "count", slot, Val::enum_val(0, 1), true, 2))
@@ -390,14 +391,14 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
     app.add_resource(MonoClock::manual(0));
     app.add_resource(DeltaTimeMs(1));
     let root = app.spawn_root().id();
-    let id = app.instantiate_module(&module).unwrap();
-    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
-    let update = app.module_system((id, "update")).unwrap();
-    app.add_system(update);
+    let hud = app.load_module(&module).unwrap();
+    let id = hud.id();
+    app.compose(root, hud.mount("panel"));
+    app.add_system(hud.system("update").unwrap());
     let mut idle_scheduler = mirui::ecs::SystemScheduler::new();
-    idle_scheduler.add(app.module_system((id, "idle")).unwrap());
+    idle_scheduler.add(hud.system("idle").unwrap());
     app.add_system(mirui::core::timer::timer_system::system());
-    let timer = app.module_timer((id, "repeat")).unwrap();
+    let timer = hud.timer("repeat").unwrap();
     app.add_timer(timer);
     let mut tick = |ms| {
         app.world.resource_mut::<MonoClock>().unwrap().set_ns(ms);
@@ -414,7 +415,10 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
         }),
         0
     );
-    let index = app.world.resource::<mirvm::VmComponentIndex>().unwrap();
+    let index = app
+        .world
+        .resource::<mirvm::runtime::VmComponentIndex>()
+        .unwrap();
     let active = index.entities(id, 0)[0];
     let spin = app.world.get::<VmLocalComponents>(active).unwrap();
     assert_eq!(
@@ -429,4 +433,153 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
         }),
         0
     );
+}
+
+#[test]
+fn warmed_managed_module_polling_allocates_nothing() {
+    use mirui::app::{RendererFactory, plugin::Plugin};
+    use mirui::surface::Surface;
+    use mirvm::ModuleResourcesPlugin;
+
+    fn tick<B: Surface, F: RendererFactory<B>>(
+        plugin: &mut ModuleResourcesPlugin,
+        app: &mut App<B, F>,
+    ) {
+        Plugin::<B, F>::on_tick(plugin, &mut app.world);
+    }
+
+    let module = compile("#[system(export)] fn frame() {}");
+    let mut app = App::headless(20, 20);
+    let mut plugin = ModuleResourcesPlugin::new()
+        .with_static("hud", module)
+        .on_sync(|_| {});
+    plugin.build(&mut app);
+    let hud = app.module("hud").unwrap();
+    app.add_system(hud.system("frame").unwrap());
+    tick(&mut plugin, &mut app);
+    let allocated = tracking_allocator::tracked_allocations(|| {
+        for _ in 0..20 {
+            tick(&mut plugin, &mut app);
+        }
+    });
+    assert_eq!(allocated, 0);
+}
+
+#[test]
+fn install_handle_tuples_capture_install_arguments() {
+    let module = compile(
+        r#"
+        #[model(export)]
+        struct Count { n: i32 }
+        #[model]
+        impl Count {
+            fn add(&mut self, value: i32) { self.n += value; }
+        }
+        #[system]
+        fn add(count: model!(mut Count), amount: i32) { count.add(amount); }
+        #[install(export)]
+        fn setup(app: &mut Setup<'_>, count: model!(mut Count), amount: i32) {
+            app.add_system(add::system(count.clone(), amount));
+        }
+        #[install(export)]
+        fn custom(app: &mut Setup<'_>, count: model!(mut Count), amount: i32) {
+            app.add_system(add::system(count.clone(), amount));
+        }
+    "#,
+    );
+    let mut app = App::headless(20, 20);
+    let hud = app.load_module(&module).unwrap();
+    app.install_module((&hud, 4)).unwrap();
+    app.install_module((&hud, "custom", 6)).unwrap();
+    app.systems.run_all(&mut app.world).unwrap();
+    let slot = app.module_model_slot(&hud, "Count").unwrap();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(10));
+}
+
+#[test]
+fn module_handle_binds_live_exports_mounts_and_widgets() {
+    let source = format!(
+        "{}\n{}",
+        LIFECYCLE.replace("fn panel()", "fn panel(_unused: i32)"),
+        r#"
+        #[install(export)]
+        fn custom(app: &mut Setup<'_>, c: model!(mut Count)) {
+            app.add_system(private_system::system(c.clone()));
+        }
+    "#
+    );
+    let mut app = App::headless(20, 20);
+    app.with_default_systems()
+        .add_resource(MonoClock::manual(0));
+    let root = app.spawn_root().id();
+    let hud = app.load_module(&compile(&source)).unwrap();
+    let slot = app.module_model_slot(&hud, "Count").unwrap();
+    app.compose(root, hud.mount_with("panel", &[Val::i32(1)]));
+    assert!(matches!(hud.system("update"), Err(VmError::TypeMismatch)));
+    assert!(matches!(
+        hud.timer_with("timer", &[Val::UNIT]),
+        Err(VmError::TypeMismatch)
+    ));
+    assert!(matches!(
+        hud.system("new_export"),
+        Err(VmError::FunctionNotFound)
+    ));
+    app.add_system(hud.system_with("update", &[Val::i32(2)]).unwrap());
+    app.add_timer(hud.timer_with("timer", &[Val::i32(3)]).unwrap());
+    app.with_widget(
+        driver::view().with_systems([hud.system_with("update", &[Val::i32(4)]).unwrap()]),
+    );
+    app.install_module((&hud, "custom")).unwrap();
+    app.install_module((&hud, String::from("custom"))).unwrap();
+    app.step();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(1006));
+    let source = source.replace("c.add(amount);", "c.add(amount * 2);");
+    let source = format!(
+        "{source}\n{}",
+        r#"
+        #[system(export)]
+        fn new_export(c: model!(mut Count)) { c.add(50); }
+    "#
+    );
+    app.reload_module(&hud, &compile(&source)).unwrap();
+    app.add_system(hud.system("new_export").unwrap());
+    app.world.resource_mut::<MonoClock>().unwrap().advance_ms(1);
+    app.step();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2074));
+    assert!(app.unload_module(&hud));
+    assert!(matches!(hud.system("update"), Err(VmError::ModuleNotFound)));
+    assert!(matches!(hud.timer("timer"), Err(VmError::ModuleNotFound)));
+}
+
+#[test]
+#[should_panic(expected = "different App")]
+fn module_handle_system_rejects_a_different_application() {
+    let mut app = App::headless(20, 20);
+    let hud = app.load_module(&compile(LIFECYCLE)).unwrap();
+    let mut other = App::headless(20, 20);
+    other.add_system(hud.system_with("update", &[Val::i32(1)]).unwrap());
+}
+
+#[test]
+fn module_handle_validates_host_model_capture_before_first_bind() {
+    use mirvm::val::HandleKind;
+
+    let module = compile(
+        r#"
+        #[system(export)]
+        fn track(host: model!(mut HostAudio), gain: i32) {
+            host.set_gain(gain);
+        }
+    "#,
+    );
+    let mut app = App::headless(20, 20);
+    let hud = app.load_module(&module).unwrap();
+    assert!(matches!(
+        hud.system_with("track", &[Val::i32(0), Val::i32(5)]),
+        Err(VmError::TypeMismatch)
+    ));
+    let captures = [Val::handle(HandleKind::HostModel, 0), Val::i32(5)];
+    // No host bridge is linked. Extracting still succeeds because linking is deferred.
+    app.add_system(hud.system_with("track", &captures).unwrap());
+    app.systems.run_all(&mut app.world).unwrap();
 }

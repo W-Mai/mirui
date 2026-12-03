@@ -521,9 +521,9 @@ fn setup_demo<B: Surface, F: RendererFactory<B>>(
     app.compose(root, register_studio_fonts());
     app.compose(root, studio_shell(status, aot_telemetry.clone()));
     let module = app
-        .module_id("telemetry_panel")
+        .module("telemetry_panel")
         .expect("load telemetry module");
-    app.install_module(module)
+    app.install_module(&module)
         .expect("install telemetry module");
     (root, source, aot_telemetry)
 }
@@ -579,15 +579,15 @@ fn prepare_snapshot<B: Surface, F: RendererFactory<B>>(
             .expect("schedule Track HUD reload");
         app.step();
 
-        let vm_module_id = app
-            .module_id("telemetry_panel")
+        let vm_module = app
+            .module("telemetry_panel")
             .expect("telemetry_panel module");
         let slot_id = app
-            .module_model_slot(vm_module_id, "Telemetry")
+            .module_model_slot(&vm_module, "Telemetry")
             .expect("Telemetry slot");
         native.rev(600, true);
         app.call_model_method(
-            vm_module_id,
+            &vm_module,
             slot_id,
             "rev",
             &[Val::i32(600), Val::bool(true)],
@@ -595,7 +595,7 @@ fn prepare_snapshot<B: Surface, F: RendererFactory<B>>(
         .expect("rev telemetry 1");
         native.rev(600, true);
         app.call_model_method(
-            vm_module_id,
+            &vm_module,
             slot_id,
             "rev",
             &[Val::i32(600), Val::bool(true)],
@@ -696,8 +696,8 @@ fn both_panes_enter_and_exit_with_either_module() {
             app.reload_module_token("telemetry_panel").unwrap();
         }
         app.step();
-        let module = app.module_id("telemetry_panel").unwrap();
-        let slot = app.module_model_slot(module, "Telemetry").unwrap();
+        let module = app.module("telemetry_panel").unwrap();
+        let slot = app.module_model_slot(&module, "Telemetry").unwrap();
         let cards: Vec<_> = app
             .world
             .query::<OffscreenRender>()
@@ -716,7 +716,7 @@ fn both_panes_enter_and_exit_with_either_module() {
         );
         for show in [true, false] {
             native.toggle_alert();
-            app.call_model_method(module, slot, "toggle_alert", &[])
+            app.call_model_method(&module, slot, "toggle_alert", &[])
                 .unwrap();
             app.step();
             for &card in &cards {

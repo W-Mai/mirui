@@ -1,7 +1,7 @@
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::Wake;
@@ -14,9 +14,8 @@ use mirui::ecs::{DeltaTimeMs, Entity, MonoClock, World};
 use mirui::input::event::gesture::GestureEvent;
 use mirui::prelude::{CommandCapacity, EventCapacity, Fixed, Setup, StyleSheet};
 use mirui::ui::IdMap;
-use mirvm::{
-    MirvmAppExt, Module, ModuleResourcesPlugin, Val, VmError, VmLocalComponents, VmRuntime,
-};
+use mirvm::runtime::VmLocalComponents;
+use mirvm::{MirvmAppExt, Module, ModuleResourcesPlugin, Val, VmError, VmRuntime};
 
 #[path = "fixtures/install_and_event.rs"]
 mod native;
@@ -63,7 +62,7 @@ fn named_tap_matches_native_and_discards_commands_on_trap() {
         let mut vm = App::headless(32, 20);
         vm.add_resource(DeltaTimeMs(3));
         let root = vm.spawn_root().id();
-        let id = vm.instantiate_module(&module).unwrap();
+        let id = vm.load_module(&module).unwrap().id();
         let slot = vm.module_model_slot(id, "Counter").unwrap();
         VmRuntime::mount(
             &mut vm.world,
@@ -101,7 +100,7 @@ fn installers_register_private_system_and_timer_with_native_timing() {
 
     let mut vm = App::headless(32, 20);
     vm.with_default_systems().add_resource(MonoClock::manual(0));
-    let id = vm.instantiate_module(&module).unwrap();
+    let id = vm.load_module(&module).unwrap().id();
     assert!(vm.module_system((id, "add_frame")).is_err());
     assert!(vm.module_timer((id, "add_period")).is_err());
     vm.install_module((id, 4)).unwrap();
@@ -135,14 +134,16 @@ fn native_sheet(setup: &mut Setup<'_>) {
 fn native_install_scope_accepts_plain_function_and_style_sheet() {
     let mut app = App::headless(32, 20);
     app.install(native_sheet)
+        .install(|setup| {
+            setup.with_style_sheet(StyleSheet::default());
+        })
         .with_style_sheet(StyleSheet::default());
     assert!(app.world.resource::<StyleSheet>().is_some());
 }
 
 #[test]
 fn trapping_installer_leaves_no_system_or_timer_behind() {
-    let module = compile(
-        r#"
+    let source = r#"
         #[model(export)]
         struct Counter { value: i32 }
 
@@ -164,21 +165,28 @@ fn trapping_installer_leaves_no_system_or_timer_behind() {
             let zero = counter.value;
             let trap = 5 / zero;
         }
-    "#,
-    );
+    "#;
+    let module = compile(source);
     let mut app = App::headless(32, 20);
     app.with_default_systems();
-    let id = app.instantiate_module(&module).unwrap();
+    let id = app.load_module(&module).unwrap().id();
     let slot = app.module_model_slot(id, "Counter").unwrap();
     assert!(app.install_module(id).is_err());
     assert!(!app.world.has_any_by_id(core::any::TypeId::of::<Timer>()));
     app.step();
     assert_eq!(app.read_model_field(slot, "value").unwrap(), Val::i32(0));
+    let fixed = compile(&source.replace("let trap = 5 / zero;", ""));
+    app.reload_module(id, &fixed).unwrap();
+    app.install_module(id).unwrap();
+    assert!(app.world.has_any_by_id(core::any::TypeId::of::<Timer>()));
+    app.step();
+    assert_eq!(app.read_model_field(slot, "value").unwrap(), Val::i32(1));
 }
 
 struct AsyncModule {
     module: Module,
     ready: Rc<Cell<bool>>,
+    loader_wakers: Rc<RefCell<[Option<Waker>; 2]>>,
 }
 
 impl Loader<Module> for AsyncModule {
@@ -186,14 +194,15 @@ impl Loader<Module> for AsyncModule {
 
     fn recognize(&self, input: LoadInput<'_>) -> FormatMatch {
         match input {
-            LoadInput::Token("module" | "failed") => FormatMatch::Match,
+            LoadInput::Token("module" | "hud" | "failed") => FormatMatch::Match,
             _ => FormatMatch::NoMatch,
         }
     }
 
     fn poll_load(&self, _: &mut (), ctx: &mut LoadContext<'_>) -> Poll<Result<Module, LoadError>> {
         if !self.ready.get() {
-            ctx.waker().wake_by_ref();
+            let index = usize::from(ctx.token() == "failed");
+            self.loader_wakers.borrow_mut()[index] = Some(ctx.waker().clone());
             return Poll::Pending;
         }
         Poll::Ready(if ctx.token() == "failed" {
@@ -224,94 +233,134 @@ const ASYNC_SOURCE: &str = r#"
     fn frame(c: model!(Counter)) { c.add(1); }
     #[timer(every = 16, export)]
     fn period(c: model!(Counter)) { c.add(10); }
+    #[compose(export)]
+    fn panel() { ui! {
+        View (id: "async_panel")
+    } }
+    #[install(export)]
+    fn setup(app: &mut Setup<'_>) {}
 "#;
 
 #[test]
-fn futures_wake_all_waiters_and_report_loading_and_export_errors() {
+fn module_future_wakes_concurrent_waiters_and_reports_loader_failure() {
+    use mirui::core::resource::ResourceManager;
+
     let ready = Rc::new(Cell::new(false));
+    let loader_wakers = Rc::new(RefCell::new([None, None]));
     let loader = AsyncModule {
         module: compile(ASYNC_SOURCE),
         ready: ready.clone(),
+        loader_wakers: loader_wakers.clone(),
     };
     let mut app = App::headless(32, 20);
     app.with_default_systems()
         .add_resource(MonoClock::manual(0));
     app.add_plugin(ModuleResourcesPlugin::new().with_loader(|manager| manager.add_loader(loader)));
+    let root = app.spawn_root().id();
 
-    let mut first = app.pending_module_system("module::frame");
-    let mut second = app.pending_module_system("module::frame");
-    let mut timer = app.pending_module_timer("module::period");
-    let mut bad_loader = app.pending_module_system("failed::frame");
-    let mut bad_export = app.pending_module_system("module::missing");
-    let counts: [Arc<WakeCount>; 5] = core::array::from_fn(|_| Arc::default());
+    let mut first = app.pending_module("module");
+    let mut second = app.pending_module(String::from("module"));
+    let mut failed = app.pending_module("failed");
+    let counts: [Arc<WakeCount>; 3] = core::array::from_fn(|_| Arc::default());
     let wakers = counts.clone().map(Waker::from);
     let mut contexts = wakers.each_ref().map(Context::from_waker);
+
+    // The application resource driver has its own wake channel.
+    let host_count = Arc::new(WakeCount::default());
+    let host = Waker::from(host_count.clone());
+    let manager = app.world.resource::<ResourceManager<Module>>().unwrap();
+    manager.poll_pending(&mut Context::from_waker(&host));
     assert!(Pin::new(&mut first).poll(&mut contexts[0]).is_pending());
     assert!(Pin::new(&mut second).poll(&mut contexts[1]).is_pending());
-    assert!(Pin::new(&mut timer).poll(&mut contexts[2]).is_pending());
-    assert!(
-        Pin::new(&mut bad_loader)
-            .poll(&mut contexts[3])
-            .is_pending()
-    );
-    assert!(
-        Pin::new(&mut bad_export)
-            .poll(&mut contexts[4])
-            .is_pending()
-    );
-
-    app.step();
+    assert!(Pin::new(&mut failed).poll(&mut contexts[2]).is_pending());
+    let before = *host_count.0.lock().unwrap();
+    for waker in loader_wakers.borrow().iter().flatten() {
+        waker.wake_by_ref();
+    }
+    assert!(*host_count.0.lock().unwrap() > before);
     assert!(counts.iter().all(|count| *count.0.lock().unwrap() == 0));
+
     ready.set(true);
     app.step();
     assert!(counts.iter().all(|count| *count.0.lock().unwrap() == 1));
 
     let Poll::Ready(Ok(first)) = Pin::new(&mut first).poll(&mut contexts[0]) else {
-        panic!("first system")
+        panic!("first module waiter")
     };
     let Poll::Ready(Ok(second)) = Pin::new(&mut second).poll(&mut contexts[1]) else {
-        panic!("second system")
-    };
-    let Poll::Ready(Ok(timer)) = Pin::new(&mut timer).poll(&mut contexts[2]) else {
-        panic!("timer")
+        panic!("second module waiter")
     };
     assert!(matches!(
-        Pin::new(&mut bad_loader).poll(&mut contexts[3]),
+        Pin::new(&mut failed).poll(&mut contexts[2]),
         Poll::Ready(Err(VmError::ModuleNotFound))
     ));
+    assert_eq!(first.id(), second.id());
+    let module = app.module("module").unwrap();
+    assert_eq!(first.id(), module.id());
     assert!(matches!(
-        Pin::new(&mut bad_export).poll(&mut contexts[4]),
-        Poll::Ready(Err(VmError::FunctionNotFound))
+        first.system("missing"),
+        Err(VmError::FunctionNotFound)
     ));
 
-    app.add_system(first).add_system(second);
-    app.add_timer(timer);
+    app.compose(root, first.mount("panel"));
+    assert!(
+        app.world
+            .resource::<IdMap>()
+            .unwrap()
+            .get("async_panel")
+            .is_some()
+    );
+    app.add_system(first.system("frame").unwrap());
+    app.add_timer(second.timer("period").unwrap());
+    app.install_module(&first).unwrap();
     app.step();
     app.world
         .resource_mut::<MonoClock>()
         .unwrap()
         .set_ns(16_000_000);
     app.step();
-    let id = app.module_id("module").unwrap();
-    let slot = app.module_model_slot(id, "Counter").unwrap();
-    assert_eq!(app.read_model_field(slot, "value").unwrap(), Val::i32(14));
+    let slot = app.module_model_slot(&module, "Counter").unwrap();
+    assert_eq!(app.read_model_field(slot, "value").unwrap(), Val::i32(12));
 }
 
 #[test]
 fn poll_ready_advances_loading_without_app_ticks() {
     let ready = Rc::new(Cell::new(false));
+    let loader_wakers = Rc::new(RefCell::new([None, None]));
     let loader = AsyncModule {
         module: compile(ASYNC_SOURCE),
         ready: ready.clone(),
+        loader_wakers: loader_wakers.clone(),
     };
     let mut app = App::headless(32, 20);
     app.add_plugin(ModuleResourcesPlugin::new().with_loader(|manager| manager.add_loader(loader)));
-    let mut pending = app.pending_module_system("module::frame");
+    let root = app.spawn_root().id();
+    let mut pending = app.pending_module("module");
+    let mut failed = app.pending_module("failed");
     assert!(pending.poll_ready(&mut app).is_pending());
+    assert!(failed.poll_ready(&mut app).is_pending());
     ready.set(true);
-    assert!(matches!(pending.poll_ready(&mut app), Poll::Ready(Ok(_))));
-    let mut timer = app.pending_module_timer("module::period");
-    assert!(matches!(timer.poll_ready(&mut app), Poll::Ready(Ok(_))));
+    for waker in loader_wakers.borrow().iter().flatten() {
+        waker.wake_by_ref();
+    }
+    let Poll::Ready(Ok(module)) = pending.poll_ready(&mut app) else {
+        panic!("module should be available");
+    };
+    assert!(matches!(
+        failed.poll_ready(&mut app),
+        Poll::Ready(Err(VmError::ModuleNotFound))
+    ));
+    app.compose(root, module.mount("panel"));
+    assert!(
+        app.world
+            .resource::<IdMap>()
+            .unwrap()
+            .get("async_panel")
+            .is_some()
+    );
+    app.add_system(module.system("frame").unwrap());
+    app.add_timer(module.timer("period").unwrap());
+    app.install_module(&module).unwrap();
 }
 
 #[test]
@@ -366,7 +415,7 @@ fn named_value_and_hover_callbacks_receive_notification_payloads() {
     let mut vm = App::headless(32, 20);
     vm.with_event_capacity(capacity);
     let root = vm.spawn_root().id();
-    let id = vm.instantiate_module(&module).unwrap();
+    let id = vm.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut vm.world, root, id, "notifications", &[]).unwrap();
     emit(&mut vm);
     let slot = vm.module_model_slot(id, "Counter").unwrap();
@@ -376,4 +425,92 @@ fn named_value_and_hover_callbacks_receive_notification_payloads() {
         .get::<VmLocalComponents>(entity(&vm.world))
         .and_then(|components| components.get(id, 0));
     assert!(mark.is_none());
+}
+
+const RELOAD_INSTALL: &str = r#"
+    #[model(export)]
+    struct Count { n: i32 }
+    #[model]
+    impl Count {
+        fn add(&mut self, amount: i32) { self.n += amount; }
+    }
+    #[compose(export)]
+    fn panel() {
+        ui! {
+            View (id: "styled", class: "accent")
+        }
+    }
+    #[system(export)]
+    fn Pulse(c: model!(mut Count), amount: i32) { c.add(amount); }
+    #[timer(every = 1, export)]
+    fn tick(c: model!(mut Count)) { c.add(100); }
+    #[install(export)]
+    fn setup(app: &mut Setup<'_>, c: model!(mut Count)) {
+        app.with_style_sheet(StyleSheet::new().class("accent", style!(border_radius: 4)));
+        app.add_system(Pulse::system(c.clone(), 1));
+        app.add_system(Pulse::system(c.clone(), 1));
+        app.add_system(Pulse::system(c.clone(), 2));
+        app.add_timer(tick::timer(c.clone()));
+    }
+"#;
+
+#[test]
+fn installer_reapplies_styles_and_adds_only_new_captures_after_reload() {
+    let mut app = App::headless(32, 20);
+    app.with_default_systems()
+        .add_resource(MonoClock::manual(0));
+    let root = app.spawn_root().id();
+    let hud = app.load_module(&compile(RELOAD_INSTALL)).unwrap();
+    let slot = app.module_model_slot(&hud, "Count").unwrap();
+    app.compose(root, hud.mount("panel"));
+    app.install_module(&hud).unwrap();
+    app.install_module(hud.clone()).unwrap();
+    app.step();
+    let radius = |world: &World| {
+        world
+            .get::<mirui::ui::Style>(world.find_by_id("styled").unwrap())
+            .unwrap()
+            .border_radius
+    };
+    assert_eq!(radius(&app.world), Fixed::from_int(4));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(3));
+
+    let next = RELOAD_INSTALL
+        .replace("border_radius: 4", "border_radius: 9")
+        .replace(
+            "app.add_timer(tick::timer(c.clone()));",
+            "app.add_timer(tick::timer(c.clone())); app.add_system(extra::system(c.clone()));",
+        );
+    let next = format!(
+        "{next}\n{}",
+        r#"
+        #[system(export)]
+        fn extra(c: model!(mut Count)) { c.add(10); }
+    "#
+    );
+    app.reload_module(&hud, &compile(&next)).unwrap();
+    app.install_module(&hud).unwrap();
+    app.world.resource_mut::<MonoClock>().unwrap().advance_ms(1);
+    app.step();
+    assert_eq!(radius(&app.world), Fixed::from_int(9));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(116));
+}
+
+#[test]
+fn installer_cannot_publish_model_writes_during_preparation() {
+    let source = RELOAD_INSTALL.replace(
+        "app.add_timer(tick::timer(c.clone()));",
+        "app.add_timer(tick::timer(c.clone())); c.add(500);",
+    );
+    let mut app = App::headless(32, 20);
+    let hud = app.load_module(&compile(&source)).unwrap();
+    let slot = app.module_model_slot(&hud, "Count").unwrap();
+    assert!(matches!(
+        app.install_module(&hud),
+        Err(VmError::PermissionDenied)
+    ));
+    assert!(!app.world.has_any_by_id(core::any::TypeId::of::<Timer>()));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(0));
+    app.systems.run_all(&mut app.world).unwrap();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(0));
 }

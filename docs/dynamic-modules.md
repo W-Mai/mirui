@@ -147,23 +147,48 @@ The bytecode verifier requires `CapabilityMask::ECS_SYSTEMS` for system and comm
 
 A declaration defines behavior. Register a system or timer to run it. Use `#[system(export)]`, `#[timer(every = 250, export)]`, and `#[animate(component = Pulse, export)]` to expose entry points. The animation export uses the component name, runs in the Animation slot, passes a `Fixed` value through `motion!()`, and removes the generated component when finite motion completes. Use `#[event]` for a named callback and bind it with `on Tap(handler::callback(...))`.
 
-With `MirvmAppExt` in scope, extract a native `System` or `Timer` and register it with the application.
+With `MirvmAppExt` in scope, use resource tokens for modules loaded through the resource manager.
 
 ```rust,ignore
-let pulse = app.module_system((module_id, "Pulse"))?;
+app.install_module("hud")?; // Calls hud::setup
+let pulse = app.module_system("hud::Pulse")?;
 app.add_system(pulse);
-
-let refresh = app.module_timer((module_id, "refresh"))?;
-app.add_timer(refresh);
 ```
 
-Group registrations in a `#[install]` function that takes `&mut Setup<'_>`. Call `app.install(setup)` for native registrations or `app.install_module(module_id)?` for the module’s `#[install(export)]` function named `setup`. Use `(module_id, "installer")` to select another exported installer. VM registrations take effect after the complete installer succeeds.
+Use `"hud::custom"` to select a different exported installer. Await the module handle while the application drives resources. A synchronous host can poll the same handle request in its main loop.
 
-Register class rules inside an installer with `app.with_style_sheet(StyleSheet::new().class("accent", ACCENT_STYLE))`. Dynamic modules accept constant style presets and inline `style!(...)` rules, including button-specific presets. An installer can also build a local sheet with `StyleSheet::default()` and `sheet.set("accent", ACCENT_STYLE)` before registering it.
+```rust,ignore
+let hud = app.pending_module("hud").await?;
+```
 
-For resource-managed modules, `app.pending_module_system("token::Pulse")` and `app.pending_module_timer("token::refresh")` return application-thread futures. Await them while the resource driver runs, or call `poll_ready(&mut app)` from a synchronous loop. Register the returned `System` or `Timer` when ready.
+```rust,ignore
+let mut pending = app.pending_module("hud");
+// In the main loop
+if let Poll::Ready(result) = pending.poll_ready(&mut app) {
+    let hud = result?;
+    app.compose(root, hud.mount("panel"));
+}
+```
 
-Registered exports rebind on hot reload when their signatures and schedules match. A trap suspends the affected registration and discards its staged commands. A compatible reload can resume execution.
+Keep the pending value across loop iterations. `Poll::Ready(Err(error))` reports a failed load.
+
+For a module already in memory, load a handle and extract exports directly. A handle can also be obtained from a resource token with `app.module("hud")`.
+
+```rust,ignore
+let hud = app.load_module(&module)?;
+app.compose(root, hud.mount("panel"));
+app.add_system(hud.system("Pulse")?);
+app.add_timer(hud.timer("tick")?);
+app.install_module(&hud)?;
+```
+
+Each example shows available registration methods. Register an export through the installer or attach it explicitly, according to the intended schedule.
+
+Group registrations in a `#[install]` function that takes `&mut Setup<'_>`. Use `app.install(setup)` for native registrations. For a dynamic module, the default installer is an exported function named `setup`. Its registrations take effect after the function succeeds. Dynamic installers can read application state while preparing registrations. Make model and UI changes from registered callbacks.
+
+Register class rules with `app.with_style_sheet(StyleSheet::new().class("accent", ACCENT_STYLE))`. Dynamic modules accept constant style presets and inline `style!(...)` rules, including button-specific presets. An installer can also build a local sheet with `StyleSheet::default()` and `sheet.set("accent", ACCENT_STYLE)`.
+
+Re-run `install_module` after hot reload to apply updated style rules and attach newly registered exports. Existing bindings with the same export and captured arguments are retained and rebind to compatible code. A trap suspends the affected scheduler binding and discards its staged commands. A compatible reload can resume execution.
 
 Maintainers can run `cargo xtask schema sync` to regenerate schema mirrors and `cargo xtask schema check` to verify them and the schema classifications.
 

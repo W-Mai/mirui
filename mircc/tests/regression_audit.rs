@@ -92,8 +92,9 @@ fn void_calls_in_loops_unit_wrappers_and_forward_recursive_functions() {
         .expect("compile void/unit/forward/recursive");
     let mut app = App::headless(120, 80);
     let mod_id = app
-        .instantiate_module(&load_mrvm(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm(out.mrvm_bytes))
+        .expect("load")
+        .id();
     let slot = app.module_model_slot(mod_id, "Counter").expect("Counter");
 
     // 70 + 1 (block_val step) = 71; 71 + 10 (bonus) + 1 + 120 (5!) + 7 (3+4) = 209
@@ -170,8 +171,9 @@ fn u32_coercion_is_empty_const_array_indexing_saturating_bitnot_and_i32_min() {
     let mut app = App::headless(160, 80);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm(out.mrvm_bytes))
+        .expect("load")
+        .id();
 
     let call = |world: &mut mirui::ecs::World, name: &str, args: &[Val]| -> Val {
         VmRuntime::call_named(world, mod_id, name, args)
@@ -288,8 +290,9 @@ fn lexical_shadowing_match_guards_or_pat_bindings_and_matches_macro() {
         .expect("compile patterns & scoping");
     let mut app = App::headless(120, 80);
     let mod_id = app
-        .instantiate_module(&load_mrvm(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm(out.mrvm_bytes))
+        .expect("load")
+        .id();
 
     let call = |world: &mut mirui::ecs::World, name: &str, args: &[Val]| -> Val {
         VmRuntime::call_named(world, mod_id, name, args)
@@ -391,7 +394,9 @@ fn subset_and_lowerer_reject_all_bypass_and_fail_fast_cases() {
         ("break outside loop", "pub fn f() { break; }"),
         (
             "unresolved style preset",
-            "#[compose(export)] pub fn view() { ui! { Column (style: DOES_NOT_EXIST) {} } }",
+            "#[compose(export)] pub fn view() { ui! {
+                Column (style: DOES_NOT_EXIST)
+            } }",
         ),
         (
             "mismatched or-pat bindings",
@@ -434,18 +439,24 @@ fn multifile_bindgen_emits_valid_nested_modules_and_hygienic_params() {
 
         #[compose(export)]
         pub fn main_view(app: i32) {
-            ui! { Text (capacity: 16, ${ format_args!("A={}", app) }) }
+            ui! {
+                Text (capacity: 16, ${ format_args!("A={}", app) })
+            }
         }
 
         #[compose(export)]
         pub fn wide_view(a: i32, b: i32, c: i32, d: i32, e: i32) {
-            ui! { Text (capacity: 16, ${ format_args!("{}", a + b + c + d + e) }) }
+            ui! {
+                Text (capacity: 16, ${ format_args!("{}", a + b + c + d + e) })
+            }
         }
     "#;
     let sub_src = r#"
         #[compose(export)]
         pub fn badge(app: i32) {
-            ui! { Text (capacity: 16, ${ format_args!("B={}", app) }) }
+            ui! {
+                Text (capacity: 16, ${ format_args!("B={}", app) })
+            }
         }
     "#;
 
@@ -470,7 +481,7 @@ fn multifile_bindgen_emits_valid_nested_modules_and_hygienic_params() {
     // User parameter named `app` must NOT collide with `__mirvm_app: &mut App<B, F>`!
     assert!(bind.contains("pub fn apply<B: Surface, F: RendererFactory<B>>(&self, __mirvm_app: &mut App<B, F>, app: i32)"));
     assert!(bind.contains("pub fn sub_badge(&self, app: i32)"));
-    assert!(bind.contains("mirvm::mount(((self.module_id, \"wide_view\"), ["));
+    assert!(bind.contains("self.handle.mount_with(\"wide_view\", &["));
     assert!(bind.contains("pub fn from_token<"));
 }
 
@@ -498,7 +509,9 @@ fn mircc_cli_flags_version_no_bind_and_inspect_capabilities() {
             pub struct M { #[observe] pub v: i32 }
             #[compose(export)]
             pub fn panel(m: model!(M)) {
-                ui! { Text (capacity: 16, ${ format_args!("{}", m.v()) }) }
+                ui! {
+                    Text (capacity: 16, ${ format_args!("{}", m.v()) })
+                }
             }
         "#,
     )

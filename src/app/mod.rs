@@ -50,6 +50,11 @@ pub struct Setup<'a> {
 
 impl Setup<'_> {
     #[doc(hidden)]
+    pub fn __mirui_world(&mut self) -> &mut World {
+        self.world
+    }
+
+    #[doc(hidden)]
     pub fn __assert_binding<T: crate::core::model::SharedValue>(&mut self, value: &T) {
         let _owner = crate::core::reactive::OwnerGuard::enter(self.world);
         value.assert_registered_owner();

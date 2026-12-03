@@ -185,6 +185,17 @@ impl<'world> SystemWorldCell<'world> {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct WorldId(u64);
 
+/// Opaque application ownership for dynamically constructed callbacks.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldToken(pub(crate) WorldId);
+
+impl From<&World> for WorldToken {
+    fn from(world: &World) -> Self {
+        Self(world.id())
+    }
+}
+
 impl WorldId {
     pub(crate) fn diagnostic_id(self) -> u64 {
         self.0

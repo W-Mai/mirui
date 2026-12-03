@@ -203,6 +203,7 @@ fn exec_function_inner(
     let mut override_guards = [const { None }; crate::format::MAX_ANIM_OVERRIDE_DEPTH as usize];
     let mut override_depth = 0usize;
     let mut pc: usize = 0;
+    let preparing_installer = rt.pending_install.is_some();
     while pc < inst_count {
         if *fuel == 0 {
             return Err(VmError::OutOfFuel);
@@ -213,6 +214,35 @@ fn exec_function_inner(
         let inst = Inst::from_bytes([code[off], code[off + 1], code[off + 2], code[off + 3]])
             .ok_or(VmError::TypeMismatch)?;
         pc += 1;
+
+        // Installer preparation can stage registrations and read application state.
+        // Reject effects that could escape the staging buffer, including from callees.
+        if preparing_installer
+            && matches!(
+                inst.op,
+                Op::CallImport
+                    | Op::HostModelCallMethod
+                    | Op::ModelStoreField
+                    | Op::ModelCommit
+                    | Op::ApplyProp
+                    | Op::ApplyTextScratch
+                    | Op::MountBlueprint
+                    | Op::SignalNew
+                    | Op::SignalSet
+                    | Op::StrNew
+                    | Op::StrAssign
+                    | Op::StrPush
+                    | Op::StrClear
+                    | Op::LocalCompStoreField
+                    | Op::BuiltinCompStoreField
+                    | Op::MotionFromTransition
+                    | Op::MotionSetMode
+                    | Op::MotionAdvance
+                    | Op::MotionRetire
+            )
+        {
+            return Err(VmError::PermissionDenied);
+        }
 
         match inst.op {
             Op::Nop => {}

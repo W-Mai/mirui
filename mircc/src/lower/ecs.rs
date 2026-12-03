@@ -1086,6 +1086,7 @@ impl super::Lowerer {
             desc,
             EcsFnContext::Scheduled,
         )?;
+        self.record_scheduled_export(&name, desc, params);
         let index = self.builder.add_system(&name, desc, signature);
         self.scheduled_functions
             .insert(name, (index, desc.timer, params.to_vec()));
@@ -1114,6 +1115,7 @@ impl super::Lowerer {
             desc,
             EcsFnContext::Animation(type_id),
         )?;
+        self.record_scheduled_export(&name, desc, &animation.params);
         let index = self.builder.add_system(&name, desc, signature);
         self.scheduled_functions
             .insert(name, (index, false, animation.params.clone()));
@@ -1138,8 +1140,44 @@ impl super::Lowerer {
             desc,
             EcsFnContext::Install(install.setup.to_string()),
         )?;
+        self.record_scheduled_export(&name, desc, &install.params);
         self.builder.add_system(&name, desc, signature);
         Ok(())
+    }
+
+    fn record_scheduled_export(&mut self, name: &str, desc: SystemDesc, params: &[ComposeParamIr]) {
+        use mirvm::format::ExportKind;
+
+        if !desc.exported {
+            return;
+        }
+        let kind = if desc.install {
+            ExportKind::Install
+        } else if desc.timer {
+            ExportKind::Timer
+        } else {
+            ExportKind::System
+        };
+        let params = params
+            .iter()
+            .filter_map(|param| {
+                let ty = match &param.kind {
+                    ComposeParamKind::Plain(ty) => type_short_name(ty),
+                    ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty)
+                        if !self.models.contains_key(&type_short_name(ty)) =>
+                    {
+                        String::from("Val")
+                    }
+                    _ => return None,
+                };
+                Some((param.name.to_string(), ty))
+            })
+            .collect();
+        self.compiled_scheduled.push(super::CompiledScheduledInfo {
+            name: name.into(),
+            kind,
+            params,
+        });
     }
 
     pub(super) fn compile_named_event(

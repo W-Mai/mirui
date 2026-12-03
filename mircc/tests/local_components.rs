@@ -3,7 +3,8 @@ use mirui::app::App;
 use mirui::types::Fixed;
 use mirui::ui::{IdMap, despawn_subtree};
 use mirvm::format::BlueprintOp;
-use mirvm::{Module, VmComponentIndex, VmFieldStorage, VmLocalComponents, VmRuntime, val::Val};
+use mirvm::runtime::{VmComponentIndex, VmFieldStorage, VmLocalComponents};
+use mirvm::{Module, VmRuntime, val::Val};
 
 #[test]
 fn mounts_vm_local_components_with_inline_spilled_and_default_fields() {

@@ -692,8 +692,9 @@ fn copackaged_font_image_vector_and_i18n_mount_reload_and_unload() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mirx_mod(Rc::from(mirx_v1)))
-        .expect("load v1");
+        .load_module(&load_mirx_mod(Rc::from(mirx_v1)))
+        .expect("load v1")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "asset_view", &[]).expect("mount v1");
     app.step();
 
@@ -1054,8 +1055,9 @@ fn extension_schema_widget_prop_and_event_compile_via_mircc() {
 
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "nav_view", &[]).expect("mount");
     app.step();
 
@@ -1133,8 +1135,9 @@ fn class_attribute_and_runtime_compose_plain_params_work_end_to_end() {
     );
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(
         &mut app.world,
         root,
@@ -1207,8 +1210,9 @@ fn bare_signal_in_compose_prologue_is_reactive_and_cleans_up() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mirx_mod(Rc::clone(&mirx_bytes)))
-        .expect("load");
+        .load_module(&load_mirx_mod(Rc::clone(&mirx_bytes)))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "sig_counter", &[Val::i32(5)]).expect("mount");
     app.step();
 
@@ -1335,8 +1339,9 @@ fn option_type_in_models_methods_and_reactive_ui() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "selector_view", &[]).expect("mount");
     app.step();
 
@@ -1397,8 +1402,9 @@ fn dynamic_reactive_walk_grows_and_shrinks_children_in_place() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "dyn_list", &[]).expect("mount");
     app.step();
 
@@ -1477,8 +1483,9 @@ fn page_view_create_page_event_and_paragraph_style_work_end_to_end() {
     app.with_widget(mirui::ui::widgets::page_view::view::<u32>());
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "pager_view", &[]).expect("mount");
     app.step();
     app.step();
@@ -1560,8 +1567,9 @@ fn niche_slot_declaration_and_override_in_local_compose() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "niche_demo", &[]).expect("mount");
     app.step();
 
@@ -1753,8 +1761,9 @@ fn extended_events_gestures_scroll_submitted_and_app_lifecycle() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "events_panel", &[]).expect("mount");
     app.step();
 
@@ -1894,8 +1903,9 @@ fn paragraph_style_chains_page_transition_and_mirror_of_forward_target() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "rich_widgets", &[]).expect("mount");
     app.step();
 
@@ -1963,8 +1973,9 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(
         &mut app.world,
         root,
@@ -2083,8 +2094,9 @@ fn pooled_string_model_fields_and_text_input_binding() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "profile_view", &[]).expect("mount");
     app.step();
 
@@ -2208,8 +2220,9 @@ fn result_type_in_models_methods_and_reactive_ui() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "result_view", &[]).expect("mount");
     app.step();
 
@@ -2307,8 +2320,9 @@ fn single_scalar_payload_enum_in_models_and_match() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "runner_view", &[]).expect("mount");
     app.step();
 
@@ -2396,8 +2410,9 @@ fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
     app.add_resource(mirui::ecs::MonoClock::manual(0));
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load");
+        .load_module(&load_mrvm_mod(out.mrvm_bytes))
+        .expect("load")
+        .id();
     VmRuntime::mount(&mut app.world, root, mod_id, "clock_view", &[]).expect("mount");
 
     let heartbeat = app.module_timer((mod_id, "heartbeat")).unwrap();

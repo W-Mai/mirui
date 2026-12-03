@@ -166,9 +166,9 @@ fn cross_module_linking_mirx_to_mirx_and_mirx_to_host() {
         #[compose(export)]
         pub fn main_view() {
             ui! {
-                Column {
-                    host_banner()
-                    shared_badge()
+                Column () {
+                    host_banner ()
+                    shared_badge ()
                     Text (id: "local_a", "LOCAL_A")
                 }
             }
@@ -262,7 +262,7 @@ fn desktop_hot_reloader_recompiles_and_reloads_preserving_state() {
     app.compose(root, mount("hot_mod::view"));
     app.step();
 
-    let module_id = app.module_id("hot_mod").expect("hot_mod loaded");
+    let module_id = app.module("hot_mod").expect("hot_mod loaded").id();
     let slot_id = app
         .module_model_slot(module_id, "State")
         .expect("State slot");
@@ -327,7 +327,9 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
             r#"
             #[compose(export)]
             pub fn badge_v1() {
-                ui! { Text (id: "b1", "V1") }
+                ui! {
+                    Text (id: "b1", "V1")
+                }
             }
         "#,
         )
@@ -338,7 +340,9 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
             r#"
             #[compose(export)]
             pub fn badge_v2() {
-                ui! { Text (id: "b2", "V2") }
+                ui! {
+                    Text (id: "b2", "V2")
+                }
             }
         "#,
         )
@@ -350,8 +354,8 @@ fn hot_reload_refreshes_exported_compose_registry_entries() {
             #[compose(export)]
             pub fn host_slot() {
                 ui! {
-                    Column {
-                        badge_v2()
+                    Column () {
+                        badge_v2 ()
                     }
                 }
             }
@@ -439,8 +443,8 @@ fn cross_module_compose_call_forwards_runtime_arguments() {
             #[compose(export)]
             pub fn consumer_root() {
                 ui! {
-                    Column {
-                        tag_badge(70, 7)
+                    Column () {
+                        tag_badge (70, 7)
                     }
                 }
             }
@@ -451,11 +455,13 @@ fn cross_module_compose_call_forwards_runtime_arguments() {
     let mut app = App::headless(200, 80);
     let root = app.spawn_root().id();
     let _provider_id = app
-        .instantiate_module(&load_mrvm_mod(provider.mrvm_bytes))
-        .expect("load provider");
+        .load_module(&load_mrvm_mod(provider.mrvm_bytes))
+        .expect("load provider")
+        .id();
     let consumer_id = app
-        .instantiate_module(&load_mrvm_mod(consumer.mrvm_bytes))
-        .expect("load consumer");
+        .load_module(&load_mrvm_mod(consumer.mrvm_bytes))
+        .expect("load consumer")
+        .id();
     VmRuntime::mount(&mut app.world, root, consumer_id, "consumer_root", &[])
         .expect("mount consumer");
     app.step();
@@ -571,8 +577,9 @@ fn mirx_module_probe_and_non_ui_model_module_lifecycle() {
     assert!(meta.has_model("EngineState"));
 
     let mod_id = app
-        .module_id("engine_logic")
-        .expect("instantiate non-UI module");
+        .module("engine_logic")
+        .expect("instantiate non-UI module")
+        .id();
     let slot_id = app
         .module_model_slot(mod_id, "EngineState")
         .expect("EngineState slot");
@@ -624,7 +631,9 @@ fn module_resources_plugin_declarative_compose_and_failed_reload_preserves_state
             }
             #[compose(export)]
             pub fn card(c: model!(Counter)) {
-                ui! { Text (id: "pkg_txt", capacity: 24, ${ format_args!("v1:{}", c.n()) }) }
+                ui! {
+                    Text (id: "pkg_txt", capacity: 24, ${ format_args!("v1:{}", c.n()) })
+                }
             }
         "#,
         )
@@ -641,7 +650,9 @@ fn module_resources_plugin_declarative_compose_and_failed_reload_preserves_state
             }
             #[compose(export)]
             pub fn card(c: model!(Counter)) {
-                ui! { Text (id: "pkg_txt", capacity: 24, ${ format_args!("v2:{}", c.n()) }) }
+                ui! {
+                    Text (id: "pkg_txt", capacity: 24, ${ format_args!("v2:{}", c.n()) })
+                }
             }
         "#,
         )
@@ -674,8 +685,8 @@ fn module_resources_plugin_declarative_compose_and_failed_reload_preserves_state
     #[compose]
     fn host_shell() -> Entity {
         ui! {
-            Column {
-                mount("pkg::card")
+            Column () {
+                mount ("pkg::card")
             }
         }
     }
@@ -692,7 +703,7 @@ fn module_resources_plugin_declarative_compose_and_failed_reload_preserves_state
     };
     assert_eq!(read_txt(&app).as_deref(), Some("v1:10"));
 
-    let mod_id = app.module_id("pkg").expect("pkg module_id");
+    let mod_id = app.module("pkg").expect("pkg module_id").id();
     let slot_id = app
         .module_model_slot(mod_id, "Counter")
         .expect("Counter slot");
@@ -726,7 +737,9 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
             r#"
             #[compose(export)]
             pub fn panel() {
-                ui! { Text (id: "alpha_txt", "FROM_ALPHA") }
+                ui! {
+                    Text (id: "alpha_txt", "FROM_ALPHA")
+                }
             }
         "#,
         )
@@ -738,7 +751,9 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
             r#"
             #[compose(export)]
             pub fn panel() {
-                ui! { Text (id: "beta_txt", "FROM_BETA") }
+                ui! {
+                    Text (id: "beta_txt", "FROM_BETA")
+                }
             }
         "#,
         )
@@ -755,9 +770,9 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
             #[compose(export)]
             pub fn combined() {
                 ui! {
-                    Column {
-                        alpha_panel()
-                        beta_panel()
+                    Column () {
+                        alpha_panel ()
+                        beta_panel ()
                     }
                 }
             }
@@ -773,8 +788,8 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
             #[compose(export)]
             pub fn bad_combined() {
                 ui! {
-                    Column {
-                        panel()
+                    Column () {
+                        panel ()
                     }
                 }
             }
@@ -785,11 +800,13 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let alpha_id = app
-        .instantiate_module(&load_mrvm_mod(alpha.mrvm_bytes))
-        .expect("load alpha");
+        .load_module(&load_mrvm_mod(alpha.mrvm_bytes))
+        .expect("load alpha")
+        .id();
     let beta_id = app
-        .instantiate_module(&load_mrvm_mod(beta.mrvm_bytes))
-        .expect("load beta");
+        .load_module(&load_mrvm_mod(beta.mrvm_bytes))
+        .expect("load beta")
+        .id();
 
     // Namespace lookups succeed independently; bare lookup reports AmbiguousImport!
     assert_eq!(
@@ -807,8 +824,9 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
 
     // Qualified cross-module .mirx mounts both without collision!
     let consumer_id = app
-        .instantiate_module(&load_mrvm_mod(consumer_qualified.mrvm_bytes))
-        .expect("load consumer");
+        .load_module(&load_mrvm_mod(consumer_qualified.mrvm_bytes))
+        .expect("load consumer")
+        .id();
     VmRuntime::mount(&mut app.world, root, consumer_id, "combined", &[])
         .expect("mount qualified consumer");
     app.step();
@@ -824,8 +842,9 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
 
     // Bare ambiguous cross-module .mirx explicitly returns Err(VmError::AmbiguousImport).
     let bad_id = app
-        .instantiate_module(&load_mrvm_mod(consumer_ambiguous.mrvm_bytes))
-        .expect("load bad consumer");
+        .load_module(&load_mrvm_mod(consumer_ambiguous.mrvm_bytes))
+        .expect("load bad consumer")
+        .id();
     assert_eq!(
         VmRuntime::mount(&mut app.world, root, bad_id, "bad_combined", &[]),
         Err(VmError::AmbiguousImport)
@@ -851,7 +870,11 @@ fn dual_mirx_same_compose_name_namespace_isolation_ambiguity_and_unload_safety()
     // Host declarative `mirvm::compose("alpha::panel")` works cleanly inside `ui!`.
     #[compose]
     fn host_mount_alpha() -> Entity {
-        ui! { Column { mount("alpha::panel") } }
+        ui! {
+            Column () {
+                mount ("alpha::panel")
+            }
+        }
     }
     app.compose(root, host_mount_alpha());
     app.step();
@@ -877,7 +900,9 @@ fn same_module_multi_instance_isolation_via_instance_target() {
             }
             #[compose(export)]
             pub fn view(c: model!(Counter)) {
-                ui! { Text (capacity: 16, ${ format_args!("V={}", c.v()) }) }
+                ui! {
+                    Text (capacity: 16, ${ format_args!("V={}", c.v()) })
+                }
             }
         "#,
         )
@@ -886,8 +911,8 @@ fn same_module_multi_instance_isolation_via_instance_target() {
 
     let mut app = App::headless(200, 80);
     let root = app.spawn_root().id();
-    let m1 = app.instantiate_module(&mirx_mod).expect("inst 1");
-    let m2 = app.instantiate_module(&mirx_mod).expect("inst 2");
+    let m1 = app.load_module(&mirx_mod).expect("inst 1").id();
+    let m2 = app.load_module(&mirx_mod).expect("inst 2").id();
 
     // Two live instances of the same namespace -> namespace lookup reports AmbiguousImport!
     assert_eq!(
@@ -934,7 +959,9 @@ fn mid_sibling_in_place_hot_reload_and_dead_parent_cleanup() {
             r#"
             #[compose(export)]
             pub fn strip() {
-                ui! { Text ("STRIP_V1") }
+                ui! {
+                    Text ("STRIP_V1")
+                }
             }
         "#,
         )
@@ -944,7 +971,9 @@ fn mid_sibling_in_place_hot_reload_and_dead_parent_cleanup() {
             r#"
             #[compose(export)]
             pub fn strip() {
-                ui! { Text ("STRIP_V2") }
+                ui! {
+                    Text ("STRIP_V2")
+                }
             }
         "#,
         )
@@ -953,15 +982,16 @@ fn mid_sibling_in_place_hot_reload_and_dead_parent_cleanup() {
     let mut app = App::headless(240, 120);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(v1.mrvm_bytes))
-        .expect("load v1");
+        .load_module(&load_mrvm_mod(v1.mrvm_bytes))
+        .expect("load v1")
+        .id();
 
     #[compose]
     fn ordered_shell() -> Entity {
         ui! {
             Column (id: "ordered_col") {
                 Text ("HEADER")
-                mount("mid_strip::strip")
+                mount ("mid_strip::strip")
                 Text ("FOOTER")
             }
         }
@@ -973,7 +1003,7 @@ fn mid_sibling_in_place_hot_reload_and_dead_parent_cleanup() {
     fn transient_box() -> Entity {
         ui! {
             Column (id: "transient_col") {
-                mount("mid_strip::strip")
+                mount ("mid_strip::strip")
             }
         }
     }
@@ -1028,7 +1058,7 @@ fn mid_sibling_in_place_hot_reload_and_dead_parent_cleanup() {
 }
 
 #[test]
-fn bindgen_emits_uiscope_typed_compose_and_removes_legacy_into_id() {
+fn bindgen_emits_compilable_typed_module_bindings() {
     let compiled = mircc::Compiler::new()
         .with_module_name("meter_pkg")
         .compile_str(
@@ -1042,7 +1072,27 @@ fn bindgen_emits_uiscope_typed_compose_and_removes_legacy_into_id() {
             }
             #[compose(export)]
             pub fn gauge(scale: i32) {
-                ui! { Text (capacity: 16, ${ format_args!("S={}", scale) }) }
+                ui! {
+                    Text (capacity: 16, ${ format_args!("S={}", scale) })
+                }
+            }
+            #[system(export)]
+            fn Pulse(amount: i32, meter: model!(mut Meter)) { meter.bump(amount); }
+
+            #[system]
+            fn private_system() {}
+
+            #[animate(component = Widen, export)]
+            fn widen(value: motion!(), style: component!(mut Style)) {
+                style.layout.width = Dimension::Px(value);
+            }
+
+            #[timer(every = 16, export)]
+            fn tick() {}
+
+            #[install(export)]
+            fn setup(app: &mut Setup<'_>) {
+                app.add_timer(tick::timer());
             }
         "#,
         )
@@ -1056,10 +1106,90 @@ fn bindgen_emits_uiscope_typed_compose_and_removes_legacy_into_id() {
     );
     assert!(bind.contains("pub fn from_mirx<"));
     assert!(bind.contains("pub fn from_token<"));
-    assert!(bind.contains("__mirvm_app.instantiate_module(module)"));
+    assert!(bind.contains("__mirvm_app.load_module(module)"));
     assert!(bind.contains("__mirvm_app.call_model_method("));
-    assert!(!bind.contains("mount_mirx_into_id"));
+    assert!(bind.contains("pub fn handle(&self) -> &ModuleHandle"));
+    assert!(bind.contains("pub fn module_id(&self) -> ModuleId"));
+    assert!(bind.contains("pub fn pulse_system(&self, amount: i32)"));
+    assert!(bind.contains("pub fn tick_timer(&self)"));
+    assert!(bind.contains("pub fn widen_system(&self)"));
+    assert!(bind.contains("pub fn install<B: Surface"));
+    assert!(!bind.contains("private_system"));
     assert!(!bind.contains("_into_id"));
+
+    let meta = load_mrvm_mod(compiled.mrvm_bytes).meta();
+    assert!(meta.has_system("Pulse"));
+    assert!(meta.has_system("Widen"));
+    assert!(meta.has_timer("tick"));
+    assert!(meta.has_install("setup"));
+    assert!(!meta.has_system("private_system"));
+    assert!(!meta.has_timer("Pulse"));
+    assert!(!meta.has_install("gauge"));
+
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let fixture = repo
+        .join(".task")
+        .join(format!("mircc-bindgen-{}", std::process::id()));
+    std::fs::create_dir_all(fixture.join("src")).unwrap();
+    std::fs::write(
+        fixture.join("Cargo.toml"),
+        format!(
+            r#"[package]
+name = "mircc-bindgen-check"
+version = "0.0.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+mirui = {{ path = {:?}, features = ["std"] }}
+mirvm = {{ path = {:?}, features = ["std"] }}
+"#,
+            repo,
+            repo.join("mirvm"),
+        ),
+    )
+    .unwrap();
+    std::fs::copy(repo.join("Cargo.lock"), fixture.join("Cargo.lock")).unwrap();
+    std::fs::write(fixture.join("src/bindings.rs"), bind).unwrap();
+    std::fs::write(
+        fixture.join("src/lib.rs"),
+        r#"
+mod bindings;
+use mirui::app::{App, RendererFactory};
+use mirui::ecs::Entity;
+use mirui::surface::Surface;
+use mirvm::VmError;
+
+pub fn exercise<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    root: Entity,
+    hud: &bindings::Module,
+) -> Result<(), VmError> {
+    app.compose(root, hud.gauge(2));
+    app.add_system(hud.pulse_system(3)?);
+    app.add_system(hud.widen_system()?);
+    app.add_timer(hud.tick_timer()?);
+    hud.install(app)
+}
+"#,
+    )
+    .unwrap();
+    let output =
+        std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .args(["check", "--offline", "--manifest-path"])
+            .arg(fixture.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(repo.join(".task/mircc-bindgen-target"))
+            .output()
+            .expect("check generated bindings");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -1088,16 +1218,17 @@ fn declarative_mount_accepts_direct_native_rust_arguments_without_val() {
     let mut app = App::headless(200, 80);
     let root = app.spawn_root().id();
     let mod_id = app
-        .instantiate_module(&load_mrvm_mod(compiled.mrvm_bytes))
-        .expect("load metrics");
+        .load_module(&load_mrvm_mod(compiled.mrvm_bytes))
+        .expect("load metrics")
+        .id();
 
     // Pass native Rust values (`i32`, `Fixed`, `bool`) directly — ZERO `Val::*` constructors!
     #[compose]
     fn host_view(mod_id: mirvm::ModuleId) -> Entity {
         ui! {
-            Column {
-                mount(("metrics::metric_badge", 7, Fixed::from_f32(1.5), true))
-                mount((mod_id, "metric_badge", 9, Fixed::from_f32(2.5), false))
+            Column () {
+                mount (("metrics::metric_badge", 7, Fixed::from_f32(1.5), true))
+                mount ((mod_id, "metric_badge", 9, Fixed::from_f32(2.5), false))
             }
         }
     }

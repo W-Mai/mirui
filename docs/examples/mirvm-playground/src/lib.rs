@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -12,7 +11,8 @@ use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
 use mirui::ui::layout::{AlignItems, JustifyContent};
 use mirvm::{
-    CapabilityMask, MirvmAppExt, Module, ModuleId, ModulePackage, ModuleResourcesPlugin, mount,
+    CapabilityMask, MirvmAppExt, Module, ModuleId, ModulePackage, ModuleResourcesPlugin, VmRuntime,
+    mount,
 };
 
 use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView};
@@ -364,8 +364,6 @@ pub struct PlaygroundHost<B: Surface, F: RendererFactory<B>> {
     last_report: CompileReport,
     showing_fault: bool,
     reloads: u32,
-    systems: BTreeSet<String>,
-    timers: BTreeSet<String>,
 }
 
 impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
@@ -456,8 +454,6 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             last_report: initial_report,
             showing_fault: false,
             reloads: 0,
-            systems: BTreeSet::new(),
-            timers: BTreeSet::new(),
         })
     }
 
@@ -636,46 +632,15 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
     }
 
     fn activate_exports(&mut self, id: ModuleId, view: ModuleView<'_>) -> Result<(), String> {
-        let exports = || {
-            scheduled_exports(view)
-                .filter_map(|(kind, name, can_autobind)| can_autobind.then_some((kind, name)))
-        };
-
-        // Run explicit registrations first, including private bindings and
-        // bindings with arguments. Apply style rules on every successful reload.
-        for (_, name) in exports().filter(|(kind, _)| *kind == ExportKind::Install) {
-            self.app
-                .install_module_filtered((id, name.to_owned()), |kind, name| match kind {
-                    ExportKind::System => self.systems.insert(name.to_owned()),
-                    ExportKind::Timer => self.timers.insert(name.to_owned()),
-                    _ => false,
-                })
-                .map_err(|err| format!("install {name}: {err}"))?;
-        }
-
-        // Existing preview bindings follow the module revision.
-        for (kind, name) in exports() {
-            match kind {
-                ExportKind::System if !self.systems.contains(name) => {
-                    let system = self
-                        .app
-                        .module_system((id, name.to_owned()))
-                        .map_err(|err| format!("register {name}: {err}"))?;
-                    self.app.add_system(system);
-                    self.systems.insert(name.to_owned());
-                }
-                ExportKind::Timer if !self.timers.contains(name) => {
-                    let timer = self
-                        .app
-                        .module_timer((id, name.to_owned()))
-                        .map_err(|err| format!("register {name}: {err}"))?;
-                    self.app.add_timer(timer);
-                    self.timers.insert(name.to_owned());
-                }
-                _ => {}
+        for (kind, name, can_autobind) in scheduled_exports(view) {
+            if kind == ExportKind::Install && can_autobind {
+                self.app
+                    .install_module((id, name.to_owned()))
+                    .map_err(|err| format!("install {name}: {err}"))?;
             }
         }
-        Ok(())
+        VmRuntime::install_scheduler_exports(&mut self.app, id)
+            .map_err(|err| format!("register scheduler exports: {err}"))
     }
 
     pub fn show_fault_demo(&mut self, missing_target: &str) {
@@ -735,7 +700,7 @@ mod tests {
     #[test]
     fn exported_motion_runs_after_explicit_registration() {
         use mirui::ui::{IdMap, Style};
-        use mirvm::{VmLocalComponents, VmRuntime};
+        use mirvm::runtime::VmLocalComponents;
 
         let source = r#"
             #[component]
@@ -774,7 +739,7 @@ mod tests {
         app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
         let root = app.spawn_root().id();
-        let id = app.instantiate_module(&module).unwrap();
+        let id = app.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
         let entity = app.world.resource::<IdMap>().unwrap().get("pulse").unwrap();
         app.step();
@@ -810,7 +775,7 @@ mod tests {
         use mirui::input::event::gesture::GestureEvent;
         use mirui::ui::Style;
         use mirui::ui::widgets::drop_shadow::DropShadow;
-        use mirvm::VmLocalComponents;
+        use mirvm::runtime::VmLocalComponents;
 
         let mut host = PlaygroundHost::new(App::headless(380, 280), true).unwrap();
         host.app.add_resource(MonoClock::manual(0));
@@ -837,7 +802,7 @@ mod tests {
             let card = host.app.world.find_by_id("beacon-card").unwrap();
             host.app.world.get::<Style>(card).unwrap().border_radius
         };
-        let module = host.app.module_id("playground").unwrap();
+        let module = host.app.module("playground").unwrap().id();
         let report = reload(&mut host, presets::ECS_LAB, BundleTheme::EcsLab);
         assert!(report.capabilities.contains(&"ECS_SYSTEMS"));
         assert_eq!(
@@ -917,7 +882,10 @@ mod tests {
         ] {
             reload(&mut host, source, theme);
             tick(&mut host, 16);
-            assert_eq!(host.app.module_id("playground"), Some(module));
+            assert_eq!(
+                host.app.module("playground").map(|handle| handle.id()),
+                Some(module)
+            );
         }
         assert_eq!(field(&host, "beacon", 1), Val::i32(1));
 
@@ -941,7 +909,7 @@ mod tests {
         host.app.world.insert_resource(MonoClock::manual(0));
         let report = host.compile_and_reload(presets::MOTION_LAB, BundleTheme::MotionLab, 0.0);
         assert!(report.ok, "{:?}", report.error);
-        let module = host.app.module_id("playground").unwrap();
+        let module = host.app.module("playground").unwrap().id();
         let slot = host.app.module_model_slot(module, "MotionLab").unwrap();
         let tick = |host: &mut PlaygroundHost<_, _>, ms| {
             host.app
@@ -1049,7 +1017,11 @@ mod tests {
         );
 
         // Mutate Telemetry::rpm via rev(400) -> 4800 + 400 + 300 (Sport bonus) = 5500
-        let mod_id = host.app.module_id("playground").expect("playground module");
+        let mod_id = host
+            .app
+            .module("playground")
+            .expect("playground module")
+            .id();
         let slot = host
             .app
             .module_model_slot(mod_id, "Telemetry")

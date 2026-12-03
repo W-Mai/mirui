@@ -147,23 +147,48 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
 声明定义行为。系统和定时器经注册后执行。使用 `#[system(export)]`、`#[timer(every = 250, export)]` 和 `#[animate(component = Pulse, export)]` 暴露入口。动画按组件名导出，在 Animation 槽位执行，通过 `motion!()` 传入 `Fixed`，并在有限动效完成后移除生成的组件。通过 `#[event]` 声明具名回调，再用 `on Tap(handler::callback(...))` 绑定。
 
-引入 `MirvmAppExt` 后，可提取原生的 `System` 或 `Timer` 并注册到应用。
+引入 `MirvmAppExt` 后，可通过资源 token 注册由资源管理器加载的模块入口。
 
 ```rust,ignore
-let pulse = app.module_system((module_id, "Pulse"))?;
+app.install_module("hud")?; // 调用 hud::setup
+let pulse = app.module_system("hud::Pulse")?;
 app.add_system(pulse);
-
-let refresh = app.module_timer((module_id, "refresh"))?;
-app.add_timer(refresh);
 ```
 
-可用接收 `&mut Setup<'_>` 的 `#[install]` 函数集中注册。原生代码调用 `app.install(setup)`。动态模块调用 `app.install_module(module_id)?`，执行名为 `setup` 的 `#[install(export)]` 函数。也可通过 `(module_id, "installer")` 指定其他导出的安装函数。动态安装函数完整执行成功后才提交注册。
+用 `"hud::custom"` 可指定其他导出的安装函数。应用驱动资源加载时，可异步等待模块句柄。同步宿主可在主循环中轮询同一个请求。
 
-在安装函数中调用 `app.with_style_sheet(StyleSheet::new().class("accent", ACCENT_STYLE))` 注册样式类。动态模块支持常量样式预设和内联 `style!(...)` 规则，包括按钮专用预设。也可用 `StyleSheet::default()` 创建局部样式表，调用 `sheet.set("accent", ACCENT_STYLE)` 添加规则，再注册样式表。
+```rust,ignore
+let hud = app.pending_module("hud").await?;
+```
 
-使用资源系统加载模块时，`app.pending_module_system("token::Pulse")` 和 `app.pending_module_timer("token::refresh")` 返回在应用线程使用的 Future。可在资源驱动运行期间等待 Future，也可在同步循环中调用 `poll_ready(&mut app)`。就绪后注册取得的 `System` 或 `Timer`。
+```rust,ignore
+let mut pending = app.pending_module("hud");
+// 在主循环中
+if let Poll::Ready(result) = pending.poll_ready(&mut app) {
+    let hud = result?;
+    app.compose(root, hud.mount("panel"));
+}
+```
 
-热重载时，已注册入口在签名和调度配置兼容的情况下重新绑定。运行时陷阱会暂停相应注册项，并丢弃该次暂存的命令。兼容的热重载可恢复执行。
+在主循环的各次迭代间保留待就绪值。`Poll::Ready(Err(error))` 表示加载失败。
+
+模块已在内存中时，可加载句柄并直接提取导出入口。对于资源管理器加载的模块，也可用 `app.module("hud")` 获取句柄。
+
+```rust,ignore
+let hud = app.load_module(&module)?;
+app.compose(root, hud.mount("panel"));
+app.add_system(hud.system("Pulse")?);
+app.add_timer(hud.timer("tick")?);
+app.install_module(&hud)?;
+```
+
+示例展示了可用的注册方式。根据所需调度，通过安装函数注册导出入口，或将入口显式添加到应用。
+
+可用接收 `&mut Setup<'_>` 的 `#[install]` 函数集中注册。原生代码调用 `app.install(setup)`。动态模块默认使用名为 `setup` 的导出安装函数，函数成功执行后才提交注册。动态安装函数在准备注册时可以读取应用状态。对模型和界面的修改应在已注册的回调中执行。
+
+可调用 `app.with_style_sheet(StyleSheet::new().class("accent", ACCENT_STYLE))` 注册样式类。动态模块支持常量样式预设和内联 `style!(...)` 规则，包括按钮专用预设。也可通过 `StyleSheet::default()` 创建局部样式表，再用 `sheet.set("accent", ACCENT_STYLE)` 添加规则。
+
+热重载后可重新调用 `install_module`，应用更新后的样式规则并添加新注册的导出入口。具有相同入口和绑定参数的现有注册会保留，并重新绑定到兼容代码。运行时陷阱会暂停受影响的调度注册项，并丢弃该次暂存的命令。兼容的热重载可恢复执行。
 
 维护者可运行 `cargo xtask schema sync` 重新生成 schema 镜像，再运行 `cargo xtask schema check` 校验镜像和 schema 分类。
 

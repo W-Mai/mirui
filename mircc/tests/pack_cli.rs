@@ -164,7 +164,9 @@ fn default_font_mirx_bytes() -> Vec<u8> {
 const ANIMATION_RS: &[u8] = br#"
 #[compose(export)]
 pub fn panel() {
-    ui! { Image (src: "anim", frame: (12, 12)) }
+    ui! {
+        Image (src: "anim", frame: (12, 12))
+    }
 }
 "#;
 
@@ -198,7 +200,7 @@ fn assert_animation_rendered(bytes: Vec<u8>) {
     let mut app = App::headless(16, 16);
     app.with_widget(mirui::ui::widgets::image::view());
     let root = app.spawn_root().id();
-    let module_id = app.instantiate_module(&module).unwrap();
+    let module_id = app.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut app.world, root, module_id, "panel", &[]).unwrap();
     app.step();
     assert_eq!(

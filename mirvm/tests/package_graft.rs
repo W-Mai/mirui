@@ -388,8 +388,9 @@ fn watched_file_fallback_loads_fallback_then_reloads_from_disk() {
 
     // File does not exist yet -> loads fallback cleanly.
     let mod_id = app
-        .module_id("watched")
-        .expect("fallback module resolves when disk file is absent");
+        .module("watched")
+        .expect("fallback module resolves when disk file is absent")
+        .id();
     assert_eq!(
         VmRuntime::call(&mut app.world, mod_id, mirvm::FnId(0), &[])
             .unwrap()
@@ -526,7 +527,7 @@ fn frames_graft_playback_completion_reload_and_unload() {
     );
     app.world.insert_resource(manager);
     let module = Module::from_mirx(Rc::from(bytes)).unwrap();
-    let module_id = app.instantiate_module(&module).unwrap();
+    let module_id = app.load_module(&module).unwrap().id();
     VmRuntime::mount(&mut app.world, root, module_id, "panel", &[]).unwrap();
     fn pixel<B: FramebufferAccess>(app: &mut App<B>) -> Color {
         app.step();

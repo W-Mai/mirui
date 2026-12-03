@@ -62,6 +62,7 @@ pub struct MountId(pub u32);
 
 /// Scalar fields stored inline for components with up to four fields.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub enum VmFieldStorage {
     Inline { fields: [Val; 4], len: u8 },
     Spilled(alloc::boxed::Box<[Val]>),
@@ -104,6 +105,7 @@ impl VmFieldStorage {
 
 /// An entity's instance of one module-local component type.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct VmComponentInstance {
     /// Module that owns this component.
     pub module_id: ModuleId,
@@ -115,6 +117,7 @@ pub struct VmComponentInstance {
 
 /// The module-local component instances attached to an entity.
 #[derive(Default)]
+#[doc(hidden)]
 pub struct VmLocalComponents(pub Vec<VmComponentInstance>);
 impl Component for VmLocalComponents {}
 
@@ -139,6 +142,7 @@ impl VmLocalComponents {
 
 /// Entity membership indexed independently of the checked-out VM runtime.
 #[derive(Default)]
+#[doc(hidden)]
 pub struct VmComponentIndex {
     modules: Vec<Option<alloc::boxed::Box<[Vec<Entity>]>>>,
 }
@@ -364,9 +368,17 @@ pub(crate) struct LoadedModule {
     pub(crate) id: ModuleId,
     pub(crate) namespace: String,
     pub(crate) module: Module,
+    pub(crate) live: Rc<RefCell<Option<Module>>>,
+    pub(crate) installed_exports: Vec<crate::scheduled::InstalledExport>,
     pub(crate) model_slots: Vec<ModelSlotId>,
     app_listeners: Vec<(Entity, ListenerId)>,
     assets: ScopedAssets,
+}
+
+impl Drop for LoadedModule {
+    fn drop(&mut self) {
+        self.live.replace(None);
+    }
 }
 
 impl LoadedModule {
@@ -660,6 +672,7 @@ fn copy_staged_text(scratch: &mut Option<ScratchBuf>, text: &str) -> Result<Val,
 impl VmRuntime {
     /// Execute a verified ECS function with an optional contextual entity.
     /// Staged commands become visible only after the function returns successfully.
+    #[doc(hidden)]
     pub fn exec_ecs_fn(
         world: &mut World,
         module: ModuleId,
@@ -673,7 +686,7 @@ impl VmRuntime {
     }
 
     /// Clear all staged effects while retaining their storage for future ticks.
-    pub fn discard_staged_commands(&mut self) {
+    pub(crate) fn discard_staged_commands(&mut self) {
         self.staged_commands.clear();
         self.staged_values.clear();
         self.motions.release_pending();
@@ -799,7 +812,10 @@ impl VmRuntime {
     }
 
     /// Apply staged commands in source order after successful VM execution.
-    pub fn flush_staged_commands_direct(&mut self, world: &mut World) -> Result<(), VmError> {
+    pub(crate) fn flush_staged_commands_direct(
+        &mut self,
+        world: &mut World,
+    ) -> Result<(), VmError> {
         let result = self.apply_staged_commands(world);
         self.discard_staged_commands();
         result
@@ -1324,6 +1340,11 @@ impl VmRuntime {
         self.module_at(self.module_position(id)?)
     }
 
+    pub(crate) fn get_module_mut(&mut self, id: ModuleId) -> Option<&mut LoadedModule> {
+        let position = self.module_position(id)?;
+        self.modules.get_mut(position)
+    }
+
     pub fn get_model_slot(&self, id: ModelSlotId) -> Option<&DynamicModelSlot> {
         self.model_slots.get(id.0 as usize)
     }
@@ -1447,6 +1468,7 @@ impl VmRuntime {
     }
 
     /// Install a module-local component's defaults on an entity supplied by the host.
+    #[doc(hidden)]
     pub fn attach_local_component(
         world: &mut World,
         module_id: ModuleId,
@@ -1765,6 +1787,8 @@ impl VmRuntime {
             revision: 1,
             id,
             namespace,
+            live: Rc::new(RefCell::new(Some(module.clone()))),
+            installed_exports: Vec::new(),
             module,
             model_slots,
             app_listeners: Vec::new(),
@@ -1946,6 +1970,7 @@ impl VmRuntime {
         }
         let old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
         self.modules[mod_pos].namespace = new_namespace;
+        self.modules[mod_pos].live.replace(Some(new_module.clone()));
         self.modules[mod_pos].module = new_module;
         self.modules[mod_pos].revision = self.modules[mod_pos].revision.wrapping_add(1);
         self.modules[mod_pos].model_slots = updated_slots;
@@ -2228,6 +2253,7 @@ impl VmRuntime {
             self.unmount_inner(world, mid);
         }
         let mut loaded = self.modules.remove(pos);
+        loaded.live.replace(None);
         for (_, lid) in loaded.app_listeners.drain(..) {
             let _ = remove_event_listener(world, lid);
         }
@@ -3891,117 +3917,102 @@ fn invalidate_image_token(world: &mut World, token: &str) {
 pub trait MirvmAppExt {
     /// Run an exported installer and apply its registrations after successful execution.
     fn install_module(&mut self, spec: impl Into<crate::InstallSpec>) -> Result<(), VmError>;
-    /// Run an installer while letting the host retain existing scheduler bindings.
-    ///
-    /// The filter runs after the installer succeeds, once per staged system or
-    /// timer. Style sheets are always applied. Return true to attach a binding.
-    fn install_module_filtered(
-        &mut self,
-        spec: impl Into<crate::InstallSpec>,
-        register: impl FnMut(crate::format::ExportKind, &str) -> bool,
-    ) -> Result<(), VmError>;
-    /// Start loading a module system on the application thread.
-    fn pending_module_system(
-        &mut self,
-        spec: impl Into<crate::SystemExtractSpec>,
-    ) -> crate::PendingSystem;
-    /// Start loading a module timer on the application thread.
-    fn pending_module_timer(
-        &mut self,
-        spec: impl Into<crate::SystemExtractSpec>,
-    ) -> crate::PendingTimer;
+    /// Instantiate a module and return its live handle.
+    fn load_module(&mut self, module: &Module) -> Result<crate::ModuleHandle, VmError>;
+
+    /// Retrieve a handle to a resource-managed module.
+    fn module(&mut self, token: &str) -> Option<crate::ModuleHandle>;
+
+    /// Start loading a managed module on the application thread.
+    fn pending_module(&mut self, token: impl Into<Cow<'static, str>>) -> crate::PendingModule;
 
     fn module_system(
         &mut self,
-        spec: impl Into<crate::SystemExtractSpec>,
+        spec: impl Into<crate::MountSpec>,
     ) -> Result<mirui::ecs::System, VmError>;
     fn module_timer(
         &mut self,
-        spec: impl Into<crate::SystemExtractSpec>,
+        spec: impl Into<crate::MountSpec>,
     ) -> Result<mirui::core::timer::Timer, VmError>;
 
-    fn instantiate_module(&mut self, module: &Module) -> Result<ModuleId, VmError>;
-    fn reload_module(&mut self, module_id: ModuleId, new_module: &Module) -> Result<(), VmError>;
-    fn unload_module(&mut self, module_id: ModuleId) -> bool;
+    fn reload_module(
+        &mut self,
+        module: impl Into<ModuleId>,
+        new_module: &Module,
+    ) -> Result<(), VmError>;
+    fn unload_module(&mut self, module: impl Into<ModuleId>) -> bool;
     /// Advances bundled frame timelines by an explicit duration in nanoseconds.
     fn advance_frames(&mut self, dt_ns: u64) -> bool;
-    fn module_id(&mut self, token: &str) -> Option<ModuleId>;
     fn reload_module_token(&mut self, token: &str) -> Result<(), mirui::core::resource::LoadError>;
     fn call_module_fn(
         &mut self,
-        module_id: ModuleId,
+        module: impl Into<ModuleId>,
         fn_name: &str,
         args: &[Val],
     ) -> Result<Val, VmError>;
     fn call_model_method(
         &mut self,
-        module_id: ModuleId,
+        module: impl Into<ModuleId>,
         slot_id: ModelSlotId,
         method_name: &str,
         args: &[Val],
     ) -> Result<Val, VmError>;
-    fn module_model_slot(&self, module_id: ModuleId, model_name: &str) -> Option<ModelSlotId>;
+    fn module_model_slot(
+        &self,
+        module: impl Into<ModuleId>,
+        model_name: &str,
+    ) -> Option<ModelSlotId>;
     fn read_model_field(&self, slot_id: ModelSlotId, field_name: &str) -> Result<Val, VmError>;
 }
 
 impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
     fn install_module(&mut self, spec: impl Into<crate::InstallSpec>) -> Result<(), VmError> {
-        self.install_module_filtered(spec, |_, _| true)
+        crate::scheduled::install_module(self, spec.into())
     }
 
-    fn install_module_filtered(
-        &mut self,
-        spec: impl Into<crate::InstallSpec>,
-        register: impl FnMut(crate::format::ExportKind, &str) -> bool,
-    ) -> Result<(), VmError> {
-        crate::scheduled::install_module(self, spec.into(), register)
-    }
-    fn pending_module_system(
-        &mut self,
-        spec: impl Into<crate::SystemExtractSpec>,
-    ) -> crate::PendingSystem {
-        crate::PendingSystem::new(&mut self.world, spec.into())
+    fn load_module(&mut self, module: &Module) -> Result<crate::ModuleHandle, VmError> {
+        let id = VmRuntime::instantiate_module(&mut self.world, module)?;
+        crate::ModuleHandle::for_world(&self.world, id).ok_or(VmError::ModuleNotFound)
     }
 
-    fn pending_module_timer(
-        &mut self,
-        spec: impl Into<crate::SystemExtractSpec>,
-    ) -> crate::PendingTimer {
-        crate::PendingTimer::new(&mut self.world, spec.into())
+    fn module(&mut self, token: &str) -> Option<crate::ModuleHandle> {
+        let id =
+            crate::resources::ModuleResourcesPlugin::resolve_module_id(&mut self.world, token)?;
+        crate::ModuleHandle::for_world(&self.world, id)
+    }
+
+    fn pending_module(&mut self, token: impl Into<Cow<'static, str>>) -> crate::PendingModule {
+        crate::PendingModule::new(&mut self.world, token.into())
     }
 
     fn module_system(
         &mut self,
-        spec: impl Into<crate::SystemExtractSpec>,
+        spec: impl Into<crate::MountSpec>,
     ) -> Result<mirui::ecs::System, VmError> {
         VmRuntime::module_system(&mut self.world, spec)
     }
 
     fn module_timer(
         &mut self,
-        spec: impl Into<crate::SystemExtractSpec>,
+        spec: impl Into<crate::MountSpec>,
     ) -> Result<mirui::core::timer::Timer, VmError> {
         VmRuntime::module_timer(&mut self.world, spec)
     }
 
-    fn instantiate_module(&mut self, module: &Module) -> Result<ModuleId, VmError> {
-        VmRuntime::instantiate_module(&mut self.world, module)
+    fn reload_module(
+        &mut self,
+        module: impl Into<ModuleId>,
+        new_module: &Module,
+    ) -> Result<(), VmError> {
+        VmRuntime::reload_module(&mut self.world, module.into(), new_module)
     }
 
-    fn reload_module(&mut self, module_id: ModuleId, new_module: &Module) -> Result<(), VmError> {
-        VmRuntime::reload_module(&mut self.world, module_id, new_module)
-    }
-
-    fn unload_module(&mut self, module_id: ModuleId) -> bool {
-        VmRuntime::unload(&mut self.world, module_id)
+    fn unload_module(&mut self, module: impl Into<ModuleId>) -> bool {
+        VmRuntime::unload(&mut self.world, module.into())
     }
 
     fn advance_frames(&mut self, dt_ns: u64) -> bool {
         VmRuntime::advance_frames(&mut self.world, dt_ns)
-    }
-
-    fn module_id(&mut self, token: &str) -> Option<ModuleId> {
-        crate::resources::ModuleResourcesPlugin::resolve_module_id(&mut self.world, token)
     }
 
     fn reload_module_token(&mut self, token: &str) -> Result<(), mirui::core::resource::LoadError> {
@@ -4013,27 +4024,31 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
 
     fn call_module_fn(
         &mut self,
-        module_id: ModuleId,
+        module: impl Into<ModuleId>,
         fn_name: &str,
         args: &[Val],
     ) -> Result<Val, VmError> {
-        VmRuntime::call_named(&mut self.world, module_id, fn_name, args)
+        VmRuntime::call_named(&mut self.world, module.into(), fn_name, args)
     }
 
     fn call_model_method(
         &mut self,
-        module_id: ModuleId,
+        module: impl Into<ModuleId>,
         slot_id: ModelSlotId,
         method_name: &str,
         args: &[Val],
     ) -> Result<Val, VmError> {
-        VmRuntime::call_model_method(&mut self.world, module_id, slot_id, method_name, args)
+        VmRuntime::call_model_method(&mut self.world, module.into(), slot_id, method_name, args)
     }
 
-    fn module_model_slot(&self, module_id: ModuleId, model_name: &str) -> Option<ModelSlotId> {
+    fn module_model_slot(
+        &self,
+        module: impl Into<ModuleId>,
+        model_name: &str,
+    ) -> Option<ModelSlotId> {
         self.world
             .resource::<VmRuntime>()?
-            .find_model_slot(module_id, model_name)
+            .find_model_slot(module.into(), model_name)
     }
 
     fn read_model_field(&self, slot_id: ModelSlotId, field_name: &str) -> Result<Val, VmError> {

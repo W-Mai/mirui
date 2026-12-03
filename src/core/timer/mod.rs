@@ -226,10 +226,14 @@ pub(crate) mod generated {
     /// Construct an owner-bound timer for a dynamic module.
     pub fn dynamic_world_timer(
         schedule: TimerSchedule,
-        owner: &super::World,
+        owner: impl Into<crate::ecs::world::WorldToken>,
         run: Rc<super::WorldTimerCallback>,
     ) -> Timer {
-        Timer::new(schedule, TimerCallback::WorldBound(run), Some(owner.id()))
+        Timer::new(
+            schedule,
+            TimerCallback::WorldBound(run),
+            Some(owner.into().0),
+        )
     }
 }
 

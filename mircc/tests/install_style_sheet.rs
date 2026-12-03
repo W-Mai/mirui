@@ -40,7 +40,7 @@ fn chained_and_mutable_style_sheets_render_like_native() {
         let mut vm = App::headless(64, 24);
         vm.with_default_systems();
         let root = vm.spawn_root().id();
-        let id = vm.instantiate_module(&module).unwrap();
+        let id = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, root, id, "panel", &[]).unwrap();
         vm.install_module((id, export)).unwrap();
 
@@ -81,7 +81,7 @@ fn trapping_installer_discards_new_rules_and_replacements() {
     let module = compile();
     let mut vm = App::headless(64, 24);
     vm.with_default_systems();
-    let id = vm.instantiate_module(&module).unwrap();
+    let id = vm.load_module(&module).unwrap().id();
 
     assert!(vm.world.resource::<StyleSheet>().is_none());
     assert!(vm.install_module((id, "trap", 0)).is_err());

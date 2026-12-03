@@ -2,7 +2,8 @@ use mircc::Compiler;
 use mirui::app::App;
 use mirui::ecs::{Entity, MonoClock};
 use mirui::ui::{IdMap, Style};
-use mirvm::{MirvmAppExt, Module, VmLocalComponents, VmRuntime};
+use mirvm::runtime::VmLocalComponents;
+use mirvm::{MirvmAppExt, Module, VmRuntime};
 
 #[path = "fixtures/animate_parity.rs"]
 mod native;
@@ -38,7 +39,7 @@ fn native_and_vm_advance_render_and_retire_together() {
         vm.with_default_systems();
         vm.add_resource(MonoClock::manual(0));
         let root = vm.spawn_root().id();
-        let id = vm.instantiate_module(&module).unwrap();
+        let id = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, root, id, "panel", &[]).unwrap();
         if install {
             vm.install_module(id).unwrap();
@@ -145,7 +146,7 @@ fn native_and_vm_advance_render_and_retire_together() {
         assert_eq!(allocations, 0);
         assert!(vm.unload_module(id));
 
-        let next = vm.instantiate_module(&module).unwrap();
+        let next = vm.load_module(&module).unwrap().id();
         VmRuntime::mount(&mut vm.world, root, next, "spring", &[]).unwrap();
         assert!(
             vm.world
