@@ -586,9 +586,7 @@ fn run_event(
         commands.enqueue(CommitEventCommands);
         return;
     }
-    if bind.deferred
-        && let Err(error) = result
-    {
+    if let Err(error) = result {
         mirui::warn!(target: "mirvm::event", "module {} callback {} faulted: {}", bind.module_id.0, bind.fn_id.0, error);
     }
     flush_event_effects(world);
@@ -891,22 +889,23 @@ fn bind_create_cell(
         "mirvm::CreateCell",
         move |world, event, target| {
             let idx_val = Val::u32(event.item.index());
-            let cell = world
-                .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                    let ctx = ExecContext {
-                        layout_values: [Fixed::ZERO; 4],
-                        event_fields: [idx_val, Val::UNIT, Val::UNIT, Val::UNIT],
-                        event_origin: None,
-                        compose_args: bind.compose_args,
-                        self_entity: Some(target),
-                        default_model_slot: bind.default_model_slot,
-                    };
-                    let parent_val = Val::from_entity(target);
-                    rt.call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
-                        .ok()
-                        .and_then(Val::as_entity)
-                })
-                .flatten();
+            let cell = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                let ctx = ExecContext {
+                    layout_values: [Fixed::ZERO; 4],
+                    event_fields: [idx_val, Val::UNIT, Val::UNIT, Val::UNIT],
+                    event_origin: None,
+                    compose_args: bind.compose_args,
+                    self_entity: Some(target),
+                    default_model_slot: bind.default_model_slot,
+                };
+                let parent_val = Val::from_entity(target);
+                Ok(rt
+                    .call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
+                    .ok()
+                    .and_then(Val::as_entity))
+            })
+            .ok()
+            .flatten();
             install_pending_effects(world);
             cell
         },
@@ -922,22 +921,23 @@ fn bind_create_page(
 ) -> Result<(), VmError> {
     let run_create = move |world: &mut World, route: u32, target: Entity| -> Option<Entity> {
         let route_val = Val::u32(route);
-        let page = world
-            .with_resource_box(|rt: &mut VmRuntime, world: &mut World| {
-                let ctx = ExecContext {
-                    layout_values: [Fixed::ZERO; 4],
-                    event_fields: [route_val, Val::UNIT, Val::UNIT, Val::UNIT],
-                    event_origin: None,
-                    compose_args: bind.compose_args,
-                    self_entity: Some(target),
-                    default_model_slot: bind.default_model_slot,
-                };
-                let parent_val = Val::from_entity(target);
-                rt.call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
-                    .ok()
-                    .and_then(Val::as_entity)
-            })
-            .flatten();
+        let page = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+            let ctx = ExecContext {
+                layout_values: [Fixed::ZERO; 4],
+                event_fields: [route_val, Val::UNIT, Val::UNIT, Val::UNIT],
+                event_origin: None,
+                compose_args: bind.compose_args,
+                self_entity: Some(target),
+                default_model_slot: bind.default_model_slot,
+            };
+            let parent_val = Val::from_entity(target);
+            Ok(rt
+                .call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
+                .ok()
+                .and_then(Val::as_entity))
+        })
+        .ok()
+        .flatten();
         install_pending_effects(world);
         page
     };

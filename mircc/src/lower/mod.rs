@@ -348,6 +348,16 @@ impl Lowerer {
                 }
                 let fname = &field_names_owned[i];
                 let expr_ty = field_map[fname].1;
+                let (optional, inner_ty) = self.model_field_inner_ty(&field.ty, expr_ty);
+                let inner_tag = expr_ty_wire_tag(inner_ty);
+                let enum_hash7 = match inner_ty {
+                    ExprTy::Enum(type_id) => {
+                        let hash = self.enum_schema_hash(type_id);
+                        1 + (hash % 127) as u8
+                    }
+                    _ => 0,
+                };
+                flags = ModelFieldSchema::with_type_meta(flags, optional, inner_tag, enum_hash7);
                 let default_val = defaults_override
                     .and_then(|m| m.get(fname).copied())
                     .unwrap_or_else(|| {
@@ -807,6 +817,54 @@ impl Lowerer {
             FunctionFlags::NONE
         };
         Ok(self.add_function_checked(full_name, flags, arity, locals, 32, code))
+    }
+
+    pub(super) fn model_field_inner_ty(&self, ty: &syn::Type, expr_ty: ExprTy) -> (bool, ExprTy) {
+        if expr_ty != ExprTy::Option {
+            return (false, expr_ty);
+        }
+        if let syn::Type::Path(tp) = ty
+            && let Some(seg) = tp.path.segments.last()
+            && seg.ident == "Option"
+            && let syn::PathArguments::AngleBracketed(args) = &seg.arguments
+            && let Some(syn::GenericArgument::Type(inner_syn)) = args.args.first()
+        {
+            let inner_name = type_short_name(inner_syn);
+            let inner = self.resolve_expr_ty(&inner_name);
+            return (true, inner);
+        }
+        (true, ExprTy::Unknown)
+    }
+
+    pub(super) fn enum_schema_hash(&self, type_id: u16) -> u64 {
+        use core::fmt::Write;
+        let mut sig = String::new();
+        if let Some((name, meta)) = self.enums.iter().find(|(_, m)| m.type_id == type_id) {
+            let _ = write!(&mut sig, "{name}");
+            for (variant, (discriminant, payload_ty)) in &meta.variants {
+                let payload_tag = payload_ty.map_or(0, expr_ty_wire_tag);
+                let _ = write!(&mut sig, ":{variant}={discriminant}({payload_tag})");
+            }
+        }
+        fnv1a64(sig.as_bytes())
+    }
+}
+
+fn expr_ty_wire_tag(ty: ExprTy) -> u8 {
+    use mirvm::val::ValTag;
+    match ty {
+        ExprTy::Bool => ValTag::Bool as u8,
+        ExprTy::I32 => ValTag::I32 as u8,
+        ExprTy::U32 => ValTag::U32 as u8,
+        ExprTy::Fixed => ValTag::Fixed as u8,
+        ExprTy::Color => ValTag::Color as u8,
+        ExprTy::ColorToken => ValTag::BuiltinColorToken as u8,
+        ExprTy::Dimension => ValTag::Dimension as u8,
+        ExprTy::Entity => ValTag::Entity as u8,
+        ExprTy::Transition => ValTag::Transition as u8,
+        ExprTy::Str => ValTag::ConstStr as u8,
+        ExprTy::Enum(_) => ValTag::Enum as u8,
+        _ => 0,
     }
 }
 

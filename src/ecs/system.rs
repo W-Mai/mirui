@@ -635,16 +635,25 @@ macro_rules! framework_system {
 
 pub(crate) use framework_system;
 
+/// Opaque handle identifying a system registered in a [`SystemScheduler`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SystemId(u64);
+
 struct PreparedSystem {
+    id: u64,
     system: System,
     commands: Option<CommandQueue>,
 }
 
 impl PreparedSystem {
-    fn new(system: System) -> Self {
+    fn new(id: u64, system: System) -> Self {
         system.validate_metadata();
         let commands = system.callback.uses_commands().then(CommandQueue::default);
-        Self { system, commands }
+        Self {
+            id,
+            system,
+            commands,
+        }
     }
 
     fn invoke(&mut self, world: &mut World) -> Result<(), CommandError> {
@@ -671,6 +680,7 @@ pub struct SystemRunError {
 #[derive(Default)]
 pub struct SystemScheduler {
     systems: Vec<PreparedSystem>,
+    next_id: u64,
 }
 
 impl SystemScheduler {
@@ -680,13 +690,50 @@ impl SystemScheduler {
 
     /// Stable on equal priority — registration order breaks ties.
     pub fn add(&mut self, system: System) {
-        let system = PreparedSystem::new(system);
+        let _ = self.add_with_id(system);
+    }
+
+    /// Register a system and return a handle for later removal or reprioritization.
+    pub fn add_with_id(&mut self, system: System) -> SystemId {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        let system = PreparedSystem::new(id, system);
         let pos = self
             .systems
             .iter()
             .position(|prepared| prepared.system.priority > system.system.priority)
             .unwrap_or(self.systems.len());
         self.systems.insert(pos, system);
+        SystemId(id)
+    }
+
+    /// Remove a previously registered system by handle.
+    pub fn remove(&mut self, id: SystemId) -> bool {
+        if let Some(pos) = self.systems.iter().position(|prepared| prepared.id == id.0) {
+            self.systems.remove(pos);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Update a registered system's priority and move it into its new priority bucket.
+    pub fn reprioritize(&mut self, id: SystemId, priority: i32) -> bool {
+        let Some(pos) = self.systems.iter().position(|prepared| prepared.id == id.0) else {
+            return false;
+        };
+        if self.systems[pos].system.priority == priority {
+            return true;
+        }
+        let mut prepared = self.systems.remove(pos);
+        prepared.system.priority = priority;
+        let new_pos = self
+            .systems
+            .iter()
+            .position(|other| other.system.priority > priority)
+            .unwrap_or(self.systems.len());
+        self.systems.insert(new_pos, prepared);
+        true
     }
 
     /// Run eligible systems in priority and registration order.

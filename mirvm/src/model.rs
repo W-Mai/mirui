@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use mirui::core::reactive::Signal;
 
 use crate::error::VmError;
+use crate::format::{ModelFieldSchema, ModuleView};
 use crate::runtime::ModuleId;
 use crate::val::{HandleKind, Val, ValTag};
 
@@ -23,13 +24,16 @@ impl crate::val::IntoVal for ModelSlotId {
     }
 }
 
+#[derive(Clone)]
 pub struct DynamicField {
     pub name: String,
     pub value: Val,
     pub signal: Signal<u32>,
     pub observed: bool,
+    pub schema_flags: u16,
 }
 
+#[derive(Clone)]
 pub struct DynamicModelSlot {
     pub owner_module: Option<ModuleId>,
     pub name: String,
@@ -42,15 +46,16 @@ impl DynamicModelSlot {
     pub fn new(
         owner_module: ModuleId,
         name: impl Into<String>,
-        initial_fields: &[(&str, Val, bool)],
+        initial_fields: &[(&str, Val, u16)],
     ) -> Self {
         let mut fields = Vec::with_capacity(initial_fields.len());
-        for &(fname, value, observed) in initial_fields {
+        for &(fname, value, schema_flags) in initial_fields {
             fields.push(DynamicField {
                 name: String::from(fname),
                 value,
                 signal: Signal::new(0),
-                observed,
+                observed: (schema_flags & ModelFieldSchema::FLAG_OBSERVED) != 0,
+                schema_flags,
             });
         }
         let overflow_words = fields.len().saturating_sub(64).div_ceil(64);
@@ -159,21 +164,35 @@ impl DynamicModelSlot {
 
     /// In-place schema migration during hot-reload: preserves both live `Val` state and
     /// existing `Signal` identity for compatible fields (including `StringSlot` <-> `ConstStr`,
-    /// `Option` `None` <-> `Some(T)`, and `Enum` <-> `EnumPayload`), while replacing stale
-    /// `ConstStr` indices from the old module with the new schema's valid default.
-    pub fn migrate_schema(&mut self, new_fields: &[(&str, Val, bool)]) {
+    /// `Option<T>` `None` <-> `Some(T)` with matching inner type, and `Enum` with remapped
+    /// `type_id`), remapping `ConstStr` indices into `new_view` when retained.
+    pub fn migrate_schema(
+        &mut self,
+        new_fields: &[(&str, Val, u16)],
+        old_view: ModuleView<'_>,
+        new_view: ModuleView<'_>,
+    ) {
         let mut old = core::mem::take(&mut self.fields);
         let mut migrated = Vec::with_capacity(new_fields.len());
-        for &(fname, default_val, observed) in new_fields {
+        for &(fname, default_val, new_flags) in new_fields {
+            let observed = (new_flags & ModelFieldSchema::FLAG_OBSERVED) != 0;
             if let Some(pos) = old.iter().position(|existing| {
-                existing.name == fname && is_migratable(existing.value, default_val)
+                existing.name == fname
+                    && is_migratable(
+                        existing.value,
+                        existing.schema_flags,
+                        default_val,
+                        new_flags,
+                    )
             }) {
                 let mut existing = old.swap_remove(pos);
                 existing.observed = observed;
-                // A ConstStr from the previous module references the old string table
-                // (whose indices may no longer be valid); refresh it to the new default
-                // while keeping the existing Signal identity intact.
-                if uses_old_const_str(existing.value) {
+                existing.schema_flags = new_flags;
+                if let Some(remapped) =
+                    remap_model_value(existing.value, default_val, old_view, new_view)
+                {
+                    existing.value = remapped;
+                } else {
                     existing.value = default_val;
                 }
                 migrated.push(existing);
@@ -183,6 +202,7 @@ impl DynamicModelSlot {
                     value: default_val,
                     signal: Signal::new(0),
                     observed,
+                    schema_flags: new_flags,
                 });
             }
         }
@@ -216,13 +236,61 @@ fn is_enum_like(val: Val) -> bool {
     val.tag == ValTag::Enum as u8 || val.tag == ValTag::EnumPayload as u8
 }
 
-fn uses_old_const_str(val: Val) -> bool {
-    val.tag == ValTag::ConstStr as u8
-        || (val.tag == ValTag::EnumPayload as u8 && val.aux == ValTag::ConstStr as u8)
-        || val.tag == ValTag::CustomColorToken as u8
+fn is_color_token_like(val: Val) -> bool {
+    val.tag == ValTag::BuiltinColorToken as u8 || val.tag == ValTag::CustomColorToken as u8
 }
 
-fn is_migratable(old_val: Val, new_default: Val) -> bool {
+fn value_string_index(val: Val) -> Option<u16> {
+    match val.tag_enum() {
+        Some(ValTag::ConstStr | ValTag::CustomColorToken) => Some(val.flags),
+        Some(ValTag::EnumPayload) if val.aux == ValTag::ConstStr as u8 => {
+            u16::try_from(val.data).ok()
+        }
+        _ => None,
+    }
+}
+
+fn remap_model_value(
+    mut value: Val,
+    new_default: Val,
+    old_view: ModuleView<'_>,
+    new_view: ModuleView<'_>,
+) -> Option<Val> {
+    if value.tag == ValTag::Enum as u8 && new_default.tag == ValTag::Enum as u8 {
+        value.flags = new_default.flags;
+    }
+    if let Some(old_idx) = value_string_index(value) {
+        let text = old_view.get_str(old_idx)?;
+        let new_idx =
+            (0..new_view.string_count()).find(|&idx| new_view.get_str(idx) == Some(text))?;
+        if value.tag == ValTag::EnumPayload as u8 {
+            value.data = u32::from(new_idx);
+        } else {
+            value.flags = new_idx;
+        }
+    }
+    Some(value)
+}
+
+fn is_migratable(old_val: Val, old_flags: u16, new_default: Val, new_flags: u16) -> bool {
+    let old_tag = ModelFieldSchema::inner_tag_flags(old_flags);
+    let new_tag = ModelFieldSchema::inner_tag_flags(new_flags);
+    if let (Some(old_inner), Some(new_inner)) = (old_tag, new_tag) {
+        if ModelFieldSchema::is_optional_flags(old_flags)
+            != ModelFieldSchema::is_optional_flags(new_flags)
+        {
+            return false;
+        }
+        if old_inner != new_inner {
+            return false;
+        }
+        let old_enum = ModelFieldSchema::enum_hash_flags(old_flags);
+        let new_enum = ModelFieldSchema::enum_hash_flags(new_flags);
+        if old_enum.is_some() && new_enum.is_some() && old_enum != new_enum {
+            return false;
+        }
+        return true;
+    }
     if old_val.tag == new_default.tag {
         if old_val.tag == ValTag::Handle as u8 {
             return old_val.aux == new_default.aux;
@@ -232,9 +300,17 @@ fn is_migratable(old_val: Val, new_default: Val) -> bool {
     if is_string_like(old_val) && is_string_like(new_default) {
         return true;
     }
-    if is_enum_like(old_val) && is_enum_like(new_default) {
+    if is_color_token_like(old_val) && is_color_token_like(new_default) {
         return true;
     }
-    // Option<T> migrates freely between None and Some(T).
-    old_val.is_none() || new_default.is_none()
+    if is_enum_like(old_val) && is_enum_like(new_default) {
+        let old_enum = ModelFieldSchema::enum_hash_flags(old_flags);
+        let new_enum = ModelFieldSchema::enum_hash_flags(new_flags);
+        if old_enum.is_some() && new_enum.is_some() && old_enum != new_enum {
+            return false;
+        }
+        return true;
+    }
+    // Untyped hand-built modules without schema type metadata fall back to legacy Option migration.
+    old_tag.is_none() && new_tag.is_none() && (old_val.is_none() || new_default.is_none())
 }

@@ -16,7 +16,8 @@ use mirui::__macro_support::{
 use mirui::app::{App, RendererFactory, Setup};
 use mirui::core::timer::Timer;
 use mirui::ecs::{
-    CommandCommitError, CommandError, DeferredOperation, Entity, MonoClock, System, World,
+    CommandCommitError, CommandError, DeferredOperation, Entity, MonoClock, System, SystemId,
+    SystemScheduler, SystemSlot, World,
 };
 use mirui::surface::Surface;
 use mirui::ui::{StyleSheet, UiScope};
@@ -602,6 +603,7 @@ impl DynamicBinding {
     }
 
     fn rebind(&self, rt: &VmRuntime, loaded: &LoadedModule) -> Option<(Schedule, TimerSchedule)> {
+        self.module_position.set(rt.module_position(self.module));
         self.revision.set(loaded.revision);
         self.faulted.set(false);
         let result = lookup(loaded.view(), &self.name, self.kind, self.private).and_then(
@@ -709,9 +711,17 @@ impl DynamicBinding {
         };
         if let (Some(entity), Some((next_schedule, timer_schedule))) = (entity, timer_update) {
             let now_ms = world.resource::<MonoClock>().map(|clock| clock.now_ms());
+            let mut expired = false;
             if let Some(timer) = world.get_mut::<Timer>(entity) {
-                reschedule_timer(timer, timer_schedule, now_ms);
-                self.schedule.set(next_schedule);
+                if reschedule_timer(timer, timer_schedule, now_ms) {
+                    self.schedule.set(next_schedule);
+                } else {
+                    expired = true;
+                }
+            }
+            if expired {
+                let _ = world.remove::<Timer>(entity);
+                return;
             }
         }
         let Some(resolved) = self.resolved.get().filter(|_| !self.faulted.get()) else {
@@ -809,6 +819,7 @@ impl DynamicBinding {
 
     fn into_timer(self: Rc<Self>, owner: impl Into<WorldToken>) -> Result<Timer, VmError> {
         let schedule = self.schedule.get().timer().ok_or(VmError::TypeMismatch)?;
+        let hook_binding = Rc::clone(&self);
         Ok(dynamic_world_timer(
             schedule,
             owner,
@@ -816,6 +827,9 @@ impl DynamicBinding {
                 self.tick(world, Some(entity), commands);
                 Ok(())
             }),
+            Some(Rc::new(move |world, entity| {
+                hook_binding.register_timer_entity(world, entity);
+            })),
         ))
     }
 }
@@ -955,6 +969,7 @@ impl VmRuntime {
         let Some(loaded) = self.module_at(mod_pos) else {
             return;
         };
+        let mut expired_entities: Vec<Entity> = Vec::new();
         for idx in 0..loaded.timer_bindings.len() {
             let Some(binding) = loaded.timer_bindings[idx].upgrade() else {
                 continue;
@@ -966,8 +981,71 @@ impl VmRuntime {
                 continue;
             };
             if let Some((next_schedule, timer_schedule)) = binding.rebind(self, loaded) {
-                reschedule_timer(timer, timer_schedule, now_ms);
-                binding.schedule.set(next_schedule);
+                if reschedule_timer(timer, timer_schedule, now_ms) {
+                    binding.schedule.set(next_schedule);
+                } else {
+                    expired_entities.push(entity);
+                }
+            }
+        }
+        for entity in expired_entities {
+            let _ = world.remove::<Timer>(entity);
+        }
+    }
+
+    pub(crate) fn resync_module_systems(
+        world: &mut World,
+        systems: &mut SystemScheduler,
+        module: ModuleId,
+    ) {
+        let mut updates: Vec<(SystemId, SystemSlot)> = Vec::new();
+        let Some(rt) = world.resource_mut::<VmRuntime>() else {
+            return;
+        };
+        let Some(pos) = rt.module_position(module) else {
+            return;
+        };
+        let mut idx = 0;
+        while idx
+            < rt.module_at(pos)
+                .map_or(0, |loaded| loaded.installed_exports.len())
+        {
+            let loaded = rt.module_at(pos).expect("module at pos");
+            let export = &loaded.installed_exports[idx];
+            if let (Some(system_id), Some(binding)) = (export.system_id, export.binding.upgrade()) {
+                let _ = binding.rebind(rt, loaded);
+                if let Some(resolved) = binding.resolved.get()
+                    && let Some(new_slot) = resolved.desc.system_slot()
+                    && export.slot != Some(new_slot)
+                {
+                    binding.schedule.set(Schedule::from_desc(resolved.desc));
+                    updates.push((system_id, new_slot));
+                    if let Some(loaded_mut) = rt.module_at_mut(pos) {
+                        loaded_mut.installed_exports[idx].slot = Some(new_slot);
+                    }
+                }
+            }
+            idx += 1;
+        }
+        for (system_id, slot) in updates {
+            let _ = systems.reprioritize(system_id, slot.priority());
+        }
+    }
+
+    pub(crate) fn remove_module_systems(
+        world: &mut World,
+        systems: &mut SystemScheduler,
+        module: ModuleId,
+    ) {
+        let Some(rt) = world.resource_mut::<VmRuntime>() else {
+            return;
+        };
+        let Some(loaded) = rt.get_module_mut(module) else {
+            return;
+        };
+        for export in &mut loaded.installed_exports {
+            if let Some(system_id) = export.system_id.take() {
+                let _ = systems.remove(system_id);
             }
         }
     }
@@ -1008,8 +1086,33 @@ impl VmRuntime {
                 DynamicBinding::from_desc(rt, position, spec, export.kind, desc, export.sig_hash)?;
             registrations.push(Rc::new(binding).into_registration(owner)?);
         }
-        app.install(|setup| apply_registrations(setup, registrations));
+        app.install(|setup| apply_registrations(setup, module, "", registrations, true));
         Ok(())
+    }
+}
+
+pub(crate) fn cleanup_unloaded_module(world: &mut World, loaded: &mut LoadedModule) {
+    for weak in loaded.timer_bindings.drain(..) {
+        if let Some(binding) = weak.upgrade()
+            && let Some(entity) = binding.timer_entity.take()
+            && world.is_alive(entity)
+        {
+            world.despawn(entity);
+        }
+    }
+    for export in loaded.installed_exports.drain(..) {
+        if let Some(entity) = export.timer_entity
+            && world.is_alive(entity)
+        {
+            world.despawn(entity);
+        }
+    }
+    if let Some(sheet) = world.resource_mut::<StyleSheet>() {
+        for (_, class_name) in loaded.installed_classes.drain(..) {
+            sheet.remove(&class_name);
+        }
+    } else {
+        loaded.installed_classes.clear();
     }
 }
 
@@ -1021,10 +1124,27 @@ enum InstalledArg {
 }
 
 pub(crate) struct InstalledExport {
+    installer: String,
     kind: ExportKind,
     name: String,
+    signature: u64,
+    slot: Option<SystemSlot>,
     args: [InstalledArg; 4],
     len: u8,
+    system_id: Option<SystemId>,
+    timer_entity: Option<Entity>,
+    binding: Weak<DynamicBinding>,
+}
+
+impl InstalledExport {
+    pub(crate) fn captured_strings(&self) -> impl Iterator<Item = &str> {
+        self.args[..usize::from(self.len)]
+            .iter()
+            .filter_map(|arg| match arg {
+                InstalledArg::String(text) => Some(text.as_ref()),
+                _ => None,
+            })
+    }
 }
 
 // Scalar enum captures use the discriminant. Their table index can move on reload.
@@ -1046,17 +1166,33 @@ impl DynamicBinding {
         }
     }
 
-    fn record_installation(&self, setup: &mut Setup<'_>) -> bool {
-        let Some(resolved) = self.resolved.get() else {
-            return false;
-        };
-        let Some(loaded) = setup
-            .__mirui_world()
-            .resource_mut::<VmRuntime>()
-            .and_then(|rt| rt.get_module_mut(self.module))
-        else {
-            return false;
-        };
+    fn matches_export(&self, resolved: Resolved, export: &InstalledExport) -> bool {
+        let len = self.init_param_count;
+        export.kind == self.kind
+            && export.name == self.name
+            && export.signature == self.signature
+            && export.len == len
+            && (0..usize::from(len)).all(|i| match &export.args[i] {
+                InstalledArg::Value(value) => {
+                    *value == installation_value(resolved.args[i])
+                        && self.init_strings[i].is_none()
+                        && self.init_types[i] != INIT_HOST_MODEL
+                }
+                InstalledArg::String(text) => self.init_strings[i].as_deref() == Some(text),
+                InstalledArg::HostModel(name) => {
+                    self.init_types[i] == INIT_HOST_MODEL
+                        && self.init_names[i].as_deref() == Some(name)
+                }
+            })
+    }
+
+    fn installed_record(
+        self: &Rc<Self>,
+        installer: &str,
+        resolved: Resolved,
+        system_id: Option<SystemId>,
+        timer_entity: Option<Entity>,
+    ) -> InstalledExport {
         // String and host-import indexes may move on reload.
         let argument = |i: usize| {
             if let Some(text) = self.init_strings[i].as_deref() {
@@ -1069,52 +1205,261 @@ impl DynamicBinding {
                 InstalledArg::Value(installation_value(resolved.args[i]))
             }
         };
-        let len = self.init_param_count;
-        if loaded.installed_exports.iter().any(|export| {
-            export.kind == self.kind
-                && export.name == self.name
-                && export.len == len
-                && (0..usize::from(len)).all(|i| match &export.args[i] {
-                    InstalledArg::Value(value) => {
-                        *value == installation_value(resolved.args[i])
-                            && self.init_strings[i].is_none()
-                            && self.init_types[i] != INIT_HOST_MODEL
-                    }
-                    InstalledArg::String(text) => self.init_strings[i].as_deref() == Some(text),
-                    InstalledArg::HostModel(name) => {
-                        self.init_types[i] == INIT_HOST_MODEL
-                            && self.init_names[i].as_deref() == Some(name)
-                    }
-                })
-        }) {
-            return false;
-        }
-        loaded.installed_exports.push(InstalledExport {
+        InstalledExport {
+            installer: String::from(installer),
             kind: self.kind,
             name: String::from(self.name.as_ref()),
+            signature: self.signature,
+            slot: self.system_slot,
             args: core::array::from_fn(argument),
-            len,
-        });
-        true
+            len: self.init_param_count,
+            system_id,
+            timer_entity,
+            binding: Rc::downgrade(self),
+        }
     }
 }
 
-fn apply_registrations(setup: &mut Setup<'_>, registrations: Vec<SetupRegistration>) {
+fn export_is_alive(world: &World, export: &InstalledExport) -> bool {
+    match export.kind {
+        ExportKind::System => export.system_id.is_some() && export.binding.strong_count() > 0,
+        ExportKind::Timer => export
+            .timer_entity
+            .is_some_and(|entity| world.has::<Timer>(entity)),
+        _ => false,
+    }
+}
+
+fn apply_registrations(
+    setup: &mut Setup<'_>,
+    module_id: ModuleId,
+    installer: &str,
+    registrations: Vec<SetupRegistration>,
+    retire_missing_installers: bool,
+) {
+    let mut existing = {
+        let Some(loaded) = setup
+            .__mirui_world()
+            .resource_mut::<VmRuntime>()
+            .and_then(|rt| rt.get_module_mut(module_id))
+        else {
+            return;
+        };
+        core::mem::take(&mut loaded.installed_exports)
+    };
+    let mut claimed = alloc::vec![false; existing.len()];
+    let mut kept: Vec<InstalledExport> = Vec::new();
+    let mut new_classes: Vec<Box<str>> = Vec::new();
+
     for registration in registrations {
         match registration {
-            SetupRegistration::System(binding, system) if binding.record_installation(setup) => {
-                setup.add_system(system);
+            SetupRegistration::System(binding, system) => {
+                let Some(resolved) = binding.resolved.get() else {
+                    continue;
+                };
+                if kept
+                    .iter()
+                    .any(|export| binding.matches_export(resolved, export))
+                {
+                    continue;
+                }
+                if retire_missing_installers
+                    && existing.iter().enumerate().any(|(idx, export)| {
+                        !claimed[idx]
+                            && !export.installer.is_empty()
+                            && binding.matches_export(resolved, export)
+                            && export_is_alive(setup.__mirui_world(), export)
+                    })
+                {
+                    continue;
+                }
+                let matched = existing.iter().enumerate().position(|(idx, export)| {
+                    !claimed[idx]
+                        && (export.installer == installer
+                            || (!retire_missing_installers && export.installer.is_empty()))
+                        && binding.matches_export(resolved, export)
+                        && export_is_alive(setup.__mirui_world(), export)
+                });
+                if let Some(idx) = matched {
+                    claimed[idx] = true;
+                    let mut entry = core::mem::replace(
+                        &mut existing[idx],
+                        InstalledExport {
+                            installer: String::new(),
+                            kind: ExportKind::System,
+                            name: String::new(),
+                            signature: 0,
+                            slot: None,
+                            args: core::array::from_fn(|_| InstalledArg::Value(Val::UNIT)),
+                            len: 0,
+                            system_id: None,
+                            timer_entity: None,
+                            binding: Weak::new(),
+                        },
+                    );
+                    entry.installer = String::from(installer);
+                    if let (Some(system_id), Some(new_slot)) =
+                        (entry.system_id, binding.system_slot)
+                        && entry.slot != Some(new_slot)
+                    {
+                        let _ = setup
+                            .__mirui_systems()
+                            .reprioritize(system_id, new_slot.priority());
+                        entry.slot = Some(new_slot);
+                        if let Some(live_binding) = entry.binding.upgrade() {
+                            live_binding.schedule.set(binding.schedule.get());
+                        }
+                    }
+                    kept.push(entry);
+                } else {
+                    let system_id = setup.__add_managed_system(system);
+                    kept.push(binding.installed_record(installer, resolved, Some(system_id), None));
+                }
             }
-            SetupRegistration::Timer(binding, timer) if binding.record_installation(setup) => {
-                let entity = setup.add_timer(timer);
-                binding.register_timer_entity(setup.__mirui_world(), entity);
+            SetupRegistration::Timer(binding, timer) => {
+                let Some(resolved) = binding.resolved.get() else {
+                    continue;
+                };
+                if kept
+                    .iter()
+                    .any(|export| binding.matches_export(resolved, export))
+                {
+                    continue;
+                }
+                if retire_missing_installers
+                    && existing.iter().enumerate().any(|(idx, export)| {
+                        !claimed[idx]
+                            && !export.installer.is_empty()
+                            && binding.matches_export(resolved, export)
+                            && export_is_alive(setup.__mirui_world(), export)
+                    })
+                {
+                    continue;
+                }
+                let matched = existing.iter().enumerate().position(|(idx, export)| {
+                    !claimed[idx]
+                        && (export.installer == installer
+                            || (!retire_missing_installers && export.installer.is_empty()))
+                        && binding.matches_export(resolved, export)
+                        && export_is_alive(setup.__mirui_world(), export)
+                });
+                if let Some(idx) = matched {
+                    claimed[idx] = true;
+                    let mut entry = core::mem::replace(
+                        &mut existing[idx],
+                        InstalledExport {
+                            installer: String::new(),
+                            kind: ExportKind::Timer,
+                            name: String::new(),
+                            signature: 0,
+                            slot: None,
+                            args: core::array::from_fn(|_| InstalledArg::Value(Val::UNIT)),
+                            len: 0,
+                            system_id: None,
+                            timer_entity: None,
+                            binding: Weak::new(),
+                        },
+                    );
+                    entry.installer = String::from(installer);
+                    kept.push(entry);
+                } else {
+                    let entity = setup.add_timer(timer);
+                    kept.push(binding.installed_record(installer, resolved, None, Some(entity)));
+                }
             }
             SetupRegistration::StyleSheet(sheet) => {
+                for name in sheet.class_names() {
+                    if !new_classes.iter().any(|existing| existing.as_ref() == name) {
+                        new_classes.push(Box::from(name));
+                    }
+                }
                 setup.with_style_sheet(sheet);
             }
-            _ => {}
         }
     }
+
+    let live_installers: Vec<String> = if retire_missing_installers {
+        setup
+            .__mirui_world()
+            .resource::<VmRuntime>()
+            .and_then(|rt| rt.get_module(module_id))
+            .map(|loaded| {
+                let view = loaded.view();
+                (0..view.export_count())
+                    .filter_map(|i| view.get_export(i))
+                    .filter(|e| e.kind == ExportKind::Install)
+                    .filter_map(|e| view.get_str(e.name_str_idx).map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let mut final_exports = Vec::with_capacity(existing.len() + kept.len());
+    for (idx, export) in existing.into_iter().enumerate() {
+        if claimed[idx] {
+            continue;
+        }
+        let belongs_to_this = export.installer == installer;
+        let missing_installer = retire_missing_installers
+            && !export.installer.is_empty()
+            && !live_installers.iter().any(|name| name == &export.installer);
+        if belongs_to_this || missing_installer {
+            if let Some(system_id) = export.system_id {
+                let _ = setup.__mirui_systems().remove(system_id);
+            }
+            if let Some(entity) = export.timer_entity
+                && setup.__mirui_world().is_alive(entity)
+            {
+                setup.__mirui_world().despawn(entity);
+            }
+        } else {
+            final_exports.push(export);
+        }
+    }
+    final_exports.extend(kept);
+
+    let mut dropped_classes: Vec<Box<str>> = Vec::new();
+    if let Some(loaded) = setup
+        .__mirui_world()
+        .resource_mut::<VmRuntime>()
+        .and_then(|rt| rt.get_module_mut(module_id))
+    {
+        loaded.installed_exports = final_exports;
+        let mut retained_classes = Vec::new();
+        for (owner, class_name) in loaded.installed_classes.drain(..) {
+            let belongs_to_this = owner == installer;
+            let missing_installer = retire_missing_installers
+                && !owner.is_empty()
+                && !live_installers.iter().any(|name| name == &owner);
+            if belongs_to_this {
+                if !new_classes
+                    .iter()
+                    .any(|c| c.as_ref() == class_name.as_ref())
+                {
+                    dropped_classes.push(class_name);
+                }
+            } else if missing_installer {
+                dropped_classes.push(class_name);
+            } else {
+                retained_classes.push((owner, class_name));
+            }
+        }
+        for class_name in new_classes {
+            retained_classes.push((String::from(installer), class_name));
+        }
+        loaded.installed_classes = retained_classes;
+    }
+
+    if !dropped_classes.is_empty()
+        && let Some(sheet) = setup.__mirui_world().resource_mut::<StyleSheet>()
+    {
+        for class_name in dropped_classes {
+            sheet.remove(&class_name);
+        }
+    }
+
     flush_reactive(setup.__mirui_world());
 }
 
@@ -1129,8 +1474,8 @@ pub(crate) fn install_module<B: Surface, F: RendererFactory<B>>(
     {
         return Err(VmError::ModuleNotFound);
     }
-    let registrations = VmRuntime::prepare_install(world, spec.mount)?;
-    app.install(|setup| apply_registrations(setup, registrations));
+    let (module_id, installer, registrations) = VmRuntime::prepare_install(world, spec.mount)?;
+    app.install(|setup| apply_registrations(setup, module_id, &installer, registrations, false));
     Ok(())
 }
 
@@ -1138,8 +1483,10 @@ impl VmRuntime {
     fn prepare_install(
         world: &mut World,
         spec: MountSpec,
-    ) -> Result<Vec<SetupRegistration>, VmError> {
+    ) -> Result<(ModuleId, String, Vec<SetupRegistration>), VmError> {
         let binding = DynamicBinding::extract(world, spec, ExportKind::Install)?;
+        let module_id = binding.module;
+        let installer = String::from(binding.name.as_ref());
         let resolved = binding.resolved.get().ok_or(VmError::FunctionNotFound)?;
         let result = Self::with_runtime_checked(world, false, |rt, world| {
             rt.pending_install = Some(PendingInstall::default());
@@ -1155,7 +1502,7 @@ impl VmRuntime {
             if result? != Val::UNIT {
                 return Err(VmError::TypeMismatch);
             }
-            Ok(pending.registrations)
+            Ok((module_id, installer, pending.registrations))
         });
         if result.is_err() {
             flush_reactive(world);

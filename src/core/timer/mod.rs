@@ -51,6 +51,8 @@ impl TimerCallback {
     }
 }
 
+type TimerInstallHook = dyn Fn(&mut World, Entity);
+
 /// Runtime timer installed by the module generated from `#[timer]`.
 ///
 /// `next_at_ms` uses wrapping `u32` clock arithmetic. Periods must remain
@@ -63,6 +65,7 @@ pub struct Timer {
     armed: bool,
     callback: TimerCallback,
     owner: Option<WorldId>,
+    on_install: Option<Rc<TimerInstallHook>>,
 }
 
 impl crate::ecs::Component for Timer {}
@@ -81,6 +84,7 @@ impl Timer {
             armed: false,
             callback,
             owner,
+            on_install: None,
         }
     }
 
@@ -228,18 +232,31 @@ pub(crate) mod generated {
         schedule: TimerSchedule,
         owner: impl Into<crate::ecs::world::WorldToken>,
         run: Rc<super::WorldTimerCallback>,
+        on_install: Option<Rc<super::TimerInstallHook>>,
     ) -> Timer {
-        Timer::new(
+        let mut timer = Timer::new(
             schedule,
             TimerCallback::WorldBound(run),
             Some(owner.into().0),
-        )
+        );
+        timer.on_install = on_install;
+        timer
     }
 
     /// Update an installed timer's schedule in place (for dynamic module hot reload).
-    pub fn reschedule_timer(timer: &mut Timer, schedule: TimerSchedule, now_ms: Option<u32>) {
+    /// Returns `false` if an `Until` deadline has already elapsed.
+    pub fn reschedule_timer(
+        timer: &mut Timer,
+        schedule: TimerSchedule,
+        now_ms: Option<u32>,
+    ) -> bool {
         timer.period_ms = schedule.period_ms();
         timer.mode = schedule.mode();
+        if let (TimerMode::Until { deadline_ms }, Some(now)) = (timer.mode, now_ms)
+            && (now.wrapping_add(timer.period_ms).wrapping_sub(deadline_ms) as i32) > 0
+        {
+            return false;
+        }
         match now_ms {
             Some(now_ms) if timer.paused_at_ms.is_none() => {
                 timer.next_at_ms = now_ms.wrapping_add(timer.period_ms);
@@ -249,6 +266,7 @@ pub(crate) mod generated {
                 timer.armed = false;
             }
         }
+        true
     }
 }
 
@@ -340,8 +358,9 @@ impl TimerRuntime {
 }
 
 /// Install a timer and return the entity used by its `entity!()` capability.
-pub(crate) fn install(world: &mut World, timer: Timer) -> Entity {
+pub(crate) fn install(world: &mut World, mut timer: Timer) -> Entity {
     timer.assert_owner(world);
+    let on_install = timer.on_install.take();
     let required = world.query::<Timer>().iter().count().saturating_add(1);
     if world.resource::<TimerRuntime>().is_none() {
         world.insert_resource(TimerRuntime::default());
@@ -352,6 +371,9 @@ pub(crate) fn install(world: &mut World, timer: Timer) -> Entity {
         .reserve_timers(required);
     let entity = world.spawn_empty();
     world.insert(entity, timer);
+    if let Some(hook) = on_install {
+        hook(world, entity);
+    }
     entity
 }
 

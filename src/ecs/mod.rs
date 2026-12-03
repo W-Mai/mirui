@@ -14,7 +14,7 @@ pub use commands::{CommandCapacity, CommandCommitError, CommandError, DeferredOp
 pub use entity::Entity;
 pub use query::QueryBuilder;
 pub use sparse_set::SparseSet;
-pub use system::{System, SystemRunError, SystemScheduler, SystemSlot};
+pub use system::{System, SystemId, SystemRunError, SystemScheduler, SystemSlot};
 mod frame_timing;
 pub use frame_timing::{
     FrameOperation, FramePhase, FramePhases, FrameStats, FrameTimings, PhaseStatistics,

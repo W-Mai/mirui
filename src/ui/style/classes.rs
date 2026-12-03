@@ -213,6 +213,14 @@ impl StyleSheet {
         self.rules_pending = true;
     }
 
+    /// Iterate over all currently defined class names in this style sheet.
+    pub fn class_names(&self) -> impl Iterator<Item = &str> {
+        self.rules
+            .iter()
+            .filter(|rule| !matches!(rule.pending, Some(Definition::Removed)))
+            .map(|rule| rule.name.as_ref())
+    }
+
     /// Remove a definition. Widgets can keep using the name.
     pub fn remove(&mut self, name: &str) -> bool {
         let Ok(index) = self.index(name) else {

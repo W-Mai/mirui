@@ -446,9 +446,38 @@ impl ModelFieldSchema {
     pub const FLAG_OBSERVED: u16 = 1 << 0;
     pub const FLAG_PERSISTED: u16 = 1 << 1;
     pub const FLAG_EXPORT_SKIPPED: u16 = 1 << 2;
+    pub const FLAG_OPTIONAL: u16 = 1 << 3;
+    const TYPE_TAG_SHIFT: u16 = 4;
+    const TYPE_TAG_MASK: u16 = 0x1F << Self::TYPE_TAG_SHIFT;
+    const ENUM_HASH_SHIFT: u16 = 9;
+    const ENUM_HASH_MASK: u16 = 0x7F << Self::ENUM_HASH_SHIFT;
 
     pub const fn is_observed(self) -> bool {
         (self.flags & Self::FLAG_OBSERVED) != 0
+    }
+
+    pub const fn with_type_meta(flags: u16, optional: bool, inner_tag: u8, enum_hash7: u8) -> u16 {
+        let mut out = flags & !(Self::FLAG_OPTIONAL | Self::TYPE_TAG_MASK | Self::ENUM_HASH_MASK);
+        if optional {
+            out |= Self::FLAG_OPTIONAL;
+        }
+        out |= ((inner_tag & 0x1F) as u16) << Self::TYPE_TAG_SHIFT;
+        out |= ((enum_hash7 & 0x7F) as u16) << Self::ENUM_HASH_SHIFT;
+        out
+    }
+
+    pub const fn is_optional_flags(flags: u16) -> bool {
+        (flags & Self::FLAG_OPTIONAL) != 0
+    }
+
+    pub const fn inner_tag_flags(flags: u16) -> Option<u8> {
+        let raw = ((flags & Self::TYPE_TAG_MASK) >> Self::TYPE_TAG_SHIFT) as u8;
+        if raw == 0 { None } else { Some(raw) }
+    }
+
+    pub const fn enum_hash_flags(flags: u16) -> Option<u8> {
+        let raw = ((flags & Self::ENUM_HASH_MASK) >> Self::ENUM_HASH_SHIFT) as u8;
+        if raw == 0 { None } else { Some(raw) }
     }
 }
 
@@ -912,6 +941,8 @@ pub struct ComponentFieldSchema {
     pub name_str_idx: u16,
     /// Scalar `ValTag` with the optional-field flag when applicable.
     pub ty_tag: u8,
+    /// Compact non-zero enum schema fingerprint for `Enum` / `Option<Enum>` fields (0 if unspecified).
+    pub enum_hash: u8,
     /// Field value before the initializer runs.
     pub default_val: Val,
 }
@@ -968,6 +999,7 @@ impl ComponentView<'_> {
         Some(ComponentFieldSchema {
             name_str_idx: read_u16(bytes, 0)?,
             ty_tag: bytes[2],
+            enum_hash: bytes[3],
             default_val: Val::from_le_bytes(bytes[4..].try_into().ok()?),
         })
     }
@@ -3721,7 +3753,7 @@ impl ModuleBuilder {
             data.push(0);
             for field in fields {
                 data.extend_from_slice(&field.name_str_idx.to_le_bytes());
-                data.extend_from_slice(&[field.ty_tag, 0]);
+                data.extend_from_slice(&[field.ty_tag, field.enum_hash]);
                 data.extend_from_slice(&field.default_val.to_le_bytes());
             }
         }
@@ -4728,6 +4760,7 @@ mod local_component_format_tests {
             vec![ComponentFieldSchema {
                 name_str_idx: field,
                 ty_tag: ValTag::Fixed as u8,
+                enum_hash: 0,
                 default_val: Val::fixed(mirui::types::Fixed::ZERO),
             }],
         );

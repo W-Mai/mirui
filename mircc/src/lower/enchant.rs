@@ -64,6 +64,7 @@ impl Lowerer {
             let field = ComponentFieldSchema {
                 name_str_idx: self.builder.add_str("0"),
                 ty_tag: ValTag::Handle as u8,
+                enum_hash: 0,
                 default_val: Val::NONE,
             };
             let type_id = self.builder.add_component(&name, vec![field]);
@@ -178,6 +179,10 @@ impl Lowerer {
                         _ => default_val_for_ty(ty),
                     }
                 };
+                let enum_hash = match ty {
+                    ExprTy::Enum(type_id) => 1 + (self.enum_schema_hash(type_id) % 255) as u8,
+                    _ => 0,
+                };
                 wire.push(ComponentFieldSchema {
                     name_str_idx: self.builder.add_str(&field_name),
                     ty_tag: wire_tag as u8
@@ -186,6 +191,7 @@ impl Lowerer {
                         } else {
                             0
                         },
+                    enum_hash,
                     default_val: default,
                 });
                 fields.push(LocalField {

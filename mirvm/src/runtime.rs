@@ -321,11 +321,16 @@ impl ScopedAssets {
             self.i18n_layers.clear();
         }
         if let Some(fonts) = world.resource::<FontManager>() {
+            let mut removed_any = false;
             for token in self.font_tokens.drain(..) {
                 let retained = keep.is_some_and(|k| k.font_tokens.iter().any(|t| t == &token));
                 if !retained {
                     fonts.remove_token(&token);
+                    removed_any = true;
                 }
+            }
+            if removed_any {
+                invalidate_font_texts(world);
             }
         } else {
             self.font_tokens.clear();
@@ -370,6 +375,7 @@ pub(crate) struct LoadedModule {
     pub(crate) module: Module,
     pub(crate) live: Rc<RefCell<Option<Module>>>,
     pub(crate) installed_exports: Vec<crate::scheduled::InstalledExport>,
+    pub(crate) installed_classes: Vec<(String, alloc::boxed::Box<str>)>,
     pub(crate) timer_bindings: Vec<alloc::rc::Weak<crate::scheduled::DynamicBinding>>,
     pub(crate) model_slots: Vec<ModelSlotId>,
     app_listeners: Vec<(Entity, ListenerId)>,
@@ -506,6 +512,7 @@ pub struct VmRuntime {
     pub(crate) arena: TempArena,
     modules: Vec<LoadedModule>,
     model_slots: Vec<DynamicModelSlot>,
+    free_model_slots: Vec<ModelSlotId>,
     signal_slots: Vec<Option<DynamicSignalSlot>>,
     free_signal_slots: Vec<u32>,
     pub(crate) string_slots: Vec<Option<DynamicStringSlot>>,
@@ -521,6 +528,7 @@ pub struct VmRuntime {
     staged_arena: Option<Box<TempArena>>,
     next_module_id: u32,
     next_mount_id: u32,
+    next_asset_revision: u64,
 }
 
 #[derive(Default)]
@@ -957,6 +965,7 @@ impl VmRuntime {
             arena: TempArena::new(),
             modules: Vec::new(),
             model_slots: Vec::new(),
+            free_model_slots: Vec::new(),
             signal_slots: Vec::new(),
             free_signal_slots: Vec::new(),
             string_slots: Vec::new(),
@@ -972,6 +981,27 @@ impl VmRuntime {
             staged_arena: None,
             next_module_id: 1,
             next_mount_id: 1,
+            next_asset_revision: 1,
+        }
+    }
+
+    fn alloc_model_slot(&mut self, slot: DynamicModelSlot) -> ModelSlotId {
+        if let Some(slot_id) = self.free_model_slots.pop() {
+            self.model_slots[slot_id.0 as usize] = slot;
+            slot_id
+        } else {
+            let slot_id = ModelSlotId(self.model_slots.len() as u32);
+            self.model_slots.push(slot);
+            slot_id
+        }
+    }
+
+    fn release_model_slot(&mut self, slot_id: ModelSlotId) {
+        if let Some(slot) = self.model_slots.get_mut(slot_id.0 as usize)
+            && slot.owner_module.is_some()
+        {
+            slot.release();
+            self.free_model_slots.push(slot_id);
         }
     }
 
@@ -1186,6 +1216,13 @@ impl VmRuntime {
             if let Some(model) = self.model_slots.get(sid.0 as usize) {
                 for field in &model.fields {
                     retain(field.value);
+                }
+            }
+        }
+        for mount in &self.mounts {
+            if mount.module_id == module_id {
+                for &arg in &mount.args {
+                    retain(arg);
                 }
             }
         }
@@ -1695,9 +1732,7 @@ impl VmRuntime {
         let res = Self::with_runtime_checked(world, false, |rt, world| {
             rt.reload_module_inner(world, module_id, cloned, namespace_override)
         });
-        if res.is_ok() {
-            install_pending_effects(world);
-        }
+        install_pending_effects(world);
         res
     }
 
@@ -1768,16 +1803,19 @@ impl VmRuntime {
             for fidx in 0..model.field_count {
                 let field = model.get_field(fidx).expect("verified field");
                 let fname = view.get_str(field.name_str_idx).expect("verified str");
-                fields.push((fname, field.default_val, field.is_observed()));
+                fields.push((fname, field.default_val, field.flags));
             }
-            let slot_id = ModelSlotId(self.model_slots.len() as u32);
-            self.model_slots
-                .push(DynamicModelSlot::new(id, name, &fields));
+            let slot_id = self.alloc_model_slot(DynamicModelSlot::new(id, name, &fields));
             model_slots.push(slot_id);
         }
 
         let mut assets = ScopedAssets::new();
-        install_decoded_bundle_assets(world, decoded_assets, &mut assets);
+        install_decoded_bundle_assets(
+            world,
+            decoded_assets,
+            &mut assets,
+            &mut self.next_asset_revision,
+        );
 
         for i in 0..view.export_count() {
             if let Some(exp) = view.get_export(i)
@@ -1794,6 +1832,7 @@ impl VmRuntime {
             namespace,
             live: Rc::new(RefCell::new(Some(module.clone()))),
             installed_exports: Vec::new(),
+            installed_classes: Vec::new(),
             timer_bindings: Vec::new(),
             module,
             model_slots,
@@ -1819,13 +1858,17 @@ impl VmRuntime {
             .position(|m| m.id == module_id)
             .ok_or(VmError::ModuleNotFound)?;
 
-        // 2. Pre-check that every live active mount's compose entry still exists in new_module.
+        // 2. Pre-check that every live active mount's compose entry still exists with compatible arity.
         for mount in &self.mounts {
-            if mount.module_id == module_id
-                && world.is_alive(mount.parent)
-                && new_view.find_function(&mount.compose_name).is_none()
-            {
-                return Err(VmError::FunctionNotFound);
+            if mount.module_id == module_id && world.is_alive(mount.parent) {
+                let Some(fn_id) = new_view.find_function(&mount.compose_name) else {
+                    return Err(VmError::FunctionNotFound);
+                };
+                if let Some(hdr) = new_view.get_function(fn_id)
+                    && usize::from(hdr.arity) > mount.args.len() + 1
+                {
+                    return Err(VmError::TypeMismatch);
+                }
             }
         }
 
@@ -1836,11 +1879,15 @@ impl VmRuntime {
             Vec::new()
         };
 
-        // Preserve string-backed component fields before changing any live state.
-        // Asset decoding above uses the incoming container, while execution can use
-        // the standalone payload with a string table extended for retained values.
-        let retained_strings =
-            local_component_strings(world, module_id, self.modules[mod_pos].view(), new_view);
+        // Preserve string-backed values from live components, model fields, active mount args,
+        // and scheduled bindings before changing any live state.
+        let retained_strings = self.collect_retained_reload_strings(
+            world,
+            module_id,
+            mod_pos,
+            self.modules[mod_pos].view(),
+            new_view,
+        );
         let new_module = if retained_strings.is_empty() {
             new_module
         } else {
@@ -1849,54 +1896,82 @@ impl VmRuntime {
         };
         let new_view = new_module.view().expect("verified replacement module");
 
-        // 4. Commit decoded assets and retire obsolete ones after swap.
-        let mut new_assets = ScopedAssets::new();
-        install_decoded_bundle_assets(world, decoded_assets, &mut new_assets);
-
-        // 5. Migrate ModelSlotIds in place without slot aliasing; release removed slots.
+        // Snapshot prior module state so a failed remount rolls back atomically.
+        let old_module = self.modules[mod_pos].module.clone();
+        let old_view = old_module.view().expect("verified previous module");
+        let old_namespace = self.modules[mod_pos].namespace.clone();
+        let old_revision = self.modules[mod_pos].revision;
         let existing_slots = self.modules[mod_pos].model_slots.clone();
+        let old_slots_snapshot: Vec<(ModelSlotId, DynamicModelSlot)> = existing_slots
+            .iter()
+            .map(|&sid| (sid, self.model_slots[sid.0 as usize].clone()))
+            .collect();
+
+        // 4. Commit decoded assets (old assets are unloaded only after remount succeeds).
+        let mut new_assets = ScopedAssets::new();
+        install_decoded_bundle_assets(
+            world,
+            decoded_assets,
+            &mut new_assets,
+            &mut self.next_asset_revision,
+        );
+
+        // 5. Two-pass ModelSlotId migration: match all surviving names first, then positional fallback.
+        let new_models: Vec<_> = new_view
+            .iter_models()
+            .map(|model_opt| model_opt.expect("verified model"))
+            .collect();
         let mut claimed = alloc::vec![false; existing_slots.len()];
-        let mut updated_slots = Vec::new();
-        for (idx, model_opt) in new_view.iter_models().enumerate() {
-            let model = model_opt.expect("verified model");
+        let mut matched_old: Vec<Option<usize>> = alloc::vec![None; new_models.len()];
+        for (idx, model) in new_models.iter().enumerate() {
+            let name = new_view.get_str(model.name_str_idx).expect("verified str");
+            if let Some(pos) = existing_slots
+                .iter()
+                .enumerate()
+                .find(|&(i, &sid)| !claimed[i] && self.model_slots[sid.0 as usize].name == name)
+                .map(|(i, _)| i)
+            {
+                claimed[pos] = true;
+                matched_old[idx] = Some(pos);
+            }
+        }
+        for (idx, slot_match) in matched_old.iter_mut().enumerate() {
+            if slot_match.is_none() && idx < existing_slots.len() && !claimed[idx] {
+                claimed[idx] = true;
+                *slot_match = Some(idx);
+            }
+        }
+
+        let mut updated_slots = Vec::with_capacity(new_models.len());
+        let mut newly_allocated_slots = Vec::new();
+        for (idx, model) in new_models.iter().enumerate() {
             let name = new_view.get_str(model.name_str_idx).expect("verified str");
             let mut new_fields = Vec::with_capacity(usize::from(model.field_count));
             for fidx in 0..model.field_count {
                 let field = model.get_field(fidx).expect("verified field");
                 let fname = new_view.get_str(field.name_str_idx).expect("verified str");
-                new_fields.push((fname, field.default_val, field.is_observed()));
+                new_fields.push((fname, field.default_val, field.flags));
             }
-            let matched_pos = existing_slots
-                .iter()
-                .enumerate()
-                .find(|&(i, &sid)| !claimed[i] && self.model_slots[sid.0 as usize].name == name)
-                .map(|(i, _)| i)
-                .or_else(|| (idx < existing_slots.len() && !claimed[idx]).then_some(idx));
-
-            if let Some(pos) = matched_pos {
-                claimed[pos] = true;
+            if let Some(pos) = matched_old[idx] {
                 let slot_id = existing_slots[pos];
                 self.model_slots[slot_id.0 as usize].name = String::from(name);
                 self.model_slots[slot_id.0 as usize].owner_module = Some(module_id);
-                self.model_slots[slot_id.0 as usize].migrate_schema(&new_fields);
+                self.model_slots[slot_id.0 as usize].migrate_schema(
+                    &new_fields,
+                    old_view,
+                    new_view,
+                );
                 updated_slots.push(slot_id);
             } else {
-                let slot_id = ModelSlotId(self.model_slots.len() as u32);
-                self.model_slots
-                    .push(DynamicModelSlot::new(module_id, name, &new_fields));
+                let slot_id =
+                    self.alloc_model_slot(DynamicModelSlot::new(module_id, name, &new_fields));
+                newly_allocated_slots.push(slot_id);
                 updated_slots.push(slot_id);
-            }
-        }
-        for (i, &sid) in existing_slots.iter().enumerate() {
-            if !claimed[i]
-                && let Some(slot) = self.model_slots.get_mut(sid.0 as usize)
-            {
-                slot.release();
             }
         }
 
         // 6. Prune dead-parent mounts, snapshot surviving next-sibling anchors,
-        //    retire old subtrees & app listeners, and GC unreferenced signals/strings.
+        //    and retire old subtrees & app listeners.
         self.mounts.retain(|m| world.is_alive(m.parent));
         let mut all_retiring_roots: Vec<Entity> = Vec::new();
         for mount in &self.mounts {
@@ -1910,7 +1985,8 @@ impl VmRuntime {
             parent: Entity,
             next_sibling: Option<Entity>,
             compose_name: String,
-            args: Vec<Val>,
+            old_args: Vec<Val>,
+            new_args: Vec<Val>,
         }
         let mut remounts: Vec<PendingRemount> = Vec::new();
         for mount in &mut self.mounts {
@@ -1929,31 +2005,28 @@ impl VmRuntime {
                         despawn_subtree(world, root);
                     }
                 }
+                let old_args = mount.args.clone();
+                let new_args: Vec<Val> = old_args
+                    .iter()
+                    .map(|&arg| remap_local_component_value(arg, old_view, new_view).unwrap_or(arg))
+                    .collect();
+                mount.args = new_args.clone();
                 remounts.push(PendingRemount {
                     id: mount.id,
                     parent: mount.parent,
                     next_sibling,
                     compose_name: mount.compose_name.clone(),
-                    args: mount.args.clone(),
+                    old_args,
+                    new_args,
                 });
             }
         }
         for (_, lid) in self.modules[mod_pos].app_listeners.drain(..) {
             let _ = remove_event_listener(world, lid);
         }
-        migrate_local_components(world, module_id, self.modules[mod_pos].view(), new_view);
-        let (keep_signals, keep_strings, keep_motions) =
-            self.collect_retained_handles(world, module_id, &updated_slots);
-        self.release_module_signals(module_id, &keep_signals);
-        self.release_module_strings(module_id, &keep_strings);
-        if let Some(queue) = world.resource_mut::<DespawnedMotions>() {
-            for (module, handle) in queue.0.drain(..) {
-                self.motions.release(module, handle);
-            }
-        }
-        self.motions.release_module(module_id, &keep_motions);
+        migrate_local_components(world, module_id, old_view, new_view);
 
-        // 7. Refresh exported compose table (preserving module namespace), swap module & assets.
+        // 7. Refresh exported compose table (preserving module namespace) and swap module & assets.
         let new_namespace = String::from(
             namespace_override
                 .filter(|s| !s.is_empty())
@@ -1974,42 +2047,134 @@ impl VmRuntime {
                     .register_module_compose(&new_namespace, ename, module_id);
             }
         }
-        let old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
+        let mut old_assets = core::mem::replace(&mut self.modules[mod_pos].assets, new_assets);
         self.modules[mod_pos].namespace = new_namespace;
         self.modules[mod_pos].live.replace(Some(new_module.clone()));
         self.modules[mod_pos].module = new_module;
         self.modules[mod_pos].revision = self.modules[mod_pos].revision.wrapping_add(1);
         self.modules[mod_pos].model_slots = updated_slots;
         self.resync_module_timers(world, mod_pos);
-        let mut old_assets = old_assets;
-        old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
 
         // 8. Remount active mounts in place (preserving original sibling position).
+        //    If any compose fails at runtime, roll back to `old_module` atomically.
         let pending_before = self.pending_effects.len();
-        for PendingRemount {
-            id: mount_id,
-            parent,
-            next_sibling,
-            compose_name,
-            args,
-        } in remounts
-        {
-            if !world.is_alive(parent) {
+        let mut remount_err: Option<VmError> = None;
+        for remount in &remounts {
+            if !world.is_alive(remount.parent) {
                 continue;
             }
-            let before = world.get::<Children>(parent).map_or(0, |c| c.0.len());
-            if let Err(err) = self.run_compose_into(world, parent, module_id, &compose_name, &args)
-            {
+            let before = world
+                .get::<Children>(remount.parent)
+                .map_or(0, |c| c.0.len());
+            if let Err(err) = self.run_compose_into(
+                world,
+                remount.parent,
+                module_id,
+                &remount.compose_name,
+                &remount.new_args,
+            ) {
                 self.pending_effects.truncate(pending_before);
-                cleanup_spawned_children(world, parent, before);
-                return Err(err);
+                cleanup_spawned_children(world, remount.parent, before);
+                remount_err = Some(err);
+                break;
             }
-            let spawned = slice_children_from(world, parent, before);
-            reposition_spawned_before(world, parent, before, next_sibling);
-            if let Some(m) = self.mounts.iter_mut().find(|m| m.id == mount_id) {
+            let spawned = slice_children_from(world, remount.parent, before);
+            reposition_spawned_before(world, remount.parent, before, remount.next_sibling);
+            if let Some(m) = self.mounts.iter_mut().find(|m| m.id == remount.id) {
                 m.roots = spawned;
             }
         }
+
+        if let Some(err) = remount_err {
+            // Roll back all partially remounted subtrees, listeners, model slots, assets, and module.
+            for mount in &mut self.mounts {
+                if mount.module_id == module_id {
+                    for root in mount.roots.drain(..) {
+                        if world.is_alive(root) {
+                            despawn_subtree(world, root);
+                        }
+                    }
+                }
+            }
+            for (_, lid) in self.modules[mod_pos].app_listeners.drain(..) {
+                let _ = remove_event_listener(world, lid);
+            }
+            for sid in newly_allocated_slots {
+                self.release_model_slot(sid);
+            }
+            for (sid, snapshot) in old_slots_snapshot {
+                self.model_slots[sid.0 as usize] = snapshot;
+            }
+            let mut failed_assets =
+                core::mem::replace(&mut self.modules[mod_pos].assets, old_assets);
+            self.modules[mod_pos].namespace = old_namespace.clone();
+            self.modules[mod_pos].live.replace(Some(old_module.clone()));
+            self.modules[mod_pos].module = old_module;
+            self.modules[mod_pos].revision = old_revision;
+            self.modules[mod_pos].model_slots = existing_slots;
+            self.registry.unregister_module_exports(module_id);
+            let restored_view = self.modules[mod_pos].view();
+            for i in 0..restored_view.export_count() {
+                if let Some(exp) = restored_view.get_export(i)
+                    && exp.kind == crate::format::ExportKind::Compose
+                    && let Some(ename) = restored_view.get_str(exp.name_str_idx)
+                {
+                    self.registry
+                        .register_module_compose(&old_namespace, ename, module_id);
+                }
+            }
+            failed_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
+            self.resync_module_timers(world, mod_pos);
+            for remount in &remounts {
+                if let Some(m) = self.mounts.iter_mut().find(|m| m.id == remount.id) {
+                    m.args = remount.old_args.clone();
+                }
+                if !world.is_alive(remount.parent) {
+                    continue;
+                }
+                let before = world
+                    .get::<Children>(remount.parent)
+                    .map_or(0, |c| c.0.len());
+                if self
+                    .run_compose_into(
+                        world,
+                        remount.parent,
+                        module_id,
+                        &remount.compose_name,
+                        &remount.old_args,
+                    )
+                    .is_ok()
+                {
+                    let spawned = slice_children_from(world, remount.parent, before);
+                    reposition_spawned_before(world, remount.parent, before, remount.next_sibling);
+                    if let Some(m) = self.mounts.iter_mut().find(|m| m.id == remount.id) {
+                        m.roots = spawned;
+                    }
+                } else {
+                    cleanup_spawned_children(world, remount.parent, before);
+                }
+            }
+            return Err(err);
+        }
+
+        // 9. Commit: release removed model slots, GC unreferenced handles, and unload replaced assets.
+        for (i, &sid) in existing_slots.iter().enumerate() {
+            if !claimed[i] {
+                self.release_model_slot(sid);
+            }
+        }
+        let retained_slots = self.modules[mod_pos].model_slots.clone();
+        let (keep_signals, keep_strings, keep_motions) =
+            self.collect_retained_handles(world, module_id, &retained_slots);
+        self.release_module_signals(module_id, &keep_signals);
+        self.release_module_strings(module_id, &keep_strings);
+        if let Some(queue) = world.resource_mut::<DespawnedMotions>() {
+            for (module, handle) in queue.0.drain(..) {
+                self.motions.release(module, handle);
+            }
+        }
+        self.motions.release_module(module_id, &keep_motions);
+        old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
 
         Ok(())
     }
@@ -2261,13 +2426,12 @@ impl VmRuntime {
         }
         let mut loaded = self.modules.remove(pos);
         loaded.live.replace(None);
+        crate::scheduled::cleanup_unloaded_module(world, &mut loaded);
         for (_, lid) in loaded.app_listeners.drain(..) {
             let _ = remove_event_listener(world, lid);
         }
         for slot_id in &loaded.model_slots {
-            if let Some(slot) = self.model_slots.get_mut(slot_id.0 as usize) {
-                slot.release();
-            }
+            self.release_model_slot(*slot_id);
         }
         remove_module_local_components(world, module_id);
         self.release_module_signals(module_id, &[]);
@@ -2292,6 +2456,30 @@ impl VmRuntime {
     /// threading caller `fuel` and `depth` to prevent recursion/fuel bypass.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn mount_blueprint_nested(
+        &mut self,
+        world: &mut World,
+        module_id: ModuleId,
+        parent: Entity,
+        bp_idx: u16,
+        compose_args: [Val; 8],
+        fuel: &mut u32,
+        depth: usize,
+    ) -> Result<Entity, VmError> {
+        let result = self.mount_blueprint_nested_inner(
+            world,
+            module_id,
+            parent,
+            bp_idx,
+            compose_args,
+            fuel,
+            depth,
+        );
+        self.absorb_pending_app_listeners(world);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mount_blueprint_nested_inner(
         &mut self,
         world: &mut World,
         module_id: ModuleId,
@@ -3177,13 +3365,22 @@ fn migrate_local_components(
                 let name = new.get_str(new_field.name_str_idx);
                 let Some(old_idx) = (0..old_schema.field_count).find(|&idx| {
                     old_schema.get_field(idx).is_some_and(|field| {
-                        field.ty_tag == new_field.ty_tag && old.get_str(field.name_str_idx) == name
+                        field.ty_tag == new_field.ty_tag
+                            && (field.enum_hash == 0
+                                || new_field.enum_hash == 0
+                                || field.enum_hash == new_field.enum_hash)
+                            && old.get_str(field.name_str_idx) == name
                     })
                 }) else {
                     continue;
                 };
                 let value = instance.fields.as_slice()[usize::from(old_idx)];
-                if let Some(value) = remap_local_component_value(value, old, new) {
+                if let Some(mut value) = remap_local_component_value(value, old, new) {
+                    if value.tag == ValTag::Enum as u8
+                        && new_field.default_val.tag == ValTag::Enum as u8
+                    {
+                        value.flags = new_field.default_val.flags;
+                    }
                     *dst = value;
                 }
             }
@@ -3275,6 +3472,54 @@ fn local_component_strings<'a>(
         }
     }
     retained
+}
+
+impl VmRuntime {
+    fn collect_retained_reload_strings<'a>(
+        &'a self,
+        world: &World,
+        module_id: ModuleId,
+        mod_pos: usize,
+        old: ModuleView<'a>,
+        new: ModuleView<'_>,
+    ) -> Vec<&'a str> {
+        let mut retained = local_component_strings(world, module_id, old, new);
+        let mut push_unique = |text: &'a str| {
+            if !retained.contains(&text)
+                && !(0..new.string_count()).any(|idx| new.get_str(idx) == Some(text))
+            {
+                retained.push(text);
+            }
+        };
+        for &sid in &self.modules[mod_pos].model_slots {
+            if let Some(slot) = self.model_slots.get(sid.0 as usize) {
+                for field in &slot.fields {
+                    if let Some(text) =
+                        component_value_string_index(field.value).and_then(|idx| old.get_str(idx))
+                    {
+                        push_unique(text);
+                    }
+                }
+            }
+        }
+        for mount in &self.mounts {
+            if mount.module_id == module_id && world.is_alive(mount.parent) {
+                for &arg in &mount.args {
+                    if let Some(text) =
+                        component_value_string_index(arg).and_then(|idx| old.get_str(idx))
+                    {
+                        push_unique(text);
+                    }
+                }
+            }
+        }
+        for export in &self.modules[mod_pos].installed_exports {
+            for text in export.captured_strings() {
+                push_unique(text);
+            }
+        }
+        retained
+    }
 }
 
 fn remap_local_component_value(
@@ -3850,6 +4095,7 @@ fn install_decoded_bundle_assets(
     world: &mut World,
     decoded: Vec<DecodedBundleAsset>,
     scoped: &mut ScopedAssets,
+    next_asset_revision: &mut u64,
 ) {
     for asset in decoded {
         match asset {
@@ -3861,6 +4107,7 @@ fn install_decoded_bundle_assets(
                     let token = FontToken::dynamic(name.clone());
                     fonts.add_static(token, font);
                     scoped.font_tokens.push(name);
+                    invalidate_font_texts(world);
                 }
             }
             DecodedBundleAsset::I18n { entries } => {
@@ -3870,6 +4117,9 @@ fn install_decoded_bundle_assets(
                 }
             }
             DecodedBundleAsset::Image { name, texture } => {
+                let rev = *next_asset_revision;
+                *next_asset_revision = next_asset_revision.wrapping_add(1).max(1);
+                let texture = texture.with_cache_revision(rev);
                 ensure_bundle_texture_manager(world).add_static(name.clone(), texture);
                 invalidate_image_token(world, &name);
                 scoped.image_tokens.push(name);
@@ -3912,6 +4162,12 @@ fn invalidate_image_token(world: &mut World, token: &str) {
         {
             world.invalidate_visual(entity);
         }
+    });
+}
+
+fn invalidate_font_texts(world: &mut World) {
+    world.for_each_stable::<mirui::ui::widgets::Text>(|world, entity| {
+        world.insert(entity, mirui::ui::dirty::Dirty);
     });
 }
 
@@ -4011,11 +4267,16 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
         module: impl Into<ModuleId>,
         new_module: &Module,
     ) -> Result<(), VmError> {
-        VmRuntime::reload_module(&mut self.world, module.into(), new_module)
+        let id = module.into();
+        VmRuntime::reload_module(&mut self.world, id, new_module)?;
+        VmRuntime::resync_module_systems(&mut self.world, &mut self.systems, id);
+        Ok(())
     }
 
     fn unload_module(&mut self, module: impl Into<ModuleId>) -> bool {
-        VmRuntime::unload(&mut self.world, module.into())
+        let id = module.into();
+        VmRuntime::remove_module_systems(&mut self.world, &mut self.systems, id);
+        VmRuntime::unload(&mut self.world, id)
     }
 
     fn advance_frames(&mut self, dt_ns: u64) -> bool {
@@ -4086,6 +4347,7 @@ mod local_component_tests {
             .map(|&(name, tag, default_val)| ComponentFieldSchema {
                 name_str_idx: builder.add_str(name),
                 ty_tag: tag as u8,
+                enum_hash: 0,
                 default_val,
             })
             .collect();

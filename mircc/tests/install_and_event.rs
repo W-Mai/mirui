@@ -606,3 +606,150 @@ fn timer_hot_reload_updates_schedule_for_installed_and_manual_timers() {
     }
     assert_eq!(manual.read_model_field(slot, "n").unwrap(), Val::i32(4));
 }
+
+#[test]
+fn installer_reconciles_edited_removed_reordered_systems_timers_and_classes() {
+    let build = |pulse_arg: Option<i32>,
+                 order: &str,
+                 timer_attr: Option<&str>,
+                 include_class: bool| {
+        let mut setup_body = String::new();
+        if include_class {
+            setup_body.push_str(
+                r#"app.with_style_sheet(StyleSheet::new().class("accent", style!(border_radius: 12)));"#,
+            );
+        } else {
+            setup_body.push_str(r#"app.with_style_sheet(StyleSheet::new());"#);
+        }
+        if let Some(arg) = pulse_arg {
+            setup_body.push_str(&format!("app.add_system(Pulse::system(c.clone(), {arg}));"));
+        }
+        if timer_attr.is_some() {
+            setup_body.push_str("app.add_timer(ping::timer(c.clone()));");
+        }
+        let timer_def = timer_attr
+            .map(|attr| {
+                format!(
+                    r#"
+                    #[timer({attr}, export)]
+                    fn ping(c: model!(mut Count)) {{ c.add(100); }}
+                "#
+                )
+            })
+            .unwrap_or_default();
+        let src = format!(
+            r#"
+            #[model(export)]
+            struct Count {{ #[observe] n: i32 }}
+            #[model]
+            impl Count {{
+                fn new() -> Self {{ Self {{ n: 0 }} }}
+                fn add(&mut self, delta: i32) {{ self.n += delta; }}
+            }}
+            #[compose(export)]
+            fn panel() -> Entity {{
+                ui! {{ View (id: "box", class: "accent") }}
+            }}
+            #[system(export, {order})]
+            fn Pulse(c: model!(mut Count), amount: i32) {{ c.add(amount); }}
+            {timer_def}
+            #[install(export)]
+            fn setup(app: &mut Setup<'_>, c: model!(mut Count)) {{
+                {setup_body}
+            }}
+        "#
+        );
+        compile(&src)
+    };
+
+    let mut app = App::headless(32, 20);
+    app.with_default_systems()
+        .add_resource(MonoClock::manual(0));
+    let root = app.spawn_root().id();
+    let hud = app
+        .load_module(&build(Some(1), "order = Normal", Some("after = 10"), true))
+        .unwrap();
+    let slot = app.module_model_slot(&hud, "Count").unwrap();
+    app.compose(root, hud.mount("panel"));
+    app.install_module(&hud).unwrap();
+    app.step(); // Pulse(+1), arms `after = 10`
+    let box_radius = |app: &App<_>| {
+        let e = app.world.find_by_id("box").unwrap();
+        app.world.get::<mirui::ui::Style>(e).unwrap().border_radius
+    };
+    assert_eq!(box_radius(&app), Fixed::from_int(12));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(1));
+
+    // Fire and finish `after = 10`.
+    app.world
+        .resource_mut::<MonoClock>()
+        .unwrap()
+        .advance_ms(10);
+    app.step(); // Pulse(+1) + ping(+100) = 102
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(102));
+
+    // 1. Change capture arg 1 -> 5 (must NOT stack 1 + 5!), change order, revive finished timer as `every = 10`, remove class.
+    app.reload_module(
+        &hud,
+        &build(Some(5), "order = PreRender", Some("every = 10"), false),
+    )
+    .unwrap();
+    app.install_module(&hud).unwrap();
+    app.step(); // Pulse(+5 only!), arms new `every = 10`, removes class "accent"
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(107));
+    assert_eq!(box_radius(&app), Fixed::ZERO);
+
+    app.world
+        .resource_mut::<MonoClock>()
+        .unwrap()
+        .advance_ms(10);
+    app.step(); // Pulse(+5) + ping(+100) = 212
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(212));
+
+    // 2. Remove system and timer from `setup` -> both must retire completely.
+    app.reload_module(&hud, &build(None, "order = PreRender", None, false))
+        .unwrap();
+    app.install_module(&hud).unwrap();
+    app.world
+        .resource_mut::<MonoClock>()
+        .unwrap()
+        .advance_ms(50);
+    app.step();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(212));
+    assert!(!app.world.has_any_by_id(core::any::TypeId::of::<Timer>()));
+}
+
+#[test]
+fn manual_timer_reloaded_before_first_fire_updates_immediately() {
+    let make = |period: u32| {
+        compile(&format!(
+            r#"
+            #[model(export)]
+            struct Count {{ n: i32 }}
+            #[model]
+            impl Count {{
+                fn new() -> Self {{ Self {{ n: 0 }} }}
+                fn inc(&mut self) {{ self.n += 1; }}
+            }}
+            #[timer(every = {period}, export)]
+            fn slow(c: model!(mut Count)) {{ c.inc(); }}
+        "#
+        ))
+    };
+    let mut app = App::headless(20, 20);
+    app.with_default_systems()
+        .add_resource(MonoClock::manual(0));
+    let hud = app.load_module(&make(5000)).unwrap();
+    let slot = app.module_model_slot(&hud, "Count").unwrap();
+    let timer = hud.timer("slow").unwrap();
+    app.add_timer(timer);
+    app.step(); // arms at t=0, next=5000 (has never fired!)
+
+    app.reload_module(&hud, &make(15)).unwrap();
+    app.world
+        .resource_mut::<MonoClock>()
+        .unwrap()
+        .advance_ms(15);
+    app.step();
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(1));
+}

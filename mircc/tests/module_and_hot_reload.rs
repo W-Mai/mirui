@@ -1252,3 +1252,165 @@ fn declarative_mount_accepts_direct_native_rust_arguments_without_val() {
     assert_eq!(t0, "C=7 R=1.5 ON=true");
     assert_eq!(t1, "C=9 R=2.5 ON=false");
 }
+
+#[test]
+fn hot_reload_migrates_prepended_models_options_enums_const_strings_and_rolls_back_compose_traps() {
+    use mirvm::{MirvmAppExt, Val};
+
+    let compile = |src: &str| {
+        let out = mircc::Compiler::new()
+            .with_module_name("mig")
+            .compile_str(src)
+            .expect("compile");
+        load_mrvm_mod(out.mrvm_bytes)
+    };
+
+    let v1 = r#"
+        pub enum DriveMode { Eco, Sport, Boost }
+
+        #[model(export)]
+        pub struct Telemetry {
+            #[observe] pub rpm: i32,
+            #[observe] pub mode: DriveMode,
+            #[observe] pub status: Str,
+            #[observe] pub flag: i32,
+            #[observe] pub opt_num: Option<i32>,
+        }
+
+        #[model]
+        impl Telemetry {
+            pub fn new() -> Self {
+                Self {
+                    rpm: 4800,
+                    mode: DriveMode::Eco,
+                    status: "Idle",
+                    flag: 42,
+                    opt_num: None,
+                }
+            }
+            pub fn engage(&mut self) {
+                self.rpm = 6200;
+                self.mode = DriveMode::Sport;
+                self.status = "Running";
+            }
+            pub fn is_sport(&self) -> bool {
+                self.mode == DriveMode::Sport
+            }
+        }
+
+        #[compose(export)]
+        pub fn panel(state: model!(Telemetry)) -> Entity {
+            ui! {
+                Text (id: "banner", capacity: 32, ${ state.status() })
+            }
+        }
+    "#;
+
+    let mut app = App::headless(120, 40);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    let hud = app.load_module(&compile(v1)).unwrap();
+    let slot = app.module_model_slot(&hud, "Telemetry").unwrap();
+    app.compose(root, hud.mount("panel"));
+    app.call_model_method(&hud, slot, "engage", &[]).unwrap();
+    app.step();
+
+    let banner = |app: &App<_>| {
+        let e = app.world.find_by_id("banner").unwrap();
+        app.world.get::<Text>(e).unwrap().resolve(None).into_owned()
+    };
+    assert_eq!(banner(&app), "Running");
+    assert_eq!(
+        app.call_model_method(&hud, slot, "is_sport", &[]).unwrap(),
+        Val::bool(true)
+    );
+
+    // V2:
+    // - Prepend a new `#[model]` (`Config`) above `Telemetry` (must NOT steal `Telemetry`'s slot!)
+    // - Prepend a new `enum` (`Extra`) above `DriveMode` (shifts `DriveMode` type_id 0 -> 1)
+    // - Change `flag: i32` -> `flag: Option<bool>` and `opt_num: Option<i32>` -> `opt_num: i32`
+    // - Keep `status: Str` (must preserve `"Running"`, NOT reset to `"Idle"`!)
+    let v2 = r#"
+        pub enum Extra { A, B }
+        pub enum DriveMode { Eco, Sport, Boost }
+
+        #[model(export)]
+        pub struct Config {
+            pub level: i32,
+        }
+        #[model]
+        impl Config {
+            pub fn new() -> Self { Self { level: 9 } }
+        }
+
+        #[model(export)]
+        pub struct Telemetry {
+            #[observe] pub rpm: i32,
+            #[observe] pub mode: DriveMode,
+            #[observe] pub status: Str,
+            #[observe] pub flag: Option<bool>,
+            #[observe] pub opt_num: i32,
+        }
+
+        #[model]
+        impl Telemetry {
+            pub fn new() -> Self {
+                Self {
+                    rpm: 4800,
+                    mode: DriveMode::Eco,
+                    status: "Idle",
+                    flag: None,
+                    opt_num: 7,
+                }
+            }
+            pub fn is_sport(&self) -> bool {
+                self.mode == DriveMode::Sport
+            }
+            pub fn check_migrated_options(&self) -> i32 {
+                let a = if let Some(b) = self.flag {
+                    if b { 100 } else { 50 }
+                } else {
+                    1
+                };
+                a + self.opt_num
+            }
+        }
+
+        #[compose(export)]
+        pub fn panel(state: model!(Telemetry)) -> Entity {
+            ui! {
+                Text (id: "banner", capacity: 32, ${ state.status() })
+            }
+        }
+    "#;
+
+    app.reload_module(&hud, &compile(v2)).unwrap();
+    app.step();
+
+    // `Telemetry` kept its original `ModelSlotId` & live rpm = 6200!
+    assert_eq!(app.module_model_slot(&hud, "Telemetry"), Some(slot));
+    assert_eq!(app.read_model_field(slot, "rpm").unwrap(), Val::i32(6200));
+    // Live ConstStr `"Running"` survived hot reload!
+    assert_eq!(banner(&app), "Running");
+    // Enum `type_id` was remapped so `== DriveMode::Sport` stays `true`!
+    assert_eq!(
+        app.call_model_method(&hud, slot, "is_sport", &[]).unwrap(),
+        Val::bool(true)
+    );
+    // Incompatible `Option<T>` migrations reset cleanly to defaults (`None` -> 1, `opt_num` -> 7 => 8) with ZERO trap!
+    assert_eq!(
+        app.call_model_method(&hud, slot, "check_migrated_options", &[])
+            .unwrap(),
+        Val::i32(8)
+    );
+
+    // V3: runtime compose trap (`1 / 0`) inside `panel()` MUST roll back atomically and keep V2 UI & state live!
+    let v3_trap = v2.replace(
+        "pub fn panel(state: model!(Telemetry)) -> Entity {",
+        "pub fn panel(state: model!(Telemetry)) -> Entity {\n            let _boom = 1 / (state.rpm() - state.rpm());",
+    );
+    assert!(app.reload_module(&hud, &compile(&v3_trap)).is_err());
+    app.step();
+    assert_eq!(app.read_model_field(slot, "rpm").unwrap(), Val::i32(6200));
+    assert_eq!(banner(&app), "Running");
+}

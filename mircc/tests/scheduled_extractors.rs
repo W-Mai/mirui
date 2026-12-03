@@ -212,7 +212,7 @@ fn definitions_require_installation_and_extraction_validates_arguments() {
     }
     assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(10));
     assert!(app.unload_module(id));
-    assert!(app.world.is_alive(timer_entity));
+    assert!(!app.world.is_alive(timer_entity));
     app.world
         .resource_mut::<MonoClock>()
         .unwrap()

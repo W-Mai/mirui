@@ -55,6 +55,17 @@ impl Setup<'_> {
     }
 
     #[doc(hidden)]
+    pub fn __mirui_systems(&mut self) -> &mut SystemScheduler {
+        self.systems
+    }
+
+    #[doc(hidden)]
+    pub fn __add_managed_system(&mut self, system: System) -> crate::ecs::SystemId {
+        system.assert_owner(self.world);
+        self.systems.add_with_id(system)
+    }
+
+    #[doc(hidden)]
     pub fn __assert_binding<T: crate::core::model::SharedValue>(&mut self, value: &T) {
         let _owner = crate::core::reactive::OwnerGuard::enter(self.world);
         value.assert_registered_owner();
