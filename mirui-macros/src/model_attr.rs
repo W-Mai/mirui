@@ -547,10 +547,14 @@ fn expand_impl(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
         };
         let role = parse_model_method(method)?;
         let native_args = crate::native_attr::take_method_args(&mut method.attrs)?;
-        if matches!(
-            role,
-            ModelMethodRole::Forwarded | ModelMethodRole::Observed { .. }
-        ) {
+        // Associated functions are candidate framework model constructors.
+        let associated = matches!(role, ModelMethodRole::Local) && method.sig.receiver().is_none();
+        if associated
+            || matches!(
+                role,
+                ModelMethodRole::Forwarded | ModelMethodRole::Observed { .. }
+            )
+        {
             native_methods.push((method.clone(), native_args));
         }
         method.attrs.retain(|attr| {

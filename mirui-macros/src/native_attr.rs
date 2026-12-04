@@ -372,6 +372,10 @@ enum Target {
     Commands(Option<Ident>),
     /// A model handle decoded from the receiver slot.
     Handle(Box<Type>),
+    /// A prepared local of this model type (an opaque handle to the value).
+    Prepared(Box<Type>),
+    /// `<Model>::name(..)` returning a prepared local.
+    PreparedNew(Box<Type>),
 }
 
 struct Callable {
@@ -556,6 +560,14 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             __at += #sl;
         });
     }
+    if let Target::Prepared(raw) = target {
+        arg_slots.push(quote!(1usize));
+        decode.push(quote! {
+            #[allow(unused_mut)]
+            let mut __recv: #raw = <#p::__private::Defer<__G, #raw> as #p::__private::DeferredHandle>::get::<__A>(__cx, __args[__at])?;
+            __at += 1;
+        });
+    }
     if let Target::Handle(_) = target {
         let write = c.recv == Recv::RefMut;
         decode.push(quote! {
@@ -613,7 +625,8 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             let all = recv.into_iter().chain(call_args);
             quote!(#path::#name(#(#all),*))
         }
-        Target::Handle(_) => quote!(__recv.#name(#(#call_args),*)),
+        Target::Handle(_) | Target::Prepared(_) => quote!(__recv.#name(#(#call_args),*)),
+        Target::PreparedNew(raw) => quote!(<#raw>::#name(#(#call_args),*)),
         Target::Free => quote!(#name(#(#call_args),*)),
         Target::Commands(None) => quote!(__A::commands(__cx)?.#name(#(#call_args),*)),
         Target::Commands(Some(accessor)) => {
@@ -631,10 +644,33 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             },
             sl,
         )
+    } else if let (Target::Prepared(raw), Recv::RefMut) = (target, c.recv) {
+        (
+            quote! {
+                __out[0] = __A::put_handle::<#raw>(__cx, __recv)?;
+                __o = 1;
+            },
+            quote!(1usize),
+        )
     } else {
         (quote!(), quote!(0usize))
     };
     let gate = c.panic_gate.as_ref().map(|g| quote!(let () = Self::#g;));
+    if let Target::PreparedNew(raw) = target {
+        // The constructed value becomes a prepared local.
+        return Ok(quote! {
+            #gate
+            #p::__check_slots::<__A>(#(#arg_slots)+*, __args.len())?;
+            #p::__check_slots::<__A>(1, __out.len())?;
+            #[allow(unused_mut, unused_variables, unused_assignments)]
+            let mut __at = 0usize;
+            #(#decode)*
+            #checks
+            let __r: #raw = #call;
+            __out[0] = __A::put_handle::<#raw>(__cx, __r)?;
+            Ok(())
+        });
+    }
     let (ret_cd, ret_sl) = (codec(ret, d), slots_of(ret, d));
     Ok(quote! {
         #gate
@@ -691,7 +727,7 @@ impl VisitMut for CheckVars<'_> {
 fn precheck_tokens(c: &Callable, target: &Target) -> Result<TokenStream> {
     let p = p();
     let recv = match target {
-        Target::Path(_) if c.recv != Recv::None => Some(quote!(__recv)),
+        Target::Path(_) | Target::Prepared(_) if c.recv != Recv::None => Some(quote!(__recv)),
         Target::Handle(_) => Some(quote!(*__data)),
         _ => None,
     };
@@ -1990,7 +2026,9 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         let composes_d = desc(&composes);
         let models_d = models.iter().zip(&model_methods).map(|(f, mm)| {
             quote!(#p::ModelDesc {
-                methods: <#mm as #p::NativeFragment>::DESC,
+                methods: <#mm as #p::NativeFragment>::DESC.methods,
+                constructors: <#mm as #p::NativeFragment>::DESC.constructors,
+                prepared: <#mm as #p::NativeFragment>::DESC.prepared,
                 ..<#f as #p::NativeFragment>::DESC
             })
         });
@@ -2109,15 +2147,21 @@ fn deferred_fragment(
     desc: TokenStream,
     thunks: Vec<(Ident, TokenStream)>,
     types: &[Type],
+    handles: &[Type],
     inherent: Vec<TokenStream>,
 ) -> TokenStream {
     let p = p();
     let mut seen = std::collections::BTreeSet::new();
-    let preds: Vec<_> = types
+    let mut preds: Vec<_> = types
         .iter()
         .filter(|t| seen.insert(quote!(#t).to_string()))
         .map(|t| quote!(#p::__private::Defer<__G, #t>: #p::__private::Deferred<Value = #t>))
         .collect();
+    preds.extend(
+        handles.iter().map(
+            |t| quote!(#p::__private::Defer<__G, #t>: #p::__private::DeferredHandle<Value = #t>),
+        ),
+    );
     let thunk_items = thunks
         .iter()
         .map(|(ident, body)| thunk_fn(ident, body.clone()));
@@ -2228,9 +2272,16 @@ pub(crate) fn model_export(name: &Ident, handle: &Ident, fields: &[(String, Type
     let frag = deferred_fragment(
         &marker,
         quote!(#p::ModelDesc),
-        quote!(#p::ModelDesc { name: #model_name, fields: &[#(#descs),*], methods: &[] }),
+        quote!(#p::ModelDesc {
+            name: #model_name,
+            fields: &[#(#descs),*],
+            methods: &[],
+            constructors: &[],
+            prepared: &[],
+        }),
         thunks,
         &types,
+        &[],
         Vec::new(),
     );
     quote! {
@@ -2279,6 +2330,11 @@ pub(crate) fn model_methods(
     let mut thunks = Vec::new();
     let mut types = vec![handle.clone()];
     let mut inherent = Vec::new();
+    let mut ctor_descs = Vec::new();
+    let mut ctor_thunks = Vec::new();
+    let mut prepared_descs = Vec::new();
+    let mut prepared_thunks = Vec::new();
+    let raw_name = quote!(#raw).to_string();
     for (method, args) in methods {
         // Conditionally compiled methods stay native-only.
         let cfg = method.attrs.iter().any(|a| a.path().is_ident("cfg"));
@@ -2297,7 +2353,37 @@ pub(crate) fn model_methods(
         let Ok(mut c) = analyze_sig(&method.sig, Some(raw), &[], extra) else {
             continue;
         };
-        if c.recv == Recv::None || c.recv == Recv::Value {
+        if c.recv == Recv::None {
+            // A framework model constructor: `pub fn new(..) -> Self`.
+            let ret = &c.ret;
+            if quote!(#ret).to_string() != raw_name || !matches!(method.vis, Visibility::Public(_))
+            {
+                continue;
+            }
+            c.deferred = true;
+            c.checks = args.checks.clone();
+            if let Some((gate, item)) = panic_gate(&method.sig.ident, &method.block, args) {
+                c.panic_gate = Some(gate);
+                inherent.push(item);
+            }
+            for param in &c.call_params {
+                if let Param::ByRef(t) | Param::ByValue(t) = param {
+                    types.push(t.clone());
+                }
+            }
+            let body = match thunk_body(&c, &Target::PreparedNew(Box::new(raw.clone())), None) {
+                Ok(b) => b,
+                Err(e) => return e.into_compile_error(),
+            };
+            c.ret = handle.clone();
+            match fn_desc(&c) {
+                Ok(d) => ctor_descs.push(d),
+                Err(e) => return e.into_compile_error(),
+            }
+            ctor_thunks.push((format_ident!("__new_{}", method.sig.ident), body));
+            continue;
+        }
+        if c.recv == Recv::Value {
             continue;
         }
         c.deferred = true;
@@ -2325,16 +2411,60 @@ pub(crate) fn model_methods(
             Ok(b) => b,
             Err(e) => return e.into_compile_error(),
         };
+        let prepared_body = match thunk_body(&c, &Target::Prepared(Box::new(raw.clone())), None) {
+            Ok(b) => b,
+            Err(e) => return e.into_compile_error(),
+        };
+        let mut prepared = c;
+        prepared.caps = 0;
+        match fn_desc(&prepared) {
+            Ok(d) => prepared_descs.push(d),
+            Err(e) => return e.into_compile_error(),
+        }
+        prepared_thunks.push((
+            format_ident!("__prepared_{}", method.sig.ident),
+            prepared_body,
+        ));
         descs.push(desc);
         thunks.push((format_ident!("__fn_{}", method.sig.ident), body));
+    }
+    let adoptable = !ctor_descs.is_empty();
+    let handles: Vec<Type> = if adoptable {
+        vec![raw.clone()]
+    } else {
+        Vec::new()
+    };
+    // Callable order: methods, constructors, prepared methods, adopt.
+    thunks.extend(ctor_thunks);
+    if adoptable {
+        thunks.extend(prepared_thunks);
+        thunks.push((
+            format_ident!("__adopt"),
+            quote! {
+                #p::__check_slots::<__A>(1, __args.len())?;
+                #p::__check_slots::<__A>(1, __out.len())?;
+                let __v: #raw = <#p::__private::Defer<__G, #raw> as #p::__private::DeferredHandle>::get::<__A>(__cx, __args[0])?;
+                let __h = <<#raw as ::mirui::core::model::Model>::Persistence as
+                    ::mirui::core::model::ModelRegistration<#raw>>::register(
+                        __A::world_mut(__cx)?, __v, ::core::option::Option::None);
+                <#p::__private::Defer<__G, #handle> as #p::__private::Deferred>::write::<__A>(__h, __cx, __out)
+            },
+        ));
+    } else {
+        prepared_descs.clear();
     }
     let marker = format_ident!("__native_model_methods_{}", name);
     deferred_fragment(
         &marker,
-        quote!(&'static [#p::FnDesc]),
-        quote!(&[#(#descs),*]),
+        quote!(#p::__private::ModelImplDesc),
+        quote!(#p::__private::ModelImplDesc {
+            methods: &[#(#descs),*],
+            constructors: &[#(#ctor_descs),*],
+            prepared: &[#(#prepared_descs),*],
+        }),
         thunks,
         &types,
+        &handles,
         inherent,
     )
 }
@@ -2438,6 +2568,7 @@ pub(crate) fn compose_export(
         quote!(#p::ComposeDesc { name: #name, params: &[#(#descs),*] }),
         vec![(format_ident!("__mount"), body)],
         &types,
+        &[],
         inherent,
     )
 }

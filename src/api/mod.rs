@@ -80,6 +80,15 @@ pub mod __private {
 
     use super::{Caps, FnDesc, ParamDesc, Receiver, TyRef};
 
+    /// Methods, framework constructors and prepared-local methods of an
+    /// exported model, from its `#[model]` impl.
+    #[derive(Clone, Copy)]
+    pub struct ModelImplDesc {
+        pub methods: &'static [FnDesc],
+        pub constructors: &'static [FnDesc],
+        pub prepared: &'static [FnDesc],
+    }
+
     /// Constructor parameters and builder methods of a component, from a
     /// `#[native(builders)]` impl block.
     #[derive(Clone, Copy)]
@@ -194,6 +203,24 @@ pub mod __private {
         #[inline]
         fn clone_value(value: &T) -> T {
             value.clone()
+        }
+    }
+
+    /// Clones a prepared local out of its opaque handle slot; `T: Clone` is
+    /// required where a manifest lists the model.
+    pub trait DeferredHandle {
+        type Value;
+        fn get<A: super::NativeAbi>(
+            cx: &mut A::Cx<'_>,
+            slot: A::Slot,
+        ) -> Result<Self::Value, A::Trap>;
+    }
+
+    impl<G, T: Clone + 'static> DeferredHandle for Defer<G, T> {
+        type Value = T;
+        #[inline]
+        fn get<A: super::NativeAbi>(cx: &mut A::Cx<'_>, slot: A::Slot) -> Result<T, A::Trap> {
+            A::get_handle::<T>(cx, slot)
         }
     }
 

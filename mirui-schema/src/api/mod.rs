@@ -23,7 +23,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 3;
+pub const API_FORMAT_VERSION: u16 = 4;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -378,7 +378,24 @@ pub struct ComponentDesc {
 pub struct ModelDesc {
     pub name: &'static str,
     pub fields: &'static [FieldDesc],
+    /// Methods called through the model handle.
     pub methods: &'static [FnDesc],
+    /// Framework model constructors (`TextDocument::new()`): associated
+    /// functions returning the model's value. The value is a prepared local,
+    /// not yet a model; it crosses as an opaque handle.
+    pub constructors: &'static [FnDesc],
+    /// Methods called on a prepared local before it becomes a model
+    /// (`d.set_text(..)`); a `&mut self` method writes the updated local to
+    /// its first result slot.
+    pub prepared: &'static [FnDesc],
+}
+
+impl ModelDesc {
+    /// A model with constructors has an adopt callable that turns a
+    /// prepared local into a framework model (`field: d.into()`).
+    pub const fn adoptable(&self) -> bool {
+        !self.constructors.is_empty()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -279,6 +279,8 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
         w.str(m.name);
         w.fields(m.fields);
         w.fns(m.methods);
+        w.fns(m.constructors);
+        w.fns(m.prepared);
     });
     w.list(d.composes, |w, c| {
         w.str(c.name);
@@ -639,6 +641,8 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
                 name: r.str()?,
                 fields: r.fields()?,
                 methods: r.fns()?,
+                constructors: r.fns()?,
+                prepared: r.fns()?,
             })
         })?,
         composes: r.list(|r| {

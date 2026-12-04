@@ -71,6 +71,19 @@ pub enum CallableRef {
         model: &'static ModelDesc,
         item: &'static FnDesc,
     },
+    /// Framework model constructor; result is the prepared local's handle.
+    ModelNew {
+        model: &'static ModelDesc,
+        item: &'static FnDesc,
+    },
+    /// Method on a prepared local; the receiver is the local's handle.
+    ModelPrepared {
+        model: &'static ModelDesc,
+        item: &'static FnDesc,
+    },
+    /// Installs a prepared local as a framework model; argument is the
+    /// local's handle, result is the model handle.
+    ModelAdopt(&'static ModelDesc),
     /// Mounts the compose under a parent; arguments are the parent entity and
     /// the parameters, result is the root entity.
     ComposeMount(&'static ComposeDesc),
@@ -142,6 +155,19 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
                     .iter()
                     .map(move |item| CallableRef::ModelMethod { model, item }),
             )
+            .chain(
+                model
+                    .constructors
+                    .iter()
+                    .map(move |item| CallableRef::ModelNew { model, item }),
+            )
+            .chain(
+                model
+                    .prepared
+                    .iter()
+                    .map(move |item| CallableRef::ModelPrepared { model, item }),
+            )
+            .chain(model.adoptable().then_some(CallableRef::ModelAdopt(model)))
     });
     let composes = d.composes.iter().map(CallableRef::ComposeMount);
     impls

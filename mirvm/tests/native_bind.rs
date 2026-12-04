@@ -626,6 +626,81 @@ fn module_items_resolve_at_their_real_and_reexported_paths() {
 }
 
 #[test]
+fn framework_model_constructors_prepare_locals_and_adopt_them() {
+    use mirui::prelude::*;
+    use mirui::ui::widgets::TextDocument;
+
+    let r = registry();
+    let doc = r.find_model("mirui", "TextDocument").unwrap();
+    let names = |list: &[mirui::api::FnDesc]| list.iter().map(|f| f.name).collect::<Vec<_>>();
+    assert_eq!(names(doc.constructors), ["new"]);
+    assert!(names(doc.prepared).contains(&"set_text"));
+    assert!(doc.adoptable());
+    let id = |pred: &mut dyn FnMut(&CallableRef) -> bool| {
+        link(
+            &r,
+            "mirui",
+            r.find_callable("mirui", pred).unwrap().id.unwrap(),
+        )
+    };
+    let new = id(
+        &mut |c| matches!(c, CallableRef::ModelNew { model, .. } if model.name == "TextDocument"),
+    );
+    let prepared = |name: &'static str| {
+        id(&mut move |c| {
+            matches!(c, CallableRef::ModelPrepared { model, item }
+                if model.name == "TextDocument" && item.name == name)
+        })
+    };
+    let adopt = id(&mut |c| matches!(c, CallableRef::ModelAdopt(m) if m.name == "TextDocument"));
+    let len = id(&mut |c| {
+        matches!(c, CallableRef::ModelMethod { model, item }
+            if model.name == "TextDocument" && item.name == "len")
+    });
+
+    // let mut d = TextDocument::new(); d.set_capacity(64); d.set_text("Draft");
+    let mut native = TextDocument::new();
+    native.set_capacity(64).unwrap();
+    native.set_text("Draft").unwrap();
+
+    let mut app = App::headless(16, 16);
+    let mut handles = HandleTable::new();
+    let mut strings = Strings::default();
+    let text = strings.alloc("Draft").unwrap();
+    let mut local = [Val::UNIT];
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL)
+        .with_handles(&mut handles)
+        .with_strings(&mut strings);
+    r.call(new, &mut cx, &[], &mut local).unwrap();
+    let mut out = [Val::UNIT; 5];
+    r.call(
+        prepared("set_capacity"),
+        &mut cx,
+        &[local[0], Val::u32(64)],
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out[1].as_u32().unwrap(), 0, "Ok");
+    r.call(prepared("set_text"), &mut cx, &[out[0], text], &mut out)
+        .unwrap();
+    assert_eq!(out[1].as_u32().unwrap(), 0, "Ok");
+    let prepared_local = out[0];
+    let held = mirvm::native::NativeHandles::get(&handles, prepared_local).unwrap();
+    let value = held.downcast_ref::<TextDocument>().unwrap();
+    assert_eq!(value.len(), native.len());
+    assert_eq!(value.capacity(), native.capacity());
+
+    // field: d.into()
+    let mut model = [Val::UNIT];
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+    r.call(adopt, &mut cx, &[prepared_local], &mut model)
+        .unwrap();
+    let mut n = [Val::UNIT];
+    r.call(len, &mut cx, &[model[0]], &mut n).unwrap();
+    assert_eq!(n[0].as_u32().unwrap() as usize, native.len());
+}
+
+#[test]
 fn mirui_events_carry_routes_and_unique_names() {
     use mirui::api::RouteKind;
     let desc = mirui::api::Mirui::description();
