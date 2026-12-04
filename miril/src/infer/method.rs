@@ -145,6 +145,16 @@ impl FnCx<'_, '_> {
             ) {
                 return e;
             }
+            // `x.into()` from one number type to another.
+            if name == "into"
+                && args.is_empty()
+                && matches!(t, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char)
+                && let Some(to) = expected.map(|e| self.shallow(e))
+                && matches!(to, Ty::Int(_) | Ty::Float(_))
+                && to != t
+            {
+                return self.numeric_into(cur, &to, span);
+            }
             // `From<T> for T`: `x.into()` where the target is `x`'s own type.
             if name == "into"
                 && args.is_empty()
@@ -681,6 +691,55 @@ impl FnCx<'_, '_> {
         self.with_bindings(vec![(v, a, false)], &body, expected, span)
     }
 
+    /// `f32::from(x)` / `f64::from(x)`: from the integer and float types
+    /// whose every value the target holds exactly.
+    pub fn float_conversion(&mut self, to: FloatTy, a: Expr, span: Span) -> Expr {
+        let at = self.shallow(&a.ty);
+        // An unsuffixed literal argument takes `i32`, as rustc's fallback.
+        let at = if self.vars.is_int_var(&at) {
+            self.vars.unify(&at, &Ty::Int(IntTy::I32));
+            Ty::Int(IntTy::I32)
+        } else if self.vars.is_float_var(&at) {
+            self.vars.unify(&at, &Ty::Float(FloatTy::F64));
+            Ty::Float(FloatTy::F64)
+        } else {
+            at
+        };
+        let wide = to == FloatTy::F64;
+        let allowed = match &at {
+            Ty::Error => return err_expr(span),
+            Ty::Float(f) => *f == to || wide,
+            Ty::Int(IntTy::I8 | IntTy::I16 | IntTy::U8 | IntTy::U16) => true,
+            Ty::Int(IntTy::I32 | IntTy::U32) => wide,
+            _ => false,
+        };
+        if !allowed {
+            let shown = self.show(&at);
+            self.push_diag(
+                Diagnostic::error(
+                    codes::NO_METHOD,
+                    span,
+                    format!(
+                        "the trait `From<{shown}>` is not implemented for `{}`",
+                        to.name()
+                    ),
+                )
+                .help("use an `as` cast"),
+            );
+            return err_expr(span);
+        }
+        mk(ExprKind::Cast(Box::new(a)), Ty::Float(to), span)
+    }
+
+    /// `x.into()` between number types: the target's `From` conversion.
+    pub fn numeric_into(&mut self, a: Expr, to: &Ty, span: Span) -> Expr {
+        match to {
+            Ty::Int(i) => self.int_conversion(*i, false, a, None, span),
+            Ty::Float(f) => self.float_conversion(*f, a, span),
+            _ => a,
+        }
+    }
+
     pub fn lang_assoc_call(
         &mut self,
         owner: Ty,
@@ -698,6 +757,15 @@ impl FnCx<'_, '_> {
                 }
                 let a = self.expr(args[0], None);
                 self.int_conversion(to, name == "try_from", a, expected, span)
+            }
+            (Ty::Float(to), "from") => {
+                let to = *to;
+                if args.len() != 1 {
+                    self.error(codes::WRONG_ARG_COUNT, span, "expected 1 argument");
+                    return err_expr(span);
+                }
+                let a = self.expr(args[0], None);
+                self.float_conversion(to, a, span)
             }
             (Ty::Vec(_), "new") | (Ty::Vec(_), "with_capacity") => {
                 if name == "with_capacity" {

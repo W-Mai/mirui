@@ -3027,6 +3027,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         if matches!(owner, Ty::Vec(_) | Ty::Option(_))
             || matches!(owner, Ty::Int(_)) && matches!(name, "from" | "try_from")
+            || matches!(owner, Ty::Float(_)) && name == "from"
         {
             return Some(ValueTarget::LangAssoc(owner, name.to_string()));
         }
