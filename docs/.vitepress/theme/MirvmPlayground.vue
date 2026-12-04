@@ -2,7 +2,15 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useData, withBase } from 'vitepress';
 import { mountPreviewFrame } from '../../examples/first-app/preview-frame.js';
-import presetSource from '../../examples/mirvm-playground/src/presets.rs?raw';
+import TELEMETRY_HUD from '../../examples/mirvm-playground/src/presets/telemetry_hud.rs?raw';
+import TRACK_HUD from '../../examples/mirvm-playground/src/presets/track_hud.rs?raw';
+import MOTION_LAB from '../../examples/mirvm-playground/src/presets/motion_lab.rs?raw';
+import ECS_LAB from '../../examples/mirvm-playground/src/presets/ecs_lab.rs?raw';
+import NEARBY from '../../examples/mirvm-playground/src/presets/nearby.rs?raw';
+import ORBIT_CONSOLE from '../../examples/mirvm-playground/src/presets/orbit_console.rs?raw';
+import TABBAR_WIDGETS from '../../examples/mirvm-playground/src/presets/tabbar_widgets.rs?raw';
+import GLASS_THEME from '../../examples/mirvm-playground/src/presets/glass_theme.rs?raw';
+import THREE_BODY from '../../examples/mirvm-playground/src/presets/three_body.rs?raw';
 import {
   applyMirvmClosingBracket,
   applyMirvmCompletion,
@@ -15,7 +23,17 @@ const { lang, isDark } = useData();
 const zh = computed(() => lang.value === 'zh-CN');
 
 const sourceByName = Object.fromEntries(
-  Array.from(presetSource.matchAll(/pub const (\w+): &str = r#"([\s\S]*?)"#;/g), ([, name, code]) => [name, code.trimEnd()]),
+  Object.entries({
+    TELEMETRY_HUD,
+    TRACK_HUD,
+    MOTION_LAB,
+    ECS_LAB,
+    NEARBY,
+    ORBIT_CONSOLE,
+    TABBAR_WIDGETS,
+    GLASS_THEME,
+    THREE_BODY,
+  }).map(([name, code]) => [name, code.trimEnd()]),
 );
 
 const PRESETS = [

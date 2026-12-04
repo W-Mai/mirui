@@ -1,0 +1,177 @@
+#[model(export)]
+pub struct GlassState {
+    #[observe]
+    pub dark: bool,
+    #[observe]
+    pub tilt: Fixed,
+    #[observe]
+    pub blur: Fixed,
+}
+
+#[model]
+impl GlassState {
+    pub fn new() -> Self {
+        Self {
+            dark: true,
+            tilt: Fixed::from_int(14),
+            blur: Fixed::from_int(6),
+        }
+    }
+
+    pub fn set_dark(&mut self, dark: bool) {
+        self.dark = dark;
+    }
+
+    pub fn set_tilt(&mut self, v: Fixed) {
+        self.tilt = v.clamp(Fixed::from_int(-32), Fixed::from_int(32));
+    }
+
+    pub fn set_blur(&mut self, v: Fixed) {
+        self.blur = v.clamp(Fixed::ZERO, Fixed::from_int(16));
+    }
+}
+
+#[event]
+fn toggle_theme(state: model!(GlassState), theme: res!(Theme), commands: commands!()) {
+    if theme.id().as_str() == "dark" {
+        commands.set_theme("light");
+        state.set_dark(false);
+    } else {
+        commands.set_theme("dark");
+        state.set_dark(true);
+    }
+}
+
+#[component]
+struct TiltCard;
+
+#[component]
+struct FrostedPill;
+
+#[system(order = Animation, export)]
+fn sync_glass(
+    state: model!(GlassState),
+    theme: res!(Theme),
+    cards: query!(mut WidgetTransform3D; with TiltCard;),
+    pills: query!(mut BackgroundBlur; with FrostedPill;),
+) {
+    let is_dark = theme.id().as_str() == "dark";
+    if state.dark() != is_dark {
+        state.set_dark(is_dark);
+    }
+    let angle = state.tilt();
+    let radius = state.blur();
+    for xform in cards {
+        xform.0 = Transform3D::rotate_y_perspective(angle, Fixed::from_int(220));
+    }
+    for blur in pills {
+        blur.radius = radius;
+    }
+}
+
+#[install(export)]
+fn setup(app: &mut Setup<'_>, state: model!(GlassState)) {
+    app.add_system(sync_glass::system(state));
+}
+
+#[compose(export)]
+pub fn panel(state: model!(GlassState)) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            grow: 1,
+            padding: 14,
+            gap: 10,
+            bg_color: ColorToken::Surface,
+            border: (ColorToken::Outline, 1),
+            border_radius: 10
+        ) {
+            Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
+                Text (font_size: 13, text_color: ColorToken::OnSurface, "GLASS & 3D THEME")
+                Button (
+                    height: 26,
+                    padding: Padding::hv(10, 2),
+                    border_radius: 6,
+                    font_size: 10,
+                    ${ if state.dark() { "Switch Light" } else { "Switch Dark" } }
+                ) on Tap(toggle_theme::callback(state))
+            }
+            Stack (
+                width: Dimension::FULL,
+                grow: 1,
+                min_height: 118,
+                border_radius: 10,
+                bg_color: ColorToken::SurfaceVariant,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) {
+                View () [
+                    DropShadow::new(id("glass_card")).with_offset(0, 8).with_blur_radius(8).with_opacity(110),
+                    IgnoreHitTest,
+                ]
+                Column (
+                    id: "glass_card",
+                    frame: (184, 78),
+                    padding: 12,
+                    gap: 4,
+                    border_radius: 10,
+                    bg_color: ColorToken::Primary,
+                    justify: JustifyContent::FlexStart
+                ) [
+                    TiltCard,
+                    TransformOrigin::CENTRE,
+                    WidgetTransform3D(Transform3D::IDENTITY),
+                ] {
+                    Text (font_size: 13, text_color: ColorToken::OnPrimary, "MIRUI 3D CARD")
+                    Text (
+                        capacity: 32,
+                        font_size: 10,
+                        text_color: ColorToken::OnPrimary,
+                        ${ format_args!("Tilt {} deg · Blur {}px", state.tilt().to_int(), state.blur().to_int()) }
+                    )
+                }
+                Column (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    padding: 8,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::FlexEnd
+                ) [IgnoreHitTest] {
+                    Row (
+                        padding: Padding::hv(10, 4),
+                        border_radius: 8,
+                        border: (ColorToken::Outline, 1)
+                    ) [
+                        FrostedPill,
+                        BackgroundBlur::new(Fixed::from_int(6)),
+                        IgnoreHitTest,
+                    ] {
+                        Text (font_size: 10, text_color: ColorToken::OnSurface, "FROSTED GLASS")
+                    }
+                }
+            }
+            Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
+                Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "3D")
+                Slider (
+                    grow: 1,
+                    height: 18,
+                    min: Fixed::from_int(-32),
+                    max: Fixed::from_int(32),
+                    value: ${ state.tilt() }
+                ) on ValueChanged {
+                    state.set_tilt(event.new);
+                }
+                Text (font_size: 10, text_color: ColorToken::OnSurfaceVariant, "Blur")
+                Slider (
+                    grow: 1,
+                    height: 18,
+                    min: Fixed::ZERO,
+                    max: Fixed::from_int(16),
+                    value: ${ state.blur() }
+                ) on ValueChanged {
+                    state.set_blur(event.new);
+                }
+            }
+        }
+    }
+}
