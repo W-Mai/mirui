@@ -151,6 +151,7 @@ const fn type_desc(h: u64, t: &TypeDesc) -> u64 {
         TypeKind::Struct { shape, fields: f } => fields(byte(byte(h, 0), shape as u8), f),
         TypeKind::Enum { variants: v } => variants(byte(h, 1), v),
         TypeKind::Opaque { slots } => u16_(byte(h, 2), slots),
+        TypeKind::Packed { slots, fields: f } => fields(u16_(byte(h, 3), slots), f),
     }
 }
 

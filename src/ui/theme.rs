@@ -179,10 +179,13 @@ impl From<ColorToken> for Option<ThemedColor> {
 /// palette so an unbound token shows up immediately.
 const MISSING_TOKEN_FALLBACK: Color = Color::rgb(255, 0, 255);
 
+#[mirui::native(opaque)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ThemeId(Cow<'static, str>);
 
+#[mirui::native]
 impl ThemeId {
+    #[native(skip)]
     pub const fn new(value: &'static str) -> Self {
         Self(Cow::Borrowed(value))
     }
@@ -191,6 +194,7 @@ impl ThemeId {
         Self(Cow::Owned(value.into()))
     }
 
+    #[native(skip)]
     pub fn as_str(&self) -> &str {
         self.0.as_ref()
     }
@@ -278,6 +282,7 @@ impl ThemeInfo {
 ///   / placeholder text
 /// - `Success` / `Error`: state feedback
 /// - `Outline` / `Shadow`: borders / elevation
+#[mirui::native(opaque, resource)]
 #[derive(Clone, Debug)]
 pub struct Theme {
     info: ThemeInfo,
@@ -546,6 +551,7 @@ pub enum ThemeError {
 }
 
 #[derive(Clone, Debug)]
+#[mirui::native]
 pub enum ThemeSource {
     Theme(Theme),
     Id(ThemeId),
@@ -614,6 +620,7 @@ pub fn apply_theme(world: &mut World, source: impl Into<ThemeSource>) -> Result<
     set_theme(world, source)
 }
 
+#[mirui::native(name = "theme")]
 impl crate::ecs::commands::DeferredCommands<'_> {
     /// Queue a theme change after the current authored callback releases its
     /// short-lived reads.

@@ -1,5 +1,5 @@
 pub(crate) mod bounds;
-mod commands;
+pub(crate) mod commands;
 pub mod components;
 mod controller;
 mod motion;

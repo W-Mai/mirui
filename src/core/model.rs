@@ -6,7 +6,7 @@ use core::cell::{Cell, RefCell};
 
 use crate::ecs::world::WorldId;
 
-mod collection;
+pub(crate) mod collection;
 mod identity;
 mod list;
 mod map;

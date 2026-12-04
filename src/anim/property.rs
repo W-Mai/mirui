@@ -38,6 +38,7 @@ fn interpolate_int(from: i32, to: i32, t: Fixed) -> i64 {
     i64::from(from) + (delta + one / 2).div_euclid(one)
 }
 
+#[mirui::native]
 impl Animatable for Fixed {
     fn lerp(from: Self, to: Self, t: Fixed) -> Self {
         Fixed::from_bits(i32::lerp(from.to_bits(), to.to_bits(), t))
@@ -56,6 +57,7 @@ impl Animatable for i32 {
     }
 }
 
+#[mirui::native]
 impl Animatable for Color {
     fn lerp(from: Self, to: Self, t: Fixed) -> Self {
         Color::lerp(from, to, t)

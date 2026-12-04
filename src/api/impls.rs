@@ -1,0 +1,325 @@
+//! Slot codecs for language types and core `mirui` scalars.
+
+use alloc::string::String;
+
+use mirui_schema::api::TyRef;
+
+use super::abi::{ApiType, ApiValue, NativeAbi, NativeTrap};
+use crate::ecs::Entity;
+use crate::types::{Color, Fixed};
+
+fn bad<A: NativeAbi>(index: usize) -> A::Trap {
+    A::trap(NativeTrap::BadSlot(index))
+}
+
+macro_rules! scalar {
+    ($($t:ty => $ty:expr, $get:ident, $put:ident, |$v:ident| $to:expr, |$w:ident| $from:expr;)*) => {$(
+        impl ApiType for $t {
+            const TY: TyRef = $ty;
+            const SLOTS: usize = 1;
+        }
+        impl ApiValue for $t {
+            #[inline]
+            fn read<A: NativeAbi>(
+                _cx: &mut A::Cx<'_>,
+                slots: &[A::Slot],
+                base: usize,
+            ) -> Result<Self, A::Trap> {
+                let $w = A::$get(slots[0]).ok_or_else(|| bad::<A>(base))?;
+                Ok($from)
+            }
+            #[inline]
+            fn write<A: NativeAbi>(
+                self,
+                _cx: &mut A::Cx<'_>,
+                out: &mut [A::Slot],
+            ) -> Result<(), A::Trap> {
+                let $v = self;
+                out[0] = A::$put($to);
+                Ok(())
+            }
+        }
+    )*};
+}
+
+scalar! {
+    bool => TyRef::Bool, get_bool, put_bool, |v| v, |w| w;
+    i8 => TyRef::I8, get_i32, put_i32, |v| i32::from(v), |w| w as i8;
+    i16 => TyRef::I16, get_i32, put_i32, |v| i32::from(v), |w| w as i16;
+    i32 => TyRef::I32, get_i32, put_i32, |v| v, |w| w;
+    isize => TyRef::Isize, get_i32, put_i32, |v| v as i32, |w| w as isize;
+    u8 => TyRef::U8, get_u32, put_u32, |v| u32::from(v), |w| w as u8;
+    u16 => TyRef::U16, get_u32, put_u32, |v| u32::from(v), |w| w as u16;
+    u32 => TyRef::U32, get_u32, put_u32, |v| v, |w| w;
+    usize => TyRef::Usize, get_u32, put_u32, |v| v as u32, |w| w as usize;
+    f32 => TyRef::F32, get_f32, put_f32, |v| v, |w| w;
+    char => TyRef::Char, get_char, put_char, |v| v, |w| w;
+    Fixed => TyRef::Named(mirui_schema::api::TypePath::new("mirui", "Fixed")), get_fixed, put_fixed, |v| v, |w| w;
+    Color => TyRef::Named(mirui_schema::api::TypePath::new("mirui", "Color")), get_color, put_color, |v| v, |w| w;
+    Entity => TyRef::Named(mirui_schema::api::TypePath::new("mirui", "Entity")), get_entity, put_entity, |v| v, |w| w;
+}
+
+macro_rules! wide {
+    ($($t:ty => $ty:ident, |$v:ident| $to:expr, |$w:ident| $from:expr;)*) => {$(
+        impl ApiType for $t {
+            const TY: TyRef = TyRef::$ty;
+            const SLOTS: usize = 2;
+        }
+        impl ApiValue for $t {
+            fn read<A: NativeAbi>(
+                _cx: &mut A::Cx<'_>,
+                slots: &[A::Slot],
+                base: usize,
+            ) -> Result<Self, A::Trap> {
+                let lo = A::get_u32(slots[0]).ok_or_else(|| bad::<A>(base))?;
+                let hi = A::get_u32(slots[1]).ok_or_else(|| bad::<A>(base + 1))?;
+                let $w = (u64::from(hi) << 32) | u64::from(lo);
+                Ok($from)
+            }
+            fn write<A: NativeAbi>(
+                self,
+                _cx: &mut A::Cx<'_>,
+                out: &mut [A::Slot],
+            ) -> Result<(), A::Trap> {
+                let $v = self;
+                let bits: u64 = $to;
+                out[0] = A::put_u32(bits as u32);
+                out[1] = A::put_u32((bits >> 32) as u32);
+                Ok(())
+            }
+        }
+    )*};
+}
+
+wide! {
+    u64 => U64, |v| v, |w| w;
+    i64 => I64, |v| v as u64, |w| w as i64;
+    f64 => F64, |v| v.to_bits(), |w| f64::from_bits(w);
+}
+
+impl ApiType for () {
+    const TY: TyRef = TyRef::Unit;
+    const SLOTS: usize = 0;
+}
+
+impl ApiValue for () {
+    fn read<A: NativeAbi>(_: &mut A::Cx<'_>, _: &[A::Slot], _: usize) -> Result<Self, A::Trap> {
+        Ok(())
+    }
+    fn write<A: NativeAbi>(self, _: &mut A::Cx<'_>, _: &mut [A::Slot]) -> Result<(), A::Trap> {
+        Ok(())
+    }
+}
+
+impl ApiType for String {
+    const TY: TyRef = TyRef::String;
+    const SLOTS: usize = 1;
+}
+
+impl ApiValue for String {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        _base: usize,
+    ) -> Result<Self, A::Trap> {
+        A::get_str(cx, slots[0]).map(String::from)
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        out[0] = A::put_str(cx, &self)?;
+        Ok(())
+    }
+}
+
+impl ApiType for &str {
+    const TY: TyRef = TyRef::Str;
+    const SLOTS: usize = 1;
+}
+
+impl<T: ApiType> ApiType for Option<T> {
+    const TY: TyRef = TyRef::Option(&T::TY);
+    const SLOTS: usize = 1 + T::SLOTS;
+}
+
+impl<T: ApiValue> ApiValue for Option<T> {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        match A::get_u32(slots[0]) {
+            Some(0) => Ok(None),
+            Some(1) => T::read::<A>(cx, &slots[1..], base + 1).map(Some),
+            _ => Err(bad::<A>(base)),
+        }
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        match self {
+            None => {
+                out[0] = A::put_u32(0);
+                out[1..].fill(A::Slot::default());
+                Ok(())
+            }
+            Some(v) => {
+                out[0] = A::put_u32(1);
+                v.write::<A>(cx, &mut out[1..])
+            }
+        }
+    }
+}
+
+impl<T: ApiType, E: ApiType> ApiType for Result<T, E> {
+    const TY: TyRef = TyRef::Result(&T::TY, &E::TY);
+    const SLOTS: usize = 1 + if T::SLOTS > E::SLOTS {
+        T::SLOTS
+    } else {
+        E::SLOTS
+    };
+}
+
+impl<T: ApiValue, E: ApiValue> ApiValue for Result<T, E> {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        match A::get_u32(slots[0]) {
+            Some(0) => T::read::<A>(cx, &slots[1..1 + T::SLOTS], base + 1).map(Ok),
+            Some(1) => E::read::<A>(cx, &slots[1..1 + E::SLOTS], base + 1).map(Err),
+            _ => Err(bad::<A>(base)),
+        }
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        out[1..].fill(A::Slot::default());
+        match self {
+            Ok(v) => {
+                out[0] = A::put_u32(0);
+                v.write::<A>(cx, &mut out[1..1 + T::SLOTS])
+            }
+            Err(e) => {
+                out[0] = A::put_u32(1);
+                e.write::<A>(cx, &mut out[1..1 + E::SLOTS])
+            }
+        }
+    }
+}
+
+impl<T: ApiType, const N: usize> ApiType for [T; N] {
+    const TY: TyRef = TyRef::Array(&T::TY, N as u32);
+    const SLOTS: usize = N * T::SLOTS;
+}
+
+impl<T: ApiValue, const N: usize> ApiValue for [T; N] {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        let mut error = None;
+        let values: [Option<T>; N] = core::array::from_fn(|i| {
+            if error.is_some() {
+                return None;
+            }
+            let at = i * T::SLOTS;
+            match T::read::<A>(cx, &slots[at..at + T::SLOTS], base + at) {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    error = Some(e);
+                    None
+                }
+            }
+        });
+        if let Some(e) = error {
+            return Err(e);
+        }
+        Ok(values.map(|v| v.expect("every element decoded")))
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        for (i, v) in self.into_iter().enumerate() {
+            let at = i * T::SLOTS;
+            v.write::<A>(cx, &mut out[at..at + T::SLOTS])?;
+        }
+        Ok(())
+    }
+}
+
+macro_rules! tuple {
+    ($(($($n:ident $i:tt),+))*) => {$(
+        impl<$($n: ApiType),+> ApiType for ($($n,)+) {
+            const TY: TyRef = TyRef::Tuple(&[$($n::TY),+]);
+            const SLOTS: usize = 0 $(+ $n::SLOTS)+;
+        }
+        impl<$($n: ApiValue),+> ApiValue for ($($n,)+) {
+            fn read<A: NativeAbi>(
+                cx: &mut A::Cx<'_>,
+                slots: &[A::Slot],
+                base: usize,
+            ) -> Result<Self, A::Trap> {
+                let mut at = 0;
+                Ok(($({
+                    let v = $n::read::<A>(cx, &slots[at..at + $n::SLOTS], base + at)?;
+                    at += $n::SLOTS;
+                    let _ = at;
+                    v
+                },)+))
+            }
+            fn write<A: NativeAbi>(
+                self,
+                cx: &mut A::Cx<'_>,
+                out: &mut [A::Slot],
+            ) -> Result<(), A::Trap> {
+                let mut at = 0;
+                $(
+                    self.$i.write::<A>(cx, &mut out[at..at + $n::SLOTS])?;
+                    at += $n::SLOTS;
+                )+
+                let _ = at;
+                Ok(())
+            }
+        }
+    )*};
+}
+
+tuple! {
+    (T0 0, T1 1)
+    (T0 0, T1 1, T2 2)
+    (T0 0, T1 1, T2 2, T3 3)
+}
+
+impl<T: ApiType, const N: usize> ApiType for crate::core::BoundedVec<T, N> {
+    const TY: TyRef = TyRef::BoundedVec(&T::TY, N as u32);
+    const SLOTS: usize = 1 + N * T::SLOTS;
+}
+
+impl<T: ApiValue, const N: usize> ApiValue for crate::core::BoundedVec<T, N> {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        let len = A::get_u32(slots[0]).ok_or_else(|| bad::<A>(base))? as usize;
+        if len > N {
+            return Err(bad::<A>(base));
+        }
+        let mut out = Self::new();
+        for i in 0..len {
+            let at = 1 + i * T::SLOTS;
+            let value = T::read::<A>(cx, &slots[at..at + T::SLOTS], base + at)?;
+            if out.push(value).is_err() {
+                return Err(bad::<A>(base));
+            }
+        }
+        Ok(out)
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        out.fill(A::Slot::default());
+        out[0] = A::put_u32(self.len() as u32);
+        let mut this = self;
+        let len = this.len();
+        for i in (0..len).rev() {
+            let value = this.pop().expect("length checked");
+            let at = 1 + i * T::SLOTS;
+            value.write::<A>(cx, &mut out[at..at + T::SLOTS])?;
+        }
+        Ok(())
+    }
+}

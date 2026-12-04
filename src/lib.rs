@@ -96,6 +96,7 @@ mod test_support;
 extern crate self as mirui;
 
 pub mod anim;
+pub mod api;
 pub mod app;
 #[cfg(feature = "audio")]
 pub mod audio;
@@ -109,6 +110,13 @@ pub mod types;
 pub mod ui;
 
 pub use mirui_schema as schema;
+
+/// Native API annotation: emits a description fragment and VM thunks.
+#[doc(hidden)]
+pub use mirui_macros::{native, native_manifest};
+
+#[doc(hidden)]
+pub extern crate alloc as __alloc;
 
 /// Runtime types used only by generated authoring macros.
 #[cfg(feature = "persistence")]

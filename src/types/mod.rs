@@ -17,12 +17,14 @@ pub use transform::{Transform, TransformClass};
 pub use transform_3d::Transform3D;
 pub use viewport::Viewport;
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Point {
     pub x: Fixed,
     pub y: Fixed,
 }
 
+#[mirui::native]
 impl Point {
     pub const ZERO: Self = Self {
         x: Fixed::ZERO,
@@ -49,6 +51,7 @@ impl Point {
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rect {
     pub x: Fixed,
@@ -57,6 +60,7 @@ pub struct Rect {
     pub h: Fixed,
 }
 
+#[mirui::native]
 impl Rect {
     pub const ZERO: Self = Self {
         x: Fixed::ZERO,
@@ -165,6 +169,7 @@ impl Rect {
     }
 }
 
+#[mirui::native(packed)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Color {
     pub r: u8,
@@ -173,6 +178,7 @@ pub struct Color {
     pub a: u8,
 }
 
+#[mirui::native]
 impl Color {
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }

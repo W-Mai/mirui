@@ -1,0 +1,118 @@
+use core::any::Any;
+
+use mirui_schema::api::TyRef;
+
+use crate::__macro_support::DeferredCommands;
+use crate::ecs::{Entity, World};
+use crate::types::{Color, Fixed};
+
+/// Trap reasons raised by generated thunks and slot codecs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeTrap {
+    /// Argument slot `index` does not hold the needed value kind.
+    BadSlot(usize),
+    /// Argument or result slot count differs from the signature.
+    SlotCount {
+        expected: usize,
+        got: usize,
+    },
+    MissingResource,
+    MissingComponent,
+    InvalidHandle,
+    OutOfBounds,
+    DivideByZero,
+    Unwrap,
+    Native(u16),
+}
+
+/// Concrete slot, context and trap types supplied by a VM.
+///
+/// Generated thunks are generic over this trait so that a crate below the
+/// VM (such as `mirui` itself) can describe and bind its API.
+pub trait NativeAbi: Sized + 'static {
+    type Cx<'w>;
+    type Slot: Copy + Default;
+    type Trap;
+
+    fn trap(trap: NativeTrap) -> Self::Trap;
+
+    fn put_bool(value: bool) -> Self::Slot;
+    fn get_bool(slot: Self::Slot) -> Option<bool>;
+    fn put_i32(value: i32) -> Self::Slot;
+    fn get_i32(slot: Self::Slot) -> Option<i32>;
+    fn put_u32(value: u32) -> Self::Slot;
+    fn get_u32(slot: Self::Slot) -> Option<u32>;
+    fn put_f32(value: f32) -> Self::Slot;
+    fn get_f32(slot: Self::Slot) -> Option<f32>;
+    fn put_char(value: char) -> Self::Slot;
+    fn get_char(slot: Self::Slot) -> Option<char>;
+    fn put_fixed(value: Fixed) -> Self::Slot;
+    fn get_fixed(slot: Self::Slot) -> Option<Fixed>;
+    fn put_color(value: Color) -> Self::Slot;
+    fn get_color(slot: Self::Slot) -> Option<Color>;
+    fn put_entity(value: Entity) -> Self::Slot;
+    fn get_entity(slot: Self::Slot) -> Option<Entity>;
+
+    fn get_str<'c>(cx: &'c mut Self::Cx<'_>, slot: Self::Slot) -> Result<&'c str, Self::Trap>;
+    fn put_str(cx: &mut Self::Cx<'_>, value: &str) -> Result<Self::Slot, Self::Trap>;
+    /// Clone the native object an opaque handle slot refers to.
+    fn get_handle<T: Clone + 'static>(
+        cx: &mut Self::Cx<'_>,
+        slot: Self::Slot,
+    ) -> Result<T, Self::Trap>;
+    /// Store a native object and return its opaque handle slot.
+    fn put_handle<T: 'static>(cx: &mut Self::Cx<'_>, value: T) -> Result<Self::Slot, Self::Trap>;
+
+    fn world<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c World, Self::Trap>;
+    fn world_mut<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c mut World, Self::Trap>;
+    fn commands<'c, 'w>(
+        cx: &'c mut Self::Cx<'w>,
+    ) -> Result<&'c mut DeferredCommands<'w>, Self::Trap>;
+    fn entity(cx: &Self::Cx<'_>) -> Result<Entity, Self::Trap>;
+    fn event<'w>(cx: &Self::Cx<'w>) -> Result<&'w dyn Any, Self::Trap>;
+}
+
+/// A type usable in a described signature.
+pub trait ApiType {
+    const TY: TyRef;
+    /// Slot width (see the module docs for the layout).
+    const SLOTS: usize;
+}
+
+/// Slot codec for a type passed by value across the native call boundary.
+pub trait ApiValue: ApiType + Sized {
+    /// Decode from exactly [`ApiType::SLOTS`] slots; `base` is the index of
+    /// `slots[0]` in the argument list, for trap reports.
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap>;
+
+    /// Encode into exactly [`ApiType::SLOTS`] slots.
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap>;
+}
+
+/// Thunk generated for one callable entry.
+pub type Thunk<A> = for<'w> fn(
+    &mut <A as NativeAbi>::Cx<'w>,
+    &[<A as NativeAbi>::Slot],
+    &mut [<A as NativeAbi>::Slot],
+) -> Result<(), <A as NativeAbi>::Trap>;
+
+/// What one annotated item contributes to its crate's description: a
+/// description entry and its thunks in callable order.
+pub trait NativeFragment {
+    type Desc: Copy + 'static;
+    const DESC: Self::Desc;
+    fn thunks<A: NativeAbi>() -> &'static [Thunk<A>];
+}
+
+#[doc(hidden)]
+pub fn check_slots<A: NativeAbi>(expected: usize, got: usize) -> Result<(), A::Trap> {
+    if expected == got {
+        Ok(())
+    } else {
+        Err(A::trap(NativeTrap::SlotCount { expected, got }))
+    }
+}

@@ -1115,6 +1115,7 @@ struct SignalInner<T> {
     subscribers: Vec<OwnedSubscriber>,
 }
 
+#[mirui::native(opaque)]
 pub struct Signal<T: 'static> {
     inner: Rc<RefCell<SignalInner<T>>>,
 }
@@ -1168,6 +1169,7 @@ impl<T: 'static> Drop for Signal<T> {
     }
 }
 
+#[mirui::native]
 impl<T: 'static> Signal<T> {
     pub(crate) fn downgrade(&self) -> WeakSignal<T> {
         WeakSignal(Rc::downgrade(&self.inner))
@@ -1295,6 +1297,7 @@ impl<T: 'static> Signal<T> {
         self.inner.borrow().value.clone()
     }
 
+    #[native(skip)]
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         self.track();
         f(&self.inner.borrow().value)
@@ -1308,6 +1311,7 @@ impl<T: 'static> Signal<T> {
         self.notify();
     }
 
+    #[native(skip)]
     pub fn update(&self, f: impl FnOnce(&mut T)) {
         {
             let mut inner = self.inner.borrow_mut();

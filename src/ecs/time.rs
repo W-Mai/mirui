@@ -1,5 +1,6 @@
 /// Delta time in integer milliseconds — avoids floating point in
 /// animation hot paths on targets without an FPU.
+#[mirui::native(resource)]
 #[derive(Clone, Copy)]
 pub struct DeltaTimeMs(pub u16);
 

@@ -147,6 +147,12 @@ pub enum TypeKind {
     Opaque {
         slots: u16,
     },
+    /// Value packed into `slots` slots (`Color`); fields are read and
+    /// written through the `field` / `set_field` callables of its impl.
+    Packed {
+        slots: u16,
+        fields: &'static [FieldDesc],
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

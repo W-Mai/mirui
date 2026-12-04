@@ -49,6 +49,8 @@ pub enum CallableRef {
     },
     /// Inserts a component value; arguments are the entity and the value.
     ComponentInsert(&'static ComponentDesc),
+    /// Removes the component; argument is the entity.
+    ComponentRemove(&'static ComponentDesc),
     /// Reads a field of the exported model instance.
     ModelGet {
         model: &'static ModelDesc,
@@ -107,7 +109,10 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
                     .iter()
                     .map(move |item| CallableRef::ComponentBuilder { component, item }),
             )
-            .chain(core::iter::once(CallableRef::ComponentInsert(component)))
+            .chain([
+                CallableRef::ComponentInsert(component),
+                CallableRef::ComponentRemove(component),
+            ])
     });
     let models = d.models.iter().flat_map(|model| {
         model

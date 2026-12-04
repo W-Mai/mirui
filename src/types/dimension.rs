@@ -1,6 +1,7 @@
 use super::Fixed;
 
 /// Dimension specification for layout properties.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Dimension {
     /// Fixed pixel value
@@ -14,6 +15,7 @@ pub enum Dimension {
     Content,
 }
 
+#[mirui::native]
 impl Dimension {
     /// Zero pixels (`Dimension::px(0)`).
     pub const ZERO: Self = Self::px(0);

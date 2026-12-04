@@ -27,12 +27,14 @@ use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 /// use mirui::types::Fixed;
 /// let value = Fixed::ONE.0;
 /// ```
+#[mirui::native(scalar)]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Fixed(i32);
 
 const FRAC_BITS: i32 = 8;
 const SCALE: i32 = 1 << FRAC_BITS; // 256
 
+#[mirui::native]
 impl Fixed {
     pub const ZERO: Self = Self(0);
     pub const HALF: Self = Self(SCALE / 2);
@@ -314,6 +316,7 @@ fn atan2_rad(y: Fixed, x: Fixed) -> Fixed {
     }
 }
 
+#[mirui::native]
 impl Add for Fixed {
     type Output = Self;
     #[inline]
@@ -329,6 +332,7 @@ impl AddAssign for Fixed {
     }
 }
 
+#[mirui::native]
 impl Sub for Fixed {
     type Output = Self;
     #[inline]
@@ -344,6 +348,7 @@ impl SubAssign for Fixed {
     }
 }
 
+#[mirui::native]
 impl Mul for Fixed {
     type Output = Self;
     #[inline]
@@ -353,6 +358,7 @@ impl Mul for Fixed {
     }
 }
 
+#[mirui::native]
 impl Div for Fixed {
     type Output = Self;
     #[inline]
@@ -373,6 +379,7 @@ fn native_fixed_quotient(numerator: i32, denominator: i32) -> Option<i32> {
     numerator.checked_mul(SCALE)?.checked_div(denominator)
 }
 
+#[mirui::native]
 impl Neg for Fixed {
     type Output = Self;
     #[inline]

@@ -39,6 +39,7 @@ impl TouchAction {
 }
 
 /// Scroll offset component — any widget with this becomes scrollable
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScrollOffset {
     pub x: Fixed,

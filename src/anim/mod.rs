@@ -1,5 +1,5 @@
 pub mod ease;
-mod property;
+pub(crate) mod property;
 pub use mirui_schema::anim::AnimSlot;
 pub use property::*;
 

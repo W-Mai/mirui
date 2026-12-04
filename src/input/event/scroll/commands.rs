@@ -12,6 +12,7 @@ use super::{ScrollAxis, ScrollConfig, ScrollOffset};
 mod animation;
 
 /// A widget to reveal through its scrollable ancestors.
+#[mirui::native]
 #[derive(Clone, Copy, Debug)]
 pub enum ScrollTarget {
     Node(Entity),
@@ -37,6 +38,7 @@ impl From<Entity> for ScrollTarget {
 }
 
 /// A content position or descendant to align inside a scroll container.
+#[mirui::native]
 #[derive(Clone, Copy, Debug)]
 pub enum ScrollPosition {
     Offset(ScrollOffset),
@@ -67,6 +69,7 @@ impl From<ScrollOffset> for ScrollPosition {
     }
 }
 
+#[mirui::native(name = "scroll")]
 impl DeferredCommands<'_> {
     /// Reveal a widget with the smallest movement of its scrollable ancestors.
     pub fn scroll_into(&mut self, target: impl Into<ScrollTarget>) {

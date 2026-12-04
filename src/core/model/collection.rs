@@ -2,6 +2,7 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 /// Stable identity of a member, independent of its position or business key.
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ModelItemId {
     pub(super) collection: u64,

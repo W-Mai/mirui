@@ -118,6 +118,7 @@ pub struct ModuleRegistry {
     /// Exported `.mirx` compose entries indexed by `(module_namespace, export_name, provider)`.
     module_composes: Vec<(String, String, ModuleId)>,
     extensions: Vec<&'static ExtensionSchema>,
+    natives: crate::native::NativeRegistry,
 }
 
 impl ModuleRegistry {
@@ -319,5 +320,18 @@ impl ModuleRegistry {
 
     pub fn extensions(&self) -> &[&'static ExtensionSchema] {
         &self.extensions
+    }
+
+    /// Register a crate's `#[mirui::native]` description and thunks.
+    pub fn register_native<N: mirui::api::NativeApi>(
+        &mut self,
+    ) -> Result<(), crate::native::NativeLinkError> {
+        self.natives.register::<N>()
+    }
+
+    /// Registered native descriptions and thunks; also the compiler-facing
+    /// [`mirui::api::ApiCatalog`].
+    pub fn natives(&self) -> &crate::native::NativeRegistry {
+        &self.natives
     }
 }

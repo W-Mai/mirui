@@ -3,6 +3,7 @@ use crate::ecs::{Entity, World};
 
 use super::{Children, IdMap, NamedId, Parent, WidgetRoot};
 
+#[mirui::native(name = "retirement")]
 impl DeferredCommands<'_> {
     /// Delete the target and its attached descendants after the callback returns. An active App root and its ancestors cannot be deleted.
     #[doc(hidden)]

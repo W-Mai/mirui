@@ -37,6 +37,7 @@ use syn::parse_macro_input;
 
 mod model_attr;
 mod module_attr;
+mod native_attr;
 mod system_attr;
 mod timer_attr;
 
@@ -452,3 +453,20 @@ pub fn install(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[cfg(test)]
 #[path = "../tests/unit/ui_expansion_snapshot.rs"]
 mod ui_expansion_snapshot;
+
+/// Describe a native type, impl block, function, resource, event, widget,
+/// component, exported model or exported compose for dynamic modules and
+/// generate its VM thunks.
+#[doc(hidden)]
+#[proc_macro_attribute]
+pub fn native(attr: TokenStream, item: TokenStream) -> TokenStream {
+    native_attr::expand(attr.into(), item.into()).into()
+}
+
+/// Collect the `#[native]` fragments of one crate into its API description
+/// and thunk table.
+#[doc(hidden)]
+#[proc_macro]
+pub fn native_manifest(input: TokenStream) -> TokenStream {
+    native_attr::expand_manifest(input.into()).into()
+}
