@@ -243,3 +243,42 @@ fn compose_parameters_accept_only_model_and_prop_roles() {
         );
     }
 }
+
+/// A native custom component takes these names as its own fields.
+#[test]
+fn extension_widgets_keep_properties_named_like_widget_style_fields() {
+    use mirui_schema::extension::{ExtensionPropDesc, ExtensionSchema, ExtensionWidgetDesc};
+    use mirui_schema::prop::PropValueKind;
+    use mirui_schema::widget::DefaultDirection;
+
+    const fn prop(local_id: u16, attr_name: &'static str) -> ExtensionPropDesc {
+        ExtensionPropDesc {
+            local_id,
+            attr_name,
+            value_kind: PropValueKind::U32,
+            supports_reactive: false,
+            supports_responsive: false,
+        }
+    }
+    static PROPS: &[ExtensionPropDesc] = &[prop(1, "normal_color"), prop(2, "line_height")];
+    static WIDGETS: &[ExtensionWidgetDesc] = &[ExtensionWidgetDesc {
+        local_id: 1,
+        name: "Gauge",
+        primary_attr: None,
+        default_direction: DefaultDirection::Row,
+        greedy_viewport: false,
+        props: PROPS,
+        events: &[],
+    }];
+    static EXTENSION: ExtensionSchema = ExtensionSchema {
+        enchants: &[],
+        namespace: "meter",
+        version: 1,
+        widgets: WIDGETS,
+    };
+
+    Compiler::new()
+        .with_extension(&EXTENSION)
+        .compile_str(&module("Gauge (normal_color: 1, line_height: 2)"))
+        .unwrap();
+}
