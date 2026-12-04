@@ -164,12 +164,7 @@ fn native_and_vm_advance_render_and_retire_together() {
 
 #[test]
 fn compiler_rejects_vm_only_animation_syntax() {
-    for role in [
-        "res!(DeltaTimeMs)",
-        "query!(Style)",
-        "model!(mut Counter)",
-        "i32",
-    ] {
+    for role in ["res!(DeltaTimeMs)", "query!(Style)", "i32"] {
         let source = format!(
             "#[animate(component = Pulse, export)] fn pulse(value: motion!(), other: {role}) {{}}"
         );

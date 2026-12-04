@@ -124,13 +124,13 @@ const LIFECYCLE: &str = r#"
     }
 
     #[system]
-    fn private_system(c: model!(mut Count)) { c.add(1000); }
+    fn private_system(c: model!(Count)) { c.add(1000); }
 
     #[timer(every = 1)]
-    fn private_timer(c: model!(mut Count)) { c.add(1000); }
+    fn private_timer(c: model!(Count)) { c.add(1000); }
 
     #[system(export)]
-    fn update(c: model!(mut Count), amount: i32, q: query!(Entity, Spin), cmd: commands!()) {
+    fn update(c: model!(Count), amount: i32, q: query!(Entity, Spin), cmd: commands!()) {
         for (e, _) in q {
             c.add(amount);
             cmd.insert(e, Hidden);
@@ -138,7 +138,7 @@ const LIFECYCLE: &str = r#"
     }
 
     #[timer(every = 1, export)]
-    fn timer(c: model!(mut Count), amount: i32, q: query!(mut Spin), e: entity!()) {
+    fn timer(c: model!(Count), amount: i32, q: query!(mut Spin), e: entity!()) {
         for mut row in q.iter_mut() {
             row.speed += Fixed::ONE;
         }
@@ -324,7 +324,7 @@ fn enum_arguments_rebind_when_the_enum_id_moves_and_reject_changed_variants() {
             fn add(&mut self, amount: i32) { self.n += amount; }
         }
         #[system(export)]
-        fn count(c: model!(mut Count), mode: Mode, enabled: bool, amount: i32) {
+        fn count(c: model!(Count), mode: Mode, enabled: bool, amount: i32) {
             if enabled && mode == Mode::Active { c.add(amount); }
         }
     "#;
@@ -480,13 +480,13 @@ fn install_handle_tuples_capture_install_arguments() {
             fn add(&mut self, value: i32) { self.n += value; }
         }
         #[system]
-        fn add(count: model!(mut Count), amount: i32) { count.add(amount); }
+        fn add(count: model!(Count), amount: i32) { count.add(amount); }
         #[install(export)]
-        fn setup(app: &mut Setup<'_>, count: model!(mut Count), amount: i32) {
+        fn setup(app: &mut Setup<'_>, count: model!(Count), amount: i32) {
             app.add_system(add::system(count.clone(), amount));
         }
         #[install(export)]
-        fn custom(app: &mut Setup<'_>, count: model!(mut Count), amount: i32) {
+        fn custom(app: &mut Setup<'_>, count: model!(Count), amount: i32) {
             app.add_system(add::system(count.clone(), amount));
         }
     "#,
@@ -507,7 +507,7 @@ fn module_handle_binds_live_exports_mounts_and_widgets() {
         LIFECYCLE.replace("fn panel()", "fn panel(_unused: i32)"),
         r#"
         #[install(export)]
-        fn custom(app: &mut Setup<'_>, c: model!(mut Count)) {
+        fn custom(app: &mut Setup<'_>, c: model!(Count)) {
             app.add_system(private_system::system(c.clone()));
         }
     "#
@@ -542,7 +542,7 @@ fn module_handle_binds_live_exports_mounts_and_widgets() {
         "{source}\n{}",
         r#"
         #[system(export)]
-        fn new_export(c: model!(mut Count)) { c.add(50); }
+        fn new_export(c: model!(Count)) { c.add(50); }
     "#
     );
     app.reload_module(&hud, &compile(&source)).unwrap();
@@ -571,7 +571,7 @@ fn module_handle_validates_host_model_capture_before_first_bind() {
     let module = compile(
         r#"
         #[system(export)]
-        fn track(host: model!(mut HostAudio), gain: i32) {
+        fn track(host: model!(HostAudio), gain: i32) {
             host.set_gain(gain);
         }
     "#,

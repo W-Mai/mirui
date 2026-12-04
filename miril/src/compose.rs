@@ -266,7 +266,6 @@ fn query_items_span(items: &[QueryItemIr]) -> Span {
 pub enum ComposeParamKind {
     Plain(Type),
     ModelRead(Type),
-    ModelMut(Type),
     ModelOptional(Type),
     ResourceRead(Type),
     ResourceMut(Type),
@@ -337,11 +336,10 @@ pub fn parse_role_type(ty: &Type) -> syn::Result<ComposeParamKind> {
             let mut iter = tokens.into_iter().peekable();
             let mode = iter.peek().map(ToString::to_string);
             match mode.as_deref() {
-                Some("mut") => {
-                    iter.next();
-                    let inner: Type = syn::parse2(iter.collect())?;
-                    Ok(ComposeParamKind::ModelMut(inner))
-                }
+                Some("mut") => Err(syn::Error::new_spanned(
+                    mac,
+                    "`model!(mut T)` is not a role; declare `model!(T)`",
+                )),
                 Some("optional") => {
                     iter.next();
                     let inner: Type = syn::parse2(iter.collect())?;

@@ -117,9 +117,7 @@ pub(super) fn installation_params(
     params.iter().filter(|param| {
         matches!(
             param.kind,
-            ComposeParamKind::Plain(_)
-                | ComposeParamKind::ModelRead(_)
-                | ComposeParamKind::ModelMut(_)
+            ComposeParamKind::Plain(_) | ComposeParamKind::ModelRead(_)
         )
     })
 }
@@ -552,12 +550,6 @@ impl FnCompiler<'_> {
                 return self.resource_field(id, &path).map(Some);
             }
         }
-        if let Expr::Macro(mac) = base
-            && mac.mac.path.is_ident("res")
-        {
-            let id = self.parse_resource_macro(mac)?;
-            return self.resource_field(id, &path).map(Some);
-        }
         if let Some(value) = self.compile_query_unwrap(base)? {
             let [Some(item)] = value.items.as_slice() else {
                 return Err(invalid(
@@ -585,22 +577,6 @@ impl FnCompiler<'_> {
         ) {
             return Err(invalid(format!("resource has no field `{path}`")));
         }
-        Ok(self.resource_value(id))
-    }
-
-    pub(super) fn parse_resource_macro(
-        &self,
-        mac: &syn::ExprMacro,
-    ) -> Result<BuiltinResId, CompileError> {
-        let ty: Type = syn::parse2(mac.mac.tokens.clone()).map_err(|e| invalid(e.to_string()))?;
-        BuiltinResId::named(&type_short_name(&ty)).ok_or_else(|| invalid("unknown VM resource"))
-    }
-
-    pub(super) fn compile_resource_macro(
-        &mut self,
-        mac: &syn::ExprMacro,
-    ) -> Result<ExprTy, CompileError> {
-        let id = self.parse_resource_macro(mac)?;
         Ok(self.resource_value(id))
     }
 
@@ -1295,7 +1271,7 @@ impl super::Lowerer {
             .filter_map(|param| {
                 let ty = match &param.kind {
                     ComposeParamKind::Plain(ty) => type_short_name(ty),
-                    ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty)
+                    ComposeParamKind::ModelRead(ty)
                         if !self.models.contains_key(&type_short_name(ty)) =>
                     {
                         String::from("Val")
@@ -1436,7 +1412,7 @@ impl super::Lowerer {
                 )));
             }
             match &param.kind {
-                ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty) => {
+                ComposeParamKind::ModelRead(ty) => {
                     let model_name = type_short_name(ty);
                     let binding = if let Some(model) = fc.lowerer.models.get(&model_name) {
                         desc.init_param_types[i] = INIT_MODEL_SLOT;
@@ -1652,7 +1628,7 @@ impl FnCompiler<'_> {
         param: &ComposeParamIr,
     ) -> Result<ExprTy, CompileError> {
         match &param.kind {
-            ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty) => {
+            ComposeParamKind::ModelRead(ty) => {
                 let source = match arg {
                     Expr::MethodCall(call) if call.method == "clone" && call.args.is_empty() => {
                         call.receiver.as_ref()

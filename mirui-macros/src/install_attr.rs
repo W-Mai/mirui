@@ -41,8 +41,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
         );
         let attrs = crate::function_attrs::cfg_attrs(&parameter.attrs);
         match miril::compose::parse_role_type(&parameter.ty)? {
-            miril::compose::ComposeParamKind::ModelRead(ty)
-            | miril::compose::ComposeParamKind::ModelMut(ty) => {
+            miril::compose::ComposeParamKind::ModelRead(ty) => {
                 *parameter.ty = parse_quote!(<#ty as ::mirui::core::model::BindType>::Shared);
                 checks.push(quote!(#(#attrs)* setup.__assert_binding(&#name);));
             }

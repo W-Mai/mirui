@@ -602,7 +602,7 @@ prop_table! {
         supports_responsive: false,
     },
     ImageCompositeMode => {
-        attr_name: "composite_mode",
+        attr_name: "composite",
         widgets: &["Image"],
         value_kind: PropValueKind::U32,
         effect_role: Display,

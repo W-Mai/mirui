@@ -1506,16 +1506,11 @@ impl VmRuntime {
         if prop == PropId::ImageSource {
             let name = resolve_str_val(module_id, val, view, &self.scratch, &self.string_slots)?;
             if let Some(path) = self.find_vector_asset_for(Some(module_id), name) {
-                if let Some(icon) = world.get_mut::<Icon>(entity) {
-                    icon.path = path.clone();
-                    world.invalidate_visual(entity);
-                } else {
-                    apply_to_world::<prop::ImageSource>(
-                        world,
-                        entity,
-                        ImageSource::Vector(path.clone()),
-                    );
-                }
+                apply_to_world::<prop::ImageSource>(
+                    world,
+                    entity,
+                    ImageSource::Vector(path.clone()),
+                );
                 return Ok(());
             }
         }

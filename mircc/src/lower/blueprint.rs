@@ -42,7 +42,7 @@ impl Lowerer {
         for param in &compose.params {
             let pname = param.name.to_string();
             match &param.kind {
-                ComposeParamKind::ModelRead(ty) | ComposeParamKind::ModelMut(ty) => {
+                ComposeParamKind::ModelRead(ty) => {
                     let mname = type_short_name(ty);
                     if self.models.contains_key(&mname) {
                         env.model_params.insert(pname, ModelBinding::Local(mname));
@@ -972,11 +972,9 @@ impl Lowerer {
                             return Ok(());
                         }
                         let prop_id = match (builtin_wid, name.as_str()) {
-                            (Some(WidgetId::Image | WidgetId::Icon), "src") => {
-                                Some(PropId::ImageSource)
-                            }
+                            (Some(WidgetId::Image), "src") => Some(PropId::ImageSource),
                             (Some(WidgetId::Icon), "path") => Some(PropId::IconPath),
-                            (Some(WidgetId::Image), "composite" | "composite_mode") => {
+                            (Some(WidgetId::Image), "composite") => {
                                 Some(PropId::ImageCompositeMode)
                             }
                             (Some(WidgetId::Image | WidgetId::Icon), "color") => {
@@ -993,7 +991,7 @@ impl Lowerer {
                                 Some(PropId::SliderThumbColor)
                             }
                             (Some(WidgetId::ProgressBar), "value") => Some(PropId::ProgressValue),
-                            (Some(WidgetId::Switch), "checked" | "on") => Some(PropId::SwitchOn),
+                            (Some(WidgetId::Switch), "on") => Some(PropId::SwitchOn),
                             (Some(WidgetId::Switch), "off_color") => Some(PropId::SwitchOffColor),
                             (Some(WidgetId::Switch), "on_color") => Some(PropId::SwitchOnColor),
                             (Some(WidgetId::Checkbox), "checked") => Some(PropId::CheckboxChecked),
@@ -1012,7 +1010,7 @@ impl Lowerer {
                                 Some(PropId::TabBarIndicatorHeight)
                             }
                             (Some(WidgetId::LazyList), "items") => Some(PropId::LazyListItems),
-                            (Some(WidgetId::LazyList), "item_extent" | "extent") => {
+                            (Some(WidgetId::LazyList), "item_extent") => {
                                 Some(PropId::LazyListExtent)
                             }
                             (Some(WidgetId::PageView), "page") => Some(PropId::Page),
@@ -1023,9 +1021,7 @@ impl Lowerer {
                             (Some(WidgetId::Text | WidgetId::Button), "paragraph") => {
                                 Some(PropId::Paragraph)
                             }
-                            (Some(WidgetId::MirrorOf), "source" | "target") => {
-                                Some(PropId::MirrorSource)
-                            }
+                            (Some(WidgetId::MirrorOf), "source") => Some(PropId::MirrorSource),
                             (Some(WidgetId::MirrorOf), "fade") => Some(PropId::MirrorFade),
                             (Some(WidgetId::TextInput), "text" | "value") => {
                                 Some(PropId::TextContent)
@@ -1551,7 +1547,7 @@ impl Lowerer {
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
         match attr_name {
-            "padding" | "pad" => {
+            "padding" => {
                 let op = self
                     .padding_op(expr, env)
                     .ok_or_else(|| unsupported_style_value(attr_name, expr))?;
@@ -1583,7 +1579,7 @@ impl Lowerer {
                     .lower_class_field(field, expr, env, ops)
                     .map_err(|_| unsupported_style_value(attr_name, expr));
             }
-            "font" | "font_stack" | "font_family" => {
+            "font" | "font_stack" => {
                 let token = self
                     .try_eval_str(expr, env)
                     .or_else(|| extract_font_token_name(expr))
@@ -1633,7 +1629,7 @@ impl Lowerer {
                 return Ok(());
             }
             "align" => {
-                let code = flex_variant(expr)
+                let code = path_tail(expr)
                     .and_then(|variant| AlignItems::from_name(&variant))
                     .map(|align| align as u32);
                 let code = code.ok_or_else(|| unsupported_style_value(attr_name, expr))?;
@@ -1645,7 +1641,7 @@ impl Lowerer {
                 return Ok(());
             }
             "justify" => {
-                let code = flex_variant(expr)
+                let code = path_tail(expr)
                     .and_then(|variant| JustifyContent::from_name(&variant))
                     .map(|justify| justify as u32);
                 let code = code.ok_or_else(|| unsupported_style_value(attr_name, expr))?;
@@ -1661,16 +1657,16 @@ impl Lowerer {
 
         let prop_id = match attr_name {
             "direction" => Some(PropId::Direction),
-            "bg" | "bg_color" | "background" => Some(PropId::BackgroundColor),
-            "color" | "text_color" => Some(PropId::TextColor),
+            "bg_color" => Some(PropId::BackgroundColor),
+            "text_color" => Some(PropId::TextColor),
             "border_color" => Some(PropId::BorderColor),
             "border_width" => Some(PropId::BorderWidth),
-            "border_radius" | "radius" => Some(PropId::BorderRadius),
+            "border_radius" => Some(PropId::BorderRadius),
             "normal_color" => Some(PropId::ButtonNormalColor),
             "pressed_color" => Some(PropId::ButtonPressedColor),
             "font_size" => Some(PropId::FontSize),
-            "width" | "w" => Some(PropId::Width),
-            "height" | "h" => Some(PropId::Height),
+            "width" => Some(PropId::Width),
+            "height" => Some(PropId::Height),
             "min_width" => Some(PropId::MinWidth),
             "min_height" => Some(PropId::MinHeight),
             "max_width" => Some(PropId::MaxWidth),
@@ -2145,14 +2141,4 @@ fn nonconstant_class_field(name: &str) -> CompileError {
     CompileError::Unsupported {
         detail: format!("unsupported or non-constant style class field `{name}`"),
     }
-}
-
-/// Variant name of a flex alignment expression, with `Start` and `End` expanded.
-fn flex_variant(expr: &Expr) -> Option<String> {
-    let variant = path_tail(expr)?;
-    Some(match variant.as_str() {
-        "Start" => "FlexStart".into(),
-        "End" => "FlexEnd".into(),
-        _ => variant,
-    })
 }

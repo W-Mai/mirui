@@ -449,8 +449,20 @@ impl Lowerer {
             }
             if ty.ends_with("Dimension") {
                 match var {
-                    "AUTO" => {
+                    "Auto" => {
                         return Ok(ConstValue::Scalar(Val::dimension_auto(), ExprTy::Dimension));
+                    }
+                    "Content" => {
+                        return Ok(ConstValue::Scalar(
+                            Val::dimension_content(),
+                            ExprTy::Dimension,
+                        ));
+                    }
+                    "HALF" => {
+                        return Ok(ConstValue::Scalar(
+                            Val::dimension_percent(Fixed::from_int(50)),
+                            ExprTy::Dimension,
+                        ));
                     }
                     "FULL" => {
                         return Ok(ConstValue::Scalar(
@@ -607,15 +619,6 @@ impl Lowerer {
                 as_i32(&args[0])? as u8,
                 as_i32(&args[1])? as u8,
                 as_i32(&args[2])? as u8,
-            );
-            return Ok(ConstValue::Scalar(Val::color(c), ExprTy::Color));
-        }
-        if name.ends_with("Color::hex") && args.len() == 1 {
-            let h = as_i32(&args[0])? as u32;
-            let c = Color::rgb(
-                ((h >> 16) & 0xff) as u8,
-                ((h >> 8) & 0xff) as u8,
-                (h & 0xff) as u8,
             );
             return Ok(ConstValue::Scalar(Val::color(c), ExprTy::Color));
         }

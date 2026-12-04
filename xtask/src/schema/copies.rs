@@ -41,12 +41,6 @@ const CONSUMERS: &[&str] = &[
 /// without restating it.
 const NOT_COPIES: &[(&str, &str, &str, &str)] = &[
     (
-        "mircc/src/lower/blueprint.rs",
-        "flex_variant",
-        "*",
-        "Expands the `Start` and `End` authoring shorthands before the table lookup.",
-    ),
-    (
         "mircc/src/lower/enchant.rs",
         "enchant_path",
         "ParagraphBase",

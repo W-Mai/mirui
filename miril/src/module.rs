@@ -4,7 +4,7 @@ use mirui_schema::system::SystemSlot;
 use syn::parse::{Parse, ParseStream};
 use syn::{
     Attribute, Block, Expr, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse,
-    Meta, Token,
+    LitStr, Meta, Token,
 };
 
 use crate::compose::{ComposeFnIr, ComposeParamIr, parse_compose_fn};
@@ -112,6 +112,7 @@ struct SystemArgs {
 impl Parse for SystemArgs {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         let mut args = Self::default();
+        let (mut named, mut expected) = (false, false);
         while !input.is_empty() {
             let key: Ident = input.parse()?;
             if key == "export" {
@@ -123,6 +124,27 @@ impl Parse for SystemArgs {
                     SystemSlot::from_name(&slot.to_string())
                         .ok_or_else(|| syn::Error::new(slot.span(), "unknown SystemSlot"))?,
                 );
+            } else if key == "name" && !named {
+                // Diagnostic label of the native registration; VM exports keep
+                // the function name.
+                named = true;
+                input.parse::<Token![=]>()?;
+                input.parse::<LitStr>()?;
+            } else if key == "expect" && !expected {
+                // Component storage the native scheduler prepares; the VM
+                // prepares storage from the query roles.
+                expected = true;
+                input.parse::<Token![=]>()?;
+                if input.peek(syn::token::Bracket) {
+                    let content;
+                    syn::bracketed!(content in input);
+                    let types = content.parse_terminated(syn::Type::parse, Token![,])?;
+                    if types.is_empty() {
+                        return Err(syn::Error::new(key.span(), "`expect` cannot be empty"));
+                    }
+                } else {
+                    input.parse::<syn::Type>()?;
+                }
             } else {
                 return Err(syn::Error::new(
                     key.span(),
@@ -322,6 +344,16 @@ fn attr_is(attr: &Attribute, expected: &str) -> bool {
         .is_some_and(|seg| seg.ident == expected)
 }
 
+/// Parse an attribute that accepts nothing but an optional bare `export`.
+fn parse_bare_export(attr: &Attribute) -> syn::Result<bool> {
+    match &attr.meta {
+        Meta::Path(_) => Ok(false),
+        Meta::List(list) if list.tokens.is_empty() => Ok(false),
+        _ if attr.parse_args::<Ident>().is_ok_and(|arg| arg == "export") => Ok(true),
+        _ => Err(syn::Error::new_spanned(attr, "expected bare `export`")),
+    }
+}
+
 fn attr_has_export(attr: &Attribute) -> bool {
     let Meta::List(list) = &attr.meta else {
         return false;
@@ -393,7 +425,7 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
             }
             Item::Fn(item_fn) => {
                 if let Some(compose_attr) = item_fn.attrs.iter().find(|a| attr_is(a, "compose")) {
-                    let exported = attr_has_export(compose_attr);
+                    let exported = parse_bare_export(compose_attr)?;
                     module.composes.push(parse_compose_fn(item_fn, exported)?);
                 } else if let Some(timer_attr) = item_fn.attrs.iter().find(|a| attr_is(a, "timer"))
                 {
@@ -414,12 +446,7 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                 } else if let Some(attr) =
                     item_fn.attrs.iter().find(|attr| attr_is(attr, "install"))
                 {
-                    let exported = match &attr.meta {
-                        Meta::Path(_) => false,
-                        Meta::List(list) if list.tokens.is_empty() => false,
-                        _ if attr.parse_args::<Ident>().is_ok_and(|arg| arg == "export") => true,
-                        _ => return Err(syn::Error::new_spanned(attr, "expected bare `export`")),
-                    };
+                    let exported = parse_bare_export(attr)?;
                     let mut function = parse_compose_fn(item_fn, exported)?;
                     let Some(first) = function.params.first() else {
                         return Err(syn::Error::new_spanned(

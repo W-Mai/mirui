@@ -690,6 +690,38 @@ pub(super) fn normalize(expr: &Expr, name: &str, schema: &[EnchantArgDesc]) -> O
         .collect()
 }
 
+/// `x` and `y` of a native `offset` field: a pair for `DropShadow`, a `Point` for
+/// `FollowBounds`.
+fn offset_components(name: &str, expr: &Expr) -> Option<(Expr, Expr)> {
+    match unwrap_expr_wrappers(expr) {
+        Expr::Tuple(pair) if name == "DropShadow" && pair.elems.len() == 2 => {
+            Some((pair.elems[0].clone(), pair.elems[1].clone()))
+        }
+        Expr::Path(_) if name == "FollowBounds" && path_tail(expr)? == "ZERO" => {
+            Some((parse_quote!(0), parse_quote!(0)))
+        }
+        Expr::Call(call)
+            if name == "FollowBounds"
+                && path_tail(&call.func)? == "new"
+                && call.args.len() == 2 =>
+        {
+            Some((call.args[0].clone(), call.args[1].clone()))
+        }
+        Expr::Struct(point)
+            if name == "FollowBounds" && point.rest.is_none() && point.fields.len() == 2 =>
+        {
+            let component = |wanted: &str| {
+                point.fields.iter().find_map(|field| match &field.member {
+                    Member::Named(ident) if ident == wanted => Some(field.expr.clone()),
+                    _ => None,
+                })
+            };
+            Some((component("x")?, component("y")?))
+        }
+        _ => None,
+    }
+}
+
 fn normalize_fields(
     expr: &Expr,
     name: &str,
@@ -702,17 +734,35 @@ fn normalize_fields(
         Expr::MethodCall(call) => {
             fields = normalize_fields(&call.receiver, name, schema)?;
             let method = call.method.to_string();
-            let field = method.strip_prefix("with_")?;
-            match (field, call.args.len()) {
-                ("offset", 2) => {
+            match (name, method.as_str(), call.args.len()) {
+                ("DropShadow" | "FollowBounds", "with_offset", 2) => {
                     fields[field_index("offset_x")?] = Some(call.args[0].clone());
                     fields[field_index("offset_y")?] = Some(call.args[1].clone());
                 }
-                (_, 1) => fields[field_index(field)?] = Some(call.args[0].clone()),
+                (
+                    "DropShadow" | "DropGlow",
+                    "with_blur_radius" | "with_color" | "with_opacity",
+                    1,
+                )
+                | ("BackgroundBlur", "with_spread", 1)
+                | ("FollowBounds", "with_content" | "with_outset" | "with_transition", 1)
+                | ("MirrorOf", "with_fade", 1)
+                | ("TemporalMix", "with_mix", 1)
+                | ("ScrollConfig", "with_transition", 1)
+                | ("OffscreenRender", "with_opacity", 1) => {
+                    let field = method.strip_prefix("with_")?;
+                    fields[field_index(field)?] = Some(call.args[0].clone());
+                }
+                // Host extensions declare their own builder names.
+                (_, _, 1) if enchant_by_name(name).is_none() => {
+                    let field = method.strip_prefix("with_")?;
+                    fields[field_index(field)?] = Some(call.args[0].clone());
+                }
                 _ => return None,
             }
         }
-        Expr::Struct(value) => {
+        // `Text` has private fields and `OffscreenRender` is non-exhaustive.
+        Expr::Struct(value) if !matches!(name, "Text" | "OffscreenRender") => {
             if let Some(base) = &value.rest {
                 fields = normalize_fields(base, name, schema)?;
             } else {
@@ -722,8 +772,16 @@ fn normalize_fields(
                 let Member::Named(ident) = &field.member else {
                     return None;
                 };
-                let index = field_index(&ident.to_string())?;
-                fields[index] = Some(field.expr.clone());
+                match (name, ident.to_string().as_str()) {
+                    ("DropShadow" | "FollowBounds", "offset") => {
+                        let (x, y) = offset_components(name, &field.expr)?;
+                        fields[field_index("offset_x")?] = Some(x);
+                        fields[field_index("offset_y")?] = Some(y);
+                    }
+                    // Split wire arguments of the native `offset` field.
+                    (_, "offset_x" | "offset_y") => return None,
+                    (_, field_name) => fields[field_index(field_name)?] = Some(field.expr.clone()),
+                }
             }
         }
         Expr::Call(call) => {
@@ -738,11 +796,16 @@ fn normalize_fields(
                 }
                 (
                     "DropShadow" | "DropGlow" | "BackgroundBlur" | "FollowBounds" | "MirrorOf"
-                    | "TemporalMix",
+                    | "TemporalMix" | "Placeholder",
                     "new",
                 ) => 1,
-                (_, "new") => schema.len(),
-                _ if method == name => schema.len(),
+                ("TransformOrigin", "new") => 2,
+                ("Placeholder", "Placeholder")
+                | ("WidgetTransform", "WidgetTransform")
+                | ("WidgetTransform3D", "WidgetTransform3D") => 1,
+                _ if enchant_by_name(name).is_none() && (method == "new" || method == name) => {
+                    schema.len()
+                }
                 _ => return None,
             };
             if call.args.len() != count {

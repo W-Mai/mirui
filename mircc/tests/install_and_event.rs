@@ -441,11 +441,11 @@ const RELOAD_INSTALL: &str = r#"
         }
     }
     #[system(export)]
-    fn Pulse(c: model!(mut Count), amount: i32) { c.add(amount); }
+    fn Pulse(c: model!(Count), amount: i32) { c.add(amount); }
     #[timer(every = 1, export)]
-    fn tick(c: model!(mut Count)) { c.add(100); }
+    fn tick(c: model!(Count)) { c.add(100); }
     #[install(export)]
-    fn setup(app: &mut Setup<'_>, c: model!(mut Count)) {
+    fn setup(app: &mut Setup<'_>, c: model!(Count)) {
         app.with_style_sheet(StyleSheet::new().class("accent", style!(border_radius: 4)));
         app.add_system(Pulse::system(c.clone(), 1));
         app.add_system(Pulse::system(c.clone(), 1));
@@ -485,7 +485,7 @@ fn installer_reapplies_styles_and_adds_only_new_captures_after_reload() {
         "{next}\n{}",
         r#"
         #[system(export)]
-        fn extra(c: model!(mut Count)) { c.add(10); }
+        fn extra(c: model!(Count)) { c.add(10); }
     "#
     );
     app.reload_module(&hud, &compile(&next)).unwrap();
@@ -528,9 +528,9 @@ fn timer_hot_reload_updates_schedule_for_installed_and_manual_timers() {
                 fn add(&mut self, delta: i32) {{ self.n += delta; }}
             }}
             #[timer({timer_attr}, export)]
-            fn tick(c: model!(mut Count)) {{ c.add(1); }}
+            fn tick(c: model!(Count)) {{ c.add(1); }}
             #[install(export)]
-            fn setup(app: &mut Setup<'_>, c: model!(mut Count)) {{
+            fn setup(app: &mut Setup<'_>, c: model!(Count)) {{
                 app.add_timer(tick::timer(c.clone()));
             }}
         "#
@@ -632,7 +632,7 @@ fn installer_reconciles_edited_removed_reordered_systems_timers_and_classes() {
                 format!(
                     r#"
                     #[timer({attr}, export)]
-                    fn ping(c: model!(mut Count)) {{ c.add(100); }}
+                    fn ping(c: model!(Count)) {{ c.add(100); }}
                 "#
                 )
             })
@@ -651,10 +651,10 @@ fn installer_reconciles_edited_removed_reordered_systems_timers_and_classes() {
                 ui! {{ View (id: "box", class: "accent") }}
             }}
             #[system(export, {order})]
-            fn Pulse(c: model!(mut Count), amount: i32) {{ c.add(amount); }}
+            fn Pulse(c: model!(Count), amount: i32) {{ c.add(amount); }}
             {timer_def}
             #[install(export)]
-            fn setup(app: &mut Setup<'_>, c: model!(mut Count)) {{
+            fn setup(app: &mut Setup<'_>, c: model!(Count)) {{
                 {setup_body}
             }}
         "#
@@ -732,7 +732,7 @@ fn manual_timer_reloaded_before_first_fire_updates_immediately() {
                 fn inc(&mut self) {{ self.n += 1; }}
             }}
             #[timer(every = {period}, export)]
-            fn slow(c: model!(mut Count)) {{ c.inc(); }}
+            fn slow(c: model!(Count)) {{ c.inc(); }}
         "#
         ))
     };

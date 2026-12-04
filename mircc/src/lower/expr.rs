@@ -1762,14 +1762,6 @@ impl<'a> FnCompiler<'a> {
                 }
                 Ok(ExprTy::I32)
             }
-            "sin_deg" if rty == ExprTy::Fixed && mc.args.is_empty() => {
-                self.emit(Inst::new(Op::FixedMath, 0, 0));
-                Ok(ExprTy::Fixed)
-            }
-            "cos_deg" if rty == ExprTy::Fixed && mc.args.is_empty() => {
-                self.emit(Inst::new(Op::FixedMath, 1, 0));
-                Ok(ExprTy::Fixed)
-            }
             "floor" if rty == ExprTy::Fixed && mc.args.is_empty() => {
                 self.emit(Inst::new(Op::FixedMath, 2, 0));
                 Ok(ExprTy::Fixed)
@@ -2548,7 +2540,11 @@ impl<'a> FnCompiler<'a> {
 
     pub(super) fn compile_macro(&mut self, m: &ExprMacro) -> Result<ExprTy, CompileError> {
         if m.mac.path.is_ident("res") {
-            return self.compile_resource_macro(m);
+            return Err(CompileError::Unsupported {
+                detail: "`res!` declares a parameter role and is not an expression; read the \
+                         resource through a `res!(T)` parameter"
+                    .into(),
+            });
         }
         if m.mac.path.is_ident("com")
             && let Some(value) = self.compile_query_value(&Expr::Macro(m.clone()))?

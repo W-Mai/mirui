@@ -1077,7 +1077,7 @@ fn bindgen_emits_compilable_typed_module_bindings() {
                 }
             }
             #[system(export)]
-            fn Pulse(amount: i32, meter: model!(mut Meter)) { meter.bump(amount); }
+            fn Pulse(amount: i32, meter: model!(Meter)) { meter.bump(amount); }
 
             #[system]
             fn private_system() {}

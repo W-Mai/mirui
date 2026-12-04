@@ -877,7 +877,7 @@ fn host_model_method_call_forwards_arguments() {
 
     let src = r#"
         #[compose(export)]
-        pub fn audio_panel(audio: model!(mut HostAudio)) {
+        pub fn audio_panel(audio: model!(HostAudio)) {
             ui! {
                 Column () {
                     Button (id: "apply_btn", "APPLY") on Tap { audio.set_gain(42, Fixed::from_int(3)); }
@@ -2383,12 +2383,12 @@ fn timer_attribute_drives_model_and_ui_and_cleans_up_on_unload() {
         }
 
         #[timer(every = 50, export)]
-        fn heartbeat(state: model!(mut ClockState)) {
+        fn heartbeat(state: model!(ClockState)) {
             state.tick();
         }
 
         #[timer(repeat = (2, 30), export)]
-        fn startup_burst(state: model!(mut ClockState)) {
+        fn startup_burst(state: model!(ClockState)) {
             state.burst();
         }
 
