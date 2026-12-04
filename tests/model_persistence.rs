@@ -19,9 +19,11 @@ struct Settings {
 
 #[model]
 impl Settings {
+    #[cfg(feature = "persistence")]
     fn volume(&self) -> u8 {
         self.volume
     }
+    #[cfg(feature = "persistence")]
     fn set_volume(&mut self, value: u8) {
         self.volume = value;
     }

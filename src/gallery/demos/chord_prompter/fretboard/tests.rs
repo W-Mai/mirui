@@ -43,13 +43,12 @@ fn every_box_of_every_key_is_two_notes_to_a_string_within_five_frets_of_the_scal
                 let board = fretboard(key, scale, position);
                 let top = board.frets.iter().flatten().copied().max().unwrap();
                 assert!(top - board.low <= 4, "key {key} {scale:?} box {position}");
-                for string in 0..STRINGS {
-                    let [first, second] = board.frets[string];
+                for ((frets, notes), open) in board.frets.iter().zip(&board.notes).zip(OPEN) {
+                    let [first, second] = *frets;
                     assert!(first < second, "key {key} {scale:?} box {position}");
-                    for slot in 0..2 {
-                        let pitch = OPEN[string] + board.frets[string][slot];
-                        assert_eq!(board.notes[string][slot], (pitch + LOW_E) % 12);
-                        assert!(allowed.contains(&board.notes[string][slot]));
+                    for (fret, note) in frets.iter().zip(notes) {
+                        assert_eq!(*note, (open + fret + LOW_E) % 12);
+                        assert!(allowed.contains(note));
                     }
                 }
                 if let Some(high) = board.high {
@@ -66,14 +65,14 @@ fn the_boxes_cover_every_note_of_the_scale_on_every_string() {
         let mut seen = [[0u16; 1]; STRINGS];
         for position in 1..=POSITIONS {
             let board = fretboard(key, Scale::Pentatonic, position);
-            for string in 0..STRINGS {
-                for note in board.notes[string] {
-                    seen[string][0] |= 1 << note;
+            for (seen, notes) in seen.iter_mut().zip(board.notes) {
+                for note in notes {
+                    seen[0] |= 1 << note;
                 }
             }
         }
-        for string in 0..STRINGS {
-            assert_eq!(seen[string][0].count_ones(), 5, "key {key} string {string}");
+        for (string, seen) in seen.iter().enumerate() {
+            assert_eq!(seen[0].count_ones(), 5, "key {key} string {string}");
         }
     }
 }

@@ -421,11 +421,9 @@ mod tests {
     use crate::prelude::*;
     use crate::ui::widgets::WidgetTransform;
 
-    fn pixel_at(
-        app: &mut App<crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalRect)>>,
-        x: i32,
-        y: i32,
-    ) -> [u8; 4] {
+    type TestApp = App<crate::surface::framebuf::FramebufSurface<fn(&[u8], PhysicalRect)>>;
+
+    fn pixel_at(app: &mut TestApp, x: i32, y: i32) -> [u8; 4] {
         let snap = app.snapshot().unwrap().unwrap();
         let view = snap.pixels().unwrap().unwrap();
         let offset = y as usize * view.stride() + x as usize * 4;

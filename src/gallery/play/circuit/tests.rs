@@ -126,21 +126,21 @@ fn task_rules_match_their_truth_tables() {
 
 #[test]
 fn reference_boards_pass_every_row_within_six_gates() {
-    for task in 0..TASK_COUNT {
-        assert_board_fits(task, TASKS[task].reference);
+    for (task, spec) in TASKS.iter().enumerate() {
+        assert_board_fits(task, spec.reference);
         let mut model = CircuitModel::default();
         model.load_task(task as u8, true);
-        assert!(solve(&mut model), "{}", TASKS[task].name);
+        assert!(solve(&mut model), "{}", spec.name);
     }
 }
 
 #[test]
 fn starter_boards_use_allowed_gates_and_do_not_pass() {
-    for task in 0..TASK_COUNT {
-        assert_board_fits(task, TASKS[task].starter);
+    for (task, spec) in TASKS.iter().enumerate() {
+        assert_board_fits(task, spec.starter);
         let mut model = CircuitModel::default();
         model.load_task(task as u8, false);
-        assert!(!solve(&mut model), "{}", TASKS[task].name);
+        assert!(!solve(&mut model), "{}", spec.name);
     }
 }
 

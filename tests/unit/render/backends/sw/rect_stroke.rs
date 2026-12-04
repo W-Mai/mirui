@@ -172,7 +172,6 @@ fn rounded_borders_match_the_per_pixel_ring_formula() {
                             }
                         }
                     }
-                    drop(pixels);
                     assert_eq!(
                         renderer.target.read_pixels().unwrap().bytes(),
                         reference.read_pixels().unwrap().bytes(),

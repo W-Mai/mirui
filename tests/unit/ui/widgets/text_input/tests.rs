@@ -663,7 +663,7 @@ fn text_of(world: &World, entity: Entity) -> alloc::string::String {
     world
         .get::<TextEditing>(entity)
         .unwrap()
-        .read(|text| alloc::string::ToString::to_string(text))
+        .read(alloc::string::ToString::to_string)
 }
 
 /// Presses a key on the input; whether the input took it.
