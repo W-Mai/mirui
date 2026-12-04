@@ -131,6 +131,30 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
             }
         }
 
+        #[event]
+        fn handle_key(
+            key: event!(Key),
+            state: model!(AppState),
+            commands: commands!(),
+        ) {
+            if key.pressed {
+                match key.physical {
+                    Some(PhysicalKey::ArrowRight) => {
+                        state.nudge_deck(15);
+                    }
+                    Some(PhysicalKey::KeyT) => {
+                        state.next_palette();
+                        if state.palette() == 1 {
+                            commands.set_theme("light");
+                        } else {
+                            commands.set_theme("dark");
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         #[install(export)]
         fn setup(app: &mut Setup<'_>, state: model!(AppState)) {
             app.add_system(draw_scene::system(state));
@@ -141,24 +165,7 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
             let local_flag = Signal::new(true);
             let cloned_flag = local_flag.clone();
             ui! {
-                Column (width: Dimension::FULL, height: Dimension::FULL, gap: 4) on Key {
-                    if event.pressed {
-                        match event.physical {
-                            Some(PhysicalKey::ArrowRight) => {
-                                state.nudge_deck(15);
-                            }
-                            Some(PhysicalKey::KeyT) => {
-                                state.next_palette();
-                                if state.palette() == 1 {
-                                    Theme::set("light");
-                                } else {
-                                    Theme::set("dark");
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                } {
+                Column (width: Dimension::FULL, height: Dimension::FULL, gap: 4) {
                     TabBar (
                         id: "tabs",
                         count: 2,
@@ -187,7 +194,7 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
                     }
                     Canvas (id: "stage", width: 80, height: 60) [BackgroundBlur::new(Fixed::from_int(2))]
                     Text (capacity: 24, ${ format_args!("{} {}", state.deck().angle(), cloned_flag.get()) })
-                }
+                } on Key(handle_key::callback(state))
             }
         }
     "#;
@@ -318,41 +325,66 @@ fn hardening_skew_90_traps_cleanly_and_empty_create_page_does_not_cycle() {
 }
 
 #[test]
-fn theme_apply_palette_preserves_catalog_and_reports_custom_id() {
+fn set_theme_value_preserves_catalog_and_reports_custom_id() {
     let src = r#"
         #[model(export)]
         pub struct ThemeProbe {
             #[observe]
+            pub request: i32,
+            #[observe]
             pub saw_forest: bool,
             #[observe]
             pub saw_dark_after_restore: bool,
+            #[observe]
+            pub early_change: bool,
         }
         #[model]
         impl ThemeProbe {
             pub fn new() -> Self {
                 Self {
+                    request: 0,
                     saw_forest: false,
                     saw_dark_after_restore: false,
+                    early_change: false,
                 }
             }
-            pub fn apply_and_check(&mut self) {
-                Theme::apply_palette(
-                    "forest",
-                    Color::rgb(20, 32, 26),
-                    Color::rgb(31, 49, 40),
-                    Color::rgb(112, 214, 140),
-                    Color::rgb(235, 198, 102),
-                    Color::rgb(228, 242, 232),
-                    Color::rgb(142, 174, 152),
-                    Color::rgb(64, 98, 78),
-                    Color::rgb(234, 108, 96),
+            pub fn ask(&mut self, request: i32) {
+                self.request = request;
+            }
+            pub fn saw(&mut self, forest: bool, dark: bool) {
+                if forest {
+                    self.saw_forest = true;
+                }
+                if dark && self.request == 2 {
+                    self.saw_dark_after_restore = true;
+                }
+            }
+            pub fn changed_before_commit(&mut self) {
+                self.early_change = true;
+            }
+        }
+        #[system(order = Animation, export)]
+        fn drive(state: model!(ThemeProbe), theme: res!(Theme), commands: commands!()) {
+            let forest = theme.id().as_str() == "forest";
+            state.saw(forest, theme.id().as_str() == "dark");
+            if state.request() == 1 && !forest {
+                commands.set_theme(
+                    Theme::dark()
+                        .with(ColorToken::Surface, Color::rgb(20, 32, 26))
+                        .with(ColorToken::Primary, Color::rgb(112, 214, 140))
+                        .with_info(ThemeInfo::new("forest", "Forest", "Green palette")),
                 );
-                self.saw_forest = Theme::id() == "forest";
+                if theme.id().as_str() == "forest" {
+                    state.changed_before_commit();
+                }
             }
-            pub fn restore_dark(&mut self) {
-                Theme::set("dark");
-                self.saw_dark_after_restore = Theme::id() == "dark";
+            if state.request() == 2 && forest {
+                commands.set_theme("dark");
             }
+        }
+        #[install(export)]
+        fn setup(app: &mut Setup<'_>, state: model!(ThemeProbe)) {
+            app.add_system(drive::system(state));
         }
         #[compose(export)]
         pub fn panel(state: model!(ThemeProbe)) -> Entity {
@@ -367,6 +399,7 @@ fn theme_apply_palette_preserves_catalog_and_reports_custom_id() {
     let mut app = make_app();
     let default_dark_surface = app.theme().resolve(ColorToken::Surface);
     let handle = app.load_module(&module).expect("load theme_probe");
+    app.install_module(&handle).expect("install theme_probe");
     let root = app.spawn_root().id();
     app.compose(root, handle.mount("panel"));
     app.step();
@@ -374,8 +407,10 @@ fn theme_apply_palette_preserves_catalog_and_reports_custom_id() {
     let slot = app
         .module_model_slot(handle.id(), "ThemeProbe")
         .expect("slot");
-    app.call_model_method(handle.id(), slot, "apply_and_check", &[])
-        .expect("apply_and_check");
+    app.call_model_method(handle.id(), slot, "ask", &[mirvm::val::Val::i32(1)])
+        .expect("ask forest");
+    app.step();
+    app.step();
     assert_eq!(
         app.theme().resolve(ColorToken::Surface),
         Color::rgb(20, 32, 26)
@@ -386,22 +421,22 @@ fn theme_apply_palette_preserves_catalog_and_reports_custom_id() {
             .and_then(|c| c.get("dark"))
             .map(|t| t.resolve(ColorToken::Surface)),
         Some(default_dark_surface),
-        "ThemeCatalog[\"dark\"] must stay untouched by apply_palette"
+        "ThemeCatalog[\"dark\"] must stay untouched by a palette built on Theme::dark()"
     );
 
-    app.call_model_method(handle.id(), slot, "restore_dark", &[])
-        .expect("restore_dark");
+    app.call_model_method(handle.id(), slot, "ask", &[mirvm::val::Val::i32(2)])
+        .expect("ask dark");
+    app.step();
+    app.step();
     assert_eq!(
         app.theme().resolve(ColorToken::Surface),
         default_dark_surface,
-        "Theme::set(\"dark\") must restore the original dark palette"
+        "set_theme(\"dark\") must restore the bundled dark palette"
     );
-    let saw_forest = app.read_model_field(slot, "saw_forest").unwrap();
-    let saw_dark = app
-        .read_model_field(slot, "saw_dark_after_restore")
-        .unwrap();
-    assert_eq!(saw_forest.as_bool(), Ok(true));
-    assert_eq!(saw_dark.as_bool(), Ok(true));
+    let flag = |name: &str| app.read_model_field(slot, name).unwrap().as_bool();
+    assert_eq!(flag("saw_forest"), Ok(true));
+    assert_eq!(flag("saw_dark_after_restore"), Ok(true));
+    assert_eq!(flag("early_change"), Ok(false), "set_theme is deferred");
 }
 
 #[test]

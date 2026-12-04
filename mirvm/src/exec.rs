@@ -1270,55 +1270,20 @@ fn exec_function_inner(
                     frame.push(Val::scratch_str(offset, length))?;
                 }
                 2 => {
-                    let name_val = frame.pop()?;
-                    let name =
-                        resolve_str_val(module_id, name_val, view, &rt.scratch, &rt.string_slots)?;
-                    let theme_opt = world
-                        .resource::<mirui::ui::theme::ThemeCatalog>()
-                        .and_then(|cat| cat.iter().find(|t| t.id().as_str() == name).cloned())
-                        .or_else(|| match name {
-                            "dark" => Some(mirui::ui::Theme::dark()),
-                            "light" => Some(mirui::ui::Theme::light()),
-                            _ => None,
-                        });
-                    if let Some(theme) = theme_opt {
-                        rt.active_palette_id = None;
-                        let _ = mirui::ui::theme::apply_theme(world, theme);
-                    }
+                    let name = frame.pop()?;
+                    rt.stage_theme(module_id, view, &[name])?;
                 }
                 3 => {
-                    use mirui::ui::ColorToken;
-                    let error = frame.pop()?.as_color()?;
-                    let outline = frame.pop()?.as_color()?;
-                    let on_surface_variant = frame.pop()?.as_color()?;
-                    let on_surface = frame.pop()?.as_color()?;
-                    let secondary = frame.pop()?.as_color()?;
-                    let primary = frame.pop()?.as_color()?;
-                    let surface_variant = frame.pop()?.as_color()?;
-                    let surface = frame.pop()?.as_color()?;
-                    let id_val = frame.pop()?;
-                    let id_str =
-                        resolve_str_val(module_id, id_val, view, &rt.scratch, &rt.string_slots)?;
-                    if id_str.len() > 64 {
-                        return Err(VmError::ScratchBufferOverflow);
-                    }
-                    let id_owned = alloc::string::String::from(id_str);
-                    let theme = mirui::ui::Theme::dark()
-                        .with_info(mirui::ui::theme::ThemeInfo::new(
-                            "dynamic",
-                            "Dynamic",
-                            "Dynamic module palette",
-                        ))
-                        .with(ColorToken::Surface, surface)
-                        .with(ColorToken::SurfaceVariant, surface_variant)
-                        .with(ColorToken::Primary, primary)
-                        .with(ColorToken::Secondary, secondary)
-                        .with(ColorToken::OnSurface, on_surface)
-                        .with(ColorToken::OnSurfaceVariant, on_surface_variant)
-                        .with(ColorToken::Outline, outline)
-                        .with(ColorToken::Error, error);
-                    rt.active_palette_id = Some(id_owned);
-                    mirui::ui::theme::apply_ephemeral_theme(world, theme);
+                    let description = frame.pop()?;
+                    let name = frame.pop()?;
+                    let id = frame.pop()?;
+                    let base = frame.pop()?;
+                    rt.stage_theme_value(module_id, view, [base, id, name, description])?;
+                }
+                4 => {
+                    let color = frame.pop()?;
+                    let token = frame.pop()?;
+                    rt.stage_theme_color(token, color)?;
                 }
                 _ => return Err(VmError::TypeMismatch),
             },

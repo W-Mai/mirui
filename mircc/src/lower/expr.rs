@@ -1279,34 +1279,6 @@ impl<'a> FnCompiler<'a> {
             self.emit(Inst::new(Op::FixedMath, 1, 0));
             return Ok(ExprTy::Fixed);
         }
-        if (name == "Theme::set" || name.ends_with("::Theme::set")) && call.args.len() == 1 {
-            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
-            self.compile_expr_as_val(&call.args[0])?;
-            self.emit(Inst::new(Op::ThemeOp, 2, 0));
-            return Ok(ExprTy::Unit);
-        }
-        if (name == "Theme::apply_palette" || name.ends_with("::Theme::apply_palette"))
-            && call.args.len() == 9
-        {
-            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
-            for arg in &call.args {
-                self.compile_expr_as_val(arg)?;
-            }
-            self.emit(Inst::new(Op::ThemeOp, 3, 0));
-            return Ok(ExprTy::Unit);
-        }
-        if (name == "Theme::resolve" || name.ends_with("::Theme::resolve")) && call.args.len() == 1
-        {
-            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
-            self.compile_expr_as_val(&call.args[0])?;
-            self.emit(Inst::new(Op::ThemeOp, 0, 0));
-            return Ok(ExprTy::Color);
-        }
-        if (name == "Theme::id" || name.ends_with("::Theme::id")) && call.args.is_empty() {
-            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
-            self.emit(Inst::new(Op::ThemeOp, 1, 0));
-            return Ok(ExprTy::Str);
-        }
         if (name.ends_with("Dimension::Px") || name.ends_with("Dimension::px"))
             && call.args.len() == 1
         {

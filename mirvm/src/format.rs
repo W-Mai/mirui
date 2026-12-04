@@ -245,7 +245,7 @@ pub enum Op {
     SetupInstallStyleSheet = 123,
     FixedMath = 124,         // aux: 0=SinDeg..8=ToBits, pops 1 pushes 1
     CanvasDraw = 125, // aux: 0=Clear, 1=FillRect, 2=FillRoundedRect, 3=StrokeRect, 4=FillCircle, 5=StrokeCircle, 6=Line, 7=Arc
-    ThemeOp = 126,    // aux: 0=ResolveColor, 1=ReadThemeId, 2=SetBuiltinTheme, 3=SetCustomTheme
+    ThemeOp = 126,    // aux: 0=ResolveColor, 1=ReadThemeId, 2=SetThemeId, 3=SetTheme, 4=ThemeColor
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
     MakeTransition = 86, // aux: kind, pops duration and spring bounce
     BitNot = 83,      // pops i32 or u32 -> !a
@@ -2094,7 +2094,8 @@ fn op_stack_effect(inst: Inst) -> (u16, u16) {
             0 => (1, 1),
             1 => (0, 1),
             2 => (1, 0),
-            3 => (9, 0),
+            3 => (4, 0),
+            4 => (2, 0),
             _ => (0, 0),
         },
         Op::SetupAddSystem | Op::SetupAddTimer => (u16::from(inst.aux), 0),
@@ -2969,7 +2970,7 @@ pub fn verify_module<'a>(
                     required_caps = required_caps.union(CapabilityMask::UI_TREE);
                 }
                 Op::ThemeOp => {
-                    if inst.imm != 0 || inst.aux > 3 {
+                    if inst.imm != 0 || inst.aux > 4 {
                         return Err(VerifyError::InvalidOpcode {
                             fn_index: fn_idx,
                             pc: pc as u32,

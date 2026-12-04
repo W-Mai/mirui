@@ -20,7 +20,7 @@ use super::enchant::{ComponentShape, enchant_path, normalize, wrapped_call};
 use super::expr::FnCompiler;
 use super::types::{
     ComposeEnv, ConstValue, ExprTy, LoopTarget, ModelBinding, expected_ty_for_value_kind,
-    path_tail, path_to_string, type_short_name,
+    path_tail, path_to_string, type_short_name, unwrap_expr_wrappers,
 };
 use crate::error::CompileError;
 
@@ -850,10 +850,9 @@ impl FnCompiler<'_> {
             if let Some((BuiltinResId::Theme, false)) = self.ecs.resources.get(&name).copied() {
                 let m = call.method.to_string();
                 if m == "id" && call.args.is_empty() {
-                    self.lowerer.capabilities =
-                        self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
-                    self.emit(Inst::new(Op::ThemeOp, 1, 0));
-                    return Ok(Some(ExprTy::Str));
+                    return Err(invalid(
+                        "`Theme::id` returns a `ThemeId`; compare `theme.id().as_str()`",
+                    ));
                 }
                 if m == "resolve" && call.args.len() == 1 {
                     self.lowerer.capabilities =
@@ -906,6 +905,19 @@ impl FnCompiler<'_> {
                 self.emit(Inst::new(Op::QueryMeasure, u8::from(is_empty), descriptor));
                 return Ok(Some(if is_empty { ExprTy::Bool } else { ExprTy::U32 }));
             }
+        }
+        if call.args.is_empty()
+            && call.method == "as_str"
+            && let Expr::MethodCall(id) = call.receiver.as_ref()
+            && id.method == "id"
+            && id.args.is_empty()
+            && path_name(&id.receiver)
+                .and_then(|name| self.ecs.resources.get(&name).copied())
+                .is_some_and(|resource| resource == (BuiltinResId::Theme, false))
+        {
+            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+            self.emit(Inst::new(Op::ThemeOp, 1, 0));
+            return Ok(Some(ExprTy::Str));
         }
         if call.args.is_empty()
             && (call.method == "is_some" || call.method == "is_none")
@@ -968,22 +980,86 @@ impl FnCompiler<'_> {
                 self.compile_command_insert(&call.args[1])?;
             }
             ("set_theme", 1) if call.turbofish.is_none() => {
-                self.lowerer.capabilities =
-                    self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
-                self.compile_expr_as_val(&call.args[0])?;
-                self.emit(Inst::new(Op::ThemeOp, 2, 0));
-            }
-            ("set_palette", 9) if call.turbofish.is_none() => {
-                self.lowerer.capabilities =
-                    self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
-                for arg in &call.args {
-                    self.compile_expr_as_val(arg)?;
-                }
-                self.emit(Inst::new(Op::ThemeOp, 3, 0));
+                self.compile_set_theme(&call.args[0])?;
             }
             _ => return Err(invalid("unsupported commands method or argument count")),
         }
         Ok(ExprTy::Unit)
+    }
+
+    /// `set_theme` takes a theme id or a `Theme::dark()` / `Theme::light()` value
+    /// with `with` and `with_info` calls.
+    fn compile_set_theme(&mut self, source: &Expr) -> Result<(), CompileError> {
+        self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+        let mut colors = Vec::new();
+        let mut info = None;
+        let mut cursor = unwrap_expr_wrappers(source);
+        while let Expr::MethodCall(call) = cursor {
+            match (call.method.to_string().as_str(), call.args.len()) {
+                ("with", 2) => colors.push((&call.args[0], &call.args[1])),
+                ("with_info", 1) if info.is_none() => info = Some(&call.args[0]),
+                _ => break,
+            }
+            cursor = unwrap_expr_wrappers(&call.receiver);
+        }
+        let base = match cursor {
+            Expr::Call(call) if call.args.is_empty() => match call.func.as_ref() {
+                Expr::Path(path) => match path_to_string(&path.path).as_str() {
+                    "Theme::dark" => Some("dark"),
+                    "Theme::light" => Some("light"),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(base) = base else {
+            let ty = self.compile_expr(source)?;
+            if !matches!(ty, ExprTy::Str | ExprTy::Unknown) {
+                return Err(invalid(
+                    "`set_theme` takes a theme id or a `Theme::dark()` / `Theme::light()` value",
+                ));
+            }
+            self.emit(Inst::new(Op::ThemeOp, 2, 0));
+            return Ok(());
+        };
+        let base = self.lowerer.builder.add_str(base);
+        let base = self.lowerer.builder.add_const(Val::const_str(base));
+        self.emit(Inst::new(Op::PushConst, 0, base));
+        match info {
+            Some(info) => {
+                let Expr::Call(call) = unwrap_expr_wrappers(info) else {
+                    return Err(invalid(
+                        "`with_info` takes `ThemeInfo::new(id, name, description)`",
+                    ));
+                };
+                let constructor = matches!(
+                    call.func.as_ref(),
+                    Expr::Path(path) if path_to_string(&path.path) == "ThemeInfo::new"
+                );
+                if !constructor || call.args.len() != 3 {
+                    return Err(invalid(
+                        "`with_info` takes `ThemeInfo::new(id, name, description)`",
+                    ));
+                }
+                for arg in &call.args {
+                    self.compile_expr_as_val(arg)?;
+                }
+            }
+            None => {
+                for _ in 0..3 {
+                    let unit = self.lowerer.builder.add_const(Val::UNIT);
+                    self.emit(Inst::new(Op::PushConst, 0, unit));
+                }
+            }
+        }
+        self.emit(Inst::new(Op::ThemeOp, 3, 0));
+        for (token, color) in colors.into_iter().rev() {
+            self.compile_expr_as_val(token)?;
+            self.compile_expr_as_val(color)?;
+            self.emit(Inst::new(Op::ThemeOp, 4, 0));
+        }
+        Ok(())
     }
 
     fn compile_command_insert(&mut self, expr: &Expr) -> Result<(), CompileError> {

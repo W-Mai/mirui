@@ -648,6 +648,10 @@ pub(crate) enum DeferredKind {
     RemoveEnchant(u16),
     RemoveLocal(u16),
     Despawn,
+    /// Select the cataloged theme named by the single staged value.
+    SetThemeId,
+    /// Install a theme from `[base, id, name, description, (token, color)*]`.
+    SetTheme,
 }
 
 #[derive(Clone, Copy)]
@@ -677,6 +681,11 @@ fn retiring_subtree_is_owned(world: &World, entity: Entity) -> bool {
         .get::<VmEntityOwner>(entity)
         .is_some_and(|owner| owns_subtree(world, owner.0, entity, 0))
 }
+
+/// Longest palette id a `set_theme` value accepts, in bytes.
+const MAX_THEME_ID_BYTES: usize = 64;
+/// Most `Theme::with` calls one `set_theme` value accepts.
+const MAX_THEME_COLORS: usize = 32;
 
 fn copy_staged_text(scratch: &mut Option<ScratchBuf>, text: &str) -> Result<Val, VmError> {
     let scratch = scratch.get_or_insert_with(|| ScratchBuf::with_capacity(512));
@@ -828,6 +837,160 @@ impl VmRuntime {
         Ok(())
     }
 
+    fn stage_theme_value_text(
+        &mut self,
+        module: ModuleId,
+        view: ModuleView<'_>,
+        value: Val,
+    ) -> Result<(), VmError> {
+        let stored = match value.tag_enum() {
+            Some(ValTag::ScratchStr | ValTag::Handle) => {
+                let text = resolve_str_val(module, value, view, &self.scratch, &self.string_slots)?;
+                copy_staged_text(&mut self.staged_strings, text)?
+            }
+            _ => value,
+        };
+        self.staged_values.push(stored);
+        Ok(())
+    }
+
+    fn stage_theme_command(&mut self, module: ModuleId, kind: DeferredKind, start: usize) {
+        self.staged_commands.push(VmDeferredCmd {
+            module,
+            entity: Entity {
+                id: 0,
+                generation: 0,
+            },
+            kind,
+            start,
+            count: self.staged_values.len() - start,
+        });
+    }
+
+    /// Queue `set_theme` with a theme id.
+    pub(crate) fn stage_theme(
+        &mut self,
+        module: ModuleId,
+        view: ModuleView<'_>,
+        name: &[Val; 1],
+    ) -> Result<(), VmError> {
+        if !self.ecs_call_active {
+            return Err(VmError::PermissionDenied);
+        }
+        resolve_str_val(module, name[0], view, &self.scratch, &self.string_slots)?;
+        let start = self.staged_values.len();
+        self.stage_theme_value_text(module, view, name[0])?;
+        self.stage_theme_command(module, DeferredKind::SetThemeId, start);
+        Ok(())
+    }
+
+    /// Queue `set_theme` with a theme value; colors follow through
+    /// [`Self::stage_theme_color`].
+    pub(crate) fn stage_theme_value(
+        &mut self,
+        module: ModuleId,
+        view: ModuleView<'_>,
+        header: [Val; 4],
+    ) -> Result<(), VmError> {
+        if !self.ecs_call_active {
+            return Err(VmError::PermissionDenied);
+        }
+        if header[1] != Val::UNIT
+            && resolve_str_val(module, header[1], view, &self.scratch, &self.string_slots)?.len()
+                > MAX_THEME_ID_BYTES
+        {
+            return Err(VmError::ScratchBufferOverflow);
+        }
+        let start = self.staged_values.len();
+        for value in header {
+            self.stage_theme_value_text(module, view, value)?;
+        }
+        self.stage_theme_command(module, DeferredKind::SetTheme, start);
+        Ok(())
+    }
+
+    /// Append one `Theme::with` pair to the theme queued last.
+    pub(crate) fn stage_theme_color(&mut self, token: Val, color: Val) -> Result<(), VmError> {
+        let end = self.staged_values.len();
+        let command = self
+            .staged_commands
+            .last_mut()
+            .filter(|command| {
+                matches!(command.kind, DeferredKind::SetTheme)
+                    && command.start + command.count == end
+                    && command.count < 4 + 2 * MAX_THEME_COLORS
+            })
+            .ok_or(VmError::TypeMismatch)?;
+        command.count += 2;
+        self.staged_values.push(token);
+        self.staged_values.push(color);
+        Ok(())
+    }
+
+    fn apply_staged_theme(
+        &mut self,
+        world: &mut World,
+        command: VmDeferredCmd,
+    ) -> Result<(), VmError> {
+        let VmDeferredCmd {
+            module,
+            kind,
+            start,
+            count,
+            ..
+        } = command;
+        let owned_module = self
+            .get_module(module)
+            .ok_or(VmError::ModuleNotFound)?
+            .module
+            .clone();
+        let view = owned_module.view().ok_or(VmError::ModuleNotFound)?;
+        let scratch = self.staged_strings.as_ref().unwrap_or(&self.scratch);
+        let values = &self.staged_values[start..start + count];
+        let text = |value: Val| resolve_str_val(module, value, view, scratch, &self.string_slots);
+        let bundled = |name: &str| match name {
+            "dark" => Some(mirui::ui::Theme::dark()),
+            "light" => Some(mirui::ui::Theme::light()),
+            _ => None,
+        };
+        if matches!(kind, DeferredKind::SetThemeId) {
+            let name = text(values[0])?;
+            let theme = world
+                .resource::<mirui::ui::theme::ThemeCatalog>()
+                .and_then(|catalog| catalog.iter().find(|t| t.id().as_str() == name).cloned())
+                .or_else(|| bundled(name));
+            if let Some(theme) = theme {
+                self.active_palette_id = None;
+                let _ = mirui::ui::theme::apply_theme(world, theme);
+            }
+            return Ok(());
+        }
+        let mut theme = bundled(text(values[0])?).ok_or(VmError::TypeMismatch)?;
+        let palette = if values[1] == Val::UNIT {
+            None
+        } else {
+            Some(String::from(text(values[1])?))
+        };
+        for pair in values[4..].chunks_exact(2) {
+            let mirui::ui::theme::ThemedColor::Token(token) =
+                pair[0].as_themed_color_with(|idx| view.get_str(idx))?
+            else {
+                return Err(VmError::TypeMismatch);
+            };
+            theme.set(token, pair[1].as_color()?);
+        }
+        if palette.is_some() {
+            theme.set_info(mirui::ui::theme::ThemeInfo::new(
+                "dynamic",
+                "Dynamic",
+                "Dynamic module palette",
+            ));
+        }
+        self.active_palette_id = palette;
+        mirui::ui::theme::apply_ephemeral_theme(world, theme);
+        Ok(())
+    }
+
     /// Apply staged commands in source order after successful VM execution.
     pub(crate) fn flush_staged_commands_direct(
         &mut self,
@@ -840,13 +1003,21 @@ impl VmRuntime {
 
     fn apply_staged_commands(&mut self, world: &mut World) -> Result<(), VmError> {
         for index in 0..self.staged_commands.len() {
+            let command = self.staged_commands[index];
+            if matches!(
+                command.kind,
+                DeferredKind::SetThemeId | DeferredKind::SetTheme
+            ) {
+                self.apply_staged_theme(world, command)?;
+                continue;
+            }
             let VmDeferredCmd {
                 module,
                 entity,
                 kind,
                 start,
                 count,
-            } = self.staged_commands[index];
+            } = command;
             if !world.is_alive(entity) {
                 continue;
             }
@@ -932,6 +1103,7 @@ impl VmRuntime {
                         index.remove(module, type_id, entity);
                     }
                 }
+                DeferredKind::SetThemeId | DeferredKind::SetTheme => {}
                 DeferredKind::RemoveEnchant(id) => {
                     crate::ecs_bridge::remove_enchant(world, entity, id)?
                 }
