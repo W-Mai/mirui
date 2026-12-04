@@ -10,8 +10,8 @@ use mirui_schema::state::{
     InteractionState, MotionPolicy, PressCancelReason, ScrollEndReason, UserState,
 };
 use mirvm::format::{
-    BlueprintOp, CapabilityMask, FunctionFlags, INIT_HOST_MODEL, INIT_MODEL_SLOT, Inst, Op,
-    SystemDesc, TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
+    BlueprintOp, CapabilityMask, DocumentOpKind, FunctionFlags, INIT_HOST_MODEL, INIT_MODEL_SLOT,
+    Inst, Op, SystemDesc, TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
 };
 use mirvm::val::{Val, ValTag};
 use syn::{Expr, ExprField, ExprForLoop, ExprMethodCall, GenericArgument, Pat, Type};
@@ -595,6 +595,57 @@ impl FnCompiler<'_> {
         Ok(Some(ExprTy::Unit))
     }
 
+    /// `TextEditing::read`, `len`, `is_empty`, `capacity` and `set_text`.
+    fn compile_text_editing_method(
+        &mut self,
+        call: &ExprMethodCall,
+    ) -> Result<Option<ExprTy>, CompileError> {
+        let method = call.method.to_string();
+        let (kind, ty) = match (method.as_str(), call.args.len()) {
+            ("read", 1) => (DocumentOpKind::Text, ExprTy::Str),
+            ("len", 0) => (DocumentOpKind::Len, ExprTy::U32),
+            ("is_empty", 0) => (DocumentOpKind::IsEmpty, ExprTy::Bool),
+            ("capacity", 0) => (DocumentOpKind::Capacity, ExprTy::U32),
+            ("set_text", 1) => (DocumentOpKind::SetText, ExprTy::Result),
+            _ => return Ok(None),
+        };
+        let binding = if let Some(name) = path_name(&call.receiver) {
+            self.ecs.rows.get(&name).copied()
+        } else if let Some(value) = self.compile_query_unwrap(&call.receiver)? {
+            match value.items.as_slice() {
+                [Some(item)] => Some(QueryRowBinding {
+                    entity_local: value.entity_local,
+                    item: *item,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let Some(binding) =
+            binding.filter(|binding| binding.item.comp.0 == BuiltinCompId::TextEditing.wire())
+        else {
+            return Ok(None);
+        };
+        if binding.item.optional {
+            return Err(invalid("unwrap the optional component before using it"));
+        }
+        if kind == DocumentOpKind::SetText && !binding.item.mutable {
+            return Err(invalid(
+                "cannot call `set_text` through an immutable query binding",
+            ));
+        }
+        self.emit(Inst::new(Op::LoadLocal, binding.entity_local, 0));
+        if kind == DocumentOpKind::SetText {
+            self.compile_text_argument(&call.args[0])?;
+        }
+        self.emit(Inst::new(Op::DocumentOp, kind as u8, 0));
+        if kind == DocumentOpKind::Text {
+            return self.compile_text_reader(&call.args[0]).map(Some);
+        }
+        Ok(Some(ty))
+    }
+
     pub(super) fn compile_ecs_field(
         &mut self,
         field: &ExprField,
@@ -789,15 +840,9 @@ impl FnCompiler<'_> {
         self.emit(Inst::new(Op::PushConst, 0, none));
         self.emit(Inst::new(Op::StoreLocal, slot, 0));
         self.patch_jump(found, self.code.len());
-        let mut items = query.items;
-        if call.method == "get" {
-            for item in items.iter_mut().flatten() {
-                item.mutable = false;
-            }
-        }
         Ok(Some(QueryValue {
             entity_local: slot,
-            items,
+            items: query.items,
             component_option: false,
         }))
     }
@@ -881,6 +926,9 @@ impl FnCompiler<'_> {
         call: &ExprMethodCall,
     ) -> Result<Option<ExprTy>, CompileError> {
         if let Some(ty) = self.compile_text_method(call)? {
+            return Ok(Some(ty));
+        }
+        if let Some(ty) = self.compile_text_editing_method(call)? {
             return Ok(Some(ty));
         }
         if let Some(name) = path_name(&call.receiver) {

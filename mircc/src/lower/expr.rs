@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mirui::types::Fixed;
 use mirui_schema::anim::PlayMode;
-use mirvm::format::{CapabilityMask, FormatPart, Inst, Op};
+use mirvm::format::{CapabilityMask, DocumentOpKind, FormatPart, Inst, Op};
 use mirvm::val::Val;
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
@@ -982,6 +982,13 @@ impl<'a> FnCompiler<'a> {
                         .ok_or_else(|| CompileError::UndefinedSymbol {
                             name: format!("{mname}.{fname}"),
                         })?;
+                    if fty == ExprTy::Document {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "cannot replace the document `self.{fname}`; use `set_text`"
+                            ),
+                        });
+                    }
                     self.coerce_top_to(rhs_ty, fty);
                     self.emit(Inst::new(Op::ModelStoreField, slot_idx, fidx));
                     return Ok(());
@@ -1003,6 +1010,132 @@ impl<'a> FnCompiler<'a> {
         };
         let (slot, ty) = *self.locals.get(&path_to_string(&path.path))?;
         self.by_ref_locals.contains(&slot).then_some((slot, ty))
+    }
+
+    /// A `TextDocument` method whose receiver is already on the stack.
+    fn compile_document_method(&mut self, mc: &ExprMethodCall) -> Result<ExprTy, CompileError> {
+        let method = mc.method.to_string();
+        let (kind, ty) = match (method.as_str(), mc.args.len()) {
+            ("read", 1) => (DocumentOpKind::Text, ExprTy::Str),
+            ("len", 0) => (DocumentOpKind::Len, ExprTy::U32),
+            ("is_empty", 0) => (DocumentOpKind::IsEmpty, ExprTy::Bool),
+            ("revision", 0) => (DocumentOpKind::Revision, ExprTy::U32),
+            ("capacity", 0) => (DocumentOpKind::Capacity, ExprTy::U32),
+            ("set_text", 1) => (DocumentOpKind::SetText, ExprTy::Result),
+            ("set_capacity", 1) => (DocumentOpKind::SetCapacity, ExprTy::Result),
+            ("replace", 2) => (DocumentOpKind::Replace, ExprTy::Result),
+            _ => {
+                return Err(CompileError::Unsupported {
+                    detail: format!("unsupported `TextDocument` method `{method}`"),
+                });
+            }
+        };
+        if ty == ExprTy::Result && !self.mut_self && is_rooted_at_self(&mc.receiver) {
+            return Err(CompileError::Unsupported {
+                detail: format!("cannot call `TextDocument::{method}` from a `&self` method"),
+            });
+        }
+        let op = Inst::new(Op::DocumentOp, kind as u8, 0);
+        match kind {
+            DocumentOpKind::Text => {
+                self.emit(op);
+                return self.compile_text_reader(&mc.args[0]);
+            }
+            DocumentOpKind::Replace => {
+                let Expr::Range(range) = unwrap_expr_wrappers(&mc.args[0]) else {
+                    return Err(CompileError::Unsupported {
+                        detail: "`TextDocument::replace` takes a byte range `start..end`".into(),
+                    });
+                };
+                if matches!(range.limits, syn::RangeLimits::Closed(_)) {
+                    return Err(CompileError::Unsupported {
+                        detail: "`TextDocument::replace` takes a half-open range".into(),
+                    });
+                }
+                match &range.start {
+                    Some(start) => {
+                        self.compile_expr_as_val(start)?;
+                    }
+                    None => {
+                        self.emit(Inst::new(Op::PushSmallI32, 0, 0));
+                    }
+                }
+                match &range.end {
+                    Some(end) => {
+                        self.compile_expr_as_val(end)?;
+                    }
+                    None => {
+                        self.compile_expr(&mc.receiver)?;
+                        self.emit(Inst::new(Op::DocumentOp, DocumentOpKind::Len as u8, 0));
+                    }
+                }
+                self.compile_text_argument(&mc.args[1])?;
+            }
+            DocumentOpKind::SetText => self.compile_text_argument(&mc.args[0])?,
+            DocumentOpKind::SetCapacity => {
+                self.compile_expr_as_val(&mc.args[0])?;
+            }
+            _ => {}
+        }
+        self.emit(op);
+        Ok(ty)
+    }
+
+    pub(super) fn compile_text_argument(&mut self, expr: &Expr) -> Result<(), CompileError> {
+        if self.compile_expr(expr)? != ExprTy::Str {
+            return Err(CompileError::TypeMismatch {
+                detail: "expected text".into(),
+            });
+        }
+        Ok(())
+    }
+
+    /// `read(FnOnce(&str) -> R)`: bind the text on the stack to the closure
+    /// parameter and run the body in place.
+    pub(super) fn compile_text_reader(&mut self, reader: &Expr) -> Result<ExprTy, CompileError> {
+        let unsupported = || CompileError::Unsupported {
+            detail: "`read` expects a closure `|text| ...`".into(),
+        };
+        let Expr::Closure(closure) = unwrap_expr_wrappers(reader) else {
+            return Err(unsupported());
+        };
+        if closure.inputs.len() != 1 {
+            return Err(unsupported());
+        }
+        let mut pat = &closure.inputs[0];
+        if let Pat::Type(typed) = pat {
+            pat = &typed.pat;
+        }
+        let saved_locals = self.locals.clone();
+        let saved_ecs = self.ecs.clone();
+        let slot = match pat {
+            Pat::Ident(ident) if ident.by_ref.is_none() && ident.subpat.is_none() => {
+                self.alloc_local(ident.ident.to_string(), ExprTy::Str)?
+            }
+            Pat::Wild(_) => self.reserve_local()?,
+            _ => return Err(unsupported()),
+        };
+        self.emit(Inst::new(Op::StoreLocal, slot, 0));
+
+        let outer_loops = core::mem::take(&mut self.loops);
+        self.animation_returns
+            .push((self.ecs.cursor_depth, Vec::new()));
+        let body = self.compile_expr(&closure.body);
+        let (_, returns) = self.animation_returns.pop().expect("reader body scope");
+        self.loops = outer_loops;
+        self.locals = saved_locals;
+        self.ecs = saved_ecs;
+        let body = body?;
+        if returns.iter().any(|(_, ty)| *ty != body) {
+            return Err(CompileError::TypeMismatch {
+                detail: "`read` closure returns different types".into(),
+            });
+        }
+        let end = self.code.len();
+        for (jump, _) in returns {
+            self.patch_jump(jump, end);
+        }
+        Ok(body)
     }
 
     /// `Signal::update(FnOnce(&mut T))`: copy the value into a local, run the closure
@@ -1627,14 +1760,14 @@ impl<'a> FnCompiler<'a> {
             }
         }
 
-        // 1b. Event methods (`ev.text()`, `ev.route()`, `ev.index()`)
-        if let Expr::Path(p) = mc.receiver.as_ref()
-            && self.event_param.as_deref() == Some(path_to_string(&p.path).as_str())
+        if mname == "text"
             && mc.args.is_empty()
-            && mname == "text"
+            && let Expr::Path(p) = mc.receiver.as_ref()
+            && self.event_param.as_deref() == Some(path_to_string(&p.path).as_str())
         {
-            self.emit(Inst::new(Op::LoadEventField, 0, 0));
-            return Ok(ExprTy::Str);
+            return Err(CompileError::Unsupported {
+                detail: "this event carries no text; read the shared `TextDocument`".into(),
+            });
         }
 
         // `Pinch::scale_delta` is a `Fixed64` natively.
@@ -1698,6 +1831,9 @@ impl<'a> FnCompiler<'a> {
             self.compile_motion_endpoints(&mc.args[0], &mc.args[1])?;
             self.emit(Inst::op(Op::MotionFromTransition));
             return Ok(ExprTy::Motion);
+        }
+        if rty == ExprTy::Document {
+            return self.compile_document_method(mc);
         }
         match mname.as_str() {
             "compose"
@@ -2840,8 +2976,7 @@ fn event_field(event: mirui_schema::event::EventId, field: &str) -> Option<(u8, 
         (Event::Key, "pressed") => (1, ExprTy::Bool),
         (Event::Key, "physical") => (2, ExprTy::Option),
         (Event::Key, "repeat") => (3, ExprTy::Option),
-        (Event::TextChanged, "text") => (0, ExprTy::Str),
-        (Event::TextChanged, "len") => (1, ExprTy::U32),
+        (Event::TextChanged, "len") => (0, ExprTy::U32),
         (Event::ScrollEnded, "reason") => (2, ExprTy::Enum(0)),
         _ => return None,
     })
@@ -2856,4 +2991,14 @@ fn extension_event_field(field: &str) -> Option<(u8, ExprTy)> {
         "now" | "hovered" | "focused" => (0, ExprTy::Bool),
         _ => return None,
     })
+}
+
+/// Whether a receiver chain such as `self.doc` or `self.child().doc()` starts at `self`.
+fn is_rooted_at_self(expr: &Expr) -> bool {
+    match unwrap_expr_wrappers(expr) {
+        Expr::Path(path) => path.path.is_ident("self"),
+        Expr::Field(field) => is_rooted_at_self(&field.base),
+        Expr::MethodCall(call) => is_rooted_at_self(&call.receiver),
+        _ => false,
+    }
 }

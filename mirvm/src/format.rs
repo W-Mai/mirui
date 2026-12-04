@@ -246,6 +246,7 @@ pub enum Op {
     FixedMath = 124,         // aux: 0=SinDeg..8=ToBits, pops 1 pushes 1
     CanvasDraw = 125, // aux: 0=Clear, 1=FillRect, 2=FillRoundedRect, 3=StrokeRect, 4=FillCircle, 5=StrokeCircle, 6=Line, 7=Arc
     ThemeOp = 126,    // aux: 0=ResolveColor, 1=ReadThemeId, 2=SetThemeId, 3=SetTheme, 4=ThemeColor
+    DocumentOp = 127, // aux: DocumentOpKind (pops args, receiver -> Val)
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
     MakeTransition = 86, // aux: kind, pops duration and spring bounce
     BitNot = 83,      // pops i32 or u32 -> !a
@@ -380,8 +381,48 @@ impl Op {
             124 => Some(Self::FixedMath),
             125 => Some(Self::CanvasDraw),
             126 => Some(Self::ThemeOp),
+            127 => Some(Self::DocumentOp),
             95 => Some(Self::LocalCompLoadField),
             _ => None,
+        }
+    }
+}
+
+/// The operation of an [`Op::DocumentOp`] instruction.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DocumentOpKind {
+    Text = 0,
+    Len = 1,
+    IsEmpty = 2,
+    Revision = 3,
+    Capacity = 4,
+    SetText = 5,
+    SetCapacity = 6,
+    Replace = 7,
+}
+
+impl DocumentOpKind {
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Text),
+            1 => Some(Self::Len),
+            2 => Some(Self::IsEmpty),
+            3 => Some(Self::Revision),
+            4 => Some(Self::Capacity),
+            5 => Some(Self::SetText),
+            6 => Some(Self::SetCapacity),
+            7 => Some(Self::Replace),
+            _ => None,
+        }
+    }
+
+    /// Operands popped above the receiver.
+    pub const fn arity(self) -> u8 {
+        match self {
+            Self::Text | Self::Len | Self::IsEmpty | Self::Revision | Self::Capacity => 0,
+            Self::SetText | Self::SetCapacity => 1,
+            Self::Replace => 3,
         }
     }
 }
@@ -453,6 +494,10 @@ impl ModelFieldSchema {
     pub const FLAG_PERSISTED: u16 = 1 << 1;
     pub const FLAG_EXPORT_SKIPPED: u16 = 1 << 2;
     pub const FLAG_OPTIONAL: u16 = 1 << 3;
+    /// Inner type tag of a `model!(owned TextDocument)` field, past every
+    /// [`ValTag`]. Its default is a `ConstStr` holding the initial text, with the
+    /// byte capacity in `data`; the runtime installs the document.
+    pub const DOCUMENT_TAG: u8 = 31;
     const TYPE_TAG_SHIFT: u16 = 4;
     const TYPE_TAG_MASK: u16 = 0x1F << Self::TYPE_TAG_SHIFT;
     const ENUM_HASH_SHIFT: u16 = 9;
@@ -804,6 +849,11 @@ pub enum BlueprintOp {
     SetStyleExplicit {
         mask: u64,
     },
+    /// Attach `TextEditing` to the current widget, sharing the document returned
+    /// by `fn_idx`; `u16::MAX` creates a private one.
+    BindTextEditing {
+        fn_idx: u16,
+    },
     /// Bind a reactive property (`PropId`) driven by function `fn_idx` (0 args -> Val).
     BindReactiveProp {
         prop_id: u16,
@@ -911,6 +961,7 @@ const BP_TAG_STYLE_CLASS: u8 = 28;
 const BP_TAG_SET_CLASS_FIELD: u8 = 29;
 const BP_TAG_SET_TEXT_EDITING_CAPACITY: u8 = 30;
 const BP_TAG_SET_STYLE_EXPLICIT: u8 = 31;
+const BP_TAG_BIND_TEXT_EDITING: u8 = 32;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -1586,6 +1637,13 @@ impl Iterator for BlueprintIter<'_> {
                     preedit_capacity,
                 }
             }
+            BP_TAG_BIND_TEXT_EDITING => {
+                let Some(fn_idx) = read_u16(self.bytes, self.pos) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 2;
+                BlueprintOp::BindTextEditing { fn_idx }
+            }
             BP_TAG_SET_STYLE_EXPLICIT => {
                 let Some(mask) = self.bytes.get(self.pos..self.pos + 8) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
@@ -2077,6 +2135,15 @@ fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
     }
 }
 
+fn validate_document_default(view: ModuleView<'_>, val: Val, limits: &VerifyLimits) -> bool {
+    let mut document = mirui::ui::widgets::TextDocument::new();
+    val.tag == crate::val::ValTag::ConstStr as u8
+        && val.data <= u32::from(limits.max_text_capacity)
+        && view.get_str(val.flags).is_some_and(|text| {
+            document.set_capacity(val.data as usize).is_ok() && document.set_text(text).is_ok()
+        })
+}
+
 fn op_stack_effect(inst: Inst) -> (u16, u16) {
     match inst.op {
         Op::Nop | Op::Jump | Op::Return | Op::ModelCommit | Op::PopAnimOverride => (0, 0),
@@ -2116,6 +2183,10 @@ fn op_stack_effect(inst: Inst) -> (u16, u16) {
             _ => (0, 0),
         },
         Op::SetupAddSystem | Op::SetupAddTimer => (u16::from(inst.aux), 0),
+        Op::DocumentOp => (
+            1 + u16::from(DocumentOpKind::from_u8(inst.aux).map_or(0, DocumentOpKind::arity)),
+            1,
+        ),
         Op::CmdInsertEnchant => (1 + u16::from(inst.aux), 0),
         Op::CmdInsertLocalComp => (1 + u16::from(inst.aux), 0),
         Op::CmdRemoveComp => (1, 0),
@@ -2536,7 +2607,13 @@ pub fn verify_module<'a>(
                     string_index: field.name_str_idx,
                 });
             }
-            if !validate_const_val(view, field.default_val) {
+            let document = ModelFieldSchema::inner_tag_flags(field.flags)
+                == Some(ModelFieldSchema::DOCUMENT_TAG);
+            if !validate_const_val(view, field.default_val)
+                || (document
+                    && (ModelFieldSchema::is_optional_flags(field.flags)
+                        || !validate_document_default(view, field.default_val, limits)))
+            {
                 return Err(VerifyError::InvalidModelField {
                     model_index: model_idx as u16,
                     field_index: field_idx,
@@ -2986,6 +3063,13 @@ pub fn verify_module<'a>(
                     }
                     required_caps = required_caps.union(CapabilityMask::UI_TREE);
                 }
+                Op::DocumentOp if inst.imm != 0 || DocumentOpKind::from_u8(inst.aux).is_none() => {
+                    return Err(VerifyError::InvalidOpcode {
+                        fn_index: fn_idx,
+                        pc: pc as u32,
+                        opcode: raw[0],
+                    });
+                }
                 Op::ThemeOp => {
                     if inst.imm != 0 || inst.aux > 4 {
                         return Err(VerifyError::InvalidOpcode {
@@ -3392,6 +3476,16 @@ pub fn verify_module<'a>(
                         .any(|value| *value != u16::MAX && *value > limits.max_text_capacity)
                     {
                         return Err(VerifyError::LimitExceeded("text capacity"));
+                    }
+                }
+                BlueprintOp::BindTextEditing { fn_idx } => {
+                    if depth == 0
+                        || (fn_idx != u16::MAX
+                            && view
+                                .get_function(fn_idx)
+                                .is_none_or(|function| function.arity != 0))
+                    {
+                        return Err(VerifyError::InvalidBlueprint);
                     }
                 }
                 BlueprintOp::SpawnWidget { .. } => {
@@ -4273,6 +4367,10 @@ impl ModuleBuilder {
                         data.push(BP_TAG_SET_TEXT_EDITING_CAPACITY);
                         data.extend_from_slice(&capacity.to_le_bytes());
                         data.extend_from_slice(&preedit_capacity.to_le_bytes());
+                    }
+                    BlueprintOp::BindTextEditing { fn_idx } => {
+                        data.push(BP_TAG_BIND_TEXT_EDITING);
+                        data.extend_from_slice(&fn_idx.to_le_bytes());
                     }
                     BlueprintOp::SetStyleExplicit { mask } => {
                         data.push(BP_TAG_SET_STYLE_EXPLICIT);

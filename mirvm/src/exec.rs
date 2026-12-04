@@ -13,7 +13,9 @@ use mirui_schema::ecs::{BuiltinCompId, BuiltinResId};
 use mirui_schema::prop::{BUILTIN_PROPS, PropId, PropValueKind};
 
 use crate::error::VmError;
-use crate::format::{FormatPart, Inst, MAX_LOCALS, MAX_STACK_DEPTH, ModuleView, Op};
+use crate::format::{
+    DocumentOpKind, FormatPart, Inst, MAX_LOCALS, MAX_STACK_DEPTH, ModuleView, Op,
+};
 use crate::model::ModelSlotId;
 use crate::runtime::{ModuleId, VmRuntime};
 use crate::val::{HandleKind, ScratchBuf, TempArena, TempValue, Val, ValTag, decode_wire};
@@ -217,29 +219,32 @@ fn exec_function_inner(
 
         // Installer preparation can stage registrations and read application state.
         // Reject effects that could escape the staging buffer, including from callees.
+        let writes_document =
+            inst.op == Op::DocumentOp && inst.aux >= DocumentOpKind::SetText as u8;
         if preparing_installer
-            && matches!(
-                inst.op,
-                Op::CallImport
-                    | Op::HostModelCallMethod
-                    | Op::ModelStoreField
-                    | Op::ModelCommit
-                    | Op::ApplyProp
-                    | Op::ApplyTextScratch
-                    | Op::MountBlueprint
-                    | Op::SignalNew
-                    | Op::SignalSet
-                    | Op::StrNew
-                    | Op::StrAssign
-                    | Op::StrPush
-                    | Op::StrClear
-                    | Op::LocalCompStoreField
-                    | Op::BuiltinCompStoreField
-                    | Op::MotionFromTransition
-                    | Op::MotionSetMode
-                    | Op::MotionAdvance
-                    | Op::MotionRetire
-            )
+            && (writes_document
+                || matches!(
+                    inst.op,
+                    Op::CallImport
+                        | Op::HostModelCallMethod
+                        | Op::ModelStoreField
+                        | Op::ModelCommit
+                        | Op::ApplyProp
+                        | Op::ApplyTextScratch
+                        | Op::MountBlueprint
+                        | Op::SignalNew
+                        | Op::SignalSet
+                        | Op::StrNew
+                        | Op::StrAssign
+                        | Op::StrPush
+                        | Op::StrClear
+                        | Op::LocalCompStoreField
+                        | Op::BuiltinCompStoreField
+                        | Op::MotionFromTransition
+                        | Op::MotionSetMode
+                        | Op::MotionAdvance
+                        | Op::MotionRetire
+                ))
         {
             return Err(VmError::PermissionDenied);
         }
@@ -1242,6 +1247,26 @@ fn exec_function_inner(
                     mirui::ui::property::PropertyChange::Visual,
                 );
             }
+            Op::DocumentOp => {
+                let kind = DocumentOpKind::from_u8(inst.aux).ok_or(VmError::TypeMismatch)?;
+                let count = usize::from(kind.arity());
+                let mut args = [Val::UNIT; 3];
+                for arg in args[..count].iter_mut().rev() {
+                    *arg = frame.pop()?;
+                }
+                let receiver = frame.pop()?;
+                let value = crate::document::run(
+                    rt,
+                    world,
+                    module_id,
+                    view,
+                    ctx,
+                    kind,
+                    receiver,
+                    &args[..count],
+                )?;
+                frame.push(value)?;
+            }
             Op::ThemeOp => match inst.aux {
                 0 => {
                     let color_val = frame.pop()?;
@@ -1617,7 +1642,7 @@ fn resolve_model_slot(
     Ok(slot_id)
 }
 
-fn decode_entity_with_ctx(val: Val, ctx: ExecContext) -> Result<Entity, VmError> {
+pub(crate) fn decode_entity_with_ctx(val: Val, ctx: ExecContext) -> Result<Entity, VmError> {
     if let Some(approx) = val.as_entity() {
         if let Some(self_e) = ctx.self_entity
             && self_e.id == approx.id

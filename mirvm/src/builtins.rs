@@ -1192,31 +1192,20 @@ fn bind_drag_cancel(
     Ok(())
 }
 
+/// Run a text-editing handler. `len` is the only payload field (`ev.len`).
 fn invoke_text_event_fn(
     world: &mut World,
     target_entity: Entity,
     bind: EventBindTarget,
-    len_override: Option<u32>,
+    len: u32,
     commands: Option<DeferredCommands<'_>>,
 ) {
     run_event(world, bind, commands, |rt, world| {
         rt.scratch.clear();
         rt.arena.reset();
-        let mut text_val = Val::UNIT;
-        let mut text_len = len_override.unwrap_or(0);
-        if let Some(editing) = world.get::<TextEditing>(target_entity) {
-            editing.read(|s| {
-                text_len = len_override.unwrap_or(s.len() as u32);
-                let start = rt.scratch.len();
-                if rt.scratch.push_str_bounded(s).is_ok() {
-                    let len = rt.scratch.len() - start;
-                    text_val = Val::scratch_str(start as u16, len as u16);
-                }
-            });
-        }
         let ctx = ExecContext {
             layout_values: [Fixed::ZERO; 4],
-            event_fields: [text_val, Val::u32(text_len), Val::UNIT, Val::UNIT],
+            event_fields: [Val::u32(len), Val::UNIT, Val::UNIT, Val::UNIT],
             event_origin: None,
             compose_args: bind.compose_args,
             self_entity: Some(target_entity),
@@ -1234,7 +1223,7 @@ fn bind_submitted(world: &mut World, entity: Entity, bind: EventBindTarget) -> R
         "mirvm::Submitted",
         event_command_capacity(bind),
         move |world, _event, target, commands| {
-            invoke_text_event_fn(world, target, bind, None, commands);
+            invoke_text_event_fn(world, target, bind, 0, commands);
         },
     );
     install_entity_event(world, entity, TextEditing::Submitted, cb);
@@ -1253,7 +1242,7 @@ fn bind_text_changed(
         "mirvm::TextChanged",
         event_command_capacity(bind),
         move |world, event, target, commands| {
-            invoke_text_event_fn(world, target, bind, Some(event.len), commands);
+            invoke_text_event_fn(world, target, bind, event.len, commands);
         },
     );
     install_entity_event(world, entity, TextEditing::Changed, cb);

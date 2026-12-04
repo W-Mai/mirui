@@ -155,6 +155,53 @@ Each instance is expanded at compile time. A declaration is visible to the modul
 - A declaration that instantiates itself.
 - `query!` or `com!` access to the declaration type.
 
+### Text documents {#text-documents}
+
+Editable text uses the native [`TextDocument`](./text-editing) form. A `model!(owned TextDocument)` field starts from `TextDocument::new().into()`, or from a local document prepared in `new()` with constant `set_capacity` and `set_text` calls. `[TextEditing::new(document)]` shares a document with a widget, and `[TextEditing::default()]` gives the widget a private one.
+
+```rust,ignore
+#[model(export)]
+pub struct Notes {
+    pub title: model!(owned TextDocument),
+    #[observe]
+    pub failures: i32,
+}
+
+#[model]
+impl Notes {
+    pub fn new() -> Self {
+        let mut title = TextDocument::new();
+        title.set_capacity(64).expect("title storage");
+        title.set_text("Draft").unwrap();
+        Self { title: title.into(), failures: 0 }
+    }
+
+    pub fn clear(&mut self) {
+        if self.title.set_text("").is_err() {
+            self.failures += 1;
+        }
+    }
+}
+
+#[compose(export)]
+pub fn panel(state: model!(Notes)) -> Entity {
+    let title = state.title();
+    ui! {
+        Column () {
+            TextInput () [TextEditing::new(title)] on TextEditing::Submitted { state.clear(); }
+            Text (capacity: 32, text: ${
+                state.title().revision();
+                state.title().read(|text| format!("{} bytes", text.len()))
+            })
+        }
+    }
+}
+```
+
+Documents offer `read`, `len`, `is_empty`, `revision`, `capacity`, `set_text`, `set_capacity`, and `replace`. Only `revision` and `capacity` subscribe the running effect. `set_capacity` is bounded by `VerifyLimits::max_text_capacity`, and the error of a failed edit carries no fields: test it with `is_err()`. An event reaches an editor through `query!(TextEditing)`, with `read`, `len`, `is_empty`, `capacity`, and `set_text` through `query!(mut TextEditing)`.
+
+`TextEditing::Changed` carries `len`; `TextEditing::Submitted` carries nothing. `TextInput` has no `text` or `value` attribute. A document keeps its content across a hot reload when the model field keeps its name. Documents are not part of the host bindings of an exported model.
+
 ### Supported Rust subset and fail-fast denylist {#subset-denylist}
 
 `mircc` enforces a deterministic safe subset before emitting any bytecode:

@@ -155,6 +155,53 @@ pub fn panel(state: model!(State)) -> Entity {
 - 声明实例化自身。
 - 以声明类型做 `query!` 或 `com!` 访问。
 
+### 文本文档 {#text-documents}
+
+可编辑文本采用原生的 [`TextDocument`](./text-editing) 写法。`model!(owned TextDocument)` 字段以 `TextDocument::new().into()` 初始化，或在 `new()` 里用常量参数的 `set_capacity`、`set_text` 准备好局部文档后放入。`[TextEditing::new(document)]` 让组件共享该文档，`[TextEditing::default()]` 给组件一份私有文档。
+
+```rust,ignore
+#[model(export)]
+pub struct Notes {
+    pub title: model!(owned TextDocument),
+    #[observe]
+    pub failures: i32,
+}
+
+#[model]
+impl Notes {
+    pub fn new() -> Self {
+        let mut title = TextDocument::new();
+        title.set_capacity(64).expect("title storage");
+        title.set_text("Draft").unwrap();
+        Self { title: title.into(), failures: 0 }
+    }
+
+    pub fn clear(&mut self) {
+        if self.title.set_text("").is_err() {
+            self.failures += 1;
+        }
+    }
+}
+
+#[compose(export)]
+pub fn panel(state: model!(Notes)) -> Entity {
+    let title = state.title();
+    ui! {
+        Column () {
+            TextInput () [TextEditing::new(title)] on TextEditing::Submitted { state.clear(); }
+            Text (capacity: 32, text: ${
+                state.title().revision();
+                state.title().read(|text| format!("{} bytes", text.len()))
+            })
+        }
+    }
+}
+```
+
+文档提供 `read`、`len`、`is_empty`、`revision`、`capacity`、`set_text`、`set_capacity` 和 `replace`。只有 `revision` 与 `capacity` 会让当前 effect 订阅。`set_capacity` 受 `VerifyLimits::max_text_capacity` 限制；编辑失败时的错误值不带字段，用 `is_err()` 判断。事件通过 `query!(TextEditing)` 访问编辑器，支持 `read`、`len`、`is_empty`、`capacity`，`set_text` 需要 `query!(mut TextEditing)`。
+
+`TextEditing::Changed` 携带 `len`，`TextEditing::Submitted` 不带数据。`TextInput` 没有 `text` 或 `value` 属性。热重载时，字段名不变的文档保留内容。导出模型的宿主绑定不包含文档字段。
+
 ### 支持的 Rust 子集与编译期拦截清单 {#subset-denylist}
 
 `mircc` 在生成字节码前执行严格的安全子集检查：

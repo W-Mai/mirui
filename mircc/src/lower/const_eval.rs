@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use miril::style::parse_style;
 use mirui::anim::{BOUNCY, INTERACTIVE, Presence, SMOOTH, SNAPPY, Transition};
 use mirui::types::{Color, Fixed, Transform, Transform3D};
+use mirui::ui::widgets::TextDocument;
 use mirui_schema::color::color_token_by_name;
 use mirui_schema::{
     anim::{AnimTransitionSpec, PresenceSpec, ease_by_short_name},
@@ -65,6 +66,121 @@ impl Lowerer {
             map.insert(fname, val);
         }
         Ok(Some(map))
+    }
+
+    /// Evaluate the owned documents of a model `new()`: each starts from
+    /// `TextDocument::new()`, optionally prepared through `set_capacity` and
+    /// `set_text`, and enters the struct literal with `.into()`.
+    pub(super) fn document_defaults(
+        &mut self,
+        block: &Block,
+        documents: &[String],
+    ) -> Result<BTreeMap<String, Val>, CompileError> {
+        let mut defaults = BTreeMap::new();
+        if documents.is_empty() {
+            return Ok(defaults);
+        }
+        let mut locals: BTreeMap<String, TextDocument> = BTreeMap::new();
+        let Some((last, setup)) = block.stmts.split_last() else {
+            return Ok(defaults);
+        };
+        for stmt in setup {
+            match stmt {
+                Stmt::Local(local) => {
+                    if let syn::Pat::Ident(pat) = &local.pat
+                        && let Some(init) = &local.init
+                        && is_new_document(&init.expr)
+                    {
+                        locals.insert(pat.ident.to_string(), TextDocument::new());
+                    }
+                }
+                Stmt::Expr(expr, _) => {
+                    let mut call = expr;
+                    if let Expr::MethodCall(outer) = call
+                        && (outer.method == "unwrap" || outer.method == "expect")
+                    {
+                        call = &outer.receiver;
+                    }
+                    let Expr::MethodCall(call) = call else {
+                        continue;
+                    };
+                    let Expr::Path(receiver) = call.receiver.as_ref() else {
+                        continue;
+                    };
+                    let name = path_to_string(&receiver.path);
+                    if !locals.contains_key(&name) {
+                        continue;
+                    }
+                    let argument = match call.args.first() {
+                        Some(arg) if call.args.len() == 1 => self.eval_const_expr(arg).ok(),
+                        _ => None,
+                    };
+                    let document = locals.get_mut(&name).expect("checked above");
+                    let applied = match (call.method.to_string().as_str(), argument) {
+                        ("set_text", Some(ConstValue::Str(text))) => document.set_text(&text),
+                        ("set_capacity", Some(ConstValue::Scalar(value, _))) => {
+                            let capacity = value
+                                .as_i32()
+                                .ok()
+                                .and_then(|v| usize::try_from(v).ok())
+                                .or_else(|| value.as_u32().ok().map(|v| v as usize))
+                                .filter(|v| *v <= usize::from(u16::MAX));
+                            match capacity {
+                                Some(capacity) => document.set_capacity(capacity),
+                                None => return Err(document_setup_error(expr)),
+                            }
+                        }
+                        _ => return Err(document_setup_error(expr)),
+                    };
+                    if let Err(error) = applied {
+                        return Err(CompileError::Unsupported {
+                            detail: format!("document setup fails: {error:?}"),
+                        }
+                        .at(syn::spanned::Spanned::span(expr), ""));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Stmt::Expr(Expr::Struct(literal), _) = last else {
+            return Err(CompileError::Unsupported {
+                detail: "a model with an owned `TextDocument` ends `new()` with its struct literal"
+                    .into(),
+            }
+            .at(syn::spanned::Spanned::span(last), ""));
+        };
+        for FieldValue { member, expr, .. } in &literal.fields {
+            let syn::Member::Named(ident) = member else {
+                continue;
+            };
+            let field = ident.to_string();
+            if !documents.contains(&field) {
+                continue;
+            }
+            let document = match expr {
+                Expr::MethodCall(into) if into.method == "into" && into.args.is_empty() => {
+                    match into.receiver.as_ref() {
+                        receiver if is_new_document(receiver) => Some(TextDocument::new()),
+                        Expr::Path(p) => locals.remove(&path_to_string(&p.path)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let Some(document) = document else {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "document field `{field}` takes `TextDocument::new().into()` or a prepared local document"
+                    ),
+                }
+                .at(syn::spanned::Spanned::span(expr), ""));
+            };
+            let text = document.read(|text| self.builder.add_str(text));
+            let mut value = Val::const_str(text);
+            value.data = document.capacity() as u32;
+            defaults.insert(field, value);
+        }
+        Ok(defaults)
     }
 
     pub(super) fn eval_model_default_val(&mut self, expr: &Expr) -> Option<Val> {
@@ -1064,4 +1180,28 @@ pub(super) fn invalid_transform() -> CompileError {
     CompileError::Unsupported {
         detail: "invalid transform expression".into(),
     }
+}
+
+fn is_new_document(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Call(call)
+            if call.args.is_empty()
+                && matches!(
+                    call.func.as_ref(),
+                    Expr::Path(p) if {
+                        let name = path_to_string(&p.path);
+                        name.ends_with("TextDocument::new")
+                            || name.ends_with("TextDocument::default")
+                    }
+                )
+    )
+}
+
+fn document_setup_error(expr: &Expr) -> CompileError {
+    CompileError::Unsupported {
+        detail: "an owned document is prepared with constant `set_capacity` and `set_text` calls"
+            .into(),
+    }
+    .at(syn::spanned::Spanned::span(expr), "")
 }

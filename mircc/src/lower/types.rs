@@ -47,6 +47,8 @@ pub(super) enum ExprTy {
     Option,
     Result,
     Signal(SignalElem),
+    /// A `model!(owned TextDocument)` field.
+    Document,
     Unknown,
 }
 

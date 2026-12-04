@@ -54,6 +54,7 @@ pub fn component_type_id(id: BuiltinCompId) -> TypeId {
         BuiltinCompId::Canvas => TypeId::of::<Canvas>(),
         BuiltinCompId::Parent => TypeId::of::<Parent>(),
         BuiltinCompId::Dirty => TypeId::of::<Dirty>(),
+        BuiltinCompId::TextEditing => TypeId::of::<mirui::ui::widgets::text_editing::TextEditing>(),
     }
 }
 
@@ -338,7 +339,8 @@ pub(crate) fn load_field(
         | BuiltinCompId::InteractionFeedback
         | BuiltinCompId::InputBlocked
         | BuiltinCompId::Canvas
-        | BuiltinCompId::Dirty => return Err(VmError::TypeMismatch),
+        | BuiltinCompId::Dirty
+        | BuiltinCompId::TextEditing => return Err(VmError::TypeMismatch),
     })
 }
 
@@ -594,7 +596,8 @@ pub(crate) fn store_field(
         | BuiltinCompId::InputBlocked
         | BuiltinCompId::Canvas
         | BuiltinCompId::Parent
-        | BuiltinCompId::Dirty => return Err(VmError::TypeMismatch),
+        | BuiltinCompId::Dirty
+        | BuiltinCompId::TextEditing => return Err(VmError::TypeMismatch),
     };
     invalidate_for_change(world, entity, change);
     Ok(())

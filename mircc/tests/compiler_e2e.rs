@@ -1963,6 +1963,7 @@ fn pooled_string_model_fields_and_text_input_binding() {
             pub saved: String,
             #[observe]
             pub is_admin: bool,
+            pub input: model!(owned TextDocument),
         }
 
         #[model]
@@ -1972,6 +1973,7 @@ fn pooled_string_model_fields_and_text_input_binding() {
                     name: String::from("Alice"),
                     saved: String::new(),
                     is_admin: false,
+                    input: TextDocument::new().into(),
                 }
             }
 
@@ -1985,10 +1987,16 @@ fn pooled_string_model_fields_and_text_input_binding() {
 
             pub fn append_bang(&mut self) {
                 self.name.push_str("!");
+                if self.input.set_text(self.name).is_err() {
+                    self.is_admin = false;
+                }
             }
 
             pub fn clear_name(&mut self) {
                 self.name.clear();
+                if self.input.set_text("").is_err() {
+                    self.is_admin = false;
+                }
             }
 
             pub fn submit(&mut self, text: &str) {
@@ -2010,11 +2018,7 @@ fn pooled_string_model_fields_and_text_input_binding() {
                         capacity: 64,
                         ${ format_args!("SAVED={}", state.saved()) }
                     )
-                    TextInput (id: "inp", text: ${ state.name() }) on TextEditing::Changed(|ev| {
-                        state.set_name(ev.text());
-                    }) on TextEditing::Submitted(|ev| {
-                        state.submit(ev.text());
-                    })
+                    TextInput (id: "inp") [ TextEditing::new(state.input()) ]
                 }
             }
         }
@@ -2064,7 +2068,7 @@ fn pooled_string_model_fields_and_text_input_binding() {
             .unwrap()
             .read(|s| s.to_string())
     };
-    assert_eq!(editor_str(&app.world), "Alice");
+    assert_eq!(editor_str(&app.world), "");
 
     // In-place `self.name.push_str("!")` updates BOTH Text and TextInput document!
     VmRuntime::call(&mut app.world, mod_id, FnId(append_fn), &[]).expect("append");

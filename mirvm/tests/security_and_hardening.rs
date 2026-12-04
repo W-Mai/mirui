@@ -979,3 +979,79 @@ fn verifier_rejects_invalid_transition_descriptors_and_scope_paths() {
         ));
     }
 }
+
+#[test]
+fn verifier_checks_documents_and_text_editing_bindings() {
+    use mirvm::format::{DocumentOpKind, ModelFieldSchema};
+
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    let flags = ModelFieldSchema::with_type_meta(0, false, ModelFieldSchema::DOCUMENT_TAG, 0);
+    let document = |text: &str, capacity: u32| {
+        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::MODELS);
+        let mut default = Val::const_str(builder.add_str(text));
+        default.data = capacity;
+        builder.add_model("Notes", false, &[("doc", flags, default)]);
+        verify_module(&builder.encode(), &limits).map(|_| ())
+    };
+    assert_eq!(document("Draft", 12), Ok(()));
+    for (text, capacity) in [("Draft", 2), ("", u32::MAX)] {
+        assert!(matches!(
+            document(text, capacity),
+            Err(VerifyError::InvalidModelField { .. })
+        ));
+    }
+    let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::MODELS);
+    builder.add_model("Notes", false, &[("doc", flags, Val::UNIT)]);
+    assert!(matches!(
+        verify_module(&builder.encode(), &limits),
+        Err(VerifyError::InvalidModelField { .. })
+    ));
+
+    for inst in [
+        Inst::new(Op::DocumentOp, u8::MAX, 0),
+        Inst::new(Op::DocumentOp, DocumentOpKind::Len as u8, 1),
+    ] {
+        let mut builder = ModuleBuilder::new();
+        builder.add_function(
+            "f",
+            FunctionFlags::NONE,
+            0,
+            0,
+            4,
+            vec![Inst::op(Op::PushUnit), inst, Inst::op(Op::Return)],
+        );
+        assert!(matches!(
+            verify_module(&builder.encode(), &limits),
+            Err(VerifyError::InvalidOpcode { .. })
+        ));
+    }
+
+    for fn_idx in [u16::MAX, 0, 1] {
+        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+        builder.add_function(
+            "takes_argument",
+            FunctionFlags::NONE,
+            1,
+            1,
+            1,
+            vec![Inst::op(Op::Return)],
+        );
+        builder.add_blueprint(vec![
+            BlueprintOp::SpawnWidget {
+                widget_id: WidgetId::View as u16,
+            },
+            BlueprintOp::BindTextEditing { fn_idx },
+            BlueprintOp::PopWidget,
+            BlueprintOp::End,
+        ]);
+        let result = verify_module(&builder.encode(), &limits).map(|_| ());
+        if fn_idx == u16::MAX {
+            assert!(result.is_ok());
+        } else {
+            assert!(matches!(result, Err(VerifyError::InvalidBlueprint)));
+        }
+    }
+}

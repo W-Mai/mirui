@@ -121,6 +121,44 @@ fn dynamic_only_spellings_report_their_position() {
     sources.push("ui!(compose Card {});\n".into());
     sources.push("ui!(compose Card);\n".into());
 
+    for widget in [
+        "TextInput (text: \"a\")",
+        "TextInput (value: \"a\")",
+        "TextInput (text: ${ \"a\" })",
+        "TextInput () [ TextEditing::new(3) ]",
+        "TextInput () [ TextEditing::default().with_capacity(4) ]",
+        "TextInput () on TextEditing::Changed(|ev| { let text = ev.text(); })",
+        "TextInput () on TextEditing::Submitted { let text = event.text(); }",
+    ] {
+        sources.push(panel(&format!("    ui! {{ {widget} }}")));
+    }
+    let document = |new: &str, method: &str| {
+        format!(
+            "#[model(export)]\npub struct Notes {{ pub doc: model!(owned TextDocument), pub count: i32 }}\n\
+             #[model]\nimpl Notes {{\n    pub fn new() -> Self {{ {new} }}\n    {method}\n}}\n{}",
+            panel("    ui! { View () }")
+        )
+    };
+    let empty = "Self { doc: TextDocument::new().into(), count: 0 }";
+    sources.push(document("Self { doc: 1, count: 0 }", ""));
+    sources.push(document(
+        "let mut doc = TextDocument::new(); doc.set_capacity(2).unwrap(); doc.set_text(\"long\").unwrap(); Self { doc: doc.into(), count: 0 }",
+        "",
+    ));
+    sources.push(document(
+        "let mut doc = TextDocument::new(); doc.replace(0..0, \"a\").unwrap(); Self { doc: doc.into(), count: 0 }",
+        "",
+    ));
+    sources.push(document(
+        empty,
+        "pub fn peek(&self) { self.doc.set_text(\"a\"); }",
+    ));
+    sources.push(document(
+        empty,
+        "pub fn swap(&mut self) { self.doc = self.doc(); }",
+    ));
+    sources.push(document(empty, "pub fn count(&self) { self.doc.chars(); }"));
+
     let mut failures = Vec::new();
     for source in &sources {
         match mircc::Compiler::new().compile_str(source) {

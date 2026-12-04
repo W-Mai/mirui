@@ -40,13 +40,14 @@ use mirui_schema::anim::{AnimSlot, AnimTransitionSpec};
 use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
 
+use crate::document::DocumentSlots;
 use crate::error::VmError;
 use crate::exec::{
     DEFAULT_FUEL, ExecContext, MAX_CALL_DEPTH, apply_val_to_prop, exec_function, resolve_str_val,
 };
 use crate::format::{
-    BlueprintOp, BundleAssetKind, ComponentView, MAX_LOCALS, ModuleView, VerifyLimits,
-    append_module_strings, verify_module,
+    BlueprintOp, BundleAssetKind, ComponentView, MAX_LOCALS, ModelFieldSchema, ModuleView,
+    VerifyLimits, append_module_strings, verify_module,
 };
 use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
@@ -527,6 +528,7 @@ pub struct VmRuntime {
     free_signal_slots: Vec<u32>,
     pub(crate) string_slots: Vec<Option<DynamicStringSlot>>,
     free_string_slots: Vec<u32>,
+    pub(crate) documents: DocumentSlots,
     mounts: Vec<ActiveMount>,
     pending_effects: Vec<PendingEffect>,
     pub(crate) query_cursors: Vec<Option<crate::exec::QueryCursor>>,
@@ -1153,6 +1155,7 @@ impl VmRuntime {
             free_signal_slots: Vec::new(),
             string_slots: Vec::new(),
             free_string_slots: Vec::new(),
+            documents: DocumentSlots::default(),
             mounts: Vec::new(),
             pending_effects: Vec::new(),
             query_cursors: Vec::new(),
@@ -1383,6 +1386,50 @@ impl VmRuntime {
                 self.free_string_slots.push(idx as u32);
             }
         }
+    }
+
+    /// Create the documents of `model!(owned TextDocument)` fields that do not
+    /// hold one yet. `slots` follow the declaration order of `view`'s models.
+    fn install_documents(
+        &mut self,
+        world: &mut World,
+        module_id: ModuleId,
+        view: ModuleView<'_>,
+        slots: &[ModelSlotId],
+    ) {
+        for (schema, &sid) in view.iter_models().zip(slots) {
+            let (Some(schema), Some(model)) = (schema, self.model_slots.get_mut(sid.0 as usize))
+            else {
+                continue;
+            };
+            for (index, field) in model.fields.iter_mut().enumerate() {
+                if ModelFieldSchema::inner_tag_flags(field.schema_flags)
+                    != Some(ModelFieldSchema::DOCUMENT_TAG)
+                    || self.documents.get(module_id, field.value).is_ok()
+                {
+                    continue;
+                }
+                let Some(default) = schema.get_field(index as u16).map(|f| f.default_val) else {
+                    continue;
+                };
+                field.value = self.documents.alloc(
+                    world,
+                    module_id,
+                    default.data as usize,
+                    view.get_str(default.flags).unwrap_or(""),
+                );
+            }
+        }
+    }
+
+    /// Release the module's documents that no field of `slots` holds.
+    fn release_documents(&mut self, module_id: ModuleId, slots: &[ModelSlotId]) {
+        let models = &self.model_slots;
+        let live = slots
+            .iter()
+            .filter_map(|sid| models.get(sid.0 as usize))
+            .flat_map(|model| model.fields.iter().map(|field| field.value));
+        self.documents.retain(module_id, live);
     }
 
     fn collect_retained_handles(
@@ -1996,6 +2043,7 @@ impl VmRuntime {
             let slot_id = self.alloc_model_slot(DynamicModelSlot::new(id, name, &fields));
             model_slots.push(slot_id);
         }
+        self.install_documents(world, id, view, &model_slots);
 
         let mut assets = ScopedAssets::new();
         install_decoded_bundle_assets(
@@ -2157,6 +2205,7 @@ impl VmRuntime {
                 updated_slots.push(slot_id);
             }
         }
+        self.install_documents(world, module_id, new_view, &updated_slots);
 
         // 6. Prune dead-parent mounts, snapshot surviving next-sibling anchors,
         //    and retire old subtrees & app listeners.
@@ -2399,6 +2448,7 @@ impl VmRuntime {
                 self.collect_retained_handles(world, module_id, &restored_slots);
             self.release_module_signals(module_id, &keep_sig);
             self.release_module_strings(module_id, &keep_str);
+            self.release_documents(module_id, &restored_slots);
             self.motions.release_module(module_id, &keep_mot);
             for remount in &remounts {
                 if let Some(m) = self.mounts.iter_mut().find(|m| m.id == remount.id) {
@@ -2458,6 +2508,8 @@ impl VmRuntime {
             self.motions
                 .release(module_id, Val::handle(crate::val::HandleKind::Motion, id));
         }
+        let committed_slots = self.modules[mod_pos].model_slots.clone();
+        self.release_documents(module_id, &committed_slots);
         old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
 
         Ok(())
@@ -2720,6 +2772,7 @@ impl VmRuntime {
         remove_module_local_components(world, module_id);
         self.release_module_signals(module_id, &[]);
         self.release_module_strings(module_id, &[]);
+        self.release_documents(module_id, &[]);
         self.motions.release_module(module_id, &[]);
         loaded.assets.unload(world);
         self.registry.unregister_module_exports(module_id);
@@ -3126,31 +3179,53 @@ impl VmRuntime {
                         });
                     }
                 }
+                BlueprintOp::BindTextEditing { fn_idx } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
+                    use mirui::ui::widgets::text_editing::TextEditing;
+                    let editing = if fn_idx == u16::MAX {
+                        TextEditing::default()
+                    } else {
+                        let ctx = ExecContext {
+                            compose_args,
+                            default_model_slot,
+                            self_entity: Some(current),
+                            ..ExecContext::default()
+                        };
+                        let value = exec_function(
+                            self,
+                            world,
+                            module_id,
+                            fn_idx,
+                            &[],
+                            ctx,
+                            fuel,
+                            depth + 1,
+                        )?;
+                        TextEditing::new(self.documents.get(module_id, value)?)
+                    };
+                    world.insert(current, editing);
+                }
                 BlueprintOp::SetStaticText { str_idx, capacity } => {
                     if bp_depth <= 1 {
                         return Err(VmError::InvalidEntity);
                     }
                     let text = view.get_str(str_idx).ok_or(VmError::TypeMismatch)?;
-                    if let Some(editing) =
-                        world.get_mut::<mirui::ui::widgets::text_editing::TextEditing>(current)
-                    {
-                        let _ = editing.set_text(text);
+                    let existing_paragraph =
+                        world.get::<Text>(current).map(|t| t.paragraph().clone());
+                    let mut widget = if capacity > 0 {
+                        let mut bounded = Text::new_bounded(usize::from(capacity))
+                            .map_err(|_| VmError::ScratchBufferOverflow)?;
+                        let _ = bounded.try_set_str(text);
+                        bounded
                     } else {
-                        let existing_paragraph =
-                            world.get::<Text>(current).map(|t| t.paragraph().clone());
-                        let mut widget = if capacity > 0 {
-                            let mut bounded = Text::new_bounded(usize::from(capacity))
-                                .map_err(|_| VmError::ScratchBufferOverflow)?;
-                            let _ = bounded.try_set_str(text);
-                            bounded
-                        } else {
-                            Text::new(String::from(text))
-                        };
-                        if let Some(paragraph) = existing_paragraph {
-                            widget = widget.with_paragraph(paragraph);
-                        }
-                        world.insert(current, widget);
+                        Text::new(String::from(text))
+                    };
+                    if let Some(paragraph) = existing_paragraph {
+                        widget = widget.with_paragraph(paragraph);
                     }
+                    world.insert(current, widget);
                 }
                 BlueprintOp::SetNamedId { str_idx } => {
                     if bp_depth <= 1 {
@@ -3233,7 +3308,6 @@ impl VmRuntime {
                         return Err(VmError::InvalidEntity);
                     }
                     if capacity > 0
-                        && !world.has::<mirui::ui::widgets::text_editing::TextEditing>(current)
                         && world.get::<Text>(current).and_then(Text::capacity)
                             != Some(usize::from(capacity))
                     {

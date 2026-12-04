@@ -184,6 +184,7 @@ ecs_comp_table! {
         "0": Entity: false,
     ],
     Dirty => [],
+    TextEditing => [],
 }
 
 macro_rules! ecs_res_table {

@@ -423,6 +423,31 @@ impl Lowerer {
             .ok_or_else(invalid)?
             .ident
             .to_string();
+        if name == "TextEditing" && self.find_ext_enchant(&name).is_none() {
+            let Expr::Call(call) = unwrap_expr_wrappers(expr) else {
+                return Err(invalid());
+            };
+            let fn_idx = match (path.segments.last(), call.args.len()) {
+                (Some(last), 0) if last.ident == "default" => u16::MAX,
+                (Some(last), 1) if last.ident == "new" => {
+                    let (index, ty) = self.compile_typed_expr_fn(
+                        "document",
+                        &call.args[0],
+                        env,
+                        ExprTy::Document,
+                        None,
+                    )?;
+                    if ty != ExprTy::Document {
+                        return Err(CompileError::TypeMismatch {
+                            detail: "`TextEditing::new` takes a module `TextDocument`".into(),
+                        });
+                    }
+                    index
+                }
+                _ => return Err(invalid()),
+            };
+            return Ok((false, BlueprintOp::BindTextEditing { fn_idx }));
+        }
         let (id, schema, id_ref, early) = if let Some(desc) = enchant_by_name(&name) {
             (
                 desc.id,

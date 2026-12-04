@@ -848,6 +848,14 @@ impl Lowerer {
             let span = attrs::attr_span(attr);
             let mut lower_attr = || -> Result<(), CompileError> {
                 match attr {
+                    _ if is_text_input && matches!(attrs::attr_name(attr), "text" | "value") => {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "`TextInput` has no `{}` attribute; share a document with `[TextEditing::new(..)]`",
+                                attrs::attr_name(attr)
+                            ),
+                        });
+                    }
                     WidgetAttrIr::Capacity(_) | WidgetAttrIr::PreeditCapacity(_) => {}
                     WidgetAttrIr::PrimaryText { expr, reactive } => {
                         if !*reactive && let Some(i18n_key) = extract_localized_key(expr) {
@@ -993,9 +1001,6 @@ impl Lowerer {
                             }
                             (Some(WidgetId::MirrorOf), "source") => Some(PropId::MirrorSource),
                             (Some(WidgetId::MirrorOf), "fade") => Some(PropId::MirrorFade),
-                            (Some(WidgetId::TextInput), "text" | "value") => {
-                                Some(PropId::TextContent)
-                            }
                             _ => None,
                         };
                         if *reactive
@@ -1057,9 +1062,7 @@ impl Lowerer {
                                     prop_id: pid as u16,
                                     const_idx: c,
                                 });
-                            } else if (pid == PropId::ImageSource
-                                || pid == PropId::MirrorSource
-                                || pid == PropId::TextContent)
+                            } else if (pid == PropId::ImageSource || pid == PropId::MirrorSource)
                                 && let Some(token) = self.try_eval_str(expr, env)
                             {
                                 let sidx = self.builder.add_str(&token);
@@ -1726,7 +1729,7 @@ impl Lowerer {
         Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
     }
 
-    fn compile_typed_expr_fn(
+    pub(super) fn compile_typed_expr_fn(
         &mut self,
         prefix: &str,
         expr: &Expr,

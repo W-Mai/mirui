@@ -13,6 +13,7 @@ mod types;
 use std::collections::{BTreeMap, BTreeSet};
 
 use miril::compose::{ComposeFnIr, ComposeParamKind};
+use mirui::ui::widgets::TextDocument;
 use mirui_schema::extension::{
     EXTENSION_ID_BASE, ExtensionEnchantDesc, ExtensionEventDesc, ExtensionPropDesc,
     ExtensionSchema, ExtensionWidgetDesc,
@@ -321,10 +322,21 @@ impl Lowerer {
         for imp in &program.model_impls {
             let model_name = type_short_name(&imp.self_ty);
             let skip = owned_fields_by_model.get(&model_name);
+            let documents: Vec<String> = program
+                .models
+                .iter()
+                .filter(|m| m.name == model_name)
+                .flat_map(|m| &m.fields)
+                .filter(|f| is_document_field(program, f))
+                .map(|f| f.name.to_string())
+                .collect();
             for method in &imp.methods {
-                if method.name == "new"
-                    && let Some(map) = self.extract_struct_lit_defaults(&method.body, skip)?
-                {
+                if method.name != "new" {
+                    continue;
+                }
+                let prepared = self.document_defaults(&method.body, &documents)?;
+                if let Some(mut map) = self.extract_struct_lit_defaults(&method.body, skip)? {
+                    map.extend(prepared);
                     new_defaults.insert(model_name.clone(), map);
                 }
             }
@@ -344,6 +356,27 @@ impl Lowerer {
 
             for field in &model.fields {
                 let fname = field.name.to_string();
+                if is_document_field(program, field) {
+                    if field.observed || field.persisted {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "`{mname}.{fname}` is an owned `TextDocument`; it takes no field attributes"
+                            ),
+                        }
+                        .at(field.name.span(), ""));
+                    }
+                    let fidx = scalar_fields.len();
+                    scalar_fields.push(field);
+                    field_map.insert(fname.clone(), (fidx as u16, ExprTy::Document));
+                    field_infos.push(CompiledModelFieldInfo {
+                        name: fname.clone(),
+                        ty_name: "TextDocument".into(),
+                        observed: false,
+                        export_skipped: true,
+                    });
+                    field_names_owned.push(fname);
+                    continue;
+                }
                 if let Some(child_ty) = &field.owned_child_ty {
                     let child_name = type_short_name(child_ty);
                     if !program.models.iter().any(|m| m.name == child_name) {
@@ -394,6 +427,23 @@ impl Lowerer {
                 }
                 let fname = &field_names_owned[i];
                 let expr_ty = field_map[fname].1;
+                if expr_ty == ExprTy::Document {
+                    let flags = ModelFieldSchema::with_type_meta(
+                        ModelFieldSchema::FLAG_EXPORT_SKIPPED,
+                        false,
+                        ModelFieldSchema::DOCUMENT_TAG,
+                        0,
+                    );
+                    let default_val = defaults_override
+                        .and_then(|m| m.get(fname).copied())
+                        .unwrap_or_else(|| {
+                            let mut empty = Val::const_str(self.builder.add_str(""));
+                            empty.data = TextDocument::new().capacity() as u32;
+                            empty
+                        });
+                    schema_fields.push((fname.as_str(), flags, default_val));
+                    continue;
+                }
                 let (optional, inner_ty) = self.model_field_inner_ty(&field.ty, expr_ty);
                 let inner_tag = expr_ty_wire_tag(inner_ty);
                 let enum_hash7 = match inner_ty {
@@ -956,6 +1006,15 @@ fn expr_ty_wire_tag(ty: ExprTy) -> u8 {
         ExprTy::Enum(_) => ValTag::Enum as u8,
         _ => 0,
     }
+}
+
+/// A `model!(owned TextDocument)` field; a module model of that name wins.
+fn is_document_field(program: &ProgramIr, field: &miril::model::ModelFieldIr) -> bool {
+    field
+        .owned_child_ty
+        .as_ref()
+        .is_some_and(|ty| type_short_name(ty) == "TextDocument")
+        && !program.models.iter().any(|m| m.name == "TextDocument")
 }
 
 pub fn lower_program(program: &ProgramIr) -> Result<LowerResult, CompileError> {

@@ -92,6 +92,7 @@ pub enum HandleKind {
     StringSlot = 5,
     Motion = 6,
     InstallStyleSheet = 7,
+    TextDocument = 8,
 }
 
 /// Strictly 8-byte, `Copy`, heap-free VM stack/field value.
@@ -565,6 +566,19 @@ impl Val {
             Some(ValTag::Enum) => Ok(Self::enum_val(0, self.data)),
             Some(ValTag::Handle) => Ok(Self::string_slot(self.data)),
             _ => Err(VmError::TypeMismatch),
+        }
+    }
+
+    /// A module `TextDocument`, indexed into the runtime's document storage.
+    pub(crate) const fn text_document(index: u32) -> Self {
+        Self::handle(HandleKind::TextDocument, index)
+    }
+
+    pub(crate) fn as_text_document(self) -> Result<u32, VmError> {
+        if self.tag == ValTag::Handle as u8 && self.aux == HandleKind::TextDocument as u8 {
+            Ok(self.data)
+        } else {
+            Err(VmError::TypeMismatch)
         }
     }
 

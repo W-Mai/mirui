@@ -43,7 +43,7 @@ fn source_and_schema_are_in_sync() {
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x96b7_6c4f_03c2_28e0
+        0x522d_5924_af88_7793
     );
 }
 
@@ -131,6 +131,7 @@ fn ecs_component_ids_map_to_core_types_and_fields() {
             BuiltinCompId::Canvas => (TypeId::of::<Canvas>(), 0),
             BuiltinCompId::Parent => (TypeId::of::<ui::Parent>(), 1),
             BuiltinCompId::Dirty => (TypeId::of::<Dirty>(), 0),
+            BuiltinCompId::TextEditing => (TypeId::of::<text_editing::TextEditing>(), 0),
         };
         assert_eq!(component_type_id(id), ty, "{}", id.name());
         assert_eq!(id.fields(), desc.fields);
