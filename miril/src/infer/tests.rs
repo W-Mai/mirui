@@ -303,3 +303,41 @@ fn const_eval_errors_are_reported() {
         codes::NOT_CONST,
     );
 }
+
+#[test]
+fn reference_operands_in_arithmetic() {
+    ok(r#"
+        pub fn f(xs: &[i32]) -> i32 {
+            let k = 2;
+            let a: i32 = xs.iter().map(|x| x * k).sum();
+            let mut s = 0;
+            for v in xs.iter() { s += v; }
+            let c = xs.iter().fold(0, |acc, x| acc + x);
+            a + s + c
+        }
+    "#);
+}
+
+#[test]
+fn slice_pattern_bindings_are_refs() {
+    ok(r#"
+        fn first_two(xs: &[i32]) -> i32 { match xs { [] => 0, [a] => *a, [a, b, ..] => a + b } }
+        fn classify(n: i32) -> i32 { match n { i32::MIN..=-1 => -1, _ => 3 } }
+        pub fn f() -> i32 { first_two(&[1, 2]) + classify(-4) }
+    "#);
+}
+
+#[test]
+fn closure_reference_operands_debug() {
+    ok(r#"
+        pub fn f() -> i32 {
+            let xs = [3, 8, 1];
+            let k = 2;
+            let a: i32 = xs.iter().map(|x| x * k).filter(|x| *x > 5).sum();
+            let mut stepped = 0;
+            let arr = [1, 2];
+            for (i, x) in arr.iter().enumerate() { stepped += (i as i32) * x; }
+            a + stepped
+        }
+    "#);
+}

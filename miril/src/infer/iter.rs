@@ -356,7 +356,15 @@ impl FnCx<'_, '_> {
 
         // Downstream stage state (shared by all segments).
         let mut global_pre = TokenStream::new();
-        let global = match self.stage_state(&plan.stages, id, 1000, sp, &mut global_pre) {
+        let global = match self.stage_state(
+            &plan.stages,
+            id,
+            1000,
+            sp,
+            &done,
+            &mut global_pre,
+            &mut bindings,
+        ) {
             Ok(s) => s,
             Err(msg) => {
                 self.error(codes::UNSUPPORTED_ITER_ADAPTER, span, msg);
@@ -384,7 +392,15 @@ impl FnCx<'_, '_> {
                     return err_expr(span);
                 }
             };
-            let local = match self.stage_state(&seg.stages, id, si * 100, sp, &mut seg_pre) {
+            let local = match self.stage_state(
+                &seg.stages,
+                id,
+                si * 100,
+                sp,
+                &seg_label,
+                &mut seg_pre,
+                &mut bindings,
+            ) {
                 Ok(s) => s,
                 Err(msg) => {
                     self.error(codes::UNSUPPORTED_ITER_ADAPTER, span, msg);
@@ -409,7 +425,8 @@ impl FnCx<'_, '_> {
                     );
                     match self.stage_tokens(
                         stage,
-                        state,
+                        &state.0,
+                        state.1.as_ref(),
                         &cur,
                         &next,
                         &seg_label,
@@ -793,8 +810,10 @@ impl FnCx<'_, '_> {
         id: u32,
         base: usize,
         sp: PSpan,
+        exit: &syn::Lifetime,
         pre: &mut TokenStream,
-    ) -> Result<Vec<proc_macro2::Ident>, String> {
+        bindings: &mut Vec<(proc_macro2::Ident, Expr, bool)>,
+    ) -> Result<Vec<StageState>, String> {
         let mut out = Vec::new();
         for (k, s) in stages.iter().enumerate() {
             let st = format_ident!("__mir_st{}_{}", id, base + k, span = sp);
@@ -814,31 +833,35 @@ impl FnCx<'_, '_> {
                 let lim = format_ident!("{}_n", st, span = sp);
                 pre.extend(quote_spanned!(sp=> let #lim: usize = #n;));
             }
+            let mut zip = None;
             if s.name == "zip" {
                 let other = s.args.first().ok_or("`zip` takes 1 argument")?;
                 let plan = match self.plan(other, true, Span::default()) {
-                    Some(Ok(p)) if p.segments.len() == 1 && p.stages.is_empty() && p.segments[0].stages.is_empty() => p,
-                    _ => return Err("the argument of `.zip()` must be a range, array, slice or `Vec` iterator without adapters".into()),
+                    Some(Ok(p))
+                        if p.segments.len() == 1
+                            && p.stages.is_empty()
+                            && p.segments[0].stages.is_empty() =>
+                    {
+                        p
+                    }
+                    _ => {
+                        return Err("the argument of `.zip()` must be a range, array, slice, `Vec` or string iterator without adapters".into());
+                    }
                 };
-                let seg = &plan.segments[0];
-                let label = syn::Lifetime::new("'__mir_unused", sp);
-                let mut bindings = Vec::new();
-                let (head, elem) = self.source_tokens(
-                    &seg.source,
+                // The other iterator advances only when an element reaches
+                // this stage; its exhaustion ends the zipped sequence.
+                zip = Some(self.source_tokens(
+                    &plan.segments[0].source,
                     id,
-                    500 + base + k,
+                    5000 + base + k,
                     sp,
-                    &label,
+                    exit,
                     pre,
-                    &mut bindings,
-                )?;
-                if !bindings.is_empty() {
-                    return Err("the argument of `.zip()` must be a simple iterator".into());
-                }
-                let _ = (head, elem);
-                return Err("`.zip()` is not supported yet; iterate with an index".into());
+                    bindings,
+                )?);
             }
-            out.push(st);
+            out.push((st, zip));
+            continue;
         }
         Ok(out)
     }
@@ -848,6 +871,7 @@ impl FnCx<'_, '_> {
         &mut self,
         s: &Call<'_>,
         st: &proc_macro2::Ident,
+        zip: Option<&(TokenStream, TokenStream)>,
         cur: &TokenStream,
         next: &proc_macro2::Ident,
         seg: &syn::Lifetime,
@@ -891,6 +915,10 @@ impl FnCx<'_, '_> {
                 quote_spanned!(sp=> #c; let #next = #cur;)
             }
             "enumerate" => quote_spanned!(sp=> let #next = (#st, #cur); #st += 1;),
+            "zip" => {
+                let (head, elem) = zip.ok_or("`zip` takes 1 argument")?;
+                quote_spanned!(sp=> #head let #next = (#cur, #elem);)
+            }
             "copied" | "cloned" => quote_spanned!(sp=> let #next = *#cur;),
             "take" => {
                 checks.extend(quote_spanned!(sp=> if #st >= #lim { break #exit; }));
@@ -1040,6 +1068,9 @@ impl FnCx<'_, '_> {
         }
     }
 }
+
+/// State variable of a stage, and for `zip` the other iterator's head and element.
+type StageState = (proc_macro2::Ident, Option<(TokenStream, TokenStream)>);
 
 enum CollectTarget {
     Vec,

@@ -84,9 +84,9 @@ pub trait Ord {
 impl Default for bool { fn default() -> bool { false } }
 impl Default for char { fn default() -> char { '\0' } }
 impl Default for String { fn default() -> String { String::new() } }
-impl Debug for bool { #[intrinsic] fn fmt_debug(&self, out: &mut String) {} }
-impl Debug for char { #[intrinsic] fn fmt_debug(&self, out: &mut String) {} }
-impl Debug for str { #[intrinsic] fn fmt_debug(&self, out: &mut String) {} }
+impl Debug for bool { fn fmt_debug(&self, out: &mut String) { let _ = write!(out, "{:?}", self); } }
+impl Debug for char { fn fmt_debug(&self, out: &mut String) { let _ = write!(out, "{:?}", self); } }
+impl Debug for str { fn fmt_debug(&self, out: &mut String) { let _ = write!(out, "{:?}", self); } }
 impl Debug for String { fn fmt_debug(&self, out: &mut String) { self.as_str().fmt_debug(out) } }
 impl PartialOrd for bool {
     fn partial_cmp(&self, other: &bool) -> Option<Ordering> { (*self as u8).partial_cmp(&(*other as u8)) }
@@ -382,7 +382,7 @@ impl {ty} {{
     #[intrinsic] pub fn to_string(&self) -> String {{ String::new() }}
 }}
 impl Default for {ty} {{ fn default() -> {ty} {{ 0 }} }}
-impl Debug for {ty} {{ #[intrinsic] fn fmt_debug(&self, out: &mut String) {{}} }}
+impl Debug for {ty} {{ fn fmt_debug(&self, out: &mut String) {{ let _ = write!(out, "{{:?}}", self); }} }}
 impl PartialOrd for {ty} {{
     fn partial_cmp(&self, other: &{ty}) -> Option<Ordering> {{ Some(self.cmp(other)) }}
 }}
@@ -575,7 +575,7 @@ impl {ty} {{
     }}
 }}
 impl Default for {ty} {{ fn default() -> {ty} {{ 0.0 }} }}
-impl Debug for {ty} {{ #[intrinsic] fn fmt_debug(&self, out: &mut String) {{}} }}
+impl Debug for {ty} {{ fn fmt_debug(&self, out: &mut String) {{ let _ = write!(out, "{{:?}}", self); }} }}
 impl PartialOrd for {ty} {{
     fn partial_cmp(&self, other: &{ty}) -> Option<Ordering> {{
         if *self < *other {{ Some(Ordering::Less) }}

@@ -922,8 +922,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 span,
             ),
             syn::Lit::Int(i) => {
+                // A negative literal token (`-1` in a range pattern) parses as i128.
                 let value: i128 = match i.base10_parse::<u128>() {
                     Ok(v) if v <= i128::MAX as u128 => v as i128,
+                    _ if i.base10_parse::<i128>().is_ok() => {
+                        i.base10_parse::<i128>().unwrap_or_default()
+                    }
                     _ => {
                         self.error(
                             codes::LITERAL_OUT_OF_RANGE,
@@ -1204,7 +1208,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 self.expr(&b.right, None)
             } else {
                 let t = place.ty.clone();
-                self.expr_coerce(&b.right, &t)
+                // `x += &y` is valid for primitive operands.
+                let r = self.expr(&b.right, None);
+                let r = self.auto_deref_operand(r);
+                self.coerce(r, &t)
             };
             self.check_arith(op, &place.ty, &rhs.ty, span);
             return mk(
@@ -1215,14 +1222,32 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         if op.is_comparison() {
             let l = self.expr(&b.left, None);
-            let lt = l.ty.clone();
-            let r = self.expr(&b.right, Some(&lt));
+            let lt = self.shallow(&l.ty);
+            // A literal on the right takes the referenced type (`*x > 5` with `x: &&i32`).
+            let is_lit = matches!(peel_paren(&b.right), syn::Expr::Lit(_))
+                || matches!(peel_paren(&b.right), syn::Expr::Unary(u) if matches!(*u.expr, syn::Expr::Lit(_)));
+            let exp = if is_lit {
+                let mut t = lt;
+                while let Ty::Ref(_, inner) = t {
+                    t = self.shallow(&inner);
+                }
+                t
+            } else {
+                lt
+            };
+            let r = self.expr(&b.right, Some(&exp));
             return self.comparison(op, l, r, span);
         }
         let exp = expected
             .map(|t| self.shallow(t))
             .filter(|t| t.is_numeric() || matches!(t, Ty::Extern(_)));
-        let l = self.expr(&b.left, exp.as_ref());
+        let l = self.expr(&b.left, None);
+        let lt = self.shallow(&l.ty);
+        if let Some(exp) = &exp
+            && (self.vars.is_int_var(&lt) || self.vars.is_float_var(&lt))
+        {
+            self.vars.unify(&lt, exp);
+        }
         let lt = self.shallow(&l.ty);
         if matches!(lt, Ty::String) && op == BinOp::Add {
             let rhs = self.expr_coerce(&b.right, &Ty::Ref(false, Box::new(Ty::Str)));
@@ -1244,7 +1269,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         // Peel matching references (`&i32 + i32` is valid Rust).
         let l = self.auto_deref_operand(l);
         let lt = l.ty.clone();
-        let r = self.expr(&b.right, Some(&lt));
+        let r = self.expr(&b.right, None);
         let r = self.auto_deref_operand(r);
         let r = self.coerce(r, &lt);
         self.check_arith(op, &l.ty, &r.ty, span);
@@ -1254,7 +1279,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     fn auto_deref_operand(&mut self, e: Expr) -> Expr {
         match self.shallow(&e.ty) {
-            Ty::Ref(_, inner) if inner.is_numeric() || matches!(*inner, Ty::Bool | Ty::Char) => {
+            Ty::Ref(_, inner)
+                if self.vars.is_numeric(&inner) || matches!(*inner, Ty::Bool | Ty::Char) =>
+            {
                 let span = e.span;
                 mk(ExprKind::Deref(Box::new(e)), *inner, span)
             }
@@ -3452,5 +3479,13 @@ fn contains_let(e: &syn::Expr) -> bool {
         syn::Expr::Binary(b) => contains_let(&b.left) || contains_let(&b.right),
         syn::Expr::Paren(p) => contains_let(&p.expr),
         _ => false,
+    }
+}
+
+fn peel_paren(e: &syn::Expr) -> &syn::Expr {
+    match e {
+        syn::Expr::Paren(p) => peel_paren(&p.expr),
+        syn::Expr::Group(g) => peel_paren(&g.expr),
+        other => other,
     }
 }

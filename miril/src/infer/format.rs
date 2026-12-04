@@ -370,12 +370,20 @@ impl FnCx<'_, '_> {
             }
             _ => None,
         };
-        if let Some(name) = prim {
-            let value = if matches!(t, Ty::Str | Ty::String) {
+        if let Some(mut name) = prim {
+            let mut value = if matches!(t, Ty::Str | Ty::String) {
                 self.as_str_ref(value)
             } else {
                 value
             };
+            // Narrow integers are formatted through their 32-bit counterpart.
+            if let Ty::Int(k) = self.shallow(&value.ty)
+                && (k.bits() < 32 || matches!(k, IntTy::Usize | IntTy::Isize))
+            {
+                let wide = if k.signed() { IntTy::I32 } else { IntTy::U32 };
+                name = wide.name().to_string();
+                value = mk(ExprKind::Cast(Box::new(value)), Ty::Int(wide), span);
+            }
             let u32t = Ty::Int(IntTy::U32);
             let lit = |v: i128| mk(ExprKind::Lit(Lit::Int(v)), u32t.clone(), span);
             return mk(
