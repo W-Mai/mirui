@@ -1,13 +1,13 @@
 //! `ui!` attribute validation and the lowering rules shared by several attributes.
 
 use miril::anim::{transform_attr_rejects_float, transform_fields};
-use miril::resolve::PARAGRAPH_OVERRIDES;
+use miril::resolve::{Authored, Class, PARAGRAPH_OVERRIDES, WidgetPlan};
 use miril::style::{StyleEntryIr, TransformStyleEntry};
-use miril::ui::{WidgetAttrIr, WidgetNodeIr};
+use miril::ui::WidgetNodeIr;
 use mirui::types::{Dimension, Fixed};
 use mirui_schema::prop::PropId;
 use mirui_schema::style::{STYLE_FIELDS, StyleFieldId, StyleTarget, fields_by_name};
-use mirui_schema::text::ParagraphBase;
+use mirui_schema::text::{ParagraphBase, ParagraphKey};
 use mirui_schema::widget::{WidgetDescriptor, WidgetId, widget_by_id};
 use mirvm::format::BlueprintOp;
 use std::collections::BTreeSet;
@@ -20,21 +20,6 @@ use super::types::{
     ComposeEnv, ConstValue, ExprTy, expected_ty_for_prop, path_to_string, unwrap_expr_wrappers,
 };
 use crate::error::CompileError;
-
-pub(super) fn attr_name(attr: &WidgetAttrIr) -> &str {
-    match attr {
-        WidgetAttrIr::StyleField { attr_name, .. }
-        | WidgetAttrIr::ReactiveProp { attr_name, .. }
-        | WidgetAttrIr::ResponsiveProp { attr_name, .. } => attr_name,
-        WidgetAttrIr::ComponentField { name, .. } => name,
-        WidgetAttrIr::FrameSingle(_) | WidgetAttrIr::FramePair(..) => "frame",
-        WidgetAttrIr::Border(..) => "border",
-        WidgetAttrIr::Gap(_) => "gap",
-        WidgetAttrIr::PrimaryText { .. } => "text",
-        WidgetAttrIr::Capacity(_) => "capacity",
-        WidgetAttrIr::PreeditCapacity(_) => "preedit_capacity",
-    }
-}
 
 fn reject_float_error(label: &str, expr: &Expr, module: &str) -> Result<(), CompileError> {
     match float_literal(expr) {
@@ -76,67 +61,80 @@ pub(super) fn reject_float_transform(
     }
 }
 
-fn reject_float_attr(attr: &WidgetAttrIr, module: &str) -> Result<(), CompileError> {
-    match attr {
-        WidgetAttrIr::StyleField {
-            spec,
-            attr_name,
-            expr,
-        } => reject_float_field(spec.id, attr_name, expr, module),
-        WidgetAttrIr::ReactiveProp {
-            attr_name, expr, ..
-        } => {
-            if fields_by_name(attr_name).any(|field| field.id.rejects_float_literal()) {
-                reject_float_error(attr_name, expr, module)?;
+fn reject_float_attr(attr: &Authored<'_>, module: &str) -> Result<(), CompileError> {
+    let name = attr.name.as_str();
+    let value = attr.value;
+    match &attr.class {
+        Class::Style(spec) => reject_float_field(spec.id, name, value, module),
+        Class::Bound(_) => {
+            if fields_by_name(name).any(|field| field.id.rejects_float_literal()) {
+                reject_float_error(name, value, module)?;
             }
-            reject_float_transform(attr_name, expr, module)
+            reject_float_transform(name, value, module)
         }
-        WidgetAttrIr::ComponentField { name, expr, .. } => {
-            reject_float_transform(name, expr, module)
+        Class::Transform(_)
+        | Class::BoundField
+        | Class::Property(_)
+        | Class::TextPath
+        | Class::ComponentSetter
+        | Class::Image
+        | Class::LayoutText
+        | Class::Field
+        | Class::Unknown => reject_float_transform(name, value, module),
+        Class::Frame {
+            width,
+            height,
+            shared,
+        } => {
+            reject_float_field(StyleFieldId::Width, name, width, module)?;
+            if *shared {
+                Ok(())
+            } else {
+                reject_float_field(StyleFieldId::Height, name, height, module)
+            }
         }
-        WidgetAttrIr::FrameSingle(expr) => {
-            reject_float_field(StyleFieldId::Width, attr_name(attr), expr, module)
-        }
-        WidgetAttrIr::FramePair(width, height) => {
-            reject_float_field(StyleFieldId::Width, attr_name(attr), width, module)?;
-            reject_float_field(StyleFieldId::Height, attr_name(attr), height, module)
-        }
-        WidgetAttrIr::Gap(expr) => {
-            reject_float_field(StyleFieldId::RowGap, attr_name(attr), expr, module)
-        }
-        _ => Ok(()),
+        Class::Gap => reject_float_field(StyleFieldId::RowGap, name, value, module),
+        Class::Id
+        | Class::Preset
+        | Class::Classes
+        | Class::Capacity { .. }
+        | Class::Border { .. }
+        | Class::Paragraph
+        | Class::ParagraphPart(_)
+        | Class::Responsive(..)
+        | Class::PrimaryText => Ok(()),
     }
 }
 
-pub(super) fn attr_span(attr: &WidgetAttrIr) -> proc_macro2::Span {
-    match attr {
-        WidgetAttrIr::StyleField { expr, .. }
-        | WidgetAttrIr::ReactiveProp { expr, .. }
-        | WidgetAttrIr::ComponentField { expr, .. }
-        | WidgetAttrIr::PrimaryText { expr, .. }
-        | WidgetAttrIr::FrameSingle(expr)
-        | WidgetAttrIr::FramePair(expr, _)
-        | WidgetAttrIr::Border(expr, _)
-        | WidgetAttrIr::Gap(expr)
-        | WidgetAttrIr::Capacity(expr)
-        | WidgetAttrIr::PreeditCapacity(expr) => expr.span(),
-        WidgetAttrIr::ResponsiveProp { value, .. } => value
+/// Where errors about the attribute's value point.
+pub(super) fn attr_span(attr: &Authored<'_>) -> proc_macro2::Span {
+    match &attr.class {
+        Class::Responsive(_, value) => value
             .dependencies
             .first()
             .map_or_else(proc_macro2::Span::call_site, |dep| dep.span),
+        Class::Frame { width, .. } => width.span(),
+        Class::Border { color, .. } => color.span(),
+        Class::Id
+        | Class::Preset
+        | Class::Classes
+        | Class::Capacity { .. }
+        | Class::Gap
+        | Class::Style(_)
+        | Class::Paragraph
+        | Class::ParagraphPart(_)
+        | Class::Transform(_)
+        | Class::Bound(_)
+        | Class::BoundField
+        | Class::Property(_)
+        | Class::PrimaryText
+        | Class::TextPath
+        | Class::ComponentSetter
+        | Class::Image
+        | Class::LayoutText
+        | Class::Field
+        | Class::Unknown => attr.value.span(),
     }
-}
-
-pub(super) fn is_paragraph_field(field: StyleFieldId) -> bool {
-    field == StyleFieldId::Paragraph
-}
-
-pub(super) fn has_paragraph_override(node: &WidgetNodeIr) -> bool {
-    let base_key = StyleFieldId::Paragraph.spec().key;
-    node.attrs.iter().any(|attr| {
-        matches!(attr, WidgetAttrIr::StyleField { spec, attr_name, .. }
-            if spec.id == StyleFieldId::Paragraph && attr_name != base_key)
-    })
 }
 
 /// `StyleField` bits named by a field or shorthand. Transform channels follow
@@ -147,6 +145,11 @@ fn style_bits(name: &str) -> u64 {
         .filter_map(|field| miril::anim::transform_channel_index(field))
         .fold(0, |mask, index| mask | 1 << (STYLE_FIELDS.len() + index));
     fields_by_name(name).fold(transforms, |mask, field| mask | field.id.raw_bit())
+}
+
+pub(super) fn has_paragraph_override(plan: &WidgetPlan<'_>) -> bool {
+    plan.authored()
+        .any(|(authored, _)| matches!(authored.class, Class::ParagraphPart(_)))
 }
 
 /// Apply overrides, ordered like [`PARAGRAPH_OVERRIDES`], to a paragraph expression.
@@ -204,6 +207,7 @@ impl Lowerer {
     pub(super) fn check_widget_attrs(
         &self,
         node: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
         widget: Option<WidgetId>,
         module: &str,
     ) -> Result<(), CompileError> {
@@ -212,16 +216,14 @@ impl Lowerer {
         let desc = widget.and_then(widget_by_id);
         let mut layout_keys = BTreeSet::new();
         let mut single = BTreeSet::new();
-        for attr in &node.attrs {
-            reject_float_attr(attr, module)?;
-            let name = attr_name(attr);
-            let span = attr_span(attr);
-            let keys: &[StyleFieldId] = match attr {
-                WidgetAttrIr::FrameSingle(_) | WidgetAttrIr::FramePair(..) => {
-                    &[StyleFieldId::Width, StyleFieldId::Height]
-                }
-                WidgetAttrIr::Gap(_) => &[StyleFieldId::RowGap, StyleFieldId::ColumnGap],
-                WidgetAttrIr::StyleField { spec, .. } if spec.target == StyleTarget::Layout => {
+        for (authored, _) in plan.authored() {
+            reject_float_attr(authored, module)?;
+            let name = authored.name.as_str();
+            let span = attr_span(authored);
+            let keys: &[StyleFieldId] = match &authored.class {
+                Class::Frame { .. } => &[StyleFieldId::Width, StyleFieldId::Height],
+                Class::Gap => &[StyleFieldId::RowGap, StyleFieldId::ColumnGap],
+                Class::Style(spec) if spec.target == StyleTarget::Layout => {
                     core::slice::from_ref(&spec.id)
                 }
                 _ => &[],
@@ -229,25 +231,18 @@ impl Lowerer {
             if keys.iter().any(|key| !layout_keys.insert(*key)) {
                 return fail(format!("duplicate `{name}` attribute"), span);
             }
-            if matches!(attr, WidgetAttrIr::StyleField { spec, .. } if is_paragraph_field(spec.id))
+            if matches!(authored.class, Class::Paragraph | Class::ParagraphPart(_))
                 && !single.insert(name)
             {
                 return fail(format!("duplicate `{name}` attribute"), span);
             }
-            let supported = match attr {
-                WidgetAttrIr::StyleField { spec, .. } => match spec.target {
-                    StyleTarget::Common | StyleTarget::Layout => true,
-                    target => desc.is_some_and(|w| w.supports_style_target(target)),
-                },
-                // Built-in widgets without text storage declare no such property.
-                WidgetAttrIr::ComponentField { .. }
-                    if matches!(name, "capacity" | "preedit_capacity") =>
-                {
-                    widget.is_none()
-                }
-                _ => true,
-            };
-            if !supported {
+            // A built-in widget without the storage or target declares no such
+            // property.
+            if desc.is_some()
+                && matches!(authored.class, Class::Field | Class::Unknown)
+                && (fields_by_name(name).next().is_some()
+                    || matches!(name, "capacity" | "preedit_capacity"))
+            {
                 return fail(format!("`{}` has no attribute `{name}`", node.name), span);
             }
         }
@@ -291,16 +286,15 @@ impl Lowerer {
 
     /// The style fields the widget declares itself, directly or through its
     /// `style:` preset, as a `StyleField` bit mask.
-    pub(super) fn explicit_style_mask(&self, node: &WidgetNodeIr, env: &ComposeEnv) -> u64 {
-        let mut mask = node
-            .resolve()
+    pub(super) fn explicit_style_mask(&self, plan: &WidgetPlan<'_>, env: &ComposeEnv) -> u64 {
+        let mut mask = plan
             .explicit_fields()
             .into_iter()
             .fold(0, |mask, name| mask | style_bits(name));
-        let Some(ConstValue::StylePreset(style)) = node
-            .style_preset
-            .as_ref()
-            .and_then(|preset| self.eval_const_with_env(&preset.expr, env).ok())
+        let Some(ConstValue::StylePreset(style)) = plan
+            .authored()
+            .find(|(authored, _)| matches!(authored.class, Class::Preset))
+            .and_then(|(preset, _)| self.eval_const_with_env(preset.value, env).ok())
         else {
             return mask;
         };
@@ -333,15 +327,17 @@ impl Lowerer {
 
     pub(super) fn widget_capacity(
         &self,
-        node: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
         env: &ComposeEnv,
         preedit: bool,
     ) -> Result<Option<u16>, CompileError> {
-        let Some(expr) = node.attrs.iter().find_map(|attr| match attr {
-            WidgetAttrIr::Capacity(expr) if !preedit => Some(expr),
-            WidgetAttrIr::PreeditCapacity(expr) if preedit => Some(expr),
-            _ => None,
-        }) else {
+        let Some(expr) = plan
+            .authored()
+            .find_map(|(authored, _)| match authored.class {
+                Class::Capacity { preedit: found } if found == preedit => Some(authored.value),
+                _ => None,
+            })
+        else {
             return Ok(None);
         };
         match self.eval_const_with_env(expr, env) {
@@ -371,24 +367,23 @@ impl Lowerer {
 
     pub(super) fn lower_paragraph_overrides(
         &mut self,
-        node: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
         widget: Option<WidgetId>,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
-        if !has_paragraph_override(node) {
+        if !has_paragraph_override(plan) {
             return Ok(());
         }
-        let find = |wanted: &str| {
-            node.attrs.iter().find_map(|attr| match attr {
-                WidgetAttrIr::StyleField {
-                    attr_name, expr, ..
-                } if attr_name == wanted => Some(expr),
-                _ => None,
-            })
+        let find = |wanted: Option<ParagraphKey>| {
+            plan.authored()
+                .find_map(|(authored, _)| match authored.class {
+                    Class::Paragraph if wanted.is_none() => Some(authored.value),
+                    Class::ParagraphPart(key) if wanted == Some(key) => Some(authored.value),
+                    _ => None,
+                })
         };
-        let base_key = StyleFieldId::Paragraph.spec().key;
-        let base = find(base_key).cloned().unwrap_or_else(|| {
+        let base = find(None).cloned().unwrap_or_else(|| {
             if widget
                 .and_then(widget_by_id)
                 .and_then(WidgetDescriptor::default_paragraph)
@@ -399,7 +394,7 @@ impl Lowerer {
                 syn::parse_quote!(ParagraphStyle::new())
             }
         });
-        let overrides = PARAGRAPH_OVERRIDES.map(|(name, _)| find(name));
+        let overrides = PARAGRAPH_OVERRIDES.map(|(_, key)| find(Some(key)));
         let span = overrides
             .iter()
             .flatten()

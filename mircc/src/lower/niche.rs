@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use miril::niche::{NicheDeclIr, NicheParam};
-use miril::ui::{NicheNodeIr, UiNodeIr, UiWidgetKind, WidgetAttrIr, WidgetNodeIr};
+use miril::resolve::{Binding, Class};
+use miril::ui::{NicheNodeIr, UiNodeIr, UiWidgetKind, WidgetNodeIr};
 use mirui_schema::widget::{WidgetId, widget_by_name};
 use mirvm::format::{BlueprintOp, Inst};
 use syn::{Expr, Ident};
@@ -75,29 +76,7 @@ pub(super) fn read_reactive_props(nodes: &mut [UiNodeIr], props: &BTreeSet<Strin
     for node in nodes {
         match node {
             UiNodeIr::Widget(widget) => {
-                for attr in &mut widget.attrs {
-                    match attr {
-                        WidgetAttrIr::ReactiveProp { expr, .. }
-                        | WidgetAttrIr::PrimaryText {
-                            expr,
-                            reactive: true,
-                        }
-                        | WidgetAttrIr::ComponentField {
-                            expr,
-                            reactive: true,
-                            ..
-                        } => read_direct_prop(expr, props),
-                        _ => {}
-                    }
-                }
-                for attr in [&mut widget.style_preset, &mut widget.classes]
-                    .into_iter()
-                    .flatten()
-                {
-                    if attr.reactive {
-                        read_direct_prop(&mut attr.expr, props);
-                    }
-                }
+                widget.rewrite_bound_values(|value| read_direct_prop(value, props));
                 read_reactive_props(&mut widget.children, props);
             }
             UiNodeIr::Compose(call) => read_reactive_props(&mut call.children, props),
@@ -319,48 +298,45 @@ impl Lowerer {
         view.widget_id = Some(WidgetId::View);
         view.kind = UiWidgetKind::Layout;
         view.children = Vec::new();
-        view.attrs = Vec::new();
         let params = &meta.decl.params;
         let is_param = |wanted: &str| params.iter().any(|param| param.name == wanted);
         let mut arguments: BTreeMap<String, (&Expr, bool)> = BTreeMap::new();
-        for attr in &node.attrs {
-            let argument = match attr {
-                WidgetAttrIr::ComponentField {
-                    name,
-                    expr,
-                    reactive,
-                } if is_param(name) => Some((name.clone(), expr, *reactive)),
-                WidgetAttrIr::PrimaryText { expr, reactive } if is_param("text") => {
-                    Some(("text".into(), expr, *reactive))
-                }
-                WidgetAttrIr::ComponentField { name: field, .. }
-                    if miril::anim::transform_fields(field).is_empty() =>
-                {
-                    return Err(unsupported(format!("`{name}` has no parameter `{field}`"))
-                        .at(super::attrs::attr_span(attr), &env.module_path));
-                }
-                WidgetAttrIr::PrimaryText { .. }
-                | WidgetAttrIr::Capacity(_)
-                | WidgetAttrIr::PreeditCapacity(_) => {
-                    return Err(unsupported(format!("`{name}` takes no text content"))
-                        .at(super::attrs::attr_span(attr), &env.module_path));
-                }
-                _ => None,
+        for (authored, _) in node.resolve().authored() {
+            let field = authored.name.as_str();
+            // What would become a component field or one of its properties.
+            let argument = match authored.class {
+                Class::Field | Class::BoundField | Class::Image | Class::Property(_) => true,
+                Class::Id
+                | Class::Preset
+                | Class::Classes
+                | Class::Capacity { .. }
+                | Class::Frame { .. }
+                | Class::Border { .. }
+                | Class::Gap
+                | Class::Style(_)
+                | Class::Paragraph
+                | Class::ParagraphPart(_)
+                | Class::Transform(_)
+                | Class::Responsive(..)
+                | Class::Bound(_)
+                | Class::PrimaryText
+                | Class::TextPath
+                | Class::ComponentSetter
+                | Class::LayoutText
+                | Class::Unknown => false,
             };
-            let Some((parameter, expr, reactive)) = argument else {
-                view.attrs.push(attr.clone());
+            if !argument {
                 continue;
-            };
-            if arguments
-                .insert(parameter.clone(), (expr, reactive))
-                .is_some()
-            {
-                return Err(
-                    unsupported(format!("duplicate component property `{parameter}`"))
-                        .at(super::attrs::attr_span(attr), &env.module_path),
-                );
+            }
+            if is_param(field) {
+                let reactive = authored.binding == Binding::Reactive;
+                arguments.insert(field.into(), (authored.value, reactive));
+            } else if miril::anim::transform_fields(field).is_empty() {
+                return Err(unsupported(format!("`{name}` has no parameter `{field}`"))
+                    .at(super::attrs::attr_span(authored), &env.module_path));
             }
         }
+        view.remove_attrs(|name| arguments.contains_key(name));
 
         let mut template = ComposeEnv {
             module_path: meta.module_path.clone(),

@@ -185,6 +185,19 @@ fn unsupported_attributes_are_positioned_errors() {
             "duplicate `max_lines`",
         ),
         ("View (style: missing)", "non-preset `style:`"),
+        (
+            "Button (\"a\", normal_color: ColorToken::Primary, normal_color: ColorToken::Primary)",
+            "duplicate component property `normal_color`",
+        ),
+        (
+            "Slider (value: 1, value: 2)",
+            "duplicate component property `value`",
+        ),
+        ("Text (\"a\", other: 1)", "Text has no attribute `other`"),
+        (
+            "View (bogus: ${ 1 })",
+            "`bogus` does not support reactive `$` binding",
+        ),
     ] {
         rejected(&module(body), diagnostic);
     }

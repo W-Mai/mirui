@@ -4,10 +4,9 @@
 //! `MRVM` blueprints/bytecode and that shares widget classification and layout
 //! preprocessing with `mirui-macros`.
 
-use crate::ui_rules::{AttributeRules, check_animate_declaration, is_capacity_attr};
+use crate::resolve::Binding;
+use crate::ui_rules::check_animate_declaration;
 use mirui_schema::event::{EventId, event_by_name};
-use mirui_schema::prop::{PropId, reactive_prop, responsive_prop};
-use mirui_schema::style::{StyleFieldSpec, fields_by_name};
 use mirui_schema::widget::{WidgetId, is_reserved_layout_name, widget_by_name};
 use proc_macro2::TokenStream;
 use std::rc::Rc;
@@ -20,7 +19,7 @@ use xrune::ds_node::{DsTree, DsTreeRef};
 use xrune::ds_rune::DsRune;
 use xrune::ds_rune::decipher::decipher;
 
-use crate::layout::{self, LayoutValue};
+use crate::layout;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiWidgetKind {
@@ -59,48 +58,6 @@ pub enum UiNodeIr {
 }
 
 #[derive(Clone)]
-pub struct AttrExprIr {
-    pub expr: Expr,
-    pub reactive: bool,
-}
-
-#[derive(Clone)]
-pub enum WidgetAttrIr {
-    StyleField {
-        spec: &'static StyleFieldSpec,
-        attr_name: String,
-        expr: Expr,
-    },
-    FrameSingle(Expr),
-    FramePair(Expr, Expr),
-    Border(Expr, Expr),
-    Gap(Expr),
-    ReactiveProp {
-        attr_name: String,
-        prop_name: String,
-        prop_id: Option<PropId>,
-        expr: Expr,
-    },
-    ResponsiveProp {
-        attr_name: String,
-        prop_name: String,
-        prop_id: Option<PropId>,
-        value: LayoutValue,
-    },
-    PrimaryText {
-        expr: Expr,
-        reactive: bool,
-    },
-    Capacity(Expr),
-    PreeditCapacity(Expr),
-    ComponentField {
-        name: String,
-        expr: Expr,
-        reactive: bool,
-    },
-}
-
-#[derive(Clone)]
 pub struct EventHandlerIr {
     pub qualifier: Option<Ident>,
     pub name: Ident,
@@ -114,17 +71,14 @@ pub struct WidgetNodeIr {
     pub name: Ident,
     pub widget_id: Option<WidgetId>,
     pub kind: UiWidgetKind,
-    pub id: Option<Expr>,
-    pub style_preset: Option<AttrExprIr>,
-    pub classes: Option<AttrExprIr>,
     pub is_container: bool,
     pub enter: Option<Expr>,
     pub exit: Option<Expr>,
     pub transitions: Vec<crate::anim::TransitionIr>,
-    pub attrs: Vec<WidgetAttrIr>,
     /// The attributes as written, with formatted text expanded.
+    /// [`Self::resolve`] says what they mean.
     #[doc(hidden)]
-    pub source: Rc<[DsAttr]>,
+    pub attrs: Rc<[DsAttr]>,
     pub events: Vec<EventHandlerIr>,
     pub enchants: Vec<Expr>,
     pub children: Vec<UiNodeIr>,
@@ -133,11 +87,46 @@ pub struct WidgetNodeIr {
 impl WidgetNodeIr {
     #[doc(hidden)]
     pub fn resolve(&self) -> crate::resolve::WidgetPlan<'_> {
-        crate::resolve::resolve(
-            &self.name.to_string(),
-            &self.source,
-            !self.events.is_empty(),
-        )
+        crate::resolve::resolve(&self.name.to_string(), &self.attrs, !self.events.is_empty())
+    }
+
+    /// Rewrite the value of every `$` attribute.
+    #[doc(hidden)]
+    pub fn rewrite_bound_values(&mut self, mut rewrite: impl FnMut(&mut Expr)) {
+        self.attrs = self
+            .attrs
+            .iter()
+            .map(|attr| {
+                let mut value = attr.value.clone();
+                if attr.reactive {
+                    rewrite(&mut value);
+                }
+                DsAttr {
+                    name: attr.name.clone(),
+                    value,
+                    reactive: attr.reactive,
+                }
+            })
+            .collect();
+    }
+
+    /// Drop the named attributes `consumed` accepts.
+    #[doc(hidden)]
+    pub fn remove_attrs(&mut self, consumed: impl Fn(&str) -> bool) {
+        self.attrs = self
+            .attrs
+            .iter()
+            .filter(|attr| {
+                attr.name
+                    .as_ref()
+                    .is_none_or(|name| !consumed(&name.to_string()))
+            })
+            .map(|attr| DsAttr {
+                name: attr.name.clone(),
+                value: attr.value.clone(),
+                reactive: attr.reactive,
+            })
+            .collect();
     }
 }
 
@@ -324,182 +313,28 @@ impl UiLowerer {
         self.stack.pop().unwrap_or_default()
     }
 
-    fn lower_widget_attrs(
-        &mut self,
-        widget_name: &str,
-        attrs: &[DsAttr],
-    ) -> (
-        Option<Expr>,
-        Option<AttrExprIr>,
-        Option<AttrExprIr>,
-        Vec<WidgetAttrIr>,
-    ) {
-        let formatted = formatted_text_attrs(widget_name, attrs);
-        let attrs = formatted.as_deref().unwrap_or(attrs);
-        let mut id = None;
-        let mut style_preset = None;
-        let mut classes = None;
-        let mut out = Vec::new();
-        let mut rules = AttributeRules::new(widget_name);
-
-        for attr in attrs {
-            if attr.name.as_ref().is_some_and(|name| {
-                name == "animate" || name == "enter" || name == "exit" || name == "container"
-            }) {
+    /// Report what the shared rules reject, and the `id` forms a dynamic
+    /// module cannot name a widget with.
+    fn check_widget_attrs(&mut self, widget: &str, attrs: &[DsAttr], has_handlers: bool) {
+        let plan = crate::resolve::resolve(widget, attrs, has_handlers);
+        let mut seen_id = false;
+        for (authored, span) in plan.authored() {
+            if authored.name != "id" {
                 continue;
             }
-            let name = match rules.name(attr) {
-                Ok(name) => name,
-                Err(error) => {
-                    self.record_error(error);
-                    continue;
-                }
-            };
-            let span = AttributeRules::span(attr);
-            if let Err(error) = rules.check(&name, attr) {
-                self.record_error(error);
-                continue;
+            if seen_id {
+                self.record_error(syn::Error::new(span, "duplicate `id` attribute"));
+            } else if authored.binding != Binding::Static {
+                self.record_error(syn::Error::new(
+                    span,
+                    "`id` does not support reactive `$` or responsive `@` binding",
+                ));
             }
-
-            match name.as_str() {
-                "id" => {
-                    if id.is_some() {
-                        self.record_error(syn::Error::new(span, "duplicate `id` attribute"));
-                    } else if attr.reactive || layout::is_layout_placeholder(&attr.value) {
-                        self.record_error(syn::Error::new(
-                            span,
-                            "`id` does not support reactive `$` or responsive `@` binding",
-                        ));
-                    } else {
-                        id = Some(attr.value.clone());
-                    }
-                    continue;
-                }
-                "style" => {
-                    style_preset = Some(AttrExprIr {
-                        expr: attr.value.clone(),
-                        reactive: attr.reactive,
-                    });
-                    continue;
-                }
-                "class" => {
-                    classes = Some(AttrExprIr {
-                        expr: attr.value.clone(),
-                        reactive: attr.reactive,
-                    });
-                    continue;
-                }
-                "capacity" if is_capacity_attr(widget_name, &name) => {
-                    out.push(WidgetAttrIr::Capacity(attr.value.clone()));
-                    continue;
-                }
-                "preedit_capacity" if is_capacity_attr(widget_name, &name) => {
-                    out.push(WidgetAttrIr::PreeditCapacity(attr.value.clone()));
-                    continue;
-                }
-                "frame" => {
-                    if let Expr::Tuple(tuple) = &attr.value {
-                        out.push(WidgetAttrIr::FramePair(
-                            tuple.elems[0].clone(),
-                            tuple.elems[1].clone(),
-                        ));
-                    } else {
-                        out.push(WidgetAttrIr::FrameSingle(attr.value.clone()));
-                    }
-                    continue;
-                }
-                "border" => {
-                    let Expr::Tuple(tuple) = &attr.value else {
-                        unreachable!("the attribute rules require a two-element tuple");
-                    };
-                    out.push(WidgetAttrIr::Border(
-                        tuple.elems[0].clone(),
-                        tuple.elems[1].clone(),
-                    ));
-                    continue;
-                }
-                "gap" => {
-                    if attr.reactive || layout::is_layout_placeholder(&attr.value) {
-                        self.record_error(syn::Error::new(
-                            span,
-                            "`gap` shorthand does not support `$` or `@` (use `row_gap`/`column_gap`)",
-                        ));
-                    } else {
-                        out.push(WidgetAttrIr::Gap(attr.value.clone()));
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-
-            if layout::is_layout_placeholder(&attr.value) {
-                match responsive_prop(widget_name, &name) {
-                    Some(prop) => match LayoutValue::parse_expr(&attr.value) {
-                        Ok(Some(value)) => out.push(WidgetAttrIr::ResponsiveProp {
-                            attr_name: name,
-                            prop_name: prop.rust_name.to_string(),
-                            prop_id: Some(prop.id),
-                            value,
-                        }),
-                        Ok(None) => {}
-                        Err(err) => self.record_error(err),
-                    },
-                    None => self.record_error(syn::Error::new(
-                        span,
-                        format!("`{name}` does not support layout-responsive `@` binding"),
-                    )),
-                }
-                continue;
-            }
-
-            if attr.reactive {
-                let is_text_or_button = matches!(widget_name, "Text" | "Button");
-                if !(name == "text" && !is_text_or_button)
-                    && let Some(prop) = reactive_prop(widget_name, &name)
-                {
-                    out.push(WidgetAttrIr::ReactiveProp {
-                        attr_name: name,
-                        prop_name: prop.rust_name.to_string(),
-                        prop_id: Some(prop.id),
-                        expr: attr.value.clone(),
-                    });
-                } else {
-                    out.push(WidgetAttrIr::ComponentField {
-                        name,
-                        expr: attr.value.clone(),
-                        reactive: true,
-                    });
-                }
-                continue;
-            }
-
-            if name == "text" && matches!(widget_name, "Text" | "Button") {
-                out.push(WidgetAttrIr::PrimaryText {
-                    expr: attr.value.clone(),
-                    reactive: false,
-                });
-                continue;
-            }
-
-            let style_specs: Vec<_> = fields_by_name(&name).collect();
-            if !style_specs.is_empty() {
-                for spec in style_specs {
-                    out.push(WidgetAttrIr::StyleField {
-                        spec,
-                        attr_name: name.clone(),
-                        expr: attr.value.clone(),
-                    });
-                }
-            } else {
-                out.push(WidgetAttrIr::ComponentField {
-                    name,
-                    expr: attr.value.clone(),
-                    reactive: false,
-                });
-            }
+            seen_id = true;
         }
-
-        (id, style_preset, classes, out)
+        if let Some(error) = plan.errors.into_iter().next() {
+            self.record_error(error);
+        }
     }
 }
 
@@ -552,11 +387,6 @@ impl DsRune for UiLowerer {
 
         let widget_name = name.to_string();
         let widget_id = widget_by_name(&widget_name).map(|d| d.id);
-        if widget_id.is_some()
-            && let Err(error) = crate::anim::validate_transform_attributes(attrs)
-        {
-            self.record_error(error);
-        }
         let (enter, exit) = match crate::anim::parse_presence(attrs) {
             Ok(presence) => presence,
             Err(error) => {
@@ -582,9 +412,6 @@ impl DsRune for UiLowerer {
                 Err(error) => self.record_error(error),
             }
         }
-        let (id, style_preset, classes, parsed_attrs) =
-            self.lower_widget_attrs(&widget_name, attrs);
-
         let mut events = Vec::new();
         for handler in on_handlers {
             let mut options = handler.get_args().to_vec();
@@ -620,7 +447,7 @@ impl DsRune for UiLowerer {
                 false
             }
         };
-        let source = formatted_text_attrs(&widget_name, attrs).unwrap_or_else(|| {
+        let attrs = formatted_text_attrs(&widget_name, attrs).unwrap_or_else(|| {
             attrs
                 .iter()
                 .map(|attr| DsAttr {
@@ -630,6 +457,7 @@ impl DsRune for UiLowerer {
                 })
                 .collect()
         });
+        self.check_widget_attrs(&widget_name, &attrs, !events.is_empty());
         let children = self.collect_children(children);
         self.stack
             .last_mut()
@@ -638,15 +466,11 @@ impl DsRune for UiLowerer {
                 name: name.clone(),
                 widget_id,
                 kind,
-                id,
-                style_preset,
-                classes,
                 is_container,
                 enter,
                 exit,
                 transitions: transitions.unwrap_or_default(),
-                attrs: parsed_attrs,
-                source: source.into(),
+                attrs: attrs.into(),
                 events,
                 enchants: enchants.to_vec(),
                 children,
@@ -750,6 +574,8 @@ impl DsRune for UiLowerer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::resolve::Class;
+    use mirui_schema::prop::PropId;
     use quote::{ToTokens, quote};
 
     #[test]
@@ -759,7 +585,7 @@ mod tests {
             panic!("expected a View");
         };
         assert!(view.is_container);
-        assert!(view.attrs.is_empty());
+        assert!(view.resolve().entries.is_empty());
         for input in [
             quote!(View(container: false)),
             quote!(View(container: ${ true })),
@@ -790,7 +616,7 @@ mod tests {
             view.exit.as_ref().unwrap().to_token_stream().to_string(),
             quote!(SNAPPY.slide_px(0, 12)).to_string()
         );
-        assert!(view.attrs.is_empty());
+        assert!(view.resolve().entries.is_empty());
         for (input, diagnostic) in [
             (quote!(View(enter: a, enter: b)), "duplicate `enter`"),
             (quote!(View(exit: a, exit: b)), "duplicate `exit`"),
@@ -826,12 +652,9 @@ mod tests {
         };
         assert_eq!(col.widget_id, Some(WidgetId::Column));
         assert_eq!(col.children.len(), 3);
-        assert!(col.attrs.iter().any(|attr| matches!(
-            attr,
-            WidgetAttrIr::ResponsiveProp {
-                prop_id: Some(PropId::Width),
-                ..
-            }
+        assert!(col.resolve().authored().any(|(authored, _)| matches!(
+            &authored.class,
+            Class::Responsive(prop, _) if prop.id == PropId::Width
         )));
     }
 }

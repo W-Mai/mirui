@@ -4,7 +4,7 @@ use mirui::input::event::scroll::ScrollConfig;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::layout::{FlexDirection, Position};
-use mirui::ui::widgets::{Checkbox, ProgressBar, Slider, Switch, TabBar};
+use mirui::ui::widgets::{Button, Checkbox, ProgressBar, Slider, Switch, TabBar, Text};
 
 const THICK: StylePreset = style!(border_width: 4);
 
@@ -20,6 +20,7 @@ pub fn setup(app: &mut Setup<'_>) {
 #[compose(export)]
 pub fn panel() -> Entity {
     let offset = Signal::new(7);
+    let label = Signal::new(3);
     ui! {
         Column (id: "root") {
             View (id: "view") {}
@@ -48,6 +49,17 @@ pub fn panel() -> Entity {
             View (id: "bordered_class", border_color: Color::rgb(1, 2, 3), class: "thick") {}
             View (id: "bordered_preset", border_color: Color::rgb(1, 2, 3), style: THICK) {}
             View (id: "moved", translate: (3, 4), scale: 2, rotate: 5) {}
+            View (id: "shorthands", frame: 9, gap: 6, opacity: 128) {}
+            Text (id: "caption", "caption", max_lines: 2, line_height: 14, capacity: 12)
+            Button (
+                id: "key",
+                "go",
+                max_lines: 3,
+                normal_color: Color::rgb(9, 0, 0),
+                pressed_color: Color::rgb(10, 0, 0),
+                pressed_text_color: Color::rgb(11, 0, 0),
+            )
+            Button (id: "bound_key", text: ${ format_args!("{}", label.get()) })
             Slider (
                 id: "slider",
                 value: Fixed::from_int(150),

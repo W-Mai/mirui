@@ -6,7 +6,9 @@ use mirui::ecs::World;
 use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::layout::{FlexDirection, Position};
-use mirui::ui::widgets::{Checkbox, ProgressBar, Slider, Switch, TabBar, WidgetTransform};
+use mirui::ui::widgets::{
+    Button, Checkbox, ProgressBar, Slider, Switch, TabBar, Text, WidgetTransform,
+};
 use mirui::ui::{IgnoreHitTest, Style};
 use mirvm::{MirvmAppExt, Module, VmRuntime};
 
@@ -51,6 +53,32 @@ fn state(world: &World, name: &str) -> String {
             .get::<ScrollConfig>(widget)
             .map(|config| config.elastic),
         world.has::<IgnoreHitTest>(widget),
+    )
+}
+
+fn text_and_button(world: &World) -> String {
+    let widget = |name| world.find_by_id(name).unwrap();
+    let text = |name| {
+        let text = world.get::<Text>(widget(name)).unwrap();
+        (
+            text.resolve(world.resource()).to_string(),
+            text.paragraph().clone(),
+        )
+    };
+    let key = world.get::<Button>(widget("key")).unwrap();
+    let shorthands = world.get::<Style>(widget("shorthands")).unwrap();
+    format!(
+        "{:?} {:?} {:?} / {:?} {:?} {:?} / {:?} {:?}",
+        text("caption"),
+        text("key"),
+        text("bound_key"),
+        key.normal_color,
+        key.pressed_color,
+        key.pressed_text_color,
+        shorthands.layout,
+        world
+            .get::<WidgetTransform>(widget("shorthands"))
+            .map(|moved| moved.0),
     )
 }
 
@@ -113,6 +141,7 @@ fn widgets_start_in_the_same_state_in_both_builds() {
         assert_eq!(state(&vm.world, name), state(&aot.world, name));
     }
     assert_eq!(properties(&vm.world), properties(&aot.world));
+    assert_eq!(text_and_button(&vm.world), text_and_button(&aot.world));
 
     let widget = |name| aot.world.find_by_id(name).unwrap();
     let style = |name| aot.world.get::<Style>(widget(name)).unwrap();

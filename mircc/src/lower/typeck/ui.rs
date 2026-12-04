@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use miril::ui::{UiNodeIr, WidgetAttrIr, WidgetNodeIr};
+use miril::resolve::Class;
+use miril::ui::{UiNodeIr, WidgetNodeIr};
 use syn::{Block, Expr, Stmt};
 
 use super::Checker;
@@ -114,33 +115,36 @@ impl Checker<'_> {
     }
 
     fn widget(&mut self, widget: &WidgetNodeIr) -> Result<(), CompileError> {
-        let declared = [
-            widget.id.as_ref(),
-            widget.style_preset.as_ref().map(|preset| &preset.expr),
-            widget.classes.as_ref().map(|classes| &classes.expr),
-            widget.enter.as_ref(),
-            widget.exit.as_ref(),
-        ];
-        for expr in declared.into_iter().flatten().chain(&widget.enchants) {
+        let plan = widget.resolve();
+        // Identity and style sources first, so their errors are reported first.
+        let leading =
+            |class: &Class<'_>| matches!(class, Class::Id | Class::Preset | Class::Classes);
+        let declared = plan
+            .authored()
+            .filter(|(authored, _)| leading(&authored.class))
+            .map(|(authored, _)| authored.value)
+            .chain(widget.enter.as_ref())
+            .chain(widget.exit.as_ref())
+            .chain(&widget.enchants);
+        for expr in declared {
             self.infer(expr, None)?;
         }
-        for attr in &widget.attrs {
-            match attr {
-                WidgetAttrIr::StyleField { expr, .. }
-                | WidgetAttrIr::FrameSingle(expr)
-                | WidgetAttrIr::Gap(expr)
-                | WidgetAttrIr::ReactiveProp { expr, .. }
-                | WidgetAttrIr::PrimaryText { expr, .. }
-                | WidgetAttrIr::Capacity(expr)
-                | WidgetAttrIr::PreeditCapacity(expr)
-                | WidgetAttrIr::ComponentField { expr, .. } => {
-                    self.infer(expr, None)?;
+        for (authored, _) in plan.authored() {
+            match &authored.class {
+                Class::Id | Class::Preset | Class::Classes => {}
+                Class::Frame {
+                    width,
+                    height,
+                    shared: false,
+                } => {
+                    self.infer(width, None)?;
+                    self.infer(height, None)?;
                 }
-                WidgetAttrIr::FramePair(first, second) | WidgetAttrIr::Border(first, second) => {
-                    self.infer(first, None)?;
-                    self.infer(second, None)?;
+                Class::Border { color, width } => {
+                    self.infer(color, None)?;
+                    self.infer(width, None)?;
                 }
-                WidgetAttrIr::ResponsiveProp { value, .. } => {
+                Class::Responsive(_, value) => {
                     let mut value = value.clone();
                     let replacements: Vec<_> = value
                         .dependencies
@@ -160,6 +164,25 @@ impl Checker<'_> {
                         self.block(&value.body, None)?;
                         self.close(scope);
                     }
+                }
+                Class::Frame { shared: true, .. }
+                | Class::Capacity { .. }
+                | Class::Gap
+                | Class::Style(_)
+                | Class::Paragraph
+                | Class::ParagraphPart(_)
+                | Class::Transform(_)
+                | Class::Bound(_)
+                | Class::BoundField
+                | Class::Property(_)
+                | Class::PrimaryText
+                | Class::TextPath
+                | Class::ComponentSetter
+                | Class::Image
+                | Class::LayoutText
+                | Class::Field
+                | Class::Unknown => {
+                    self.infer(authored.value, None)?;
                 }
             }
         }
