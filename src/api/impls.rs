@@ -130,6 +130,26 @@ impl ApiValue for String {
     }
 }
 
+/// Owned or `'static` text; crosses the boundary as a string.
+impl ApiType for alloc::borrow::Cow<'static, str> {
+    const TY: TyRef = TyRef::String;
+    const SLOTS: usize = 1;
+}
+
+impl ApiValue for alloc::borrow::Cow<'static, str> {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        String::read::<A>(cx, slots, base).map(alloc::borrow::Cow::Owned)
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        out[0] = A::put_str(cx, &self)?;
+        Ok(())
+    }
+}
+
 impl ApiType for &str {
     const TY: TyRef = TyRef::Str;
     const SLOTS: usize = 1;

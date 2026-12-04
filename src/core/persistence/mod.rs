@@ -7,7 +7,7 @@ mod access;
 pub mod archive;
 mod autosave;
 mod codec_registry;
-mod commands;
+pub(crate) mod commands;
 mod error;
 mod model_codec;
 mod models;

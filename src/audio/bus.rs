@@ -28,6 +28,7 @@ impl AudioCommand {
     }
 }
 
+#[mirui::native(namespace = "mirui_audio")]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum AudioOutputState {
     #[default]

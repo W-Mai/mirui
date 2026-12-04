@@ -41,13 +41,16 @@ impl CommandCapacity {
     }
 }
 
+#[mirui::native(commands = "persistence")]
 impl PersistenceCommands<'_, '_> {
     /// Queue a save by Model, Signal, resource borrow, or non-Model key. Only identity is recorded; current data is read after callback borrows end, including changes made after this call. Source registration is resolved at submission, and ambiguous sources require a key.
+    #[native(skip)]
     pub fn save(&mut self, target: impl SaveTarget) {
         self.send(Request::Save(target.into_request()));
     }
 
     /// Register a resource and restore it after callback borrows end.
+    #[native(skip)]
     pub fn register_resource<T>(&mut self, key: &'static str)
     where
         T: Serialize + DeserializeOwned + 'static,
@@ -59,6 +62,7 @@ impl PersistenceCommands<'_, '_> {
     }
 
     /// Register and restore a Signal after callback borrows end. Recording this registration allocates one temporary capture box.
+    #[native(skip)]
     pub fn register_signal<T>(&mut self, key: &'static str, signal: Signal<T>)
     where
         T: Serialize + DeserializeOwned + Clone + 'static,
@@ -69,6 +73,7 @@ impl PersistenceCommands<'_, '_> {
     }
 
     /// Register byte callbacks after callback borrows end. Recording this registration allocates one temporary capture box; restore errors prevent installation but do not roll back callback mutations.
+    #[native(skip)]
     pub fn register_bytes(
         &mut self,
         key: &'static str,
@@ -86,6 +91,7 @@ impl PersistenceCommands<'_, '_> {
     }
 
     /// Configure periodic saving after this callback. Integers specify milliseconds; `core::time::Duration` is also accepted. Zero disables periodic saving; invalid integers warn and leave the interval unchanged.
+    #[native(skip)]
     pub fn autosave(&mut self, interval: impl IntoDuration) {
         if let Some(interval) = interval.try_into_duration() {
             self.send(Request::Autosave(interval));
@@ -95,6 +101,7 @@ impl PersistenceCommands<'_, '_> {
     }
 
     /// Queue restoration after callback borrows end, publishing observations without delivering effects.
+    #[native(skip)]
     pub fn restore<H: ModelHandle>(&mut self, model: &H) {
         self.send(Request::Restore(model.access().persistence_target()));
     }

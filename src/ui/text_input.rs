@@ -27,6 +27,7 @@ mod registration;
 pub use registration::{InputMethod, InputMethodCallbacks};
 
 /// Selected producer of text for the focused editor.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextInputMode {
     Native,
@@ -161,7 +162,9 @@ impl CommandCapacity {
         self.resource_value::<Request>(count)
     }
 }
+#[mirui::native(commands = "text_input")]
 impl TextInputCommands<'_, '_> {
+    #[native(skip)]
     pub fn preedit(
         &mut self,
         session: TextInputSession,

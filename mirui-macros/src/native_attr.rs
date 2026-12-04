@@ -36,6 +36,8 @@ pub(crate) struct Args {
     io: bool,
     skip: bool,
     name: Option<String>,
+    /// `commands.<accessor>()` wrapper whose methods are `commands` methods.
+    commands: Option<String>,
     namespace: Option<String>,
     direction: Option<String>,
     children: Option<String>,
@@ -95,6 +97,7 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
             "id_ref" => args.id_ref = true,
             "before_props" => args.before_props = true,
             "name" => args.name = Some(string(&meta)?),
+            "commands" => args.commands = Some(string(&meta)?),
             "namespace" => args.namespace = Some(string(&meta)?),
             "direction" => args.direction = Some(string(&meta)?),
             "children" => args.children = Some(string(&meta)?),
@@ -327,8 +330,8 @@ enum Target {
     Path(TokenStream),
     /// A function next to the thunk, called by its bare name.
     Free,
-    /// `commands.name(..)`.
-    Commands,
+    /// `commands.name(..)`, or `commands.accessor().name(..)` for a wrapper.
+    Commands(Option<Ident>),
     /// A model handle decoded from the receiver slot.
     Handle(Box<Type>),
 }
@@ -574,7 +577,10 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         }
         Target::Handle(_) => quote!(__recv.#name(#(#call_args),*)),
         Target::Free => quote!(#name(#(#call_args),*)),
-        Target::Commands => quote!(__A::commands(__cx)?.#name(#(#call_args),*)),
+        Target::Commands(None) => quote!(__A::commands(__cx)?.#name(#(#call_args),*)),
+        Target::Commands(Some(accessor)) => {
+            quote!(__A::commands(__cx)?.#accessor().#name(#(#call_args),*))
+        }
     };
     let write_recv = decoded_recv && c.recv == Recv::RefMut && matches!(target, Target::Path(_));
     let (write_back, out_recv) = if write_recv {
@@ -812,7 +818,8 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
     let self_ident = last_ident(&self_ty)
         .ok_or_else(|| Error::new(self_ty.span(), "expected a named type"))?
         .clone();
-    let is_commands = self_ident == "DeferredCommands";
+    let is_commands = self_ident == "DeferredCommands" || args.commands.is_some();
+    let accessor = args.commands.as_ref().map(|a| format_ident!("{}", a));
     let trait_path: Option<Path> = item.trait_.as_ref().map(|(_, path, _)| path.clone());
     let marker_name = args.name.clone().unwrap_or_else(|| match &trait_path {
         Some(tp) => format!(
@@ -838,7 +845,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
         None => quote!(<#self_ty>),
     };
     let target = if is_commands {
-        Target::Commands
+        Target::Commands(accessor.clone())
     } else {
         Target::Path(path_tokens.clone())
     };
@@ -927,8 +934,13 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
                     continue;
                 }
             }
-            fns.push(fn_desc(&c)?);
             let body = thunk_body(&c, &target, Some(&self_ty))?;
+            if let Some(accessor) = &accessor {
+                // Described as `accessor.method`, called as
+                // `commands.accessor().method(..)`.
+                c.name = format!("{accessor}.{}", c.name);
+            }
+            fns.push(fn_desc(&c)?);
             thunks.push((format_ident!("__fn_{}", f.sig.ident), body));
         }
     }

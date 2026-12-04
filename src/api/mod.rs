@@ -41,6 +41,10 @@ mod route;
 pub use abi::check_slots as __check_slots;
 pub use abi::{ApiType, ApiValue, NativeAbi, NativeFragment, NativeTrap, Thunk};
 pub use manifest::Mirui;
+#[cfg(feature = "audio")]
+pub use manifest::MiruiAudio;
+#[cfg(feature = "persistence")]
+pub use manifest::MiruiPersistence;
 pub use mirui_schema::api::*;
 pub use route::{ApiEventOptions, ApiRoute};
 

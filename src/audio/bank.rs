@@ -1,6 +1,8 @@
+#[mirui::native(opaque, namespace = "mirui_audio")]
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct CueId(u16);
 
+#[mirui::native]
 impl CueId {
     pub const fn new(value: u16) -> Self {
         Self(value)
@@ -11,6 +13,7 @@ impl CueId {
     }
 }
 
+#[mirui::native(namespace = "mirui_audio")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Waveform {
     Sine,
@@ -19,6 +22,7 @@ pub enum Waveform {
     Noise,
 }
 
+#[mirui::native(namespace = "mirui_audio")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AudioTone {
     pub pitch: u8,
@@ -28,6 +32,7 @@ pub struct AudioTone {
     pub delay_ms: u16,
 }
 
+#[mirui::native]
 impl AudioTone {
     pub const fn new(pitch: u8, waveform: Waveform, duration_ms: u16, gain: u8) -> Self {
         Self {

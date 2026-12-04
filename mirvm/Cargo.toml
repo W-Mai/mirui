@@ -22,3 +22,5 @@ mirui = { version = "0.59.0", path = "..", default-features = false }
 
 [dev-dependencies]
 mirui-schema = { path = "../mirui-schema", features = ["alloc"] }
+# Feature-gated API namespaces are linked in the native binding tests.
+mirui = { path = "..", default-features = false, features = ["audio", "persistence"] }

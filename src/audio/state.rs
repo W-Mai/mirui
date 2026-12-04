@@ -2,6 +2,7 @@ use super::{AudioBus, AudioOutputState};
 use crate::core::reactive::Signal;
 
 /// UI-facing snapshot of audio output and controls.
+#[mirui::native(namespace = "mirui_audio")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AudioState {
     pub muted: bool,

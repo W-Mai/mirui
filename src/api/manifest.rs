@@ -1,4 +1,8 @@
-//! The `mirui` native API description.
+//! The `mirui` native API descriptions.
+//!
+//! Feature-gated APIs live in their own namespaces (`mirui_audio`,
+//! `mirui_persistence`), so the core description and its fingerprint do not
+//! depend on which features a build enables.
 
 use crate::types::{Color, Fixed};
 
@@ -39,6 +43,7 @@ crate::native_manifest! {
         crate::ui::clipboard::ClipboardError,
         crate::ui::text_input::TextInputState,
         crate::ui::text_input::TextInputSession,
+        crate::ui::text_input::TextInputMode,
         crate::input::event::press::Pressed,
         crate::input::event::press::Released,
         crate::input::event::press::PressCancelled,
@@ -114,6 +119,9 @@ crate::native_manifest! {
         crate::ui::retirement::retirement,
         crate::input::event::scroll::commands::scroll,
         crate::ui::theme::theme,
+        crate::ui::clipboard::ClipboardCommands,
+        crate::ui::selection::SelectionCommands,
+        crate::ui::text_input::TextInputCommands,
     ];
     events: [
         crate::input::event::press::Pressed,
@@ -161,5 +169,38 @@ crate::native_manifest! {
         crate::ui::widgets::text_editing::Changed,
         crate::ui::widgets::text_editing::SelectionChanged,
         crate::ui::widgets::text_editing::Submitted,
+    ];
+}
+
+#[cfg(feature = "audio")]
+crate::native_manifest! {
+    pub MiruiAudio;
+    namespace = "mirui_audio";
+    version = 1;
+    types: [
+        crate::audio::bank::Waveform,
+        crate::audio::bank::AudioTone,
+        crate::audio::bank::CueId,
+        crate::audio::bus::AudioOutputState,
+        crate::audio::state::AudioState,
+        crate::audio::handle::AudioHandle,
+    ];
+    impls: [
+        crate::audio::bank::CueId,
+        crate::audio::bank::AudioTone,
+        crate::audio::handle::AudioHandle,
+    ];
+    resources: [
+        crate::audio::handle::AudioHandle,
+    ];
+}
+
+#[cfg(feature = "persistence")]
+crate::native_manifest! {
+    pub MiruiPersistence;
+    namespace = "mirui_persistence";
+    version = 1;
+    commands: [
+        crate::core::persistence::commands::PersistenceCommands,
     ];
 }

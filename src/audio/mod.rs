@@ -1,9 +1,9 @@
-mod bank;
-mod bus;
-mod handle;
+pub(crate) mod bank;
+pub(crate) mod bus;
+pub(crate) mod handle;
 mod mixer;
 mod sink;
-mod state;
+pub(crate) mod state;
 
 #[cfg(all(feature = "sdl-audio", not(target_arch = "wasm32")))]
 mod sdl;

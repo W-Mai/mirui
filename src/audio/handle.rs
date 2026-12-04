@@ -13,9 +13,11 @@ trait AudioControl {
 }
 
 /// A shared command entry point for the audio output installed on an app.
+#[mirui::native(opaque, resource, namespace = "mirui_audio")]
 #[derive(Clone)]
 pub struct AudioHandle(Weak<dyn AudioControl>);
 
+#[mirui::native]
 impl AudioHandle {
     pub fn play(&self, cue: CueId) -> bool {
         self.submit(AudioCommand::Play { cue, gain: u8::MAX })
@@ -54,6 +56,7 @@ impl AudioHandle {
         self.0.upgrade().map(|control| control.state())
     }
 
+    #[native(skip)]
     /// Returns the reactive state source for properties that follow audio changes.
     ///
     /// Call [`AudioStateSignal::get`] while evaluating a reactive property to subscribe.

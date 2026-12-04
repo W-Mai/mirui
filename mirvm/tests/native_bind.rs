@@ -385,6 +385,63 @@ fn mirui_description_is_sealed_and_fully_linked() {
 }
 
 #[test]
+fn wrapper_commands_and_feature_namespaces_link() {
+    let desc = mirui::api::Mirui::description();
+    for name in [
+        "clipboard.copy",
+        "clipboard.cut",
+        "clipboard.paste",
+        "selection.select_all",
+        "text_input.commit",
+        "text_input.set_mode",
+    ] {
+        assert!(desc.commands.iter().any(|c| c.name == name), "{name}");
+    }
+
+    let mut r = NativeRegistry::with_mirui();
+    r.register::<mirui::api::MiruiAudio>().unwrap();
+    r.register::<mirui::api::MiruiPersistence>().unwrap();
+    for (desc, count) in [
+        (
+            mirui::api::MiruiAudio::description(),
+            mirui::api::MiruiAudio::thunks::<mirvm::native::VmAbi>().len(),
+        ),
+        (
+            mirui::api::MiruiPersistence::description(),
+            mirui::api::MiruiPersistence::thunks::<mirvm::native::VmAbi>().len(),
+        ),
+    ] {
+        assert!(desc.is_sealed());
+        assert_eq!(desc.callable_count(), count);
+    }
+    assert!(
+        r.find_command("mirui_persistence", "persistence.save_all")
+            .is_some()
+    );
+    assert!(
+        r.find_method("mirui_audio", "AudioHandle", "play")
+            .is_some()
+    );
+    assert!(r.find_resource("mirui_audio", "AudioHandle").is_some());
+
+    // AudioTone::new(60, Square, 120, 200).with_delay_ms(30)
+    let tone = call(
+        &r,
+        method(&r, "mirui_audio", "AudioTone", "new"),
+        &[Val::u32(60), Val::u32(2), Val::u32(120), Val::u32(200)],
+        5,
+    );
+    let delayed = call(
+        &r,
+        method(&r, "mirui_audio", "AudioTone", "with_delay_ms"),
+        &[tone[0], tone[1], tone[2], tone[3], tone[4], Val::u32(30)],
+        5,
+    );
+    let fields: Vec<u32> = delayed.iter().map(|v| v.as_u32().unwrap()).collect();
+    assert_eq!(fields, [60, 2, 120, 200, 30]);
+}
+
+#[test]
 fn mirui_events_carry_routes_and_unique_names() {
     use mirui::api::RouteKind;
     let desc = mirui::api::Mirui::description();
