@@ -105,6 +105,8 @@ pub struct CodegenModule {
     /// Function index role code calls per [`FnId`], with one `Val` per
     /// argument and result (see [`generate_with_models`]).
     pub role_entry: Vec<Option<u16>>,
+    /// Init function index per model name (see [`Models::init_fns`]).
+    pub model_inits: std::collections::BTreeMap<String, u16>,
 }
 
 pub const SCOPED_STRINGS: u16 = 1 << 8;
@@ -142,6 +144,12 @@ pub struct Models {
     pub models: std::collections::BTreeMap<String, ModelSlots>,
     /// Enum type ids by enum name, for values held in role-lowering form.
     pub enum_ids: std::collections::BTreeMap<String, u16>,
+    /// Give each listed model with a `new()` an init function
+    /// ([`CodegenModule::model_inits`]): it runs once on the new instance
+    /// (addressed by the model's selector) with no parameters or results,
+    /// calls `new()` and stores each field it returns, untracked. Owned
+    /// child models have their own.
+    pub init_fns: bool,
 }
 
 /// [`generate`] resolving named native types through `catalog`.
@@ -175,7 +183,16 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         .filter(|a| a.is_model)
         .filter_map(|a| Some((a.def, models.models.get(&a.name)?.clone())))
         .collect();
-    let order = reachable_fns(program, &models);
+    let mut inits: Vec<(DefId, FnId)> = if role.is_some_and(|r| r.init_fns) {
+        models
+            .keys()
+            .filter_map(|&adt| Some((adt, model_new(program, adt)?)))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    inits.sort_by_key(|&(_, new)| new);
+    let order = reachable_fns(program, &models, &inits);
     let mut fn_index = vec![None; program.fns.len()];
     for (i, id) in order.iter().enumerate() {
         match u16::try_from(i) {
@@ -210,6 +227,21 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         for &id in &order {
             if let Err(e) = add_role_entry(&mut cx, id) {
                 errors.push(format!("{}: {e}", program.func(id).name));
+            }
+        }
+    }
+    if errors.is_empty() {
+        for &(adt, new) in &inits {
+            let name = cx.adt_name(adt).to_string();
+            match func::compile_model_init(&mut cx, adt, new) {
+                Ok(f) => match u16::try_from(cx.module.functions.len()) {
+                    Ok(index) => {
+                        cx.module.functions.push(f);
+                        cx.module.model_inits.insert(name, index);
+                    }
+                    Err(_) => errors.push("more than 65535 functions".into()),
+                },
+                Err(e) => errors.push(format!("{name}::new: {e}")),
             }
         }
     }
@@ -536,17 +568,35 @@ fn model_receiver(models: &HashMap<DefId, ModelSlots>, def: &FnDef) -> Option<(D
     }
 }
 
-fn reachable_fns(program: &Program, models: &HashMap<DefId, ModelSlots>) -> Vec<FnId> {
+/// `new()` of a model: an associated function without parameters that
+/// returns the model.
+fn model_new(program: &Program, adt: DefId) -> Option<FnId> {
+    program.fn_ids().find(|&id| {
+        let f = program.func(id);
+        f.model == Some(adt)
+            && f.params.is_empty()
+            && f.ret == Ty::Adt(adt)
+            && f.name.rsplit("::").next() == Some("new")
+    })
+}
+
+fn reachable_fns(
+    program: &Program,
+    models: &HashMap<DefId, ModelSlots>,
+    inits: &[(DefId, FnId)],
+) -> Vec<FnId> {
     let mut seen = vec![false; program.fns.len()];
     // Associated functions of a laid-out model (its `new`) build the model
-    // as a value; the role lowering reads them for defaults instead.
+    // as a value; the role lowering reads them for defaults, unless an init
+    // function calls `new`.
     let mut work: Vec<FnId> = program
         .fn_ids()
         .filter(|id| {
             let f = program.func(*id);
             !f.prelude
-                && !(f.model.is_some_and(|m| models.contains_key(&m))
+                && (!(f.model.is_some_and(|m| models.contains_key(&m))
                     && model_receiver(models, f).is_none())
+                    || inits.iter().any(|(_, new)| new == id))
         })
         .collect();
     for id in &work {

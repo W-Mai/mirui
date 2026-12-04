@@ -224,6 +224,75 @@ pub(super) fn compile_role_entry(
     })
 }
 
+/// The init function of model `adt`: call `new` and store each field of
+/// the returned value into the new instance, untracked. The instance is
+/// addressed by the model's selector, as in its methods.
+/// Fields without schema slots (owned child models) are dropped; the
+/// child's own init fills it.
+pub(super) fn compile_model_init(
+    m: &mut ModCx<'_>,
+    adt: miril::hir::DefId,
+    new: FnId,
+) -> R<CodegenFn> {
+    let ty = Ty::Adt(adt);
+    let n = m.slots(&ty)?;
+    let target = m.fn_index(new)?;
+    let slots = m.model_slots(adt).ok_or("model without a schema")?;
+    let (selector, fields) = (slots.selector, slots.fields.clone());
+    let mut cx = FnCx {
+        m,
+        code: Vec::new(),
+        depth: 0,
+        max_depth: 0,
+        local_off: Vec::new(),
+        next_local: 0,
+        loops: Vec::new(),
+        reachable: true,
+        ret_slots: 0,
+        locals_ty: Vec::new(),
+        model_self: None,
+    };
+    cx.emit(Inst::new(Op::CallN, 0, target), 0, u32::from(n))?;
+    let t = cx.alloc_temp(n)?;
+    cx.store_local(t, n)?;
+    for (i, field) in fields.iter().enumerate() {
+        let Some(field) = *field else { continue };
+        let fty =
+            cx.m.adt_field_ty(adt, i as u32)
+                .ok_or("model field out of range")?;
+        let off = cx.m.layout.field_offset(&ty, 0, i as u32)?;
+        let k = cx.slots(&fty)?;
+        cx.load_local(t + off, k)?;
+        match cx.m.repr(&fty) {
+            Ok(super::boundary::Repr::Direct) | Err(_) => {
+                for j in (0..k).rev() {
+                    cx.emit(Inst::new(Op::ModelStoreField, selector, field + j), 1, 0)?;
+                }
+            }
+            Ok(r) => {
+                cx.boxed(&r)?;
+                cx.emit(Inst::new(Op::ModelStoreField, selector, field), 1, 0)?;
+            }
+        }
+    }
+    cx.emit(Inst::op(Op::Ret), 0, 0)?;
+    let local_slots =
+        u16::try_from(cx.next_local).map_err(|_| "more than 65535 local slots".to_string())?;
+    let max_stack =
+        u16::try_from(cx.max_depth).map_err(|_| "operand stack too deep".to_string())?;
+    let name = format!("{}#init", cx.m.adt_name(adt));
+    Ok(CodegenFn {
+        name,
+        source: new,
+        flags: SCOPED_STRINGS,
+        param_slots: 0,
+        ret_slots: 0,
+        local_slots,
+        max_stack,
+        code: cx.code,
+    })
+}
+
 fn u8_count(n: u16) -> R<u8> {
     u8::try_from(n).map_err(|_| format!("{n} slots exceed one instruction (255)"))
 }
