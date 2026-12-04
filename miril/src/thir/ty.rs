@@ -1,0 +1,173 @@
+//! The single type representation of the front end.
+
+use std::fmt;
+
+use mirui_schema::api::TypeDesc;
+
+use crate::hir::DefId;
+pub use crate::resolve_names::{FloatTy, IntTy};
+
+/// Inference variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TyVar(pub u32);
+
+/// A native type from an API description.
+#[derive(Clone, Copy, Debug)]
+pub struct ExternTy {
+    pub namespace: &'static str,
+    pub desc: &'static TypeDesc,
+}
+
+impl PartialEq for ExternTy {
+    fn eq(&self, other: &Self) -> bool {
+        self.namespace == other.namespace && self.desc.name == other.desc.name
+    }
+}
+impl Eq for ExternTy {}
+impl std::hash::Hash for ExternTy {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.namespace.hash(state);
+        self.desc.name.hash(state);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Ty {
+    Unit,
+    Bool,
+    Char,
+    Int(IntTy),
+    Float(FloatTy),
+    /// `str` (unsized; appears behind `&`).
+    Str,
+    String,
+    Never,
+    Tuple(Vec<Ty>),
+    Array(Box<Ty>, u32),
+    /// `[T]` (unsized; appears behind `&`).
+    Slice(Box<Ty>),
+    Ref(bool, Box<Ty>),
+    /// A struct or enum defined in the module or the prelude.
+    Adt(DefId),
+    Option(Box<Ty>),
+    Result(Box<Ty>, Box<Ty>),
+    Vec(Box<Ty>),
+    FnPtr(Vec<Ty>, Box<Ty>),
+    Extern(ExternTy),
+    /// Range value `a..b` / `a..=b` (only consumed by `for`, iterator chains, slicing).
+    Range(Box<Ty>, bool),
+    Infer(TyVar),
+    /// A type that already produced an error; unifies with everything.
+    Error,
+}
+
+impl Ty {
+    pub fn is_error(&self) -> bool {
+        matches!(self, Ty::Error)
+    }
+
+    pub fn is_integer(&self) -> bool {
+        matches!(self, Ty::Int(_))
+    }
+
+    pub fn is_numeric(&self) -> bool {
+        matches!(self, Ty::Int(_) | Ty::Float(_))
+    }
+
+    pub fn usize() -> Ty {
+        Ty::Int(IntTy::Usize)
+    }
+
+    pub fn reference(mutable: bool, inner: Ty) -> Ty {
+        Ty::Ref(mutable, Box::new(inner))
+    }
+
+    /// Strip references.
+    pub fn peel_refs(&self) -> &Ty {
+        match self {
+            Ty::Ref(_, inner) => inner.peel_refs(),
+            other => other,
+        }
+    }
+
+    pub fn contains_infer(&self) -> bool {
+        match self {
+            Ty::Infer(_) => true,
+            Ty::Tuple(ts) => ts.iter().any(Ty::contains_infer),
+            Ty::FnPtr(ps, r) => ps.iter().any(Ty::contains_infer) || r.contains_infer(),
+            Ty::Array(t, _)
+            | Ty::Slice(t)
+            | Ty::Ref(_, t)
+            | Ty::Option(t)
+            | Ty::Vec(t)
+            | Ty::Range(t, _) => t.contains_infer(),
+            Ty::Result(a, b) => a.contains_infer() || b.contains_infer(),
+            _ => false,
+        }
+    }
+
+    pub fn contains_error(&self) -> bool {
+        match self {
+            Ty::Error => true,
+            Ty::Tuple(ts) => ts.iter().any(Ty::contains_error),
+            Ty::FnPtr(ps, r) => ps.iter().any(Ty::contains_error) || r.contains_error(),
+            Ty::Array(t, _)
+            | Ty::Slice(t)
+            | Ty::Ref(_, t)
+            | Ty::Option(t)
+            | Ty::Vec(t)
+            | Ty::Range(t, _) => t.contains_error(),
+            Ty::Result(a, b) => a.contains_error() || b.contains_error(),
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for Ty {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Ty::Unit => write!(f, "()"),
+            Ty::Bool => write!(f, "bool"),
+            Ty::Char => write!(f, "char"),
+            Ty::Int(i) => write!(f, "{}", i.name()),
+            Ty::Float(x) => write!(f, "{}", x.name()),
+            Ty::Str => write!(f, "str"),
+            Ty::String => write!(f, "String"),
+            Ty::Never => write!(f, "!"),
+            Ty::Tuple(ts) => {
+                write!(f, "(")?;
+                for (i, t) in ts.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{t}")?;
+                }
+                if ts.len() == 1 {
+                    write!(f, ",")?;
+                }
+                write!(f, ")")
+            }
+            Ty::Array(t, n) => write!(f, "[{t}; {n}]"),
+            Ty::Slice(t) => write!(f, "[{t}]"),
+            Ty::Ref(m, t) => write!(f, "&{}{t}", if *m { "mut " } else { "" }),
+            Ty::Adt(id) => write!(f, "adt#{}", id.0),
+            Ty::Option(t) => write!(f, "Option<{t}>"),
+            Ty::Result(a, b) => write!(f, "Result<{a}, {b}>"),
+            Ty::Vec(t) => write!(f, "Vec<{t}>"),
+            Ty::FnPtr(ps, r) => {
+                write!(f, "fn(")?;
+                for (i, t) in ps.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{t}")?;
+                }
+                write!(f, ") -> {r}")
+            }
+            Ty::Extern(e) => write!(f, "{}", e.desc.name),
+            Ty::Range(t, incl) => write!(f, "Range{}<{t}>", if *incl { "Inclusive" } else { "" }),
+            Ty::Infer(_) => write!(f, "_"),
+            Ty::Error => write!(f, "{{error}}"),
+        }
+    }
+}

@@ -1,0 +1,953 @@
+//! Item tree of a dynamic module: every item gets a [`DefId`], `mod` files are
+//! loaded into one tree, `use` trees are flattened, derives are expanded into
+//! ordinary `impl` items, and `macro_rules!` invocations are expanded.
+//!
+//! Bodies stay as `syn` syntax; [`crate::infer`] turns them into typed THIR.
+
+pub mod derive;
+pub mod macros;
+pub mod prelude;
+
+use std::collections::BTreeMap;
+
+use syn::spanned::Spanned;
+use syn::{Attribute, Item, UseTree};
+
+use crate::diag::{Diagnostics, FileId, SourceMap, Span, codes};
+
+/// Identifier of one item in the [`Crate`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DefId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefKind {
+    Mod,
+    Struct,
+    Enum,
+    Variant,
+    Fn,
+    Const,
+    Static,
+    Trait,
+    Impl,
+    TypeAlias,
+    Macro,
+    /// A role function (`#[compose]`, `#[system]`, ...) compiled by the DSL path.
+    RoleFn,
+}
+
+/// One flattened `use` entry.
+#[derive(Clone, Debug)]
+pub struct UseDecl {
+    pub path: Vec<String>,
+    /// `None` for a glob import.
+    pub alias: Option<String>,
+    pub glob: bool,
+    pub public: bool,
+    pub span: Span,
+}
+
+/// Item-specific payload.
+#[derive(Clone)]
+pub enum ItemNode {
+    Mod {
+        items: Vec<DefId>,
+        uses: Vec<UseDecl>,
+    },
+    Struct(Box<syn::ItemStruct>),
+    Enum {
+        item: Box<syn::ItemEnum>,
+        variants: Vec<DefId>,
+    },
+    Variant {
+        index: u32,
+    },
+    Fn {
+        sig: Box<syn::Signature>,
+        body: Option<Box<syn::Block>>,
+    },
+    Const {
+        ty: Box<syn::Type>,
+        expr: Option<Box<syn::Expr>>,
+    },
+    Static {
+        ty: Box<syn::Type>,
+        expr: Box<syn::Expr>,
+    },
+    Trait {
+        items: Vec<DefId>,
+    },
+    Impl {
+        self_ty: Box<syn::Type>,
+        trait_path: Option<syn::Path>,
+        items: Vec<DefId>,
+    },
+    TypeAlias(Box<syn::Type>),
+    Macro(Box<syn::ItemMacro>),
+    RoleFn,
+}
+
+/// Attributes the front end cares about.
+#[derive(Clone, Debug, Default)]
+pub struct DefAttrs {
+    /// `#[model]` on a struct or impl.
+    pub model: bool,
+    /// `#[intrinsic]`: the function body is provided by the code generator.
+    pub intrinsic: bool,
+    /// `#[lang = ".."]`: a prelude item the type checker refers to by name.
+    pub lang: Option<String>,
+    pub is_const_fn: bool,
+}
+
+#[derive(Clone)]
+pub struct Def {
+    pub kind: DefKind,
+    pub name: String,
+    /// Enclosing item (module, enum, impl or trait). `None` only for roots.
+    pub parent: Option<DefId>,
+    /// Nearest enclosing module.
+    pub module: DefId,
+    pub file: FileId,
+    pub span: Span,
+    pub public: bool,
+    pub attrs: DefAttrs,
+    pub node: ItemNode,
+}
+
+/// Loads the file for `mod name;` declared in `parent_file`.
+pub trait SourceLoader {
+    /// Returns `(path, text)`.
+    fn load_submodule(&mut self, parent_file: &str, name: &str) -> Option<(String, String)>;
+}
+
+/// Loader for in-memory files keyed by `name.rs` or `name/mod.rs`.
+pub struct VirtualLoader<'a>(pub &'a BTreeMap<String, String>);
+
+impl SourceLoader for VirtualLoader<'_> {
+    fn load_submodule(&mut self, _parent: &str, name: &str) -> Option<(String, String)> {
+        for key in [format!("{name}.rs"), format!("{name}/mod.rs")] {
+            if let Some(text) = self.0.get(&key) {
+                return Some((key, text.clone()));
+            }
+        }
+        None
+    }
+}
+
+/// Loader reading `mod` files from disk next to the parent file.
+pub struct FsLoader;
+
+impl SourceLoader for FsLoader {
+    fn load_submodule(&mut self, parent: &str, name: &str) -> Option<(String, String)> {
+        use std::path::Path;
+        let path = Path::new(parent);
+        let dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let sibling = if matches!(stem, "mod" | "lib" | "main") {
+            dir.to_path_buf()
+        } else {
+            dir.join(stem)
+        };
+        let candidates = [
+            sibling.join(format!("{name}.rs")),
+            sibling.join(name).join("mod.rs"),
+            dir.join(format!("{name}.rs")),
+            dir.join(name).join("mod.rs"),
+        ];
+        let found = candidates.into_iter().find(|p| p.exists())?;
+        let text = std::fs::read_to_string(&found).ok()?;
+        Some((found.display().to_string(), text))
+    }
+}
+
+/// The whole item tree of one dynamic module plus the language prelude.
+#[derive(Clone)]
+pub struct Crate {
+    pub sources: SourceMap,
+    pub defs: Vec<Def>,
+    pub root: DefId,
+    pub prelude: DefId,
+}
+
+impl Crate {
+    pub fn def(&self, id: DefId) -> &Def {
+        &self.defs[id.0 as usize]
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = DefId> + '_ {
+        (0..self.defs.len() as u32).map(DefId)
+    }
+
+    /// `a::b::Name` path of an item, for messages.
+    pub fn path_of(&self, id: DefId) -> String {
+        let mut parts = Vec::new();
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            let def = self.def(c);
+            if def.parent.is_some() && def.kind != DefKind::Impl {
+                parts.push(def.name.clone());
+            }
+            cur = def.parent;
+        }
+        parts.reverse();
+        parts.join("::")
+    }
+
+    /// Build from a root file and a loader for `mod name;` files.
+    pub fn build(
+        root_path: &str,
+        root_text: &str,
+        loader: &mut dyn SourceLoader,
+        diags: &mut Diagnostics,
+    ) -> Self {
+        let mut builder = Builder {
+            sources: SourceMap::default(),
+            defs: Vec::new(),
+            loader,
+            diags,
+            macros: macros::MacroTable::default(),
+            depth: 0,
+        };
+        let root = builder.new_def(Def {
+            kind: DefKind::Mod,
+            name: String::new(),
+            parent: None,
+            module: DefId(0),
+            file: FileId(0),
+            span: Span::default(),
+            public: true,
+            attrs: DefAttrs::default(),
+            node: ItemNode::Mod {
+                items: Vec::new(),
+                uses: Vec::new(),
+            },
+        });
+        let file = builder.sources.add(root_path);
+        builder.defs[root.0 as usize].file = file;
+        match syn::parse_file(root_text) {
+            Ok(parsed) => builder.collect_items(root, file, root_path, parsed.items),
+            Err(err) => builder.diags.error(
+                codes::PARSE,
+                Span::of(file, err.span()),
+                format!("parse error: {err}"),
+            ),
+        }
+
+        let prelude_file = builder.sources.add("<prelude>");
+        let prelude = builder.new_def(Def {
+            kind: DefKind::Mod,
+            name: "<prelude>".into(),
+            parent: None,
+            module: DefId(0),
+            file: prelude_file,
+            span: Span::default(),
+            public: true,
+            attrs: DefAttrs::default(),
+            node: ItemNode::Mod {
+                items: Vec::new(),
+                uses: Vec::new(),
+            },
+        });
+        builder.defs[prelude.0 as usize].module = prelude;
+        let prelude_items = syn::parse_file(&prelude::source())
+            .expect("language prelude parses")
+            .items;
+        builder.collect_items(prelude, prelude_file, "<prelude>", prelude_items);
+
+        Crate {
+            sources: builder.sources,
+            defs: builder.defs,
+            root,
+            prelude,
+        }
+    }
+}
+
+struct Builder<'a> {
+    sources: SourceMap,
+    defs: Vec<Def>,
+    loader: &'a mut dyn SourceLoader,
+    diags: &'a mut Diagnostics,
+    macros: macros::MacroTable,
+    depth: u32,
+}
+
+fn has_attr(attrs: &[Attribute], name: &str) -> bool {
+    attrs.iter().any(|a| a.path().is_ident(name))
+}
+
+fn is_public(vis: &syn::Visibility) -> bool {
+    !matches!(vis, syn::Visibility::Inherited)
+}
+
+const ROLE_ATTRS: &[&str] = &[
+    "compose",
+    "system",
+    "event",
+    "timer",
+    "install",
+    "animate",
+    "component",
+    "view",
+];
+
+impl Builder<'_> {
+    fn new_def(&mut self, def: Def) -> DefId {
+        self.defs.push(def);
+        DefId(self.defs.len() as u32 - 1)
+    }
+
+    fn push_child(&mut self, parent: DefId, child: DefId) {
+        match &mut self.defs[parent.0 as usize].node {
+            ItemNode::Mod { items, .. }
+            | ItemNode::Trait { items }
+            | ItemNode::Impl { items, .. } => items.push(child),
+            ItemNode::Enum { variants, .. } => variants.push(child),
+            _ => {}
+        }
+    }
+
+    fn push_use(&mut self, module: DefId, decl: UseDecl) {
+        if let ItemNode::Mod { uses, .. } = &mut self.defs[module.0 as usize].node {
+            uses.push(decl);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add(
+        &mut self,
+        parent: DefId,
+        module: DefId,
+        file: FileId,
+        kind: DefKind,
+        name: String,
+        span: Span,
+        public: bool,
+        attrs: DefAttrs,
+        node: ItemNode,
+    ) -> DefId {
+        let id = self.new_def(Def {
+            kind,
+            name,
+            parent: Some(parent),
+            module,
+            file,
+            span,
+            public,
+            attrs,
+            node,
+        });
+        self.push_child(parent, id);
+        id
+    }
+
+    fn check_generics(&mut self, file: FileId, generics: &syn::Generics) -> bool {
+        let mut ok = true;
+        for param in &generics.params {
+            let span = Span::of_node(file, param);
+            match param {
+                syn::GenericParam::Lifetime(_) => {
+                    self.diags.error(
+                        codes::LIFETIMES,
+                        span,
+                        "lifetime parameters are not supported in dynamic modules",
+                    );
+                }
+                _ => {
+                    self.diags.error(
+                        codes::GENERICS,
+                        span,
+                        "generic parameters are not supported in dynamic modules",
+                    );
+                }
+            }
+            ok = false;
+        }
+        ok
+    }
+
+    fn collect_items(&mut self, module: DefId, file: FileId, file_path: &str, items: Vec<Item>) {
+        // Macro definitions first so invocations anywhere in the module can see them.
+        for item in &items {
+            if let Item::Macro(mac) = item
+                && mac.mac.path.is_ident("macro_rules")
+            {
+                if let Some(ident) = &mac.ident {
+                    match macros::MacroDef::parse(ident.to_string(), &mac.mac.tokens) {
+                        Ok(def) => self.macros.insert(def),
+                        Err(msg) => {
+                            self.diags
+                                .error(codes::MACRO_EXPANSION, Span::of_node(file, mac), msg)
+                        }
+                    }
+                }
+            }
+        }
+        let mut derived = Vec::new();
+        for item in items {
+            self.collect_item(module, file, file_path, item, &mut derived);
+        }
+        for item in derived {
+            self.collect_item(module, file, file_path, item, &mut Vec::new());
+        }
+    }
+
+    fn collect_item(
+        &mut self,
+        module: DefId,
+        file: FileId,
+        file_path: &str,
+        item: Item,
+        derived: &mut Vec<Item>,
+    ) {
+        let span = Span::of_node(file, &item);
+        match item {
+            Item::Mod(m) => {
+                let name = m.ident.to_string();
+                let id = self.add(
+                    module,
+                    module,
+                    file,
+                    DefKind::Mod,
+                    name.clone(),
+                    span,
+                    is_public(&m.vis),
+                    DefAttrs::default(),
+                    ItemNode::Mod {
+                        items: Vec::new(),
+                        uses: Vec::new(),
+                    },
+                );
+                self.defs[id.0 as usize].module = id;
+                if let Some((_, items)) = m.content {
+                    self.collect_items(id, file, file_path, items);
+                } else if let Some((path, text)) = self.loader.load_submodule(file_path, &name) {
+                    let sub_file = self.sources.add(path.clone());
+                    self.defs[id.0 as usize].file = sub_file;
+                    match syn::parse_file(&text) {
+                        Ok(parsed) => self.collect_items(id, sub_file, &path, parsed.items),
+                        Err(err) => self.diags.error(
+                            codes::PARSE,
+                            Span::of(sub_file, err.span()),
+                            format!("parse error: {err}"),
+                        ),
+                    }
+                } else {
+                    self.diags.error(
+                        codes::MODULE_NOT_FOUND,
+                        span,
+                        format!("file for module `{name}` not found"),
+                    );
+                }
+            }
+            Item::Use(u) => {
+                let mut out = Vec::new();
+                flatten_use(&u.tree, &mut Vec::new(), &mut out);
+                for (path, alias, glob) in out {
+                    self.push_use(
+                        module,
+                        UseDecl {
+                            path,
+                            alias,
+                            glob,
+                            public: is_public(&u.vis),
+                            span,
+                        },
+                    );
+                }
+            }
+            Item::Struct(s) => {
+                let model = has_attr(&s.attrs, "model");
+                let ok = self.check_generics(file, &s.generics);
+                derived.extend(derive::expand(
+                    &s.attrs,
+                    derive::Target::Struct(&s),
+                    file,
+                    self.diags,
+                ));
+                let id = self.add(
+                    module,
+                    module,
+                    file,
+                    DefKind::Struct,
+                    s.ident.to_string(),
+                    span,
+                    is_public(&s.vis),
+                    DefAttrs {
+                        model,
+                        lang: lang_attr(&s.attrs),
+                        ..Default::default()
+                    },
+                    ItemNode::Struct(Box::new(s)),
+                );
+                let _ = (id, ok);
+            }
+            Item::Enum(e) => {
+                self.check_generics(file, &e.generics);
+                derived.extend(derive::expand(
+                    &e.attrs,
+                    derive::Target::Enum(&e),
+                    file,
+                    self.diags,
+                ));
+                let variants: Vec<(String, Span)> = e
+                    .variants
+                    .iter()
+                    .map(|v| (v.ident.to_string(), Span::of_node(file, &v.ident)))
+                    .collect();
+                let id = self.add(
+                    module,
+                    module,
+                    file,
+                    DefKind::Enum,
+                    e.ident.to_string(),
+                    span,
+                    is_public(&e.vis),
+                    DefAttrs {
+                        lang: lang_attr(&e.attrs),
+                        ..Default::default()
+                    },
+                    ItemNode::Enum {
+                        item: Box::new(e),
+                        variants: Vec::new(),
+                    },
+                );
+                for (index, (name, vspan)) in variants.into_iter().enumerate() {
+                    self.add(
+                        id,
+                        module,
+                        file,
+                        DefKind::Variant,
+                        name,
+                        vspan,
+                        true,
+                        DefAttrs::default(),
+                        ItemNode::Variant {
+                            index: index as u32,
+                        },
+                    );
+                }
+            }
+            Item::Fn(f) => {
+                if ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
+                    self.add(
+                        module,
+                        module,
+                        file,
+                        DefKind::RoleFn,
+                        f.sig.ident.to_string(),
+                        span,
+                        is_public(&f.vis),
+                        DefAttrs::default(),
+                        ItemNode::RoleFn,
+                    );
+                    return;
+                }
+                self.check_fn_sig(file, &f.sig);
+                let attrs = fn_attrs(&f.attrs, &f.sig);
+                self.add(
+                    module,
+                    module,
+                    file,
+                    DefKind::Fn,
+                    f.sig.ident.to_string(),
+                    span,
+                    is_public(&f.vis),
+                    attrs,
+                    ItemNode::Fn {
+                        sig: Box::new(f.sig),
+                        body: Some(f.block),
+                    },
+                );
+            }
+            Item::Const(c) => {
+                self.add(
+                    module,
+                    module,
+                    file,
+                    DefKind::Const,
+                    c.ident.to_string(),
+                    span,
+                    is_public(&c.vis),
+                    DefAttrs::default(),
+                    ItemNode::Const {
+                        ty: c.ty,
+                        expr: Some(c.expr),
+                    },
+                );
+            }
+            Item::Static(s) => {
+                if matches!(s.mutability, syn::StaticMutability::Mut(_)) {
+                    self.diags.error(
+                        codes::STATIC_MUT,
+                        span,
+                        "`static mut` is not supported in dynamic modules",
+                    );
+                }
+                self.add(
+                    module,
+                    module,
+                    file,
+                    DefKind::Static,
+                    s.ident.to_string(),
+                    span,
+                    is_public(&s.vis),
+                    DefAttrs::default(),
+                    ItemNode::Static {
+                        ty: s.ty,
+                        expr: s.expr,
+                    },
+                );
+            }
+            Item::Type(t) => {
+                self.check_generics(file, &t.generics);
+                self.add(
+                    module,
+                    module,
+                    file,
+                    DefKind::TypeAlias,
+                    t.ident.to_string(),
+                    span,
+                    is_public(&t.vis),
+                    DefAttrs::default(),
+                    ItemNode::TypeAlias(t.ty),
+                );
+            }
+            Item::Trait(t) => {
+                self.check_generics(file, &t.generics);
+                if t.unsafety.is_some() {
+                    self.diags
+                        .error(codes::UNSAFE, span, "`unsafe trait` is not supported");
+                }
+                let id = self.add(
+                    module,
+                    module,
+                    file,
+                    DefKind::Trait,
+                    t.ident.to_string(),
+                    span,
+                    is_public(&t.vis),
+                    DefAttrs {
+                        lang: lang_attr(&t.attrs),
+                        ..Default::default()
+                    },
+                    ItemNode::Trait { items: Vec::new() },
+                );
+                for ti in t.items {
+                    let ispan = Span::of_node(file, &ti);
+                    match ti {
+                        syn::TraitItem::Fn(f) => {
+                            self.check_fn_sig(file, &f.sig);
+                            let attrs = fn_attrs(&f.attrs, &f.sig);
+                            self.add(
+                                id,
+                                module,
+                                file,
+                                DefKind::Fn,
+                                f.sig.ident.to_string(),
+                                ispan,
+                                true,
+                                attrs,
+                                ItemNode::Fn {
+                                    sig: Box::new(f.sig),
+                                    body: f.default.map(Box::new),
+                                },
+                            );
+                        }
+                        syn::TraitItem::Const(c) => {
+                            self.add(
+                                id,
+                                module,
+                                file,
+                                DefKind::Const,
+                                c.ident.to_string(),
+                                ispan,
+                                true,
+                                DefAttrs::default(),
+                                ItemNode::Const {
+                                    ty: Box::new(c.ty),
+                                    expr: c.default.map(|(_, e)| Box::new(e)),
+                                },
+                            );
+                        }
+                        syn::TraitItem::Type(_) => self.diags.error(
+                            codes::ASSOC_TYPE,
+                            ispan,
+                            "associated types are not supported in dynamic modules",
+                        ),
+                        other => self.diags.error(
+                            codes::UNSUPPORTED_ITEM,
+                            Span::of_node(file, &other),
+                            "unsupported trait item",
+                        ),
+                    }
+                }
+            }
+            Item::Impl(i) => {
+                self.check_generics(file, &i.generics);
+                if i.unsafety.is_some() {
+                    self.diags
+                        .error(codes::UNSAFE, span, "`unsafe impl` is not supported");
+                }
+                let model = has_attr(&i.attrs, "model");
+                let id = self.add(
+                    module,
+                    module,
+                    file,
+                    DefKind::Impl,
+                    String::new(),
+                    span,
+                    true,
+                    DefAttrs {
+                        model,
+                        ..Default::default()
+                    },
+                    ItemNode::Impl {
+                        self_ty: i.self_ty,
+                        trait_path: i.trait_.map(|(_, p, _)| p),
+                        items: Vec::new(),
+                    },
+                );
+                for ii in i.items {
+                    let ispan = Span::of_node(file, &ii);
+                    match ii {
+                        syn::ImplItem::Fn(f) => {
+                            if ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
+                                self.add(
+                                    id,
+                                    module,
+                                    file,
+                                    DefKind::RoleFn,
+                                    f.sig.ident.to_string(),
+                                    ispan,
+                                    is_public(&f.vis),
+                                    DefAttrs::default(),
+                                    ItemNode::RoleFn,
+                                );
+                                continue;
+                            }
+                            self.check_fn_sig(file, &f.sig);
+                            let attrs = fn_attrs(&f.attrs, &f.sig);
+                            self.add(
+                                id,
+                                module,
+                                file,
+                                DefKind::Fn,
+                                f.sig.ident.to_string(),
+                                ispan,
+                                is_public(&f.vis),
+                                attrs,
+                                ItemNode::Fn {
+                                    sig: Box::new(f.sig),
+                                    body: Some(Box::new(f.block)),
+                                },
+                            );
+                        }
+                        syn::ImplItem::Const(c) => {
+                            self.add(
+                                id,
+                                module,
+                                file,
+                                DefKind::Const,
+                                c.ident.to_string(),
+                                ispan,
+                                is_public(&c.vis),
+                                DefAttrs::default(),
+                                ItemNode::Const {
+                                    ty: Box::new(c.ty),
+                                    expr: Some(Box::new(c.expr)),
+                                },
+                            );
+                        }
+                        syn::ImplItem::Type(_) => self.diags.error(
+                            codes::ASSOC_TYPE,
+                            ispan,
+                            "associated types are not supported in dynamic modules",
+                        ),
+                        other => self.diags.error(
+                            codes::UNSUPPORTED_ITEM,
+                            Span::of_node(file, &other),
+                            "unsupported impl item",
+                        ),
+                    }
+                }
+            }
+            Item::Macro(m) => {
+                if m.mac.path.is_ident("macro_rules") {
+                    let name = m.ident.as_ref().map(|i| i.to_string()).unwrap_or_default();
+                    self.add(
+                        module,
+                        module,
+                        file,
+                        DefKind::Macro,
+                        name,
+                        span,
+                        false,
+                        DefAttrs::default(),
+                        ItemNode::Macro(Box::new(m)),
+                    );
+                    return;
+                }
+                let name = m
+                    .mac
+                    .path
+                    .segments
+                    .last()
+                    .map(|s| s.ident.to_string())
+                    .unwrap_or_default();
+                if self.macros.get(&name).is_some() {
+                    if self.depth > 32 {
+                        self.diags.error(
+                            codes::MACRO_EXPANSION,
+                            span,
+                            "macro expansion recursion limit reached",
+                        );
+                        return;
+                    }
+                    match self.macros.expand_items(&name, &m.mac.tokens) {
+                        Ok(items) => {
+                            self.depth += 1;
+                            let mut nested = Vec::new();
+                            for item in items {
+                                self.collect_item(module, file, file_path, item, &mut nested);
+                            }
+                            for item in nested {
+                                self.collect_item(module, file, file_path, item, &mut Vec::new());
+                            }
+                            self.depth -= 1;
+                        }
+                        Err(msg) => self.diags.error(codes::MACRO_EXPANSION, span, msg),
+                    }
+                }
+                // Other item macros belong to the DSL path (`ui!`, `style_sheet!`, ...).
+            }
+            Item::Union(_) => self.diags.error(
+                codes::UNION,
+                span,
+                "`union` is not supported in dynamic modules",
+            ),
+            Item::ExternCrate(_) => self.diags.error(
+                codes::EXTERN_CRATE,
+                span,
+                "`extern crate` is not supported in dynamic modules",
+            ),
+            Item::ForeignMod(_) => self.diags.error(
+                codes::UNSAFE,
+                span,
+                "`extern` blocks are not supported in dynamic modules",
+            ),
+            other => self.diags.error(
+                codes::UNSUPPORTED_ITEM,
+                Span::of_node(file, &other),
+                "unsupported item",
+            ),
+        }
+    }
+
+    fn check_fn_sig(&mut self, file: FileId, sig: &syn::Signature) {
+        let span = Span::of_node(file, &sig.ident);
+        self.check_generics(file, &sig.generics);
+        if sig.asyncness.is_some() {
+            self.diags
+                .error(codes::ASYNC, span, "`async fn` is not supported");
+        }
+        if sig.unsafety.is_some() {
+            self.diags
+                .error(codes::UNSAFE, span, "`unsafe fn` is not supported");
+        }
+        if sig.variadic.is_some() || sig.abi.is_some() {
+            self.diags.error(
+                codes::UNSAFE,
+                span,
+                "foreign function ABIs are not supported",
+            );
+        }
+    }
+}
+
+/// `MacroTable` access for expression-level expansion in later phases.
+impl Crate {
+    /// Collect every `macro_rules!` definition in the tree.
+    pub fn macro_table(&self) -> macros::MacroTable {
+        let mut table = macros::MacroTable::default();
+        for def in &self.defs {
+            if let ItemNode::Macro(m) = &def.node
+                && let Ok(parsed) = macros::MacroDef::parse(def.name.clone(), &m.mac.tokens)
+            {
+                table.insert(parsed);
+            }
+        }
+        table
+    }
+}
+
+fn lang_attr(attrs: &[Attribute]) -> Option<String> {
+    attrs.iter().find_map(|a| {
+        if !a.path().is_ident("lang") {
+            return None;
+        }
+        let syn::Meta::NameValue(nv) = &a.meta else {
+            return None;
+        };
+        match &nv.value {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(s),
+                ..
+            }) => Some(s.value()),
+            _ => None,
+        }
+    })
+}
+
+fn fn_attrs(attrs: &[Attribute], sig: &syn::Signature) -> DefAttrs {
+    DefAttrs {
+        model: false,
+        intrinsic: has_attr(attrs, "intrinsic"),
+        lang: lang_attr(attrs),
+        is_const_fn: sig.constness.is_some(),
+    }
+}
+
+fn flatten_use(
+    tree: &UseTree,
+    prefix: &mut Vec<String>,
+    out: &mut Vec<(Vec<String>, Option<String>, bool)>,
+) {
+    match tree {
+        UseTree::Path(p) => {
+            prefix.push(p.ident.to_string());
+            flatten_use(&p.tree, prefix, out);
+            prefix.pop();
+        }
+        UseTree::Name(n) => {
+            let name = n.ident.to_string();
+            if name == "self" {
+                let alias = prefix.last().cloned();
+                out.push((prefix.clone(), alias, false));
+            } else {
+                let mut path = prefix.clone();
+                path.push(name.clone());
+                out.push((path, Some(name), false));
+            }
+        }
+        UseTree::Rename(r) => {
+            let mut path = prefix.clone();
+            let name = r.ident.to_string();
+            if name != "self" {
+                path.push(name);
+            }
+            out.push((path, Some(r.rename.to_string()), false));
+        }
+        UseTree::Glob(_) => out.push((prefix.clone(), None, true)),
+        UseTree::Group(g) => {
+            for item in &g.items {
+                flatten_use(item, prefix, out);
+            }
+        }
+    }
+}
+
+/// Span helper used by phases holding a syntax node and its file.
+pub fn span_of(file: FileId, node: &impl Spanned) -> Span {
+    Span::of_node(file, node)
+}

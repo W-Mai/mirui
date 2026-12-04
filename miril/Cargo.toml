@@ -14,5 +14,5 @@ publish = true
 mirui-schema = { version = "0.59.0", path = "../mirui-schema" }
 xrune = "1.10"
 syn = { version = "2", features = ["full", "visit", "visit-mut"] }
-proc-macro2 = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"

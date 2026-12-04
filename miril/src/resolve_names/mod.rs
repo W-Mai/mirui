@@ -1,0 +1,651 @@
+//! Name resolution over the module graph.
+//!
+//! Every module gets a scope with a type namespace and a value namespace.
+//! `use` declarations (single, renamed, grouped and glob, including
+//! `use Enum::*`) are resolved to [`Res`] values; paths in bodies are resolved
+//! through [`Resolver::resolve_path`], which stops at the first segment that
+//! names an associated item so the type checker can finish it.
+//!
+//! Framework and extension paths (`mirui::..`, `sprite_stack::..`) resolve
+//! against the [`ApiCatalog`]; `std` / `core` / `alloc` resolve into the
+//! language prelude.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use mirui_schema::api::{ApiCatalog, TypeDesc};
+
+use crate::diag::{Diagnostics, Span, codes};
+use crate::hir::{Crate, DefId, DefKind, ItemNode, UseDecl};
+
+/// Language items the type checker knows by name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lang {
+    Option,
+    Some,
+    None,
+    Result,
+    Ok,
+    Err,
+    Vec,
+    String,
+    Str,
+    Bool,
+    Char,
+    Int(IntTy),
+    Float(FloatTy),
+    /// `Box`, `Rc`, `Arc`, `RefCell`, `Cell`: rejected with an alternative.
+    Indirection(&'static str),
+    /// `HashMap`, `BTreeMap`, ...: rejected.
+    Collection(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum IntTy {
+    I8,
+    I16,
+    I32,
+    I64,
+    Isize,
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+    /// `i128` / `u128`: recognised only to reject them.
+    I128,
+    U128,
+}
+
+impl IntTy {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::I8 => "i8",
+            Self::I16 => "i16",
+            Self::I32 => "i32",
+            Self::I64 => "i64",
+            Self::Isize => "isize",
+            Self::U8 => "u8",
+            Self::U16 => "u16",
+            Self::U32 => "u32",
+            Self::U64 => "u64",
+            Self::Usize => "usize",
+            Self::I128 => "i128",
+            Self::U128 => "u128",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "i8" => Self::I8,
+            "i16" => Self::I16,
+            "i32" => Self::I32,
+            "i64" => Self::I64,
+            "isize" => Self::Isize,
+            "u8" => Self::U8,
+            "u16" => Self::U16,
+            "u32" => Self::U32,
+            "u64" => Self::U64,
+            "usize" => Self::Usize,
+            "i128" => Self::I128,
+            "u128" => Self::U128,
+            _ => return None,
+        })
+    }
+
+    pub fn signed(self) -> bool {
+        matches!(
+            self,
+            Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::Isize | Self::I128
+        )
+    }
+
+    /// Width in bits (`usize` / `isize` are 32 bits in dynamic modules).
+    pub fn bits(self) -> u32 {
+        match self {
+            Self::I8 | Self::U8 => 8,
+            Self::I16 | Self::U16 => 16,
+            Self::I32 | Self::U32 | Self::Isize | Self::Usize => 32,
+            Self::I64 | Self::U64 => 64,
+            Self::I128 | Self::U128 => 128,
+        }
+    }
+
+    /// Inclusive value range.
+    pub fn range(self) -> (i128, i128) {
+        let bits = self.bits();
+        if bits == 128 {
+            return (i128::MIN, i128::MAX);
+        }
+        if self.signed() {
+            (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+        } else {
+            (0, (1i128 << bits) - 1)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum FloatTy {
+    F32,
+    F64,
+}
+
+impl FloatTy {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+        }
+    }
+}
+
+/// An item of an extension description (or `mirui` itself).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternRes {
+    /// A module path inside a namespace (`mirui`, `mirui::prelude`).
+    Module(&'static str),
+    Type(&'static str, &'static TypeDesc),
+    /// Free function, by name.
+    Fn(&'static str, &'static str),
+}
+
+/// What a name resolves to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Res {
+    Def(DefId),
+    Lang(Lang),
+    Extern(ExternRes),
+    /// The name failed to resolve and was already reported.
+    Err,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ns {
+    Type,
+    Value,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Binding {
+    res: Res,
+    public: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Scope {
+    types: BTreeMap<String, Binding>,
+    values: BTreeMap<String, Binding>,
+    globs: Vec<(DefId, bool)>,
+    extern_globs: Vec<&'static str>,
+}
+
+/// Result of resolving a path: the item and how many leading segments it used.
+#[derive(Clone, Copy, Debug)]
+pub struct PathRes {
+    pub res: Res,
+    pub consumed: usize,
+}
+
+pub struct Resolver<'a> {
+    pub krate: &'a Crate,
+    pub catalog: &'a dyn ApiCatalog,
+    scopes: BTreeMap<DefId, Scope>,
+}
+
+const STD_ROOTS: &[&str] = &["std", "core", "alloc"];
+
+fn lang_by_name(name: &str) -> Option<Lang> {
+    Some(match name {
+        "Option" => Lang::Option,
+        "Some" => Lang::Some,
+        "None" => Lang::None,
+        "Result" => Lang::Result,
+        "Ok" => Lang::Ok,
+        "Err" => Lang::Err,
+        "Vec" => Lang::Vec,
+        "String" => Lang::String,
+        "str" => Lang::Str,
+        "bool" => Lang::Bool,
+        "char" => Lang::Char,
+        "f32" => Lang::Float(FloatTy::F32),
+        "f64" => Lang::Float(FloatTy::F64),
+        "Box" => Lang::Indirection("Box"),
+        "Rc" => Lang::Indirection("Rc"),
+        "Arc" => Lang::Indirection("Arc"),
+        "RefCell" => Lang::Indirection("RefCell"),
+        "Cell" => Lang::Indirection("Cell"),
+        "HashMap" => Lang::Collection("HashMap"),
+        "HashSet" => Lang::Collection("HashSet"),
+        "BTreeMap" => Lang::Collection("BTreeMap"),
+        "BTreeSet" => Lang::Collection("BTreeSet"),
+        "VecDeque" => Lang::Collection("VecDeque"),
+        other => return IntTy::from_name(other).map(Lang::Int),
+    })
+}
+
+fn lang_ns(lang: Lang) -> Ns {
+    match lang {
+        Lang::Some | Lang::None | Lang::Ok | Lang::Err => Ns::Value,
+        _ => Ns::Type,
+    }
+}
+
+impl<'a> Resolver<'a> {
+    pub fn new(krate: &'a Crate, catalog: &'a dyn ApiCatalog, diags: &mut Diagnostics) -> Self {
+        let mut resolver = Self {
+            krate,
+            catalog,
+            scopes: BTreeMap::new(),
+        };
+        resolver.collect_items(diags);
+        resolver.resolve_imports(diags);
+        resolver
+    }
+
+    fn collect_items(&mut self, diags: &mut Diagnostics) {
+        for id in self.krate.ids() {
+            let def = self.krate.def(id);
+            if def.kind != DefKind::Mod {
+                continue;
+            }
+            let ItemNode::Mod { items, .. } = &def.node else {
+                continue;
+            };
+            let mut scope = Scope::default();
+            for &child in items {
+                let cdef = self.krate.def(child);
+                let ns: &[Ns] = match cdef.kind {
+                    DefKind::Mod | DefKind::Enum | DefKind::Trait | DefKind::TypeAlias => {
+                        &[Ns::Type]
+                    }
+                    DefKind::Struct => {
+                        if let ItemNode::Struct(s) = &cdef.node
+                            && !matches!(s.fields, syn::Fields::Named(_))
+                        {
+                            &[Ns::Type, Ns::Value]
+                        } else {
+                            &[Ns::Type]
+                        }
+                    }
+                    DefKind::Fn | DefKind::Const | DefKind::Static | DefKind::RoleFn => {
+                        &[Ns::Value]
+                    }
+                    _ => &[],
+                };
+                for &n in ns {
+                    let map = match n {
+                        Ns::Type => &mut scope.types,
+                        Ns::Value => &mut scope.values,
+                    };
+                    if map.contains_key(&cdef.name) {
+                        diags.error(
+                            codes::DUPLICATE_DEFINITION,
+                            cdef.span,
+                            format!("the name `{}` is defined multiple times", cdef.name),
+                        );
+                        continue;
+                    }
+                    map.insert(
+                        cdef.name.clone(),
+                        Binding {
+                            res: Res::Def(child),
+                            public: cdef.public,
+                        },
+                    );
+                }
+            }
+            self.scopes.insert(id, scope);
+        }
+    }
+
+    fn uses_of(&self, module: DefId) -> &'a [UseDecl] {
+        match &self.krate.def(module).node {
+            ItemNode::Mod { uses, .. } => uses,
+            _ => &[],
+        }
+    }
+
+    fn resolve_imports(&mut self, diags: &mut Diagnostics) {
+        let modules: Vec<DefId> = self.scopes.keys().copied().collect();
+        let mut pending: Vec<(DefId, usize)> = modules
+            .iter()
+            .flat_map(|&m| (0..self.uses_of(m).len()).map(move |i| (m, i)))
+            .collect();
+        loop {
+            let before = pending.len();
+            let mut next = Vec::new();
+            for (module, index) in pending {
+                let decl = &self.uses_of(module)[index];
+                if !self.try_import(module, decl) {
+                    next.push((module, index));
+                }
+            }
+            pending = next;
+            if pending.is_empty() || pending.len() == before {
+                break;
+            }
+        }
+        for (module, index) in pending {
+            let decl = &self.uses_of(module)[index];
+            diags.error(
+                codes::UNRESOLVED_IMPORT,
+                decl.span,
+                format!("unresolved import `{}`", decl.path.join("::")),
+            );
+            // Bind the name to the error so uses of it do not cascade.
+            if let Some(alias) = &decl.alias {
+                let scope = self.scopes.get_mut(&module).expect("module scope");
+                for map in [&mut scope.types, &mut scope.values] {
+                    map.entry(alias.clone()).or_insert(Binding {
+                        res: Res::Err,
+                        public: decl.public,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Returns `true` once the import is bound.
+    fn try_import(&mut self, module: DefId, decl: &UseDecl) -> bool {
+        let segments: Vec<&str> = decl.path.iter().map(String::as_str).collect();
+        if decl.glob {
+            let Some(target) = self.resolve_module_path(module, &segments) else {
+                return false;
+            };
+            let scope = self.scopes.get_mut(&module).expect("module scope");
+            match target {
+                Res::Def(id) => {
+                    if !scope.globs.iter().any(|(g, _)| *g == id) {
+                        scope.globs.push((id, decl.public));
+                    }
+                }
+                Res::Extern(ExternRes::Module(ns)) => {
+                    if !scope.extern_globs.contains(&ns) {
+                        scope.extern_globs.push(ns);
+                    }
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        let Some((last, prefix)) = segments.split_last() else {
+            return true;
+        };
+        let alias = decl.alias.clone().unwrap_or_else(|| last.to_string());
+        let mut bound = false;
+        for ns in [Ns::Type, Ns::Value] {
+            let found = if prefix.is_empty() {
+                self.lookup_root_segment(module, last, ns)
+            } else {
+                self.resolve_module_path(module, prefix)
+                    .and_then(|parent| self.lookup_in(parent, last, ns, module))
+            };
+            if let Some(res) = found {
+                let scope = self.scopes.get_mut(&module).expect("module scope");
+                let map = match ns {
+                    Ns::Type => &mut scope.types,
+                    Ns::Value => &mut scope.values,
+                };
+                // Explicit items shadow nothing: a later explicit definition wins.
+                map.entry(alias.clone()).or_insert(Binding {
+                    res,
+                    public: decl.public,
+                });
+                bound = true;
+            }
+        }
+        bound
+    }
+
+    /// Resolve a path that must end at a module, enum or extern namespace.
+    fn resolve_module_path(&self, module: DefId, segments: &[&str]) -> Option<Res> {
+        let (first, rest) = segments.split_first()?;
+        let mut cur = self.lookup_root_segment(module, first, Ns::Type)?;
+        for seg in rest {
+            cur = self.lookup_in(cur, seg, Ns::Type, module)?;
+        }
+        Some(cur)
+    }
+
+    fn parent_module(&self, module: DefId) -> Option<DefId> {
+        let parent = self.krate.def(module).parent?;
+        Some(self.krate.def(parent).module)
+    }
+
+    /// First segment of a path: `crate`, `self`, `super`, an in-scope name,
+    /// an extern namespace, or a prelude name.
+    fn lookup_root_segment(&self, module: DefId, name: &str, ns: Ns) -> Option<Res> {
+        match name {
+            "crate" => return Some(Res::Def(self.krate.root)),
+            "self" => return Some(Res::Def(module)),
+            "super" => return self.parent_module(module).map(Res::Def),
+            _ => {}
+        }
+        if let Some(res) = self.lookup_scope(module, name, ns, &mut BTreeSet::new()) {
+            return Some(res);
+        }
+        if ns == Ns::Type {
+            if STD_ROOTS.contains(&name) {
+                return self.lookup_scope(
+                    self.krate.prelude,
+                    "std",
+                    Ns::Type,
+                    &mut BTreeSet::new(),
+                );
+            }
+            if let Some(d) = self.catalog.description(name) {
+                return Some(Res::Extern(ExternRes::Module(d.namespace)));
+            }
+        }
+        self.lookup_prelude(name, ns)
+    }
+
+    fn lookup_prelude(&self, name: &str, ns: Ns) -> Option<Res> {
+        if let Some(lang) = lang_by_name(name)
+            && lang_ns(lang) == ns
+        {
+            return Some(Res::Lang(lang));
+        }
+        if name == "std" {
+            return None;
+        }
+        self.lookup_scope(self.krate.prelude, name, ns, &mut BTreeSet::new())
+    }
+
+    /// Lookup inside one module scope: explicit items and imports, then globs.
+    fn lookup_scope(
+        &self,
+        module: DefId,
+        name: &str,
+        ns: Ns,
+        seen: &mut BTreeSet<DefId>,
+    ) -> Option<Res> {
+        if !seen.insert(module) {
+            return None;
+        }
+        let scope = self.scopes.get(&module)?;
+        let map = match ns {
+            Ns::Type => &scope.types,
+            Ns::Value => &scope.values,
+        };
+        if let Some(b) = map.get(name) {
+            return Some(b.res);
+        }
+        for &(glob, _) in &scope.globs {
+            if let Some(res) = self.lookup_glob(glob, name, ns, seen) {
+                return Some(res);
+            }
+        }
+        for &ext in &scope.extern_globs {
+            if let Some(res) = self.lookup_extern(ext, name, ns) {
+                return Some(res);
+            }
+        }
+        None
+    }
+
+    fn lookup_glob(
+        &self,
+        target: DefId,
+        name: &str,
+        ns: Ns,
+        seen: &mut BTreeSet<DefId>,
+    ) -> Option<Res> {
+        let def = self.krate.def(target);
+        match def.kind {
+            DefKind::Mod => {
+                let scope = self.scopes.get(&target)?;
+                let map = match ns {
+                    Ns::Type => &scope.types,
+                    Ns::Value => &scope.values,
+                };
+                if let Some(b) = map.get(name) {
+                    return (b.public || self.is_ancestor_visible(target)).then_some(b.res);
+                }
+                if !seen.insert(target) {
+                    return None;
+                }
+                for &(glob, public) in &scope.globs {
+                    if public && let Some(res) = self.lookup_glob(glob, name, ns, seen) {
+                        return Some(res);
+                    }
+                }
+                scope
+                    .extern_globs
+                    .iter()
+                    .find_map(|ext| self.lookup_extern(ext, name, ns))
+            }
+            DefKind::Enum => (ns == Ns::Value)
+                .then(|| self.enum_variant(target, name))
+                .flatten()
+                .map(Res::Def),
+            _ => None,
+        }
+    }
+
+    /// Items of a module are visible to its own descendants regardless of `pub`.
+    fn is_ancestor_visible(&self, _module: DefId) -> bool {
+        true
+    }
+
+    fn lookup_extern(&self, ns_name: &'static str, name: &str, ns: Ns) -> Option<Res> {
+        match ns {
+            Ns::Type => self
+                .catalog
+                .find_type(ns_name, name)
+                .map(|t| Res::Extern(ExternRes::Type(ns_name, t))),
+            Ns::Value => self.catalog.find_fn(ns_name, name).map(|e| match e.item {
+                mirui_schema::api::CallableRef::Fn(f) => {
+                    Res::Extern(ExternRes::Fn(ns_name, f.name))
+                }
+                _ => Res::Err,
+            }),
+        }
+    }
+
+    pub fn enum_variant(&self, enum_id: DefId, name: &str) -> Option<DefId> {
+        let ItemNode::Enum { variants, .. } = &self.krate.def(enum_id).node else {
+            return None;
+        };
+        variants
+            .iter()
+            .copied()
+            .find(|&v| self.krate.def(v).name == name)
+    }
+
+    /// Lookup `name` inside an already-resolved path prefix.
+    fn lookup_in(&self, parent: Res, name: &str, ns: Ns, _from: DefId) -> Option<Res> {
+        match parent {
+            Res::Def(id) => {
+                let def = self.krate.def(id);
+                match def.kind {
+                    DefKind::Mod => {
+                        match name {
+                            "super" => return self.parent_module(id).map(Res::Def),
+                            "self" => return Some(Res::Def(id)),
+                            _ => {}
+                        }
+                        self.lookup_scope(id, name, ns, &mut BTreeSet::new())
+                    }
+                    DefKind::Enum if ns == Ns::Value => self.enum_variant(id, name).map(Res::Def),
+                    _ => None,
+                }
+            }
+            // Extern crates are flat: every type and function of the namespace
+            // is reachable under any module path inside it.
+            Res::Extern(ExternRes::Module(ext)) => {
+                if ns == Ns::Type && self.catalog.find_type(ext, name).is_none() {
+                    // Treat unknown lower-case segments as nested modules.
+                    if name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
+                        return Some(Res::Extern(ExternRes::Module(ext)));
+                    }
+                }
+                self.lookup_extern(ext, name, ns)
+            }
+            Res::Err => Some(Res::Err),
+            _ => None,
+        }
+    }
+
+    /// Resolve the longest prefix of `segments` that names an item. The
+    /// remaining segments (if any) name associated items or enum variants of
+    /// an extern type and are finished by the type checker.
+    pub fn resolve_segments(&self, module: DefId, segments: &[String], ns: Ns) -> Option<PathRes> {
+        let n = segments.len();
+        if n == 0 {
+            return None;
+        }
+        if n == 1 {
+            return self
+                .lookup_root_segment(module, &segments[0], ns)
+                .map(|res| PathRes { res, consumed: 1 });
+        }
+        let mut cur = self.lookup_root_segment(module, &segments[0], Ns::Type)?;
+        let mut consumed = 1;
+        for (i, seg) in segments.iter().enumerate().skip(1) {
+            let want = if i == n - 1 { ns } else { Ns::Type };
+            let next = match cur {
+                Res::Def(id) if self.krate.def(id).kind == DefKind::Mod => {
+                    self.lookup_in(cur, seg, want, module)
+                }
+                Res::Extern(ExternRes::Module(_)) => self.lookup_in(cur, seg, want, module),
+                Res::Def(id) if self.krate.def(id).kind == DefKind::Enum => {
+                    self.enum_variant(id, seg).map(Res::Def)
+                }
+                Res::Err => Some(Res::Err),
+                _ => None,
+            };
+            match next {
+                Some(res) => {
+                    cur = res;
+                    consumed = i + 1;
+                }
+                None => break,
+            }
+        }
+        Some(PathRes { res: cur, consumed })
+    }
+
+    /// Lookup of a single identifier in a module (with prelude fallback).
+    pub fn lookup_name(&self, module: DefId, name: &str, ns: Ns) -> Option<Res> {
+        self.lookup_root_segment(module, name, ns)
+    }
+
+    /// Report an unresolved path.
+    pub fn report_unresolved(&self, diags: &mut Diagnostics, span: Span, path: &str, ns: Ns) {
+        let what = match ns {
+            Ns::Type => "type",
+            Ns::Value => "value",
+        };
+        diags.error(
+            codes::UNRESOLVED_NAME,
+            span,
+            format!("cannot find {what} `{path}` in this scope"),
+        );
+    }
+}
+
+/// Segments of a `syn::Path` as strings (generic arguments are ignored here).
+pub fn path_segments(path: &syn::Path) -> Vec<String> {
+    path.segments.iter().map(|s| s.ident.to_string()).collect()
+}

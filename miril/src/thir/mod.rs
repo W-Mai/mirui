@@ -1,0 +1,438 @@
+//! Typed, normalized intermediate representation consumed by the code generator.
+//!
+//! Every expression carries its final type. Method calls are resolved to the
+//! function they call (static dispatch), operators on user types are calls to
+//! their trait impls, and the following are already lowered away:
+//! closures and iterator chains (to loops), `?` (to `match`), `for` (to
+//! `loop`), `while` / `while let` / `if let` / `let else` (to `loop` / `match`),
+//! `Option` / `Result` helper methods (to `match`), and struct update syntax.
+
+pub mod ty;
+
+use mirui_schema::api::CallableRef;
+
+use crate::diag::Span;
+use crate::hir::DefId;
+pub use ty::{ExternTy, FloatTy, IntTy, Ty};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LocalId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LabelId(pub u32);
+
+/// Index into [`Program::fns`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct FnId(pub u32);
+
+#[derive(Clone, Debug)]
+pub struct LocalDecl {
+    pub name: String,
+    pub ty: Ty,
+    pub mutable: bool,
+    pub span: Span,
+}
+
+/// Function body.
+#[derive(Clone, Debug)]
+pub struct Body {
+    /// One local per parameter, in order (receiver first).
+    pub params: Vec<LocalId>,
+    pub locals: Vec<LocalDecl>,
+    pub value: Expr,
+}
+
+impl Body {
+    pub fn local(&self, id: LocalId) -> &LocalDecl {
+        &self.locals[id.0 as usize]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lit {
+    Bool(bool),
+    /// Integer value; the expression type gives the width.
+    Int(i128),
+    /// Float value; `f32` literals are rounded to `f32` precision.
+    Float(f64),
+    Char(char),
+    Str(String),
+    Unit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl BinOp {
+    pub fn is_comparison(self) -> bool {
+        matches!(
+            self,
+            Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge
+        )
+    }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Mul => "*",
+            Self::Div => "/",
+            Self::Rem => "%",
+            Self::BitAnd => "&",
+            Self::BitOr => "|",
+            Self::BitXor => "^",
+            Self::Shl => "<<",
+            Self::Shr => ">>",
+            Self::Eq => "==",
+            Self::Ne => "!=",
+            Self::Lt => "<",
+            Self::Le => "<=",
+            Self::Gt => ">",
+            Self::Ge => ">=",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogicOp {
+    And,
+    Or,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Not,
+}
+
+/// Panic-like conditions that abort the current callback (design D6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrapKind {
+    Panic,
+    Unreachable,
+    Todo,
+    AssertFailed,
+    UnwrapNone,
+    UnwrapErr,
+    Expect,
+}
+
+/// What a call targets.
+#[derive(Clone, Debug)]
+pub enum Callee {
+    /// A function defined in the module or the language prelude.
+    Fn(FnId),
+    /// Body provided by the code generator (`#[intrinsic]` prelude items and
+    /// built-in operations on `Vec`, slices and strings). The name is
+    /// `Type::method`, e.g. `str::len`, `f32::sqrt`, `Vec::push`.
+    Intrinsic(String),
+    /// A native callable from an API description.
+    Native {
+        namespace: &'static str,
+        id: u16,
+        item: CallableRef,
+    },
+    /// Call through a `fn` pointer value.
+    Indirect(Box<Expr>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExprKind {
+    Lit(Lit),
+    Local(LocalId),
+    /// Value of a `const` item (already evaluated, see [`Program::consts`]).
+    Const(DefId),
+    /// Place of a `static` item.
+    Static(DefId),
+    /// A function used as a `fn` pointer value.
+    FnPtr(FnId),
+    Unary(UnOp, Box<Expr>),
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+    /// Short-circuit `&&` / `||`.
+    Logic(LogicOp, Box<Expr>, Box<Expr>),
+    /// `place = value`.
+    Assign(Box<Expr>, Box<Expr>),
+    /// `place op= value` on primitive types.
+    AssignOp(BinOp, Box<Expr>, Box<Expr>),
+    /// Numeric / char / bool / fieldless-enum cast to `self.ty`.
+    Cast(Box<Expr>),
+    Call {
+        callee: Callee,
+        args: Vec<Expr>,
+    },
+    /// Field `index` of a struct, tuple or tuple struct (place when the base is).
+    Field(Box<Expr>, u32),
+    /// Bounds-checked element access on an array, slice or `Vec` (place).
+    Index(Box<Expr>, Box<Expr>),
+    /// `&base[start..end]` style sub-slice of an array, slice, `Vec` or `str`.
+    /// `None` bounds are the start / end of the sequence.
+    SubSlice {
+        base: Box<Expr>,
+        start: Option<Box<Expr>>,
+        end: Option<Box<Expr>>,
+        inclusive: bool,
+    },
+    /// `*expr` (place).
+    Deref(Box<Expr>),
+    /// `&place` / `&mut place`. A non-place operand is first stored in a temporary.
+    Ref(bool, Box<Expr>),
+    /// Coerce `&[T; N]` (or `&Vec<T>`) to `&[T]`.
+    Unsize(Box<Expr>),
+    /// Construct a struct or an enum variant. `fields` follow declaration order.
+    Adt {
+        ty: Ty,
+        variant: u32,
+        fields: Vec<Expr>,
+    },
+    /// `Some(x)` / `None` / `Ok(x)` / `Err(e)`: variant of a language enum
+    /// (`Option`: None = 0, Some = 1; `Result`: Ok = 0, Err = 1).
+    LangVariant {
+        variant: u32,
+        value: Option<Box<Expr>>,
+    },
+    Tuple(Vec<Expr>),
+    Array(Vec<Expr>),
+    Repeat(Box<Expr>, u32),
+    /// `Vec` literal (`vec![..]`).
+    VecLit(Vec<Expr>),
+    /// `vec![x; n]`.
+    VecRepeat(Box<Expr>, Box<Expr>),
+    /// Declaration index of an enum value's variant (`u32`).
+    VariantIndex(Box<Expr>),
+    /// Length of an array, slice, `Vec` or `str` (place operand).
+    Len(Box<Expr>),
+    Block(Block),
+    If {
+        cond: Box<Expr>,
+        then: Box<Expr>,
+        otherwise: Option<Box<Expr>>,
+    },
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<Arm>,
+    },
+    Loop {
+        label: LabelId,
+        body: Box<Expr>,
+    },
+    Break {
+        label: LabelId,
+        value: Option<Box<Expr>>,
+    },
+    Continue(LabelId),
+    Return(Option<Box<Expr>>),
+    /// Abort the current callback.
+    Trap(TrapKind, String),
+    /// Expression whose type checking failed (never reaches the code generator).
+    Error,
+}
+
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub stmts: Vec<Stmt>,
+    pub tail: Option<Box<Expr>>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Stmt {
+    /// `let pat = init else { diverge };`. Without `else`, `pat` is irrefutable.
+    Let {
+        pat: Pat,
+        init: Option<Expr>,
+        otherwise: Option<Box<Expr>>,
+        span: Span,
+    },
+    Expr(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub struct Pat {
+    pub kind: PatKind,
+    pub ty: Ty,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum PatKind {
+    Wild,
+    /// Bind the matched value (or a reference to it when `by_ref`).
+    Binding {
+        local: LocalId,
+        by_ref: Option<bool>,
+        sub: Option<Box<Pat>>,
+    },
+    Lit(Lit),
+    Range {
+        lo: Option<Lit>,
+        hi: Option<Lit>,
+        inclusive: bool,
+    },
+    Tuple(Vec<Pat>),
+    /// Struct, tuple struct or enum variant with sub-patterns per field index.
+    Adt {
+        variant: u32,
+        fields: Vec<(u32, Pat)>,
+    },
+    /// Variant of `Option` / `Result` (see [`ExprKind::LangVariant`]).
+    LangVariant {
+        variant: u32,
+        value: Option<Box<Pat>>,
+    },
+    /// Match through a reference (`&pat`, or implicit for match ergonomics).
+    Deref(Box<Pat>),
+    /// `[a, b, rest @ .., z]` on arrays and slices.
+    Slice {
+        prefix: Vec<Pat>,
+        rest: Option<Box<Pat>>,
+        suffix: Vec<Pat>,
+    },
+    Or(Vec<Pat>),
+}
+
+/// Evaluated constant value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConstValue {
+    Unit,
+    Bool(bool),
+    Int(i128),
+    Float(f64),
+    Char(char),
+    Str(String),
+    Tuple(Vec<ConstValue>),
+    Array(Vec<ConstValue>),
+    Adt {
+        variant: u32,
+        fields: Vec<ConstValue>,
+    },
+    /// `None` / `Some(v)` / `Ok(v)` / `Err(e)`.
+    Lang {
+        variant: u32,
+        value: Option<Box<ConstValue>>,
+    },
+    /// Reference to another constant value (e.g. `&'static [T]` tables).
+    Ref(Box<ConstValue>),
+    FnPtr(FnId),
+}
+
+#[derive(Clone, Debug)]
+pub struct FieldDef {
+    pub name: String,
+    pub ty: Ty,
+}
+
+#[derive(Clone, Debug)]
+pub struct VariantDef {
+    pub name: String,
+    pub fields: Vec<FieldDef>,
+    /// Value used by `as` casts.
+    pub discriminant: i128,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdtKind {
+    Struct,
+    Enum,
+}
+
+#[derive(Clone, Debug)]
+pub struct AdtDef {
+    pub def: DefId,
+    pub name: String,
+    pub kind: AdtKind,
+    /// A struct has exactly one variant.
+    pub variants: Vec<VariantDef>,
+    pub is_model: bool,
+    pub is_copy: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct FnDef {
+    pub def: DefId,
+    /// `Self` type for trait default methods instantiated per implementing type.
+    pub self_ty: Option<Ty>,
+    /// Defined in the language prelude.
+    pub prelude: bool,
+    /// Readable path, e.g. `Counter::inc`.
+    pub name: String,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+    pub body: Body,
+    pub is_const: bool,
+    /// Method of a `#[model]` struct.
+    pub model: Option<DefId>,
+    /// `pub` at module level or `pub` method.
+    pub public: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ConstDef {
+    pub def: DefId,
+    pub name: String,
+    pub ty: Ty,
+    pub value: ConstValue,
+    pub is_static: bool,
+}
+
+/// Output of the front end: everything the code generator needs.
+#[derive(Clone, Debug, Default)]
+pub struct Program {
+    pub adts: Vec<AdtDef>,
+    pub fns: Vec<FnDef>,
+    pub consts: Vec<ConstDef>,
+}
+
+impl Program {
+    pub fn adt(&self, def: DefId) -> Option<&AdtDef> {
+        self.adts.iter().find(|a| a.def == def)
+    }
+
+    pub fn func(&self, id: FnId) -> &FnDef {
+        &self.fns[id.0 as usize]
+    }
+
+    pub fn fn_ids(&self) -> impl Iterator<Item = FnId> + '_ {
+        (0..self.fns.len() as u32).map(FnId)
+    }
+
+    pub fn konst(&self, def: DefId) -> Option<&ConstDef> {
+        self.consts.iter().find(|c| c.def == def)
+    }
+
+    pub fn fn_by_name(&self, name: &str) -> Option<FnId> {
+        self.fns
+            .iter()
+            .position(|f| f.name == name && !f.prelude)
+            .map(|i| FnId(i as u32))
+    }
+}
