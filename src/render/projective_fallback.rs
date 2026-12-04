@@ -565,15 +565,10 @@ impl<S: AsRef<[u8]> + AsMut<[u8]>> ProjectiveFallback<S> {
                     ),
                 ));
             }
-            let physical = Transform3D::translate(
-                -Fixed::from(plan.region.x()),
-                -Fixed::from(plan.region.y()),
-            )
-            .compose(&Transform3D::from_affine(viewport.as_transform()).compose(projective));
-            renderer.viewport = Viewport::new(plan.width(), plan.height(), Fixed::ONE);
-            return renderer.draw_projective(
+            let physical = Transform3D::from_affine(viewport.as_transform()).compose(projective);
+            return renderer.draw_projective_path_region(
                 command,
-                &Rect::new(0, 0, plan.width(), plan.height()),
+                (plan.region.x(), plan.region.y()),
                 &physical,
             );
         }

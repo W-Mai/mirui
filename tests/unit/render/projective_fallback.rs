@@ -86,35 +86,9 @@ fn stroke_fallback_preserves_affine_and_projective_raster_routes() {
                             &fallback.target(plan)[row * width * 4..(row + 1) * width * 4],
                         );
                     }
-                    let mut max_composited = 0;
-                    for (index, (a, b)) in actual
-                        .chunks_exact(4)
-                        .zip(expected.chunks_exact(4))
-                        .enumerate()
-                    {
-                        let x = index % WIDTH;
-                        let y = index / WIDTH;
-                        let inside = x >= usize::from(plan.x())
-                            && x < usize::from(plan.x()) + width
-                            && y >= usize::from(plan.y())
-                            && y < usize::from(plan.y()) + height;
-                        if projective.is_identity() || !inside {
-                            assert_eq!(a, b, "pixel {index}, scale {scale:?}, clip {clip:?}");
-                        }
-                        for channel in 0..4 {
-                            let difference = if channel == 3 {
-                                u16::from(a[3].abs_diff(b[3]))
-                            } else {
-                                let a = (u16::from(a[channel]) * u16::from(a[3]) + 127) / 255;
-                                let b = (u16::from(b[channel]) * u16::from(b[3]) + 127) / 255;
-                                a.abs_diff(b)
-                            };
-                            max_composited = max_composited.max(difference);
-                        }
-                    }
                     assert!(
-                        max_composited <= 1,
-                        "composited difference {max_composited}, scale {scale:?}, clip {clip:?}"
+                        actual == expected,
+                        "pixels differ, scale {scale:?}, clip {clip:?}, projective {projective:?}"
                     );
                 }
             }

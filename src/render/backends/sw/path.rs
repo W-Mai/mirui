@@ -4,7 +4,7 @@ use crate::render::paint::{GradientPaint, ProjectiveGradientPaint};
 use crate::render::path::{self, Path, PathCmd};
 use crate::render::raster::{self, FillRule};
 use crate::render::renderer::ProjectiveDrawError;
-use crate::types::{Color, Fixed, Rect, Transform, Transform3D};
+use crate::types::{Color, Fixed, Point, Rect, Transform, Transform3D};
 
 #[inline]
 pub(super) fn solid_alpha(opacity: u8, alpha: u8) -> Fixed {
@@ -225,6 +225,19 @@ impl SwRenderer<'_> {
         let scratch = &mut *self.scratch;
         raster::flatten_projective_into(commands, spec.geometry, &mut scratch.flatten_buf)
             .map_err(|()| ProjectiveDrawError::InvalidProjection)?;
+        let (origin_x, origin_y) = self.path_origin;
+        if self.path_origin != (0, 0) {
+            let origin = Point {
+                x: Fixed::from(origin_x),
+                y: Fixed::from(origin_y),
+            };
+            for segment in &mut scratch.flatten_buf {
+                for point in [&mut segment.p1, &mut segment.p2] {
+                    point.x -= origin.x;
+                    point.y -= origin.y;
+                }
+            }
+        }
         let Some(bounds) = segment_bounds(&scratch.flatten_buf) else {
             return Ok(());
         };
@@ -268,7 +281,9 @@ impl SwRenderer<'_> {
                     .unwrap_or(255);
                 let color = gradient
                     .as_ref()
-                    .map(|gradient| gradient.sample(px, py))
+                    .map(|gradient| {
+                        gradient.sample(px + i32::from(origin_x), py + i32::from(origin_y))
+                    })
                     .unwrap_or(solid_color);
                 let final_alpha =
                     ((u32::from(coverage) * u32::from(clip_alpha) * u32::from(color.a) + 32_512)

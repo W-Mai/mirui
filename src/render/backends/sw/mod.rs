@@ -41,6 +41,10 @@ pub struct SwRenderer<'a> {
     pub(super) scratch: ScratchStorage<'a>,
     failure: Option<RenderError>,
     physical_clip: Option<crate::types::PhysicalRect>,
+    /// Position of target pixel (0, 0) in the space that projective paths are
+    /// projected into. Subtracted after projection, so a bounded plane gets the
+    /// same vertices as the full target.
+    path_origin: (u16, u16),
     #[cfg(feature = "perf")]
     pub perf: Option<PerfCtx>,
 }
@@ -201,6 +205,7 @@ impl<'a> SwRenderer<'a> {
             scratch,
             failure: None,
             physical_clip: None,
+            path_origin: (0, 0),
             #[cfg(feature = "perf")]
             perf: None,
         }
@@ -1328,7 +1333,7 @@ impl SwRenderer<'_> {
     ) -> Result<(), RenderError> {
         self.flush()?;
         self.preflight_projective(cmd, clip, projective)?;
-        if projective.is_identity() {
+        if projective.is_identity() && self.path_origin == (0, 0) {
             self.draw(cmd, clip);
             return self.flush();
         }
@@ -1533,6 +1538,35 @@ impl SwRenderer<'_> {
             DrawCommand::ApplyBlur { .. } => return Err(ProjectiveDrawError::Unsupported.into()),
         }
         self.flush()
+    }
+
+    /// Draws a projected path command into a plane whose pixel (0, 0) sits at
+    /// `origin` in the physical space of `projective`.
+    #[cfg(any(
+        feature = "sdl-gpu",
+        feature = "wgpu",
+        all(feature = "web-canvas", target_arch = "wasm32"),
+        test
+    ))]
+    pub(crate) fn draw_projective_path_region(
+        &mut self,
+        cmd: &DrawCommand,
+        origin: (u16, u16),
+        projective: &Transform3D,
+    ) -> Result<(), RenderError> {
+        debug_assert!(matches!(
+            cmd,
+            DrawCommand::Line { .. }
+                | DrawCommand::Arc { .. }
+                | DrawCommand::FillPath { .. }
+                | DrawCommand::StrokePath { .. }
+        ));
+        let clip = Rect::new(0, 0, self.target.width, self.target.height);
+        self.viewport = Viewport::new(self.target.width, self.target.height, Fixed::ONE);
+        self.path_origin = origin;
+        let result = self.draw_projective(cmd, &clip, projective);
+        self.path_origin = (0, 0);
+        result
     }
 
     pub(crate) fn preflight_projective(
