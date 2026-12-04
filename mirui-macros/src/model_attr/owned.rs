@@ -4,6 +4,7 @@ use syn::{Attribute, Generics, ItemStruct, Type, parse_quote};
 
 use super::accessor_attrs;
 use crate::function_attrs::cfg_attrs;
+use miril::model_decl::parse_owned_field;
 
 pub(super) struct OwnedField {
     index: usize,
@@ -14,51 +15,13 @@ pub(super) struct OwnedField {
     pub cfg_attrs: Vec<Attribute>,
 }
 
-mod keyword {
-    syn::custom_keyword!(owned);
-}
-
-struct OwnedRole(Type);
-
-impl syn::parse::Parse for OwnedRole {
-    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
-        input.parse::<keyword::owned>()?;
-        Ok(Self(input.parse()?))
-    }
-}
-
 pub(super) fn lower_fields(item: &mut ItemStruct) -> syn::Result<Vec<OwnedField>> {
     let mut fields = Vec::new();
     for field in &mut item.fields {
-        let Type::Macro(role) = &field.ty else {
+        let Some(ty) = parse_owned_field(field)? else {
             continue;
         };
-        if !role
-            .mac
-            .path
-            .segments
-            .last()
-            .is_some_and(|segment| segment.ident == "model")
-        {
-            continue;
-        }
-        let OwnedRole(ty) = syn::parse2(role.mac.tokens.clone())?;
-        let Some(name) = field.ident.clone() else {
-            return Err(syn::Error::new_spanned(
-                field,
-                "owned model fields require a name",
-            ));
-        };
-        if field
-            .attrs
-            .iter()
-            .any(|attr| attr.path().is_ident("observe"))
-        {
-            return Err(syn::Error::new_spanned(
-                field,
-                "observe the owned model's values or derived methods",
-            ));
-        }
+        let name = field.ident.clone().expect("owned fields are named");
         let conditional = cfg_attrs(&field.attrs);
         field.ty = parse_quote!(<#ty as ::mirui::core::model::Model>::Owned);
         fields.push(OwnedField {

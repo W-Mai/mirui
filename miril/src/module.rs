@@ -13,6 +13,10 @@ use crate::compose_decl::{parse_compose_export, validate_compose_declaration};
 use crate::event::{parse_event_parameters, reject_event_arguments, validate_event_signature};
 use crate::install::{parse_install_export, validate_install_captures, validate_install_signature};
 use crate::model::{ModelImplIr, ModelStructIr, parse_model_impl, parse_model_struct};
+use crate::model_decl::{
+    model_impl_target, parse_model_method, parse_model_options, reject_model_impl_options,
+    validate_model_fields,
+};
 use crate::signature::validate_role_signature;
 use crate::system::SystemArgs;
 use crate::timer::TimerArgs;
@@ -225,14 +229,14 @@ fn attr_is(attr: &Attribute, expected: &str) -> bool {
         .is_some_and(|seg| seg.ident == expected)
 }
 
-fn attr_has_export(attr: &Attribute) -> bool {
-    let Meta::List(list) = &attr.meta else {
-        return false;
-    };
-    list.tokens
-        .to_string()
-        .split(',')
-        .any(|part| part.trim() == "export")
+fn validate_model_methods(item: &syn::ItemImpl) -> syn::Result<()> {
+    model_impl_target(item)?;
+    for member in &item.items {
+        if let syn::ImplItem::Fn(method) = member {
+            parse_model_method(method)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn parse_module_str(source: &str) -> syn::Result<ModuleIr> {
@@ -252,7 +256,9 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
             }
             Item::Struct(item_struct) => {
                 if let Some(model_attr) = item_struct.attrs.iter().find(|a| attr_is(a, "model")) {
-                    let exported = attr_has_export(model_attr);
+                    let options = parse_model_options(attribute_arguments(model_attr))?;
+                    validate_model_fields(item_struct, &options)?;
+                    let exported = options.export;
                     module
                         .models
                         .push(parse_model_struct(item_struct, exported, None)?);
@@ -290,7 +296,9 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                 }
             }
             Item::Impl(item_impl) => {
-                if item_impl.attrs.iter().any(|a| attr_is(a, "model")) {
+                if let Some(attr) = item_impl.attrs.iter().find(|a| attr_is(a, "model")) {
+                    reject_model_impl_options(&attribute_arguments(attr))?;
+                    validate_model_methods(item_impl)?;
                     module.model_impls.push(parse_model_impl(item_impl)?);
                 }
             }

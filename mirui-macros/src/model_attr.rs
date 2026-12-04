@@ -1,9 +1,12 @@
 use crate::function_attrs::cfg_attrs;
+use miril::model_decl::{
+    ModelMethodRole, ModelOptions, model_impl_target, parse_export_marker, parse_model_method,
+    parse_model_options, parse_observe_marker, reject_model_impl_options,
+};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::parse::Parser;
 use syn::punctuated::Punctuated;
-use syn::{Attribute, FnArg, ImplItem, Item, Type, parse_quote, spanned::Spanned};
+use syn::{Attribute, ImplItem, Item, Type, parse_quote};
 
 mod methods;
 mod owned;
@@ -57,29 +60,6 @@ fn accessor_attrs(attrs: &[Attribute]) -> Vec<Attribute> {
         .collect()
 }
 
-fn returns_reference(ty: &Type) -> bool {
-    match ty {
-        Type::Reference(_) => true,
-        Type::Array(ty) => returns_reference(&ty.elem),
-        Type::Group(ty) => returns_reference(&ty.elem),
-        Type::Paren(ty) => returns_reference(&ty.elem),
-        Type::Slice(ty) => returns_reference(&ty.elem),
-        Type::Tuple(ty) => ty.elems.iter().any(returns_reference),
-        Type::Path(ty) => ty
-            .path
-            .segments
-            .iter()
-            .any(|segment| match &segment.arguments {
-                syn::PathArguments::AngleBracketed(args) => args.args.iter().any(|arg| match arg {
-                    syn::GenericArgument::Type(ty) => returns_reference(ty),
-                    _ => false,
-                }),
-                _ => false,
-            }),
-        _ => false,
-    }
-}
-
 fn is_canonical_result(ty: &Type) -> bool {
     let ty = match ty {
         Type::Group(group) => return is_canonical_result(&group.elem),
@@ -121,138 +101,13 @@ fn returns_canonical_result(output: &syn::ReturnType) -> bool {
     }
 }
 
-struct ModelOptions {
-    change: Option<syn::Type>,
-    watches: Vec<(syn::Ident, syn::Expr)>,
-    persistence: Option<persistence::Options>,
-    export: bool,
-}
-
-fn parse_options(attr: TokenStream) -> syn::Result<ModelOptions> {
-    let mut options = ModelOptions {
-        change: None,
-        watches: Vec::new(),
-        persistence: None,
-        export: false,
-    };
-    let metas = Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated.parse2(attr)?;
-    for meta in metas {
-        match meta {
-            syn::Meta::Path(path) if path.is_ident("export") => {
-                options.export = true;
-            }
-            meta if meta.path().is_ident("export") => {
-                return Err(syn::Error::new_spanned(
-                    meta,
-                    "`#[model(export)]` does not take arguments",
-                ));
-            }
-            meta if meta.path().is_ident("persistence") => {
-                if options.persistence.is_some() {
-                    return Err(syn::Error::new_spanned(
-                        meta,
-                        "duplicate persistence declaration",
-                    ));
-                }
-                options.persistence = Some(persistence::Options::parse(meta)?);
-            }
-            syn::Meta::NameValue(value) if value.path.is_ident("change") => {
-                if options.change.is_some() {
-                    return Err(syn::Error::new_spanned(value, "duplicate change type"));
-                }
-                let syn::Expr::Path(path) = value.value else {
-                    return Err(syn::Error::new_spanned(
-                        value.value,
-                        "change expects a type path",
-                    ));
-                };
-                options.change = Some(parse_quote!(#path));
-            }
-            syn::Meta::List(list) if list.path.is_ident("watch") => {
-                let entries = list
-                    .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)?;
-                for entry in entries {
-                    let syn::Meta::NameValue(value) = entry else {
-                        return Err(syn::Error::new_spanned(
-                            entry,
-                            "watch expects name = mask entries",
-                        ));
-                    };
-                    let Some(name) = value.path.get_ident() else {
-                        return Err(syn::Error::new_spanned(
-                            value.path,
-                            "watch name must be an identifier",
-                        ));
-                    };
-                    if options.watches.iter().any(|(existing, _)| existing == name) {
-                        return Err(syn::Error::new_spanned(name, "duplicate watch name"));
-                    }
-                    options.watches.push((name.clone(), value.value));
-                }
-            }
-            other => {
-                return Err(syn::Error::new_spanned(
-                    other,
-                    "expected change, watch, or persistence",
-                ));
-            }
-        }
-    }
-    if options.change.is_none() && !options.watches.is_empty() {
-        return Err(syn::Error::new(
-            proc_macro2::Span::call_site(),
-            "watch requires change = Type",
-        ));
-    }
-    Ok(options)
-}
-
-fn effect_item_type(output: &syn::ReturnType) -> syn::Result<(syn::Type, bool)> {
-    let syn::ReturnType::Type(_, result) = output else {
-        return Err(syn::Error::new_spanned(
-            output,
-            "#[effects] requires Option<Event> or [Option<Event>; N]",
-        ));
-    };
-    let (element, single) = match &**result {
-        syn::Type::Array(array) => (&*array.elem, false),
-        element => (element, true),
-    };
-    let syn::Type::Path(option) = element else {
-        return Err(syn::Error::new_spanned(
-            element,
-            "#[effects] requires Option<Event> or [Option<Event>; N]",
-        ));
-    };
-    let Some(segment) = option.path.segments.last() else {
-        return Err(syn::Error::new_spanned(
-            option,
-            "#[effects] requires Option<Event> or [Option<Event>; N]",
-        ));
-    };
-    if segment.ident != "Option" {
-        return Err(syn::Error::new_spanned(
-            option,
-            "#[effects] requires Option<Event> or [Option<Event>; N]",
-        ));
-    }
-    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
-        return Err(syn::Error::new_spanned(option, "expected Option<Event>"));
-    };
-    let Some(syn::GenericArgument::Type(event)) = args.args.first() else {
-        return Err(syn::Error::new_spanned(option, "expected Option<Event>"));
-    };
-    if args.args.len() != 1 {
-        return Err(syn::Error::new_spanned(option, "expected Option<Event>"));
-    }
-    Ok((event.clone(), single))
-}
-
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     match syn::parse2::<Item>(item)? {
-        Item::Struct(item) => expand_struct(item, parse_options(attr)?),
-        Item::Impl(item) if attr.is_empty() => expand_impl(item),
-        Item::Impl(_) => Err(syn::Error::new_spanned(attr, "model impl takes no options")),
+        Item::Struct(item) => expand_struct(item, parse_model_options(attr)?),
+        Item::Impl(item) => {
+            reject_model_impl_options(&attr)?;
+            expand_impl(item)
+        }
         other => Err(syn::Error::new_spanned(
             other,
             "#[model] requires a struct or inherent impl",
@@ -274,53 +129,15 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
     let mut observed = Vec::new();
     let mut exported_fields: Vec<String> = Vec::new();
     for field in &mut item.fields {
-        let mut export_skipped = false;
-        for attr in &field.attrs {
-            if !attr.path().is_ident("export") {
-                continue;
-            }
-            match &attr.meta {
-                syn::Meta::List(list) if list.tokens.to_string().trim() == "skip" => {
-                    export_skipped = true;
-                }
-                _ => {
-                    return Err(syn::Error::new_spanned(
-                        attr,
-                        "field-level `#[export(...)]` only supports `#[export(skip)]`",
-                    ));
-                }
-            }
-        }
+        let export_skipped = parse_export_marker(field)?;
         field.attrs.retain(|attr| !attr.path().is_ident("export"));
         if !export_skipped && let Some(ident) = &field.ident {
             exported_fields.push(ident.to_string());
         }
-        let markers: Vec<_> = field
-            .attrs
-            .iter()
-            .filter(|attr| attr.path().is_ident("observe"))
-            .collect();
-        if markers.is_empty() {
+        if !parse_observe_marker(field)? {
             continue;
         }
-        if markers.len() > 1 {
-            return Err(syn::Error::new_spanned(
-                field,
-                "duplicate #[observe] marker",
-            ));
-        }
-        if !matches!(markers[0].meta, syn::Meta::Path(_)) {
-            return Err(syn::Error::new_spanned(
-                markers[0],
-                "#[observe] does not take arguments",
-            ));
-        }
-        let Some(field_name) = &field.ident else {
-            return Err(syn::Error::new_spanned(
-                field,
-                "#[observe] requires a named field",
-            ));
-        };
+        let field_name = field.ident.as_ref().expect("observed fields are named");
         field.attrs.retain(|attr| !attr.path().is_ident("observe"));
         observed.push(ObservedValue {
             name: field_name.clone(),
@@ -697,30 +514,9 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
 }
 
 fn expand_impl(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
-    if item.trait_.is_some() {
-        return Err(syn::Error::new_spanned(
-            item,
-            "#[model] only supports inherent impl blocks",
-        ));
-    }
-    let syn::Type::Path(self_type) = &*item.self_ty else {
-        return Err(syn::Error::new_spanned(
-            &item.self_ty,
-            "model impl target must be a local named type",
-        ));
-    };
-    if self_type.qself.is_some() {
-        return Err(syn::Error::new_spanned(
-            &item.self_ty,
-            "model impl target must use a named type path",
-        ));
-    }
-    let Some(target) = self_type.path.segments.last() else {
-        return Err(syn::Error::new_spanned(
-            &item.self_ty,
-            "model impl target must use a named type path",
-        ));
-    };
+    let self_type = model_impl_target(&item)?.clone();
+    let self_type = &self_type;
+    let target = self_type.path.segments.last().expect("checked target path");
     let name = target.ident.clone();
     let handle = format_ident!("{}Handle", name);
     let mut handle_path = self_type.path.clone();
@@ -739,142 +535,21 @@ fn expand_impl(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
         let ImplItem::Fn(method) = member else {
             continue;
         };
-        let local_markers: Vec<_> = method
-            .attrs
-            .iter()
-            .filter(|attr| attr.path().is_ident("model"))
-            .collect();
-        let markers: Vec<_> = method
-            .attrs
-            .iter()
-            .filter(|attr| attr.path().is_ident("observe"))
-            .collect();
-        let is_observed = !markers.is_empty();
-        let effect_markers: Vec<_> = method
-            .attrs
-            .iter()
-            .filter(|attr| attr.path().is_ident("effects"))
-            .collect();
-        let is_effect = !effect_markers.is_empty();
-        if local_markers.len() > 1 {
-            return Err(syn::Error::new_spanned(
-                method,
-                "duplicate #[model(local)] marker",
-            ));
-        }
-        let is_local = if let Some(marker) = local_markers.first() {
-            let valid = match &marker.meta {
-                syn::Meta::List(list) => list
-                    .parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
-                    .map(|args| {
-                        args.len() == 1
-                            && matches!(args.first(), Some(syn::Meta::Path(path)) if path.is_ident("local"))
-                    })
-                    .unwrap_or(false),
-                _ => false,
-            };
-            if !valid {
-                return Err(syn::Error::new_spanned(
-                    marker,
-                    "model method markers must be written as #[model(local)]",
-                ));
-            }
-            true
-        } else {
-            false
-        };
-        if is_local && (is_observed || is_effect) {
-            return Err(syn::Error::new_spanned(
-                method,
-                "#[model(local)] cannot be combined with #[observe] or #[effects]",
-            ));
-        }
-        if is_observed && is_effect {
-            return Err(syn::Error::new_spanned(
-                method,
-                "a model method cannot be both observed and an effect extractor",
-            ));
-        }
-        if effect_markers.len() > 1 {
-            return Err(syn::Error::new_spanned(
-                method,
-                "duplicate #[effects] marker",
-            ));
-        }
-        if is_effect && !matches!(effect_markers[0].meta, syn::Meta::Path(_)) {
-            return Err(syn::Error::new_spanned(
-                effect_markers[0],
-                "#[effects] does not take arguments",
-            ));
-        }
-        if markers.len() > 1 {
-            return Err(syn::Error::new_spanned(
-                method,
-                "duplicate #[observe] marker",
-            ));
-        }
-        if is_observed && !matches!(markers[0].meta, syn::Meta::Path(_)) {
-            return Err(syn::Error::new_spanned(
-                markers[0],
-                "#[observe] does not take arguments",
-            ));
-        }
+        let role = parse_model_method(method)?;
         method.attrs.retain(|attr| {
             !attr.path().is_ident("model")
                 && !attr.path().is_ident("observe")
                 && !attr.path().is_ident("effects")
                 && !attr.path().is_ident("export")
         });
-        if is_local {
+        if matches!(role, ModelMethodRole::Local) {
             continue;
         }
         let method_cfg_attrs = cfg_attrs(&method.attrs);
-        let Some(FnArg::Receiver(receiver)) = method.sig.inputs.first() else {
-            if is_observed || is_effect {
-                return Err(syn::Error::new_spanned(
-                    &method.sig,
-                    "observed methods require &self",
-                ));
-            }
-            continue;
-        };
-        if method.sig.asyncness.is_some()
-            || method.sig.unsafety.is_some()
-            || method.sig.constness.is_some()
-            || receiver.reference.is_none()
-        {
-            return Err(syn::Error::new(
-                method.sig.span(),
-                "model methods must be synchronous safe methods taking &self or &mut self",
-            ));
-        }
-        if let syn::ReturnType::Type(_, ty) = &method.sig.output
-            && returns_reference(ty)
-        {
-            return Err(syn::Error::new_spanned(
-                ty,
-                "model methods cannot return references; return an owned value",
-            ));
-        }
-        if is_observed {
-            if receiver.mutability.is_some()
-                || method.sig.inputs.len() != 1
-                || !method.sig.generics.params.is_empty()
-            {
-                return Err(syn::Error::new_spanned(
-                    &method.sig,
-                    "observed methods require &self, no arguments, and no generics",
-                ));
-            }
-            let syn::ReturnType::Type(_, ty) = &method.sig.output else {
-                return Err(syn::Error::new_spanned(
-                    &method.sig,
-                    "observed methods require a Clone + Eq return value",
-                ));
-            };
+        if let ModelMethodRole::Observed { value } = &role {
             observed.push(ObservedValue {
                 name: method.sig.ident.clone(),
-                ty: methods::lower_type(ty, self_type),
+                ty: methods::lower_type(value, self_type),
                 visibility: method.vis.clone(),
                 attrs: accessor_attrs(&method.attrs),
                 cfg_attrs: method_cfg_attrs,
@@ -882,17 +557,7 @@ fn expand_impl(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
             owned_forwards.push(methods::method(method, self_type, methods::Facade::Owned)?);
             continue;
         }
-        if is_effect {
-            if receiver.mutability.is_none()
-                || method.sig.inputs.len() != 1
-                || !method.sig.generics.params.is_empty()
-            {
-                return Err(syn::Error::new_spanned(
-                    &method.sig,
-                    "effect extractors require &mut self, no arguments, and no generics",
-                ));
-            }
-            let (event, single) = effect_item_type(&method.sig.output)?;
+        if let ModelMethodRole::Effects { event, single } = role {
             let event = methods::lower_type(&event, self_type);
             if effects.iter().any(|existing: &EffectExtractor| {
                 let existing_event = &existing.event;

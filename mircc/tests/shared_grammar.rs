@@ -159,3 +159,41 @@ fn compose_declarations() {
         ),
     ]);
 }
+
+#[test]
+fn model_declarations() {
+    rejects(&[
+        (
+            "#[model(cache)]\nstruct State { value: i32 }",
+            "expected change, watch, or persistence",
+        ),
+        (
+            "#[model]\nstruct State { #[observe(always)] value: i32 }",
+            "#[observe] does not take arguments",
+        ),
+        (
+            "#[model]\nstruct State { #[persist] value: i32 }",
+            "#[persist] requires #[model(persistence)]",
+        ),
+        (
+            "#[model]\nstruct State { #[export(rename)] value: i32 }",
+            "only supports `#[export(skip)]`",
+        ),
+        (
+            "#[model]\nstruct State { child: model!(Child) }",
+            "expected `owned`",
+        ),
+        (
+            "#[model(export)]\nimpl State {}",
+            "model impl takes no options",
+        ),
+        (
+            "struct State;\n#[model]\nimpl State { #[observe] fn total(&mut self) -> i32 { 0 } }",
+            "observed methods require &self, no arguments, and no generics",
+        ),
+        (
+            "struct State;\n#[model]\nimpl State { fn name(&self) -> &str { \"\" } }",
+            "model methods cannot return references",
+        ),
+    ]);
+}

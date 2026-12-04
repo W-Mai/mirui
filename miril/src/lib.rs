@@ -15,6 +15,7 @@ pub mod expr_macro;
 pub mod install;
 pub mod layout;
 pub mod model;
+pub mod model_decl;
 pub mod module;
 pub mod signature;
 pub mod style;

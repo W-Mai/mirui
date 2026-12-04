@@ -1,70 +1,12 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{
-    Attribute, Generics, ItemStruct, LitStr, Meta, Type, ext::IdentExt, parse_quote,
-    punctuated::Punctuated,
-};
+use syn::{Attribute, Generics, ItemStruct, Type, ext::IdentExt, parse_quote};
 
 use crate::function_attrs::cfg_attrs;
-
-pub(super) struct Options {
-    key: Option<LitStr>,
-}
+use miril::model_decl::{PersistenceOptions, parse_persist_marker};
 
 #[cfg(test)]
 mod tests;
-
-impl Options {
-    pub fn parse(meta: Meta) -> syn::Result<Self> {
-        let mut options = Self { key: None };
-        match meta {
-            Meta::Path(_) => {}
-            Meta::List(list) => {
-                for entry in
-                    list.parse_args_with(Punctuated::<Meta, syn::Token![,]>::parse_terminated)?
-                {
-                    match entry {
-                        Meta::NameValue(value) if value.path.is_ident("key") => {
-                            if options.key.is_some() {
-                                return Err(syn::Error::new_spanned(
-                                    value,
-                                    "duplicate persistence key",
-                                ));
-                            }
-                            let syn::Expr::Lit(syn::ExprLit {
-                                lit: syn::Lit::Str(key),
-                                ..
-                            }) = value.value
-                            else {
-                                return Err(syn::Error::new_spanned(
-                                    value,
-                                    "persistence key must be a string literal",
-                                ));
-                            };
-                            if key.value().is_empty() {
-                                return Err(syn::Error::new_spanned(
-                                    key,
-                                    "persistence key cannot be empty",
-                                ));
-                            }
-                            options.key = Some(key);
-                        }
-                        other => {
-                            return Err(syn::Error::new_spanned(other, "expected key = \"...\""));
-                        }
-                    }
-                }
-            }
-            other => {
-                return Err(syn::Error::new_spanned(
-                    other,
-                    "expected persistence or persistence(key = \"...\")",
-                ));
-            }
-        }
-        Ok(options)
-    }
-}
 
 pub(super) struct Field {
     name: syn::Ident,
@@ -76,38 +18,10 @@ pub(super) struct Field {
 pub(super) fn take_fields(item: &mut ItemStruct, enabled: bool) -> syn::Result<Vec<Field>> {
     let mut fields = Vec::new();
     for field in &mut item.fields {
-        let mut found = false;
-        for attr in field
-            .attrs
-            .iter()
-            .filter(|attr| attr.path().is_ident("persist"))
-        {
-            if !enabled {
-                return Err(syn::Error::new_spanned(
-                    attr,
-                    "#[persist] requires #[model(persistence)]",
-                ));
-            }
-            if found {
-                return Err(syn::Error::new_spanned(attr, "duplicate #[persist] marker"));
-            }
-            if !matches!(attr.meta, Meta::Path(_)) {
-                return Err(syn::Error::new_spanned(
-                    attr,
-                    "#[persist] takes no arguments",
-                ));
-            }
-            found = true;
-        }
-        if !found {
+        if !parse_persist_marker(field, enabled)? {
             continue;
         }
-        let Some(name) = field.ident.clone() else {
-            return Err(syn::Error::new_spanned(
-                field,
-                "#[persist] requires a named field",
-            ));
-        };
+        let name = field.ident.clone().expect("persisted fields are named");
         field.attrs.retain(|attr| !attr.path().is_ident("persist"));
         fields.push(Field {
             stored_name: name.unraw().to_string(),
@@ -124,7 +38,7 @@ pub(super) fn expand(
     item: &ItemStruct,
     generics: &Generics,
     fields: &[Field],
-    options: &Options,
+    options: &PersistenceOptions,
 ) -> TokenStream {
     let name = &item.ident;
     let visibility = &item.vis;
