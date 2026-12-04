@@ -1,5 +1,6 @@
 use crate::capture::{FreeCaptureUse, capture_output, strip_bound_captures};
 use crate::{compose_input, mold, style};
+use miril::ui::EventHandlerIr;
 pub(super) use miril::ui::{UiWidgetKind as WidgetKind, classify_widget_name};
 use mirui_schema::prop::effect_role_for_property;
 use mirui_schema::widget::RESERVED_LAYOUT_NAMES;
@@ -31,13 +32,6 @@ struct ComposeCmd {
     args: Vec<syn::Expr>,
     errors: Vec<proc_macro2::TokenStream>,
     id_lookups: Vec<(syn::Ident, String)>,
-}
-
-struct OnCmd {
-    qualifier: Option<syn::Ident>,
-    name: syn::Ident,
-    options: Vec<syn::Expr>,
-    callback: syn::Expr,
 }
 
 struct NicheCmd {
@@ -150,7 +144,7 @@ struct WidgetCmd {
     construction: Vec<proc_macro2::TokenStream>,
     errors: Vec<proc_macro2::TokenStream>,
     enchants: Vec<proc_macro2::TokenStream>,
-    on_handlers: Vec<OnCmd>,
+    on_handlers: Vec<EventHandlerIr>,
     component_fields: Vec<proc_macro2::TokenStream>,
     field_bindings: Vec<syn::Ident>,
     text_tuple_value: Option<proc_macro2::TokenStream>,
@@ -442,31 +436,10 @@ impl DsRune for MiruiRune {
 
         let mut collected_on_handlers = Vec::with_capacity(on_handlers.len());
         for handler in on_handlers {
-            let mut options = handler.get_args().to_vec();
-            let callback = if let Some(body) = handler.get_body() {
-                syn::parse_quote!(move |event| {
-                    let _ = event;
-                    #body
-                })
-            } else {
-                let Some(callback) = options.pop() else {
-                    enchant_tokens.push(
-                        syn::Error::new(
-                            handler.get_name().span(),
-                            "event bindings require a block or callback argument",
-                        )
-                        .to_compile_error(),
-                    );
-                    continue;
-                };
-                callback
-            };
-            collected_on_handlers.push(OnCmd {
-                qualifier: handler.get_qualifier().cloned(),
-                name: handler.get_name().clone(),
-                options,
-                callback,
-            });
+            match miril::ui::event_handler(handler) {
+                Ok(event) => collected_on_handlers.push(event),
+                Err(error) => enchant_tokens.push(error.to_compile_error()),
+            }
         }
 
         self.stack.push(Vec::new());

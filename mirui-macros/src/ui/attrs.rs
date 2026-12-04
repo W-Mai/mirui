@@ -4,7 +4,6 @@ use miril::resolve::{
     Authored, Binding, Class, Inferred, Kind, PARAGRAPH_OVERRIDES, TransformAttr, WidgetDefault,
     resolve,
 };
-use miril::ui_rules::check_animate_declaration;
 use mirui_schema::style::StyleFieldId;
 use mirui_schema::text::ParagraphBase;
 use mirui_schema::widget::{DefaultDirection, WidgetDescriptor};
@@ -63,41 +62,29 @@ impl MiruiRune {
         };
         let mut transitions = None;
         let mut custom_transitions = std::collections::BTreeMap::new();
-        let mut seen_animate = false;
-        for attr in attrs
-            .iter()
-            .filter(|attr| attr.name.as_ref().is_some_and(|name| name == "animate"))
-        {
-            let result = check_animate_declaration(seen_animate, attr).and_then(|()| {
-                let mut value = attr.value.clone();
-                syn::visit_mut::VisitMut::visit_expr_mut(
-                    &mut crate::visit_id::IdRewriter {
-                        captured: &mut id_lookups,
-                    },
-                    &mut value,
-                );
-                miril::anim::parse_transitions(&value, widget_kind == WidgetKind::Component)
-            });
-            seen_animate = true;
-            match result {
-                Ok(entries) => {
-                    let (builtin, custom): (Vec<_>, Vec<_>) = entries
-                        .into_iter()
-                        .partition(|entry| !entry.slots.is_empty());
-                    if !builtin.is_empty() {
-                        transitions = Some(
-                            style::transition_array(&builtin).expect("built-in animation slots"),
-                        );
-                    }
-                    custom_transitions.extend(
-                        custom
-                            .into_iter()
-                            .map(|entry| (entry.key.to_string(), entry)),
-                    );
-                }
-                Err(error) => errors.push(error.to_compile_error()),
-            }
+        let (mut declared, rejected) =
+            miril::anim::parse_animate(attrs, widget_kind == WidgetKind::Component);
+        errors.extend(rejected.iter().map(syn::Error::to_compile_error));
+        for entry in &mut declared {
+            syn::visit_mut::VisitMut::visit_expr_mut(
+                &mut crate::visit_id::IdRewriter {
+                    captured: &mut id_lookups,
+                },
+                &mut entry.value,
+            );
         }
+        let (builtin, custom): (Vec<_>, Vec<_>) = declared
+            .into_iter()
+            .partition(|entry| !entry.slots.is_empty());
+        if !builtin.is_empty() {
+            transitions =
+                Some(style::transition_array(&builtin).expect("built-in animation slots"));
+        }
+        custom_transitions.extend(
+            custom
+                .into_iter()
+                .map(|entry| (entry.key.to_string(), entry)),
+        );
         let plan = resolve(widget_name, attrs, has_handlers);
         errors.extend(plan.errors.iter().map(syn::Error::to_compile_error));
         let mut component_inserts = Vec::new();

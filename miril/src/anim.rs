@@ -43,6 +43,26 @@ pub struct TransitionIr {
     pub value: Expr,
 }
 
+/// The `animate` declaration of one widget, with one error per rejected
+/// declaration.
+#[doc(hidden)]
+pub fn parse_animate(attrs: &[DsAttr], custom: bool) -> (Vec<TransitionIr>, Vec<syn::Error>) {
+    let mut transitions = Vec::new();
+    let mut errors = Vec::new();
+    let declarations = attrs
+        .iter()
+        .filter(|attr| attr.name.as_ref().is_some_and(|name| name == "animate"));
+    for (index, attr) in declarations.enumerate() {
+        match crate::ui_rules::check_animate_declaration(index > 0, attr)
+            .and_then(|()| parse_transitions(&attr.value, custom))
+        {
+            Ok(entries) => transitions = entries,
+            Err(error) => errors.push(error),
+        }
+    }
+    (transitions, errors)
+}
+
 pub fn parse_transitions(value: &Expr, custom: bool) -> syn::Result<Vec<TransitionIr>> {
     let entries: Vec<&Expr> = match value {
         Expr::Paren(paren) => vec![&paren.expr],

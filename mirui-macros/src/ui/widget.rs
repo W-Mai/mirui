@@ -6,7 +6,7 @@ use mirui_schema::widget::{WidgetDescriptor, widget_by_name};
 impl MiruiRune {
     fn emit_on_dispatch(
         widget_name: &str,
-        handlers: &[&OnCmd],
+        handlers: &[&EventHandlerIr],
         widget_var: &syn::Ident,
         world: &proc_macro2::TokenStream,
     ) -> proc_macro2::TokenStream {
@@ -111,7 +111,7 @@ impl MiruiRune {
             });
         }
 
-        let on_handlers: Vec<&OnCmd> = cmd.on_handlers.iter().collect();
+        let on_handlers: Vec<&EventHandlerIr> = cmd.on_handlers.iter().collect();
         let layout_call = if layout_fields.is_empty() {
             quote! {}
         } else if layout_preludes.is_empty() {

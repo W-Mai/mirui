@@ -5,7 +5,6 @@
 //! preprocessing with `mirui-macros`.
 
 use crate::resolve::Binding;
-use crate::ui_rules::check_animate_declaration;
 use mirui_schema::event::{EventId, event_by_name};
 use mirui_schema::widget::{WidgetId, is_reserved_layout_name, widget_by_name};
 use proc_macro2::TokenStream;
@@ -230,6 +229,33 @@ pub fn formatted_text_attrs(widget_name: &str, attrs: &[DsAttr]) -> Option<Vec<D
     )
 }
 
+/// An `on` binding as both backends take it: a block body becomes a closure,
+/// otherwise the last argument is the callback.
+#[doc(hidden)]
+pub fn event_handler(handler: &DsOn) -> syn::Result<EventHandlerIr> {
+    let mut options = handler.get_args().to_vec();
+    let callback = if let Some(body) = handler.get_body() {
+        syn::parse_quote!(move |event| {
+            let _ = event;
+            #body
+        })
+    } else {
+        options.pop().ok_or_else(|| {
+            syn::Error::new(
+                handler.get_name().span(),
+                "event bindings require a block or callback argument",
+            )
+        })?
+    };
+    Ok(EventHandlerIr {
+        qualifier: handler.get_qualifier().cloned(),
+        name: handler.get_name().clone(),
+        event_id: event_by_name(&handler.get_name().to_string()).map(|desc| desc.id),
+        options,
+        callback,
+    })
+}
+
 /// Parse a `ui! { ... }` token stream via `xrune` into a normalized [`UiTreeIr`].
 pub fn parse_ui(input: TokenStream) -> syn::Result<UiTreeIr> {
     let preprocessed = layout::preprocess(input)?;
@@ -394,50 +420,20 @@ impl DsRune for UiLowerer {
                 (None, None)
             }
         };
-        let mut transitions = None;
-        let mut seen_animate = false;
-        for attr in attrs
-            .iter()
-            .filter(|attr| attr.name.as_ref().is_some_and(|name| name == "animate"))
-        {
-            let result = check_animate_declaration(seen_animate, attr).and_then(|()| {
-                crate::anim::parse_transitions(
-                    &attr.value,
-                    widget_id.is_none() && kind == UiWidgetKind::Component,
-                )
-            });
-            seen_animate = true;
-            match result {
-                Ok(value) => transitions = Some(value),
-                Err(error) => self.record_error(error),
-            }
+        let (transitions, errors) = crate::anim::parse_animate(
+            attrs,
+            widget_id.is_none() && kind == UiWidgetKind::Component,
+        );
+        for error in errors {
+            self.record_error(error);
         }
+
         let mut events = Vec::new();
         for handler in on_handlers {
-            let mut options = handler.get_args().to_vec();
-            let callback = if let Some(body) = handler.get_body() {
-                syn::parse_quote!(move |event| {
-                    let _ = event;
-                    #body
-                })
-            } else {
-                let Some(cb) = options.pop() else {
-                    self.record_error(syn::Error::new(
-                        handler.get_name().span(),
-                        "event bindings require a block or callback argument",
-                    ));
-                    continue;
-                };
-                cb
-            };
-            let event_name = handler.get_name().to_string();
-            events.push(EventHandlerIr {
-                qualifier: handler.get_qualifier().cloned(),
-                name: handler.get_name().clone(),
-                event_id: event_by_name(&event_name).map(|d| d.id),
-                options,
-                callback,
-            });
+            match event_handler(handler) {
+                Ok(event) => events.push(event),
+                Err(error) => self.record_error(error),
+            }
         }
 
         let is_container = match parse_container(attrs) {
@@ -469,7 +465,7 @@ impl DsRune for UiLowerer {
                 is_container,
                 enter,
                 exit,
-                transitions: transitions.unwrap_or_default(),
+                transitions,
                 attrs: attrs.into(),
                 events,
                 enchants: enchants.to_vec(),
