@@ -462,6 +462,43 @@ impl Ord for {ty} {{
             ty.to_string()
         },
     );
+    // Byte order conversions; `isize` / `usize` are 64 bits natively.
+    if !ty.ends_with("size") {
+        let n = bits / 8;
+        let _ = write!(
+            out,
+            r#"
+impl {ty} {{
+    pub const fn to_le_bytes(self) -> [u8; {n}] {{
+        let mut out = [0u8; {n}];
+        let mut i = 0;
+        while i < {n} {{ out[i] = (self >> ((i as u32) * 8)) as u8; i += 1; }}
+        out
+    }}
+    pub const fn to_be_bytes(self) -> [u8; {n}] {{
+        let mut out = [0u8; {n}];
+        let mut i = 0;
+        while i < {n} {{ out[{n} - 1 - i] = (self >> ((i as u32) * 8)) as u8; i += 1; }}
+        out
+    }}
+    pub const fn to_ne_bytes(self) -> [u8; {n}] {{ self.to_le_bytes() }}
+    pub const fn from_le_bytes(bytes: [u8; {n}]) -> {ty} {{
+        let mut r: {ty} = 0;
+        let mut i = 0;
+        while i < {n} {{ r = r | ((bytes[i] as {ty}) << ((i as u32) * 8)); i += 1; }}
+        r
+    }}
+    pub const fn from_be_bytes(bytes: [u8; {n}]) -> {ty} {{
+        let mut r: {ty} = 0;
+        let mut i = 0;
+        while i < {n} {{ r = r | ((bytes[{n} - 1 - i] as {ty}) << ((i as u32) * 8)); i += 1; }}
+        r
+    }}
+    pub const fn from_ne_bytes(bytes: [u8; {n}]) -> {ty} {{ {ty}::from_le_bytes(bytes) }}
+}}
+"#
+        );
+    }
     // Overflow checks.
     if !wide.is_empty() {
         let _ = write!(
@@ -546,6 +583,7 @@ impl {ty} {{
 impl {ty} {{
     pub const fn rem_euclid(self, rhs: {ty}) -> {ty} {{ self % rhs }}
     pub const fn div_euclid(self, rhs: {ty}) -> {ty} {{ self / rhs }}
+    pub const fn is_multiple_of(self, rhs: {ty}) -> bool {{ if rhs == 0 {{ self == 0 }} else {{ self % rhs == 0 }} }}
     pub const fn next_power_of_two(self) -> {ty} {{
         let mut p: {ty} = 1;
         while p < self {{ p = p << 1; }}
