@@ -1266,6 +1266,7 @@ fn hot_reload_migrates_prepended_models_options_enums_const_strings_and_rolls_ba
     };
 
     let v1 = r#"
+        #[derive(Clone, Copy, PartialEq)]
         pub enum DriveMode { Eco, Sport, Boost }
 
         #[model(export)]
@@ -1332,6 +1333,7 @@ fn hot_reload_migrates_prepended_models_options_enums_const_strings_and_rolls_ba
     // - Keep `status: Str` (must preserve `"Running"`, NOT reset to `"Idle"`!)
     let v2 = r#"
         pub enum Extra { A, B }
+        #[derive(Clone, Copy, PartialEq)]
         pub enum DriveMode { Eco, Sport, Boost }
 
         #[model(export)]

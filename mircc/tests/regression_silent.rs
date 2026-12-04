@@ -534,3 +534,66 @@ mod button_layout {
         dual.same_tree("buttons");
     }
 }
+
+parity_probe!(usize_const_loop_bound_indexes_a_table, 6, {
+    const N: usize = 3;
+    const T: [i32; 3] = [1, 2, 3];
+
+    fn probe() -> i32 {
+        let mut s = 0;
+        for i in 0..N {
+            s += T[i];
+        }
+        s
+    }
+});
+
+parity_probe!(option_equality, 1, {
+    fn probe() -> i32 {
+        let o = Some(3);
+        if o == Some(3) { 1 } else { 0 }
+    }
+});
+
+parity_probe!(narrow_values_round_trip, 600, {
+    fn probe() -> i32 {
+        let a: i16 = 300;
+        let b: u16 = 300;
+        a as i32 + b as i32
+    }
+});
+
+parity_probe!(unsigned_narrow_division_stays_in_range, 85, {
+    fn probe() -> i32 {
+        let a: u8 = 255;
+        let b: u8 = 3;
+        (a / b) as i32
+    }
+});
+
+parity_probe!(comparisons_cast_to_integers, 3, {
+    fn probe() -> i32 {
+        let a = 3;
+        let b = 4;
+        (a < b) as i32
+            + (a <= b) as i32
+            + (a > b) as i32
+            + (a >= b) as i32
+            + (a == b) as i32
+            + (a != b) as i32
+    }
+});
+
+#[test]
+fn comparing_values_without_the_derive_is_rejected() {
+    assert_rejected(
+        "pub enum Mode { A, B }",
+        "if Mode::A == Mode::B { 1 } else { 0 }",
+        &["PartialEq"],
+    );
+    compile(&probe(
+        "#[derive(Clone, Copy, PartialEq)]\npub enum Mode { A, B }",
+        "if Mode::A == Mode::B { 1 } else { 0 }",
+    ))
+    .expect("derived PartialEq");
+}

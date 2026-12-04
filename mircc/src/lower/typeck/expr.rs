@@ -33,8 +33,14 @@ fn unseen(ty: &Ty) -> bool {
 
 /// A check that needs the final type of a value.
 pub(super) enum Pending {
-    /// Arithmetic whose result must not be a narrow integer.
-    Narrow { span: Span, ty: Ty, what: String },
+    /// Arithmetic whose result must not be a narrow integer; `bounded` operations
+    /// (`/`, `%`) stay in range for unsigned types.
+    Narrow {
+        span: Span,
+        ty: Ty,
+        what: String,
+        bounded: bool,
+    },
     /// An integer literal that must fit its final type.
     Literal { span: Span, ty: Ty, value: u128 },
 }
@@ -88,9 +94,15 @@ impl Checker<'_> {
     pub(super) fn finish(&mut self) -> Result<(), CompileError> {
         for pending in std::mem::take(&mut self.pending) {
             match pending {
-                Pending::Narrow { span, ty, what } => {
+                Pending::Narrow {
+                    span,
+                    ty,
+                    what,
+                    bounded,
+                } => {
                     if let Ty::Int(kind) = self.vars.resolve(&ty)
                         && narrow(kind)
+                        && !(bounded && !kind.signed())
                     {
                         let shown = self.vars.show(&ty);
                         let wide = if kind.signed() { "i32" } else { "u32" };
@@ -121,10 +133,13 @@ impl Checker<'_> {
     }
 
     fn narrow_result(&mut self, span: Span, ty: &Ty, what: impl Into<String>) {
+        let what = what.into();
+        let bounded = matches!(what.as_str(), "`/`" | "`%`" | "`/=`" | "`%=`");
         self.pending.push(Pending::Narrow {
             span,
             ty: ty.clone(),
-            what: what.into(),
+            what,
+            bounded,
         });
     }
 
@@ -539,6 +554,25 @@ impl Checker<'_> {
         let left = self.infer(&binary.left, None)?;
         let right = self.infer(&binary.right, None)?;
         let (a, b) = (self.vars.resolve(&left), self.vars.resolve(&right));
+        let required = match binary.op {
+            BinOp::Eq(_) | BinOp::Ne(_) => Some("PartialEq"),
+            BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_) => Some("PartialOrd"),
+            _ => None,
+        };
+        if let Some(required) = required
+            && let Ty::User(name) = &a
+            && a == b
+            && !self.items.derives(name, required)
+        {
+            return Err(self.fail(
+                span,
+                format!(
+                    "`{}` on `{name}` requires `#[derive({required})]`; help: add the derive, or \
+                     test the variant with `matches!`",
+                    operator(&binary.op)
+                ),
+            ));
+        }
         let result = match binary.op {
             BinOp::Eq(_) | BinOp::Ne(_) => self.comparable(&a, &b).then_some(Ty::Bool),
             BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_) => {

@@ -23,6 +23,8 @@ use crate::graph::ProgramIr;
 struct Items {
     consts: BTreeMap<String, Ty>,
     enums: BTreeMap<String, BTreeMap<String, Option<Ty>>>,
+    /// Traits named in `#[derive(..)]` on each enum and struct.
+    derives: BTreeMap<String, BTreeSet<String>>,
     structs: BTreeMap<String, Vec<(String, Ty)>>,
     models: BTreeMap<String, Model>,
     functions: BTreeMap<String, (Vec<Ty>, Ty)>,
@@ -39,6 +41,13 @@ struct Model {
 }
 
 impl Items {
+    /// Whether a declared type derives `name`; types the module does not declare do.
+    fn derives(&self, ty: &str, name: &str) -> bool {
+        self.derives
+            .get(ty)
+            .is_none_or(|derives| derives.contains(name))
+    }
+
     fn is_unit_enum(&self, name: &str) -> bool {
         self.enums
             .get(name)
@@ -193,6 +202,20 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// Trait names listed in the `#[derive(..)]` attributes.
+fn derived(attrs: &[syn::Attribute]) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("derive")) {
+        let _ = attr.parse_nested_meta(|meta| {
+            if let Some(name) = meta.path.segments.last() {
+                names.insert(name.ident.to_string());
+            }
+            Ok(())
+        });
+    }
+    names
+}
+
 fn written(items: &Items, ty: &Type) -> Ty {
     ty::from_syn(ty, &|name| {
         if items.enums.contains_key(name) || items.structs.contains_key(name) {
@@ -236,6 +259,16 @@ fn collect(program: &ProgramIr) -> Items {
         items.models.insert(item.name.to_string(), Model::default());
     }
 
+    for (_, item) in &program.enums {
+        items
+            .derives
+            .insert(item.ident.to_string(), derived(&item.attrs));
+    }
+    for (_, item) in &program.plain_structs {
+        items
+            .derives
+            .insert(item.ident.to_string(), derived(&item.attrs));
+    }
     for (_, item) in &program.enums {
         let variants = item
             .variants
