@@ -23,6 +23,12 @@ pub(super) enum ExprTy {
     Tween,
     /// A `Spring` value that has not been converted into `Motion`.
     Spring,
+    /// The `CreateCell` payload, held as its item index.
+    CellEvent,
+    /// `CreateCell::item`.
+    CellItem,
+    /// The `CreatePage` payload, held as its route.
+    PageEvent,
     StyleSheet,
     Transform,
     Transform3D,

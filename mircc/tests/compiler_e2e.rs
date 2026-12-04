@@ -1740,7 +1740,7 @@ fn extended_events_gestures_scroll_submitted_and_app_lifecycle() {
             ui! {
                 Column (id: "host") {
                     View (id: "pad", width: 100, height: 100) on Tap(2) { log.on_lifecycle(100); } on Pinch(|ev| {
-                        log.on_pinch(ev.scale_delta);
+                        log.on_pinch(ev.scale_delta.to_fixed());
                     }) on Rotate(|ev| {
                         log.on_rotate(ev.angle);
                     }) on DragMove(|ev| {

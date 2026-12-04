@@ -575,13 +575,32 @@ impl<'a> FnCompiler<'a> {
         };
         let fname = field_ident.to_string();
 
+        if fname == "item"
+            && let Expr::Path(base) = f.base.as_ref()
+            && let Some(env) = &self.compose_env
+            && env
+                .plain_params
+                .iter()
+                .any(|(name, ty)| *ty == ExprTy::CellEvent && *name == path_to_string(&base.path))
+        {
+            self.compile_expr(&f.base)?;
+            return Ok(ExprTy::CellItem);
+        }
+
         // Nested scroll event fields: `ev.new.x`, `ev.new.y`, `ev.old.x`, `ev.old.y`, `ev.offset.x`, `ev.offset.y`
         if let Expr::Field(inner) = f.base.as_ref()
             && let Expr::Path(p) = inner.base.as_ref()
             && self.event_param.as_deref() == Some(path_to_string(&p.path).as_str())
             && let syn::Member::Named(mid_ident) = &inner.member
         {
+            use mirui_schema::event::EventId;
             let mid = mid_ident.to_string();
+            let known = match self.named_event {
+                None => true,
+                Some(EventId::ScrollChanged) => matches!(mid.as_str(), "new" | "old"),
+                Some(EventId::ScrollStarted | EventId::ScrollEnded) => mid == "offset",
+                Some(_) => false,
+            };
             let ev_idx = match (mid.as_str(), fname.as_str()) {
                 ("new" | "offset", "x") => Some(0u8),
                 ("new" | "offset", "y") => Some(1u8),
@@ -589,7 +608,7 @@ impl<'a> FnCompiler<'a> {
                 ("old", "y") => Some(3u8),
                 _ => None,
             };
-            if let Some(ev_idx) = ev_idx {
+            if known && let Some(ev_idx) = ev_idx {
                 self.emit(Inst::new(Op::LoadEventField, ev_idx, 0));
                 return Ok(ExprTy::Fixed);
             }
@@ -634,53 +653,17 @@ impl<'a> FnCompiler<'a> {
                 return Ok(fty);
             }
 
-            // Event payload fields: `event.x`, `event.y`, `event.dx`, `event.dy`,
-            // `event.vx`, `event.vy`, `event.scale_delta`, `event.angle`,
-            // `event.new`, `event.old`, `event.now`, `event.reason`
+            // Payload fields of the bound event. Extension events have no table and
+            // resolve by field name.
             if self.event_param.as_deref() == Some(base.as_str()) {
-                use mirui_schema::event::EventId;
-                let (ev_idx, ev_ty) = match (self.named_event, fname.as_str()) {
-                    (Some(EventId::HoverChanged), "x") => (1, ExprTy::Fixed),
-                    (Some(EventId::HoverChanged), "y") => (2, ExprTy::Fixed),
-                    (Some(EventId::FocusChanged), "related") => (1, ExprTy::Option),
-                    (
-                        Some(EventId::Pressed | EventId::Released | EventId::PressCancelled),
-                        "pointer_id",
-                    ) => (2, ExprTy::U32),
-                    (Some(EventId::PressCancelled), "reason") => (3, ExprTy::Enum(0)),
-                    (
-                        Some(
-                            EventId::Tap
-                            | EventId::DoubleTap
-                            | EventId::LongPress
-                            | EventId::DragStart
-                            | EventId::DragMove
-                            | EventId::DragEnd
-                            | EventId::DragCancel
-                            | EventId::Pinch
-                            | EventId::Rotate,
-                        ),
-                        "target",
-                    ) => (4, ExprTy::Entity),
-                    (Some(EventId::SelectionChanged), "new") => (0, ExprTy::U32),
-                    (Some(EventId::SelectionChanged), "old") => (1, ExprTy::U32),
-                    (Some(EventId::Key), "code") => (0, ExprTy::U32),
-                    (Some(EventId::Key), "pressed") => (1, ExprTy::Bool),
-                    (Some(EventId::Key), "physical") => (2, ExprTy::Option),
-                    (Some(EventId::Key), "repeat") => (3, ExprTy::Bool),
-                    (_, "x" | "new") => (0u8, ExprTy::Fixed),
-                    (_, "y" | "old") => (1u8, ExprTy::Fixed),
-                    (_, "dx" | "vx" | "scale_delta" | "scale" | "angle") => (2u8, ExprTy::Fixed),
-                    (_, "dy" | "vy") => (3u8, ExprTy::Fixed),
-                    (_, "now" | "hovered" | "focused") => (0u8, ExprTy::Bool),
-                    (_, "text") => (0u8, ExprTy::Str),
-                    (_, "len") => (1u8, ExprTy::U32),
-                    (_, "reason") => (2u8, ExprTy::Enum(0)),
-                    _ => {
-                        return Err(CompileError::UndefinedSymbol {
-                            name: format!("event.{fname}"),
-                        });
-                    }
+                let slot = match self.named_event {
+                    Some(event) => event_field(event, &fname),
+                    None => extension_event_field(&fname),
+                };
+                let Some((ev_idx, ev_ty)) = slot else {
+                    return Err(CompileError::UndefinedSymbol {
+                        name: format!("event.{fname}"),
+                    });
                 };
                 self.emit(Inst::new(Op::LoadEventField, ev_idx, 0));
                 return Ok(ev_ty);
@@ -1622,6 +1605,19 @@ impl<'a> FnCompiler<'a> {
             return Ok(ExprTy::Str);
         }
 
+        // `Pinch::scale_delta` is a `Fixed64` natively.
+        if mname == "to_fixed"
+            && mc.args.is_empty()
+            && self.named_event == Some(mirui_schema::event::EventId::Pinch)
+            && let Expr::Field(field) = mc.receiver.as_ref()
+            && let Expr::Path(base) = field.base.as_ref()
+            && self.event_param.as_deref() == Some(path_to_string(&base.path).as_str())
+            && matches!(&field.member, syn::Member::Named(name) if name == "scale_delta")
+        {
+            self.emit(Inst::new(Op::LoadEventField, 2, 0));
+            return Ok(ExprTy::Fixed);
+        }
+
         // 1c. In-place String field mutations on `self.<field>.clear()` / `self.<field>.push_str(s)`
         if matches!(mname.as_str(), "clear" | "push_str")
             && let Expr::Field(f) = mc.receiver.as_ref()
@@ -1782,7 +1778,8 @@ impl<'a> FnCompiler<'a> {
                 self.emit(Inst::op(Op::StrPush));
                 Ok(ExprTy::Unit)
             }
-            "route" | "index" if mc.args.is_empty() => Ok(ExprTy::U32),
+            "index" if mc.args.is_empty() && rty == ExprTy::CellItem => Ok(ExprTy::U32),
+            "route" if mc.args.is_empty() && rty == ExprTy::PageEvent => Ok(ExprTy::U32),
             "to_int" if mc.args.is_empty() => {
                 if rty == ExprTy::Fixed {
                     self.emit(Inst::op(Op::FixedToInt));
@@ -2755,4 +2752,89 @@ impl<'a> FnCompiler<'a> {
         self.emit(Inst::new(Op::FormatToScratch, argc, fmt_idx));
         Ok(ExprTy::Str)
     }
+}
+
+/// Local slot and type of one built-in event payload field.
+fn event_field(event: mirui_schema::event::EventId, field: &str) -> Option<(u8, ExprTy)> {
+    use mirui_schema::event::EventId as Event;
+    Some(match (event, field) {
+        (
+            Event::Tap
+            | Event::DoubleTap
+            | Event::LongPress
+            | Event::DragStart
+            | Event::DragMove
+            | Event::DragEnd
+            | Event::DragCancel
+            | Event::Pinch
+            | Event::Rotate
+            | Event::Pressed
+            | Event::Released
+            | Event::PressCancelled,
+            "x",
+        ) => (0, ExprTy::Fixed),
+        (
+            Event::Tap
+            | Event::DoubleTap
+            | Event::LongPress
+            | Event::DragStart
+            | Event::DragMove
+            | Event::DragEnd
+            | Event::DragCancel
+            | Event::Pinch
+            | Event::Rotate
+            | Event::Pressed
+            | Event::Released
+            | Event::PressCancelled,
+            "y",
+        ) => (1, ExprTy::Fixed),
+        (
+            Event::Tap
+            | Event::DoubleTap
+            | Event::LongPress
+            | Event::DragStart
+            | Event::DragMove
+            | Event::DragEnd
+            | Event::DragCancel
+            | Event::Pinch
+            | Event::Rotate,
+            "target",
+        ) => (4, ExprTy::Entity),
+        (Event::DragMove, "dx") | (Event::DragEnd, "vx") => (2, ExprTy::Fixed),
+        (Event::DragMove, "dy") | (Event::DragEnd, "vy") => (3, ExprTy::Fixed),
+        (Event::Rotate, "angle") => (2, ExprTy::Fixed),
+        (Event::Pressed | Event::Released | Event::PressCancelled, "pointer_id") => {
+            (2, ExprTy::U32)
+        }
+        (Event::PressCancelled, "reason") => (3, ExprTy::Enum(0)),
+        (Event::HoverChanged, "hovered") => (0, ExprTy::Bool),
+        (Event::HoverChanged, "x") => (1, ExprTy::Fixed),
+        (Event::HoverChanged, "y") => (2, ExprTy::Fixed),
+        (Event::FocusChanged, "focused") => (0, ExprTy::Bool),
+        (Event::FocusChanged, "related") => (1, ExprTy::Option),
+        (Event::ValueChanged, "new") => (0, ExprTy::Fixed),
+        (Event::ValueChanged, "old") => (1, ExprTy::Fixed),
+        (Event::Toggled, "now") => (0, ExprTy::Bool),
+        (Event::SelectionChanged, "new") => (0, ExprTy::U32),
+        (Event::SelectionChanged, "old") => (1, ExprTy::U32),
+        (Event::Key, "code") => (0, ExprTy::U32),
+        (Event::Key, "pressed") => (1, ExprTy::Bool),
+        (Event::Key, "physical") => (2, ExprTy::Option),
+        (Event::Key, "repeat") => (3, ExprTy::Option),
+        (Event::TextChanged, "text") => (0, ExprTy::Str),
+        (Event::TextChanged, "len") => (1, ExprTy::U32),
+        (Event::ScrollEnded, "reason") => (2, ExprTy::Enum(0)),
+        _ => return None,
+    })
+}
+
+fn extension_event_field(field: &str) -> Option<(u8, ExprTy)> {
+    Some(match field {
+        "x" | "new" => (0, ExprTy::Fixed),
+        "y" | "old" => (1, ExprTy::Fixed),
+        "dx" | "vx" | "angle" => (2, ExprTy::Fixed),
+        "dy" | "vy" => (3, ExprTy::Fixed),
+        "now" | "hovered" | "focused" => (0, ExprTy::Bool),
+        _ => return None,
+    })
 }

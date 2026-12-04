@@ -1253,7 +1253,7 @@ impl Lowerer {
 
         // 6. Events (`on Tap`, `on DoubleTap`, `on Pinch`, `on Submitted`, `on ScrollChanged`, etc.)
         for ev in &node.events {
-            self.lower_event_handler(ev, ext_widget, env, ops)
+            self.lower_event_handler(ev, builtin_wid, ext_widget, env, ops)
                 .map_err(|error| error.at(ev.name.span(), &env.module_path))?;
         }
 
@@ -1827,6 +1827,7 @@ impl Lowerer {
     fn lower_event_handler(
         &mut self,
         ev: &EventHandlerIr,
+        builtin_wid: Option<WidgetId>,
         ext_widget: Option<&'static ExtensionWidgetDesc>,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
@@ -1843,9 +1844,9 @@ impl Lowerer {
                     | "Switch"
                     | "Checkbox"
                     | "Button"
+                    | "ProgressBar"
                     | "TabBar"
                     | "Scroll"
-                    | "App"
             );
             if !allowed {
                 return Err(CompileError::Unsupported {
@@ -1855,6 +1856,28 @@ impl Lowerer {
                     ),
                 });
             }
+        }
+        let qualifier = ev.qualifier.as_ref().map(ToString::to_string);
+        let text_editing = qualifier.as_deref() == Some("TextEditing");
+        let unresolved = match ev.event_id {
+            Some(EventId::TextChanged | EventId::Submitted) => !text_editing,
+            Some(EventId::SelectionChanged) => {
+                text_editing || (qualifier.is_none() && builtin_wid != Some(WidgetId::TabBar))
+            }
+            _ => false,
+        };
+        if unresolved {
+            return Err(CompileError::Unsupported {
+                detail: match ev.event_id {
+                    Some(EventId::SelectionChanged) if text_editing => {
+                        "`TextEditing::SelectionChanged` is not supported in dynamic modules".into()
+                    }
+                    Some(EventId::SelectionChanged) => {
+                        "`SelectionChanged` without a qualifier belongs to `TabBar`".into()
+                    }
+                    _ => format!("write `on TextEditing::{}`", ev.name),
+                },
+            });
         }
         let event_id_raw = if let Some(eid) = ev.event_id {
             if eid == EventId::CreateCell {
@@ -2030,7 +2053,12 @@ impl Lowerer {
             let ev_local = (1 + fwd_count) as u8;
             code.push(Inst::new(Op::LoadEventField, 0, 0));
             code.push(Inst::new(Op::StoreLocal, ev_local, 0));
-            sub_env.plain_params.push((ev_name, ExprTy::U32));
+            let payload = if prefix == "create_page" {
+                ExprTy::PageEvent
+            } else {
+                ExprTy::CellEvent
+            };
+            sub_env.plain_params.push((ev_name, payload));
             fwd_count += 1;
             locals = (1 + fwd_count) as u8;
         }

@@ -75,8 +75,11 @@ event_table! {
     Key => Notification,
 }
 
+/// Resolves the native spelling of a built-in event. `DoubleTap` has a wire ID
+/// but is authored as `Tap(2)`.
 pub fn event_by_name(name: &str) -> Option<&'static EventDescriptor> {
     let canonical = match name {
+        "DoubleTap" | "Quitting" | "TextChanged" => return None,
         "Quit" => "Quitting",
         "Changed" => "TextChanged",
         other => other,

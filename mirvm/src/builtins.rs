@@ -1503,7 +1503,7 @@ fn bind_key(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<
             event
                 .physical
                 .map_or(Val::NONE, |k| Val::enum_val(0, k as u32)),
-            Val::bool(event.repeat.unwrap_or(false)),
+            event.repeat.map_or(Val::NONE, Val::bool),
         ]
     };
     if world.has::<Focusable>(entity) {

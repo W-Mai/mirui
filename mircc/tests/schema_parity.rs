@@ -291,12 +291,19 @@ fn ir_recognizes_every_widget_and_event() {
         assert_eq!(widget.widget_id, Some(desc.id));
     }
     for desc in BUILTIN_EVENTS {
-        let name = format_ident!("{}", desc.name);
+        // Wire names that differ from the native selector. `DoubleTap` is `Tap(2)`.
+        let (spelling, expected) = match desc.name {
+            "DoubleTap" => (desc.name, None),
+            "Quitting" => ("Quit", Some(desc.id)),
+            "TextChanged" => ("Changed", Some(desc.id)),
+            name => (name, Some(desc.id)),
+        };
+        let name = format_ident!("{}", spelling);
         let tree = parse_ui(quote!(View on #name {})).unwrap_or_else(|err| panic!("{name}: {err}"));
         let [UiNodeIr::Widget(widget)] = &tree.nodes[..] else {
             panic!("expected one widget for {name}");
         };
         assert_eq!(widget.events.len(), 1, "{name}");
-        assert_eq!(widget.events[0].event_id, Some(desc.id), "{name}");
+        assert_eq!(widget.events[0].event_id, expected, "{name}");
     }
 }

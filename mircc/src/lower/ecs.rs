@@ -1433,13 +1433,11 @@ impl super::Lowerer {
                 && let Some(event_id) = event_id
             {
                 let event_name = type_short_name(ty);
-                let compatible = mirui_schema::event::BUILTIN_EVENTS
-                    .get(usize::from(event_id))
-                    .is_some_and(|event| {
-                        event.name == event_name
-                            || (event_name == "Quit" && event.name == "Quitting")
-                            || (event_name == "Tap"
-                                && event.id == mirui_schema::event::EventId::DoubleTap)
+                let compatible =
+                    mirui_schema::event::event_by_name(&event_name).is_some_and(|event| {
+                        use mirui_schema::event::EventId;
+                        event.id as u16 == event_id
+                            || (event.id == EventId::Tap && event_id == EventId::DoubleTap as u16)
                     });
                 if !compatible || fc.event_param.replace(pname).is_some() {
                     return Err(invalid(
