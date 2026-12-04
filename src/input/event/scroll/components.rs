@@ -81,3 +81,19 @@ impl ScrollConfig {
         self
     }
 }
+
+crate::types::wire_mirror!(
+    TouchAction = mirui_schema::input::TouchAction {
+        Auto,
+        None,
+        PanX,
+        PanY
+    }
+);
+crate::types::wire_mirror!(
+    ScrollAxis = mirui_schema::input::ScrollAxis {
+        Vertical,
+        Horizontal,
+        Both
+    }
+);

@@ -177,64 +177,7 @@ pub(super) const PROPS_OUTSIDE_PROP_MODULE: &[(&str, &str)] = &[
         "PageTransition",
         "Native navigation configuration applied by apply_page_transition.",
     ),
-    (
-        "TabBarCount",
-        "A TabBar field applied by apply_tab_bar_count.",
-    ),
-    (
-        "TabBarSelected",
-        "A TabBar field applied by apply_tab_bar_selected.",
-    ),
-    (
-        "TabBarIndicatorColor",
-        "A TabBar style field applied by apply_tab_bar_indicator_color.",
-    ),
-    (
-        "TabBarIndicatorHeight",
-        "A TabBar style field applied by apply_tab_bar_indicator_height.",
-    ),
-    (
-        "SliderMin",
-        "A Slider range field applied by apply_slider_min.",
-    ),
-    (
-        "SliderMax",
-        "A Slider range field applied by apply_slider_max.",
-    ),
-    (
-        "SliderTrackColor",
-        "A Slider style field applied by apply_slider_track_color.",
-    ),
-    (
-        "SliderFillColor",
-        "A Slider style field applied by apply_slider_fill_color.",
-    ),
-    (
-        "SliderThumbColor",
-        "A Slider style field applied by apply_slider_thumb_color.",
-    ),
-    (
-        "CheckboxUncheckedColor",
-        "A Checkbox style field applied by apply_checkbox_unchecked_color.",
-    ),
-    (
-        "CheckboxCheckedColor",
-        "A Checkbox style field applied by apply_checkbox_checked_color.",
-    ),
-    (
-        "SwitchOffColor",
-        "A Switch style field applied by apply_switch_off_color.",
-    ),
-    (
-        "SwitchOnColor",
-        "A Switch style field applied by apply_switch_on_color.",
-    ),
-    (
-        "IconPath",
-        "An Icon vector path applied by apply_icon_path.",
-    ),
-    (
-        "ImageCompositeMode",
-        "An Image composite mode applied by apply_image_composite_mode.",
-    ),
 ];
+
+// `ui!` writes these route-generic fields without a `prop` type.
+pub(super) const TYPED_FIELD_PROPS: &[&str] = &["Page", "PageTransition"];

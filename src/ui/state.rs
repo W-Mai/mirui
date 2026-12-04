@@ -249,6 +249,11 @@ fn swap_markers(
     }
 }
 
+crate::types::wire_mirror!(UserState = mirui_schema::state::UserState { Disabled, Errored });
+crate::types::wire_mirror!(
+    InteractionState = mirui_schema::state::InteractionState { Hovered, Pressed }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -2,6 +2,7 @@
 
 use crate::render::path::Path;
 use mirui_macros::path;
+use mirui_schema::icon::IconId;
 
 #[derive(Clone, Copy, Debug)]
 pub struct IconAsset {
@@ -86,39 +87,45 @@ pub const ICON_STOP: IconAsset = IconAsset::new(&STOP_PATH);
 pub const ICON_CIRCLE: IconAsset = IconAsset::new(&CIRCLE_PATH);
 pub const ICON_SQUARE: IconAsset = IconAsset::new(&SQUARE_PATH);
 
+impl From<IconId> for IconAsset {
+    fn from(id: IconId) -> Self {
+        match id {
+            IconId::Home => ICON_HOME,
+            IconId::Check => ICON_CHECK,
+            IconId::Cross => ICON_CROSS,
+            IconId::Plus => ICON_PLUS,
+            IconId::Minus => ICON_MINUS,
+            IconId::ArrowRight => ICON_ARROW_RIGHT,
+            IconId::ArrowLeft => ICON_ARROW_LEFT,
+            IconId::ArrowUp => ICON_ARROW_UP,
+            IconId::ArrowDown => ICON_ARROW_DOWN,
+            IconId::ChevronRight => ICON_CHEVRON_RIGHT,
+            IconId::ChevronLeft => ICON_CHEVRON_LEFT,
+            IconId::ChevronUp => ICON_CHEVRON_UP,
+            IconId::ChevronDown => ICON_CHEVRON_DOWN,
+            IconId::Star => ICON_STAR,
+            IconId::Heart => ICON_HEART,
+            IconId::Play => ICON_PLAY,
+            IconId::Pause => ICON_PAUSE,
+            IconId::Stop => ICON_STOP,
+            IconId::Circle => ICON_CIRCLE,
+            IconId::Square => ICON_SQUARE,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::render::path::PathCmd;
 
-    fn all_icons() -> [IconAsset; 20] {
-        [
-            ICON_HOME,
-            ICON_CHECK,
-            ICON_CROSS,
-            ICON_PLUS,
-            ICON_MINUS,
-            ICON_ARROW_RIGHT,
-            ICON_ARROW_LEFT,
-            ICON_ARROW_UP,
-            ICON_ARROW_DOWN,
-            ICON_CHEVRON_RIGHT,
-            ICON_CHEVRON_LEFT,
-            ICON_CHEVRON_UP,
-            ICON_CHEVRON_DOWN,
-            ICON_STAR,
-            ICON_HEART,
-            ICON_PLAY,
-            ICON_PAUSE,
-            ICON_STOP,
-            ICON_CIRCLE,
-            ICON_SQUARE,
-        ]
+    fn all_icons() -> impl Iterator<Item = IconAsset> {
+        IconId::ALL.iter().copied().map(IconAsset::from)
     }
 
     #[test]
     fn icon_set_has_twenty_icons() {
-        assert_eq!(all_icons().len(), 20);
+        assert_eq!(all_icons().count(), 20);
     }
 
     #[test]
@@ -130,7 +137,7 @@ mod tests {
 
     #[test]
     fn every_icon_starts_with_moveto_and_is_closed() {
-        for (i, icon) in all_icons().iter().enumerate() {
+        for (i, icon) in all_icons().enumerate() {
             let icon = icon.path();
             assert!(!icon.cmds.is_empty(), "icon {i} empty");
             assert!(

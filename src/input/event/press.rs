@@ -304,5 +304,15 @@ impl PressObserver {
     }
 }
 
+crate::types::wire_mirror!(
+    PressCancelReason = mirui_schema::state::PressCancelReason {
+        Scroll,
+        Gesture,
+        Platform,
+        Suspended,
+        Unavailable
+    }
+);
+
 #[cfg(test)]
 mod tests;

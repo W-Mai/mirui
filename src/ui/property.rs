@@ -301,6 +301,145 @@ pub mod prop {
     pub struct LazyListItems;
     pub struct LazyListExtent;
 
+    pub struct TabBarCount;
+    pub struct TabBarSelected;
+    pub struct TabBarIndicatorColor;
+    pub struct TabBarIndicatorHeight;
+    pub struct SliderMin;
+    pub struct SliderMax;
+    pub struct SliderTrackColor;
+    pub struct SliderFillColor;
+    pub struct SliderThumbColor;
+    pub struct CheckboxUncheckedColor;
+    pub struct CheckboxCheckedColor;
+    pub struct SwitchOffColor;
+    pub struct SwitchOnColor;
+    pub struct IconPath;
+    pub struct ImageCompositeMode;
+
+    macro_rules! component_field_property {
+        ($name:ident, $comp:ident, $field:ident, $ty:ty) => {
+            impl Property for $name {
+                type Value = $ty;
+
+                fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+                    use crate::ui::widgets::$comp;
+                    if world
+                        .get::<$comp>(entity)
+                        .is_none_or(|component| component.$field == value)
+                    {
+                        return PropertyChange::Unchanged;
+                    }
+                    let Some(component) = world.get_mut::<$comp>(entity) else {
+                        return PropertyChange::Unchanged;
+                    };
+                    component.$field = value;
+                    PropertyChange::Visual
+                }
+            }
+        };
+    }
+
+    component_field_property!(TabBarIndicatorColor, TabBar, indicator_color, ThemedColor);
+    component_field_property!(TabBarIndicatorHeight, TabBar, indicator_height, Fixed);
+    component_field_property!(SliderTrackColor, Slider, track_color, ThemedColor);
+    component_field_property!(SliderFillColor, Slider, fill_color, ThemedColor);
+    component_field_property!(SliderThumbColor, Slider, thumb_color, ThemedColor);
+    component_field_property!(
+        CheckboxUncheckedColor,
+        Checkbox,
+        unchecked_color,
+        ThemedColor
+    );
+    component_field_property!(CheckboxCheckedColor, Checkbox, checked_color, ThemedColor);
+    component_field_property!(SwitchOffColor, Switch, off_color, ThemedColor);
+    component_field_property!(SwitchOnColor, Switch, on_color, ThemedColor);
+    component_field_property!(
+        ImageCompositeMode,
+        Image,
+        composite,
+        crate::render::command::CompositeMode
+    );
+
+    /// Keeps `selected` inside the new tab range.
+    impl Property for TabBarCount {
+        type Value = u8;
+
+        fn apply(world: &mut World, entity: Entity, count: u8) -> PropertyChange {
+            let Some(tabs) = world.get_mut::<crate::ui::widgets::TabBar>(entity) else {
+                return PropertyChange::Unchanged;
+            };
+            let selected = tabs.selected.min(count.saturating_sub(1));
+            if tabs.count == count && tabs.selected == selected {
+                return PropertyChange::Unchanged;
+            }
+            tabs.count = count;
+            tabs.selected = selected;
+            PropertyChange::Visual
+        }
+    }
+
+    impl Property for TabBarSelected {
+        type Value = u8;
+
+        fn apply(world: &mut World, entity: Entity, value: u8) -> PropertyChange {
+            let Some(tabs) = world.get_mut::<crate::ui::widgets::TabBar>(entity) else {
+                return PropertyChange::Unchanged;
+            };
+            let selected = value.min(tabs.count.saturating_sub(1));
+            if tabs.selected == selected {
+                return PropertyChange::Unchanged;
+            }
+            tabs.selected = selected;
+            PropertyChange::Visual
+        }
+    }
+
+    macro_rules! slider_bound_property {
+        ($name:ident, $field:ident, $other:ident) => {
+            /// Keeps `value` inside the new range.
+            impl Property for $name {
+                type Value = Fixed;
+
+                fn apply(world: &mut World, entity: Entity, bound: Fixed) -> PropertyChange {
+                    let Some(slider) = world.get_mut::<crate::ui::widgets::Slider>(entity) else {
+                        return PropertyChange::Unchanged;
+                    };
+                    let value = slider
+                        .value
+                        .clamp(bound.min(slider.$other), bound.max(slider.$other));
+                    if slider.$field == bound && slider.value == value {
+                        return PropertyChange::Unchanged;
+                    }
+                    slider.$field = bound;
+                    slider.value = value;
+                    PropertyChange::Visual
+                }
+            }
+        };
+    }
+
+    slider_bound_property!(SliderMin, min, max);
+    slider_bound_property!(SliderMax, max, min);
+
+    impl Property for IconPath {
+        type Value = crate::render::path::Path;
+
+        fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            if world
+                .get::<crate::ui::widgets::Icon>(entity)
+                .is_none_or(|icon| icon.path == value)
+            {
+                return PropertyChange::Unchanged;
+            }
+            let Some(icon) = world.get_mut::<crate::ui::widgets::Icon>(entity) else {
+                return PropertyChange::Unchanged;
+            };
+            icon.path = value;
+            PropertyChange::Visual
+        }
+    }
+
     impl Property for LazyListItems {
         type Value = crate::ui::widgets::ListItems;
         fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
@@ -755,6 +894,7 @@ pub mod prop {
 /// Used by dynamic runtimes (`mirvm`) to apply property updates in O(1) without
 /// string lookup or heap allocations.
 pub mod schema_dispatch {
+    use mirui_schema::font::BuiltinFontToken;
     use mirui_schema::prop::PropId;
 
     use super::{Property, PropertyChange, apply_text_str, apply_to_world, prop};
@@ -982,12 +1122,13 @@ pub mod schema_dispatch {
         };
         if let Some(existing) = current.font_stack.as_ref()
             && existing.fallbacks().is_empty()
-            && match (token, existing.primary()) {
-                ("default", crate::render::font::FontToken::Default) => true,
-                ("heading", crate::render::font::FontToken::Heading) => true,
-                ("mono", crate::render::font::FontToken::Mono) => true,
-                (other, crate::render::font::FontToken::Custom(name)) => name.as_ref() == other,
-                _ => false,
+            && match existing.primary() {
+                crate::render::font::FontToken::Custom(name) => {
+                    BuiltinFontToken::from_token(token).is_none() && name.as_ref() == token
+                }
+                builtin => {
+                    BuiltinFontToken::try_from(builtin).ok() == BuiltinFontToken::from_token(token)
+                }
             }
         {
             return Ok(PropertyChange::Unchanged);
@@ -1006,11 +1147,9 @@ pub mod schema_dispatch {
     #[doc(hidden)]
     pub fn decode_font_family(token: &str) -> crate::render::font::FontStack {
         use crate::render::font::{FontStack, FontToken};
-        let token = match token {
-            "default" => FontToken::Default,
-            "heading" => FontToken::Heading,
-            "mono" => FontToken::Mono,
-            other => FontToken::dynamic(alloc::string::String::from(other)),
+        let token = match BuiltinFontToken::from_token(token) {
+            Some(builtin) => builtin.into(),
+            None => FontToken::dynamic(alloc::string::String::from(token)),
         };
         FontStack::new(token)
     }
@@ -1045,17 +1184,7 @@ pub mod schema_dispatch {
         Ok(PropertyChange::Layout)
     }
     fn parse_ease(name: &str) -> Option<&'static crate::anim::Easing> {
-        use crate::anim::ease;
-        match name {
-            "linear" => Some(&ease::LINEAR),
-            "in_quad" | "ease_in_quad" => Some(&ease::IN_QUAD),
-            "out_quad" | "ease_out_quad" => Some(&ease::OUT_QUAD),
-            "in_out_quad" | "ease_in_out_quad" => Some(&ease::IN_OUT_QUAD),
-            "in_cubic" | "ease_in_cubic" => Some(&ease::IN_CUBIC),
-            "out_cubic" | "ease_out_cubic" => Some(&ease::OUT_CUBIC),
-            "in_out_cubic" | "ease_in_out_cubic" => Some(&ease::IN_OUT_CUBIC),
-            _ => None,
-        }
+        mirui_schema::anim::ease_by_short_name(name).map(crate::anim::wire_easing)
     }
 
     fn parse_transition_fields(
@@ -1409,17 +1538,13 @@ pub mod schema_dispatch {
                 prop: PropId::AlignItems,
             });
         };
-        let align = match raw {
-            0 => AlignItems::FlexStart,
-            1 => AlignItems::FlexEnd,
-            2 => AlignItems::Center,
-            3 => AlignItems::Stretch,
-            _ => {
-                return Err(PropDispatchError::TypeMismatch {
-                    prop: PropId::AlignItems,
-                });
-            }
-        };
+        let align: AlignItems = u8::try_from(raw)
+            .ok()
+            .and_then(mirui_schema::layout::AlignItems::from_u8)
+            .ok_or(PropDispatchError::TypeMismatch {
+                prop: PropId::AlignItems,
+            })?
+            .into();
         if !world
             .get::<crate::ui::Style>(entity)
             .is_some_and(|style| style.layout.align != align)
@@ -1448,19 +1573,13 @@ pub mod schema_dispatch {
                 prop: PropId::JustifyContent,
             });
         };
-        let justify = match raw {
-            0 => JustifyContent::FlexStart,
-            1 => JustifyContent::FlexEnd,
-            2 => JustifyContent::Center,
-            3 => JustifyContent::SpaceBetween,
-            4 => JustifyContent::SpaceAround,
-            5 => JustifyContent::SpaceEvenly,
-            _ => {
-                return Err(PropDispatchError::TypeMismatch {
-                    prop: PropId::JustifyContent,
-                });
-            }
-        };
+        let justify: JustifyContent = u8::try_from(raw)
+            .ok()
+            .and_then(mirui_schema::layout::JustifyContent::from_u8)
+            .ok_or(PropDispatchError::TypeMismatch {
+                prop: PropId::JustifyContent,
+            })?
+            .into();
         if !world
             .get::<crate::ui::Style>(entity)
             .is_some_and(|style| style.layout.justify != justify)
@@ -1504,206 +1623,79 @@ pub mod schema_dispatch {
 
     prop_fn!(apply_origin, Origin, prop::Origin, Origin);
 
-    macro_rules! widget_field_prop {
-        ($fn_name:ident, $prop_id:ident, $comp:ty, $field:ident, $variant:ident, |$v:ident| $conv:expr) => {
-            fn $fn_name(
-                world: &mut World,
-                entity: Entity,
-                value: DynamicPropValue<'_>,
-            ) -> Result<PropertyChange, PropDispatchError> {
-                let DynamicPropValue::$variant($v) = value else {
-                    return Err(PropDispatchError::TypeMismatch {
-                        prop: PropId::$prop_id,
-                    });
-                };
-                let next = $conv;
-                if !world.get::<$comp>(entity).is_some_and(|c| c.$field != next) {
-                    return Ok(PropertyChange::Unchanged);
-                }
-                let Some(comp) = world.get_mut::<$comp>(entity) else {
-                    return Ok(PropertyChange::Unchanged);
-                };
-                comp.$field = next;
-                super::invalidate_for_change(world, entity, PropertyChange::Visual);
-                Ok(PropertyChange::Visual)
-            }
-        };
+    fn narrow_u8(raw: u32) -> u8 {
+        raw.min(u32::from(u8::MAX)) as u8
     }
 
-    fn apply_tab_bar_count(
-        world: &mut World,
-        entity: Entity,
-        value: DynamicPropValue<'_>,
-    ) -> Result<PropertyChange, PropDispatchError> {
-        let DynamicPropValue::U32(raw) = value else {
-            return Err(PropDispatchError::TypeMismatch {
-                prop: PropId::TabBarCount,
-            });
-        };
-        let next = raw.min(u32::from(u8::MAX)) as u8;
-        let Some(comp) = world.get_mut::<crate::ui::widgets::TabBar>(entity) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        let next_selected = if next == 0 {
-            0
-        } else {
-            comp.selected.min(next - 1)
-        };
-        if comp.count == next && comp.selected == next_selected {
-            return Ok(PropertyChange::Unchanged);
-        }
-        comp.count = next;
-        comp.selected = next_selected;
-        super::invalidate_for_change(world, entity, PropertyChange::Visual);
-        Ok(PropertyChange::Visual)
-    }
-
-    fn apply_tab_bar_selected(
-        world: &mut World,
-        entity: Entity,
-        value: DynamicPropValue<'_>,
-    ) -> Result<PropertyChange, PropDispatchError> {
-        let DynamicPropValue::U32(raw) = value else {
-            return Err(PropDispatchError::TypeMismatch {
-                prop: PropId::TabBarSelected,
-            });
-        };
-        let requested = raw.min(u32::from(u8::MAX)) as u8;
-        let Some(comp) = world.get_mut::<crate::ui::widgets::TabBar>(entity) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        let next = if comp.count == 0 {
-            0
-        } else {
-            requested.min(comp.count - 1)
-        };
-        if comp.selected == next {
-            return Ok(PropertyChange::Unchanged);
-        }
-        comp.selected = next;
-        super::invalidate_for_change(world, entity, PropertyChange::Visual);
-        Ok(PropertyChange::Visual)
-    }
-    widget_field_prop!(
+    prop_fn!(
+        apply_tab_bar_count,
+        TabBarCount,
+        prop::TabBarCount,
+        U32,
+        |v| narrow_u8(v)
+    );
+    prop_fn!(
+        apply_tab_bar_selected,
+        TabBarSelected,
+        prop::TabBarSelected,
+        U32,
+        |v| narrow_u8(v)
+    );
+    prop_fn!(
         apply_tab_bar_indicator_color,
         TabBarIndicatorColor,
-        crate::ui::widgets::TabBar,
-        indicator_color,
-        ThemedColor,
-        |v| v
+        prop::TabBarIndicatorColor,
+        ThemedColor
     );
-    widget_field_prop!(
+    prop_fn!(
         apply_tab_bar_indicator_height,
         TabBarIndicatorHeight,
-        crate::ui::widgets::TabBar,
-        indicator_height,
-        Fixed,
-        |v| v
+        prop::TabBarIndicatorHeight,
+        Fixed
     );
-    fn apply_slider_min(
-        world: &mut World,
-        entity: Entity,
-        value: DynamicPropValue<'_>,
-    ) -> Result<PropertyChange, PropDispatchError> {
-        let DynamicPropValue::Fixed(next) = value else {
-            return Err(PropDispatchError::TypeMismatch {
-                prop: PropId::SliderMin,
-            });
-        };
-        let Some(comp) = world.get_mut::<crate::ui::widgets::Slider>(entity) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        let lower = next.min(comp.max);
-        let upper = next.max(comp.max);
-        let clamped_val = comp.value.clamp(lower, upper);
-        if comp.min == next && comp.value == clamped_val {
-            return Ok(PropertyChange::Unchanged);
-        }
-        comp.min = next;
-        comp.value = clamped_val;
-        super::invalidate_for_change(world, entity, PropertyChange::Visual);
-        Ok(PropertyChange::Visual)
-    }
-
-    fn apply_slider_max(
-        world: &mut World,
-        entity: Entity,
-        value: DynamicPropValue<'_>,
-    ) -> Result<PropertyChange, PropDispatchError> {
-        let DynamicPropValue::Fixed(next) = value else {
-            return Err(PropDispatchError::TypeMismatch {
-                prop: PropId::SliderMax,
-            });
-        };
-        let Some(comp) = world.get_mut::<crate::ui::widgets::Slider>(entity) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        let lower = comp.min.min(next);
-        let upper = comp.min.max(next);
-        let clamped_val = comp.value.clamp(lower, upper);
-        if comp.max == next && comp.value == clamped_val {
-            return Ok(PropertyChange::Unchanged);
-        }
-        comp.max = next;
-        comp.value = clamped_val;
-        super::invalidate_for_change(world, entity, PropertyChange::Visual);
-        Ok(PropertyChange::Visual)
-    }
-    widget_field_prop!(
+    prop_fn!(apply_slider_min, SliderMin, prop::SliderMin, Fixed);
+    prop_fn!(apply_slider_max, SliderMax, prop::SliderMax, Fixed);
+    prop_fn!(
         apply_slider_track_color,
         SliderTrackColor,
-        crate::ui::widgets::Slider,
-        track_color,
-        ThemedColor,
-        |v| v
+        prop::SliderTrackColor,
+        ThemedColor
     );
-    widget_field_prop!(
+    prop_fn!(
         apply_slider_fill_color,
         SliderFillColor,
-        crate::ui::widgets::Slider,
-        fill_color,
-        ThemedColor,
-        |v| v
+        prop::SliderFillColor,
+        ThemedColor
     );
-    widget_field_prop!(
+    prop_fn!(
         apply_slider_thumb_color,
         SliderThumbColor,
-        crate::ui::widgets::Slider,
-        thumb_color,
-        ThemedColor,
-        |v| v
+        prop::SliderThumbColor,
+        ThemedColor
     );
-    widget_field_prop!(
+    prop_fn!(
         apply_checkbox_unchecked_color,
         CheckboxUncheckedColor,
-        crate::ui::widgets::Checkbox,
-        unchecked_color,
-        ThemedColor,
-        |v| v
+        prop::CheckboxUncheckedColor,
+        ThemedColor
     );
-    widget_field_prop!(
+    prop_fn!(
         apply_checkbox_checked_color,
         CheckboxCheckedColor,
-        crate::ui::widgets::Checkbox,
-        checked_color,
-        ThemedColor,
-        |v| v
+        prop::CheckboxCheckedColor,
+        ThemedColor
     );
-    widget_field_prop!(
+    prop_fn!(
         apply_switch_off_color,
         SwitchOffColor,
-        crate::ui::widgets::Switch,
-        off_color,
-        ThemedColor,
-        |v| v
+        prop::SwitchOffColor,
+        ThemedColor
     );
-    widget_field_prop!(
+    prop_fn!(
         apply_switch_on_color,
         SwitchOnColor,
-        crate::ui::widgets::Switch,
-        on_color,
-        ThemedColor,
-        |v| v
+        prop::SwitchOnColor,
+        ThemedColor
     );
 
     fn apply_icon_path(
@@ -1711,48 +1703,16 @@ pub mod schema_dispatch {
         entity: Entity,
         value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        use crate::ui::icons::*;
+        let mismatch = PropDispatchError::TypeMismatch {
+            prop: PropId::IconPath,
+        };
         let DynamicPropValue::Str(name) = value else {
-            return Err(PropDispatchError::TypeMismatch {
-                prop: PropId::IconPath,
-            });
+            return Err(mismatch);
         };
-        let asset = match name {
-            "home" | "ICON_HOME" => ICON_HOME,
-            "check" | "ICON_CHECK" => ICON_CHECK,
-            "cross" | "ICON_CROSS" => ICON_CROSS,
-            "plus" | "ICON_PLUS" => ICON_PLUS,
-            "minus" | "ICON_MINUS" => ICON_MINUS,
-            "arrow_right" | "ICON_ARROW_RIGHT" => ICON_ARROW_RIGHT,
-            "arrow_left" | "ICON_ARROW_LEFT" => ICON_ARROW_LEFT,
-            "arrow_up" | "ICON_ARROW_UP" => ICON_ARROW_UP,
-            "arrow_down" | "ICON_ARROW_DOWN" => ICON_ARROW_DOWN,
-            "chevron_right" | "ICON_CHEVRON_RIGHT" => ICON_CHEVRON_RIGHT,
-            "chevron_left" | "ICON_CHEVRON_LEFT" => ICON_CHEVRON_LEFT,
-            "chevron_up" | "ICON_CHEVRON_UP" => ICON_CHEVRON_UP,
-            "chevron_down" | "ICON_CHEVRON_DOWN" => ICON_CHEVRON_DOWN,
-            "star" | "ICON_STAR" => ICON_STAR,
-            "heart" | "ICON_HEART" => ICON_HEART,
-            "play" | "ICON_PLAY" => ICON_PLAY,
-            "pause" | "ICON_PAUSE" => ICON_PAUSE,
-            "stop" | "ICON_STOP" => ICON_STOP,
-            "circle" | "ICON_CIRCLE" => ICON_CIRCLE,
-            "square" | "ICON_SQUARE" => ICON_SQUARE,
-            _ => {
-                return Err(PropDispatchError::TypeMismatch {
-                    prop: PropId::IconPath,
-                });
-            }
-        };
-        let Some(icon) = world.get_mut::<crate::ui::widgets::Icon>(entity) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        if &icon.path == asset.path() {
-            return Ok(PropertyChange::Unchanged);
-        }
-        icon.path = asset.into();
-        super::invalidate_for_change(world, entity, PropertyChange::Visual);
-        Ok(PropertyChange::Visual)
+        let asset = mirui_schema::icon::icon_by_name(name)
+            .map(crate::ui::icons::IconAsset::from)
+            .ok_or(mismatch)?;
+        Ok(apply_typed::<prop::IconPath>(world, entity, asset.into()))
     }
 
     fn apply_image_composite_mode(
@@ -1760,38 +1720,21 @@ pub mod schema_dispatch {
         entity: Entity,
         value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        use crate::render::command::CompositeMode;
+        let mismatch = PropDispatchError::TypeMismatch {
+            prop: PropId::ImageCompositeMode,
+        };
         let DynamicPropValue::U32(raw) = value else {
-            return Err(PropDispatchError::TypeMismatch {
-                prop: PropId::ImageCompositeMode,
-            });
+            return Err(mismatch);
         };
-        let mode = match raw {
-            0 => CompositeMode::SourceOver,
-            1 => CompositeMode::Add,
-            2 => CompositeMode::Screen,
-            3 => CompositeMode::Multiply,
-            4 => CompositeMode::Darken,
-            5 => CompositeMode::Lighten,
-            6 => CompositeMode::Difference,
-            _ => {
-                return Err(PropDispatchError::TypeMismatch {
-                    prop: PropId::ImageCompositeMode,
-                });
-            }
-        };
-        if !world
-            .get::<crate::ui::widgets::Image>(entity)
-            .is_some_and(|img| img.composite != mode)
-        {
-            return Ok(PropertyChange::Unchanged);
-        }
-        let Some(img) = world.get_mut::<crate::ui::widgets::Image>(entity) else {
-            return Ok(PropertyChange::Unchanged);
-        };
-        img.composite = mode;
-        super::invalidate_for_change(world, entity, PropertyChange::Visual);
-        Ok(PropertyChange::Visual)
+        let mode = u8::try_from(raw)
+            .ok()
+            .and_then(mirui_schema::render::CompositeMode::from_u8)
+            .ok_or(mismatch)?;
+        Ok(apply_typed::<prop::ImageCompositeMode>(
+            world,
+            entity,
+            mode.into(),
+        ))
     }
 
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
@@ -1884,6 +1827,87 @@ mod tests {
     use crate::ui::dirty::{Dirty, VisualDirty};
     use crate::ui::widgets::{Button, Checkbox, ParagraphStyle, ProgressBar, Slider, Switch, Text};
     use crate::ui::{Children, Parent, Widget};
+
+    #[test]
+    fn every_bindable_schema_property_has_a_native_property() {
+        macro_rules! native {
+            ($($name:ident),+ $(,)?) => {{
+                fn assert_property<P: Property>() {}
+                $(assert_property::<prop::$name>();)+
+                [$(stringify!($name)),+]
+            }};
+        }
+        let native = native![
+            TextContent,
+            ImageSource,
+            Visible,
+            RenderKey,
+            Transform,
+            ScrollOffset,
+            TextPath,
+            ProgressValue,
+            SliderValue,
+            LazyListItems,
+            LazyListExtent,
+            SwitchOn,
+            CheckboxChecked,
+            BackgroundColor,
+            BorderColor,
+            BorderWidth,
+            TextColor,
+            FontSize,
+            Direction,
+            Padding,
+            RowGap,
+            ColumnGap,
+            Width,
+            MinWidth,
+            MaxWidth,
+            Height,
+            MinHeight,
+            MaxHeight,
+            Left,
+            Top,
+            Paragraph,
+            ButtonNormalColor,
+            Class,
+            BorderRadius,
+            TranslateX,
+            TranslateY,
+            ScaleX,
+            ScaleY,
+            RotateDeg,
+            Opacity,
+            Origin,
+            TabBarCount,
+            TabBarSelected,
+            TabBarIndicatorColor,
+            TabBarIndicatorHeight,
+            SliderMin,
+            SliderMax,
+            SliderTrackColor,
+            SliderFillColor,
+            SliderThumbColor,
+            CheckboxUncheckedColor,
+            CheckboxCheckedColor,
+            SwitchOffColor,
+            SwitchOnColor,
+            IconPath,
+            ImageCompositeMode,
+        ];
+        // `ui!` writes these fields directly because their widgets are generic over the route.
+        let typed_field = ["Page", "PageTransition"];
+        for desc in mirui_schema::prop::BUILTIN_PROPS {
+            if desc.supports_reactive || desc.supports_responsive {
+                assert!(
+                    native.contains(&desc.rust_name) || typed_field.contains(&desc.rust_name),
+                    "`ui!` binds `{}` through `prop::{}`, which is not declared",
+                    desc.attr_name,
+                    desc.rust_name
+                );
+            }
+        }
+    }
 
     #[test]
     fn scroll_offset_property_preserves_fractional_axes_and_visual_only_invalidation() {

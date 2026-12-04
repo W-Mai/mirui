@@ -277,3 +277,27 @@ impl LayoutNode {
         self.intrinsic_height = Some(height);
     }
 }
+
+crate::types::wire_mirror!(
+    FlexDirection = mirui_schema::layout::FlexDirection { Row, Column, Stack }
+);
+crate::types::wire_mirror!(FlexWrap = mirui_schema::layout::FlexWrap { NoWrap, Wrap });
+crate::types::wire_mirror!(
+    JustifyContent = mirui_schema::layout::JustifyContent {
+        FlexStart,
+        FlexEnd,
+        Center,
+        SpaceBetween,
+        SpaceAround,
+        SpaceEvenly
+    }
+);
+crate::types::wire_mirror!(
+    AlignItems = mirui_schema::layout::AlignItems {
+        FlexStart,
+        FlexEnd,
+        Center,
+        Stretch
+    }
+);
+crate::types::wire_mirror!(Position = mirui_schema::layout::Position { Flex, Absolute });

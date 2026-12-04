@@ -142,5 +142,12 @@ pub struct FocusState {
     pub focused: Option<Entity>,
 }
 
+crate::types::wire_mirror!(
+    PointerFocus = mirui_schema::input::PointerFocus {
+        Automatic,
+        Preserve
+    }
+);
+
 #[cfg(test)]
 mod tests;

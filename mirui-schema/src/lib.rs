@@ -14,9 +14,18 @@ pub mod ecs;
 pub mod enchant;
 pub mod event;
 pub mod extension;
+pub mod font;
+pub mod icon;
+pub mod input;
+pub mod key;
+pub mod layout;
 pub mod prop;
+pub mod render;
+pub mod state;
 pub mod style;
+pub mod system;
 pub mod widget;
+mod wire;
 
 /// Major schema wire version embedded in compiled bytecode module headers.
 pub const SCHEMA_ABI_VERSION: u16 = 1;

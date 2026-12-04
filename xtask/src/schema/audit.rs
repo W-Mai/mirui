@@ -6,12 +6,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mirui_schema::{
-    anim::ANIM_SLOTS,
+    anim::{ANIM_SLOTS, PlayMode},
+    color::BUILTIN_COLOR_TOKENS,
     ecs::{BUILTIN_ECS_COMPS, BUILTIN_ECS_RESOURCES, EcsFieldKind},
     enchant::BUILTIN_ENCHANTS,
     event::BUILTIN_EVENTS,
+    font::BuiltinFontToken,
+    icon::IconId,
+    input::{PointerFocus, ScrollAxis, TouchAction},
+    layout::{AlignItems, FlexDirection, FlexWrap, JustifyContent, Position},
     prop::BUILTIN_PROPS,
+    render::CompositeMode,
+    state::{InteractionState, MotionPolicy, PressCancelReason, ScrollEndReason, UserState},
     style::{STYLE_FIELDS, StyleTarget},
+    system::SystemSlot,
     widget::{BUILTIN_WIDGETS, RESERVED_LAYOUT_NAMES, WidgetKind},
 };
 use syn::parse::{ParseStream, Parser};
@@ -60,24 +68,8 @@ fn enum_variants(path: &Path, name: &str, skip: Option<&str>) -> AuditResult<Vec
         .collect()
 }
 
-// These prefixes preserve existing wire order when the source uses a different
+// This prefix preserves existing wire order when the source uses a different
 // declaration order. New source entries append in declaration order.
-const COLOR_WIRE_PREFIX: &[&str] = &[
-    "Surface",
-    "SurfaceVariant",
-    "OnSurface",
-    "OnSurfaceVariant",
-    "Primary",
-    "OnPrimary",
-    "Secondary",
-    "OnSecondary",
-    "Tertiary",
-    "OnTertiary",
-    "Success",
-    "Error",
-    "Outline",
-    "Shadow",
-];
 const EASE_WIRE_PREFIX: &[&str] = &[
     "LINEAR",
     "IN",
@@ -124,8 +116,7 @@ fn ease_variant(name: &str) -> String {
     variant
 }
 
-pub fn mirrors(root: &Path) -> AuditResult<[(&'static str, String); 3]> {
-    let colors = enum_variants(&root.join("src/ui/theme.rs"), "ColorToken", Some("Custom"))?;
+pub fn mirrors(root: &Path) -> AuditResult<[(&'static str, String); 2]> {
     let eases = parse(&root.join("src/anim/ease.rs"))?
         .items
         .into_iter()
@@ -145,19 +136,6 @@ pub fn mirrors(root: &Path) -> AuditResult<[(&'static str, String); 3]> {
         None,
     )?;
     Ok([
-        (
-            "color.rs",
-            render(
-                "Built-in theme colour token identifiers.",
-                "ColorTokenId",
-                "BUILTIN_COLOR_TOKENS",
-                wire_order(colors, COLOR_WIRE_PREFIX, "ColorToken")?
-                    .into_iter()
-                    .map(|name| (name.clone(), name)),
-                "u16",
-                Some("color_token"),
-            ),
-        ),
         (
             "ease.rs",
             render(
@@ -495,6 +473,19 @@ pub fn classify(root: &Path) -> AuditResult<Vec<String>> {
     audit_styles(&core, &mut findings);
     audit_layouts(&mut findings);
     audit_anim_slots(root, &mut findings)?;
+    audit_wire_enums(root, &mut findings)?;
+    audit_named_sets(root, &mut findings)?;
+    for desc in BUILTIN_PROPS {
+        if (desc.supports_reactive || desc.supports_responsive)
+            && !core.props.contains(desc.rust_name)
+            && !TYPED_FIELD_PROPS.contains(&desc.rust_name)
+        {
+            findings.push(format!(
+                "Schema property `{}` supports binding but `ui::property::prop` does not declare it.",
+                desc.rust_name
+            ));
+        }
+    }
     for (kind, actual, schema, excluded, source_less) in [
         (
             "Component",
@@ -737,6 +728,90 @@ fn audit_layouts(findings: &mut Vec<String>) {
             findings.push(format!("miril parses widget `{}` differently from its descriptor.", desc.name));
         }
     }
+}
+
+// Native enums whose declaration order is the wire code.
+fn audit_wire_enums(root: &Path, findings: &mut Vec<String>) -> AuditResult<()> {
+    macro_rules! check {
+        ($($file:literal => $name:ident),+ $(,)?) => {$({
+            let core = enum_variants(&root.join($file), stringify!($name), None)?;
+            let schema: Vec<_> = $name::ALL.iter().map(|value| value.name()).collect();
+            if core != schema {
+                findings.push(format!(
+                    "`{}` differs from its schema wire table. Core {core:?}, schema {schema:?}.",
+                    stringify!($name)
+                ));
+            }
+        })+};
+    }
+    check!(
+        "src/anim/mod.rs" => PlayMode,
+        "src/anim/property.rs" => MotionPolicy,
+        "src/ecs/system.rs" => SystemSlot,
+        "src/input/event/focus.rs" => PointerFocus,
+        "src/input/event/press.rs" => PressCancelReason,
+        "src/input/event/scroll/components.rs" => ScrollAxis,
+        "src/input/event/scroll/components.rs" => TouchAction,
+        "src/input/event/scroll/notification.rs" => ScrollEndReason,
+        "src/render/command.rs" => CompositeMode,
+        "src/ui/layout/node.rs" => AlignItems,
+        "src/ui/layout/node.rs" => FlexDirection,
+        "src/ui/layout/node.rs" => FlexWrap,
+        "src/ui/layout/node.rs" => JustifyContent,
+        "src/ui/layout/node.rs" => Position,
+        "src/ui/state.rs" => InteractionState,
+        "src/ui/state.rs" => UserState,
+    );
+    Ok(())
+}
+
+// Named sets whose wire codes come only from the schema; `Custom` carries user names.
+fn audit_named_sets(root: &Path, findings: &mut Vec<String>) -> AuditResult<()> {
+    let mut compare = |table: &str, core: Vec<String>, schema: Vec<&str>| {
+        let core: BTreeSet<_> = core.iter().map(String::as_str).collect();
+        let schema: BTreeSet<_> = schema.into_iter().collect();
+        if core != schema {
+            findings.push(format!(
+                "{table} differs from the schema. Core {core:?}, schema {schema:?}."
+            ));
+        }
+    };
+    compare(
+        "ColorToken",
+        enum_variants(&root.join("src/ui/theme.rs"), "ColorToken", Some("Custom"))?,
+        BUILTIN_COLOR_TOKENS.iter().map(|&(_, name)| name).collect(),
+    );
+    compare(
+        "FontToken",
+        enum_variants(
+            &root.join("src/render/font/mod.rs"),
+            "FontToken",
+            Some("Custom"),
+        )?,
+        BuiltinFontToken::ALL
+            .iter()
+            .map(|font| font.name())
+            .collect(),
+    );
+    let icons = parse(&root.join("src/ui/icons/mod.rs"))?
+        .items
+        .into_iter()
+        .filter_map(|item| match item {
+            Item::Const(item)
+                if public(&item.vis)
+                    && matches!(item.ty.as_ref(), Type::Path(ty) if last(&ty.path) == "IconAsset") =>
+            {
+                Some(item.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    compare(
+        "Icon set",
+        icons,
+        IconId::ALL.iter().map(|icon| icon.const_name()).collect(),
+    );
+    Ok(())
 }
 
 fn audit_anim_slots(root: &Path, findings: &mut Vec<String>) -> AuditResult<()> {

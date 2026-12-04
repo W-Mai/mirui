@@ -797,6 +797,21 @@ impl SystemScheduler {
     }
 }
 
+crate::types::wire_mirror!(
+    SystemSlot = mirui_schema::system::SystemSlot {
+        SimInput,
+        DeltaTime,
+        InteractionState,
+        Animation,
+        Timer,
+        ScrollInertia,
+        LazyList,
+        TabPages,
+        Normal,
+        PreRender
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

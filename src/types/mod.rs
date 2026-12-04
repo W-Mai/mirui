@@ -5,6 +5,9 @@ mod physical_rect;
 pub mod transform;
 pub mod transform_3d;
 pub mod viewport;
+mod wire_mirror;
+
+pub(crate) use wire_mirror::wire_mirror;
 
 pub use dimension::{DimPoint, Dimension};
 pub use fixed::{Fixed, Fixed64};

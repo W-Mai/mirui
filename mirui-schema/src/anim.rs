@@ -1,5 +1,35 @@
 //! Built-in property animation descriptors.
 
+use crate::ease::{BUILTIN_EASES, EaseId};
+use crate::wire::wire_enum;
+
+wire_enum!(PlayMode {
+    Once,
+    Loop,
+    PingPong,
+});
+
+impl PlayMode {
+    /// Bytecode operand. Zero is reserved for a motion without an explicit mode.
+    pub const fn operand(self) -> u8 {
+        self as u8 + 1
+    }
+
+    pub const fn from_operand(raw: u8) -> Option<Self> {
+        match raw.checked_sub(1) {
+            Some(raw) => Self::from_u8(raw),
+            None => None,
+        }
+    }
+}
+
+/// Resolves an easing name with or without its `ease_` prefix.
+pub fn ease_by_short_name(name: &str) -> Option<EaseId> {
+    BUILTIN_EASES.iter().find_map(|&(id, full)| {
+        (full == name || full.strip_prefix("ease_") == Some(name)).then_some(id)
+    })
+}
+
 macro_rules! anim_table {
     ($($id:ident => ($name:literal, $aliases:expr)),+ $(,)?) => {
         /// An animatable built-in widget field.

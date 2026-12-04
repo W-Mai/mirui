@@ -75,6 +75,53 @@ impl ColorToken {
     }
 }
 
+impl From<mirui_schema::color::ColorTokenId> for ColorToken {
+    fn from(token: mirui_schema::color::ColorTokenId) -> Self {
+        use mirui_schema::color::ColorTokenId as Wire;
+        match token {
+            Wire::Primary => Self::Primary,
+            Wire::OnPrimary => Self::OnPrimary,
+            Wire::Secondary => Self::Secondary,
+            Wire::OnSecondary => Self::OnSecondary,
+            Wire::Tertiary => Self::Tertiary,
+            Wire::OnTertiary => Self::OnTertiary,
+            Wire::Surface => Self::Surface,
+            Wire::OnSurface => Self::OnSurface,
+            Wire::SurfaceVariant => Self::SurfaceVariant,
+            Wire::OnSurfaceVariant => Self::OnSurfaceVariant,
+            Wire::Success => Self::Success,
+            Wire::Error => Self::Error,
+            Wire::Outline => Self::Outline,
+            Wire::Shadow => Self::Shadow,
+        }
+    }
+}
+
+/// Fails with `()` for [`ColorToken::Custom`].
+impl TryFrom<ColorToken> for mirui_schema::color::ColorTokenId {
+    type Error = ();
+
+    fn try_from(token: ColorToken) -> Result<Self, ()> {
+        match token {
+            ColorToken::Primary => Ok(Self::Primary),
+            ColorToken::OnPrimary => Ok(Self::OnPrimary),
+            ColorToken::Secondary => Ok(Self::Secondary),
+            ColorToken::OnSecondary => Ok(Self::OnSecondary),
+            ColorToken::Tertiary => Ok(Self::Tertiary),
+            ColorToken::OnTertiary => Ok(Self::OnTertiary),
+            ColorToken::Surface => Ok(Self::Surface),
+            ColorToken::OnSurface => Ok(Self::OnSurface),
+            ColorToken::SurfaceVariant => Ok(Self::SurfaceVariant),
+            ColorToken::OnSurfaceVariant => Ok(Self::OnSurfaceVariant),
+            ColorToken::Success => Ok(Self::Success),
+            ColorToken::Error => Ok(Self::Error),
+            ColorToken::Outline => Ok(Self::Outline),
+            ColorToken::Shadow => Ok(Self::Shadow),
+            ColorToken::Custom(_) => Err(()),
+        }
+    }
+}
+
 /// A colour value that's either fixed or routed through a
 /// [`ColorToken`]. Built-in widgets and `Style` carry `ThemedColor`
 /// fields so user code mixes literals and tokens freely.

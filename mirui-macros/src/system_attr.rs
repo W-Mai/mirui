@@ -1,3 +1,4 @@
+use mirui_schema::system::SystemSlot;
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
@@ -96,14 +97,18 @@ impl Parse for SystemArgs {
 }
 
 fn validate_slot(slot: &Ident) -> syn::Result<()> {
-    match slot.to_string().as_str() {
-        "SimInput" | "DeltaTime" | "InteractionState" | "Animation" | "Timer" | "ScrollInertia"
-        | "LazyList" | "TabPages" | "Normal" | "PreRender" => Ok(()),
-        _ => Err(syn::Error::new(
-            slot.span(),
-            "unknown SystemSlot; expected SimInput, DeltaTime, InteractionState, Animation, Timer, ScrollInertia, LazyList, TabPages, Normal, or PreRender",
-        )),
+    if SystemSlot::from_name(&slot.to_string()).is_some() {
+        return Ok(());
     }
+    let names: Vec<_> = SystemSlot::ALL.iter().map(|slot| slot.name()).collect();
+    let (last, rest) = names.split_last().expect("scheduling slots");
+    Err(syn::Error::new(
+        slot.span(),
+        format!(
+            "unknown SystemSlot; expected {}, or {last}",
+            rest.join(", ")
+        ),
+    ))
 }
 
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {

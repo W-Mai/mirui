@@ -238,5 +238,9 @@ fn notify<E: Event<Route = EntityNotification, Source = ScrollSource>>(
     }
 }
 
+crate::types::wire_mirror!(
+    ScrollEndReason = mirui_schema::state::ScrollEndReason { Settled, Cancelled }
+);
+
 #[cfg(test)]
 mod tests;

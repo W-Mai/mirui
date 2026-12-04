@@ -4,6 +4,7 @@
 //! both macros emit `&'static` slices usable in `const` / `static` with no
 //! runtime floating-point work.
 
+use mirui_schema::render::CompositeMode;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
@@ -168,47 +169,21 @@ struct GroupOptions {
     disjoint: bool,
 }
 
-#[derive(Clone, Copy)]
-enum BlitComposite {
-    SourceOver,
-    Add,
-    Screen,
-    Multiply,
-    Darken,
-    Lighten,
-    Difference,
+fn composite_from_ident(name: &str) -> Option<CompositeMode> {
+    CompositeMode::from_token(match name {
+        "source-over" | "sourceover" => "source_over",
+        other => other,
+    })
 }
 
-impl BlitComposite {
-    fn from_ident(name: &str) -> Option<Self> {
-        Some(match name {
-            "source_over" | "source-over" | "sourceover" => Self::SourceOver,
-            "add" => Self::Add,
-            "screen" => Self::Screen,
-            "multiply" => Self::Multiply,
-            "darken" => Self::Darken,
-            "lighten" => Self::Lighten,
-            "difference" => Self::Difference,
-            _ => return None,
-        })
-    }
-
-    fn tokens(self) -> TokenStream {
-        match self {
-            Self::SourceOver => quote!(::mirui::render::command::CompositeMode::SourceOver),
-            Self::Add => quote!(::mirui::render::command::CompositeMode::Add),
-            Self::Screen => quote!(::mirui::render::command::CompositeMode::Screen),
-            Self::Multiply => quote!(::mirui::render::command::CompositeMode::Multiply),
-            Self::Darken => quote!(::mirui::render::command::CompositeMode::Darken),
-            Self::Lighten => quote!(::mirui::render::command::CompositeMode::Lighten),
-            Self::Difference => quote!(::mirui::render::command::CompositeMode::Difference),
-        }
-    }
+fn composite_tokens(mode: CompositeMode) -> TokenStream {
+    let variant = Ident::new(mode.name(), proc_macro2::Span::call_site());
+    quote!(::mirui::render::command::CompositeMode::#variant)
 }
 
-fn parse_blit_options(input: ParseStream) -> syn::Result<(i32, BlitComposite)> {
+fn parse_blit_options(input: ParseStream) -> syn::Result<(i32, CompositeMode)> {
     let mut radius = 0;
-    let mut composite = BlitComposite::SourceOver;
+    let mut composite = CompositeMode::SourceOver;
     while !input.is_empty() && !input.peek(Token![;]) {
         if !input.peek(Ident) {
             break;
@@ -218,7 +193,7 @@ fn parse_blit_options(input: ParseStream) -> syn::Result<(i32, BlitComposite)> {
             "radius" => radius = input.parse::<Num>()?.0,
             "composite" => {
                 let mode_id: Ident = input.parse()?;
-                composite = BlitComposite::from_ident(&mode_id.to_string()).ok_or_else(|| {
+                composite = composite_from_ident(&mode_id.to_string()).ok_or_else(|| {
                     syn::Error::new(
                         mode_id.span(),
                         "unknown composite mode; expected source_over / add / screen / multiply / darken / lighten / difference",
@@ -841,7 +816,7 @@ enum SceneStmt {
         sx: i32,
         sy: i32,
         radius: i32,
-        composite: BlitComposite,
+        composite: CompositeMode,
     },
     Group {
         opts: GroupOptions,
@@ -1619,7 +1594,7 @@ fn scene_stmt_tokens(stmt: &SceneStmt) -> TokenStream {
             let pos = point(*px, *py);
             let size = point(*sx, *sy);
             let rad = fixed(*radius);
-            let comp = composite.tokens();
+            let comp = composite_tokens(*composite);
             quote! {
                 ::mirui::render::scene::SceneOp::Blit {
                     texture: ::mirui::render::scene::ResourceRef::Token(

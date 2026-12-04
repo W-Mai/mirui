@@ -122,6 +122,8 @@ pub fn with_transition<R>(transition: Transition, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+crate::types::wire_mirror!(MotionPolicy = mirui_schema::state::MotionPolicy { Normal, Reduced });
+
 #[cfg(test)]
 mod transaction_tests;
 

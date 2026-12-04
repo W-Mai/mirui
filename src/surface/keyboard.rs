@@ -1,5 +1,3 @@
-use crate::input::event::physical_key::physical_keys;
-
 macro_rules! mappings {
     ($($key:ident, $sdl:ident, $linux:ident, $text:literal;)*) => {
         #[cfg(feature = "sdl")]
@@ -59,4 +57,4 @@ macro_rules! mappings {
     };
 }
 
-physical_keys!(mappings);
+mirui_schema::for_each_physical_key!(mappings);

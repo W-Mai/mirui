@@ -197,6 +197,18 @@ impl DrawCommand<'_> {
     }
 }
 
+crate::types::wire_mirror!(
+    CompositeMode = mirui_schema::render::CompositeMode {
+        SourceOver,
+        Add,
+        Screen,
+        Multiply,
+        Darken,
+        Lighten,
+        Difference
+    }
+);
+
 #[cfg(test)]
 #[path = "../../tests/unit/render/command/composite_mode_tests.rs"]
 mod composite_mode_tests;

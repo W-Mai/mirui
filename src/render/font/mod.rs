@@ -1105,6 +1105,31 @@ impl Default for FontStack {
     }
 }
 
+impl From<mirui_schema::font::BuiltinFontToken> for FontToken {
+    fn from(token: mirui_schema::font::BuiltinFontToken) -> Self {
+        use mirui_schema::font::BuiltinFontToken as Wire;
+        match token {
+            Wire::Default => Self::Default,
+            Wire::Heading => Self::Heading,
+            Wire::Mono => Self::Mono,
+        }
+    }
+}
+
+/// Fails with `()` for [`FontToken::Custom`].
+impl TryFrom<&FontToken> for mirui_schema::font::BuiltinFontToken {
+    type Error = ();
+
+    fn try_from(token: &FontToken) -> Result<Self, ()> {
+        match token {
+            FontToken::Default => Ok(Self::Default),
+            FontToken::Heading => Ok(Self::Heading),
+            FontToken::Mono => Ok(Self::Mono),
+            FontToken::Custom(_) => Err(()),
+        }
+    }
+}
+
 impl From<FontToken> for FontStack {
     fn from(primary: FontToken) -> Self {
         Self::new(primary)
