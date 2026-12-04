@@ -121,3 +121,18 @@ fn event_declarations() {
         ("#[event]\nfn tap(m: motion!()) {}", "motion!"),
     ]);
 }
+
+#[test]
+fn install_declarations() {
+    rejects(&[
+        (
+            "#[install(once)]\nfn boot(setup: &mut Setup<'_>) {}",
+            "expected bare `export`",
+        ),
+        ("#[install]\nfn boot() {}", "expected a Setup parameter"),
+        (
+            "#[install]\nfn boot(setup: &mut Setup<'_>, c: commands!()) {}",
+            "installer captures must be values or Model bindings",
+        ),
+    ]);
+}

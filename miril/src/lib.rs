@@ -11,6 +11,7 @@ pub mod binding;
 pub mod compose;
 pub mod event;
 pub mod expr_macro;
+pub mod install;
 pub mod layout;
 pub mod model;
 pub mod module;

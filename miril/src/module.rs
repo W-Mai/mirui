@@ -10,6 +10,7 @@ use crate::animate::{AnimateArgs, reject_motion_component_alias};
 use crate::binding::BindingSpec;
 use crate::compose::{ComposeFnIr, ComposeParamIr, parse_compose_fn};
 use crate::event::{parse_event_parameters, reject_event_arguments, validate_event_signature};
+use crate::install::{parse_install_export, validate_install_captures, validate_install_signature};
 use crate::model::{ModelImplIr, ModelStructIr, parse_model_impl, parse_model_struct};
 use crate::signature::validate_role_signature;
 use crate::system::SystemArgs;
@@ -320,7 +321,9 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                 } else if let Some(attr) =
                     item_fn.attrs.iter().find(|attr| attr_is(attr, "install"))
                 {
-                    let exported = parse_bare_export(attr)?;
+                    let exported = parse_install_export(&attribute_arguments(attr))?;
+                    validate_install_signature(item_fn)?;
+                    validate_install_captures(item_fn)?;
                     let mut function = parse_compose_fn(item_fn, exported)?;
                     let Some(first) = function.params.first() else {
                         return Err(syn::Error::new_spanned(

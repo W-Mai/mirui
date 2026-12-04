@@ -1,19 +1,13 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{FnArg, Ident, ItemFn, ReturnType, parse_quote};
+use syn::{FnArg, ItemFn, ReturnType, parse_quote};
+
+use miril::install::{parse_install_capture, parse_install_export, validate_install_signature};
 
 pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
-    let exported = !attr.is_empty();
-    if exported && !syn::parse2::<Ident>(attr.clone()).is_ok_and(|arg| arg == "export") {
-        return Err(syn::Error::new_spanned(attr, "expected bare `export`"));
-    }
+    let exported = parse_install_export(&attr)?;
     let mut function: ItemFn = syn::parse2(item)?;
-    if function.sig.asyncness.is_some() || function.sig.unsafety.is_some() {
-        return Err(syn::Error::new_spanned(
-            &function.sig,
-            "installers must be synchronous and safe",
-        ));
-    }
+    validate_install_signature(&function)?;
     if exported {
         function.attrs.push(parse_quote!(#[allow(dead_code)]));
     }
@@ -40,7 +34,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
             span = proc_macro2::Span::mixed_site()
         );
         let attrs = crate::function_attrs::cfg_attrs(&parameter.attrs);
-        match miril::compose::parse_role_type(&parameter.ty)? {
+        match parse_install_capture(&parameter.ty)? {
             miril::compose::ComposeParamKind::ModelRead(ty) => {
                 *parameter.ty = parse_quote!(<#ty as ::mirui::core::model::BindType>::Shared);
                 checks.push(quote!(#(#attrs)* setup.__assert_binding(&#name);));
@@ -50,12 +44,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
                 checks.push(quote!(#(#attrs)* if let Some(model) = &#name { setup.__assert_binding(model); }));
             }
             miril::compose::ComposeParamKind::Plain(_) => {}
-            _ => {
-                return Err(syn::Error::new_spanned(
-                    &parameter.ty,
-                    "installer captures must be values or Model bindings",
-                ));
-            }
+            _ => unreachable!("captures are values or Model bindings"),
         }
         let mut captured = parameter.clone();
         captured.pat = parse_quote!(#name);
