@@ -1345,6 +1345,9 @@ pub fn lower_program_with_extensions(
     extensions: &[&'static ExtensionSchema],
 ) -> Result<LowerResult, CompileError> {
     reject_generic_helpers(program)?;
+    if let Some(number) = &program.wide_number {
+        return Err(number.error());
+    }
     Lowerer::new(extensions).lower_program(program)
 }
 

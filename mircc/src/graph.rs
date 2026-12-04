@@ -36,6 +36,9 @@ pub struct ProgramIr {
     pub events: Vec<(String, EventFnIr)>,
     pub installs: Vec<(String, InstallFnIr)>,
     pub helper_fns: Vec<(String, ItemFn)>,
+    /// The first number type outside the role lowering's 32-bit model
+    /// (see [`check_file_subset`]); only the typed pipeline accepts it.
+    pub wide_number: Option<crate::subset::WideNumber>,
 }
 
 impl ProgramIr {
@@ -101,7 +104,8 @@ pub fn load_program_str(root_name: &str, source: &str) -> Result<ProgramIr, Comp
     let file_name = format!("{root_name}.rs");
     let parsed: File =
         syn::parse_str(source).map_err(|err| parse_error(file_name.clone(), &err))?;
-    check_file_subset(&file_name, &parsed)?;
+    let number = check_file_subset(&file_name, &parsed)?;
+    program.wide_number = program.wide_number.take().or(number);
     program.files.push(file_name);
     absorb_items_with_inline_mods(&mut program, "", &parsed.items)?;
     Ok(program)
@@ -150,7 +154,8 @@ fn load_virtual_recursive(
     }
     let parsed: File =
         syn::parse_str(source).map_err(|err| parse_error(file_name.to_string(), &err))?;
-    check_file_subset(file_name, &parsed)?;
+    let number = check_file_subset(file_name, &parsed)?;
+    program.wide_number = program.wide_number.take().or(number);
     program.files.push(file_name.to_string());
 
     let ir = parse_module_items(&parsed.items)
@@ -249,7 +254,8 @@ fn load_file_recursive(
     };
     let parsed: File =
         syn::parse_str(&source).map_err(|err| parse_error(file_display.clone(), &err))?;
-    check_file_subset(&file_display, &parsed)?;
+    let number = check_file_subset(&file_display, &parsed)?;
+    program.wide_number = program.wide_number.take().or(number);
     program.files.push(file_display.clone());
 
     let ir =

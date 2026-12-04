@@ -17,32 +17,67 @@ use syn::{
 
 use crate::error::CompileError;
 
-pub fn check_file_subset(file_name: &str, file: &File) -> Result<(), CompileError> {
+/// A number type the role lowering would compute at 32 bits (`i64`,
+/// `f32`, ...); the typed pipeline computes it at its width.
+#[derive(Clone, Debug)]
+pub struct WideNumber {
+    pub file: String,
+    pub feature: &'static str,
+    pub guidance: &'static str,
+}
+
+impl WideNumber {
+    pub fn error(&self) -> CompileError {
+        CompileError::Denylist {
+            file: self.file.clone(),
+            feature: self.feature,
+            guidance: self.guidance,
+        }
+    }
+}
+
+/// Check `file` against the subset. A use of a number type only the
+/// typed pipeline computes at its width is not an error here: it comes
+/// back as `Ok(Some(..))` for the role lowering to report.
+pub fn check_file_subset(file_name: &str, file: &File) -> Result<Option<WideNumber>, CompileError> {
     let mut visitor = SubsetVisitor {
         file_name,
         error: None,
+        number: None,
     };
     visitor.visit_file(file);
     match visitor.error {
         Some(err) => Err(err),
-        None => Ok(()),
+        None => Ok(visitor.number),
     }
 }
 
 struct SubsetVisitor<'a> {
     file_name: &'a str,
     error: Option<CompileError>,
+    /// The first number type the role lowering would compute at 32 bits.
+    number: Option<WideNumber>,
 }
 
 impl<'a> SubsetVisitor<'a> {
+    fn denial(&self, span: Span, feature: &'static str, guidance: &'static str) -> WideNumber {
+        let start = span.start();
+        WideNumber {
+            file: format!("{}:{}:{}", self.file_name, start.line, start.column + 1),
+            feature,
+            guidance,
+        }
+    }
+
     fn deny(&mut self, span: Span, feature: &'static str, guidance: &'static str) {
         if self.error.is_none() {
-            let start = span.start();
-            self.error = Some(CompileError::Denylist {
-                file: format!("{}:{}:{}", self.file_name, start.line, start.column + 1),
-                feature,
-                guidance,
-            });
+            self.error = Some(self.denial(span, feature, guidance).error());
+        }
+    }
+
+    fn deny_number(&mut self, span: Span, feature: &'static str, guidance: &'static str) {
+        if self.number.is_none() {
+            self.number = Some(self.denial(span, feature, guidance));
         }
     }
 
@@ -355,8 +390,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
         {
             let (feature, guidance) =
                 unsupported_number_type(&segment.ident.to_string()).unwrap_or_default();
-            self.deny(segment.ident.span(), feature, guidance);
-            return;
+            self.deny_number(segment.ident.span(), feature, guidance);
         }
         visit::visit_path(self, node);
     }
@@ -368,8 +402,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
             _ => "",
         };
         if let Some((feature, guidance)) = unsupported_number_type(suffix) {
-            self.deny(node.span(), feature, guidance);
-            return;
+            self.deny_number(node.span(), feature, guidance);
         }
         visit::visit_lit(self, node);
     }
