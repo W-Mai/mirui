@@ -1,0 +1,63 @@
+width: 100, height: 40
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , width : Some (:: mirui :: types :: Dimension :: px (100)) , height : Some (:: mirui :: types :: Dimension :: px (40)) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+frame: (120, Dimension::percent(50)), bg_color: ColorToken::SURFACE
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , width : Some (:: mirui :: types :: Dimension :: px (120)) , height : Some (Dimension :: percent (50)) , bg_color : Some (Some (:: mirui :: ui :: theme :: ThemedColor :: Token (ColorToken :: SURFACE))) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+frame: 48, border: (Color::rgb(1, 2, 3), 2), border_radius: 6
+{ let __mirui_style_frame = :: mirui :: types :: Dimension :: px (48) ; :: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , width : Some (__mirui_style_frame) , height : Some (__mirui_style_frame) , border_color : Some (Some (:: mirui :: ui :: theme :: ThemedColor :: Raw (Color :: rgb (1 , 2 , 3)))) , border_width : Some (:: mirui :: types :: Fixed :: from_int (2)) , border_radius : Some (:: mirui :: types :: Fixed :: from_int (6)) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & []) }
+
+gap: 8, padding: (4, 8), direction: FlexDirection::Column
+{ let __mirui_style_gap = :: mirui :: types :: Dimension :: px (8) ; :: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , row_gap : Some (__mirui_style_gap) , column_gap : Some (__mirui_style_gap) , padding : Some (:: mirui :: ui :: layout :: Padding :: hv_dim (:: mirui :: types :: Dimension :: px (4) , :: mirui :: types :: Dimension :: px (8))) , direction : Some (FlexDirection :: Column) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & []) }
+
+padding: 12, align: AlignItems::Center, justify: JustifyContent::SpaceBetween
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , padding : Some (:: mirui :: ui :: layout :: Padding :: px (12)) , align : Some (AlignItems :: Center) , justify : Some (JustifyContent :: SpaceBetween) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+padding: Dimension::px(3), wrap: FlexWrap::Wrap
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , padding : Some (:: mirui :: ui :: layout :: Padding :: from_dim (Dimension :: px (3))) , wrap : Some (FlexWrap :: Wrap) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+padding: theme_padding()
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , padding : Some (theme_padding ()) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+text_color: None, bg_color: ThemedColor::Raw(Color::WHITE), border_color: some_color
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , text_color : Some (None) , bg_color : Some (Some (ThemedColor :: Raw (Color :: WHITE))) , border_color : Some (Some (:: core :: convert :: Into :: into (some_color))) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+font: FontToken::Mono, font_size: 14
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , font_stack : Some (Some (:: mirui :: render :: font :: FontStack :: new (:: core :: convert :: Into :: into (FontToken :: Mono)))) , font_size : Some (:: mirui :: ui :: FontSize :: pixels (14)) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+font_size: FontSize::pixels(20), clip_children: true
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , font_size : Some (FontSize :: pixels (20)) , clip_children : Some (true) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+font_size: size_from_theme(), grow: 1, shrink: 0.5
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , font_size : Some (:: core :: convert :: Into :: into (size_from_theme ())) , grow : Some (:: mirui :: types :: Fixed :: from_int (1)) , shrink : Some (:: mirui :: types :: Fixed :: from_f32 (0.5)) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+left: 10, top: -4, width: Dimension::percent(100)
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , left : Some (:: mirui :: types :: Dimension :: px (10)) , top : Some (:: mirui :: types :: Dimension :: from (- 4)) , width : Some (Dimension :: percent (100)) , position : Some (:: mirui :: ui :: layout :: Position :: Absolute) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+translate_x: -3, translate_y: 2.5, rotate_deg: angle, opacity: 128
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : { let mut __mirui_style_fields = :: mirui :: ui :: style :: TransformStyleFields :: EMPTY ; __mirui_style_fields . translate_x = Some (:: mirui :: types :: Fixed :: from_int (- 3)) ; __mirui_style_fields . translate_y = Some (:: mirui :: types :: Fixed :: from_f32 (2.5)) ; __mirui_style_fields . rotate_deg = Some (:: mirui :: types :: Fixed :: from (angle)) ; __mirui_style_fields . opacity = Some (128) ; __mirui_style_fields } , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+scale: 1.5, origin: TransformOrigin::CENTRE
+{ let __mirui_style_scale = :: mirui :: types :: Fixed :: from_f32 (1.5) ; :: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : { let mut __mirui_style_fields = :: mirui :: ui :: style :: TransformStyleFields :: EMPTY ; __mirui_style_fields . scale_x = Some (__mirui_style_scale) ; __mirui_style_fields . scale_y = Some (__mirui_style_scale) ; __mirui_style_fields . origin = Some (TransformOrigin :: CENTRE) ; __mirui_style_fields } , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & []) }
+
+scale: (2, Fixed::ONE), translate: (1, -1)
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : { let mut __mirui_style_fields = :: mirui :: ui :: style :: TransformStyleFields :: EMPTY ; __mirui_style_fields . scale_x = Some (:: mirui :: types :: Fixed :: from_int (2)) ; __mirui_style_fields . scale_y = Some (Fixed :: ONE) ; __mirui_style_fields . translate_x = Some (:: mirui :: types :: Fixed :: from_int (1)) ; __mirui_style_fields . translate_y = Some (:: mirui :: types :: Fixed :: from_int (- 1)) ; __mirui_style_fields } , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+
+enter: SNAPPY.fade(), exit: SNAPPY.slide_px(0, 12)
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , const { & [(:: mirui :: anim :: PresencePhase :: Enter , SNAPPY . fade ()) , (:: mirui :: anim :: PresencePhase :: Exit , SNAPPY . slide_px (0 , 12)) ,] })
+
+animate: (bg_color = SNAPPY, rotate = TWEEN), width: 4
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , width : Some (:: mirui :: types :: Dimension :: px (4)) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , const { & { let __mirui_transition_0 : :: mirui :: anim :: Transition = SNAPPY ; let __mirui_transition_1 : :: mirui :: anim :: Transition = TWEEN ; [(:: mirui :: anim :: AnimSlot :: BgColor , __mirui_transition_0) , (:: mirui :: anim :: AnimSlot :: RotateDeg , __mirui_transition_1)] } } , & [])
+
+text_align: TextAlign::Center, max_lines: 2, line_height: 18
+:: mirui :: ui :: StylePreset :: from_text_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , (((:: mirui :: ui :: widgets :: ParagraphStyle :: new ()) . with_align (TextAlign :: Center)) . with_max_lines (2)) . with_line_height (18) , & [] , & [])
+
+paragraph: ParagraphStyle::new(), overflow: TextOverflow::Ellipsis
+:: mirui :: ui :: StylePreset :: from_text_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , (ParagraphStyle :: new ()) . with_overflow (TextOverflow :: Ellipsis) , & [] , & [])
+
+normal_color: ColorToken::PRIMARY, pressed_color: Color::BLACK, pressed_text_color: None
+:: mirui :: ui :: StylePreset :: from_button_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , { let mut __mirui_style_fields = :: mirui :: ui :: style :: ButtonStyleFields :: EMPTY ; __mirui_style_fields . normal_color = Some (:: mirui :: ui :: theme :: ThemedColor :: Token (ColorToken :: PRIMARY)) ; __mirui_style_fields . pressed_color = Some (:: mirui :: ui :: theme :: ThemedColor :: Raw (Color :: BLACK)) ; __mirui_style_fields . pressed_text_color = Some (None) ; __mirui_style_fields } , & [] , & [])
+
+min_width: 20u16, max_width: 300i32, min_height: 1, max_height: some_dim
+:: mirui :: ui :: StylePreset :: from_common_parts (:: mirui :: ui :: style :: StyleFields { transform : :: mirui :: ui :: style :: TransformStyleFields :: EMPTY , min_width : Some (:: mirui :: types :: Dimension :: px (20u16 as i32)) , max_width : Some (:: mirui :: types :: Dimension :: px (300i32)) , min_height : Some (:: mirui :: types :: Dimension :: px (1)) , max_height : Some (:: mirui :: types :: Dimension :: from (some_dim)) , .. :: mirui :: ui :: style :: StyleFields :: EMPTY } , & [] , & [])
+

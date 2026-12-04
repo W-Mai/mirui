@@ -27,6 +27,7 @@ pub mod resolve;
 pub mod resolve_names;
 pub mod signature;
 pub mod style;
+pub mod style_expand;
 pub mod system;
 pub mod thir;
 pub mod timer;
