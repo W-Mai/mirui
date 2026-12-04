@@ -34,8 +34,55 @@ pub(super) enum ExprTy {
     Entity,
     Option,
     Result,
-    Signal,
+    Signal(SignalElem),
     Unknown,
+}
+
+/// Value type stored in a `Signal<T>`, as far as the compiler can tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SignalElem {
+    Bool,
+    I32,
+    U32,
+    Fixed,
+    Color,
+    ColorToken,
+    Dimension,
+    Enum(u16),
+    Str,
+    Unknown,
+}
+
+impl SignalElem {
+    pub(super) fn of(ty: ExprTy) -> Self {
+        match ty {
+            ExprTy::Bool => Self::Bool,
+            ExprTy::I32 => Self::I32,
+            ExprTy::U32 => Self::U32,
+            ExprTy::Fixed => Self::Fixed,
+            ExprTy::Color => Self::Color,
+            ExprTy::ColorToken => Self::ColorToken,
+            ExprTy::Dimension => Self::Dimension,
+            ExprTy::Enum(type_id) => Self::Enum(type_id),
+            ExprTy::Str => Self::Str,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub(super) fn ty(self) -> ExprTy {
+        match self {
+            Self::Bool => ExprTy::Bool,
+            Self::I32 => ExprTy::I32,
+            Self::U32 => ExprTy::U32,
+            Self::Fixed => ExprTy::Fixed,
+            Self::Color => ExprTy::Color,
+            Self::ColorToken => ExprTy::ColorToken,
+            Self::Dimension => ExprTy::Dimension,
+            Self::Enum(type_id) => ExprTy::Enum(type_id),
+            Self::Str => ExprTy::Str,
+            Self::Unknown => ExprTy::Unknown,
+        }
+    }
 }
 
 #[derive(Clone)]

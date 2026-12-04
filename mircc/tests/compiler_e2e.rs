@@ -1195,7 +1195,7 @@ fn bare_signal_in_compose_prologue_is_reactive_and_cleans_up() {
             ui! {
                 Column () {
                     Text (id: "s_txt", capacity: 16, ${ format_args!("S={}", count.get()) })
-                    Button (id: "s_inc", "+1") on Tap { count.update(|v| v + 1); }
+                    Button (id: "s_inc", "+1") on Tap { count.update(|v| *v += 1); }
                     Button (id: "s_set", "=9") on Tap { count.set(9); }
                 }
             }

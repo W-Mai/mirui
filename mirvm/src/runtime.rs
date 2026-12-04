@@ -1045,14 +1045,21 @@ impl VmRuntime {
         }
     }
 
-    pub(crate) fn signal_get(&self, owner_module: ModuleId, slot_id: u32) -> Result<Val, VmError> {
+    pub(crate) fn signal_get(
+        &self,
+        owner_module: ModuleId,
+        slot_id: u32,
+        tracked: bool,
+    ) -> Result<Val, VmError> {
         let slot = self
             .signal_slots
             .get(slot_id as usize)
             .and_then(|s| s.as_ref())
             .filter(|s| s.owner_module == owner_module)
             .ok_or(VmError::ModelSlotNotFound)?;
-        let _ = slot.signal.get();
+        if tracked {
+            let _ = slot.signal.get();
+        }
         Ok(slot.value)
     }
 
@@ -1061,6 +1068,7 @@ impl VmRuntime {
         owner_module: ModuleId,
         slot_id: u32,
         value: Val,
+        notify_unchanged: bool,
     ) -> Result<(), VmError> {
         let slot = self
             .signal_slots
@@ -1068,7 +1076,8 @@ impl VmRuntime {
             .and_then(|s| s.as_mut())
             .filter(|s| s.owner_module == owner_module)
             .ok_or(VmError::ModelSlotNotFound)?;
-        if slot.value != value {
+        // An in-place string edit leaves the handle equal, so `update` forces the revision.
+        if notify_unchanged || slot.value != value {
             slot.value = value;
             let rev = slot.signal.get_untracked().wrapping_add(1);
             slot.signal.set(rev);
@@ -4672,7 +4681,7 @@ mod local_component_tests {
         VmRuntime::reload_module(&mut world, id, &second).unwrap();
         let rt = world.resource::<VmRuntime>().unwrap();
         assert_eq!(rt.module_revision(id), Some(2));
-        assert_eq!(rt.signal_get(id, signal).unwrap(), Val::i32(44));
+        assert_eq!(rt.signal_get(id, signal, true).unwrap(), Val::i32(44));
         assert_eq!(rt.read_string_slot(string), Some("retained"));
         assert_eq!(rt.read_string_slot(unused), None);
         assert!(!world.has::<VmLocalComponents>(discarded));

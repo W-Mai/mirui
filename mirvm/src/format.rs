@@ -186,8 +186,8 @@ pub enum Op {
     IsNone = 61,         // pops Val -> Bool
     IsSome = 62,         // pops Val -> Bool
     SignalNew = 63,      // pops init: Val -> Val::signal(slot_id)
-    SignalGet = 64,      // pops sig: Val -> Val (observed)
-    SignalSet = 65,      // pops val: Val, pops sig: Val -> ()
+    SignalGet = 64,      // pops sig: Val -> Val; aux 1 reads without subscribing
+    SignalSet = 65,      // pops val: Val, pops sig: Val -> (); aux 1 notifies even if equal
     WrapErr = 66,        // pops payload: Val -> Val::wrap_err(payload)
     IsOk = 67,           // pops Val -> Bool
     IsErr = 68,          // pops Val -> Bool
@@ -2929,6 +2929,13 @@ pub fn verify_module<'a>(
                 | Op::ComposeTransform
                     if inst.imm != 0 || inst.aux != 0 =>
                 {
+                    return Err(VerifyError::InvalidOpcode {
+                        fn_index: fn_idx,
+                        pc: pc as u32,
+                        opcode: raw[0],
+                    });
+                }
+                Op::SignalGet | Op::SignalSet if inst.imm != 0 || inst.aux > 1 => {
                     return Err(VerifyError::InvalidOpcode {
                         fn_index: fn_idx,
                         pc: pc as u32,

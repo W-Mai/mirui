@@ -1,6 +1,6 @@
 //! Bytecode expression, statement, pattern, loop, and format_args! compiler.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use mirui::types::Fixed;
 use mirvm::format::{CapabilityMask, FormatPart, Inst, Op};
@@ -8,15 +8,15 @@ use mirvm::val::Val;
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::{
-    BinOp, Block, Expr, ExprAssign, ExprBinary, ExprCall, ExprClosure, ExprIf, ExprLit, ExprMacro,
-    ExprMatch, ExprMethodCall, ExprPath, ExprUnary, Lit, Local, Pat, Stmt, Token, UnOp,
+    BinOp, Block, Expr, ExprAssign, ExprBinary, ExprCall, ExprIf, ExprLit, ExprMacro, ExprMatch,
+    ExprMethodCall, ExprPath, ExprUnary, Lit, Local, Pat, Stmt, Token, UnOp,
 };
 
 use super::Lowerer;
 use super::ecs::EcsBindings;
 use super::types::{
-    ComposeEnv, ConstValue, ExprTy, LoopTarget, ModelBinding, host_field_slot_hint,
-    parse_format_spec_flags, path_to_string, type_short_name,
+    ComposeEnv, ConstValue, ExprTy, LoopTarget, ModelBinding, SignalElem, host_field_slot_hint,
+    parse_format_spec_flags, path_to_string, type_short_name, unwrap_expr_wrappers,
 };
 use crate::error::CompileError;
 
@@ -36,7 +36,10 @@ pub(super) struct FnCompiler<'a> {
     max_local_count: u8,
     pub(super) code: Vec<Inst>,
     pub(super) loops: Vec<LoopTarget>,
+    /// Jump patch lists for `return` inside an inlined body that must yield to its caller.
     pub(super) animation_returns: Vec<(u8, Vec<(usize, ExprTy)>)>,
+    /// Local slots standing in for a `&mut T` binding: written through `*name` only.
+    by_ref_locals: BTreeSet<u8>,
 }
 
 impl<'a> FnCompiler<'a> {
@@ -63,6 +66,7 @@ impl<'a> FnCompiler<'a> {
             code: Vec::new(),
             loops: Vec::new(),
             animation_returns: Vec::new(),
+            by_ref_locals: BTreeSet::new(),
         }
     }
 
@@ -842,6 +846,11 @@ impl<'a> FnCompiler<'a> {
     ) -> Result<ExprTy, CompileError> {
         let lhs_ty = self.compile_expr(&bin.left)?;
         let rhs_ty = self.compile_expr(&bin.right)?;
+        // `*text += suffix` appends to the string slot in place.
+        if lhs_ty == ExprTy::Str && matches!(bin.op, BinOp::AddAssign(_)) {
+            self.emit(Inst::op(Op::StrPush));
+            return Ok(ExprTy::Unit);
+        }
         let is_fixed = lhs_ty == ExprTy::Fixed || rhs_ty == ExprTy::Fixed;
         if is_fixed && rhs_ty != ExprTy::Fixed {
             if rhs_ty == ExprTy::U32 {
@@ -908,6 +917,23 @@ impl<'a> FnCompiler<'a> {
         if self.store_ecs_field(target, rhs_ty)? {
             return Ok(());
         }
+        let target = unwrap_expr_wrappers(target);
+        if let Expr::Unary(unary) = target
+            && matches!(unary.op, UnOp::Deref(_))
+            && let Some((slot, target_ty)) = self.by_ref_local(&unary.expr)
+        {
+            self.coerce_top_to(rhs_ty, target_ty);
+            self.emit(Inst::new(Op::StoreLocal, slot, 0));
+            return Ok(());
+        }
+        if self.by_ref_local(target).is_some()
+            && let Expr::Path(p) = target
+        {
+            let name = path_to_string(&p.path);
+            return Err(CompileError::TypeMismatch {
+                detail: format!("`{name}` is a `&mut` binding; assign through `*{name}`"),
+            });
+        }
         match target {
             Expr::Path(p) => {
                 let name = path_to_string(&p.path);
@@ -958,6 +984,96 @@ impl<'a> FnCompiler<'a> {
                 detail: "unsupported assignment target".into(),
             }),
         }
+    }
+
+    /// The slot and type of `expr` when it names a `&mut` stand-in local.
+    fn by_ref_local(&self, expr: &Expr) -> Option<(u8, ExprTy)> {
+        let Expr::Path(path) = unwrap_expr_wrappers(expr) else {
+            return None;
+        };
+        let (slot, ty) = *self.locals.get(&path_to_string(&path.path))?;
+        self.by_ref_locals.contains(&slot).then_some((slot, ty))
+    }
+
+    /// `Signal::update(FnOnce(&mut T))`: copy the value into a local, run the closure
+    /// body against it, then publish the local. Reading does not subscribe and
+    /// publishing always notifies, as in the native signal.
+    fn compile_signal_update(
+        &mut self,
+        elem: SignalElem,
+        callback: &Expr,
+    ) -> Result<ExprTy, CompileError> {
+        let unsupported = |detail: &str| CompileError::Unsupported {
+            detail: detail.into(),
+        };
+        let Expr::Closure(closure) = unwrap_expr_wrappers(callback) else {
+            return Err(unsupported("`Signal::update` expects a closure `|v| ...`"));
+        };
+        if closure.inputs.len() != 1 {
+            return Err(unsupported("`Signal::update` closure takes one parameter"));
+        }
+        let mut elem_ty = elem.ty();
+        let mut pat = &closure.inputs[0];
+        if let Pat::Type(typed) = pat {
+            let syn::Type::Reference(reference) = typed.ty.as_ref() else {
+                return Err(unsupported("`Signal::update` closure receives `&mut T`"));
+            };
+            if reference.mutability.is_none() {
+                return Err(unsupported("`Signal::update` closure receives `&mut T`"));
+            }
+            if elem_ty == ExprTy::Unknown {
+                elem_ty = self
+                    .lowerer
+                    .resolve_expr_ty(&type_short_name(&reference.elem));
+            }
+            pat = &typed.pat;
+        }
+        let name = match pat {
+            Pat::Ident(ident) if ident.by_ref.is_none() && ident.subpat.is_none() => {
+                Some(ident.ident.to_string())
+            }
+            Pat::Wild(_) => None,
+            _ => {
+                return Err(unsupported(
+                    "`Signal::update` closure requires an identifier or `_` parameter",
+                ));
+            }
+        };
+
+        self.emit(Inst::op(Op::Dup));
+        self.emit(Inst::new(Op::SignalGet, 1, 0));
+        let saved_locals = self.locals.clone();
+        let saved_ecs = self.ecs.clone();
+        let slot = match name {
+            Some(name) => self.alloc_local(name, elem_ty)?,
+            None => self.reserve_local()?,
+        };
+        self.by_ref_locals.insert(slot);
+        self.emit(Inst::new(Op::StoreLocal, slot, 0));
+
+        let outer_loops = core::mem::take(&mut self.loops);
+        self.animation_returns
+            .push((self.ecs.cursor_depth, Vec::new()));
+        let body = self.compile_expr(&closure.body);
+        let (_, returns) = self
+            .animation_returns
+            .pop()
+            .expect("signal update body scope");
+        self.loops = outer_loops;
+        self.locals = saved_locals;
+        self.ecs = saved_ecs;
+        if body? != ExprTy::Unit || returns.iter().any(|(_, ty)| *ty != ExprTy::Unit) {
+            return Err(CompileError::TypeMismatch {
+                detail: "`Signal::update` closure must return `()`; it receives `&mut T`, so write `*v = ...` or `*v += ...`".into(),
+            });
+        }
+        let publish = self.code.len();
+        for (jump, _) in returns {
+            self.patch_jump(jump, publish);
+        }
+        self.emit(Inst::new(Op::LoadLocal, slot, 0));
+        self.emit(Inst::new(Op::SignalSet, 1, 0));
+        Ok(ExprTy::Unit)
     }
 
     pub(super) fn compile_unary(&mut self, u: &ExprUnary) -> Result<ExprTy, CompileError> {
@@ -1294,9 +1410,9 @@ impl<'a> FnCompiler<'a> {
             return Ok(ExprTy::Str);
         }
         if (name == "Signal::new" || name.ends_with("::Signal::new")) && call.args.len() == 1 {
-            self.compile_expr_as_val(&call.args[0])?;
+            let elem = self.compile_expr_as_val(&call.args[0])?;
             self.emit(Inst::op(Op::SignalNew));
-            return Ok(ExprTy::Signal);
+            return Ok(ExprTy::Signal(SignalElem::of(elem)));
         }
         // Single-scalar payload enum constructor: `MyEnum::Variant(payload_expr)`
         if let Some((ty_name, var_name)) = name.rsplit_once("::")
@@ -1574,43 +1690,21 @@ impl<'a> FnCompiler<'a> {
                 }));
                 Ok(rty)
             }
-            "clone" if rty == ExprTy::Signal && mc.args.is_empty() => Ok(ExprTy::Signal),
-            "get" | "get_untracked" if rty == ExprTy::Signal && mc.args.is_empty() => {
+            "clone" if matches!(rty, ExprTy::Signal(_)) && mc.args.is_empty() => Ok(rty),
+            "get" | "get_untracked" if matches!(rty, ExprTy::Signal(_)) && mc.args.is_empty() => {
                 self.emit(Inst::op(Op::SignalGet));
                 Ok(ExprTy::Unknown)
             }
-            "set" if rty == ExprTy::Signal && mc.args.len() == 1 => {
+            "set" if matches!(rty, ExprTy::Signal(_)) && mc.args.len() == 1 => {
                 self.compile_expr_as_val(&mc.args[0])?;
                 self.emit(Inst::op(Op::SignalSet));
                 Ok(ExprTy::Unit)
             }
-            "update" if rty == ExprTy::Signal && mc.args.len() == 1 => {
-                if let Expr::Closure(ExprClosure { inputs, body, .. }) = &mc.args[0] {
-                    let param_name = inputs
-                        .first()
-                        .and_then(|pat| match pat {
-                            Pat::Ident(pi) => Some(pi.ident.to_string()),
-                            _ => None,
-                        })
-                        .ok_or_else(|| CompileError::Unsupported {
-                            detail: "`Signal::update` closure requires one identifier parameter"
-                                .into(),
-                        })?;
-                    let saved_locals = self.locals.clone();
-                    self.emit(Inst::op(Op::Dup));
-                    self.emit(Inst::op(Op::SignalGet));
-                    let pslot = self.alloc_local(param_name, ExprTy::Unknown)?;
-                    self.emit(Inst::new(Op::StoreLocal, pslot, 0));
-                    let res = self.compile_expr_as_val(body);
-                    self.locals = saved_locals;
-                    res?;
-                    self.emit(Inst::op(Op::SignalSet));
-                    Ok(ExprTy::Unit)
-                } else {
-                    Err(CompileError::Unsupported {
-                        detail: "`Signal::update` expects a closure `|v| ...`".into(),
-                    })
-                }
+            "update" if mc.args.len() == 1 && matches!(rty, ExprTy::Signal(_)) => {
+                let ExprTy::Signal(elem) = rty else {
+                    unreachable!("guarded by the match arm");
+                };
+                self.compile_signal_update(elem, &mc.args[0])
             }
             "is_none" if mc.args.is_empty() => {
                 self.emit(Inst::op(Op::IsNone));

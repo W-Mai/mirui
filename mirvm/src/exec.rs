@@ -1443,14 +1443,14 @@ fn exec_function_inner(
             Op::SignalGet => {
                 let sig_val = frame.pop()?;
                 let slot_id = sig_val.as_signal_slot()?;
-                let val = rt.signal_get(module_id, slot_id)?;
+                let val = rt.signal_get(module_id, slot_id, inst.aux == 0)?;
                 frame.push(val)?;
             }
             Op::SignalSet => {
                 let new_val = frame.pop()?;
                 let sig_val = frame.pop()?;
                 let slot_id = sig_val.as_signal_slot()?;
-                rt.signal_set(module_id, slot_id, new_val)?;
+                rt.signal_set(module_id, slot_id, new_val, inst.aux == 1)?;
             }
             Op::WrapErr => {
                 let payload = frame.pop()?;

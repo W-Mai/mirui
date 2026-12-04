@@ -50,9 +50,7 @@ impl Lowerer {
                     }
                 }
                 ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty) => {
-                    let ty_name = type_short_name(ty);
-                    env.plain_params
-                        .push((pname, self.resolve_expr_ty(&ty_name)));
+                    env.plain_params.push((pname, self.resolve_syn_ty(ty)));
                 }
                 _ => {}
             }

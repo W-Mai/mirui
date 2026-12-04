@@ -25,7 +25,7 @@ use syn::{FnArg, Pat, ReturnType};
 
 use self::expr::FnCompiler;
 use self::types::{
-    ConstValue, EnumMeta, ExprTy, FnMeta, ModelMeta, collect_use_compose_aliases,
+    ConstValue, EnumMeta, ExprTy, FnMeta, ModelMeta, SignalElem, collect_use_compose_aliases,
     default_val_for_ty, fnv1a64, return_type_short_name, type_short_name,
 };
 use crate::error::CompileError;
@@ -359,7 +359,7 @@ impl Lowerer {
                     continue;
                 }
                 let ty_name = type_short_name(&field.ty);
-                let expr_ty = self.resolve_expr_ty(&ty_name);
+                let expr_ty = self.resolve_syn_ty(&field.ty);
                 if expr_ty == ExprTy::Unknown {
                     return Err(CompileError::Unsupported {
                         detail: format!(
@@ -717,7 +717,7 @@ impl Lowerer {
             "Entity" => ExprTy::Entity,
             "Option" => ExprTy::Option,
             "Result" => ExprTy::Result,
-            "Signal" => ExprTy::Signal,
+            "Signal" => ExprTy::Signal(SignalElem::Unknown),
             other => {
                 if let Some(meta) = self.enums.get(other) {
                     ExprTy::Enum(meta.type_id)
@@ -726,6 +726,20 @@ impl Lowerer {
                 }
             }
         }
+    }
+
+    /// Like [`Self::resolve_expr_ty`], keeping the element type of `Signal<T>`.
+    fn resolve_syn_ty(&self, ty: &syn::Type) -> ExprTy {
+        if let syn::Type::Path(path) = ty
+            && let Some(segment) = path.path.segments.last()
+            && segment.ident == "Signal"
+            && let syn::PathArguments::AngleBracketed(args) = &segment.arguments
+            && let Some(syn::GenericArgument::Type(elem)) = args.args.first()
+        {
+            let elem = self.resolve_expr_ty(&type_short_name(elem));
+            return ExprTy::Signal(SignalElem::of(elem));
+        }
+        self.resolve_expr_ty(&type_short_name(ty))
     }
 
     fn resolve_return_ty(&self, ret: &ReturnType) -> ExprTy {
