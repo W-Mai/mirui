@@ -36,6 +36,9 @@ pub(crate) struct FnCx<'c, 'a> {
     pub next_label: u32,
     pub tmp: u32,
     pub in_const: bool,
+    /// Bindings of the first alternative of each enclosing or-pattern; the
+    /// other alternatives bind the same locals.
+    pub or_binds: Vec<Vec<(String, LocalId)>>,
     /// Integer literals to range-check after inference: (span, value, type).
     pub int_lits: Vec<(Span, i128, Ty)>,
 }
@@ -176,6 +179,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             next_label: 0,
             tmp: 0,
             in_const: false,
+            or_binds: Vec::new(),
             int_lits: Vec::new(),
         }
     }
@@ -1252,12 +1256,47 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         let lt = self.shallow(&l.ty);
         if matches!(lt, Ty::String) && op == BinOp::Add {
+            // `{ let mut s = l; s.push_str(rhs); s }`
             let rhs = self.expr_coerce(&b.right, &Ty::Ref(false, Box::new(Ty::Str)));
-            return mk(
+            let tmp = self.new_local("<concat>", Ty::String, true, span);
+            let local = || mk(ExprKind::Local(tmp), Ty::String, span);
+            let push = mk(
                 ExprKind::Call {
-                    callee: Callee::Intrinsic("String::add".into()),
-                    args: vec![l, rhs],
+                    callee: Callee::Intrinsic("String::push_str".into()),
+                    args: vec![
+                        mk(
+                            ExprKind::Ref(true, Box::new(local())),
+                            Ty::Ref(true, Box::new(Ty::String)),
+                            span,
+                        ),
+                        rhs,
+                    ],
                 },
+                Ty::Unit,
+                span,
+            );
+            let bind = Pat {
+                kind: PatKind::Binding {
+                    local: tmp,
+                    by_ref: None,
+                    sub: None,
+                },
+                ty: Ty::String,
+                span,
+            };
+            return mk(
+                ExprKind::Block(Block {
+                    stmts: vec![
+                        Stmt::Let {
+                            pat: bind,
+                            init: Some(l),
+                            otherwise: None,
+                            span,
+                        },
+                        Stmt::Expr(push),
+                    ],
+                    tail: Some(Box::new(local())),
+                }),
                 Ty::String,
                 span,
             );
@@ -1273,10 +1312,91 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let lt = l.ty.clone();
         let r = self.expr(&b.right, None);
         let r = self.auto_deref_operand(r);
+        let rt = self.shallow(&r.ty);
+        let (l, r) = if let Ty::Extern(x) = self.shallow(&lt)
+            && (self.vars.is_int_var(&rt) || matches!(rt, Ty::Int(_)))
+        {
+            match self.extern_int_operator(op, x, l, r, span) {
+                Ok(e) => return e,
+                Err(operands) => *operands,
+            }
+        } else {
+            (l, r)
+        };
         let r = self.coerce(r, &lt);
         self.check_arith(op, &l.ty, &r.ty, span);
         let ty = l.ty.clone();
         mk(ExprKind::Binary(op, Box::new(l), Box::new(r)), ty, span)
+    }
+
+    /// `native_value op integer` through the native impl whose right-hand
+    /// side is an integer (`impl Mul<i32> for Fixed`); the operands back when
+    /// there is none.
+    fn extern_int_operator(
+        &mut self,
+        op: BinOp,
+        x: crate::thir::ty::ExternTy,
+        l: Expr,
+        r: Expr,
+        span: Span,
+    ) -> Result<Expr, Box<(Expr, Expr)>> {
+        use mirui_schema::api::{CallableRef, TyRef};
+        let trait_name = match op {
+            BinOp::Add => "Add",
+            BinOp::Sub => "Sub",
+            BinOp::Mul => "Mul",
+            BinOp::Div => "Div",
+            BinOp::Rem => "Rem",
+            _ => return Err(Box::new((l, r))),
+        };
+        let is_int = |t: &TyRef| {
+            matches!(
+                t,
+                TyRef::I8
+                    | TyRef::I16
+                    | TyRef::I32
+                    | TyRef::I64
+                    | TyRef::Isize
+                    | TyRef::U8
+                    | TyRef::U16
+                    | TyRef::U32
+                    | TyRef::U64
+                    | TyRef::Usize
+            )
+        };
+        let Some(entry) = self
+            .cx
+            .catalog
+            .find_callable(x.namespace, &mut |c| match c {
+                CallableRef::Method { owner, item } => {
+                    owner.trait_name == Some(trait_name)
+                        && matches!(&owner.self_ty, TyRef::Named(p) if p.name == x.desc.name)
+                        && item.params.len() == 1
+                        && is_int(&item.params[0].ty)
+                }
+                _ => false,
+            })
+        else {
+            return Err(Box::new((l, r)));
+        };
+        let CallableRef::Method { item, .. } = entry.item else {
+            return Err(Box::new((l, r)));
+        };
+        let rhs = self.cx.ty_from_ref(&item.params[0].ty, span);
+        let r = self.coerce(r, &rhs);
+        let ret = self.cx.ty_from_ref(&item.ret, span);
+        Ok(mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace: entry.namespace,
+                    id: entry.id.unwrap_or(0),
+                    item: entry.item,
+                },
+                args: vec![l, r],
+            },
+            ret,
+            span,
+        ))
     }
 
     fn auto_deref_operand(&mut self, e: Expr) -> Expr {

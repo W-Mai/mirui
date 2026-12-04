@@ -943,3 +943,37 @@ same!(framework_calls_in_constants_are_substituted -> i32 {
         (SIZE + Fixed::from_int(1)).to_int()
     }
 });
+
+same!(fixed_by_integer_uses_the_native_operator -> i32 {
+    use mirui::types::Fixed;
+    pub fn run() -> i32 {
+        let f = Fixed::from_int(7);
+        let n: i32 = 3;
+        ((f * 2) / n + f * n).to_int()
+    }
+});
+
+same!(or_patterns_bind_from_each_alternative -> (i32, i32, i32) {
+    #[derive(Clone, Copy)]
+    pub enum Packet {
+        Empty,
+        Alpha(i32),
+        Beta(i32),
+    }
+    fn pick(which: i32) -> i32 {
+        let p = if which == 1 {
+            Packet::Alpha(41)
+        } else if which == 2 {
+            Packet::Beta(82)
+        } else {
+            Packet::Empty
+        };
+        match p {
+            Packet::Alpha(v) | Packet::Beta(v) => v + 1,
+            Packet::Empty => 0,
+        }
+    }
+    pub fn run() -> (i32, i32, i32) {
+        (pick(1), pick(2), pick(3))
+    }
+});

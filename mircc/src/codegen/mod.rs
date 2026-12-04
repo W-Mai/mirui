@@ -118,7 +118,7 @@ pub struct EmittedFn {
 
 /// Generate code for every function reachable from a non-prelude function.
 pub fn generate(program: &Program) -> Result<CodegenModule, Vec<String>> {
-    generate_with(Layout::new(program), &Models::default())
+    generate_with(Layout::new(program), None)
 }
 
 /// Where the role lowering keeps one `#[model]` struct.
@@ -146,10 +146,7 @@ pub fn generate_with_catalog(
     program: &Program,
     catalog: &dyn ApiCatalog,
 ) -> Result<CodegenModule, Vec<String>> {
-    generate_with(
-        Layout::new(program).with_catalog(catalog),
-        &Models::default(),
-    )
+    generate_with(Layout::new(program).with_catalog(catalog), None)
 }
 
 /// [`generate_with_catalog`] for a module whose `#[model]` structs the role
@@ -159,13 +156,16 @@ pub fn generate_with_models(
     catalog: &dyn ApiCatalog,
     models: &Models,
 ) -> Result<CodegenModule, Vec<String>> {
-    generate_with(Layout::new(program).with_catalog(catalog), models)
+    generate_with(Layout::new(program).with_catalog(catalog), Some(models))
 }
 
-fn generate_with(layout: Layout<'_>, models: &Models) -> Result<CodegenModule, Vec<String>> {
+/// With `role`, the module joins the role lowering's: models and enums are
+/// laid out as it declares them and role entries are added.
+fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenModule, Vec<String>> {
     let program = layout.program();
+    let role_abi = role.is_some();
+    let models = role.cloned().unwrap_or_default();
     let enum_ids = models.enum_ids.clone();
-    let role_abi = !models.models.is_empty() || !enum_ids.is_empty();
     let models: HashMap<DefId, ModelSlots> = program
         .adts
         .iter()

@@ -70,7 +70,20 @@ impl FnCx<'_, '_> {
                     None => expected.clone(),
                 };
                 let mutable = pi.mutability.is_some() && pi.by_ref.is_none();
-                let id = self.new_local(&name, local_ty, mutable, span);
+                let shared = self
+                    .or_binds
+                    .last()
+                    .and_then(|b| b.iter().find(|(n, _)| *n == name).map(|(_, id)| *id));
+                let id = match shared {
+                    Some(id) => {
+                        let first = self.locals[id.0 as usize].ty.clone();
+                        if !self.vars.unify(&first, &local_ty) {
+                            self.mismatch(span, &first, &local_ty);
+                        }
+                        id
+                    }
+                    None => self.new_local(&name, local_ty, mutable, span),
+                };
                 self.bind_name(&name, id);
                 PatKind::Binding {
                     local: id,
@@ -162,11 +175,20 @@ impl FnCx<'_, '_> {
                 return self.ctor_pat(&pp.path, None, None, expected, mode, span);
             }
             syn::Pat::Or(o) => {
-                let alts: Vec<Pat> = o
-                    .cases
-                    .iter()
-                    .map(|c| self.pat_mode(c, expected, mode))
-                    .collect();
+                let mut alts = Vec::new();
+                let first_local = self.locals.len();
+                for (i, c) in o.cases.iter().enumerate() {
+                    alts.push(self.pat_mode(c, expected, mode));
+                    if i == 0 {
+                        let names = (first_local..self.locals.len())
+                            .map(|l| (self.locals[l].name.clone(), LocalId(l as u32)))
+                            .collect();
+                        self.or_binds.push(names);
+                    }
+                }
+                if !o.cases.is_empty() {
+                    self.or_binds.pop();
+                }
                 PatKind::Or(alts)
             }
             syn::Pat::Slice(s) => {
