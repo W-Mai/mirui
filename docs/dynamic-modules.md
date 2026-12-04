@@ -117,6 +117,8 @@ Bind `enter:` and `exit:` to `Presence` poses built from transition chains. Use 
 
 Give nested `#[compose]` functions an explicit widget root when assigning presence to that root or attaching an `animated!` projection. A nested compose with a prologue or runtime value arguments is mounted as a separate blueprint and can take up to four value arguments. A compose call takes no children block; use a slot declaration when the caller supplies children.
 
+As in native code, a `prop!(T)` parameter is read with `.get()` or `${ name }`, and a `$` argument keeps following the caller's state. Dynamic modules reject `$` arguments to a composition that declares `let` bindings and to compositions imported from another module or the host.
+
 ### Slot declarations {#slot-declarations}
 
 Dynamic modules accept the native [`ui!(compose Name)`](./composition#reusable-niches) form: a module-level declaration with `@@slot` placeholders and optional default content, and `Name () { @slot { ... } }` at the call site. Register each declaration from an `#[install]` function of the module.

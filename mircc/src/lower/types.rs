@@ -1,6 +1,6 @@
 //! Shared lowering types, metadata tables, and AST/property utility helpers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use miril::layout::{Axis, Dependency, Source};
@@ -139,6 +139,8 @@ pub(super) struct ComposeEnv {
     pub(super) module_path: String,
     pub(super) model_params: BTreeMap<String, ModelBinding>,
     pub(super) plain_params: Vec<(String, ExprTy)>,
+    /// Names in `plain_params` declared as `prop!`, read with `.get()`.
+    pub(super) prop_params: BTreeSet<String>,
     pub(super) animated_params: BTreeMap<String, (u8, ExprTy)>,
     pub(super) const_overrides: BTreeMap<String, ConstValue>,
     /// Parameters of the `ui!(compose ..)` declaration being expanded.

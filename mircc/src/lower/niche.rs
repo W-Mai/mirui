@@ -47,7 +47,7 @@ fn unsupported(detail: impl Into<String>) -> CompileError {
 }
 
 /// The parameter name of an expression that only forwards it.
-fn direct_name(expr: &Expr) -> Option<&Ident> {
+pub(super) fn direct_name(expr: &Expr) -> Option<&Ident> {
     let expr = match expr {
         Expr::Block(block) => match block.block.stmts.as_slice() {
             [syn::Stmt::Expr(expr, None)] => expr,
@@ -71,7 +71,7 @@ fn read_direct_prop(expr: &mut Expr, props: &BTreeSet<String>) {
     }
 }
 
-fn read_reactive_props(nodes: &mut [UiNodeIr], props: &BTreeSet<String>) {
+pub(super) fn read_reactive_props(nodes: &mut [UiNodeIr], props: &BTreeSet<String>) {
     for node in nodes {
         match node {
             UiNodeIr::Widget(widget) => {
@@ -446,6 +446,17 @@ impl Lowerer {
         env: &ComposeEnv,
     ) -> Result<NicheSource, CompileError> {
         let captured = |expr: Expr| NicheSource::Expr(Rc::new((expr, env.clone())));
+        if let Some(name) = direct_name(expr)
+            && env.prop_params.contains(&name.to_string())
+        {
+            if !param.prop {
+                return Err(unsupported(format!(
+                    "`{name}` is a `prop!` value and `{}` is a plain parameter",
+                    param.name
+                )));
+            }
+            return Ok(captured(syn::parse_quote!(#name.get())));
+        }
         let forwarded = direct_name(expr).and_then(|name| {
             let name = name.to_string();
             env.niche_params.get(&name).map(|binding| (name, binding))
@@ -457,7 +468,17 @@ impl Lowerer {
                     param.name
                 )));
             }
-            return Ok(captured(expr.clone()));
+            let mut expr = expr.clone();
+            if let Some(name) = direct_name(&expr)
+                && env
+                    .niche_params
+                    .get(&name.to_string())
+                    .is_some_and(|b| b.prop)
+            {
+                let name = name.clone();
+                expr = syn::parse_quote!(#name.get());
+            }
+            return Ok(captured(expr));
         }
         if let Some((name, binding)) = forwarded {
             if binding.prop && !param.prop {

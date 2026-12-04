@@ -45,7 +45,7 @@ fn mounts_vm_local_components_with_inline_spilled_and_default_fields() {
                     View (id: "child") [
                         Speed(Fixed::from_int(3)),
                         Spin {
-                            speed: Fixed::from_int(amount + settings.count),
+                            speed: Fixed::from_int(amount.get() + settings.count),
                             active: true,
                         },
                         Big {
@@ -53,8 +53,8 @@ fn mounts_vm_local_components_with_inline_spilled_and_default_fields() {
                             b: 2,
                             c: 3,
                             d: 4,
-                            e: amount + 1,
-                            f: Fixed::from_int(amount),
+                            e: amount.get() + 1,
+                            f: Fixed::from_int(amount.get()),
                         },
                     ]
                     View (id: "defaults") [
@@ -211,8 +211,8 @@ fn initializes_option_enum_entity_transition_and_transient_text() {
                     View (id: "fields") [
                         Data {
                             mode: Some(Mode::Spinning),
-                            target,
-                            caption: format_args!("count: {}", count),
+                            target: target.get(),
+                            caption: format_args!("count: {}", count.get()),
                             transition: Transition::immediate(),
                         },
                     ]

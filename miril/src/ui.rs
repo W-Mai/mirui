@@ -126,10 +126,18 @@ pub struct WidgetNodeIr {
     pub children: Vec<UiNodeIr>,
 }
 
+/// One positional argument of a compose call.
+#[derive(Clone)]
+pub struct ComposeArgIr {
+    pub expr: Expr,
+    /// Written with `$`, so the composition reads it as a live `prop!` value.
+    pub reactive: bool,
+}
+
 #[derive(Clone)]
 pub struct ComposeCallIr {
     pub function: Ident,
-    pub args: Vec<Expr>,
+    pub args: Vec<ComposeArgIr>,
     pub children: Vec<UiNodeIr>,
 }
 
@@ -532,7 +540,10 @@ impl DsRune for UiLowerer {
                     ));
                     continue;
                 }
-                args.push(attr.value.clone());
+                args.push(ComposeArgIr {
+                    expr: attr.value.clone(),
+                    reactive: attr.reactive,
+                });
             }
             if !enchants.is_empty() || !on_handlers.is_empty() {
                 self.record_error(syn::Error::new(

@@ -77,7 +77,7 @@ fn tick(
 
 #[compose(export)]
 fn probe(target: prop!(Entity)) {
-    let width = if let Some(speed) = com!(target, Speed) { speed.0 } else { Fixed::ONE };
+    let width = if let Some(speed) = com!(target.get(), Speed) { speed.0 } else { Fixed::ONE };
     ui! {
         View (id: "probe", width: ${ Dimension::Px(width) }, height: 2)
     }

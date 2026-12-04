@@ -113,6 +113,18 @@ fn dynamic_only_spellings_report_their_position() {
             ) + &panel("    ui! { Card () }"),
         );
     }
+    for call in [
+        "child ($ 1, $ 2)",
+        "child (width, width)",
+        "child (width + 1, 1)",
+        "child (1, width)",
+    ] {
+        sources.push(format!(
+            "#[compose]\nfn child(a: prop!(i32), b: i32) {{ ui! {{ View (width: b) }} }}\n\
+             #[compose(export)]\npub fn panel(width: prop!(i32)) {{ ui! {{ Column () {{ {call} }} }} }}\n"
+        ));
+    }
+    sources.push(panel("    ui! { Column () { imported ($ 1) } }"));
     sources.push(format!(
         "ui!(compose Card {{ @@body }});\n{}",
         panel("    ui! { Card () }")

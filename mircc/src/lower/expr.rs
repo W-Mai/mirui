@@ -473,6 +473,43 @@ impl<'a> FnCompiler<'a> {
         }
     }
 
+    /// A `prop!` parameter of this composition, unless a local shadows it.
+    fn is_prop_param(&self, name: &str) -> bool {
+        self.compose_env
+            .as_ref()
+            .is_some_and(|env| env.prop_params.contains(name))
+            && (self.composing || !self.locals.contains_key(name))
+    }
+
+    fn load_prop_param(&mut self, name: &str) -> Result<ExprTy, CompileError> {
+        if let Some(value) = self
+            .compose_env
+            .as_ref()
+            .and_then(|env| env.const_overrides.get(name))
+            .cloned()
+        {
+            return self.emit_const_value(&value);
+        }
+        if let Some(&(slot, ty)) = self.locals.get(name) {
+            self.emit(Inst::new(Op::LoadLocal, slot, 0));
+            return Ok(ty);
+        }
+        let (index, ty) = self
+            .compose_env
+            .as_ref()
+            .and_then(|env| {
+                env.plain_params
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (param, _))| param == name)
+                    .map(|(index, (_, ty))| (index, *ty))
+            })
+            .filter(|(index, _)| *index < 8)
+            .ok_or_else(|| CompileError::UndefinedSymbol { name: name.into() })?;
+        self.emit(Inst::new(Op::LoadComposeArg, index as u8, 0));
+        Ok(ty)
+    }
+
     pub(super) fn compile_path(&mut self, path: &ExprPath) -> Result<ExprTy, CompileError> {
         let name = path_to_string(&path.path);
         if let Some(ty) = self.compile_ecs_path(&name)? {
@@ -493,6 +530,14 @@ impl<'a> FnCompiler<'a> {
             .cloned()
         {
             return self.emit_const_value(&val);
+        }
+
+        if self.is_prop_param(&name) {
+            return Err(CompileError::Unsupported {
+                detail: format!(
+                    "`{name}` is a `prop!` value; read it with `{name}.get()` or `${{{{ {name} }}}}`"
+                ),
+            });
         }
 
         // 3. Local variables (takes precedence over captured compose args for prologue & shadowing)
@@ -1670,6 +1715,14 @@ impl<'a> FnCompiler<'a> {
             return Ok(ty);
         }
         let mname = mc.method.to_string();
+        if mname == "get"
+            && mc.args.is_empty()
+            && let Expr::Path(path) = mc.receiver.as_ref()
+            && let name = path_to_string(&path.path)
+            && self.is_prop_param(&name)
+        {
+            return self.load_prop_param(&name);
+        }
         if mname == "get"
             && mc.args.is_empty()
             && let Some(binding) = self.niche_prop(&mc.receiver)

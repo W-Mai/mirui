@@ -2,7 +2,9 @@
 
 use miril::compose::{ComposeFnIr, ComposeParamKind};
 use miril::style::{StyleEntryIr, StyleIr, TransformStyleEntry};
-use miril::ui::{EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui};
+use miril::ui::{
+    ComposeArgIr, EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui,
+};
 use mirui::types::Fixed;
 use mirui_schema::event::EventId;
 use mirui_schema::extension::ExtensionWidgetDesc;
@@ -11,6 +13,8 @@ use mirui_schema::prop::{PropId, PropValueKind};
 use mirui_schema::widget::WidgetId;
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, Inst, Op};
 use mirvm::val::Val;
+use std::collections::BTreeSet;
+use std::rc::Rc;
 use syn::spanned::Spanned;
 use syn::{Block, Expr, ExprClosure, Pat, Stmt};
 
@@ -18,8 +22,9 @@ use super::Lowerer;
 use super::attrs;
 use super::enchant::float_field_error;
 use super::expr::FnCompiler;
+use super::niche::{direct_name, read_reactive_props};
 use super::types::{
-    ComposeEnv, ConstValue, ExprTy, ModelBinding, coerce_const_for_prop,
+    ComposeEnv, ConstValue, ExprTy, ModelBinding, NicheBinding, NicheSource, coerce_const_for_prop,
     coerce_const_for_value_kind, encode_layout_dep, expected_ty_for_prop,
     expected_ty_for_value_kind, extract_font_token_name, extract_localized_key,
     extract_str_or_ident, path_tail, path_to_string, type_short_name, unwrap_expr_wrappers,
@@ -62,7 +67,11 @@ impl Lowerer {
                     }
                     .at(param.name.span(), &env.module_path));
                 }
-                ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty) => {
+                ComposeParamKind::Plain(ty) => {
+                    env.plain_params.push((pname, self.resolve_syn_ty(ty)));
+                }
+                ComposeParamKind::Prop(ty) => {
+                    env.prop_params.insert(pname.clone());
                     env.plain_params.push((pname, self.resolve_syn_ty(ty)));
                 }
                 ComposeParamKind::ModelOptional(_) => {
@@ -195,6 +204,8 @@ impl Lowerer {
                 fc.compile_expr(init_expr)?
             };
             fc.emit(Inst::new(Op::StoreLocal, slot, 0));
+            env.prop_params.remove(lname);
+            fc.compose_env = Some(env.clone());
             fc.locals.insert(lname.clone(), (slot, init_ty));
             fc.next_local = slot + 1;
             new_plain_params.push((lname.clone(), init_ty));
@@ -205,12 +216,13 @@ impl Lowerer {
         env.plain_params = new_plain_params;
 
         // Find `ui! { ... }` inside compose body
-        let ui_tree =
+        let mut ui_tree =
             find_ui_macro_in_block(&compose.body)?.ok_or_else(|| CompileError::Unsupported {
                 detail: format!(
                     "`#[compose] fn {export_name}` must contain a `ui! {{ ... }}` block"
                 ),
             })?;
+        read_reactive_props(&mut ui_tree.nodes, &env.prop_params);
 
         let mut ops = Vec::new();
         self.lower_ui_nodes(&ui_tree.nodes, &env, &mut ops)?;
@@ -276,10 +288,26 @@ impl Lowerer {
                             self.ensure_host_compose_import(&fname)
                         };
                         let mut arg_fns = [0u16; 4];
-                        for (i, arg_expr) in call.args.iter().enumerate() {
+                        for (i, arg) in call.args.iter().enumerate() {
+                            if arg.reactive {
+                                return Err(CompileError::Unsupported {
+                                    detail: format!(
+                                        "dynamic modules do not support `$` arguments to the imported composition `{fname}`"
+                                    ),
+                                }
+                                .at(arg.expr.span(), &env.module_path));
+                            }
+                            // A static `prop!` value forwards as its current value.
+                            let mut arg_expr = arg.expr.clone();
+                            if let Some(name) = direct_name(&arg_expr)
+                                && env.prop_params.contains(&name.to_string())
+                            {
+                                let name = name.clone();
+                                arg_expr = syn::parse_quote!(#name.get());
+                            }
                             arg_fns[i] = self.compile_expr_fn(
                                 &format!("{fname}_arg_{i}"),
-                                arg_expr,
+                                &arg_expr,
                                 env,
                                 ExprTy::Unknown,
                                 None,
@@ -299,6 +327,7 @@ impl Lowerer {
                     {
                         for item in items {
                             let mut sub_env = env.clone();
+                            sub_env.prop_params.remove(&var_name);
                             sub_env.const_overrides.insert(var_name.clone(), item);
                             self.lower_ui_nodes(&walk.body, &sub_env, ops)?;
                         }
@@ -369,6 +398,7 @@ impl Lowerer {
             });
         }
         let mut item_env = env.clone();
+        item_env.prop_params.remove(&walk.variable.to_string());
         item_env
             .plain_params
             .push((walk.variable.to_string(), ExprTy::I32));
@@ -584,7 +614,7 @@ impl Lowerer {
         &mut self,
         name: &str,
         compose: &ComposeFnIr,
-        args: &[Expr],
+        args: &[ComposeArgIr],
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
@@ -602,11 +632,51 @@ impl Lowerer {
             .stmts
             .iter()
             .any(|stmt| matches!(stmt, Stmt::Local(_)));
+        let live_prop = |arg: &ComposeArgIr| {
+            direct_name(&arg.expr).is_some_and(|name| {
+                env.niche_params
+                    .get(&name.to_string())
+                    .is_some_and(|binding| binding.prop)
+            })
+        };
+        // A live value cannot cross a function boundary, so the body expands here.
+        if let Some(arg) = args.iter().find(|arg| arg.reactive || live_prop(arg)) {
+            if has_prologue {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "dynamic modules do not support `$` arguments to `{name}` because it declares `let` bindings"
+                    ),
+                }
+                .at(arg.expr.span(), &env.module_path));
+            }
+            return self.lower_live_compose(name, compose, args, env, ops);
+        }
+        let args = args
+            .iter()
+            .zip(&compose.params)
+            .map(|(arg, param)| {
+                let Some(name) = direct_name(&arg.expr)
+                    .filter(|name| env.prop_params.contains(&name.to_string()))
+                else {
+                    return Ok(arg.expr.clone());
+                };
+                if !matches!(param.kind, ComposeParamKind::Prop(_)) {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "`{name}` is a `prop!` value and `{}` is a plain parameter",
+                            param.name
+                        ),
+                    }
+                    .at(name.span(), &env.module_path));
+                }
+                Ok(syn::parse_quote!(#name.get()))
+            })
+            .collect::<Result<Vec<Expr>, _>>()?;
         let value_args =
             compose
                 .params
                 .iter()
-                .zip(args)
+                .zip(&args)
                 .filter_map(|(param, arg)| match &param.kind {
                     ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty) => Some((ty, arg)),
                     _ => None,
@@ -649,7 +719,7 @@ impl Lowerer {
                 .rsplit_once("::")
                 .map_or("", |(path, _)| path)
                 .into();
-            for (parameter, arg) in compose.params.iter().zip(args) {
+            for (parameter, arg) in compose.params.iter().zip(&args) {
                 let name = parameter.name.to_string();
                 if let Expr::Path(path) = arg
                     && let Some(binding) =
@@ -657,6 +727,11 @@ impl Lowerer {
                 {
                     sub_env.model_params.insert(name, binding);
                 } else if let Ok(value) = self.eval_const_with_env(arg, env) {
+                    if matches!(parameter.kind, ComposeParamKind::Prop(_)) {
+                        sub_env.prop_params.insert(name.clone());
+                    } else {
+                        sub_env.prop_params.remove(&name);
+                    }
                     sub_env.const_overrides.insert(name, value);
                 } else {
                     return Err(CompileError::Unsupported {
@@ -667,6 +742,116 @@ impl Lowerer {
             if let Some(tree) = find_ui_macro_in_block(&compose.body)? {
                 self.lower_ui_nodes(&tree.nodes, &sub_env, ops)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Expand a composition whose `prop!` arguments follow the caller's state.
+    fn lower_live_compose(
+        &mut self,
+        name: &str,
+        compose: &ComposeFnIr,
+        args: &[ComposeArgIr],
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        let qualified = self
+            .compose_function_names
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| name.to_string());
+        let mut sub_env = ComposeEnv {
+            module_path: qualified
+                .rsplit_once("::")
+                .map_or("", |(path, _)| path)
+                .into(),
+            // Caller argument slots stay in place; their names are not visible.
+            plain_params: env
+                .plain_params
+                .iter()
+                .enumerate()
+                .map(|(index, (_, ty))| (format!("#{index}"), *ty))
+                .collect(),
+            niche_stack: env.niche_stack.clone(),
+            ..ComposeEnv::default()
+        };
+        if sub_env.niche_stack.contains(&qualified) {
+            return Err(CompileError::Unsupported {
+                detail: format!("`{name}` expands into itself"),
+            });
+        }
+        sub_env.niche_stack.push(qualified.clone());
+        let captured = |expr: Expr| NicheSource::Expr(Rc::new((expr, env.clone())));
+        let mut props = BTreeSet::new();
+        for (param, arg) in compose.params.iter().zip(args) {
+            let pname = param.name.to_string();
+            let at = |detail: String| {
+                CompileError::Unsupported { detail }.at(arg.expr.span(), &env.module_path)
+            };
+            let forwarded = direct_name(&arg.expr).map(ToString::to_string);
+            let (ty, prop) = match &param.kind {
+                ComposeParamKind::ModelRead(_) if !arg.reactive => {
+                    let binding = forwarded
+                        .and_then(|name| env.model_params.get(&name))
+                        .ok_or_else(|| at(format!("`{pname}` requires a model parameter")))?;
+                    sub_env.model_params.insert(pname, binding.clone());
+                    continue;
+                }
+                ComposeParamKind::Prop(ty) => (ty, true),
+                ComposeParamKind::Plain(ty) if !arg.reactive => (ty, false),
+                _ => {
+                    return Err(at(format!(
+                        "`$` needs a `prop!` parameter; `{pname}` is not one"
+                    )));
+                }
+            };
+            let ty = self.resolve_expr_ty(&type_short_name(ty));
+            let niche = forwarded
+                .as_ref()
+                .and_then(|name| env.niche_params.get(name));
+            let static_prop = forwarded
+                .as_ref()
+                .is_some_and(|name| env.prop_params.contains(name));
+            if !prop && (static_prop || niche.is_some_and(|binding| binding.prop)) {
+                return Err(at(format!(
+                    "a `prop!` value cannot fill the plain parameter `{pname}`"
+                )));
+            }
+            let source = if let Some(binding) = niche
+                && !arg.reactive
+            {
+                binding.source.clone()
+            } else if static_prop || niche.is_some() {
+                let name = direct_name(&arg.expr).expect("forwarded name");
+                captured(syn::parse_quote!(#name.get()))
+            } else if arg.reactive {
+                captured(arg.expr.clone())
+            } else if let Ok(value) = self.eval_const_with_env(&arg.expr, env) {
+                if !prop {
+                    sub_env.const_overrides.insert(pname, value);
+                    continue;
+                }
+                NicheSource::Const(value)
+            } else if forwarded
+                .as_ref()
+                .is_some_and(|name| env.plain_params.iter().any(|(param, _)| param == name))
+            {
+                captured(arg.expr.clone())
+            } else {
+                return Err(at(format!(
+                    "`{pname}` requires a constant, a composition parameter, or `$` on a `prop!` parameter"
+                )));
+            };
+            if prop {
+                props.insert(pname.clone());
+            }
+            sub_env
+                .niche_params
+                .insert(pname, NicheBinding { prop, ty, source });
+        }
+        if let Some(mut tree) = find_ui_macro_in_block(&compose.body)? {
+            read_reactive_props(&mut tree.nodes, &props);
+            self.lower_ui_nodes(&tree.nodes, &sub_env, ops)?;
         }
         Ok(())
     }

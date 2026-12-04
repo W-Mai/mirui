@@ -117,6 +117,8 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
 嵌套的 `#[compose]` 若要在根节点上声明进退场或挂载 `animated!` 投影，请写出明确的控件根节点。带局部变量声明或运行时值参数的嵌套组合会作为独立蓝图挂载，最多接受四个值参数。组合调用不带子节点块；需要由调用方提供子节点时使用插槽声明。
 
+与原生代码一致，`prop!(T)` 参数用 `.get()` 或 `${ name }` 读取，带 `$` 的实参持续跟随调用方状态。动态模块拒绝向声明了 `let` 绑定的组合、以及从其他模块或宿主导入的组合传递 `$` 实参。
+
 ### 插槽声明 {#slot-declarations}
 
 动态模块接受原生的 [`ui!(compose Name)`](./composition#reusable-niches) 写法：模块级声明里用 `@@slot` 占位并可带默认内容，调用处写 `Name () { @slot { ... } }`。每个声明须在本模块的 `#[install]` 函数中注册。
