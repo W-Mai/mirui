@@ -2839,13 +2839,20 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 );
                 err_expr(span)
             }
-            ValueTarget::Res(Res::Extern(ExternRes::Fn(..))) => {
-                self.error(
-                    codes::UNSUPPORTED_EXPR,
-                    span,
-                    "framework functions can only be called, not used as values",
-                );
-                err_expr(span)
+            ValueTarget::Res(Res::Extern(ExternRes::Callable(ns, id))) => {
+                match self.cx.catalog.callable(ns, id) {
+                    Some(item @ mirui_schema::api::CallableRef::ModuleConst { .. }) => {
+                        self.native_call(ns, id, item, None, &[], span)
+                    }
+                    _ => {
+                        self.error(
+                            codes::UNSUPPORTED_EXPR,
+                            span,
+                            "framework functions can only be called, not used as values",
+                        );
+                        err_expr(span)
+                    }
+                }
             }
             ValueTarget::TraitItem(..) | ValueTarget::LangAssoc(..) => {
                 self.error(
@@ -3300,17 +3307,15 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     span,
                 )
             }
-            ValueTarget::Res(Res::Extern(ExternRes::Fn(ns, name))) => {
-                match self.cx.catalog.find_fn(ns, name) {
-                    Some(entry) => self.native_call(
-                        entry.namespace,
-                        entry.id.unwrap_or(0),
-                        entry.item,
-                        None,
-                        args,
-                        span,
-                    ),
-                    None => err_expr(span),
+            ValueTarget::Res(Res::Extern(ExternRes::Callable(ns, id))) => {
+                match self.cx.catalog.callable(ns, id) {
+                    Some(item @ mirui_schema::api::CallableRef::Fn { .. }) => {
+                        self.native_call(ns, id, item, None, args, span)
+                    }
+                    _ => {
+                        self.error(codes::NOT_CALLABLE, span, "expected a function");
+                        err_expr(span)
+                    }
                 }
             }
             _ => {

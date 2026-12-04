@@ -250,7 +250,7 @@ impl FnCx<'_, '_> {
             CallableRef::Method { item, .. } | CallableRef::Fn { item, .. } => item,
             CallableRef::Const { item: c, .. } | CallableRef::ModuleConst { item: c, .. } => {
                 let ty = self.cx.ty_from_ref(&c.ty, span);
-                return mk(
+                let read = mk(
                     ExprKind::Call {
                         callee: Callee::Native {
                             namespace,
@@ -259,9 +259,16 @@ impl FnCx<'_, '_> {
                         },
                         args: Vec::new(),
                     },
-                    ty,
+                    ty.clone(),
                     span,
                 );
+                // A `static` yields its address; the path names the place.
+                return match ty {
+                    Ty::Ref(_, inner) if c.is_static => {
+                        mk(ExprKind::Deref(Box::new(read)), *inner, span)
+                    }
+                    _ => read,
+                };
             }
             _ => {
                 self.error(

@@ -977,3 +977,24 @@ same!(or_patterns_bind_from_each_alternative -> (i32, i32, i32) {
         (pick(1), pick(2), pick(3))
     }
 });
+
+/// Module-level framework items resolve at their defining path, through a
+/// module import, and through the prelude re-export.
+#[test]
+fn framework_items_resolve_at_module_paths() {
+    let src = r#"
+        use mirui::anim::ease;
+        pub fn run() {
+            let _a = ease::OUT;
+            let _b = mirui::anim::ease::LINEAR;
+            let _c = SNAPPY;
+        }
+    "#;
+    let empty = BTreeMap::new();
+    let input = Input::Virtual {
+        root: src,
+        submodules: &empty,
+    };
+    new_pipeline::program(&input, &new_pipeline::catalog_apis(&[]))
+        .unwrap_or_else(|e| panic!("{e}"));
+}

@@ -145,11 +145,12 @@ const FRAMEWORK_NAMESPACE: &str = "mirui";
 /// An item of an extension description (or `mirui` itself).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExternRes {
-    /// A module path inside a namespace (`mirui`, `mirui::prelude`).
-    Module(&'static str),
+    /// A module inside a namespace (`mirui`, `mirui::anim::ease`); the path
+    /// below the namespace is [`Resolver::module_path`] of the index.
+    Module(&'static str, u32),
     Type(&'static str, &'static TypeDesc),
-    /// Free function, by name.
-    Fn(&'static str, &'static str),
+    /// Module-level function, `const` or `static`, by catalog id.
+    Callable(&'static str, u16),
 }
 
 /// What a name resolves to.
@@ -179,7 +180,7 @@ struct Scope {
     types: BTreeMap<String, Binding>,
     values: BTreeMap<String, Binding>,
     globs: Vec<(DefId, bool)>,
-    extern_globs: Vec<&'static str>,
+    extern_globs: Vec<(&'static str, u32)>,
 }
 
 /// Result of resolving a path: the item and how many leading segments it used.
@@ -193,6 +194,8 @@ pub struct Resolver<'a> {
     pub krate: &'a Crate,
     pub catalog: &'a dyn ApiCatalog,
     scopes: BTreeMap<DefId, Scope>,
+    /// Module paths of [`ExternRes::Module`], interned.
+    module_paths: std::cell::RefCell<Vec<String>>,
     /// Imports of foreign items no description provides, by bound name.
     /// They are used by role code (which this front end does not check);
     /// a use from checked code is reported where it occurs.
@@ -244,6 +247,7 @@ impl<'a> Resolver<'a> {
             catalog,
             scopes: BTreeMap::new(),
             foreign_imports: BTreeMap::new(),
+            module_paths: std::cell::RefCell::new(vec![String::new()]),
         };
         resolver.collect_items(diags);
         resolver.resolve_imports(diags);
@@ -391,9 +395,9 @@ impl<'a> Resolver<'a> {
                         scope.globs.push((id, decl.public));
                     }
                 }
-                Res::Extern(ExternRes::Module(ns)) => {
-                    if !scope.extern_globs.contains(&ns) {
-                        scope.extern_globs.push(ns);
+                Res::Extern(ExternRes::Module(ns, path)) => {
+                    if !scope.extern_globs.contains(&(ns, path)) {
+                        scope.extern_globs.push((ns, path));
                     }
                 }
                 _ => return false,
@@ -466,7 +470,7 @@ impl<'a> Resolver<'a> {
                 );
             }
             if let Some(d) = self.catalog.description(name) {
-                return Some(Res::Extern(ExternRes::Module(d.namespace)));
+                return Some(Res::Extern(ExternRes::Module(d.namespace, 0)));
             }
         }
         self.lookup_prelude(name, ns)
@@ -486,9 +490,31 @@ impl<'a> Resolver<'a> {
         }
         // Dynamic modules see `mirui::prelude::*` and the widget names
         // without importing them, as the native build does.
-        self.catalog
-            .description(FRAMEWORK_NAMESPACE)
-            .and_then(|d| self.lookup_extern(d.namespace, name, ns))
+        let d = self.catalog.description(FRAMEWORK_NAMESPACE)?;
+        ["prelude", "ui::widgets"].iter().find_map(|path| {
+            let module = self.intern_module(path);
+            self.lookup_extern(d.namespace, module, name, ns)
+        })
+    }
+
+    fn intern_module(&self, path: &str) -> u32 {
+        let mut paths = self.module_paths.borrow_mut();
+        match paths.iter().position(|p| p == path) {
+            Some(i) => i as u32,
+            None => {
+                paths.push(path.to_string());
+                (paths.len() - 1) as u32
+            }
+        }
+    }
+
+    /// Path below the namespace of an interned extern module (`""` for the root).
+    pub fn module_path(&self, module: u32) -> String {
+        self.module_paths
+            .borrow()
+            .get(module as usize)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Lookup inside one module scope: explicit items and imports, then globs.
@@ -515,8 +541,8 @@ impl<'a> Resolver<'a> {
                 return Some(res);
             }
         }
-        for &ext in &scope.extern_globs {
-            if let Some(res) = self.lookup_extern(ext, name, ns) {
+        for &(ext, path) in &scope.extern_globs {
+            if let Some(res) = self.lookup_extern(ext, path, name, ns) {
                 return Some(res);
             }
         }
@@ -552,7 +578,7 @@ impl<'a> Resolver<'a> {
                 scope
                     .extern_globs
                     .iter()
-                    .find_map(|ext| self.lookup_extern(ext, name, ns))
+                    .find_map(|&(ext, path)| self.lookup_extern(ext, path, name, ns))
             }
             DefKind::Enum => (ns == Ns::Value)
                 .then(|| self.enum_variant(target, name))
@@ -567,18 +593,27 @@ impl<'a> Resolver<'a> {
         true
     }
 
-    fn lookup_extern(&self, ns_name: &'static str, name: &str, ns: Ns) -> Option<Res> {
+    /// `name` inside the extern module `module` of `ns_name`. Types are
+    /// flat (any module path names them); functions and module constants
+    /// are looked up at their path.
+    fn lookup_extern(&self, ns_name: &'static str, module: u32, name: &str, ns: Ns) -> Option<Res> {
         match ns {
             Ns::Type => self
                 .catalog
                 .find_type(ns_name, name)
                 .map(|t| Res::Extern(ExternRes::Type(ns_name, t))),
-            Ns::Value => self.catalog.find_fn(ns_name, name).map(|e| match e.item {
-                mirui_schema::api::CallableRef::Fn { item: f, .. } => {
-                    Res::Extern(ExternRes::Fn(ns_name, f.name))
-                }
-                _ => Res::Err,
-            }),
+            Ns::Value => {
+                let base = self.module_path(module);
+                let full = if base.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{base}::{name}")
+                };
+                self.catalog
+                    .find_fn(ns_name, &full)
+                    .or_else(|| self.catalog.find_module_const(ns_name, &full))
+                    .and_then(|e| Some(Res::Extern(ExternRes::Callable(e.namespace, e.id?))))
+            }
         }
     }
 
@@ -612,14 +647,23 @@ impl<'a> Resolver<'a> {
             }
             // Extern crates are flat: every type and function of the namespace
             // is reachable under any module path inside it.
-            Res::Extern(ExternRes::Module(ext)) => {
+            Res::Extern(ExternRes::Module(ext, module)) => {
                 if ns == Ns::Type && self.catalog.find_type(ext, name).is_none() {
                     // Treat unknown lower-case segments as nested modules.
                     if name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) {
-                        return Some(Res::Extern(ExternRes::Module(ext)));
+                        let base = self.module_path(module);
+                        let path = if base.is_empty() {
+                            name.to_string()
+                        } else {
+                            format!("{base}::{name}")
+                        };
+                        return Some(Res::Extern(ExternRes::Module(
+                            ext,
+                            self.intern_module(&path),
+                        )));
                     }
                 }
-                self.lookup_extern(ext, name, ns)
+                self.lookup_extern(ext, module, name, ns)
             }
             Res::Err => Some(Res::Err),
             _ => None,
@@ -647,7 +691,7 @@ impl<'a> Resolver<'a> {
                 Res::Def(id) if self.krate.def(id).kind == DefKind::Mod => {
                     self.lookup_in(cur, seg, want, module)
                 }
-                Res::Extern(ExternRes::Module(_)) => self.lookup_in(cur, seg, want, module),
+                Res::Extern(ExternRes::Module(..)) => self.lookup_in(cur, seg, want, module),
                 Res::Def(id) if self.krate.def(id).kind == DefKind::Enum => {
                     self.enum_variant(id, seg).map(Res::Def)
                 }
