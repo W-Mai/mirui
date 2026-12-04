@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Dynamic modules accept `ui!(compose Name)` declarations with `@@slot` placeholders and `@slot` fills.
+- Dynamic modules accept `model!(owned TextDocument)` fields, `TextEditing::new` / `TextEditing::default` attachments, document reads and edits, and `query!(TextEditing)` access.
+- `ui::widgets` exports `NavigationError`, `NavigationPath`, `NavigationStack`, `PageDirection`, `PageTransition` and `PageView`.
+- `Text` implements `Default`, `NavigationStack::new` constructs a stack from a path handle, and builders gain `SliderBuilder::value`, `SwitchBuilder::on`, `TabBarBuilder::selected` and `ImageBuilder::{color, viewbox, scale}`.
+- `mirui-schema` defines the tables for icons, system slots, composite modes, built-in font tokens, physical keys, play modes, easing names, layout, state and input enums, and the string forms of paragraph, page transition and presence properties. `AnimTransitionSpec` and `PresenceSpec` implement `Display` and `FromStr`.
+
+### Changed
+
+- **Breaking:** `ProgressBar.value`, its builder method, `prop::ProgressValue` and the `ProgressBar::ValueChanged` payload use `Fixed` instead of `f32`. A value such as `0.6` is written as `Fixed::from_ratio(3, 5)`.
+- **Breaking:** dynamic modules accept only native spellings. Widget attribute aliases, `Start` / `End` alignment names, `Dimension::AUTO`, `Color::hex`, instance `sin_deg` / `cos_deg`, methods and fields absent from the native types, `res!` expressions, `model!(mut T)`, `Theme::*` static calls and `commands.set_palette` are compile errors.
+- **Breaking:** dynamic modules bind events and payload fields by their native names; `TextEditing::Changed` / `TextEditing::Submitted` replace the bare selectors.
+- **Breaking:** `#[system]` and `#[timer]` in dynamic modules accept only ECS and model roles, plain functions accept values only, and `com!` reads in `#[compose]` `let` statements. The bytecode verifier rejects value parameters on system and timer descriptors.
+- **Breaking:** compose calls in dynamic modules take positional arguments only, without children blocks or capitalised calls.
+- **Breaking:** dynamic modules reject the `TextInput` `text:` / `value:` attributes and the `ev.text()` callback method; share a `TextDocument` through `TextEditing::new`.
+- **Breaking:** the image composite mode property is named `composite`.
+- **Breaking:** the schema ABI fingerprint covers wire enums, icon names and property string forms; compiled `MRVM` modules need rebuilding.
+- **Breaking:** `miril::module::SystemSlot` and `mirvm::val::builtin_token_from_u8` are removed; `miril::ui::UiNodeIr::Walk` holds a boxed `WalkNodeIr`.
+- `mircc` applies the declaration rules of the native macros to `com!`, `animated!`, `matches!`, binding roles, the `#[system]`, `#[timer]`, `#[animate]`, `#[event]`, `#[install]`, `#[compose]` and `#[model]` attributes, and `ui!` attributes, with matching diagnostics and source positions.
+- `mircc` reports `ui!` attributes, `class:` and capacity values, compose-call attachments and float literals in component fields that it cannot apply, instead of dropping or accepting them.
+- Integer constants for unsigned properties are converted at compile time in dynamic modules; negative values become 0.
+- `commands.set_theme` in a dynamic module applies after the callback succeeds.
+- `cargo xtask schema check` rejects restated schema tables.
+
+### Fixed
+
+- Reactive bindings compile for TabBar, Slider, Checkbox and Switch attributes, `Icon` path and `Image` composite mode.
+- Projective paths rendered through the bounded software fallback match direct rendering pixel for pixel.
+- `style!` no longer expands to a redundant struct update when every button or transform field is declared.
+- Dynamic `Signal::update` follows `FnOnce(&mut T)`, `get` is typed by the element, `get_untracked` does not subscribe, and `set` notifies on unchanged values.
+- `ui!` `Scroll` in a dynamic module defaults to `elastic: false`.
+- Dynamic modules apply `wrap`, `position`, `clip_children`, `shrink`, `pressed_text_color`, paragraph overrides and presets, implied absolute position and border width, text capacities, and style values computed from compose parameters.
+- Class rules no longer override fields written on a dynamic widget or in its style preset.
+- Dynamic modules accept every `PhysicalKey` variant and every `mirui::anim::ease` constant.
+- `on ValueChanged` binds on `ProgressBar` in dynamic modules.
+- Dynamic `query!(mut T)` rows obtained with `get` are mutable.
+- Playground presets compile as native Rust, and editor completion lists only native symbols.
+- The porting guide samples compile, its low-power loop stays awake during animation, and widget, event and recipe pages match the implementation.
+
 ## [0.59.0] - 2026-12-02
 
 ### Added
