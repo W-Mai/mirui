@@ -608,6 +608,52 @@ impl BindingSpec {
         }
     }
 
+    /// Parse and validate the complete parameter list for one `#[timer]`.
+    pub fn parse_timer_parameters(
+        inputs: &Punctuated<FnArg, syn::Token![,]>,
+    ) -> syn::Result<Vec<BindingSpec>> {
+        let mut bindings = Vec::with_capacity(inputs.len());
+        let mut names = HashSet::with_capacity(inputs.len());
+        let mut entity_seen = false;
+        let mut commands_seen = false;
+
+        for input in inputs {
+            let binding = parse_timer_parameter(input)?;
+            if !names.insert(binding.name.to_string()) {
+                return Err(syn::Error::new(
+                    binding.name.span(),
+                    format!(
+                        "timer binding `{}` is declared more than once",
+                        binding.name
+                    ),
+                ));
+            }
+            match &binding.source {
+                BindingSource::Capability(BindingCapability::Entity) => {
+                    if entity_seen {
+                        return Err(syn::Error::new(
+                            binding.syntax.span(),
+                            "`#[timer]` accepts at most one `entity!()` parameter",
+                        ));
+                    }
+                    entity_seen = true;
+                }
+                BindingSource::Capability(BindingCapability::Commands) => {
+                    if commands_seen {
+                        return Err(syn::Error::new(
+                            binding.syntax.span(),
+                            "`#[timer]` accepts at most one `commands!()` parameter",
+                        ));
+                    }
+                    commands_seen = true;
+                }
+                _ => {}
+            }
+            bindings.push(binding);
+        }
+        Ok(bindings)
+    }
+
     pub fn parse_event_parameter(name: Ident, ty: &Type) -> syn::Result<Option<Self>> {
         let Some((role, type_role)) = EVENT_ROLES.classify(ty, "#[event]")? else {
             return Ok(None);
@@ -649,6 +695,92 @@ impl BindingSpec {
             _ => unreachable!("RoleSet admitted an unsupported event role"),
         };
         Ok(Some(binding))
+    }
+}
+
+fn parse_timer_parameter(input: &FnArg) -> syn::Result<BindingSpec> {
+    let FnArg::Typed(parameter) = input else {
+        return Err(syn::Error::new_spanned(
+            input,
+            "timers cannot have a receiver; use a named binding parameter",
+        ));
+    };
+    if let Some(attribute) = parameter.attrs.first() {
+        return Err(syn::Error::new_spanned(
+            attribute,
+            "timer binding parameters do not accept attributes",
+        ));
+    }
+    let Pat::Ident(pattern) = &*parameter.pat else {
+        return Err(syn::Error::new_spanned(
+            &parameter.pat,
+            "timer binding parameters must use a plain identifier",
+        ));
+    };
+    if pattern.by_ref.is_some() || pattern.mutability.is_some() || pattern.subpat.is_some() {
+        return Err(syn::Error::new_spanned(
+            &parameter.pat,
+            "timer binding parameters must use a plain identifier",
+        ));
+    }
+    let (role, type_role) =
+        TIMER_ROLES.parse_required(&parameter.ty, "#[timer]", "timer parameters")?;
+    let name = pattern.ident.clone();
+
+    match role {
+        RoleKind::Model => {
+            let Some(binding) = BindingSpec::parse_model_type_role(name, &parameter.ty)? else {
+                unreachable!("the role path was checked above")
+            };
+            if !matches!(
+                &binding.source,
+                BindingSource::Model(ModelSource::Registered { .. })
+            ) || binding.cardinality != BindingCardinality::Required
+            {
+                return Err(syn::Error::new(
+                    binding.syntax.span(),
+                    "timer Model bindings are required registered instances; use `model!(T)`",
+                ));
+            }
+            Ok(binding)
+        }
+        RoleKind::Entity => parse_timer_capability(name, type_role, BindingCapability::Entity),
+        RoleKind::Commands => parse_timer_capability(name, type_role, BindingCapability::Commands),
+        _ => unreachable!("RoleSet admitted an unsupported timer role"),
+    }
+}
+
+fn parse_timer_capability(
+    name: Ident,
+    type_role: syn::TypeMacro,
+    capability: BindingCapability,
+) -> syn::Result<BindingSpec> {
+    type_role.mac.parse_body::<EmptyTimerRole>()?;
+    Ok(BindingSpec {
+        name,
+        syntax: BindingSyntax::TypeRole(type_role),
+        logical_type: LogicalType::SourceDefined,
+        source: BindingSource::Capability(capability),
+        access: if capability == BindingCapability::Commands {
+            BindingAccess::Command
+        } else {
+            BindingAccess::Read
+        },
+        cardinality: BindingCardinality::Required,
+        watch_selectors: Vec::new(),
+        invalidation: None,
+    })
+}
+
+struct EmptyTimerRole;
+
+impl Parse for EmptyTimerRole {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        if input.is_empty() {
+            Ok(Self)
+        } else {
+            Err(input.error("timer capability roles do not accept arguments"))
+        }
     }
 }
 

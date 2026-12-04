@@ -3,22 +3,16 @@
 use mirui_schema::system::SystemSlot;
 use syn::parse::{Parse, ParseStream};
 use syn::{
-    Attribute, Block, Expr, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse,
-    Meta, Token,
+    Attribute, Block, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse, Meta,
+    Token,
 };
 
 use crate::binding::BindingSpec;
 use crate::compose::{ComposeFnIr, ComposeParamIr, parse_compose_fn};
 use crate::model::{ModelImplIr, ModelStructIr, parse_model_impl, parse_model_struct};
 use crate::system::{SystemArgs, validate_system_signature};
-
-#[derive(Clone)]
-pub enum TimerScheduleIr {
-    After(Expr),
-    Every(Expr),
-    Repeat { count: Expr, period: Expr },
-    Until { deadline: Expr, period: Expr },
-}
+pub use crate::timer::TimerScheduleIr;
+use crate::timer::{TimerArgs, validate_timer_signature};
 
 #[derive(Clone)]
 pub struct TimerFnIr {
@@ -113,10 +107,7 @@ fn parse_export(key: &Ident, exported: &mut bool) -> syn::Result<()> {
 }
 
 fn parse_system_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<SystemFnIr> {
-    let args: SystemArgs = match &attr.meta {
-        Meta::Path(_) => syn::parse2(Default::default())?,
-        _ => attr.parse_args()?,
-    };
+    let args: SystemArgs = parse_attribute_args(attr)?;
     validate_system_signature(item_fn)?;
     BindingSpec::parse_system_parameters(&item_fn.sig.inputs)?;
     let function = parse_compose_fn(item_fn, args.export)?;
@@ -212,75 +203,25 @@ pub struct ModuleIr {
     pub submodules: Vec<syn::Ident>,
 }
 
-struct ParsedTimerArgs {
-    schedule: TimerScheduleIr,
-    exported: bool,
-}
-
-impl Parse for ParsedTimerArgs {
-    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let mut schedule = None;
-        let mut exported = false;
-        while !input.is_empty() {
-            let key: Ident = input.parse()?;
-            if key == "export" {
-                parse_export(&key, &mut exported)?;
-            } else {
-                if schedule.is_some() {
-                    return Err(syn::Error::new(
-                        key.span(),
-                        "timer schedules are mutually exclusive",
-                    ));
-                }
-                input.parse::<Token![=]>()?;
-                schedule = Some(match key.to_string().as_str() {
-                    "after" => TimerScheduleIr::After(input.parse()?),
-                    "every" => TimerScheduleIr::Every(input.parse()?),
-                    "repeat" | "until" => {
-                        let content;
-                        syn::parenthesized!(content in input);
-                        let first: Expr = content.parse()?;
-                        content.parse::<Token![,]>()?;
-                        let period: Expr = content.parse()?;
-                        if !content.is_empty() {
-                            content.parse::<Token![,]>()?;
-                        }
-                        if !content.is_empty() {
-                            return Err(content.error("expected two timer schedule arguments"));
-                        }
-                        if key == "repeat" {
-                            TimerScheduleIr::Repeat {
-                                count: first,
-                                period,
-                            }
-                        } else {
-                            TimerScheduleIr::Until {
-                                deadline: first,
-                                period,
-                            }
-                        }
-                    }
-                    _ => return Err(syn::Error::new(key.span(), "unknown timer schedule")),
-                });
-            }
-            if !input.is_empty() {
-                input.parse::<Token![,]>()?;
-            }
-        }
-        Ok(Self {
-            schedule: schedule.ok_or_else(|| input.error("expected a timer schedule"))?,
-            exported,
-        })
+/// Parse attribute arguments as the native macro receives them: a bare
+/// attribute is an empty argument list.
+fn parse_attribute_args<T: Parse>(attr: &Attribute) -> syn::Result<T> {
+    match &attr.meta {
+        Meta::Path(_) => syn::parse2(Default::default())
+            .map_err(|error: syn::Error| syn::Error::new_spanned(attr, error)),
+        _ => attr.parse_args(),
     }
 }
 
 fn parse_timer_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<TimerFnIr> {
-    let ParsedTimerArgs { schedule, exported } = attr.parse_args()?;
-    let function = parse_compose_fn(item_fn, exported)?;
+    let TimerArgs { schedule, export } = parse_attribute_args(attr)?;
+    validate_timer_signature(item_fn)?;
+    BindingSpec::parse_timer_parameters(&item_fn.sig.inputs)?;
+    let function = parse_compose_fn(item_fn, export)?;
     Ok(TimerFnIr {
         name: function.name,
         schedule,
-        exported,
+        exported: export,
         params: function.params,
         body: function.body,
     })

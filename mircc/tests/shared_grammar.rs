@@ -41,3 +41,34 @@ fn system_declarations() {
         ),
     ]);
 }
+
+#[test]
+fn timer_declarations() {
+    rejects(&[
+        ("#[timer]\nfn tick() {}", "requires exactly one schedule"),
+        (
+            "#[timer(every = 1, after = 2)]\nfn tick() {}",
+            "timer schedule forms are mutually exclusive",
+        ),
+        (
+            "#[timer(period = 1)]\nfn tick() {}",
+            "unknown timer schedule; expected",
+        ),
+        (
+            "#[timer(repeat = (1))]\nfn tick() {}",
+            "`repeat` expects `(count, period)`",
+        ),
+        (
+            "#[timer(every = 1)]\nfn tick() -> u32 { 0 }",
+            "timers return `()` implicitly",
+        ),
+        (
+            "#[timer(every = 1)]\nfn tick(a: entity!(), b: entity!()) {}",
+            "`#[timer]` accepts at most one `entity!()` parameter",
+        ),
+        (
+            "#[timer(every = 1)]\nfn tick(c: commands!(Mark)) {}",
+            "timer capability roles do not accept arguments",
+        ),
+    ]);
+}
