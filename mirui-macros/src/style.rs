@@ -94,6 +94,27 @@ impl StyleFieldCodegen for StyleFieldSpec {
     }
 }
 
+/// Sets declared fields on `EMPTY`. A struct literal with a `..EMPTY` base is
+/// rejected by `clippy::needless_update` once every field is declared.
+fn assign_fields(
+    ty: TokenStream,
+    fields: impl IntoIterator<Item = (syn::Ident, TokenStream)>,
+) -> TokenStream {
+    let local = syn::Ident::new("__mirui_style_fields", proc_macro2::Span::mixed_site());
+    let assignments: Vec<_> = fields
+        .into_iter()
+        .map(|(field, value)| quote! { #local.#field = #value; })
+        .collect();
+    if assignments.is_empty() {
+        return quote!(#ty::EMPTY);
+    }
+    quote! {{
+        let mut #local = #ty::EMPTY;
+        #(#assignments)*
+        #local
+    }}
+}
+
 pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let ir = parse_style(input)?;
     let mut common = Vec::new();
@@ -148,7 +169,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     for (spec, attr_name, value) in ir.button {
         let field_name = format_ident!("{}", spec.key);
         let converted = spec.preset_value(&attr_name, &value);
-        button.push(quote! { #field_name: Some(#converted) });
+        button.push((field_name, quote!(Some(#converted))));
     }
 
     let paragraph = if ir.paragraph.is_present() {
@@ -177,7 +198,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         None
     };
 
-    let transforms: Vec<_> = ir
+    let transforms: Vec<Vec<_>> = ir
         .transforms
         .iter()
         .map(|entry| match entry {
@@ -187,15 +208,22 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                     "origin" | "opacity" => quote!(#value),
                     _ => fixed(value),
                 };
-                quote!(#field: Some(#converted),)
+                vec![(field, quote!(Some(#converted)))]
             }
             TransformStyleEntry::UniformScale(value) => {
                 let local = syn::Ident::new("__mirui_style_scale", proc_macro2::Span::mixed_site());
                 locals.push((local.clone(), fixed(value)));
-                quote!(scale_x: Some(#local), scale_y: Some(#local),)
+                ["scale_x", "scale_y"]
+                    .into_iter()
+                    .map(|key| (format_ident!("{key}"), quote!(Some(#local))))
+                    .collect()
             }
         })
         .collect();
+    let transform = assign_fields(
+        quote!(::mirui::ui::style::TransformStyleFields),
+        transforms.into_iter().flatten(),
+    );
     let presence = presence_array(ir.enter.as_ref(), ir.exit.as_ref());
     let presence = presence.map_or_else(|| quote!(&[]), |entries| quote!(const { &#entries }));
     let transitions = if ir.transitions.is_empty() {
@@ -206,10 +234,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     };
     let common = quote! {
         ::mirui::ui::style::StyleFields {
-            transform: ::mirui::ui::style::TransformStyleFields {
-                #(#transforms)*
-                ..::mirui::ui::style::TransformStyleFields::EMPTY
-            },
+            transform: #transform,
             #(#common,)*
             ..::mirui::ui::style::StyleFields::EMPTY
         }
@@ -221,11 +246,10 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         (Some(paragraph), true) => {
             quote! { ::mirui::ui::StylePreset::from_text_parts(#common, #paragraph, #transitions, #presence) }
         }
-        (None, false) => quote! {
-            ::mirui::ui::StylePreset::from_button_parts(#common, ::mirui::ui::style::ButtonStyleFields {
-                #(#button,)* ..::mirui::ui::style::ButtonStyleFields::EMPTY
-            }, #transitions, #presence)
-        },
+        (None, false) => {
+            let button = assign_fields(quote!(::mirui::ui::style::ButtonStyleFields), button);
+            quote! { ::mirui::ui::StylePreset::from_button_parts(#common, #button, #transitions, #presence) }
+        }
         (Some(_), false) => unreachable!("miril already rejects mixed text/button fields"),
     };
     Ok(if locals.is_empty() {
