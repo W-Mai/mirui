@@ -67,9 +67,8 @@ pub trait NativeAbi: Sized + 'static {
 
     fn world<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c World, Self::Trap>;
     fn world_mut<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c mut World, Self::Trap>;
-    fn commands<'c, 'w>(
-        cx: &'c mut Self::Cx<'w>,
-    ) -> Result<&'c mut DeferredCommands<'w>, Self::Trap>;
+    /// The command queue of the running callback, for the length of one call.
+    fn commands<'c>(cx: &'c mut Self::Cx<'_>) -> Result<DeferredCommands<'c>, Self::Trap>;
     fn entity(cx: &Self::Cx<'_>) -> Result<Entity, Self::Trap>;
     fn event<'w>(cx: &Self::Cx<'w>) -> Result<&'w dyn Any, Self::Trap>;
 }

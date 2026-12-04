@@ -188,6 +188,8 @@ enum Args<'a> {
     Slice(&'a [Val]),
     /// `len` slots starting at an absolute value-stack index.
     Stack(usize, usize),
+    /// A closure environment followed by the closure's arguments.
+    Env(Val, &'a [Val]),
 }
 
 impl Args<'_> {
@@ -195,6 +197,7 @@ impl Args<'_> {
         match self {
             Self::Slice(args) => args.len(),
             Self::Stack(_, len) => len,
+            Self::Env(_, args) => 1 + args.len(),
         }
     }
 }
@@ -212,7 +215,17 @@ pub(crate) fn exec_function(
     fuel: &mut u32,
     depth: usize,
 ) -> Result<Val, VmError> {
-    let (base, count) = call_frame(rt, world, module_id, fn_idx, args, ctx, fuel, depth)?;
+    let (base, count) = call_frame(
+        rt,
+        world,
+        module_id,
+        fn_idx,
+        Args::Slice(args),
+        ctx,
+        fuel,
+        depth,
+        false,
+    )?;
     Ok(if count > 0 {
         rt.vstack[base]
     } else {
@@ -234,7 +247,17 @@ pub(crate) fn exec_function_slots(
     fuel: &mut u32,
     depth: usize,
 ) -> Result<usize, VmError> {
-    let (base, count) = call_frame(rt, world, module_id, fn_idx, args, ctx, fuel, depth)?;
+    let (base, count) = call_frame(
+        rt,
+        world,
+        module_id,
+        fn_idx,
+        Args::Slice(args),
+        ctx,
+        fuel,
+        depth,
+        false,
+    )?;
     let copied = count.min(out.len());
     out[..copied].copy_from_slice(&rt.vstack[base..base + copied]);
     Ok(count)
@@ -287,17 +310,19 @@ pub(crate) struct CallRecord {
 /// bytecode (a mount, a host bridge) enters here again and continues the
 /// running depth. On success the result slots sit at
 /// `rt.vstack[base..base + count]`, just above the value-stack top, until the
-/// next call overwrites them.
+/// next call overwrites them. Strings and vectors the function returns pass
+/// to the caller's string scope when `parent_scoped`, else they persist.
 #[allow(clippy::too_many_arguments)]
 fn call_frame(
     rt: &mut VmRuntime,
     world: &mut World,
     module_id: ModuleId,
     fn_idx: u16,
-    args: &[Val],
+    args: Args<'_>,
     ctx: ExecContext,
     fuel: &mut u32,
     depth: usize,
+    parent_scoped: bool,
 ) -> Result<(usize, usize), VmError> {
     let depth = depth.max(rt.reentry_depth);
     let max_depth = usize::from(rt.vm_limits.max_call_depth);
@@ -336,8 +361,8 @@ fn call_frame(
     match result {
         Ok((count, scoped)) => {
             let base = saved_top;
-            if scoped {
-                rt.close_string_scope(string_base, false, &(base..base + count));
+            if scoped || parent_scoped {
+                rt.close_string_scope(string_base, parent_scoped, &(base..base + count));
             }
             Ok((base, count))
         }
@@ -381,6 +406,12 @@ fn enter_frame(
     match args {
         Args::Slice(args) => rt.vstack[base..base + copied].copy_from_slice(&args[..copied]),
         Args::Stack(start, _) => rt.vstack.copy_within(start..start + copied, base),
+        Args::Env(env, args) => {
+            if copied > 0 {
+                rt.vstack[base] = env;
+                rt.vstack[base + 1..base + copied].copy_from_slice(&args[..copied - 1]);
+            }
+        }
     }
     Ok(Frame {
         base,
@@ -437,7 +468,7 @@ fn interpret(
     world: &mut World,
     module_id: ModuleId,
     entry: Activation,
-    args: &[Val],
+    args: Args<'_>,
     ctx: ExecContext,
     fuel: &mut u32,
     record_base: usize,
@@ -449,7 +480,7 @@ fn interpret(
         .clone();
     let view = module.view().ok_or(VmError::ModuleNotFound)?;
     let mut act = Activation {
-        frame: enter_frame(rt, view, module_id, entry.fn_idx, Args::Slice(args))?,
+        frame: enter_frame(rt, view, module_id, entry.fn_idx, args)?,
         ..entry
     };
     let preparing_installer = rt.pending_install.is_some();
@@ -759,7 +790,7 @@ fn interpret(
                 Op::VecData => op_vec_data(rt, &at, &mut frame, pc),
                 Op::VecClear => op_vec_clear(rt, &at, &mut frame, pc),
                 Op::Drop => op_drop(rt, &at, &mut frame, inst),
-                Op::NativeCall => op_native_call(rt, world, &at, &mut frame, inst, pc),
+                Op::NativeCall => op_native_call(rt, world, &at, &mut frame, inst, fuel, pc),
                 Op::Trap => op_trap(rt, &at, &mut frame, inst, pc),
                 Op::ModelLoadFieldUntracked => {
                     op_model_load_field_untracked(rt, &at, &mut frame, inst)
@@ -2536,11 +2567,11 @@ fn op_native_call(
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
+    fuel: &mut u32,
     pc: usize,
 ) -> Result<(), VmError> {
     let module_id = at.module_id;
     let view = *at.view;
-    let ctx = *at.ctx;
     let scoped = at.scoped;
     macro_rules! trap_at {
         ($pc:expr, $code:expr) => {
@@ -2579,59 +2610,61 @@ fn op_native_call(
     let Some(thunk) = rt.native_thunk(module_id, inst.imm) else {
         trap!(TrapCode::Native(crate::native::Trap::Unlinked));
     };
-    let start = frame.take(params)?;
-    let out_start = start + params;
-    if out_start + rets > rt.vstack.len() {
-        trap!(TrapCode::StackExhausted);
+    if params + rets > crate::format::MAX_NATIVE_CALL_SLOTS {
+        trap!(TrapCode::Native(crate::native::Trap::SlotCount {
+            expected: crate::format::MAX_NATIVE_CALL_SLOTS as u16,
+            got: (params + rets) as u16,
+        }));
     }
+    let start = frame.take(params)?;
+    // Arguments and results stay off the value stack during the call, so a
+    // closure the native calls back can run on it above this frame.
+    let mut slots = [Val::UNIT; crate::format::MAX_NATIVE_CALL_SLOTS];
+    slots[..params].copy_from_slice(&rt.vstack[start..start + params]);
+    let (args, rest) = slots.split_at_mut(params);
+    let out = &mut rest[..rets];
     let granted = native_caps(view.capabilities);
-    // The stack and the handle table leave the runtime for the call
-    // so the string store can borrow it.
-    let mut stack = core::mem::take(&mut rt.vstack);
-    let mut handles = core::mem::take(&mut rt.native_handles);
-    let mut commands = core::mem::take(&mut rt.native_commands);
-    let staging = rt.ecs_call_active;
-    // SAFETY: `current_event` is set only while the event handler
-    // that owns the event runs, and this call ends inside it.
+    // SAFETY: `current_event` is set only while the event handler that owns
+    // the event runs, and this call ends inside it.
     let event = rt.current_event.map(|event| unsafe { &*event });
-    handles.begin_call(module_id);
+    let call = rt.native_handles.begin_call(module_id);
+    let staging = rt.ecs_call_active;
+    let mut bridge = VmBridge {
+        rt: &mut *rt,
+        view,
+        module: module_id,
+        scoped,
+        ctx: at.ctx,
+        fuel,
+        depth: at.depth,
+        staging,
+        failed: None,
+    };
     let result = {
-        let (lower, upper) = stack.split_at_mut(out_start);
-        let out = &mut upper[..rets];
-        out.fill(Val::UNIT);
-        let mut strings = VmStrings {
-            rt: &mut *rt,
-            view,
-            module: module_id,
-            scoped,
-        };
-        let mut cx = NativeCx::new(world, granted)
-            .with_strings(&mut strings)
-            .with_handles(&mut handles);
-        if let Some(entity) = ctx.self_entity {
+        let mut cx = NativeCx::new(world, granted).with_vm(&mut bridge);
+        if let Some(entity) = at.ctx.self_entity {
             cx = cx.with_entity(entity);
         }
         if let Some(event) = event {
             cx = cx.with_event(event);
         }
-        if staging {
-            cx = cx.with_commands(commands.commands());
-        }
-        let result = thunk(&mut cx, &lower[start..], out);
-        handles.end_call(out, result.is_ok());
-        result
+        thunk(&mut cx, args, out)
     };
-    rt.vstack = stack;
-    rt.native_handles = handles;
-    rt.native_commands = commands;
-    if scoped && result.is_ok() {
-        for idx in out_start..out_start + rets {
-            let value = rt.vstack[idx];
-            if rt.native_handles.created_in_call(value) {
+    // A closure that trapped stops the whole callback with its own trap.
+    let failed = bridge.failed.take();
+    let ok = result.is_ok() && failed.is_none();
+    rt.native_handles.end_call(call, out, ok);
+    if scoped && ok {
+        for &value in out.iter() {
+            if rt.native_handles.created_in_call(call, value) {
                 rt.string_scope
                     .push(crate::handles::HANDLE_SCOPE_BIT | value.data);
             }
         }
+    }
+    rt.native_handles.finish_call(call);
+    if let Some(error) = failed {
+        return Err(error);
     }
     match result {
         Ok(()) => {}
@@ -2639,7 +2672,7 @@ fn op_native_call(
         Err(native) => trap!(TrapCode::Native(native)),
     }
     frame.reserve(rets)?;
-    rt.vstack.copy_within(out_start..out_start + rets, start);
+    rt.vstack[start..start + rets].copy_from_slice(out);
     Ok(())
 }
 
@@ -3954,14 +3987,24 @@ pub(crate) fn ref_write(
 
 /// The module's string slots, as seen by native calls. Strings a native
 /// call creates in a scoped frame belong to that frame.
-struct VmStrings<'a> {
+/// The interpreter as a native call sees it: string storage, opaque
+/// handles, the callback's command queue, and calls back into bytecode.
+struct VmBridge<'a> {
     rt: &'a mut VmRuntime,
     view: ModuleView<'a>,
     module: ModuleId,
+    /// Whether the calling function's strings are scoped.
     scoped: bool,
+    ctx: &'a ExecContext,
+    fuel: &'a mut u32,
+    /// Depth of the calling function.
+    depth: usize,
+    staging: bool,
+    /// The error a called-back closure stopped with.
+    failed: Option<VmError>,
 }
 
-impl crate::native::NativeStrings for VmStrings<'_> {
+impl crate::native::NativeStrings for VmBridge<'_> {
     fn read(&self, slot: Val) -> Result<&str, crate::native::Trap> {
         if slot.tag == ValTag::ConstStr as u8 {
             return self
@@ -3986,6 +4029,70 @@ impl crate::native::NativeStrings for VmStrings<'_> {
             self.rt.string_scope.push(id);
         }
         Ok(Val::string_slot(id))
+    }
+}
+
+impl crate::native::NativeVm for VmBridge<'_> {
+    fn strings(&mut self) -> &mut dyn crate::native::NativeStrings {
+        self
+    }
+
+    fn handles(&mut self) -> &mut dyn crate::native::NativeHandles {
+        &mut self.rt.native_handles
+    }
+
+    fn commands(&mut self) -> Option<mirui::__macro_support::DeferredCommands<'_>> {
+        self.staging.then(|| self.rt.native_commands.commands())
+    }
+
+    fn call(
+        &mut self,
+        world: &mut World,
+        callable: crate::native::VmCallable,
+        args: &[Val],
+        out: &mut [Val],
+    ) -> Result<(), crate::native::Trap> {
+        use crate::native::Trap;
+        if self.failed.is_some() {
+            return Err(Trap::Callback);
+        }
+        let hdr = self
+            .view
+            .get_function(callable.function)
+            .ok_or(Trap::BadSlot { index: 0 })?;
+        if usize::from(hdr.param_slots) != 1 + args.len() {
+            return Err(Trap::SlotCount {
+                expected: hdr.param_slots,
+                got: (1 + args.len()).min(usize::from(u16::MAX)) as u16,
+            });
+        }
+        if usize::from(hdr.ret_slots) != out.len() {
+            return Err(Trap::SlotCount {
+                expected: hdr.ret_slots,
+                got: out.len().min(usize::from(u16::MAX)) as u16,
+            });
+        }
+        let result = call_frame(
+            self.rt,
+            world,
+            self.module,
+            callable.function,
+            Args::Env(callable.env, args),
+            *self.ctx,
+            self.fuel,
+            self.depth + 1,
+            self.scoped,
+        );
+        match result {
+            Ok((base, count)) => {
+                out.copy_from_slice(&self.rt.vstack[base..base + count]);
+                Ok(())
+            }
+            Err(error) => {
+                self.failed = Some(error);
+                Err(Trap::Callback)
+            }
+        }
     }
 }
 

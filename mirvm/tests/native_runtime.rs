@@ -17,7 +17,7 @@ use mirvm::format::{
     BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, FunctionSlots, Inst, ModelFieldSchema,
     ModuleBuilder, Op,
 };
-use mirvm::native::{NativeCx, NativeThunk, Trap, VmAbi};
+use mirvm::native::{NativeCx, NativeThunk, Trap, VmAbi, VmCallable};
 use mirvm::runtime::{FnId, ModuleId, VmLimits, VmRuntime};
 use mirvm::val::{Val, ValTag};
 
@@ -91,13 +91,19 @@ mod ext {
         0
     }
 
+    /// Placeholder; tests replace its thunk with one that calls a closure.
+    #[native]
+    pub fn repeat() -> i32 {
+        0
+    }
+
     mirui::native_manifest! {
         pub VmRt;
         namespace = "vmrt";
         version = 1;
         types: [Token];
         impls: [Token];
-        fns: [tap_x];
+        fns: [tap_x, repeat];
         commands: [LogCommands_for_DeferredCommands];
     }
 }
@@ -127,10 +133,46 @@ fn read_tap_x(cx: &mut NativeCx<'_>, _args: &[Val], out: &mut [Val]) -> Result<(
     Ok(())
 }
 
+thread_local! {
+    /// What each `cx.call` of [`repeat`] returned, in order.
+    static CALLS: std::cell::RefCell<Vec<Result<i32, Trap>>> = const {
+        std::cell::RefCell::new(Vec::new())
+    };
+}
+
+/// `repeat(n, f: closure) -> i32`: for `i` in `0..n`, log `1000 + i`, then
+/// call `f(i)`; returns the sum of the results. It keeps going after a
+/// closure traps, as a careless native would.
+fn repeat(cx: &mut NativeCx<'_>, args: &[Val], out: &mut [Val]) -> Result<(), Trap> {
+    let n = args[0].as_i32().map_err(|_| Trap::BadSlot { index: 0 })?;
+    let f = VmCallable::read(args, 1)?;
+    let mut sum = 0;
+    for i in 0..n {
+        cx.commands()?.log(1000 + i);
+        let mut result = [Val::UNIT];
+        let call = cx
+            .call(f, &[Val::i32(i)], &mut result)
+            .map(|()| result[0].as_i32().unwrap_or_default());
+        CALLS.with(|calls| calls.borrow_mut().push(call));
+        match call {
+            Ok(value) => sum += value,
+            Err(Trap::Callback) => {}
+            Err(other) => return Err(other),
+        }
+    }
+    out[0] = Val::i32(sum);
+    Ok(())
+}
+
+fn take_calls() -> Vec<Result<i32, Trap>> {
+    CALLS.with(|calls| std::mem::take(&mut *calls.borrow_mut()))
+}
+
 fn runtime(limits: VmLimits) -> VmRuntime {
     let mut rt = VmRuntime::new().with_vm_limits(limits);
     let mut thunks: Vec<NativeThunk> = VmRt::thunks::<VmAbi>();
     thunks[usize::from(local_id("tap_x"))] = read_tap_x;
+    thunks[usize::from(local_id("repeat"))] = repeat;
     rt.registry
         .register_native_parts(VmRt::description(), thunks)
         .unwrap();
@@ -157,6 +199,7 @@ struct Imports {
     new_token: u16,
     token_value: u16,
     tap_x: u16,
+    repeat: u16,
 }
 
 fn builder() -> (ModuleBuilder, Imports) {
@@ -169,6 +212,7 @@ fn builder() -> (ModuleBuilder, Imports) {
         new_token: b.add_native_import(dep, local_id("new"), 1, 1),
         token_value: b.add_native_import(dep, local_id("value"), 1, 1),
         tap_x: b.add_native_import(dep, local_id("tap_x"), 0, 1),
+        repeat: b.add_native_import(dep, local_id("repeat"), 3, 1),
     };
     (b, imports)
 }
@@ -645,4 +689,192 @@ fn esp32_limits_preset_runs_a_representative_callback() {
         VmError::CallDepthExceeded | VmError::Trap(_)
     ));
     assert_eq!(log_of(&app.world).len(), 10);
+}
+
+/// Module for the closure tests:
+/// - 0 `run(n, f) -> (sum, total)`: `total = 0`, logs -1, `repeat(n, f)` with
+///   the environment `&mut total`, logs -2.
+/// - 1 `body(env, i) -> i * 2`: `*env += i`, logs `i`.
+/// - 2 `body_trap(env, i) -> 0`: logs `i`, traps with code 7 when `i == 1`.
+/// - 3 `body_recurse(env, i) -> repeat(1, body_recurse)`.
+fn closure_module(imports: &Imports, b: &mut ModuleBuilder) {
+    let i32_op = |op: mirvm::num::ArithOp| {
+        Inst::new(
+            Op::Arith,
+            (op as u8) << 4 | mirvm::num::NumKind::I32 as u8,
+            0,
+        )
+    };
+    let run = b.add_function_slots(
+        "run",
+        FunctionFlags::NONE,
+        slots(2, 2, 3, 8),
+        vec![
+            Inst::new(Op::PushSmallI32, 0, 0),
+            Inst::new(Op::StoreSlots, 1, 2),
+            Inst::new(Op::PushSmallI32, 0, -1i16 as u16),
+            Inst::new(Op::NativeCall, 0, imports.log),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::new(Op::LocalRef, 0, 2),
+            Inst::new(Op::NativeCall, 0, imports.repeat),
+            Inst::new(Op::PushSmallI32, 0, -2i16 as u16),
+            Inst::new(Op::NativeCall, 0, imports.log),
+            Inst::new(Op::LoadSlots, 1, 2),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let body = b.add_function_slots(
+        "body",
+        FunctionFlags::NONE,
+        slots(2, 1, 2, 6),
+        vec![
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::RefLoad, 1, 0),
+            Inst::new(Op::LoadSlots, 1, 1),
+            i32_op(mirvm::num::ArithOp::Add),
+            Inst::new(Op::RefStore, 1, 0),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::new(Op::NativeCall, 0, imports.log),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::new(Op::PushSmallI32, 0, 2),
+            i32_op(mirvm::num::ArithOp::Mul),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let body_trap = b.add_function_slots(
+        "body_trap",
+        FunctionFlags::NONE,
+        slots(2, 1, 2, 4),
+        vec![
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::new(Op::NativeCall, 0, imports.log),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            Inst::new(
+                Op::Cmp,
+                (mirvm::num::CmpOp::Eq as u8) << 4 | mirvm::num::NumKind::I32 as u8,
+                0,
+            ),
+            Inst::new(Op::JumpIfFalse, 0, 7),
+            Inst::new(Op::Trap, 0, 7),
+            Inst::new(Op::PushSmallI32, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let body_recurse = b.add_function_slots(
+        "body_recurse",
+        FunctionFlags::NONE,
+        slots(2, 1, 2, 4),
+        vec![
+            Inst::new(Op::PushSmallI32, 0, 1),
+            Inst::new(Op::PushFn, 0, 3),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::NativeCall, 0, imports.repeat),
+            Inst::op(Op::Ret),
+        ],
+    );
+    assert_eq!((run, body, body_trap, body_recurse), (0, 1, 2, 3));
+}
+
+fn run_closure(
+    world: &mut World,
+    module: ModuleId,
+    n: i32,
+    closure: u16,
+) -> Result<[Val; 2], VmError> {
+    let mut out = [Val::UNIT; 2];
+    VmRuntime::call_slots(
+        world,
+        module,
+        FnId(0),
+        &[Val::i32(n), Val::fn_ref(closure)],
+        &mut out,
+    )?;
+    Ok(out)
+}
+
+#[test]
+fn native_calls_run_closures_inside_the_callback() {
+    let (mut b, imports) = builder();
+    closure_module(&imports, &mut b);
+    let (mut app, module) = app_with(runtime(VmLimits::default()), &b);
+
+    // Three calls back, each writing through the captured `&mut total` and
+    // staging a command between the native's own commands, in program order.
+    let out = run_closure(&mut app.world, module, 3, 1).unwrap();
+    assert_eq!(out, [Val::i32(6), Val::i32(3)], "sum of 2i, total of i");
+    assert_eq!(take_calls(), vec![Ok(0), Ok(2), Ok(4)]);
+    assert_eq!(log_of(&app.world), vec![-1, 1000, 0, 1001, 1, 1002, 2, -2]);
+
+    // A trap inside the closure stops the whole callback with that trap,
+    // although the native carries on and returns normally: later calls back
+    // are refused, and nothing the callback staged is committed.
+    let error = run_closure(&mut app.world, module, 3, 2).unwrap_err();
+    let VmError::Trap(info) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!((info.code, info.function), (TrapCode::User(7), 2));
+    assert_eq!(
+        take_calls(),
+        vec![Ok(0), Err(Trap::Callback), Err(Trap::Callback)]
+    );
+    assert_eq!(log_of(&app.world).len(), 8);
+
+    // The runtime is intact afterwards.
+    let out = run_closure(&mut app.world, module, 2, 1).unwrap();
+    assert_eq!(out, [Val::i32(2), Val::i32(1)]);
+    take_calls();
+    assert_eq!(log_of(&app.world)[8..], [-1, 1000, 0, 1001, 1, -2]);
+}
+
+#[test]
+fn closures_called_back_share_the_depth_limit_and_fuel() {
+    let (mut b, imports) = builder();
+    closure_module(&imports, &mut b);
+    let (mut app, module) = app_with(runtime(VmLimits::default()), &b);
+
+    // A closure that calls the native that calls it: every native re-entry
+    // counts toward the call depth, so it ends in a clean error.
+    let error = run_closure(&mut app.world, module, 1, 3).unwrap_err();
+    assert_eq!(error, VmError::CallDepthExceeded);
+    let calls = take_calls();
+    assert!(!calls.is_empty() && calls.iter().all(|call| *call == Err(Trap::Callback)));
+    assert!(log_of(&app.world).is_empty());
+
+    // Closures spend the callback's fuel.
+    app.world
+        .resource_mut::<VmRuntime>()
+        .unwrap()
+        .set_vm_limits(VmLimits {
+            fuel_per_callback: 200,
+            ..VmLimits::default()
+        });
+    let error = run_closure(&mut app.world, module, 1000, 1).unwrap_err();
+    assert_eq!(error, VmError::OutOfFuel);
+    // The native keeps calling; once the fuel is gone every call is refused.
+    let calls = take_calls();
+    let ran = calls.iter().take_while(|call| call.is_ok()).count();
+    assert!(ran < 50, "{ran}");
+    assert!(calls[ran..].iter().all(|call| *call == Err(Trap::Callback)));
+    assert!(log_of(&app.world).is_empty());
+    let out = run_closure(&mut app.world, module, 2, 1).unwrap();
+    assert_eq!(out, [Val::i32(2), Val::i32(1)]);
+    take_calls();
+}
+
+#[test]
+fn foreign_native_calls_are_limited_in_width() {
+    let limit = mirvm::format::MAX_NATIVE_CALL_SLOTS as u16;
+    for (params, ok) in [(limit - 1, true), (limit, false)] {
+        let (mut b, _) = builder();
+        let desc = VmRt::description();
+        let dep = b.add_native_dependency("vmrt", desc.version, desc.fingerprint);
+        b.add_native_import(dep, local_id("repeat"), params, 1);
+        let mut app = App::headless(64, 64);
+        app.world.insert_resource(runtime(VmLimits::default()));
+        let loaded = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode()));
+        assert_eq!(loaded.is_ok(), ok, "{params}: {loaded:?}");
+    }
 }

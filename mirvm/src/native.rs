@@ -66,6 +66,11 @@ pub enum Trap {
     Native(u16),
     /// No thunk is linked at this index.
     Unlinked,
+    /// The call runs a VM callable but no VM is attached to this call.
+    NoVm,
+    /// A VM callable this call ran trapped. The callback that made the native
+    /// call stops with that trap, even if the native call returns normally.
+    Callback,
 }
 
 /// String storage owned by the interpreter.
@@ -81,6 +86,67 @@ pub trait NativeStrings {
 pub trait NativeHandles {
     fn get(&self, slot: Val) -> Result<&dyn Any, Trap>;
     fn put(&mut self, value: Box<dyn Any>) -> Result<Val, Trap>;
+}
+
+/// A bytecode closure passed to a native call, such as the `f` of
+/// `Signal::with(f)`. It occupies [`VmCallable::SLOTS`] argument slots:
+///
+/// 1. `FnRef(function)`: the function implementing the closure body.
+/// 2. `env`: the closure environment, passed unchanged as the function's
+///    first parameter. It is a reference to the captured slots (a captured
+///    `&mut` local stays a stack reference into the caller's frame), or
+///    `Unit` when nothing is captured.
+///
+/// [`NativeCx::call`] runs `function(env, args..)`. The function must take
+/// `1 + args.len()` parameter slots and return `out.len()` slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VmCallable {
+    pub function: u16,
+    pub env: Val,
+}
+
+impl VmCallable {
+    /// Argument slots a callable occupies.
+    pub const SLOTS: usize = 2;
+
+    /// Read a callable from its two argument slots starting at `index`.
+    pub fn read(slots: &[Val], index: usize) -> Result<Self, Trap> {
+        let bad = |at: usize| Trap::BadSlot {
+            index: at.min(usize::from(u16::MAX)) as u16,
+        };
+        let function = slots.get(index).ok_or(bad(index))?;
+        let env = *slots.get(index + 1).ok_or(bad(index + 1))?;
+        if function.tag != ValTag::FnRef as u8 {
+            return Err(bad(index));
+        }
+        Ok(Self {
+            function: function.data as u16,
+            env,
+        })
+    }
+
+    /// The two argument slots of this callable.
+    pub fn slots(self) -> [Val; 2] {
+        [Val::fn_ref(self.function), self.env]
+    }
+}
+
+/// The interpreter behind a native call: its string storage, opaque
+/// handles, the running callback's command queue, and calls back into
+/// bytecode.
+pub trait NativeVm {
+    fn strings(&mut self) -> &mut dyn NativeStrings;
+    fn handles(&mut self) -> &mut dyn NativeHandles;
+    /// The running callback's command queue, if it stages commands.
+    fn commands(&mut self) -> Option<DeferredCommands<'_>>;
+    /// Run `callable` inside the running callback; see [`NativeCx::call`].
+    fn call(
+        &mut self,
+        world: &mut World,
+        callable: VmCallable,
+        args: &[Val],
+        out: &mut [Val],
+    ) -> Result<(), Trap>;
 }
 
 /// Simple [`NativeHandles`] table: handle `n` is slot `n` of a vector.
@@ -134,6 +200,7 @@ pub struct NativeCx<'w> {
     strings: Option<&'w mut dyn NativeStrings>,
     handles: Option<&'w mut dyn NativeHandles>,
     commands: Option<DeferredCommands<'w>>,
+    vm: Option<&'w mut dyn NativeVm>,
 }
 
 impl<'w> NativeCx<'w> {
@@ -147,6 +214,7 @@ impl<'w> NativeCx<'w> {
             strings: None,
             handles: None,
             commands: None,
+            vm: None,
         }
     }
 
@@ -184,6 +252,15 @@ impl<'w> NativeCx<'w> {
         self
     }
 
+    /// Attach the interpreter running the call. It supplies strings, handles
+    /// and commands in place of [`Self::with_strings`],
+    /// [`Self::with_handles`] and [`Self::with_commands`], and runs
+    /// [`Self::call`].
+    pub fn with_vm(mut self, vm: &'w mut dyn NativeVm) -> Self {
+        self.vm = Some(vm);
+        self
+    }
+
     pub fn granted(&self) -> Caps {
         self.granted
     }
@@ -211,9 +288,13 @@ impl<'w> NativeCx<'w> {
     }
 
     /// The command queue of the running callback; needs [`Caps::COMMANDS`].
-    pub fn commands(&mut self) -> Result<&mut DeferredCommands<'w>, Trap> {
+    pub fn commands(&mut self) -> Result<DeferredCommands<'_>, Trap> {
         self.check(Caps::COMMANDS)?;
-        self.commands.as_mut().ok_or(Trap::NoCommands)
+        match self.vm.as_deref_mut() {
+            Some(vm) => vm.commands(),
+            None => self.commands.as_mut().map(DeferredCommands::reborrow),
+        }
+        .ok_or(Trap::NoCommands)
     }
 
     pub fn entity(&self) -> Result<Entity, Trap> {
@@ -224,12 +305,42 @@ impl<'w> NativeCx<'w> {
         self.event.ok_or(Trap::NoEvent)
     }
 
-    pub fn strings(&mut self) -> Result<&mut (dyn NativeStrings + 'w), Trap> {
-        self.strings.as_deref_mut().ok_or(Trap::NoStrings)
+    pub fn strings(&mut self) -> Result<&mut dyn NativeStrings, Trap> {
+        match self.vm.as_deref_mut() {
+            Some(vm) => Ok(vm.strings()),
+            None => self
+                .strings
+                .as_deref_mut()
+                .map(|strings| strings as &mut dyn NativeStrings)
+                .ok_or(Trap::NoStrings),
+        }
     }
 
-    pub fn handles(&mut self) -> Result<&mut (dyn NativeHandles + 'w), Trap> {
-        self.handles.as_deref_mut().ok_or(Trap::InvalidHandle)
+    pub fn handles(&mut self) -> Result<&mut dyn NativeHandles, Trap> {
+        match self.vm.as_deref_mut() {
+            Some(vm) => Ok(vm.handles()),
+            None => self
+                .handles
+                .as_deref_mut()
+                .map(|handles| handles as &mut dyn NativeHandles)
+                .ok_or(Trap::InvalidHandle),
+        }
+    }
+
+    /// Call a bytecode closure the module passed in, as `function(env,
+    /// args..)`, writing its result slots to `out`. It runs inside the
+    /// running callback, on the same fuel, depth limit and command queue.
+    /// When it traps, this returns [`Trap::Callback`] and the whole callback
+    /// stops with the closure's trap, whatever the native call returns.
+    pub fn call(
+        &mut self,
+        callable: VmCallable,
+        args: &[Val],
+        out: &mut [Val],
+    ) -> Result<(), Trap> {
+        let vm = self.vm.as_deref_mut().ok_or(Trap::NoVm)?;
+        let world = self.world.as_deref_mut().ok_or(Trap::NoWorld)?;
+        vm.call(world, callable, args, out)
     }
 
     /// Give back the command queue after the call.
@@ -350,17 +461,14 @@ impl NativeAbi for VmAbi {
     fn world_mut<'c>(cx: &'c mut NativeCx<'_>) -> Result<&'c mut World, Trap> {
         NativeCx::world_mut(cx)
     }
-    // `'w: 'w` keeps `'w` early-bound, matching the trait signature where it
-    // only appears inside the `Cx<'w>` projection.
-    #[allow(clippy::extra_unused_lifetimes)]
-    fn commands<'c, 'w: 'w>(
-        cx: &'c mut NativeCx<'w>,
-    ) -> Result<&'c mut DeferredCommands<'w>, Trap> {
+    fn commands<'c>(cx: &'c mut NativeCx<'_>) -> Result<DeferredCommands<'c>, Trap> {
         NativeCx::commands(cx)
     }
     fn entity(cx: &NativeCx<'_>) -> Result<Entity, Trap> {
         NativeCx::entity(cx)
     }
+    // `'w: 'w` keeps `'w` early-bound, matching the trait signature where it
+    // only appears inside the `Cx<'w>` projection.
     fn event<'w: 'w>(cx: &NativeCx<'w>) -> Result<&'w dyn Any, Trap> {
         NativeCx::event(cx)
     }

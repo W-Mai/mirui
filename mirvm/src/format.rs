@@ -1085,6 +1085,11 @@ const BP_TAG_BIND_REACTIVE_WALK: u8 = 17;
 const BP_TAG_SET_ANIM_SLOT: u8 = 18;
 const BP_TAG_SET_ANIM_SLOT_DYNAMIC: u8 = 19;
 pub const MAX_ANIM_OVERRIDE_DEPTH: u8 = 8;
+
+/// Argument and result slots of one foreign native call together; a module
+/// importing a wider callable is rejected. Calls into the VM's own `lang`
+/// namespace are not limited.
+pub const MAX_NATIVE_CALL_SLOTS: usize = 32;
 const BP_TAG_BIND_ANIMATED_SIGNAL: u8 = 20;
 const BP_TAG_BIND_BRANCH_VISIBILITY: u8 = 21;
 const BP_TAG_MOUNT_LOCAL_COMPOSE: u8 = 22;
@@ -3147,6 +3152,16 @@ pub fn verify_module<'a>(
             .ok_or(VerifyError::InvalidImport { index: i })?;
         if import.dependency >= view.native_dep_count() {
             return Err(VerifyError::InvalidImport { index: i });
+        }
+        let foreign = view
+            .get_native_dep(import.dependency)
+            .and_then(|dep| view.get_str(dep.namespace_str_idx))
+            .is_some_and(|namespace| namespace != crate::lang::NAMESPACE);
+        if foreign
+            && usize::from(import.param_slots) + usize::from(import.ret_slots)
+                > MAX_NATIVE_CALL_SLOTS
+        {
+            return Err(VerifyError::LimitExceeded("native call slots"));
         }
     }
 

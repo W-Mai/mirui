@@ -35,7 +35,7 @@ pub(crate) struct VmHandles {
     live: usize,
     /// Module of the native call in progress.
     module: Option<ModuleId>,
-    /// Entries the native call in progress created.
+    /// Entries the native calls in progress created, innermost call last.
     created: Vec<u32>,
 }
 
@@ -51,18 +51,30 @@ fn encode(index: u32, generation: u16) -> Val {
     value
 }
 
+/// A native call in progress, from [`VmHandles::begin_call`].
+#[derive(Clone, Copy)]
+pub(crate) struct HandleCall {
+    /// Module of the call this one is nested in (a native call made by a
+    /// bytecode closure that another native call is running).
+    outer: Option<ModuleId>,
+    /// First entry of `created` that belongs to this call.
+    mark: usize,
+}
+
 impl VmHandles {
-    pub fn begin_call(&mut self, module: ModuleId) {
-        self.module = Some(module);
-        self.created.clear();
+    pub fn begin_call(&mut self, module: ModuleId) -> HandleCall {
+        HandleCall {
+            outer: self.module.replace(module),
+            mark: self.created.len(),
+        }
     }
 
     /// Free what the call created and did not return (all of it on failure).
-    pub fn end_call(&mut self, out: &[Val], ok: bool) {
-        let Some(owner) = self.module.take() else {
+    pub fn end_call(&mut self, call: HandleCall, out: &[Val], ok: bool) {
+        let Some(owner) = self.module else {
             return;
         };
-        let mut index = 0;
+        let mut index = call.mark;
         while index < self.created.len() {
             let id = self.created[index];
             let returned = ok
@@ -78,11 +90,17 @@ impl VmHandles {
         }
     }
 
-    /// Whether `value` is a handle the last native call created and returned.
-    pub fn created_in_call(&self, value: Val) -> bool {
+    /// Whether `value` is a handle `call` created and returned.
+    pub fn created_in_call(&self, call: HandleCall, value: Val) -> bool {
         decode(value).is_some_and(|(id, generation)| {
-            self.created.contains(&id) && self.is_live(id, generation)
+            self.created[call.mark..].contains(&id) && self.is_live(id, generation)
         })
+    }
+
+    /// Close `call`, resuming the call it was nested in.
+    pub fn finish_call(&mut self, call: HandleCall) {
+        self.created.truncate(call.mark);
+        self.module = call.outer;
     }
 
     fn is_live(&self, id: u32, generation: u16) -> bool {

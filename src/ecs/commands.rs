@@ -578,6 +578,11 @@ pub struct DeferredCommands<'queue> {
 }
 
 impl DeferredCommands<'_> {
+    /// Stage into the same queue for a shorter borrow.
+    pub fn reborrow(&mut self) -> DeferredCommands<'_> {
+        DeferredCommands { queue: self.queue }
+    }
+
     /// Record a typed extension command for execution in the current batch.
     pub fn enqueue<O: DeferredOperation>(&mut self, operation: O) {
         self.queue
