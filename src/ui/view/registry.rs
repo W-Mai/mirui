@@ -348,6 +348,7 @@ impl ViewRegistry {
         reg.insert(crate::ui::widgets::drop_shadow::view());
         reg.insert(crate::ui::widgets::drop_shadow::glow_view());
         reg.insert(crate::ui::widgets::icon::view());
+        reg.insert(crate::ui::widgets::canvas::view());
         reg
     }
 

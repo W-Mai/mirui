@@ -1034,6 +1034,9 @@ fn exec_function_inner(
             Op::MakeTransformSkew => {
                 let y = frame.pop()?.as_fixed()?;
                 let x = frame.pop()?.as_fixed()?;
+                if Fixed::cos_deg(x) == Fixed::ZERO || Fixed::cos_deg(y) == Fixed::ZERO {
+                    return Err(VmError::DivisionByZero);
+                }
                 frame.push(rt.arena.alloc_transform(Transform::skew_deg(x, y))?)?;
             }
             Op::ComposeTransform => {
@@ -1047,6 +1050,242 @@ fn exec_function_inner(
                 let handle = rt.arena.alloc_transform(Transform::scale(sx, sy))?;
                 frame.push(handle)?;
             }
+            Op::FixedMath => {
+                let raw = frame.pop()?;
+                let out = match inst.aux {
+                    0 => Val::fixed(Fixed::sin_deg(raw.as_fixed()?)),
+                    1 => Val::fixed(Fixed::cos_deg(raw.as_fixed()?)),
+                    2 => Val::fixed(raw.as_fixed()?.floor()),
+                    3 => Val::fixed(raw.as_fixed()?.ceil()),
+                    4 => Val::fixed(raw.as_fixed()?.round()),
+                    5 => Val::fixed(raw.as_fixed()?.sqrt()),
+                    6 => Val::fixed(raw.as_fixed()?.abs()),
+                    7 => Val::fixed(Fixed::from_bits(raw.as_i32()?)),
+                    8 => Val::i32(raw.as_fixed()?.to_bits()),
+                    _ => return Err(VmError::TypeMismatch),
+                };
+                frame.push(out)?;
+            }
+            Op::CanvasDraw => {
+                let resolve_color = |val: Val| -> Result<mirui::ui::ThemedColor, VmError> {
+                    val.as_themed_color_with(|idx| view.get_str(idx))
+                };
+                let (entity, op_opt) = match inst.aux {
+                    0 => {
+                        let entity = frame.pop()?.as_entity().ok_or(VmError::InvalidEntity)?;
+                        (entity, None)
+                    }
+                    1 => {
+                        let color = resolve_color(frame.pop()?)?;
+                        let h = frame.pop()?.as_fixed()?;
+                        let w = frame.pop()?.as_fixed()?;
+                        let y = frame.pop()?.as_fixed()?;
+                        let x = frame.pop()?.as_fixed()?;
+                        let entity = frame.pop()?.as_entity().ok_or(VmError::InvalidEntity)?;
+                        (
+                            entity,
+                            Some(mirui::ui::widgets::CanvasOp::FillRect {
+                                x,
+                                y,
+                                w,
+                                h,
+                                radius: Fixed::ZERO,
+                                color,
+                            }),
+                        )
+                    }
+                    2 => {
+                        let color = resolve_color(frame.pop()?)?;
+                        let radius = frame.pop()?.as_fixed()?;
+                        let h = frame.pop()?.as_fixed()?;
+                        let w = frame.pop()?.as_fixed()?;
+                        let y = frame.pop()?.as_fixed()?;
+                        let x = frame.pop()?.as_fixed()?;
+                        let entity = frame.pop()?.as_entity().ok_or(VmError::InvalidEntity)?;
+                        (
+                            entity,
+                            Some(mirui::ui::widgets::CanvasOp::FillRect {
+                                x,
+                                y,
+                                w,
+                                h,
+                                radius,
+                                color,
+                            }),
+                        )
+                    }
+                    3 => {
+                        let color = resolve_color(frame.pop()?)?;
+                        let width = frame.pop()?.as_fixed()?;
+                        let radius = frame.pop()?.as_fixed()?;
+                        let h = frame.pop()?.as_fixed()?;
+                        let w = frame.pop()?.as_fixed()?;
+                        let y = frame.pop()?.as_fixed()?;
+                        let x = frame.pop()?.as_fixed()?;
+                        let entity = frame.pop()?.as_entity().ok_or(VmError::InvalidEntity)?;
+                        (
+                            entity,
+                            Some(mirui::ui::widgets::CanvasOp::StrokeRect {
+                                x,
+                                y,
+                                w,
+                                h,
+                                radius,
+                                width,
+                                color,
+                            }),
+                        )
+                    }
+                    4 => {
+                        let color = resolve_color(frame.pop()?)?;
+                        let r = frame.pop()?.as_fixed()?;
+                        let cy = frame.pop()?.as_fixed()?;
+                        let cx = frame.pop()?.as_fixed()?;
+                        let entity = frame.pop()?.as_entity().ok_or(VmError::InvalidEntity)?;
+                        (
+                            entity,
+                            Some(mirui::ui::widgets::CanvasOp::FillCircle { cx, cy, r, color }),
+                        )
+                    }
+                    5 => {
+                        let color = resolve_color(frame.pop()?)?;
+                        let width = frame.pop()?.as_fixed()?;
+                        let r = frame.pop()?.as_fixed()?;
+                        let cy = frame.pop()?.as_fixed()?;
+                        let cx = frame.pop()?.as_fixed()?;
+                        let entity = frame.pop()?.as_entity().ok_or(VmError::InvalidEntity)?;
+                        (
+                            entity,
+                            Some(mirui::ui::widgets::CanvasOp::StrokeCircle {
+                                cx,
+                                cy,
+                                r,
+                                width,
+                                color,
+                            }),
+                        )
+                    }
+                    6 => {
+                        let color = resolve_color(frame.pop()?)?;
+                        let width = frame.pop()?.as_fixed()?;
+                        let y2 = frame.pop()?.as_fixed()?;
+                        let x2 = frame.pop()?.as_fixed()?;
+                        let y1 = frame.pop()?.as_fixed()?;
+                        let x1 = frame.pop()?.as_fixed()?;
+                        let entity = frame.pop()?.as_entity().ok_or(VmError::InvalidEntity)?;
+                        (
+                            entity,
+                            Some(mirui::ui::widgets::CanvasOp::Line {
+                                x1,
+                                y1,
+                                x2,
+                                y2,
+                                width,
+                                color,
+                            }),
+                        )
+                    }
+                    7 => {
+                        let color = resolve_color(frame.pop()?)?;
+                        let width = frame.pop()?.as_fixed()?;
+                        let end_deg = frame.pop()?.as_fixed()?;
+                        let start_deg = frame.pop()?.as_fixed()?;
+                        let r = frame.pop()?.as_fixed()?;
+                        let cy = frame.pop()?.as_fixed()?;
+                        let cx = frame.pop()?.as_fixed()?;
+                        let entity = frame.pop()?.as_entity().ok_or(VmError::InvalidEntity)?;
+                        (
+                            entity,
+                            Some(mirui::ui::widgets::CanvasOp::Arc {
+                                cx,
+                                cy,
+                                r,
+                                start_deg,
+                                end_deg,
+                                width,
+                                color,
+                            }),
+                        )
+                    }
+                    _ => return Err(VmError::TypeMismatch),
+                };
+                if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
+                    return Err(VmError::InvalidEntity);
+                }
+                let canvas = world
+                    .get_mut::<mirui::ui::widgets::Canvas>(entity)
+                    .ok_or(VmError::TypeMismatch)?;
+                match op_opt {
+                    None => canvas.clear(),
+                    Some(op) => canvas.ops.push(op),
+                }
+                mirui::ui::property::invalidate_for_change(
+                    world,
+                    entity,
+                    mirui::ui::property::PropertyChange::Visual,
+                );
+            }
+            Op::ThemeOp => match inst.aux {
+                0 => {
+                    let color_val = frame.pop()?;
+                    let themed = color_val.as_themed_color_with(|idx| view.get_str(idx))?;
+                    let resolved = world
+                        .resource::<mirui::ui::Theme>()
+                        .map_or(mirui::types::Color::rgb(255, 255, 255), |t| {
+                            themed.resolve(t)
+                        });
+                    frame.push(Val::color(resolved))?;
+                }
+                1 => {
+                    let id_str = world
+                        .resource::<mirui::ui::Theme>()
+                        .map_or("dark", |t| t.id().as_str());
+                    let offset = u16::try_from(rt.scratch.len())
+                        .map_err(|_| VmError::ScratchBufferOverflow)?;
+                    let length =
+                        u16::try_from(id_str.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
+                    rt.scratch.push_str_bounded(id_str)?;
+                    frame.push(Val::scratch_str(offset, length))?;
+                }
+                2 => {
+                    let name_val = frame.pop()?;
+                    let name =
+                        resolve_str_val(module_id, name_val, view, &rt.scratch, &rt.string_slots)?;
+                    let theme_opt = match name {
+                        "dark" => Some(mirui::ui::Theme::dark()),
+                        "light" => Some(mirui::ui::Theme::light()),
+                        other => world
+                            .resource::<mirui::ui::theme::ThemeCatalog>()
+                            .and_then(|cat| cat.iter().find(|t| t.id().as_str() == other).cloned()),
+                    };
+                    if let Some(theme) = theme_opt {
+                        let _ = mirui::ui::theme::apply_theme(world, theme);
+                    }
+                }
+                3 => {
+                    use mirui::ui::ColorToken;
+                    let error = frame.pop()?.as_color()?;
+                    let outline = frame.pop()?.as_color()?;
+                    let on_surface_variant = frame.pop()?.as_color()?;
+                    let on_surface = frame.pop()?.as_color()?;
+                    let secondary = frame.pop()?.as_color()?;
+                    let primary = frame.pop()?.as_color()?;
+                    let surface_variant = frame.pop()?.as_color()?;
+                    let surface = frame.pop()?.as_color()?;
+                    let _id_val = frame.pop()?;
+                    let theme = mirui::ui::Theme::dark()
+                        .with(ColorToken::Surface, surface)
+                        .with(ColorToken::SurfaceVariant, surface_variant)
+                        .with(ColorToken::Primary, primary)
+                        .with(ColorToken::Secondary, secondary)
+                        .with(ColorToken::OnSurface, on_surface)
+                        .with(ColorToken::OnSurfaceVariant, on_surface_variant)
+                        .with(ColorToken::Outline, outline)
+                        .with(ColorToken::Error, error);
+                    let _ = mirui::ui::theme::apply_theme(world, theme);
+                }
+                _ => return Err(VmError::TypeMismatch),
+            },
             Op::MakePaddingAll => {
                 let v = frame.pop()?.as_fixed()?;
                 let handle = rt.arena.alloc_padding(Padding::all(v))?;
@@ -1763,7 +2002,8 @@ pub(crate) fn apply_val_to_prop(
         | PropId::FontFamily
         | PropId::Paragraph
         | PropId::PageTransition
-        | PropId::MirrorSource => DynamicPropValue::Str(resolve_str_val(
+        | PropId::MirrorSource
+        | PropId::IconPath => DynamicPropValue::Str(resolve_str_val(
             module_id,
             val,
             view,
@@ -1800,11 +2040,18 @@ pub(crate) fn apply_val_to_prop(
             DynamicPropValue::Bool(val.as_bool()?)
         }
         PropId::RenderKey => DynamicPropValue::U64(u64::from(val.as_u32()?)),
-        PropId::Opacity | PropId::LazyListItems | PropId::AlignItems | PropId::JustifyContent => {
-            DynamicPropValue::U32(val.as_u32()?)
-        }
+        PropId::Opacity
+        | PropId::LazyListItems
+        | PropId::AlignItems
+        | PropId::JustifyContent
+        | PropId::TabBarCount
+        | PropId::TabBarSelected
+        | PropId::ImageCompositeMode => DynamicPropValue::U32(val.as_u32()?),
         PropId::ProgressValue
         | PropId::SliderValue
+        | PropId::SliderMin
+        | PropId::SliderMax
+        | PropId::TabBarIndicatorHeight
         | PropId::LazyListExtent
         | PropId::BorderWidth
         | PropId::TranslateX
@@ -1817,7 +2064,15 @@ pub(crate) fn apply_val_to_prop(
         | PropId::BorderColor
         | PropId::TextColor
         | PropId::ButtonNormalColor
-        | PropId::ButtonPressedColor => {
+        | PropId::ButtonPressedColor
+        | PropId::TabBarIndicatorColor
+        | PropId::SliderTrackColor
+        | PropId::SliderFillColor
+        | PropId::SliderThumbColor
+        | PropId::CheckboxUncheckedColor
+        | PropId::CheckboxCheckedColor
+        | PropId::SwitchOffColor
+        | PropId::SwitchOnColor => {
             let color = val.as_themed_color_with(|idx| view.get_str(idx))?;
             DynamicPropValue::ThemedColor(color)
         }

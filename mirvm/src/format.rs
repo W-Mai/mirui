@@ -243,9 +243,12 @@ pub enum Op {
     SetupNewStyleSheet = 121,
     SetupAddStyleClass = 122, // imm: class descriptor in the blueprint section
     SetupInstallStyleSheet = 123,
+    FixedMath = 124,         // aux: 0=SinDeg..8=ToBits, pops 1 pushes 1
+    CanvasDraw = 125, // aux: 0=Clear, 1=FillRect, 2=FillRoundedRect, 3=StrokeRect, 4=FillCircle, 5=StrokeCircle, 6=Line, 7=Arc
+    ThemeOp = 126,    // aux: 0=ResolveColor, 1=ReadThemeId, 2=SetBuiltinTheme, 3=SetCustomTheme
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
-    MakeTransition = 86,     // aux: kind, pops duration and spring bounce
-    BitNot = 83,             // pops i32 or u32 -> !a
+    MakeTransition = 86, // aux: kind, pops duration and spring bounce
+    BitNot = 83,      // pops i32 or u32 -> !a
 }
 
 impl Op {
@@ -374,6 +377,9 @@ impl Op {
             121 => Some(Self::SetupNewStyleSheet),
             122 => Some(Self::SetupAddStyleClass),
             123 => Some(Self::SetupInstallStyleSheet),
+            124 => Some(Self::FixedMath),
+            125 => Some(Self::CanvasDraw),
+            126 => Some(Self::ThemeOp),
             95 => Some(Self::LocalCompLoadField),
             _ => None,
         }
@@ -2060,6 +2066,28 @@ fn op_stack_effect(inst: Inst) -> (u16, u16) {
         Op::SetupNewStyleSheet => (0, 1),
         Op::SetupAddStyleClass => (1, 1),
         Op::SetupInstallStyleSheet => (1, 0),
+        Op::FixedMath => (1, 1),
+        Op::CanvasDraw => (
+            match inst.aux {
+                0 => 1,
+                1 => 6,
+                2 => 7,
+                3 => 8,
+                4 => 5,
+                5 => 6,
+                6 => 7,
+                7 => 8,
+                _ => 0,
+            },
+            0,
+        ),
+        Op::ThemeOp => match inst.aux {
+            0 => (1, 1),
+            1 => (0, 1),
+            2 => (1, 0),
+            3 => (9, 0),
+            _ => (0, 0),
+        },
         Op::SetupAddSystem | Op::SetupAddTimer => (u16::from(inst.aux), 0),
         Op::CmdInsertEnchant => (1 + u16::from(inst.aux), 0),
         Op::CmdInsertLocalComp => (1 + u16::from(inst.aux), 0),
@@ -2907,6 +2935,33 @@ pub fn verify_module<'a>(
                         opcode: raw[0],
                     });
                 }
+                Op::FixedMath if inst.imm != 0 || inst.aux > 8 => {
+                    return Err(VerifyError::InvalidOpcode {
+                        fn_index: fn_idx,
+                        pc: pc as u32,
+                        opcode: raw[0],
+                    });
+                }
+                Op::CanvasDraw => {
+                    if inst.imm != 0 || inst.aux > 7 {
+                        return Err(VerifyError::InvalidOpcode {
+                            fn_index: fn_idx,
+                            pc: pc as u32,
+                            opcode: raw[0],
+                        });
+                    }
+                    required_caps = required_caps.union(CapabilityMask::UI_TREE);
+                }
+                Op::ThemeOp => {
+                    if inst.imm != 0 || inst.aux > 3 {
+                        return Err(VerifyError::InvalidOpcode {
+                            fn_index: fn_idx,
+                            pc: pc as u32,
+                            opcode: raw[0],
+                        });
+                    }
+                    required_caps = required_caps.union(CapabilityMask::UI_TREE);
+                }
                 Op::ReadAnimatedSignal if inst.aux >= 8 || inst.imm != 0 => {
                     return Err(VerifyError::InvalidAnimationScope {
                         fn_index: fn_idx,
@@ -3306,10 +3361,11 @@ pub fn verify_module<'a>(
                     arg_fns,
                 } => {
                     let count = usize::from(arg_count);
+                    let target_fn = view
+                        .get_str(name_idx)
+                        .and_then(|name| view.find_function(name));
                     if count > 4
-                        || !view
-                            .get_str(name_idx)
-                            .and_then(|name| view.find_function(name))
+                        || !target_fn
                             .and_then(|index| view.get_function(index))
                             .is_some_and(|function| {
                                 function.flags.0 & FunctionFlags::COMPOSE.0 != 0
@@ -3322,6 +3378,20 @@ pub fn verify_module<'a>(
                         })
                     {
                         return Err(VerifyError::InvalidBlueprint);
+                    }
+                    if let Some(fn_idx) = target_fn
+                        && let Some(callee) = view.get_function(fn_idx)
+                        && let Some(code) = view.function_code(callee)
+                    {
+                        for raw in code.chunks_exact(4) {
+                            if let Some(inst) = Inst::from_bytes([raw[0], raw[1], raw[2], raw[3]])
+                                && inst.op == Op::MountBlueprint
+                                && inst.imm < bp_count
+                                && !edges.contains(&inst.imm)
+                            {
+                                edges.push(inst.imm);
+                            }
+                        }
                     }
                 }
                 BlueprintOp::BindAnimatedSignal {
@@ -4728,7 +4798,7 @@ mod presence_blueprint_tests {
                 arg_fns: [u16::MAX; 6],
             }),
             widget(BlueprintOp::AttachEnchant {
-                enchant_id: 26,
+                enchant_id: mirui_schema::enchant::EnchantId::COUNT as u16,
                 arg_count: 0,
                 const_args: [0; 6],
             }),

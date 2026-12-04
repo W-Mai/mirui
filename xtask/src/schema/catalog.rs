@@ -11,7 +11,6 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("ColorFlash", "Gallery color flash animation."),
     ("ComputedRect", "Resolved layout geometry."),
     ("Diamond", "Gallery diamond demo widget."),
-    ("Dirty", "Framework layout invalidation state."),
     (
         "EntityPresence",
         "Runtime presence transition configuration.",
@@ -44,10 +43,6 @@ pub(super) const INTERNAL_OR_NON_ENCHANT_COMPONENTS: &[(&str, &str)] = &[
     ("StrokeStyles", "Gallery stroke rules demo widget."),
     ("Style", "Managed through the style and property schema."),
     (
-        "TabBar",
-        "Native tab authoring component without a VM constructor.",
-    ),
-    (
         "TextEditing",
         "Native document and selection state managed by TextInput.",
     ),
@@ -68,8 +63,6 @@ pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
     ("CopySelection", "Host clipboard copy request."),
     ("CutSelection", "Host clipboard cut request."),
     ("DragCancelled", "ProgressBar-specific drag notification."),
-    ("DragEnded", "ProgressBar-specific drag notification."),
-    ("DragStarted", "ProgressBar-specific drag notification."),
     ("HostFocusChanged", "Host window focus notification."),
     (
         "HostInteraction",
@@ -81,13 +74,11 @@ pub(super) const INTERNAL_OR_NON_VM_EVENTS: &[(&str, &str)] = &[
     ),
     ("Initialize", "Framework view attachment hook."),
     ("InspectSelection", "Native editor selection request."),
-    ("Key", "Host key input payload."),
     ("MemoryWarning", "Host memory pressure notification."),
     ("PasteSelection", "Host clipboard paste request."),
     ("Rotary", "Host rotary input payload."),
     ("SafeAreaChanged", "Host safe-area notification."),
     ("SelectAll", "Native editor selection command."),
-    ("SelectionChanged", "Native editor selection notification."),
     ("SizeChanged", "Framework layout observer notification."),
     ("TextCommitted", "Host committed text input payload."),
     ("TextInputChanged", "Native IME input state notification."),
@@ -185,5 +176,65 @@ pub(super) const PROPS_OUTSIDE_PROP_MODULE: &[(&str, &str)] = &[
     (
         "PageTransition",
         "Native navigation configuration applied by apply_page_transition.",
+    ),
+    (
+        "TabBarCount",
+        "A TabBar field applied by apply_tab_bar_count.",
+    ),
+    (
+        "TabBarSelected",
+        "A TabBar field applied by apply_tab_bar_selected.",
+    ),
+    (
+        "TabBarIndicatorColor",
+        "A TabBar style field applied by apply_tab_bar_indicator_color.",
+    ),
+    (
+        "TabBarIndicatorHeight",
+        "A TabBar style field applied by apply_tab_bar_indicator_height.",
+    ),
+    (
+        "SliderMin",
+        "A Slider range field applied by apply_slider_min.",
+    ),
+    (
+        "SliderMax",
+        "A Slider range field applied by apply_slider_max.",
+    ),
+    (
+        "SliderTrackColor",
+        "A Slider style field applied by apply_slider_track_color.",
+    ),
+    (
+        "SliderFillColor",
+        "A Slider style field applied by apply_slider_fill_color.",
+    ),
+    (
+        "SliderThumbColor",
+        "A Slider style field applied by apply_slider_thumb_color.",
+    ),
+    (
+        "CheckboxUncheckedColor",
+        "A Checkbox style field applied by apply_checkbox_unchecked_color.",
+    ),
+    (
+        "CheckboxCheckedColor",
+        "A Checkbox style field applied by apply_checkbox_checked_color.",
+    ),
+    (
+        "SwitchOffColor",
+        "A Switch style field applied by apply_switch_off_color.",
+    ),
+    (
+        "SwitchOnColor",
+        "A Switch style field applied by apply_switch_on_color.",
+    ),
+    (
+        "IconPath",
+        "An Icon vector path applied by apply_icon_path.",
+    ),
+    (
+        "ImageCompositeMode",
+        "An Image composite mode applied by apply_image_composite_mode.",
     ),
 ];

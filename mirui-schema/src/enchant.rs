@@ -169,6 +169,7 @@ enchant_table! {
         false,
         &[arg("transform_3d", Transform3D)]
     ),
+    Dirty => (false, false, &[]),
 }
 
 pub const fn enchant_by_id(id: u16) -> Option<&'static EnchantDesc> {

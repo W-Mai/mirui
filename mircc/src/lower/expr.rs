@@ -590,6 +590,22 @@ impl<'a> FnCompiler<'a> {
             }
         }
 
+        if let Some((model_name, is_self_chain)) = self.resolve_local_model_receiver(&f.base)
+            && let Some((slot_idx, (fidx, fty))) = self
+                .lowerer
+                .models
+                .get(&model_name)
+                .and_then(|m| m.fields.get(&fname).copied().map(|f| (m.slot_index, f)))
+        {
+            let op = if is_self_chain && self.mut_self {
+                Op::ModelLoadFieldUntracked
+            } else {
+                Op::ModelLoadField
+            };
+            self.emit(Inst::new(op, slot_idx, fidx));
+            return Ok(fty);
+        }
+
         // `self.field` inside #[model] impl
         if let Expr::Path(p) = f.base.as_ref() {
             let base = path_to_string(&p.path);
@@ -641,6 +657,12 @@ impl<'a> FnCompiler<'a> {
                         ),
                         "target",
                     ) => (4, ExprTy::Entity),
+                    (Some(EventId::SelectionChanged), "new") => (0, ExprTy::U32),
+                    (Some(EventId::SelectionChanged), "old") => (1, ExprTy::U32),
+                    (Some(EventId::Key), "code") => (0, ExprTy::U32),
+                    (Some(EventId::Key), "pressed") => (1, ExprTy::Bool),
+                    (Some(EventId::Key), "physical") => (2, ExprTy::Option),
+                    (Some(EventId::Key), "repeat") => (3, ExprTy::Bool),
                     (_, "x" | "new") => (0u8, ExprTy::Fixed),
                     (_, "y" | "old") => (1u8, ExprTy::Fixed),
                     (_, "dx" | "vx" | "scale_delta" | "scale" | "angle") => (2u8, ExprTy::Fixed),
@@ -1112,6 +1134,52 @@ impl<'a> FnCompiler<'a> {
             self.coerce_top_to(t, ExprTy::Fixed);
             return Ok(ExprTy::Fixed);
         }
+        if name.ends_with("Fixed::from_bits") && call.args.len() == 1 {
+            let t = self.compile_expr(&call.args[0])?;
+            self.coerce_top_to(t, ExprTy::I32);
+            self.emit(Inst::new(Op::FixedMath, 7, 0));
+            return Ok(ExprTy::Fixed);
+        }
+        if name.ends_with("Fixed::sin_deg") && call.args.len() == 1 {
+            let t = self.compile_expr(&call.args[0])?;
+            self.coerce_top_to(t, ExprTy::Fixed);
+            self.emit(Inst::new(Op::FixedMath, 0, 0));
+            return Ok(ExprTy::Fixed);
+        }
+        if name.ends_with("Fixed::cos_deg") && call.args.len() == 1 {
+            let t = self.compile_expr(&call.args[0])?;
+            self.coerce_top_to(t, ExprTy::Fixed);
+            self.emit(Inst::new(Op::FixedMath, 1, 0));
+            return Ok(ExprTy::Fixed);
+        }
+        if (name == "Theme::set" || name.ends_with("::Theme::set")) && call.args.len() == 1 {
+            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+            self.compile_expr_as_val(&call.args[0])?;
+            self.emit(Inst::new(Op::ThemeOp, 2, 0));
+            return Ok(ExprTy::Unit);
+        }
+        if (name == "Theme::apply_palette" || name.ends_with("::Theme::apply_palette"))
+            && call.args.len() == 9
+        {
+            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+            for arg in &call.args {
+                self.compile_expr_as_val(arg)?;
+            }
+            self.emit(Inst::new(Op::ThemeOp, 3, 0));
+            return Ok(ExprTy::Unit);
+        }
+        if (name == "Theme::resolve" || name.ends_with("::Theme::resolve")) && call.args.len() == 1
+        {
+            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+            self.compile_expr_as_val(&call.args[0])?;
+            self.emit(Inst::new(Op::ThemeOp, 0, 0));
+            return Ok(ExprTy::Color);
+        }
+        if (name == "Theme::id" || name.ends_with("::Theme::id")) && call.args.is_empty() {
+            self.lowerer.capabilities = self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+            self.emit(Inst::new(Op::ThemeOp, 1, 0));
+            return Ok(ExprTy::Str);
+        }
         if (name.ends_with("Dimension::Px") || name.ends_with("Dimension::px"))
             && call.args.len() == 1
         {
@@ -1292,6 +1360,50 @@ impl<'a> FnCompiler<'a> {
         Ok(())
     }
 
+    fn resolve_local_model_receiver(&self, expr: &Expr) -> Option<(String, bool)> {
+        match expr {
+            Expr::Path(p) => {
+                let recv = path_to_string(&p.path);
+                if recv == "self" {
+                    self.self_model.as_ref().map(|(m, _)| (m.clone(), true))
+                } else {
+                    self.compose_env
+                        .as_ref()
+                        .and_then(|e| match e.model_params.get(&recv) {
+                            Some(ModelBinding::Local(m)) => Some((m.clone(), false)),
+                            _ => None,
+                        })
+                }
+            }
+            Expr::MethodCall(mc) if mc.args.is_empty() => {
+                let (parent_name, is_self) = self.resolve_local_model_receiver(&mc.receiver)?;
+                let child = self
+                    .lowerer
+                    .models
+                    .get(&parent_name)?
+                    .owned_children
+                    .get(&mc.method.to_string())?
+                    .clone();
+                Some((child, is_self))
+            }
+            Expr::Field(f) => {
+                let syn::Member::Named(ident) = &f.member else {
+                    return None;
+                };
+                let (parent_name, is_self) = self.resolve_local_model_receiver(&f.base)?;
+                let child = self
+                    .lowerer
+                    .models
+                    .get(&parent_name)?
+                    .owned_children
+                    .get(&ident.to_string())?
+                    .clone();
+                Some((child, is_self))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn compile_method_call(
         &mut self,
         mc: &ExprMethodCall,
@@ -1316,59 +1428,48 @@ impl<'a> FnCompiler<'a> {
             return Ok(ty);
         }
 
-        // 1. Model method call (`state.inc()`, `state.add(5)`, `self.helper()`)
-        if let Expr::Path(p) = mc.receiver.as_ref() {
-            let recv = path_to_string(&p.path);
-            let local_model = if recv == "self" {
-                self.self_model.as_ref().map(|(m, _)| m.clone())
-            } else {
-                self.compose_env
-                    .as_ref()
-                    .and_then(|e| match e.model_params.get(&recv) {
-                        Some(ModelBinding::Local(m)) => Some(m.clone()),
-                        _ => None,
-                    })
-            };
-            if let Some(model_name) = local_model {
-                // Method call OR observed field getter (in mirui, `model.count()` reads observed field `count`!)
-                if let Some(&(fn_idx, method_mut_self, ret_ty)) = self
+        // 1. Model method call (`state.inc()`, `state.add(5)`, `self.helper()`, `state.launcher().deck().advance(dt)`)
+        if let Some((model_name, is_self_chain)) = self.resolve_local_model_receiver(&mc.receiver) {
+            if let Some(&(fn_idx, method_mut_self, ret_ty)) = self
+                .lowerer
+                .models
+                .get(&model_name)
+                .and_then(|m| m.methods.get(&mname))
+            {
+                if is_self_chain && method_mut_self && !self.mut_self {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "cannot call `&mut self` method `{model_name}::{mname}` from a `&self` method"
+                        ),
+                    });
+                }
+                for a in &mc.args {
+                    self.compile_expr_as_val(a)?;
+                }
+                self.emit(Inst::new(Op::Call, mc.args.len() as u8, fn_idx));
+                if ret_ty == ExprTy::Unit {
+                    self.emit(Inst::op(Op::Pop));
+                }
+                return Ok(ret_ty);
+            }
+            if mc.args.is_empty()
+                && let Some((slot_idx, (fidx, fty))) = self
                     .lowerer
                     .models
                     .get(&model_name)
-                    .and_then(|m| m.methods.get(&mname))
-                {
-                    if recv == "self" && method_mut_self && !self.mut_self {
-                        return Err(CompileError::Unsupported {
-                            detail: format!(
-                                "cannot call `&mut self` method `{model_name}::{mname}` from a `&self` method"
-                            ),
-                        });
-                    }
-                    for a in &mc.args {
-                        self.compile_expr_as_val(a)?;
-                    }
-                    self.emit(Inst::new(Op::Call, mc.args.len() as u8, fn_idx));
-                    if ret_ty == ExprTy::Unit {
-                        self.emit(Inst::op(Op::Pop));
-                    }
-                    return Ok(ret_ty);
-                }
-                if mc.args.is_empty()
-                    && let Some((slot_idx, (fidx, fty))) = self
-                        .lowerer
-                        .models
-                        .get(&model_name)
-                        .and_then(|m| m.fields.get(&mname).copied().map(|f| (m.slot_index, f)))
-                {
-                    let op = if self.mut_self {
-                        Op::ModelLoadFieldUntracked
-                    } else {
-                        Op::ModelLoadField
-                    };
-                    self.emit(Inst::new(op, slot_idx, fidx));
-                    return Ok(fty);
-                }
+                    .and_then(|m| m.fields.get(&mname).copied().map(|f| (m.slot_index, f)))
+            {
+                let op = if is_self_chain && self.mut_self {
+                    Op::ModelLoadFieldUntracked
+                } else {
+                    Op::ModelLoadField
+                };
+                self.emit(Inst::new(op, slot_idx, fidx));
+                return Ok(fty);
             }
+        }
+        if let Expr::Path(p) = mc.receiver.as_ref() {
+            let recv = path_to_string(&p.path);
             // Host model method call (encodes `(imp_idx: 5b) | (argc: 3b << 5)` in `aux`)
             if let Some(ModelBinding::Host(_, imp_idx)) = self
                 .compose_env
@@ -1471,6 +1572,7 @@ impl<'a> FnCompiler<'a> {
                 }));
                 Ok(rty)
             }
+            "clone" if rty == ExprTy::Signal && mc.args.is_empty() => Ok(ExprTy::Signal),
             "get" | "get_untracked" if rty == ExprTy::Signal && mc.args.is_empty() => {
                 self.emit(Inst::op(Op::SignalGet));
                 Ok(ExprTy::Unknown)
@@ -1581,6 +1683,38 @@ impl<'a> FnCompiler<'a> {
                 } else if rty == ExprTy::U32 {
                     self.emit(Inst::op(Op::U32ToI32));
                 }
+                Ok(ExprTy::I32)
+            }
+            "sin_deg" if rty == ExprTy::Fixed && mc.args.is_empty() => {
+                self.emit(Inst::new(Op::FixedMath, 0, 0));
+                Ok(ExprTy::Fixed)
+            }
+            "cos_deg" if rty == ExprTy::Fixed && mc.args.is_empty() => {
+                self.emit(Inst::new(Op::FixedMath, 1, 0));
+                Ok(ExprTy::Fixed)
+            }
+            "floor" if rty == ExprTy::Fixed && mc.args.is_empty() => {
+                self.emit(Inst::new(Op::FixedMath, 2, 0));
+                Ok(ExprTy::Fixed)
+            }
+            "ceil" if rty == ExprTy::Fixed && mc.args.is_empty() => {
+                self.emit(Inst::new(Op::FixedMath, 3, 0));
+                Ok(ExprTy::Fixed)
+            }
+            "round" if rty == ExprTy::Fixed && mc.args.is_empty() => {
+                self.emit(Inst::new(Op::FixedMath, 4, 0));
+                Ok(ExprTy::Fixed)
+            }
+            "sqrt" if rty == ExprTy::Fixed && mc.args.is_empty() => {
+                self.emit(Inst::new(Op::FixedMath, 5, 0));
+                Ok(ExprTy::Fixed)
+            }
+            "abs" if rty == ExprTy::Fixed && mc.args.is_empty() => {
+                self.emit(Inst::new(Op::FixedMath, 6, 0));
+                Ok(ExprTy::Fixed)
+            }
+            "to_bits" if rty == ExprTy::Fixed && mc.args.is_empty() => {
+                self.emit(Inst::new(Op::FixedMath, 8, 0));
                 Ok(ExprTy::I32)
             }
             "wrapping_add" if mc.args.len() == 1 => {

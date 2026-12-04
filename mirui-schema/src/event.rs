@@ -69,6 +69,10 @@ event_table! {
     ScrollStarted => Notification,
     ScrollEnded => Notification,
     TextChanged => Notification,
+    SelectionChanged => Notification,
+    DragStarted => Notification,
+    DragEnded => Notification,
+    Key => Notification,
 }
 
 pub fn event_by_name(name: &str) -> Option<&'static EventDescriptor> {

@@ -904,13 +904,38 @@ impl Lowerer {
                         (Some(WidgetId::Image | WidgetId::Icon), "src") => {
                             Some(PropId::ImageSource)
                         }
+                        (Some(WidgetId::Icon), "path") => Some(PropId::IconPath),
+                        (Some(WidgetId::Image), "composite" | "composite_mode") => {
+                            Some(PropId::ImageCompositeMode)
+                        }
                         (Some(WidgetId::Image | WidgetId::Icon), "color") => {
                             Some(PropId::TextColor)
                         }
                         (Some(WidgetId::Slider), "value") => Some(PropId::SliderValue),
+                        (Some(WidgetId::Slider), "min") => Some(PropId::SliderMin),
+                        (Some(WidgetId::Slider), "max") => Some(PropId::SliderMax),
+                        (Some(WidgetId::Slider), "track_color") => Some(PropId::SliderTrackColor),
+                        (Some(WidgetId::Slider), "fill_color") => Some(PropId::SliderFillColor),
+                        (Some(WidgetId::Slider), "thumb_color") => Some(PropId::SliderThumbColor),
                         (Some(WidgetId::ProgressBar), "value") => Some(PropId::ProgressValue),
                         (Some(WidgetId::Switch), "checked" | "on") => Some(PropId::SwitchOn),
+                        (Some(WidgetId::Switch), "off_color") => Some(PropId::SwitchOffColor),
+                        (Some(WidgetId::Switch), "on_color") => Some(PropId::SwitchOnColor),
                         (Some(WidgetId::Checkbox), "checked") => Some(PropId::CheckboxChecked),
+                        (Some(WidgetId::Checkbox), "unchecked_color") => {
+                            Some(PropId::CheckboxUncheckedColor)
+                        }
+                        (Some(WidgetId::Checkbox), "checked_color") => {
+                            Some(PropId::CheckboxCheckedColor)
+                        }
+                        (Some(WidgetId::TabBar), "count") => Some(PropId::TabBarCount),
+                        (Some(WidgetId::TabBar), "selected") => Some(PropId::TabBarSelected),
+                        (Some(WidgetId::TabBar), "indicator_color") => {
+                            Some(PropId::TabBarIndicatorColor)
+                        }
+                        (Some(WidgetId::TabBar), "indicator_height") => {
+                            Some(PropId::TabBarIndicatorHeight)
+                        }
                         (Some(WidgetId::LazyList), "items") => Some(PropId::LazyListItems),
                         (Some(WidgetId::LazyList), "item_extent" | "extent") => {
                             Some(PropId::LazyListExtent)
@@ -1645,6 +1670,26 @@ impl Lowerer {
             .map(|(index, _)| index)
     }
 
+    fn compile_event_expr_fn(
+        &mut self,
+        prefix: &str,
+        expr: &Expr,
+        env: &ComposeEnv,
+        event_param: Option<String>,
+        event_id: Option<EventId>,
+    ) -> Result<u16, CompileError> {
+        let name = self.next_synth_name(prefix);
+        let mut fc = FnCompiler::new(self, None, false, ExprTy::Unit);
+        fc.compose_env = Some(env.clone());
+        fc.event_param = event_param;
+        fc.named_event = event_id;
+        let _ = fc.compile_expr(expr)?;
+        fc.emit(Inst::op(Op::Return));
+        let locals = fc.local_count();
+        let code = fc.finish();
+        Ok(self.add_function_checked(&name, FunctionFlags::EFFECT, 0, locals, 32, code))
+    }
+
     fn compile_typed_expr_fn(
         &mut self,
         prefix: &str,
@@ -1742,6 +1787,7 @@ impl Lowerer {
                     | "Switch"
                     | "Checkbox"
                     | "Button"
+                    | "TabBar"
                     | "Scroll"
                     | "App"
             );
@@ -1875,12 +1921,12 @@ impl Lowerer {
             }
             other => (None, other),
         };
-        let fn_idx = self.compile_expr_fn(
+        let fn_idx = self.compile_event_expr_fn(
             &ev.name.to_string(),
             body_expr,
             env,
-            ExprTy::Unit,
             event_param,
+            EventId::from_u16(event_id_raw),
         )?;
         ops.push(BlueprintOp::BindEvent {
             event_id: event_id_raw,

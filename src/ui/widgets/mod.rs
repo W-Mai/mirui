@@ -1,6 +1,7 @@
 pub mod assets;
 pub mod background_blur;
 pub mod button;
+pub mod canvas;
 pub mod checkbox;
 pub mod drop_shadow;
 pub mod follow_bounds;
@@ -25,6 +26,7 @@ pub mod transform_3d;
 
 pub use background_blur::BackgroundBlur;
 pub use button::{Button, ButtonSize};
+pub use canvas::{Canvas, CanvasOp};
 pub use checkbox::Checkbox;
 pub use drop_shadow::{DropGlow, DropShadow};
 pub use follow_bounds::FollowBounds;

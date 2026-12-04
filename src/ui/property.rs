@@ -1504,6 +1504,222 @@ pub mod schema_dispatch {
 
     prop_fn!(apply_origin, Origin, prop::Origin, Origin);
 
+    macro_rules! widget_field_prop {
+        ($fn_name:ident, $prop_id:ident, $comp:ty, $field:ident, $variant:ident, |$v:ident| $conv:expr) => {
+            fn $fn_name(
+                world: &mut World,
+                entity: Entity,
+                value: DynamicPropValue<'_>,
+            ) -> Result<PropertyChange, PropDispatchError> {
+                let DynamicPropValue::$variant($v) = value else {
+                    return Err(PropDispatchError::TypeMismatch {
+                        prop: PropId::$prop_id,
+                    });
+                };
+                let next = $conv;
+                if !world.get::<$comp>(entity).is_some_and(|c| c.$field != next) {
+                    return Ok(PropertyChange::Unchanged);
+                }
+                let Some(comp) = world.get_mut::<$comp>(entity) else {
+                    return Ok(PropertyChange::Unchanged);
+                };
+                comp.$field = next;
+                super::invalidate_for_change(world, entity, PropertyChange::Visual);
+                Ok(PropertyChange::Visual)
+            }
+        };
+    }
+
+    widget_field_prop!(
+        apply_tab_bar_count,
+        TabBarCount,
+        crate::ui::widgets::TabBar,
+        count,
+        U32,
+        |v| v.min(u32::from(u8::MAX)) as u8
+    );
+    widget_field_prop!(
+        apply_tab_bar_selected,
+        TabBarSelected,
+        crate::ui::widgets::TabBar,
+        selected,
+        U32,
+        |v| v.min(u32::from(u8::MAX)) as u8
+    );
+    widget_field_prop!(
+        apply_tab_bar_indicator_color,
+        TabBarIndicatorColor,
+        crate::ui::widgets::TabBar,
+        indicator_color,
+        ThemedColor,
+        |v| v
+    );
+    widget_field_prop!(
+        apply_tab_bar_indicator_height,
+        TabBarIndicatorHeight,
+        crate::ui::widgets::TabBar,
+        indicator_height,
+        Fixed,
+        |v| v
+    );
+    widget_field_prop!(
+        apply_slider_min,
+        SliderMin,
+        crate::ui::widgets::Slider,
+        min,
+        Fixed,
+        |v| v
+    );
+    widget_field_prop!(
+        apply_slider_max,
+        SliderMax,
+        crate::ui::widgets::Slider,
+        max,
+        Fixed,
+        |v| v
+    );
+    widget_field_prop!(
+        apply_slider_track_color,
+        SliderTrackColor,
+        crate::ui::widgets::Slider,
+        track_color,
+        ThemedColor,
+        |v| v
+    );
+    widget_field_prop!(
+        apply_slider_fill_color,
+        SliderFillColor,
+        crate::ui::widgets::Slider,
+        fill_color,
+        ThemedColor,
+        |v| v
+    );
+    widget_field_prop!(
+        apply_slider_thumb_color,
+        SliderThumbColor,
+        crate::ui::widgets::Slider,
+        thumb_color,
+        ThemedColor,
+        |v| v
+    );
+    widget_field_prop!(
+        apply_checkbox_unchecked_color,
+        CheckboxUncheckedColor,
+        crate::ui::widgets::Checkbox,
+        unchecked_color,
+        ThemedColor,
+        |v| v
+    );
+    widget_field_prop!(
+        apply_checkbox_checked_color,
+        CheckboxCheckedColor,
+        crate::ui::widgets::Checkbox,
+        checked_color,
+        ThemedColor,
+        |v| v
+    );
+    widget_field_prop!(
+        apply_switch_off_color,
+        SwitchOffColor,
+        crate::ui::widgets::Switch,
+        off_color,
+        ThemedColor,
+        |v| v
+    );
+    widget_field_prop!(
+        apply_switch_on_color,
+        SwitchOnColor,
+        crate::ui::widgets::Switch,
+        on_color,
+        ThemedColor,
+        |v| v
+    );
+
+    fn apply_icon_path(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        use crate::ui::icons::*;
+        let DynamicPropValue::Str(name) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::IconPath,
+            });
+        };
+        let asset = match name {
+            "home" | "ICON_HOME" => ICON_HOME,
+            "check" | "ICON_CHECK" => ICON_CHECK,
+            "cross" | "ICON_CROSS" => ICON_CROSS,
+            "plus" | "ICON_PLUS" => ICON_PLUS,
+            "minus" | "ICON_MINUS" => ICON_MINUS,
+            "arrow_right" | "ICON_ARROW_RIGHT" => ICON_ARROW_RIGHT,
+            "arrow_left" | "ICON_ARROW_LEFT" => ICON_ARROW_LEFT,
+            "arrow_up" | "ICON_ARROW_UP" => ICON_ARROW_UP,
+            "arrow_down" | "ICON_ARROW_DOWN" => ICON_ARROW_DOWN,
+            "chevron_right" | "ICON_CHEVRON_RIGHT" => ICON_CHEVRON_RIGHT,
+            "chevron_left" | "ICON_CHEVRON_LEFT" => ICON_CHEVRON_LEFT,
+            "chevron_up" | "ICON_CHEVRON_UP" => ICON_CHEVRON_UP,
+            "chevron_down" | "ICON_CHEVRON_DOWN" => ICON_CHEVRON_DOWN,
+            "star" | "ICON_STAR" => ICON_STAR,
+            "heart" | "ICON_HEART" => ICON_HEART,
+            "play" | "ICON_PLAY" => ICON_PLAY,
+            "pause" | "ICON_PAUSE" => ICON_PAUSE,
+            "stop" | "ICON_STOP" => ICON_STOP,
+            "circle" | "ICON_CIRCLE" => ICON_CIRCLE,
+            "square" | "ICON_SQUARE" => ICON_SQUARE,
+            _ => {
+                return Err(PropDispatchError::TypeMismatch {
+                    prop: PropId::IconPath,
+                });
+            }
+        };
+        let Some(icon) = world.get_mut::<crate::ui::widgets::Icon>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        icon.path = asset.into();
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        Ok(PropertyChange::Visual)
+    }
+
+    fn apply_image_composite_mode(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        use crate::render::command::CompositeMode;
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::ImageCompositeMode,
+            });
+        };
+        let mode = match raw {
+            0 => CompositeMode::SourceOver,
+            1 => CompositeMode::Add,
+            2 => CompositeMode::Screen,
+            3 => CompositeMode::Multiply,
+            4 => CompositeMode::Darken,
+            5 => CompositeMode::Lighten,
+            6 => CompositeMode::Difference,
+            _ => {
+                return Err(PropDispatchError::TypeMismatch {
+                    prop: PropId::ImageCompositeMode,
+                });
+            }
+        };
+        if !world
+            .get::<crate::ui::widgets::Image>(entity)
+            .is_some_and(|img| img.composite != mode)
+        {
+            return Ok(PropertyChange::Unchanged);
+        }
+        let Some(img) = world.get_mut::<crate::ui::widgets::Image>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        img.composite = mode;
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        Ok(PropertyChange::Visual)
+    }
+
     pub const APPLY_PROP: [ApplyPropFn; PropId::COUNT] = [
         apply_str_prop,             // 0: TextContent
         apply_image_source,         // 1: ImageSource
@@ -1555,6 +1771,21 @@ pub mod schema_dispatch {
         apply_rotate_deg,
         apply_opacity,
         apply_origin,
+        apply_tab_bar_count,
+        apply_tab_bar_selected,
+        apply_tab_bar_indicator_color,
+        apply_tab_bar_indicator_height,
+        apply_slider_min,
+        apply_slider_max,
+        apply_slider_track_color,
+        apply_slider_fill_color,
+        apply_slider_thumb_color,
+        apply_checkbox_unchecked_color,
+        apply_checkbox_checked_color,
+        apply_switch_off_color,
+        apply_switch_on_color,
+        apply_icon_path,
+        apply_image_composite_mode,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.

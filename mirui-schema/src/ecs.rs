@@ -14,6 +14,9 @@ pub enum EcsFieldKind {
     Dimension,
     Enum,
     Str,
+    Entity,
+    Transform,
+    Transform3D,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,12 +139,51 @@ ecs_comp_table! {
     LayoutContainer => [],
     InteractionFeedback => [],
     InputBlocked => [],
-    DropShadow => [],
-    BackgroundBlur => [],
-    FollowBounds => [],
-    WidgetTransform => [],
-    WidgetTransform3D => [],
-    TransformOrigin => [],
+    DropShadow => [
+        "blur_radius": Fixed: true,
+        "offset.0": Fixed: true,
+        "offset.1": Fixed: true,
+        "color": Color: true,
+        "opacity": U32: true,
+    ],
+    DropGlow => [
+        "blur_radius": Fixed: true,
+        "color": Color: true,
+        "opacity": U32: true,
+    ],
+    BackgroundBlur => [
+        "radius": Fixed: true,
+        "spread": Fixed: true,
+    ],
+    FollowBounds => [
+        "target": Entity: true,
+        "outset": Fixed: true,
+        "offset.x": Fixed: true,
+        "offset.y": Fixed: true,
+    ],
+    WidgetTransform => [
+        "0": Transform: true,
+    ],
+    WidgetTransform3D => [
+        "0": Transform3D: true,
+    ],
+    TransformOrigin => [
+        "x": Fixed: true,
+        "y": Fixed: true,
+    ],
+    ScrollOffset => [
+        "x": Fixed: true,
+        "y": Fixed: true,
+    ],
+    TabBar => [
+        "selected": U32: true,
+        "count": U32: true,
+    ],
+    Canvas => [],
+    Parent => [
+        "0": Entity: false,
+    ],
+    Dirty => [],
 }
 
 macro_rules! ecs_res_table {
@@ -181,6 +223,7 @@ ecs_res_table! {
     WidgetRoot,
     MotionPolicy,
     FocusState,
+    Theme,
 }
 
 /// Find a built-in component by its declared name.

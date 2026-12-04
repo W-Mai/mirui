@@ -57,6 +57,7 @@ pub(super) enum ConstValue {
 pub(super) struct ModelMeta {
     pub(super) slot_index: u8,
     pub(super) fields: BTreeMap<String, (u16, ExprTy)>,
+    pub(super) owned_children: BTreeMap<String, String>,
     pub(super) methods: BTreeMap<String, (u16, bool, ExprTy)>, // (fn_idx, mut_self, ret_ty)
 }
 
@@ -181,6 +182,9 @@ pub(super) fn expected_ty_for_prop(prop: PropId) -> ExprTy {
         | PropId::ScaleY
         | PropId::RotateDeg
         | PropId::SliderValue
+        | PropId::SliderMin
+        | PropId::SliderMax
+        | PropId::TabBarIndicatorHeight
         | PropId::ProgressValue
         | PropId::LazyListExtent => ExprTy::Fixed,
         PropId::SwitchOn | PropId::CheckboxChecked | PropId::Visible => ExprTy::Bool,
@@ -189,15 +193,31 @@ pub(super) fn expected_ty_for_prop(prop: PropId) -> ExprTy {
         | PropId::LazyListItems
         | PropId::FontSize
         | PropId::Page
-        | PropId::MirrorFade => ExprTy::U32,
-        PropId::BackgroundColor | PropId::BorderColor | PropId::TextColor => ExprTy::Color,
+        | PropId::MirrorFade
+        | PropId::TabBarCount
+        | PropId::TabBarSelected
+        | PropId::ImageCompositeMode => ExprTy::U32,
+        PropId::BackgroundColor
+        | PropId::BorderColor
+        | PropId::TextColor
+        | PropId::ButtonNormalColor
+        | PropId::ButtonPressedColor
+        | PropId::TabBarIndicatorColor
+        | PropId::SliderTrackColor
+        | PropId::SliderFillColor
+        | PropId::SliderThumbColor
+        | PropId::CheckboxUncheckedColor
+        | PropId::CheckboxCheckedColor
+        | PropId::SwitchOffColor
+        | PropId::SwitchOnColor => ExprTy::Color,
         PropId::TextContent
         | PropId::ImageSource
         | PropId::Class
         | PropId::FontFamily
         | PropId::Paragraph
         | PropId::PageTransition
-        | PropId::MirrorSource => ExprTy::Str,
+        | PropId::MirrorSource
+        | PropId::IconPath => ExprTy::Str,
         _ => ExprTy::Unknown,
     }
 }

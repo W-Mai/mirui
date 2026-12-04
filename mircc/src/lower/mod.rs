@@ -315,20 +315,34 @@ impl Lowerer {
             let defaults_override = new_defaults.get(&mname);
             let mut schema_fields: Vec<(&str, u16, Val)> = Vec::new();
             let mut field_names_owned: Vec<String> = Vec::new();
+            let mut scalar_fields: Vec<&miril::model::ModelFieldIr> = Vec::new();
             let mut field_map = BTreeMap::new();
+            let mut owned_children = BTreeMap::new();
             let mut field_infos = Vec::new();
 
-            for (fidx, field) in model.fields.iter().enumerate() {
+            for field in &model.fields {
                 let fname = field.name.to_string();
+                if let Some(child_ty) = &field.owned_child_ty {
+                    let child_name = type_short_name(child_ty);
+                    if !program.models.iter().any(|m| m.name == child_name) {
+                        return Err(CompileError::UndefinedSymbol {
+                            name: format!("model!(owned {child_name})"),
+                        });
+                    }
+                    owned_children.insert(fname, child_name);
+                    continue;
+                }
                 let ty_name = type_short_name(&field.ty);
                 let expr_ty = self.resolve_expr_ty(&ty_name);
                 if expr_ty == ExprTy::Unknown {
                     return Err(CompileError::Unsupported {
                         detail: format!(
-                            "unsupported model field `{mname}.{fname}: {ty_name}` (use bool/i32/u32/Fixed/Color/ColorToken/Dimension/Enum/Option/Signal, or format_args! with bounded Text)"
+                            "unsupported model field `{mname}.{fname}: {ty_name}` (use bool/i32/u32/Fixed/Color/ColorToken/Dimension/Enum/Option/Signal, or model!(owned Child))"
                         ),
                     });
                 }
+                let fidx = scalar_fields.len();
+                scalar_fields.push(field);
                 field_map.insert(fname.clone(), (fidx as u16, expr_ty));
                 field_infos.push(CompiledModelFieldInfo {
                     name: fname.clone(),
@@ -338,7 +352,7 @@ impl Lowerer {
                 });
                 field_names_owned.push(fname);
             }
-            for (i, field) in model.fields.iter().enumerate() {
+            for (i, field) in scalar_fields.iter().enumerate() {
                 let mut flags = 0u16;
                 if field.observed {
                     flags |= ModelFieldSchema::FLAG_OBSERVED;
@@ -386,6 +400,7 @@ impl Lowerer {
                 ModelMeta {
                     slot_index: slot_idx as u8,
                     fields: field_map,
+                    owned_children,
                     methods: BTreeMap::new(),
                 },
             );

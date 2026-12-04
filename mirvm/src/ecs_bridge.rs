@@ -4,11 +4,16 @@ use core::any::TypeId;
 use mirui::anim::{TransformState, Transition};
 use mirui::ecs::{Entity, World};
 use mirui::types::Fixed;
+use mirui::ui::dirty::Dirty;
 use mirui::ui::layout::FlexDirection;
 use mirui::ui::property::{PropertyChange, invalidate_for_change};
-use mirui::ui::widgets::Text;
+use mirui::ui::widgets::{
+    BackgroundBlur, Canvas, DropGlow, DropShadow, FollowBounds, TabBar, Text, TransformOrigin,
+    WidgetTransform, WidgetTransform3D,
+};
 use mirui::ui::{
-    ComputedRect, FontSize, InteractionState, OffscreenRender, Style, ThemedColor, UserState,
+    ComputedRect, FontSize, InteractionState, OffscreenRender, Parent, Style, ThemedColor,
+    UserState,
 };
 
 use crate::error::VmError;
@@ -38,12 +43,18 @@ pub fn component_type_id(id: BuiltinCompId) -> TypeId {
         BuiltinCompId::LayoutContainer => TypeId::of::<mirui::ui::LayoutContainer>(),
         BuiltinCompId::InteractionFeedback => TypeId::of::<mirui::ui::InteractionFeedback>(),
         BuiltinCompId::InputBlocked => TypeId::of::<mirui::input::event::InputBlocked>(),
-        BuiltinCompId::DropShadow => TypeId::of::<mirui::ui::widgets::DropShadow>(),
-        BuiltinCompId::BackgroundBlur => TypeId::of::<mirui::ui::widgets::BackgroundBlur>(),
-        BuiltinCompId::FollowBounds => TypeId::of::<mirui::ui::widgets::FollowBounds>(),
-        BuiltinCompId::WidgetTransform => TypeId::of::<mirui::ui::widgets::WidgetTransform>(),
-        BuiltinCompId::WidgetTransform3D => TypeId::of::<mirui::ui::widgets::WidgetTransform3D>(),
-        BuiltinCompId::TransformOrigin => TypeId::of::<mirui::ui::widgets::TransformOrigin>(),
+        BuiltinCompId::DropShadow => TypeId::of::<DropShadow>(),
+        BuiltinCompId::DropGlow => TypeId::of::<DropGlow>(),
+        BuiltinCompId::BackgroundBlur => TypeId::of::<BackgroundBlur>(),
+        BuiltinCompId::FollowBounds => TypeId::of::<FollowBounds>(),
+        BuiltinCompId::WidgetTransform => TypeId::of::<WidgetTransform>(),
+        BuiltinCompId::WidgetTransform3D => TypeId::of::<WidgetTransform3D>(),
+        BuiltinCompId::TransformOrigin => TypeId::of::<TransformOrigin>(),
+        BuiltinCompId::ScrollOffset => TypeId::of::<mirui::input::event::scroll::ScrollOffset>(),
+        BuiltinCompId::TabBar => TypeId::of::<TabBar>(),
+        BuiltinCompId::Canvas => TypeId::of::<Canvas>(),
+        BuiltinCompId::Parent => TypeId::of::<Parent>(),
+        BuiltinCompId::Dirty => TypeId::of::<Dirty>(),
     }
 }
 
@@ -53,7 +64,7 @@ pub fn read_resource(world: &World, id: BuiltinResId, mode: u8) -> Result<Val, V
     use mirui::anim::MotionPolicy;
     use mirui::ecs::DeltaTimeMs;
     use mirui::input::event::focus::FocusState;
-    use mirui::ui::WidgetRoot;
+    use mirui::ui::{Theme, WidgetRoot};
 
     if mode != 0 {
         let present = match id {
@@ -61,6 +72,7 @@ pub fn read_resource(world: &World, id: BuiltinResId, mode: u8) -> Result<Val, V
             BuiltinResId::WidgetRoot => world.resource::<WidgetRoot>().is_some(),
             BuiltinResId::MotionPolicy => world.resource::<MotionPolicy>().is_some(),
             BuiltinResId::FocusState => world.resource::<FocusState>().is_some(),
+            BuiltinResId::Theme => world.resource::<Theme>().is_some(),
         };
         if mode == 2 {
             return Ok(Val::bool(present));
@@ -88,6 +100,7 @@ pub fn read_resource(world: &World, id: BuiltinResId, mode: u8) -> Result<Val, V
             .resource::<FocusState>()
             .and_then(|v| v.focused)
             .map_or(Val::NONE, Val::from_entity),
+        BuiltinResId::Theme => Val::UNIT,
     })
 }
 
@@ -240,6 +253,89 @@ pub(crate) fn load_field(
                 _ => return Err(VmError::TypeMismatch),
             }
         }
+        BuiltinCompId::DropShadow => {
+            let c = component!(DropShadow);
+            match field {
+                "blur_radius" => Val::fixed(c.blur_radius),
+                "offset.0" => Val::fixed(c.offset.0),
+                "offset.1" => Val::fixed(c.offset.1),
+                "color" => read_color(&Some(c.color), view)?,
+                "opacity" => Val::u32(u32::from(c.opacity)),
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        BuiltinCompId::DropGlow => {
+            let c = component!(DropGlow);
+            match field {
+                "blur_radius" => Val::fixed(c.blur_radius),
+                "color" => read_color(&Some(c.color), view)?,
+                "opacity" => Val::u32(u32::from(c.opacity)),
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        BuiltinCompId::BackgroundBlur => {
+            let c = component!(BackgroundBlur);
+            match field {
+                "radius" => Val::fixed(c.radius),
+                "spread" => Val::fixed(c.spread),
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        BuiltinCompId::FollowBounds => {
+            let c = component!(FollowBounds);
+            match field {
+                "target" => Val::from_entity(c.target),
+                "outset" => Val::fixed(c.outset),
+                "offset.x" => Val::fixed(c.offset.x),
+                "offset.y" => Val::fixed(c.offset.y),
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        BuiltinCompId::WidgetTransform => {
+            let c = component!(WidgetTransform);
+            match field {
+                "0" => rt.arena.alloc_transform(c.0)?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        BuiltinCompId::WidgetTransform3D => {
+            let c = component!(WidgetTransform3D);
+            match field {
+                "0" => rt.arena.alloc_transform_3d(c.0)?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        BuiltinCompId::TransformOrigin => {
+            let c = component!(TransformOrigin);
+            match field {
+                "x" => Val::fixed(c.x),
+                "y" => Val::fixed(c.y),
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        BuiltinCompId::ScrollOffset => {
+            let c = component!(mirui::input::event::scroll::ScrollOffset);
+            match field {
+                "x" => Val::fixed(c.x),
+                "y" => Val::fixed(c.y),
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        BuiltinCompId::TabBar => {
+            let c = component!(TabBar);
+            match field {
+                "selected" => Val::u32(u32::from(c.selected)),
+                "count" => Val::u32(u32::from(c.count)),
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        BuiltinCompId::Parent => {
+            let c = component!(Parent);
+            match field {
+                "0" => Val::from_entity(c.0),
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
         BuiltinCompId::Hidden
         | BuiltinCompId::IgnoreHitTest
         | BuiltinCompId::HitTarget
@@ -247,12 +343,8 @@ pub(crate) fn load_field(
         | BuiltinCompId::LayoutContainer
         | BuiltinCompId::InteractionFeedback
         | BuiltinCompId::InputBlocked
-        | BuiltinCompId::DropShadow
-        | BuiltinCompId::BackgroundBlur
-        | BuiltinCompId::FollowBounds
-        | BuiltinCompId::WidgetTransform
-        | BuiltinCompId::WidgetTransform3D
-        | BuiltinCompId::TransformOrigin => return Err(VmError::TypeMismatch),
+        | BuiltinCompId::Canvas
+        | BuiltinCompId::Dirty => return Err(VmError::TypeMismatch),
     })
 }
 
@@ -390,6 +482,116 @@ pub(crate) fn store_field(
             }
             PropertyChange::Visual
         }
+        BuiltinCompId::DropShadow => {
+            let c = component!(DropShadow);
+            match field {
+                "blur_radius" => c.blur_radius = value.as_fixed()?,
+                "offset.0" => c.offset.0 = value.as_fixed()?,
+                "offset.1" => c.offset.1 = value.as_fixed()?,
+                "color" => c.color = value.as_themed_color_with(|i| view.get_str(i))?,
+                "opacity" => {
+                    c.opacity = value
+                        .as_u32()?
+                        .try_into()
+                        .map_err(|_| VmError::TypeMismatch)?
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+            PropertyChange::Visual
+        }
+        BuiltinCompId::DropGlow => {
+            let c = component!(DropGlow);
+            match field {
+                "blur_radius" => c.blur_radius = value.as_fixed()?,
+                "color" => c.color = value.as_themed_color_with(|i| view.get_str(i))?,
+                "opacity" => {
+                    c.opacity = value
+                        .as_u32()?
+                        .try_into()
+                        .map_err(|_| VmError::TypeMismatch)?
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+            PropertyChange::Visual
+        }
+        BuiltinCompId::BackgroundBlur => {
+            let c = component!(BackgroundBlur);
+            match field {
+                "radius" => c.radius = value.as_fixed()?,
+                "spread" => c.spread = value.as_fixed()?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+            PropertyChange::Visual
+        }
+        BuiltinCompId::FollowBounds => {
+            let c = component!(FollowBounds);
+            match field {
+                "target" => {
+                    let target = value.as_entity().ok_or(VmError::TypeMismatch)?;
+                    c.target = target;
+                }
+                "outset" => c.outset = value.as_fixed()?,
+                "offset.x" => c.offset.x = value.as_fixed()?,
+                "offset.y" => c.offset.y = value.as_fixed()?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+            PropertyChange::Layout
+        }
+        BuiltinCompId::WidgetTransform => {
+            let t = value.as_transform(view, &rt.arena)?;
+            let c = component!(WidgetTransform);
+            match field {
+                "0" => c.0 = t,
+                _ => return Err(VmError::TypeMismatch),
+            }
+            PropertyChange::Visual
+        }
+        BuiltinCompId::WidgetTransform3D => {
+            let t = value.as_transform_3d(view, &rt.arena)?;
+            let c = component!(WidgetTransform3D);
+            match field {
+                "0" => c.0 = t,
+                _ => return Err(VmError::TypeMismatch),
+            }
+            PropertyChange::Layout
+        }
+        BuiltinCompId::TransformOrigin => {
+            let c = component!(TransformOrigin);
+            match field {
+                "x" => c.x = value.as_fixed()?,
+                "y" => c.y = value.as_fixed()?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+            PropertyChange::Visual
+        }
+        BuiltinCompId::ScrollOffset => {
+            let c = component!(mirui::input::event::scroll::ScrollOffset);
+            match field {
+                "x" => c.x = value.as_fixed()?,
+                "y" => c.y = value.as_fixed()?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+            PropertyChange::Visual
+        }
+        BuiltinCompId::TabBar => {
+            let c = component!(TabBar);
+            match field {
+                "selected" => {
+                    c.selected = value
+                        .as_u32()?
+                        .try_into()
+                        .map_err(|_| VmError::TypeMismatch)?
+                }
+                "count" => {
+                    c.count = value
+                        .as_u32()?
+                        .try_into()
+                        .map_err(|_| VmError::TypeMismatch)?
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+            PropertyChange::Visual
+        }
         BuiltinCompId::ComputedRect
         | BuiltinCompId::InteractionState
         | BuiltinCompId::Hidden
@@ -399,12 +601,9 @@ pub(crate) fn store_field(
         | BuiltinCompId::LayoutContainer
         | BuiltinCompId::InteractionFeedback
         | BuiltinCompId::InputBlocked
-        | BuiltinCompId::DropShadow
-        | BuiltinCompId::BackgroundBlur
-        | BuiltinCompId::FollowBounds
-        | BuiltinCompId::WidgetTransform
-        | BuiltinCompId::WidgetTransform3D
-        | BuiltinCompId::TransformOrigin => return Err(VmError::TypeMismatch),
+        | BuiltinCompId::Canvas
+        | BuiltinCompId::Parent
+        | BuiltinCompId::Dirty => return Err(VmError::TypeMismatch),
     };
     invalidate_for_change(world, entity, change);
     Ok(())
@@ -588,6 +787,9 @@ pub(crate) fn remove_enchant(world: &mut World, entity: Entity, id: u16) -> Resu
         EnchantId::WidgetTransform3D => {
             world.remove::<WidgetTransform3D>(entity);
         }
+        EnchantId::Dirty => {
+            world.remove::<Dirty>(entity);
+        }
     }
     mirui::ui::attach_handlers_for(world, entity);
     mirui::ui::property::invalidate_for_change(
@@ -620,6 +822,19 @@ mod tests {
         world.insert(entity, Text::new("label"));
         world.insert(entity, InteractionState::Hovered);
         world.insert(entity, UserState::Disabled);
+        world.insert(entity, DropShadow::new(entity));
+        world.insert(entity, DropGlow::new(entity));
+        world.insert(entity, BackgroundBlur::new(Fixed::from_int(4)));
+        world.insert(entity, FollowBounds::new(entity));
+        world.insert(entity, WidgetTransform(mirui::types::Transform::IDENTITY));
+        world.insert(
+            entity,
+            WidgetTransform3D(mirui::types::Transform3D::IDENTITY),
+        );
+        world.insert(entity, TransformOrigin::CENTRE);
+        world.insert(entity, mirui::input::event::scroll::ScrollOffset::default());
+        world.insert(entity, TabBar::new(3));
+        world.insert(entity, Parent(entity));
 
         for desc in BUILTIN_ECS_COMPS {
             for (index, field) in desc.fields.iter().enumerate() {

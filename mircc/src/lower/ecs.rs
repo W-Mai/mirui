@@ -418,6 +418,7 @@ impl FnCompiler<'_> {
             BuiltinResId::DeltaTimeMs => ExprTy::U32,
             BuiltinResId::MotionPolicy => ExprTy::Enum(0),
             BuiltinResId::WidgetRoot | BuiltinResId::FocusState => ExprTy::Entity,
+            BuiltinResId::Theme => ExprTy::Unit,
         }
     }
 
@@ -496,6 +497,9 @@ impl FnCompiler<'_> {
                 EcsFieldKind::Dimension => ExprTy::Dimension,
                 EcsFieldKind::Enum => ExprTy::Enum(0),
                 EcsFieldKind::Str => ExprTy::Str,
+                EcsFieldKind::Entity => ExprTy::Entity,
+                EcsFieldKind::Transform => ExprTy::Transform,
+                EcsFieldKind::Transform3D => ExprTy::Transform3D,
             };
             return Ok((index as u8, ty, field.writable));
         }
@@ -854,6 +858,55 @@ impl FnCompiler<'_> {
             if self.ecs.commands.contains(&name) {
                 return self.compile_command(call).map(Some);
             }
+            if let Some((BuiltinResId::Theme, false)) = self.ecs.resources.get(&name).copied() {
+                let m = call.method.to_string();
+                if m == "id" && call.args.is_empty() {
+                    self.lowerer.capabilities =
+                        self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+                    self.emit(Inst::new(Op::ThemeOp, 1, 0));
+                    return Ok(Some(ExprTy::Str));
+                }
+                if m == "resolve" && call.args.len() == 1 {
+                    self.lowerer.capabilities =
+                        self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+                    self.compile_expr_as_val(&call.args[0])?;
+                    self.emit(Inst::new(Op::ThemeOp, 0, 0));
+                    return Ok(Some(ExprTy::Color));
+                }
+            }
+            if let Some(binding) = self.ecs.rows.get(&name).copied()
+                && binding.item.comp.0 == BuiltinCompId::Canvas.wire()
+            {
+                let m = call.method.to_string();
+                let spec: Option<(u8, usize, bool)> = match (m.as_str(), call.args.len()) {
+                    ("clear", 0) => Some((0, 0, false)),
+                    ("fill_rect", 5) => Some((1, 4, true)),
+                    ("fill_rounded_rect", 6) => Some((2, 5, true)),
+                    ("stroke_rect", 7) => Some((3, 6, true)),
+                    ("fill_circle", 4) => Some((4, 3, true)),
+                    ("stroke_circle", 5) => Some((5, 4, true)),
+                    ("line", 6) => Some((6, 5, true)),
+                    ("arc", 7) => Some((7, 6, true)),
+                    _ => None,
+                };
+                if let Some((aux, fixed_count, has_color)) = spec {
+                    if !binding.item.mutable {
+                        return Err(invalid("cannot draw to immutable `Canvas` binding"));
+                    }
+                    self.lowerer.capabilities =
+                        self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+                    self.emit(Inst::new(Op::LoadLocal, binding.entity_local, 0));
+                    for arg in call.args.iter().take(fixed_count) {
+                        let ty = self.compile_expr(arg)?;
+                        self.coerce_top_to(ty, ExprTy::Fixed);
+                    }
+                    if has_color {
+                        self.compile_expr_as_val(&call.args[fixed_count])?;
+                    }
+                    self.emit(Inst::new(Op::CanvasDraw, aux, 0));
+                    return Ok(Some(ExprTy::Unit));
+                }
+            }
             if let Some(query) = self.ecs.queries.get(&name).cloned()
                 && call.args.is_empty()
                 && (call.method == "len" || call.method == "is_empty")
@@ -924,6 +977,20 @@ impl FnCompiler<'_> {
             ("insert", 2) if call.turbofish.is_none() => {
                 self.compile_expr_as_val(&call.args[0])?;
                 self.compile_command_insert(&call.args[1])?;
+            }
+            ("set_theme", 1) if call.turbofish.is_none() => {
+                self.lowerer.capabilities =
+                    self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+                self.compile_expr_as_val(&call.args[0])?;
+                self.emit(Inst::new(Op::ThemeOp, 2, 0));
+            }
+            ("set_palette", 9) if call.turbofish.is_none() => {
+                self.lowerer.capabilities =
+                    self.lowerer.capabilities.union(CapabilityMask::UI_TREE);
+                for arg in &call.args {
+                    self.compile_expr_as_val(arg)?;
+                }
+                self.emit(Inst::new(Op::ThemeOp, 3, 0));
             }
             _ => return Err(invalid("unsupported commands method or argument count")),
         }

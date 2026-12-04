@@ -374,7 +374,14 @@ fn scan_items(
             core.declarations.insert(name.clone());
             match item {
                 Item::Struct(item) => {
-                    core.structs.insert(name.clone(), item.fields.clone());
+                    let keep_existing = matches!(item.fields, Fields::Unit)
+                        && core
+                            .structs
+                            .get(&name)
+                            .is_some_and(|existing| !matches!(existing, Fields::Unit));
+                    if !keep_existing {
+                        core.structs.insert(name.clone(), item.fields.clone());
+                    }
                 }
                 Item::Enum(_) => {
                     core.enums.insert(name.clone());
@@ -597,6 +604,9 @@ fn audit_ecs(core: &CoreItems, findings: &mut Vec<String>) {
             let exists = match (desc.name, field.name) {
                 // Both DSL spellings expose Text's private content through its accessor.
                 ("Text", "0" | "content") => field_path(core, "Text", "content").is_some(),
+                ("DropShadow", "offset.0" | "offset.1") => {
+                    field_path(core, "DropShadow", "offset").is_some()
+                }
                 ("InteractionState" | "UserState", "") => {
                     field.kind == EcsFieldKind::Enum && core.enums.contains(desc.name)
                 }

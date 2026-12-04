@@ -454,6 +454,29 @@ impl Lowerer {
                     _ => {}
                 }
             }
+            if ty.ends_with("CompositeMode") {
+                let raw = match var {
+                    "SourceOver" => Some(0u32),
+                    "Add" => Some(1),
+                    "Screen" => Some(2),
+                    "Multiply" => Some(3),
+                    "Darken" => Some(4),
+                    "Lighten" => Some(5),
+                    "Difference" => Some(6),
+                    _ => None,
+                };
+                if let Some(raw) = raw {
+                    return Ok(ConstValue::Scalar(Val::u32(raw), ExprTy::U32));
+                }
+            }
+            if ty.ends_with("PhysicalKey")
+                && let Some(key) = parse_physical_key(var)
+            {
+                return Ok(ConstValue::Scalar(
+                    Val::enum_val(0, key as u32),
+                    ExprTy::Enum(0),
+                ));
+            }
             if let Some(meta) = self.enums.get(ty)
                 && let Some(&(disc, None)) = meta.variants.get(var)
             {
@@ -464,6 +487,32 @@ impl Lowerer {
                 };
                 return Ok(ConstValue::Scalar(val, ExprTy::Enum(meta.type_id)));
             }
+        }
+        let short = joined.rsplit("::").next().unwrap_or(&joined);
+        if matches!(
+            short,
+            "ICON_HOME"
+                | "ICON_CHECK"
+                | "ICON_CROSS"
+                | "ICON_PLUS"
+                | "ICON_MINUS"
+                | "ICON_ARROW_RIGHT"
+                | "ICON_ARROW_LEFT"
+                | "ICON_ARROW_UP"
+                | "ICON_ARROW_DOWN"
+                | "ICON_CHEVRON_RIGHT"
+                | "ICON_CHEVRON_LEFT"
+                | "ICON_CHEVRON_UP"
+                | "ICON_CHEVRON_DOWN"
+                | "ICON_STAR"
+                | "ICON_HEART"
+                | "ICON_PLAY"
+                | "ICON_PAUSE"
+                | "ICON_STOP"
+                | "ICON_CIRCLE"
+                | "ICON_SQUARE"
+        ) {
+            return Ok(ConstValue::Str(short.into()));
         }
         Err(CompileError::UndefinedSymbol { name: joined })
     }
@@ -512,6 +561,18 @@ impl Lowerer {
         if name.ends_with("Fixed::from_int") && args.len() == 1 {
             return Ok(ConstValue::Scalar(
                 Val::fixed(Fixed::from_int(as_i32(&args[0])?)),
+                ExprTy::Fixed,
+            ));
+        }
+        if name.ends_with("Fixed::sin_deg") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::fixed(Fixed::sin_deg(as_fixed(&args[0])?)),
+                ExprTy::Fixed,
+            ));
+        }
+        if name.ends_with("Fixed::cos_deg") && args.len() == 1 {
+            return Ok(ConstValue::Scalar(
+                Val::fixed(Fixed::cos_deg(as_fixed(&args[0])?)),
                 ExprTy::Fixed,
             ));
         }
@@ -1101,6 +1162,91 @@ pub(super) fn transform_3d_constructor(path: &str) -> Option<Transform3DConstruc
         "rotate_x_perspective" => RotateXPerspective,
         "rotate_y_perspective" => RotateYPerspective,
         "perspective_xy" => PerspectiveXY,
+        _ => return None,
+    })
+}
+
+pub(super) fn parse_physical_key(name: &str) -> Option<mirui::input::event::input::PhysicalKey> {
+    use mirui::input::event::input::PhysicalKey as K;
+    Some(match name {
+        "KeyA" => K::KeyA,
+        "KeyB" => K::KeyB,
+        "KeyC" => K::KeyC,
+        "KeyD" => K::KeyD,
+        "KeyE" => K::KeyE,
+        "KeyF" => K::KeyF,
+        "KeyG" => K::KeyG,
+        "KeyH" => K::KeyH,
+        "KeyI" => K::KeyI,
+        "KeyJ" => K::KeyJ,
+        "KeyK" => K::KeyK,
+        "KeyL" => K::KeyL,
+        "KeyM" => K::KeyM,
+        "KeyN" => K::KeyN,
+        "KeyO" => K::KeyO,
+        "KeyP" => K::KeyP,
+        "KeyQ" => K::KeyQ,
+        "KeyR" => K::KeyR,
+        "KeyS" => K::KeyS,
+        "KeyT" => K::KeyT,
+        "KeyU" => K::KeyU,
+        "KeyV" => K::KeyV,
+        "KeyW" => K::KeyW,
+        "KeyX" => K::KeyX,
+        "KeyY" => K::KeyY,
+        "KeyZ" => K::KeyZ,
+        "Digit0" => K::Digit0,
+        "Digit1" => K::Digit1,
+        "Digit2" => K::Digit2,
+        "Digit3" => K::Digit3,
+        "Digit4" => K::Digit4,
+        "Digit5" => K::Digit5,
+        "Digit6" => K::Digit6,
+        "Digit7" => K::Digit7,
+        "Digit8" => K::Digit8,
+        "Digit9" => K::Digit9,
+        "Space" => K::Space,
+        "Enter" => K::Enter,
+        "NumpadEnter" => K::NumpadEnter,
+        "Escape" => K::Escape,
+        "Tab" => K::Tab,
+        "Backspace" => K::Backspace,
+        "Delete" => K::Delete,
+        "Insert" => K::Insert,
+        "Home" => K::Home,
+        "End" => K::End,
+        "PageUp" => K::PageUp,
+        "PageDown" => K::PageDown,
+        "ArrowLeft" => K::ArrowLeft,
+        "ArrowRight" => K::ArrowRight,
+        "ArrowUp" => K::ArrowUp,
+        "ArrowDown" => K::ArrowDown,
+        "ShiftLeft" => K::ShiftLeft,
+        "ShiftRight" => K::ShiftRight,
+        "ControlLeft" => K::ControlLeft,
+        "ControlRight" => K::ControlRight,
+        "AltLeft" => K::AltLeft,
+        "AltRight" => K::AltRight,
+        "Minus" => K::Minus,
+        "Equal" => K::Equal,
+        "BracketLeft" => K::BracketLeft,
+        "BracketRight" => K::BracketRight,
+        "Comma" => K::Comma,
+        "Period" => K::Period,
+        "Slash" => K::Slash,
+        "Backquote" => K::Backquote,
+        "F1" => K::F1,
+        "F2" => K::F2,
+        "F3" => K::F3,
+        "F4" => K::F4,
+        "F5" => K::F5,
+        "F6" => K::F6,
+        "F7" => K::F7,
+        "F8" => K::F8,
+        "F9" => K::F9,
+        "F10" => K::F10,
+        "F11" => K::F11,
+        "F12" => K::F12,
         _ => return None,
     })
 }

@@ -19,6 +19,7 @@ use mirui::input::event::gesture::{
     DragCancel, DragEnd, DragMove, DragStart, LongPress, Pinch, Rotate, Tap,
 };
 use mirui::input::event::hover::HoverChanged;
+use mirui::input::event::input::Key;
 use mirui::input::event::lifecycle::{Quit, Resumed, Started, Suspended};
 use mirui::input::event::press::{PressCancelled, Pressed, Released};
 use mirui::input::event::scroll::{
@@ -26,6 +27,7 @@ use mirui::input::event::scroll::{
     ScrollStarted, TouchAction,
 };
 use mirui::types::{Fixed, Point};
+use mirui::ui::dirty::Dirty;
 use mirui::ui::property::{Property, prop::Visible};
 use mirui::ui::widgets::background_blur::BackgroundBlur;
 use mirui::ui::widgets::drop_shadow::{DropGlow, DropShadow};
@@ -36,8 +38,9 @@ use mirui::ui::widgets::page_view::PageView;
 use mirui::ui::widgets::temporal_mix::TemporalMix;
 use mirui::ui::widgets::text_editing::TextEditing;
 use mirui::ui::widgets::{
-    Button, Checkbox, Icon, Image, LazyList, ParagraphStyle, Placeholder, ProgressBar, Slider,
-    Switch, TabContent, Text, TextInput, TransformOrigin, WidgetTransform, WidgetTransform3D,
+    Button, Canvas, Checkbox, Icon, Image, LazyList, ParagraphStyle, Placeholder, ProgressBar,
+    Slider, Switch, TabBar, TabContent, Text, TextInput, TransformOrigin, WidgetTransform,
+    WidgetTransform3D,
 };
 use mirui::ui::{
     HitTarget, IgnoreHitTest, InteractionFeedback, LayoutContainer, OffscreenRender,
@@ -300,6 +303,10 @@ pub fn register_default_enchants(registry: &mut ModuleRegistry) {
                 );
                 Ok(())
             },
+            EnchantId::Dirty => |world, entity, _, _, _, _| {
+                world.insert(entity, Dirty);
+                Ok(())
+            },
         };
         registry.register_enchant(desc.id, handler);
     }
@@ -355,6 +362,8 @@ pub fn register_default_widgets(registry: &mut ModuleRegistry) {
             WidgetId::PageView => spawn_page_view,
             WidgetId::NavigationStack => spawn_navigation_stack,
             WidgetId::MirrorOf => spawn_mirror_of,
+            WidgetId::TabBar => spawn_tab_bar,
+            WidgetId::Canvas => spawn_canvas,
         };
         registry.register_widget(desc.id as u16, handler);
     }
@@ -391,6 +400,10 @@ pub fn register_default_events(registry: &mut ModuleRegistry) {
             EventId::Resumed => bind_app_resumed,
             EventId::Suspended => bind_app_suspended,
             EventId::Quitting => bind_app_quitting,
+            EventId::SelectionChanged => bind_selection_changed,
+            EventId::DragStarted => bind_drag_started,
+            EventId::DragEnded => bind_drag_ended,
+            EventId::Key => bind_key,
             // Reserved wire IDs have no core event source.
         };
         registry.register_event_binder(desc.id as u16, handler);
@@ -536,6 +549,18 @@ fn spawn_mirror_of(world: &mut World, parent: Entity) -> Result<Entity, VmError>
                 generation: 0,
             }),
         );
+    })
+}
+
+fn spawn_tab_bar(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::TabBar, |world, e| {
+        world.insert(e, TabBar::default());
+    })
+}
+
+fn spawn_canvas(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
+    spawn_with_schema(world, parent, WidgetId::Canvas, |world, e| {
+        world.insert(e, Canvas::new());
     })
 }
 
@@ -902,7 +927,16 @@ fn bind_create_cell(
                 Ok(rt
                     .call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
                     .ok()
-                    .and_then(Val::as_entity))
+                    .and_then(Val::as_entity)
+                    .filter(|&cell| {
+                        cell != target
+                            && world.is_alive(cell)
+                            && crate::runtime::is_entity_owned_by_module(
+                                world,
+                                cell,
+                                bind.module_id,
+                            )
+                    }))
             })
             .ok()
             .flatten();
@@ -934,7 +968,12 @@ fn bind_create_page(
             Ok(rt
                 .call_inner(world, bind.module_id, bind.fn_id, &[parent_val], ctx)
                 .ok()
-                .and_then(Val::as_entity))
+                .and_then(Val::as_entity)
+                .filter(|&page| {
+                    page != target
+                        && world.is_alive(page)
+                        && crate::runtime::is_entity_owned_by_module(world, page, bind.module_id)
+                }))
         })
         .ok()
         .flatten();
@@ -1390,6 +1429,112 @@ fn bind_app_quitting(
         },
     );
     if let Some(id) = install_app_event_tracked(world, Quit::EVENT, cb) {
+        record_app_listener(world, bind.module_id, entity, id);
+    }
+    Ok(())
+}
+
+fn bind_selection_changed(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    if !world.has::<TabBar>(entity) {
+        return Err(VmError::TypeMismatch);
+    }
+    let cb = TabBar::SelectionChanged.__bind_world_commands::<NodeContext, _>(
+        "mirvm::TabBar::SelectionChanged",
+        event_command_capacity(bind),
+        move |world, event, target, commands| {
+            invoke_event_fn(
+                world,
+                target,
+                bind,
+                [
+                    Val::u32(u32::from(event.new)),
+                    Val::u32(u32::from(event.old)),
+                    Val::UNIT,
+                    Val::UNIT,
+                ],
+                None,
+                commands,
+            );
+        },
+    );
+    install_entity_event(world, entity, TabBar::SelectionChanged, cb);
+    Ok(())
+}
+
+fn bind_drag_started(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    if !world.has::<Slider>(entity) {
+        return Err(VmError::TypeMismatch);
+    }
+    let cb = Slider::DragStarted.__bind_world_commands::<NodeContext, _>(
+        "mirvm::Slider::DragStarted",
+        event_command_capacity(bind),
+        move |world, _event, target, commands| {
+            invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands);
+        },
+    );
+    install_entity_event(world, entity, Slider::DragStarted, cb);
+    Ok(())
+}
+
+fn bind_drag_ended(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    if !world.has::<Slider>(entity) {
+        return Err(VmError::TypeMismatch);
+    }
+    let cb = Slider::DragEnded.__bind_world_commands::<NodeContext, _>(
+        "mirvm::Slider::DragEnded",
+        event_command_capacity(bind),
+        move |world, _event, target, commands| {
+            invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands);
+        },
+    );
+    install_entity_event(world, entity, Slider::DragEnded, cb);
+    Ok(())
+}
+
+fn bind_key(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
+    let key_fields = |event: &Key| -> [Val; 4] {
+        [
+            Val::u32(event.code),
+            Val::bool(event.pressed),
+            event
+                .physical
+                .map_or(Val::NONE, |k| Val::enum_val(0, k as u32)),
+            Val::bool(event.repeat.unwrap_or(false)),
+        ]
+    };
+    if world.has::<Focusable>(entity) {
+        let cb = Key::EVENT.__bind_world_commands::<NodeContext, _>(
+            "mirvm::Key",
+            event_command_capacity(bind),
+            move |world, event, target, commands| {
+                invoke_event_fn(world, target, bind, key_fields(event), None, commands);
+            },
+        );
+        install_entity_event(world, entity, Key::EVENT, cb);
+        return Ok(());
+    }
+    let cb = Key::EVENT.__bind_world_commands::<AppContext, _>(
+        "mirvm::Key::app",
+        event_command_capacity(bind),
+        move |world, event, _target, commands| {
+            if world.is_alive(entity) {
+                invoke_event_fn(world, entity, bind, key_fields(event), None, commands);
+            }
+        },
+    );
+    if let Some(id) = install_app_event_tracked(world, Key::EVENT, cb) {
         record_app_listener(world, bind.module_id, entity, id);
     }
     Ok(())

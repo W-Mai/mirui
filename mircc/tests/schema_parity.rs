@@ -42,7 +42,7 @@ fn source_and_schema_are_in_sync() {
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x40d0_5733_3197_595f
+        0x42c9_2420_48b5_f75f
     );
 }
 
@@ -90,8 +90,8 @@ fn ids_are_contiguous_and_names_unique() {
 fn ecs_component_ids_map_to_core_types_and_fields() {
     use mirui::{
         anim::TransformState,
-        input::event::{InputBlocked, focus::Focusable},
-        ui::{self, widgets::*},
+        input::event::{InputBlocked, focus::Focusable, scroll::ScrollOffset},
+        ui::{self, dirty::Dirty, widgets::*},
     };
     use mirvm::ecs_bridge::component_type_id;
 
@@ -118,12 +118,18 @@ fn ecs_component_ids_map_to_core_types_and_fields() {
             BuiltinCompId::LayoutContainer => (TypeId::of::<ui::LayoutContainer>(), 0),
             BuiltinCompId::InteractionFeedback => (TypeId::of::<ui::InteractionFeedback>(), 0),
             BuiltinCompId::InputBlocked => (TypeId::of::<InputBlocked>(), 0),
-            BuiltinCompId::DropShadow => (TypeId::of::<DropShadow>(), 0),
-            BuiltinCompId::BackgroundBlur => (TypeId::of::<BackgroundBlur>(), 0),
-            BuiltinCompId::FollowBounds => (TypeId::of::<FollowBounds>(), 0),
-            BuiltinCompId::WidgetTransform => (TypeId::of::<WidgetTransform>(), 0),
-            BuiltinCompId::WidgetTransform3D => (TypeId::of::<WidgetTransform3D>(), 0),
-            BuiltinCompId::TransformOrigin => (TypeId::of::<TransformOrigin>(), 0),
+            BuiltinCompId::DropShadow => (TypeId::of::<DropShadow>(), 5),
+            BuiltinCompId::DropGlow => (TypeId::of::<DropGlow>(), 3),
+            BuiltinCompId::BackgroundBlur => (TypeId::of::<BackgroundBlur>(), 2),
+            BuiltinCompId::FollowBounds => (TypeId::of::<FollowBounds>(), 4),
+            BuiltinCompId::WidgetTransform => (TypeId::of::<WidgetTransform>(), 1),
+            BuiltinCompId::WidgetTransform3D => (TypeId::of::<WidgetTransform3D>(), 1),
+            BuiltinCompId::TransformOrigin => (TypeId::of::<TransformOrigin>(), 2),
+            BuiltinCompId::ScrollOffset => (TypeId::of::<ScrollOffset>(), 2),
+            BuiltinCompId::TabBar => (TypeId::of::<TabBar>(), 2),
+            BuiltinCompId::Canvas => (TypeId::of::<Canvas>(), 0),
+            BuiltinCompId::Parent => (TypeId::of::<ui::Parent>(), 1),
+            BuiltinCompId::Dirty => (TypeId::of::<Dirty>(), 0),
         };
         assert_eq!(component_type_id(id), ty, "{}", id.name());
         assert_eq!(id.fields(), desc.fields);
@@ -159,12 +165,14 @@ fn ecs_resource_ids_read_core_values() {
     world.insert_resource(FocusState {
         focused: Some(focused),
     });
+    world.insert_resource(mirui::ui::Theme::dark());
     for &(id, name) in BUILTIN_ECS_RESOURCES {
         let expected = match id {
             BuiltinResId::DeltaTimeMs => Val::u32(42),
             BuiltinResId::WidgetRoot => Val::from_entity(root),
             BuiltinResId::MotionPolicy => Val::enum_val(0, 1),
             BuiltinResId::FocusState => Val::from_entity(focused),
+            BuiltinResId::Theme => Val::UNIT,
         };
         assert_eq!(read_resource(&world, id, 0).unwrap(), expected, "{name}");
         assert_eq!(read_resource(&world, id, 1).unwrap(), expected, "{name}");

@@ -490,6 +490,11 @@ pub(crate) fn set_theme(
     Ok(())
 }
 
+#[doc(hidden)]
+pub fn apply_theme(world: &mut World, source: impl Into<ThemeSource>) -> Result<(), ThemeError> {
+    set_theme(world, source)
+}
+
 impl crate::ecs::commands::DeferredCommands<'_> {
     /// Queue a theme change after the current authored callback releases its
     /// short-lived reads.

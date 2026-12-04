@@ -234,6 +234,24 @@ widget_table! {
         clips_children: false,
         component_style_fields: &[],
     },
+    TabBar => {
+        kind: WidgetKind::Component,
+        primary_attr: None,
+        default_direction: DefaultDirection::Row,
+        greedy_viewport: false,
+        ignore_hit_test_without_handlers: false,
+        clips_children: false,
+        component_style_fields: &[],
+    },
+    Canvas => {
+        kind: WidgetKind::Component,
+        primary_attr: None,
+        default_direction: DefaultDirection::Row,
+        greedy_viewport: false,
+        ignore_hit_test_without_handlers: false,
+        clips_children: false,
+        component_style_fields: &[],
+    },
 }
 
 pub fn widget_by_name(name: &str) -> Option<&'static WidgetDescriptor> {
