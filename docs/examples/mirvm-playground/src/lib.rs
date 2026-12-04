@@ -1177,6 +1177,19 @@ mod tests {
             ("track", presets::TRACK_HUD, BundleTheme::TrackHud),
             ("motion", presets::MOTION_LAB, BundleTheme::MotionLab),
             ("ecs", presets::ECS_LAB, BundleTheme::EcsLab),
+            ("nearby", presets::NEARBY, BundleTheme::Nearby),
+            (
+                "orbit_console",
+                presets::ORBIT_CONSOLE,
+                BundleTheme::Telemetry,
+            ),
+            (
+                "tabbar_widgets",
+                presets::TABBAR_WIDGETS,
+                BundleTheme::Telemetry,
+            ),
+            ("glass_theme", presets::GLASS_THEME, BundleTheme::Telemetry),
+            ("three_body", presets::THREE_BODY, BundleTheme::Telemetry),
         ] {
             let report = host.compile_and_reload(source, theme, 0.0);
             assert!(report.ok, "{name}: {:?}", report.error);
@@ -1378,6 +1391,24 @@ mod tests {
                     };
                     assert!(canvas_ops >= 8, "nearby canvas should paint pixel scene");
                     assert!(host.app.world.query::<TabBar>().iter().count() >= 1);
+                    // Initial Forest palette should be active without mutating ThemeCatalog["dark"].
+                    assert_eq!(
+                        host.app.theme().resolve(ColorToken::Surface),
+                        Color::rgb(20, 32, 26),
+                        "nearby should apply initial Forest palette on mount"
+                    );
+                    assert_eq!(host.app.theme().id().as_str(), "dynamic");
+                    let dark_catalog_surface = host
+                        .app
+                        .world
+                        .resource::<mirui::ui::theme::ThemeCatalog>()
+                        .and_then(|cat| cat.get("dark"))
+                        .map(|t| t.resolve(ColorToken::Surface));
+                    assert_ne!(
+                        dark_catalog_surface,
+                        Some(Color::rgb(20, 32, 26)),
+                        "ephemeral palette must not overwrite ThemeCatalog[\"dark\"]"
+                    );
                 }
                 "orbit_console" | "three_body" => {
                     let canvas_ops = {

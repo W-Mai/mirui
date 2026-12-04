@@ -731,7 +731,11 @@ pub struct NearbyState {
 #[model]
 impl NearbyState {
     pub fn new() -> Self {
-        Self { tab: 0 }
+        Self {
+            tab: 0,
+            launcher: Launcher::new().into(),
+            room: Room::new().into(),
+        }
     }
 
     pub fn set_tab(&mut self, next: u32) {
@@ -813,6 +817,14 @@ fn paint_nearby(
     theme: res!(Theme),
     rows: query!(mut Canvas, ComputedRect, with = SceneTag),
 ) {
+    let want = match state.launcher().palette() {
+        PaletteKind::Forest => "forest",
+        PaletteKind::Sunset => "sunset",
+        PaletteKind::Night => "night",
+    };
+    if theme.id() != want {
+        apply_nearby_palette(state.launcher().palette());
+    }
     let t = state.room().tick();
     let sel = state.launcher().selected();
     let scanning = state.room().scanning();
@@ -840,12 +852,12 @@ fn paint_nearby(
             sx = sx + 34;
         }
 
-        // Radar signal pulse rings around explorer
+        // Radar signal pulse rings bounded inside the handheld bezel
         let cx = w / 2;
-        let cy = h - 34;
+        let cy = h - 40;
         if scanning {
-            let r1 = 10 + (t * 2) % 44;
-            let r2 = 10 + (t * 2 + 22) % 44;
+            let r1 = 8 + (t * 2) % 30;
+            let r2 = 8 + (t * 2 + 15) % 30;
             canvas.stroke_circle(cx, cy, r1, 2, primary);
             canvas.stroke_circle(cx, cy, r2, 1, secondary);
         }
@@ -1327,8 +1339,8 @@ impl GlassState {
         }
     }
 
-    pub fn toggle_theme(&mut self) {
-        self.dark = !self.dark;
+    pub fn set_dark(&mut self, dark: bool) {
+        self.dark = dark;
     }
 
     pub fn set_tilt(&mut self, v: Fixed) {
@@ -1349,9 +1361,14 @@ struct FrostedPill;
 #[system(order = Animation, export)]
 fn sync_glass(
     state: model!(GlassState),
+    theme: res!(Theme),
     cards: query!(mut WidgetTransform3D, with = TiltCard),
     pills: query!(mut BackgroundBlur, with = FrostedPill),
 ) {
+    let is_dark = theme.id() == "dark";
+    if state.dark() != is_dark {
+        state.set_dark(is_dark);
+    }
     let angle = state.tilt();
     let radius = state.blur();
     for xform in cards {
@@ -1388,18 +1405,19 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     font_size: 10,
                     ${ if state.dark() { "Switch Light" } else { "Switch Dark" } }
                 ) on Tap {
-                    state.toggle_theme();
-                    if state.dark() {
-                        Theme::set("dark");
-                    } else {
+                    if Theme::id() == "dark" {
                         Theme::set("light");
+                        state.set_dark(false);
+                    } else {
+                        Theme::set("dark");
+                        state.set_dark(true);
                     }
                 }
             }
             Stack (
                 width: Dimension::FULL,
                 grow: 1,
-                min_height: 110,
+                min_height: 118,
                 border_radius: 10,
                 bg_color: ColorToken::SurfaceVariant,
                 align: AlignItems::Center,
@@ -1411,12 +1429,12 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                 ]
                 Column (
                     id: "glass_card",
-                    frame: (172, 74),
+                    frame: (184, 78),
                     padding: 12,
                     gap: 4,
                     border_radius: 10,
                     bg_color: ColorToken::Primary,
-                    justify: JustifyContent::Center
+                    justify: JustifyContent::Start
                 ) [
                     TiltCard,
                     TransformOrigin::CENTRE,
@@ -1424,22 +1442,30 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                 ] {
                     Text (font_size: 13, text_color: ColorToken::OnPrimary, "MIRUI 3D CARD")
                     Text (
-                        capacity: 24,
+                        capacity: 32,
                         font_size: 10,
                         text_color: ColorToken::OnPrimary,
                         ${ format_args!("Tilt {} deg · Blur {}px", state.tilt().to_int(), state.blur().to_int()) }
                     )
                 }
-                Row (
-                    padding: Padding::hv(10, 4),
-                    border_radius: 8,
-                    border: (ColorToken::Outline, 1)
-                ) [
-                    FrostedPill,
-                    BackgroundBlur::new(Fixed::from_int(6)),
-                    IgnoreHitTest,
-                ] {
-                    Text (font_size: 10, text_color: ColorToken::OnSurface, "FROSTED GLASS")
+                Column (
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    padding: 8,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::End
+                ) [IgnoreHitTest] {
+                    Row (
+                        padding: Padding::hv(10, 4),
+                        border_radius: 8,
+                        border: (ColorToken::Outline, 1)
+                    ) [
+                        FrostedPill,
+                        BackgroundBlur::new(Fixed::from_int(6)),
+                        IgnoreHitTest,
+                    ] {
+                        Text (font_size: 10, text_color: ColorToken::OnSurface, "FROSTED GLASS")
+                    }
                 }
             }
             Row (width: Dimension::FULL, gap: 8, align: AlignItems::Center) {
