@@ -393,6 +393,46 @@ impl FnCx<'_, '_> {
             Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) => {
                 self.seq_method(recv, t, name, args, expected, span)
             }
+            Ty::Bool => match name {
+                "then" if want(1, self) => {
+                    let f = closure!(a(0), []);
+                    expand!(recv, false, if #v { Some(#f) } else { None })
+                }
+                "then_some" if want(1, self) => {
+                    let x = a(0)?;
+                    expand!(recv, false, { let __mir_x = #x; if #v { Some(__mir_x) } else { None } })
+                }
+                _ => None,
+            },
+            Ty::Range(_, inclusive) => {
+                let inclusive = *inclusive;
+                match name {
+                    "contains" if want(1, self) => {
+                        let x = a(0)?;
+                        if inclusive {
+                            expand!(recv, false, { let __mir_x = *(#x); #v.__lo <= __mir_x && __mir_x <= #v.__hi })
+                        } else {
+                            expand!(recv, false, { let __mir_x = *(#x); #v.__lo <= __mir_x && __mir_x < #v.__hi })
+                        }
+                    }
+                    "is_empty" if want(0, self) => {
+                        if inclusive {
+                            expand!(recv, false, !(#v.__lo <= #v.__hi))
+                        } else {
+                            expand!(recv, false, !(#v.__lo < #v.__hi))
+                        }
+                    }
+                    _ => {
+                        // `RangeInclusive::start()` / `end()`.
+                        let bound = range_bound(name)?;
+                        if !inclusive || !want(0, self) {
+                            return None;
+                        }
+                        let f = quote::format_ident!("{bound}");
+                        expand!(recv, false, #v.#f)
+                    }
+                }
+            }
             _ => None,
         }
     }
@@ -1037,5 +1077,16 @@ impl FnCx<'_, '_> {
         };
         let vals = items.iter().map(|e| self.expr_coerce(e, &elem)).collect();
         mk(ExprKind::VecLit(vals), Ty::Vec(Box::new(elem)), span)
+    }
+}
+
+/// The hidden field behind a range bound accessor (`start` / `end`).
+fn range_bound(name: &str) -> Option<&'static str> {
+    if name == "start" {
+        Some("__lo")
+    } else if name == "end" {
+        Some("__hi")
+    } else {
+        None
     }
 }

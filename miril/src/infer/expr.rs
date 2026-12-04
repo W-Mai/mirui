@@ -39,6 +39,9 @@ pub(crate) struct FnCx<'c, 'a> {
     /// Bindings of the first alternative of each enclosing or-pattern; the
     /// other alternatives bind the same locals.
     pub or_binds: Vec<Vec<(String, LocalId)>>,
+    /// Immutable locals declared without an initialiser (`let a;`) and the
+    /// loop depth of their declaration: assigned there, not in a loop.
+    pub deferred: Vec<(LocalId, usize)>,
     /// Integer literals to range-check after inference: (span, value, type).
     pub int_lits: Vec<(Span, i128, Ty)>,
 }
@@ -180,6 +183,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             tmp: 0,
             in_const: false,
             or_binds: Vec::new(),
+            deferred: Vec::new(),
             int_lits: Vec::new(),
         }
     }
@@ -698,7 +702,16 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             None => (None, None),
         };
+        let first = self.locals.len();
         let pat = self.pat(pat_syn, &ty);
+        if init.is_none() {
+            let depth = self.loop_depth();
+            for i in first..self.locals.len() {
+                if !self.locals[i].mutable {
+                    self.deferred.push((LocalId(i as u32), depth));
+                }
+            }
+        }
         if otherwise.is_none() {
             self.check_irrefutable(&pat);
         }
@@ -769,7 +782,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     let value = self.expr_coerce(&a.right, &t);
                     return self.packed_store(base, setter, value, span);
                 }
-                self.check_mutable_place(&place);
+                if !self.initialises(&place) {
+                    self.check_mutable_place(&place);
+                }
                 let t = place.ty.clone();
                 let value = self.expr_coerce(&a.right, &t);
                 mk(
@@ -1523,6 +1538,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 err_expr(span)
             }
             Ty::Adt(_) => self.trait_comparison(op, l, r, span),
+            Ty::Tuple(ts) if !ts.is_empty() && !matches!(op, BinOp::Eq | BinOp::Ne) => {
+                self.tuple_ordering(op, l, r, ts.len(), span)
+            }
             Ty::Option(_) | Ty::Result(..) | Ty::Tuple(_) | Ty::Array(..) => {
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
                     let eq = self.structural_eq(l, r, span);
@@ -1766,10 +1784,73 @@ impl<'c, 'a> FnCx<'c, 'a> {
         )
     }
 
+    /// Lexicographic `<`, `<=`, `>`, `>=` on tuples, as the standard
+    /// library chains it: the first unequal element decides with the
+    /// strict operator; the last one with `op` itself.
+    fn tuple_ordering(&mut self, op: BinOp, l: Expr, r: Expr, n: usize, span: Span) -> Expr {
+        let sp = proc_macro2::Span::call_site();
+        let a = self.fresh_ident("lhs");
+        let b = self.fresh_ident("rhs");
+        let tok = |op: BinOp| -> proc_macro2::TokenStream {
+            match op {
+                BinOp::Lt => quote::quote!(<),
+                BinOp::Le => quote::quote!(<=),
+                BinOp::Gt => quote::quote!(>),
+                _ => quote::quote!(>=),
+            }
+        };
+        let strict = tok(if matches!(op, BinOp::Lt | BinOp::Le) {
+            BinOp::Lt
+        } else {
+            BinOp::Gt
+        });
+        let last = syn::Index::from(n - 1);
+        let full = tok(op);
+        let mut body = quote::quote_spanned!(sp=> #a.#last #full #b.#last);
+        for i in (0..n - 1).rev() {
+            let i = syn::Index::from(i);
+            body = quote::quote_spanned!(sp=>
+                if #a.#i != #b.#i { #a.#i #strict #b.#i } else { #body });
+        }
+        let body: syn::Expr = match syn::parse2(body) {
+            Ok(b) => b,
+            Err(e) => {
+                self.error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    format!("internal expansion error: {e}"),
+                );
+                return err_expr(span);
+            }
+        };
+        self.with_bindings(
+            vec![(a, l, false), (b, r, false)],
+            &body,
+            Some(&Ty::Bool),
+            span,
+        )
+    }
+
     pub fn check_mutable_place(&mut self, e: &Expr) {
         if let Some(msg) = self.immutable_reason(e) {
             self.error(codes::IMMUTABLE_ASSIGN, e.span, msg);
         }
+    }
+
+    fn loop_depth(&self) -> usize {
+        self.labels
+            .iter()
+            .filter(|l| l.continue_label.is_some())
+            .count()
+    }
+
+    /// Whether `place` is the initialising assignment of a `let a;` local.
+    fn initialises(&self, place: &Expr) -> bool {
+        let ExprKind::Local(id) = &place.kind else {
+            return false;
+        };
+        let depth = self.loop_depth();
+        self.deferred.iter().any(|&(l, d)| l == *id && d == depth)
     }
 
     fn immutable_reason(&self, e: &Expr) -> Option<String> {
@@ -1818,7 +1899,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         mk(ExprKind::Ref(mutable, Box::new(e)), ty, span)
     }
 
-    fn sub_slice(
+    pub(crate) fn sub_slice(
         &mut self,
         base: &syn::Expr,
         range: &syn::ExprRange,
@@ -1885,6 +1966,25 @@ impl<'c, 'a> FnCx<'c, 'a> {
         };
         match &bt {
             Ty::Error => err_expr(span),
+            // `Range` has public `start` / `end`; the hidden names serve
+            // expansions over both range kinds.
+            Ty::Range(t, inclusive) => {
+                let n = name.as_str();
+                let i = if n == "__lo" || n == "start" && !inclusive {
+                    0
+                } else if n == "__hi" || n == "end" && !inclusive {
+                    1
+                } else {
+                    let shown = self.show(&bt);
+                    self.error(
+                        codes::NO_FIELD,
+                        span,
+                        format!("no field `{name}` on type `{shown}`"),
+                    );
+                    return err_expr(span);
+                };
+                mk(ExprKind::Field(Box::new(base), i), (**t).clone(), span)
+            }
             Ty::Tuple(ts) => match index {
                 Some(i) if (i as usize) < ts.len() => {
                     let ty = ts[i as usize].clone();

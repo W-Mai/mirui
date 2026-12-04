@@ -16,7 +16,17 @@ impl FnCx<'_, '_> {
         }
         let name = m.method.to_string();
         let args: Vec<&syn::Expr> = m.args.iter().collect();
-        let recv = self.expr(&m.receiver, None);
+        // `s[a..b].len()`: the method auto-borrows the sub-slice.
+        let recv = match m.receiver.as_ref() {
+            syn::Expr::Index(ix) if matches!(ix.index.as_ref(), syn::Expr::Range(_)) => {
+                let syn::Expr::Range(range) = ix.index.as_ref() else {
+                    unreachable!()
+                };
+                let rspan = self.span(ix);
+                self.sub_slice(&ix.expr, range, false, rspan)
+            }
+            r => self.expr(r, None),
+        };
         let turbofish = m.turbofish.as_ref().map(|t| {
             t.args
                 .iter()
@@ -49,6 +59,36 @@ impl FnCx<'_, '_> {
                     return err_expr(span);
                 }
                 Ty::Infer(_) => {
+                    // Trait methods (`Ord`, `PartialOrd`, `PartialEq`,
+                    // `Clone`, `ToString`) do not need the type: the literal
+                    // falls back to `i32` / `f64` as in rustc. Inherent ones
+                    // (`abs`, `pow`, float `max`) do.
+                    const TRAIT: &[&str] = &[
+                        "cmp",
+                        "partial_cmp",
+                        "eq",
+                        "ne",
+                        "lt",
+                        "le",
+                        "gt",
+                        "ge",
+                        "clone",
+                        "to_string",
+                    ];
+                    let fallback = if self.vars.is_int_var(&t)
+                        && (TRAIT.contains(&name) || matches!(name, "min" | "max" | "clamp"))
+                    {
+                        Some(Ty::Int(IntTy::I32))
+                    } else if self.vars.is_float_var(&t) && TRAIT.contains(&name) {
+                        Some(Ty::Float(FloatTy::F64))
+                    } else {
+                        None
+                    };
+                    if let Some(f) = fallback
+                        && self.vars.unify(&t, &f)
+                    {
+                        continue;
+                    }
                     if self.vars.is_numeric(&t) {
                         self.error(
                             codes::AMBIGUOUS_NUMERIC,

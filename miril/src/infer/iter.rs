@@ -1025,6 +1025,23 @@ impl FnCx<'_, '_> {
                 let v = self.expr(base, None);
                 let vt = self.shallow(&v.ty);
                 let seq = format_ident!("__mir_seq{}_{}", id, si, span = sp);
+                // A range value iterates like the literal range it holds.
+                if let (SourceKind::SeqVal, Ty::Range(_, inclusive)) = (&src.kind, &vt) {
+                    let inclusive = *inclusive;
+                    bindings.push((seq.clone(), v, false));
+                    let start: syn::Expr = syn::parse_quote_spanned!(sp=> #seq.__lo);
+                    let end: syn::Expr = syn::parse_quote_spanned!(sp=> #seq.__hi);
+                    let range = Source {
+                        kind: SourceKind::Range {
+                            start,
+                            end: Some(end),
+                            inclusive,
+                        },
+                        base: None,
+                        rev: src.rev,
+                    };
+                    return self.source_tokens(&range, id, si, sp, seg, pre, bindings);
+                }
                 let (by_ref, mutable) = match (&src.kind, &vt) {
                     (SourceKind::SeqRef { mutable }, Ty::Ref(m, _)) => {
                         if *mutable && !m {
