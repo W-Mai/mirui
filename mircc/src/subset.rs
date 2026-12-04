@@ -1,4 +1,4 @@
-//! V1 Rust subset denylist checker.
+//! Rust subset denylist checker.
 //!
 //! Rejects constructs that cannot execute inside the `mirvm` sandbox (`unsafe`,
 //! raw pointers, FFI, custom traits, `async`/`await`, `macro_rules!`, `static`,
@@ -6,6 +6,8 @@
 //! access, custom `#[view]` renderers) with actionable diagnostics pointing to
 //! `#[model(export)]` / `#[resource(export)]`.
 
+use proc_macro2::Span;
+use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, ExprAsync, ExprAwait, ExprClosure, ExprUnsafe, File, Generics, ItemForeignMod,
@@ -33,10 +35,11 @@ struct SubsetVisitor<'a> {
 }
 
 impl<'a> SubsetVisitor<'a> {
-    fn deny(&mut self, feature: &'static str, guidance: &'static str) {
+    fn deny(&mut self, span: Span, feature: &'static str, guidance: &'static str) {
         if self.error.is_none() {
+            let start = span.start();
             self.error = Some(CompileError::Denylist {
-                file: self.file_name.to_string(),
+                file: format!("{}:{}:{}", self.file_name, start.line, start.column + 1),
                 feature,
                 guidance,
             });
@@ -51,7 +54,7 @@ impl<'a> SubsetVisitor<'a> {
                 .last()
                 .is_some_and(|seg| seg.ident == "view")
             {
-                self.deny(
+                self.deny(attr.span(),
                     "#[view]",
                     "custom pixel renderers must stay in native Rust and be registered as host widgets",
                 );
@@ -69,7 +72,7 @@ impl<'a> SubsetVisitor<'a> {
             UseTree::Name(n) => {
                 let seg = n.ident.to_string();
                 if seg == "World" && prefix.iter().any(|p| p == "ecs") {
-                    self.deny(
+                    self.deny(tree.span(),
                         "ecs::World",
                         "dynamic modules cannot import or access ecs::World directly; use #[model] and #[compose]",
                     );
@@ -78,7 +81,7 @@ impl<'a> SubsetVisitor<'a> {
             UseTree::Rename(r) => {
                 let seg = r.ident.to_string();
                 if seg == "World" && prefix.iter().any(|p| p == "ecs") {
-                    self.deny(
+                    self.deny(tree.span(),
                         "ecs::World",
                         "dynamic modules cannot import or access ecs::World directly; use #[model] and #[compose]",
                     );
@@ -91,7 +94,7 @@ impl<'a> SubsetVisitor<'a> {
             }
             UseTree::Glob(_) => {
                 if prefix.last().is_some_and(|p| p == "ecs") {
-                    self.deny(
+                    self.deny(tree.span(),
                         "ecs::*",
                         "dynamic modules cannot glob-import mirui::ecs; use #[model] and #[compose]",
                     );
@@ -108,7 +111,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
     }
 
     fn visit_expr_unsafe(&mut self, node: &'ast ExprUnsafe) {
-        self.deny(
+        self.deny(node.span(),
             "unsafe block",
             "move unsafe code into host Rust and expose safe methods via #[model(export)] or #[resource(export)]",
         );
@@ -116,7 +119,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
     }
 
     fn visit_type_ptr(&mut self, node: &'ast TypePtr) {
-        self.deny(
+        self.deny(node.span(),
             "raw pointer",
             "raw pointers are disallowed in dynamic modules; bridge native handles via #[resource(export)]",
         );
@@ -124,31 +127,34 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
     }
 
     fn visit_type_bare_fn(&mut self, node: &'ast TypeBareFn) {
-        self.deny(
+        self.deny(node.span(),
             "bare fn pointer",
-            "function pointers are outside the V1 dynamic subset; use concrete functions or host bridges",
+            "function pointers are outside the dynamic subset; use concrete functions or host bridges",
         );
         let _ = node;
     }
 
     fn visit_type_trait_object(&mut self, node: &'ast TypeTraitObject) {
         self.deny(
+            node.span(),
             "dyn Trait object",
-            "trait objects are outside the V1 dynamic subset; use concrete enums or host bridges",
+            "trait objects are outside the dynamic subset; use concrete enums or host bridges",
         );
         let _ = node;
     }
 
     fn visit_type_impl_trait(&mut self, node: &'ast TypeImplTrait) {
         self.deny(
+            node.span(),
             "impl Trait type",
-            "impl Trait types are outside the V1 dynamic subset; use concrete types",
+            "impl Trait types are outside the dynamic subset; use concrete types",
         );
         let _ = node;
     }
 
     fn visit_item_foreign_mod(&mut self, node: &'ast ItemForeignMod) {
         self.deny(
+            node.span(),
             "extern FFI block",
             "FFI declarations must live in native host Rust",
         );
@@ -156,7 +162,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
     }
 
     fn visit_item_static(&mut self, node: &'ast ItemStatic) {
-        self.deny(
+        self.deny(node.span(),
             "static item",
             "global statics are disallowed in sandboxed modules (breaks multi-App isolation); use `const` or `#[model]`",
         );
@@ -165,8 +171,9 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
 
     fn visit_item_union(&mut self, node: &'ast ItemUnion) {
         self.deny(
+            node.span(),
             "union item",
-            "unions require unsafe field access and are outside the V1 dynamic subset",
+            "unions require unsafe field access and are outside the dynamic subset",
         );
         let _ = node;
     }
@@ -180,6 +187,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
     fn visit_signature(&mut self, sig: &'ast Signature) {
         if sig.unsafety.is_some() {
             self.deny(
+                sig.fn_token.span(),
                 "unsafe fn",
                 "move unsafe functions to native host Rust and expose a safe #[resource(export)]",
             );
@@ -187,6 +195,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
         }
         if sig.asyncness.is_some() {
             self.deny(
+                sig.fn_token.span(),
                 "async fn",
                 "async execution belongs on the host; push results into a #[model(export)]",
             );
@@ -194,6 +203,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
         }
         if sig.abi.is_some() {
             self.deny(
+                sig.fn_token.span(),
                 "extern ABI function",
                 "extern ABI functions must live in native host Rust",
             );
@@ -205,6 +215,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
     fn visit_expr_closure(&mut self, node: &'ast ExprClosure) {
         if node.asyncness.is_some() {
             self.deny(
+                node.span(),
                 "async closure",
                 "async execution belongs on the host; push results into a #[model(export)]",
             );
@@ -215,7 +226,11 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
 
     fn visit_item_impl(&mut self, node: &'ast ItemImpl) {
         if node.unsafety.is_some() {
-            self.deny("unsafe impl", "unsafe impl blocks must live in host Rust");
+            self.deny(
+                node.span(),
+                "unsafe impl",
+                "unsafe impl blocks must live in host Rust",
+            );
             return;
         }
         if node.trait_.is_some() {
@@ -226,9 +241,9 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
                 .and_then(|(_, path, _)| path.segments.last())
                 .is_some_and(|seg| seg.ident == "Default");
             if !is_default {
-                self.deny(
+                self.deny(node.span(),
                     "trait impl",
-                    "custom trait implementations are outside the V1 dynamic subset; keep them on the host",
+                    "custom trait implementations are outside the dynamic subset; keep them on the host",
                 );
                 return;
             }
@@ -237,9 +252,9 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
     }
 
     fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
-        self.deny(
+        self.deny(node.span(),
             "trait definition",
-            "custom traits are outside the V1 dynamic subset; use concrete structs/enums or host exports",
+            "custom traits are outside the dynamic subset; use concrete structs/enums or host exports",
         );
         let _ = node;
     }
@@ -247,6 +262,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
     fn visit_item_macro(&mut self, node: &'ast ItemMacro) {
         if node.mac.path.is_ident("macro_rules") {
             self.deny(
+                node.span(),
                 "macro_rules! definition",
                 "custom macro definitions are disallowed inside dynamic modules",
             );
@@ -257,6 +273,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
 
     fn visit_expr_async(&mut self, node: &'ast ExprAsync) {
         self.deny(
+            node.span(),
             "async block",
             "async blocks must run on the host and update a #[model(export)]",
         );
@@ -265,6 +282,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
 
     fn visit_expr_await(&mut self, node: &'ast ExprAwait) {
         self.deny(
+            node.span(),
             ".await expression",
             "await expressions must run on the host",
         );
@@ -274,6 +292,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
     fn visit_generics(&mut self, node: &'ast Generics) {
         if node.lifetimes().next().is_some() {
             self.deny(
+                node.params.span(),
                 "explicit lifetime parameter",
                 "dynamic module types must be self-contained values without borrowed lifetimes",
             );
@@ -281,22 +300,25 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
         }
         if node.type_params().next().is_some() {
             self.deny(
+                node.params.span(),
                 "generic type parameter",
-                "generic type parameters are outside the V1 dynamic subset; use concrete types",
+                "generic type parameters are outside the dynamic subset; use concrete types",
             );
             return;
         }
         if node.const_params().next().is_some() {
             self.deny(
+                node.params.span(),
                 "const generic parameter",
-                "const generic parameters are outside the V1 dynamic subset",
+                "const generic parameters are outside the dynamic subset",
             );
             return;
         }
         if node.where_clause.is_some() {
             self.deny(
+                node.where_clause.span(),
                 "where clause",
-                "generic where bounds are outside the V1 dynamic subset",
+                "generic where bounds are outside the dynamic subset",
             );
             return;
         }
@@ -307,6 +329,7 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
         let segs: Vec<String> = node.segments.iter().map(|s| s.ident.to_string()).collect();
         if segs.windows(2).any(|w| w[0] == "ecs" && w[1] == "World") {
             self.deny(
+                node.span(),
                 "ecs::World",
                 "dynamic modules cannot access ecs::World directly; use #[model] and #[compose]",
             );

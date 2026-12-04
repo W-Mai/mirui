@@ -299,12 +299,12 @@ impl<'a> FnCompiler<'a> {
             Expr::Break(b) => {
                 if b.label.is_some() {
                     return Err(CompileError::Unsupported {
-                        detail: "labeled `break` is not supported in V1 dynamic subset".into(),
+                        detail: "labeled `break` is not supported in the dynamic subset".into(),
                     });
                 }
                 if b.expr.is_some() {
                     return Err(CompileError::Unsupported {
-                        detail: "`break` with value is not supported in V1 dynamic subset".into(),
+                        detail: "`break` with value is not supported in the dynamic subset".into(),
                     });
                 }
                 if self.loops.is_empty() {
@@ -321,7 +321,7 @@ impl<'a> FnCompiler<'a> {
             Expr::Continue(c) => {
                 if c.label.is_some() {
                     return Err(CompileError::Unsupported {
-                        detail: "labeled `continue` is not supported in V1 dynamic subset".into(),
+                        detail: "labeled `continue` is not supported in the dynamic subset".into(),
                     });
                 }
                 let Some(continue_pc) = self.loops.last().map(|l| l.continue_pc) else {

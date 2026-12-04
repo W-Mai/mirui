@@ -223,6 +223,12 @@ fn dynamic_only_spellings_report_their_position() {
         panel("    ui! { View(style: S) }")
     ));
 
+    for item in ["fn a<T>(x: T) {}", "#[model] pub struct M<T> { pub a: T }"] {
+        let source = format!("{item}\n{}", panel("    ui! { View () }"));
+        let error = mircc::Compiler::new().compile_str(&source).err().unwrap();
+        assert!(error.to_string().contains("module.rs:1:"), "{error}");
+    }
+
     let query = |body: &str| {
         format!(
             "#[system] fn bad(q: query!(Entity, mut Style), e: res!(FocusState)) {{ {body} }}\n{}",
