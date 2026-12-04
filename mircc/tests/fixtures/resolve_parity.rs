@@ -2,6 +2,7 @@ use mirui::app::Setup;
 use mirui::ecs::Entity;
 use mirui::input::event::scroll::ScrollConfig;
 use mirui::prelude::*;
+use mirui::ui::IgnoreHitTest;
 use mirui::ui::layout::{FlexDirection, Position};
 use mirui::ui::widgets::{Checkbox, ProgressBar, Slider, Switch, TabBar};
 
@@ -35,6 +36,8 @@ pub fn panel() -> Entity {
             ) [ ScrollConfig { elastic: true, ..Default::default() } ] {}
             Spacer (id: "spacer")
             Spacer (id: "spacer_tapped") on Tap {}
+            Spacer (id: "spacer_key") on Key {}
+            View (id: "explicit_ignore") [IgnoreHitTest] on Tap {}
             View (id: "left", left: 5) {}
             View (id: "top_with_class", top: 6, class: "relative") {}
             View (id: "bound_left_with_class", left: ${ offset.get() }, class: "relative") {}

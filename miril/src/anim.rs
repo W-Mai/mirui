@@ -123,6 +123,93 @@ pub fn validate_transform_attributes(attrs: &[DsAttr]) -> syn::Result<()> {
     Ok(())
 }
 
+/// Canonical transform channels, in bitmask order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TransformChannel {
+    TranslateX = 0,
+    TranslateY = 1,
+    ScaleX = 2,
+    ScaleY = 3,
+    RotateDeg = 4,
+    Origin = 5,
+    Opacity = 6,
+}
+
+impl TransformChannel {
+    pub const ALL: [Self; 7] = [
+        Self::TranslateX,
+        Self::TranslateY,
+        Self::ScaleX,
+        Self::ScaleY,
+        Self::RotateDeg,
+        Self::Origin,
+        Self::Opacity,
+    ];
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::TranslateX => "translate_x",
+            Self::TranslateY => "translate_y",
+            Self::ScaleX => "scale_x",
+            Self::ScaleY => "scale_y",
+            Self::RotateDeg => "rotate_deg",
+            Self::Origin => "origin",
+            Self::Opacity => "opacity",
+        }
+    }
+
+    pub const fn rejects_float_literal(self) -> bool {
+        matches!(self, Self::Origin | Self::Opacity)
+    }
+
+    pub const fn is_nonconstant_in_class(self) -> bool {
+        matches!(self, Self::Origin)
+    }
+
+    pub fn from_field(field: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|channel| channel.name() == field)
+    }
+}
+
+/// Canonical transform channel names, in bitmask order.
+pub const TRANSFORM_CHANNELS: [&str; 7] = [
+    TransformChannel::TranslateX.name(),
+    TransformChannel::TranslateY.name(),
+    TransformChannel::ScaleX.name(),
+    TransformChannel::ScaleY.name(),
+    TransformChannel::RotateDeg.name(),
+    TransformChannel::Origin.name(),
+    TransformChannel::Opacity.name(),
+];
+
+/// Position of a canonical transform channel in [`TRANSFORM_CHANNELS`].
+pub fn transform_channel_index(field: &str) -> Option<usize> {
+    TransformChannel::from_field(field).map(TransformChannel::index)
+}
+
+/// Whether any channel written by a transform attribute rejects bare float literals.
+pub fn transform_attr_rejects_float(name: &str) -> bool {
+    transform_fields(name)
+        .iter()
+        .filter_map(|field| TransformChannel::from_field(field))
+        .any(TransformChannel::rejects_float_literal)
+}
+
+/// Whether a transform attribute cannot appear in a constant style class.
+pub fn transform_attr_is_nonconstant_in_class(name: &str) -> bool {
+    transform_fields(name)
+        .iter()
+        .filter_map(|field| TransformChannel::from_field(field))
+        .any(TransformChannel::is_nonconstant_in_class)
+}
+
 /// Canonical fields written by a transform attribute, in axis order.
 pub fn transform_fields(name: &str) -> &'static [&'static str] {
     match name {

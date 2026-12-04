@@ -14,10 +14,18 @@ pub struct EventDescriptor {
     pub id: EventId,
     pub name: &'static str,
     pub route: EventRouteKind,
+    /// Widget or enchant hosts that declare this event; empty means any widget.
+    pub hosts: &'static [&'static str],
+}
+
+impl EventDescriptor {
+    pub fn applies_to_host(&self, host: &str) -> bool {
+        self.hosts.is_empty() || self.hosts.contains(&host)
+    }
 }
 
 macro_rules! event_table {
-    ($($id:ident => $route:ident),+ $(,)?) => {
+    ($($id:ident => $route:ident $(on [$($host:literal),+ $(,)?])?),+ $(,)?) => {
         #[repr(u16)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum EventId {
@@ -36,7 +44,12 @@ macro_rules! event_table {
         }
 
         pub const BUILTIN_EVENTS: &[EventDescriptor] = &[
-            $(EventDescriptor { id: EventId::$id, name: stringify!($id), route: EventRouteKind::$route }),+
+            $(EventDescriptor {
+                id: EventId::$id,
+                name: stringify!($id),
+                route: EventRouteKind::$route,
+                hosts: &[$($($host),+)?],
+            }),+
         ];
     };
 }
@@ -52,11 +65,11 @@ event_table! {
     PressCancelled => Notification,
     HoverChanged => Notification,
     FocusChanged => Notification,
-    ValueChanged => Notification,
-    Toggled => Notification,
-    Submitted => Notification,
-    CreateCell => WidgetConstruction,
-    CreatePage => WidgetConstruction,
+    ValueChanged => Notification on ["Slider", "ProgressBar"],
+    Toggled => Notification on ["Checkbox", "Switch"],
+    Submitted => Notification on ["TextEditing"],
+    CreateCell => WidgetConstruction on ["LazyList"],
+    CreatePage => WidgetConstruction on ["PageView", "NavigationStack"],
     ScrollChanged => Notification,
     Started => Notification,
     Resumed => Notification,
@@ -68,10 +81,10 @@ event_table! {
     DragCancel => Notification,
     ScrollStarted => Notification,
     ScrollEnded => Notification,
-    TextChanged => Notification,
-    SelectionChanged => Notification,
-    DragStarted => Notification,
-    DragEnded => Notification,
+    TextChanged => Notification on ["TextEditing"],
+    SelectionChanged => Notification on ["TabBar", "TextEditing"],
+    DragStarted => Notification on ["Slider"],
+    DragEnded => Notification on ["Slider"],
     Key => Notification,
 }
 

@@ -7,12 +7,12 @@ use miril::ui::{
     ComposeArgIr, EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui,
 };
 use mirui::types::Fixed;
-use mirui_schema::event::EventId;
+use mirui_schema::event::{EventId, event_by_id};
 use mirui_schema::extension::ExtensionWidgetDesc;
 use mirui_schema::layout::{AlignItems, FlexWrap, JustifyContent, Position};
 use mirui_schema::prop::{PropId, PropValueKind, style_prop};
-use mirui_schema::style::field_by_key;
-use mirui_schema::widget::{RESERVED_LAYOUT_NAMES, WidgetId};
+use mirui_schema::style::StyleFieldId;
+use mirui_schema::widget::{RESERVED_LAYOUT_NAMES, WidgetDescriptor, WidgetId, widget_by_id};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, Inst, Op};
 use mirvm::val::Val;
 use std::collections::BTreeSet;
@@ -976,15 +976,21 @@ impl Lowerer {
                 Kind::Authored(authored) => match authored.class {
                     Class::LayoutField(_) | Class::VisualField(_) | Class::TransformChannel(_) => {}
                 },
-                // The VM spawner applies these from the same descriptor.
+                // The VM spawner applies layout/clip/scroll defaults from the same descriptor.
                 Kind::Default(default) => match default {
                     WidgetDefault::Direction(_)
                     | WidgetDefault::Grow
                     | WidgetDefault::ZeroMinWidth
                     | WidgetDefault::ZeroMinHeight
                     | WidgetDefault::ClipChildren
-                    | WidgetDefault::HitTestTransparent
                     | WidgetDefault::ScrollContainer => {}
+                    WidgetDefault::HitTestTransparent => {
+                        ops.push(BlueprintOp::AttachEnchant {
+                            enchant_id: mirui_schema::enchant::EnchantId::IgnoreHitTest as u16,
+                            arg_count: 0,
+                            const_args: [0; 6],
+                        });
+                    }
                 },
                 Kind::Inferred(Inferred::AbsolutePosition) => absolute_position = true,
                 Kind::Inferred(Inferred::BorderWidth { px }) => {
@@ -1042,7 +1048,8 @@ impl Lowerer {
         // 3. Scan explicit capacities first for bounded text
         let capacity = self.widget_capacity(node, env, false)?;
         let preedit_capacity = self.widget_capacity(node, env, true)?;
-        let is_text_input = builtin_wid == Some(WidgetId::TextInput);
+        let builtin_desc = builtin_wid.and_then(widget_by_id);
+        let is_text_input = builtin_desc.is_some_and(WidgetDescriptor::is_text_editing_widget);
         if is_text_input && (capacity.is_some() || preedit_capacity.is_some()) {
             ops.push(BlueprintOp::SetTextEditingCapacity {
                 capacity: capacity.unwrap_or(u16::MAX),
@@ -1058,7 +1065,7 @@ impl Lowerer {
             && !node
                 .attrs
                 .iter()
-                .any(|attr| attrs::attr_name(attr) == "text")
+                .any(|attr| matches!(attr, WidgetAttrIr::PrimaryText { .. }))
         {
             let str_idx = self.builder.add_str("");
             ops.push(BlueprintOp::SetStaticText {
@@ -1067,16 +1074,13 @@ impl Lowerer {
             });
         }
 
-        // 4. Widget attributes (ensure Slider `min`/`max` and TabBar `count`
-        //    are applied before `value`/`selected` so initial values aren't
-        //    clamped against default bounds).
+        // 4. Widget attributes (apply schema-declared bound fields first so
+        //    initial values aren't clamped against default bounds).
         let mut attr_order: Vec<usize> = (0..node.attrs.len()).collect();
         attr_order.sort_by_key(|&idx| match &node.attrs[idx] {
             WidgetAttrIr::ComponentField { name, .. }
-                if matches!(
-                    (builtin_wid, name.as_str()),
-                    (Some(WidgetId::Slider), "min" | "max") | (Some(WidgetId::TabBar), "count")
-                ) =>
+                if mirui_schema::prop::widget_prop(&node_name, name)
+                    .is_some_and(|prop| prop.apply_first) =>
             {
                 0u8
             }
@@ -1086,7 +1090,9 @@ impl Lowerer {
             let span = attrs::attr_span(attr);
             let mut lower_attr = || -> Result<(), CompileError> {
                 match attr {
-                    _ if is_text_input && matches!(attrs::attr_name(attr), "text" | "value") => {
+                    _ if builtin_desc
+                        .is_some_and(|desc| desc.rejects_text_attr(attrs::attr_name(attr))) =>
+                    {
                         return Err(CompileError::Unsupported {
                             detail: format!(
                                 "`TextInput` has no `{}` attribute; share a document with `[TextEditing::new(..)]`",
@@ -1122,44 +1128,54 @@ impl Lowerer {
                         {
                             ops.push(BlueprintOp::SetGapPx { gap_px });
                         } else {
-                            for name in ["row_gap", "column_gap"] {
-                                self.lower_widget_style_value(&node_name, name, expr, env, ops)?;
+                            for field in [StyleFieldId::RowGap, StyleFieldId::ColumnGap] {
+                                self.lower_widget_style_value(&node_name, field, expr, env, ops)?;
                             }
                         }
                     }
                     WidgetAttrIr::FrameSingle(expr) => {
-                        for name in ["width", "height"] {
-                            self.lower_widget_style_value(&node_name, name, expr, env, ops)?;
+                        for field in [StyleFieldId::Width, StyleFieldId::Height] {
+                            self.lower_widget_style_value(&node_name, field, expr, env, ops)?;
                         }
                     }
                     WidgetAttrIr::FramePair(w_expr, h_expr) => {
-                        self.lower_widget_style_value(&node_name, "width", w_expr, env, ops)?;
-                        self.lower_widget_style_value(&node_name, "height", h_expr, env, ops)?;
+                        self.lower_widget_style_value(
+                            &node_name,
+                            StyleFieldId::Width,
+                            w_expr,
+                            env,
+                            ops,
+                        )?;
+                        self.lower_widget_style_value(
+                            &node_name,
+                            StyleFieldId::Height,
+                            h_expr,
+                            env,
+                            ops,
+                        )?;
                     }
                     WidgetAttrIr::Border(color_expr, width_expr) => {
                         self.lower_widget_style_value(
                             &node_name,
-                            "border_color",
+                            StyleFieldId::BorderColor,
                             color_expr,
                             env,
                             ops,
                         )?;
                         self.lower_widget_style_value(
                             &node_name,
-                            "border_width",
+                            StyleFieldId::BorderWidth,
                             width_expr,
                             env,
                             ops,
                         )?;
                     }
-                    WidgetAttrIr::StyleField {
-                        attr_name, expr, ..
-                    } => {
+                    WidgetAttrIr::StyleField { spec, expr, .. } => {
                         // Paragraph overrides are merged into one value after this loop.
-                        if !attrs::is_paragraph_attr(attr_name)
+                        if !attrs::is_paragraph_field(spec.id)
                             || !attrs::has_paragraph_override(node)
                         {
-                            self.lower_widget_style_value(&node_name, attr_name, expr, env, ops)?;
+                            self.lower_widget_style_value(&node_name, spec.id, expr, env, ops)?;
                         }
                     }
                     WidgetAttrIr::ComponentField {
@@ -1421,7 +1437,7 @@ impl Lowerer {
 
         // 6. Events (`on Tap`, `on DoubleTap`, `on Pinch`, `on Submitted`, `on ScrollChanged`, etc.)
         for ev in &node.events {
-            self.lower_event_handler(ev, &node_name, builtin_wid, ext_widget, env, ops)
+            self.lower_event_handler(ev, &node_name, ext_widget, env, ops)
                 .map_err(|error| error.at(ev.name.span(), &env.module_path))?;
         }
 
@@ -1462,40 +1478,30 @@ impl Lowerer {
     ) -> Result<(), CompileError> {
         let empty_env = ComposeEnv::default();
         for entry in &style_ir.common {
-            let (name, values): (&str, &[&Expr]) = match entry {
-                StyleEntryIr::Field {
-                    attr_name, value, ..
-                } => (attr_name, &[value]),
-                StyleEntryIr::Gap { value } => ("gap", &[value]),
-                StyleEntryIr::FrameSingle { value } => ("frame", &[value]),
-                StyleEntryIr::FramePair { width, height } => ("frame", &[width, height]),
-                StyleEntryIr::Border { .. } => ("border", &[]),
-            };
-            for value in values {
-                attrs::reject_float_style(name, value, "")?;
-            }
             match entry {
                 StyleEntryIr::Field {
                     spec,
                     attr_name,
                     value,
                 } => {
-                    let _ = spec;
-                    self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
+                    attrs::reject_float_field(spec.id, attr_name, value, "")?;
+                    self.lower_static_style_field(spec.id, value, &empty_env, ops)?;
                 }
                 StyleEntryIr::Gap { value } => {
+                    attrs::reject_float_field(StyleFieldId::RowGap, "gap", value, "")?;
                     if !class
                         && let Ok(ConstValue::Scalar(v, ExprTy::I32)) = self.eval_const_expr(value)
                         && let Ok(gap_px) = i16::try_from(v.as_i32().unwrap_or(0))
                     {
                         ops.push(BlueprintOp::SetGapPx { gap_px });
                     } else {
-                        for name in ["row_gap", "column_gap"] {
-                            self.lower_static_style_attr(name, value, &empty_env, ops)?;
+                        for field in [StyleFieldId::RowGap, StyleFieldId::ColumnGap] {
+                            self.lower_static_style_field(field, value, &empty_env, ops)?;
                         }
                     }
                 }
                 StyleEntryIr::FrameSingle { value } => {
+                    attrs::reject_float_field(StyleFieldId::Width, "frame", value, "")?;
                     let val = self.eval_dimension_val(value)?;
                     let c = self.builder.add_const(val);
                     ops.push(BlueprintOp::SetConstProp {
@@ -1508,6 +1514,8 @@ impl Lowerer {
                     });
                 }
                 StyleEntryIr::FramePair { width, height } => {
+                    attrs::reject_float_field(StyleFieldId::Width, "frame", width, "")?;
+                    attrs::reject_float_field(StyleFieldId::Height, "frame", height, "")?;
                     let cw = self.builder.add_const(self.eval_dimension_val(width)?);
                     let ch = self.builder.add_const(self.eval_dimension_val(height)?);
                     ops.push(BlueprintOp::SetConstProp {
@@ -1520,17 +1528,27 @@ impl Lowerer {
                     });
                 }
                 StyleEntryIr::Border { color, width } => {
-                    self.lower_static_style_attr("border_color", color, &empty_env, ops)?;
-                    self.lower_static_style_attr("border_width", width, &empty_env, ops)?;
+                    self.lower_static_style_field(
+                        StyleFieldId::BorderColor,
+                        color,
+                        &empty_env,
+                        ops,
+                    )?;
+                    self.lower_static_style_field(
+                        StyleFieldId::BorderWidth,
+                        width,
+                        &empty_env,
+                        ops,
+                    )?;
                 }
             }
         }
-        for (_, attr_name, value) in &style_ir.button {
-            self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
+        for (spec, _, value) in &style_ir.button {
+            self.lower_static_style_field(spec.id, value, &empty_env, ops)?;
         }
         if style_ir.implies_absolute_position {
             self.lower_class_field(
-                mirui_schema::style::StyleFieldId::Position,
+                StyleFieldId::Position,
                 &syn::parse_quote!(Position::Absolute),
                 &empty_env,
                 ops,
@@ -1553,17 +1571,17 @@ impl Lowerer {
                 ]
                 .map(Option::as_ref),
             );
-            self.lower_static_style_attr("paragraph", &merged, &empty_env, ops)?;
+            self.lower_static_style_field(StyleFieldId::Paragraph, &merged, &empty_env, ops)?;
         }
         for transform in &style_ir.transforms {
             let (name, expr) = match transform {
                 TransformStyleEntry::Field(name, expr) => (*name, expr),
                 TransformStyleEntry::UniformScale(expr) => ("scale", expr),
             };
-            if class && name == "origin" {
+            if class && miril::anim::transform_attr_is_nonconstant_in_class(name) {
                 return Err(nonconstant_class_field(name));
             }
-            attrs::reject_float_style(name, expr, "")?;
+            attrs::reject_float_transform(name, expr, "")?;
             self.lower_transform_attr(name, expr, false, &empty_env, ops)?;
         }
         self.lower_transitions(&style_ir.transitions, None, ops)?;
@@ -1711,22 +1729,23 @@ impl Lowerer {
         Ok(())
     }
 
-    pub(super) fn lower_static_style_attr(
+    pub(super) fn lower_static_style_field(
         &mut self,
-        attr_name: &str,
+        field: StyleFieldId,
         expr: &Expr,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
-        match attr_name {
-            "padding" => {
+        let attr_name = field.spec().key;
+        match field {
+            StyleFieldId::Padding => {
                 let op = self
                     .padding_op(expr, env)
                     .ok_or_else(|| unsupported_style_value(attr_name, expr))?;
                 ops.push(op);
                 return Ok(());
             }
-            "grow" => {
+            StyleFieldId::Grow => {
                 let fixed = match self.eval_const_with_env(expr, env) {
                     Ok(ConstValue::Scalar(v, ExprTy::Fixed)) => v.as_fixed().ok(),
                     Ok(ConstValue::Scalar(v, ExprTy::I32)) => v.as_i32().ok().map(Fixed::from_int),
@@ -1738,13 +1757,16 @@ impl Lowerer {
                 });
                 return Ok(());
             }
-            "wrap" | "position" | "clip_children" | "shrink" | "pressed_text_color" => {
-                let field = field_by_key(attr_name).expect("a style field").id;
+            StyleFieldId::Wrap
+            | StyleFieldId::Position
+            | StyleFieldId::ClipChildren
+            | StyleFieldId::Shrink
+            | StyleFieldId::PressedTextColor => {
                 return self
                     .lower_class_field(field, expr, env, ops)
                     .map_err(|_| unsupported_style_value(attr_name, expr));
             }
-            "font" | "font_stack" => {
+            StyleFieldId::FontStack => {
                 let token = self
                     .try_eval_str(expr, env)
                     .or_else(|| extract_font_token_name(expr))
@@ -1757,7 +1779,7 @@ impl Lowerer {
                 });
                 return Ok(());
             }
-            "paragraph" => {
+            StyleFieldId::Paragraph => {
                 let token = if let Some(s) = self.try_eval_str(expr, env) {
                     s
                 } else if let Some(spec) = self.extract_paragraph_style_spec(expr)? {
@@ -1775,25 +1797,7 @@ impl Lowerer {
                 });
                 return Ok(());
             }
-            "transition" => {
-                let token = if let Some(s) = self.try_eval_str(expr, env) {
-                    s
-                } else if let Some(spec) = self.extract_page_transition_spec(expr)? {
-                    spec
-                } else {
-                    return Err(CompileError::Unsupported {
-                        detail: "unsupported `transition` expression in dynamic module".into(),
-                    });
-                };
-                let sidx = self.builder.add_str(&token);
-                let c = self.builder.add_const(Val::const_str(sidx));
-                ops.push(BlueprintOp::SetConstProp {
-                    prop_id: PropId::PageTransition as u16,
-                    const_idx: c,
-                });
-                return Ok(());
-            }
-            "align" => {
+            StyleFieldId::Align => {
                 let code = path_tail(expr)
                     .and_then(|variant| AlignItems::from_name(&variant))
                     .map(|align| align as u32);
@@ -1805,7 +1809,7 @@ impl Lowerer {
                 });
                 return Ok(());
             }
-            "justify" => {
+            StyleFieldId::Justify => {
                 let code = path_tail(expr)
                     .and_then(|variant| JustifyContent::from_name(&variant))
                     .map(|justify| justify as u32);
@@ -1820,8 +1824,7 @@ impl Lowerer {
             _ => {}
         }
 
-        let prop_id = field_by_key(attr_name).and_then(|_| style_prop(attr_name));
-        let pid = prop_id.ok_or_else(|| CompileError::Unsupported {
+        let pid = style_prop(attr_name).ok_or_else(|| CompileError::Unsupported {
             detail: format!("style attribute `{attr_name}` is not supported in dynamic modules"),
         })?;
         let value = match self.eval_const_with_env(expr, env) {
@@ -1972,7 +1975,6 @@ impl Lowerer {
         &mut self,
         ev: &EventHandlerIr,
         widget: &str,
-        builtin_wid: Option<WidgetId>,
         ext_widget: Option<&'static ExtensionWidgetDesc>,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
@@ -1996,7 +1998,8 @@ impl Lowerer {
         let unresolved = match ev.event_id {
             Some(EventId::TextChanged | EventId::Submitted) => !text_editing,
             Some(EventId::SelectionChanged) => {
-                text_editing || (qualifier.is_none() && builtin_wid != Some(WidgetId::TabBar))
+                text_editing
+                    || (qualifier.is_none() && !host_has_event(widget, EventId::SelectionChanged))
             }
             _ => false,
         };
@@ -2318,39 +2321,7 @@ fn nonconstant_class_field(name: &str) -> CompileError {
 /// Whether native `on Event` resolves on `host`: input events are selectors on
 /// every component, the others are declared by one widget type.
 fn host_has_event(host: &str, event: EventId) -> bool {
-    use EventId as E;
-    match event {
-        E::Tap
-        | E::DoubleTap
-        | E::LongPress
-        | E::Pinch
-        | E::Rotate
-        | E::DragStart
-        | E::DragMove
-        | E::DragEnd
-        | E::DragCancel
-        | E::Pressed
-        | E::Released
-        | E::PressCancelled
-        | E::HoverChanged
-        | E::FocusChanged
-        | E::ScrollStarted
-        | E::ScrollChanged
-        | E::ScrollEnded
-        | E::Key
-        // Module-only: a module has no other way to hear the App lifecycle.
-        | E::Started
-        | E::Resumed
-        | E::Suspended
-        | E::Quitting => true,
-        E::ValueChanged => matches!(host, "Slider" | "ProgressBar"),
-        E::Toggled => matches!(host, "Checkbox" | "Switch"),
-        E::DragStarted | E::DragEnded => host == "Slider",
-        E::SelectionChanged => matches!(host, "TabBar" | "TextEditing"),
-        E::TextChanged | E::Submitted => host == "TextEditing",
-        E::CreateCell => host == "LazyList",
-        E::CreatePage => matches!(host, "PageView" | "NavigationStack"),
-    }
+    event_by_id(event).is_some_and(|desc| desc.applies_to_host(host))
 }
 
 /// The first reactive `walk` that no widget separates from `nodes`.

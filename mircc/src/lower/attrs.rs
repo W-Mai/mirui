@@ -1,12 +1,14 @@
 //! `ui!` attribute validation and the lowering rules shared by several attributes.
 
-use miril::anim::transform_fields;
+use miril::anim::{transform_attr_rejects_float, transform_fields};
+use miril::resolve::PARAGRAPH_OVERRIDES;
 use miril::style::{StyleEntryIr, TransformStyleEntry};
 use miril::ui::{WidgetAttrIr, WidgetNodeIr};
 use mirui::types::{Dimension, Fixed};
 use mirui_schema::prop::PropId;
-use mirui_schema::style::{STYLE_FIELDS, StyleConvert, StyleTarget, fields_by_name};
-use mirui_schema::widget::WidgetId;
+use mirui_schema::style::{STYLE_FIELDS, StyleFieldId, StyleTarget, fields_by_name};
+use mirui_schema::text::ParagraphBase;
+use mirui_schema::widget::{WidgetDescriptor, WidgetId, widget_by_id};
 use mirvm::format::BlueprintOp;
 use std::collections::BTreeSet;
 use syn::Expr;
@@ -34,48 +36,76 @@ pub(super) fn attr_name(attr: &WidgetAttrIr) -> &str {
     }
 }
 
-/// Style values whose native setter has no conversion from a float literal.
-/// `grow`, `shrink`, border sizes and the transform channels other than
-/// `opacity` and `origin` do accept one.
-pub(super) fn reject_float_style(
-    name: &str,
-    expr: &Expr,
-    module: &str,
-) -> Result<(), CompileError> {
-    let integral = matches!(name, "padding" | "frame" | "gap" | "opacity" | "origin")
-        || fields_by_name(name).any(|field| {
-            matches!(
-                field.convert,
-                StyleConvert::Dimension | StyleConvert::FontSize
-            )
-        });
+fn reject_float_error(label: &str, expr: &Expr, module: &str) -> Result<(), CompileError> {
     match float_literal(expr) {
-        Some(span) if integral => Err(CompileError::Unsupported {
+        Some(span) => Err(CompileError::Unsupported {
             detail: format!(
-                "mismatched types: `{name}` does not accept a floating-point literal; \
+                "mismatched types: `{label}` does not accept a floating-point literal; \
                  write an integer or a value of its type"
             ),
         }
         .at(span, module)),
-        _ => Ok(()),
+        None => Ok(()),
+    }
+}
+
+/// Rejects bare float literals for a style field whose native setter has no float conversion.
+pub(super) fn reject_float_field(
+    field: StyleFieldId,
+    label: &str,
+    expr: &Expr,
+    module: &str,
+) -> Result<(), CompileError> {
+    if field.rejects_float_literal() {
+        reject_float_error(label, expr, module)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rejects bare float literals for transform channels whose native setter has no float conversion.
+pub(super) fn reject_float_transform(
+    name: &str,
+    expr: &Expr,
+    module: &str,
+) -> Result<(), CompileError> {
+    if transform_attr_rejects_float(name) {
+        reject_float_error(name, expr, module)
+    } else {
+        Ok(())
     }
 }
 
 fn reject_float_attr(attr: &WidgetAttrIr, module: &str) -> Result<(), CompileError> {
-    let exprs: &[&Expr] = match attr {
-        WidgetAttrIr::StyleField { expr, .. } | WidgetAttrIr::ReactiveProp { expr, .. } => &[expr],
-        WidgetAttrIr::ComponentField { name, expr, .. }
-            if matches!(name.as_str(), "opacity" | "origin") =>
-        {
-            &[expr]
+    match attr {
+        WidgetAttrIr::StyleField {
+            spec,
+            attr_name,
+            expr,
+        } => reject_float_field(spec.id, attr_name, expr, module),
+        WidgetAttrIr::ReactiveProp {
+            attr_name, expr, ..
+        } => {
+            if fields_by_name(attr_name).any(|field| field.id.rejects_float_literal()) {
+                reject_float_error(attr_name, expr, module)?;
+            }
+            reject_float_transform(attr_name, expr, module)
         }
-        WidgetAttrIr::FrameSingle(expr) | WidgetAttrIr::Gap(expr) => &[expr],
-        WidgetAttrIr::FramePair(width, height) => &[width, height],
-        _ => &[],
-    };
-    exprs
-        .iter()
-        .try_for_each(|expr| reject_float_style(attr_name(attr), expr, module))
+        WidgetAttrIr::ComponentField { name, expr, .. } => {
+            reject_float_transform(name, expr, module)
+        }
+        WidgetAttrIr::FrameSingle(expr) => {
+            reject_float_field(StyleFieldId::Width, attr_name(attr), expr, module)
+        }
+        WidgetAttrIr::FramePair(width, height) => {
+            reject_float_field(StyleFieldId::Width, attr_name(attr), width, module)?;
+            reject_float_field(StyleFieldId::Height, attr_name(attr), height, module)
+        }
+        WidgetAttrIr::Gap(expr) => {
+            reject_float_field(StyleFieldId::RowGap, attr_name(attr), expr, module)
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(super) fn attr_span(attr: &WidgetAttrIr) -> proc_macro2::Span {
@@ -97,49 +127,33 @@ pub(super) fn attr_span(attr: &WidgetAttrIr) -> proc_macro2::Span {
     }
 }
 
-const PARAGRAPH_OVERRIDES: [(&str, &str); 5] = [
-    ("text_align", "with_align"),
-    ("text_wrap", "with_wrap"),
-    ("overflow", "with_overflow"),
-    ("max_lines", "with_max_lines"),
-    ("line_height", "with_line_height"),
-];
-
-pub(super) fn is_paragraph_attr(name: &str) -> bool {
-    name == "paragraph" || PARAGRAPH_OVERRIDES.iter().any(|(attr, _)| *attr == name)
+pub(super) fn is_paragraph_field(field: StyleFieldId) -> bool {
+    field == StyleFieldId::Paragraph
 }
 
 pub(super) fn has_paragraph_override(node: &WidgetNodeIr) -> bool {
+    let base_key = StyleFieldId::Paragraph.spec().key;
     node.attrs.iter().any(|attr| {
-        matches!(attr, WidgetAttrIr::StyleField { attr_name, .. }
-            if attr_name != "paragraph" && is_paragraph_attr(attr_name))
+        matches!(attr, WidgetAttrIr::StyleField { spec, attr_name, .. }
+            if spec.id == StyleFieldId::Paragraph && attr_name != base_key)
     })
 }
 
-/// `StyleField` bits named by a field or shorthand. Transform channels follow the
-/// style table in the order listed here.
+/// `StyleField` bits named by a field or shorthand. Transform channels follow
+/// `miril::anim::TRANSFORM_CHANNELS`.
 fn style_bits(name: &str) -> u64 {
-    const TRANSFORMS: [&str; 7] = [
-        "translate_x",
-        "translate_y",
-        "scale_x",
-        "scale_y",
-        "rotate_deg",
-        "origin",
-        "opacity",
-    ];
     let transforms = transform_fields(name)
         .iter()
-        .filter_map(|field| TRANSFORMS.iter().position(|channel| channel == field))
+        .filter_map(|field| miril::anim::transform_channel_index(field))
         .fold(0, |mask, index| mask | 1 << (STYLE_FIELDS.len() + index));
     fields_by_name(name).fold(transforms, |mask, field| mask | field.id.raw_bit())
 }
 
 /// Apply overrides, ordered like [`PARAGRAPH_OVERRIDES`], to a paragraph expression.
 pub(super) fn merge_paragraph(mut base: Expr, overrides: [Option<&Expr>; 5]) -> Expr {
-    for ((_, method), value) in PARAGRAPH_OVERRIDES.iter().zip(overrides) {
+    for ((_, key), value) in PARAGRAPH_OVERRIDES.iter().zip(overrides) {
         if let Some(value) = value {
-            let method = syn::Ident::new(method, value.span());
+            let method = syn::Ident::new(key.method(), value.span());
             base = syn::parse_quote!((#base).#method(#value));
         }
     }
@@ -195,35 +209,36 @@ impl Lowerer {
     ) -> Result<(), CompileError> {
         let fail =
             |detail: String, span| Err(CompileError::Unsupported { detail }.at(span, module));
-        let is_label = matches!(widget, Some(WidgetId::Text | WidgetId::Button));
+        let desc = widget.and_then(widget_by_id);
         let mut layout_keys = BTreeSet::new();
         let mut single = BTreeSet::new();
         for attr in &node.attrs {
             reject_float_attr(attr, module)?;
             let name = attr_name(attr);
             let span = attr_span(attr);
-            let keys: &[&str] = match attr {
-                WidgetAttrIr::FrameSingle(_) | WidgetAttrIr::FramePair(..) => &["width", "height"],
-                WidgetAttrIr::Gap(_) => &["row_gap", "column_gap"],
+            let keys: &[StyleFieldId] = match attr {
+                WidgetAttrIr::FrameSingle(_) | WidgetAttrIr::FramePair(..) => {
+                    &[StyleFieldId::Width, StyleFieldId::Height]
+                }
+                WidgetAttrIr::Gap(_) => &[StyleFieldId::RowGap, StyleFieldId::ColumnGap],
                 WidgetAttrIr::StyleField { spec, .. } if spec.target == StyleTarget::Layout => {
-                    core::slice::from_ref(&spec.key)
+                    core::slice::from_ref(&spec.id)
                 }
                 _ => &[],
             };
             if keys.iter().any(|key| !layout_keys.insert(*key)) {
                 return fail(format!("duplicate `{name}` attribute"), span);
             }
-            if is_paragraph_attr(name) && !single.insert(name) {
+            if matches!(attr, WidgetAttrIr::StyleField { spec, .. } if is_paragraph_field(spec.id))
+                && !single.insert(name)
+            {
                 return fail(format!("duplicate `{name}` attribute"), span);
             }
             let supported = match attr {
-                WidgetAttrIr::StyleField { .. } => {
-                    fields_by_name(name).all(|field| match field.target {
-                        StyleTarget::Text => is_label,
-                        StyleTarget::Button => widget == Some(WidgetId::Button),
-                        _ => true,
-                    })
-                }
+                WidgetAttrIr::StyleField { spec, .. } => match spec.target {
+                    StyleTarget::Common | StyleTarget::Layout => true,
+                    target => desc.is_some_and(|w| w.supports_style_target(target)),
+                },
                 // Built-in widgets without text storage declare no such property.
                 WidgetAttrIr::ComponentField { .. }
                     if matches!(name, "capacity" | "preedit_capacity") =>
@@ -254,9 +269,14 @@ impl Lowerer {
                 ),
             });
         };
-        let mismatch = if style.paragraph.is_present() && widget != Some(WidgetId::Text) {
+        let desc = widget.and_then(widget_by_id);
+        let mismatch = if style.paragraph.is_present()
+            && !desc.is_some_and(WidgetDescriptor::accepts_text_preset)
+        {
             Some("Text")
-        } else if !style.button.is_empty() && widget != Some(WidgetId::Button) {
+        } else if !style.button.is_empty()
+            && !desc.is_some_and(|w| w.supports_style_target(StyleTarget::Button))
+        {
             Some("Button")
         } else {
             None
@@ -367,8 +387,13 @@ impl Lowerer {
                 _ => None,
             })
         };
-        let base = find("paragraph").cloned().unwrap_or_else(|| {
-            if widget == Some(WidgetId::Button) {
+        let base_key = StyleFieldId::Paragraph.spec().key;
+        let base = find(base_key).cloned().unwrap_or_else(|| {
+            if widget
+                .and_then(widget_by_id)
+                .and_then(WidgetDescriptor::default_paragraph)
+                == Some(ParagraphBase::Label)
+            {
                 syn::parse_quote!(ParagraphStyle::label())
             } else {
                 syn::parse_quote!(ParagraphStyle::new())
@@ -381,7 +406,7 @@ impl Lowerer {
             .next()
             .map_or_else(proc_macro2::Span::call_site, |expr| expr.span());
         let merged = merge_paragraph(base, overrides);
-        self.lower_static_style_attr("paragraph", &merged, env, ops)
+        self.lower_static_style_field(StyleFieldId::Paragraph, &merged, env, ops)
             .map_err(|error| error.at(span, &env.module_path))
     }
 
@@ -390,24 +415,25 @@ impl Lowerer {
     pub(super) fn lower_widget_style_value(
         &mut self,
         widget: &str,
-        name: &str,
+        field: StyleFieldId,
         expr: &Expr,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
+        let name = field.spec().key;
         let prop = mirui_schema::prop::reactive_prop(widget, name);
         let direct_parameter = matches!(unwrap_expr_wrappers(expr), Expr::Path(path)
             if env.is_runtime_param(&path_to_string(&path.path)));
         let prop = match prop {
             Some(prop) if direct_parameter => prop.id,
             _ => {
-                let Err(error) = self.lower_static_style_attr(name, expr, env, ops) else {
+                let Err(error) = self.lower_static_style_field(field, expr, env, ops) else {
                     return Ok(());
                 };
                 let mut uses_parameter = false;
                 // Padding has no `${ .. }` form but takes a value computed once.
                 let id = match prop {
-                    _ if name == "padding" => PropId::Padding,
+                    _ if field == StyleFieldId::Padding => PropId::Padding,
                     Some(prop) if prop.id != PropId::Paragraph => prop.id,
                     _ => return Err(error),
                 };

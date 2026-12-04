@@ -80,6 +80,13 @@ macro_rules! prop_table {
                     _ => None,
                 }
             }
+
+            /// Whether this property defines bounds that must be applied before
+            /// sibling fields on the same widget (e.g. `Slider` bounds before
+            /// `value`, or `TabBar` `count` before `selected`).
+            pub const fn apply_first(self) -> bool {
+                matches!(self, Self::SliderMin | Self::SliderMax | Self::TabBarCount)
+            }
         }
 
         pub const BUILTIN_PROPS: &[PropDescriptor] = &[
@@ -643,6 +650,8 @@ pub struct WidgetProp {
     pub id: PropId,
     /// Whether `$` may bind it.
     pub bindable: bool,
+    /// Whether this property must be applied before sibling fields on the same widget.
+    pub apply_first: bool,
 }
 
 /// Looks up a property declared for `widget` itself. Values only native code can
@@ -657,6 +666,7 @@ pub fn widget_prop(widget: &str, attr: &str) -> Option<WidgetProp> {
         return Some(WidgetProp {
             id: desc.id,
             bindable: true,
+            apply_first: desc.id.apply_first(),
         });
     }
     WIDGET_ATTR_ALIASES
@@ -665,6 +675,7 @@ pub fn widget_prop(widget: &str, attr: &str) -> Option<WidgetProp> {
         .map(|&(_, _, id)| WidgetProp {
             id,
             bindable: false,
+            apply_first: id.apply_first(),
         })
 }
 

@@ -105,6 +105,22 @@ impl WidgetPlan<'_> {
     }
 }
 
+/// Paragraph sub-attributes accepted on text-capable widgets, in application order.
+pub const PARAGRAPH_OVERRIDES: [(&str, mirui_schema::text::ParagraphKey); 5] = [
+    ("text_align", mirui_schema::text::ParagraphKey::Align),
+    ("text_wrap", mirui_schema::text::ParagraphKey::Wrap),
+    ("overflow", mirui_schema::text::ParagraphKey::Overflow),
+    ("max_lines", mirui_schema::text::ParagraphKey::MaxLines),
+    ("line_height", mirui_schema::text::ParagraphKey::LineHeight),
+];
+
+/// Index into [`PARAGRAPH_OVERRIDES`] when `name` is a paragraph sub-attribute.
+pub fn paragraph_override_index(name: &str) -> Option<usize> {
+    PARAGRAPH_OVERRIDES
+        .iter()
+        .position(|(attr, _)| *attr == name)
+}
+
 /// Whether `left` / `top` place the target absolutely.
 pub fn implies_absolute_position(has: impl Fn(&str) -> bool) -> bool {
     (has("left") || has("top")) && !has("position")

@@ -139,7 +139,7 @@ pub struct StyleFieldSpec {
 macro_rules! define_style_fields {
     ($( $id:ident : $target:ident $key:ident $(($($alias:literal),+))?: $ty:ty => $convert:ident, $binding:expr $(, $change:ident)? );+ $(;)?) => {
         #[repr(u8)]
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum StyleFieldId {
             $($id,)+
         }
@@ -160,6 +160,20 @@ macro_rules! define_style_fields {
                     return Some(Self::$id);
                 })+
                 None
+            }
+
+            pub const fn spec(self) -> &'static StyleFieldSpec {
+                &STYLE_FIELDS[self as usize]
+            }
+
+            /// Whether native `ui!` / `style!` rejects a bare float literal for this field.
+            #[doc(hidden)]
+            pub const fn rejects_float_literal(self) -> bool {
+                matches!(self, Self::Padding)
+                    || matches!(
+                        self.spec().convert,
+                        StyleConvert::Dimension | StyleConvert::FontSize
+                    )
             }
         }
 
@@ -257,9 +271,12 @@ pub fn common_field_names() -> impl Iterator<Item = &'static str> {
 
 pub fn property_for_style_attr(widget: &str, name: &str, responsive: bool) -> Option<&'static str> {
     let field = field_by_key(name)?;
-    if (field.target == StyleTarget::Text && !matches!(widget, "Text" | "Button"))
-        || (field.target == StyleTarget::Button && widget != "Button")
-    {
+    let allowed = match field.target {
+        StyleTarget::Common | StyleTarget::Layout => true,
+        target => crate::widget::widget_by_name(widget)
+            .is_some_and(|desc| desc.supports_style_target(target)),
+    };
+    if !allowed {
         return None;
     }
     match (field.binding, responsive) {

@@ -31,6 +31,53 @@ pub struct WidgetDescriptor {
     pub scroll_container: bool,
 }
 
+impl WidgetDescriptor {
+    /// Default paragraph base for widgets that accept `StyleTarget::Text`.
+    #[doc(hidden)]
+    pub const fn default_paragraph(&self) -> Option<crate::text::ParagraphBase> {
+        match self.id {
+            WidgetId::Text => Some(crate::text::ParagraphBase::Default),
+            WidgetId::Button => Some(crate::text::ParagraphBase::Label),
+            _ => None,
+        }
+    }
+
+    /// Whether this widget accepts style fields targeting `target`.
+    #[doc(hidden)]
+    pub const fn supports_style_target(&self, target: crate::style::StyleTarget) -> bool {
+        match target {
+            crate::style::StyleTarget::Common | crate::style::StyleTarget::Layout => true,
+            crate::style::StyleTarget::Text => self.default_paragraph().is_some(),
+            crate::style::StyleTarget::Button => matches!(self.id, WidgetId::Button),
+        }
+    }
+
+    /// Whether this widget accepts a `StylePreset<Text>` carrying paragraph fields.
+    #[doc(hidden)]
+    pub const fn accepts_text_preset(&self) -> bool {
+        matches!(self.id, WidgetId::Text)
+    }
+
+    /// Whether this widget stores its text in a `TextEditing` document (`TextInput`).
+    #[doc(hidden)]
+    pub const fn is_text_editing_widget(&self) -> bool {
+        matches!(self.id, WidgetId::TextInput)
+    }
+
+    /// Whether `attr` is a legacy text attribute rejected on a `TextEditing` widget.
+    #[doc(hidden)]
+    pub fn rejects_text_attr(&self, attr: &str) -> bool {
+        self.is_text_editing_widget() && matches!(attr, "text" | "value")
+    }
+
+    /// Whether native `ui!` constructs this widget with a custom non-struct initializer
+    /// instead of a `<var>_kind` component event helper.
+    #[doc(hidden)]
+    pub const fn uses_direct_event_selector(&self) -> bool {
+        matches!(self.id, WidgetId::Text | WidgetId::TextInput)
+    }
+}
+
 pub const RESERVED_LAYOUT_NAMES: &[&str] = &["View", "Row", "Column", "Scroll", "Stack", "Spacer"];
 
 const TEXT_INPUT_STYLE_FIELDS: &[&str] = &[

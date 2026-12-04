@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mircc` reports expressions with type errors, with their line and column.
 - In dynamic modules, a widget placed by `left` / `top` stays absolute when one of its classes sets `position`.
 - Theme strings supplied by a dynamic module are released with its runtime instead of being leaked.
+- In dynamic modules, an authored `[IgnoreHitTest]` is kept on a widget that handles events, and a `Spacer` with an `on Key` handler takes part in hit testing as in native builds.
 
 ## [0.59.0] - 2026-12-02
 

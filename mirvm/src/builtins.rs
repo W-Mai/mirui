@@ -414,9 +414,6 @@ fn spawn_with_schema(
         desc.greedy_viewport,
         desc.clips_children,
         |world, e| {
-            if desc.ignore_hit_test_without_handlers {
-                world.insert(e, IgnoreHitTest);
-            }
             if desc.scroll_container {
                 mirui::__macro_support::init_scroll_container(world, e);
             }
@@ -501,8 +498,6 @@ fn spawn_text_input(world: &mut World, parent: Entity) -> Result<Entity, VmError
 
 fn spawn_lazy_list(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
     spawn_with_schema(world, parent, WidgetId::LazyList, |world, e| {
-        world.insert(e, ScrollConfig::default());
-        world.insert(e, ScrollOffset::default());
         world.insert(e, LazyList::default());
     })
 }
@@ -556,7 +551,6 @@ fn spawn_canvas(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
 }
 
 fn mark_interactive(world: &mut World, entity: Entity) {
-    world.remove::<IgnoreHitTest>(entity);
     world.insert(entity, HitTarget);
 }
 
