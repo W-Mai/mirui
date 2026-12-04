@@ -1375,13 +1375,14 @@ mod tests {
                     };
                     assert!(canvas_ops >= 8, "nearby canvas should paint pixel scene");
                     assert!(host.app.world.query::<TabBar>().iter().count() >= 1);
-                    // Initial Forest palette should be active without mutating ThemeCatalog["dark"].
+                    // The initial Forest palette registers under its own id.
                     assert_eq!(
                         host.app.theme().resolve(ColorToken::Surface),
                         Color::rgb(20, 32, 26),
                         "nearby should apply initial Forest palette on mount"
                     );
-                    assert_eq!(host.app.theme().id().as_str(), "dynamic");
+                    assert_eq!(host.app.theme().id().as_str(), "forest");
+                    assert!(host.app.themes().get("forest").is_some());
                     let dark_catalog_surface = host
                         .app
                         .world
@@ -1391,7 +1392,7 @@ mod tests {
                     assert_ne!(
                         dark_catalog_surface,
                         Some(Color::rgb(20, 32, 26)),
-                        "ephemeral palette must not overwrite ThemeCatalog[\"dark\"]"
+                        "a palette with its own id must not overwrite ThemeCatalog[\"dark\"]"
                     );
                 }
                 "orbit_console" | "three_body" => {
