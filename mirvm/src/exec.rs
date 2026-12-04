@@ -296,15 +296,15 @@ fn call_frame(
         Err(error) => {
             rt.close_string_scope(string_base, false, &(0..0));
             if let VmError::Trap(info) = &error {
-                rt.last_trap = Some(info.clone());
+                rt.last_trap = Some(TrapInfo::clone(info));
             }
             Err(error)
         }
     }
 }
 
-/// Builds a trap outside the interpreter loop, so its many trap sites do not
-/// each reserve a `TrapInfo` in the loop's stack frame.
+/// Builds a trap outside the interpreter loop, so its many trap sites stay
+/// small in the loop's stack frame.
 #[cold]
 #[inline(never)]
 fn trap_error(
@@ -314,13 +314,13 @@ fn trap_error(
     code: TrapCode,
     message: Option<alloc::boxed::Box<crate::error::TrapMessage>>,
 ) -> VmError {
-    VmError::Trap(TrapInfo {
+    VmError::Trap(alloc::boxed::Box::new(TrapInfo {
         code,
         module,
         function,
         pc,
         message,
-    })
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]

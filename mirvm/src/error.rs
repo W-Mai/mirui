@@ -228,8 +228,10 @@ pub enum VmError {
     AssetLoadFailed,
     ResourceLimitExceeded,
     Reentrancy,
-    /// The running callback or system was aborted; see [`TrapInfo`].
-    Trap(TrapInfo),
+    /// The running callback or system was aborted; see [`TrapInfo`]. Boxed
+    /// so every `Result<_, VmError>` stays small: the interpreter frame holds
+    /// many of them and nested host calls stack interpreter frames.
+    Trap(Box<TrapInfo>),
 }
 
 /// Where and why bytecode stopped. The callback or system that hit it is
@@ -244,9 +246,7 @@ pub struct TrapInfo {
     pub message: Option<Box<TrapMessage>>,
 }
 
-/// The text a module attached to a trap. Boxed in [`TrapInfo`] so that every
-/// `Result<_, VmError>` stays one pointer wider, not one `String` wider: the
-/// interpreter frame holds many of them and nested host calls stack frames.
+/// The text a module attached to a trap.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TrapMessage {
     text: String,

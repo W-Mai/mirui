@@ -449,11 +449,9 @@ fn runtime_out_of_bounds_index_stops_the_callback() {
     let result = VmRuntime::call(&mut app.world, id, FnId(run), &[]);
     assert!(
         matches!(
-            result,
-            Err(mirvm::VmError::Trap(mirvm::error::TrapInfo {
-                code: mirvm::error::TrapCode::OutOfBounds { index: 5, len: 3 },
-                ..
-            }))
+            &result,
+            Err(mirvm::VmError::Trap(info))
+                if info.code == mirvm::error::TrapCode::OutOfBounds { index: 5, len: 3 }
         ),
         "out-of-bounds index returned {result:?}"
     );
