@@ -444,8 +444,7 @@ fn page_slide_and_fade_accept_spring_presets() {
 fn invalid_presence_constants_report_the_expression() {
     let error = mircc::Compiler::new()
         .compile_str("const BAD: Presence = SNAPPY.opacity(256);")
-        .err()
-        .expect("invalid opacity must fail compilation");
+        .expect_err("invalid opacity must fail compilation");
     assert!(
         error
             .to_string()

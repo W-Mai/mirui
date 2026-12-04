@@ -92,7 +92,7 @@ fn trapping_installer_discards_new_rules_and_replacements() {
     VmRuntime::mount(&mut vm.world, root, id, "panel", &[]).unwrap();
     vm.step();
     let width = style(&vm.world, "new").layout.width;
-    let accent = style(&vm.world, "accent").bg_color.clone();
+    let accent = style(&vm.world, "accent").bg_color;
     assert!(vm.install_module((id, "trap", 0)).is_err());
     vm.step();
     assert_eq!(style(&vm.world, "accent").bg_color, accent);
