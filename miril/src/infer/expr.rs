@@ -194,8 +194,13 @@ impl<'c, 'a> FnCx<'c, 'a> {
         Span::of_node(self.file, node)
     }
 
+    /// Report an error; an empty message means the cause was already
+    /// reported.
     pub fn error(&mut self, code: Code, span: Span, message: impl Into<String>) {
-        self.cx.error(code, span, message);
+        let message = message.into();
+        if !message.is_empty() {
+            self.cx.error(code, span, message);
+        }
     }
 
     pub fn push_diag(&mut self, diag: Diagnostic) {
@@ -615,12 +620,27 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     out.push(s);
                 }
                 syn::Stmt::Item(item) => {
-                    self.error(
-                        codes::UNSUPPORTED_ITEM,
-                        self.span(item),
-                        "items inside function bodies are not supported in dynamic modules",
+                    let span = self.span(item);
+                    self.push_diag(
+                        Diagnostic::error(
+                            codes::UNSUPPORTED_ITEM,
+                            span,
+                            "items inside function bodies are not supported in dynamic modules",
+                        )
+                        .help("move the item to module level, next to this function"),
                     );
-                    out.push(Stmt::Expr(err_expr(self.span(item))));
+                    // Uses of the item's name resolve to the error, silently.
+                    let name = match item {
+                        syn::Item::Fn(f) => Some(&f.sig.ident),
+                        syn::Item::Const(c) => Some(&c.ident),
+                        syn::Item::Static(st) => Some(&st.ident),
+                        _ => None,
+                    };
+                    if let Some(name) = name {
+                        let id = self.new_local(&name.to_string(), Ty::Error, false, span);
+                        self.bind_name(&name.to_string(), id);
+                    }
+                    out.push(Stmt::Expr(err_expr(span)));
                 }
                 syn::Stmt::Expr(e, semi) => {
                     if is_last && semi.is_none() {
@@ -673,6 +693,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 (pt.pat.as_ref(), t)
             }
             other => (other, self.vars.general()),
+        };
+        // A rejected closure binding has the error type, so its uses add
+        // nothing.
+        let ty = match &local.init {
+            Some(init) if matches!(init.expr.as_ref(), syn::Expr::Closure(_)) => Ty::Error,
+            _ => ty,
         };
         let (init, otherwise) = match &local.init {
             Some(init) => {
@@ -981,10 +1007,13 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 mk(ExprKind::Lit(Lit::Float(value)), ty, span)
             }
             syn::Lit::ByteStr(_) | syn::Lit::CStr(_) => {
-                self.error(
-                    codes::UNSUPPORTED_EXPR,
-                    span,
-                    "byte string literals are not supported; use an array `[u8; N]`",
+                self.push_diag(
+                    Diagnostic::error(
+                        codes::UNSUPPORTED_EXPR,
+                        span,
+                        "byte string literals are not supported in dynamic modules",
+                    )
+                    .help("write the bytes as an array, e.g. `[b'a', b'b']`"),
                 );
                 err_expr(span)
             }

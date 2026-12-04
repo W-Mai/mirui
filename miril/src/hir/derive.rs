@@ -27,6 +27,14 @@ pub const SUPPORTED: &[&str] = &[
 
 /// Names listed in `#[derive(..)]` attributes, with their spans.
 pub fn derive_names(attrs: &[Attribute], file: FileId) -> Vec<(String, Span)> {
+    derive_paths(attrs, file)
+        .into_iter()
+        .map(|(name, span, _)| (name, span))
+        .collect()
+}
+
+/// [`derive_names`] with the token span of each name.
+fn derive_paths(attrs: &[Attribute], file: FileId) -> Vec<(String, Span, proc_macro2::Span)> {
     let mut out = Vec::new();
     for attr in attrs {
         if !attr.path().is_ident("derive") {
@@ -34,7 +42,11 @@ pub fn derive_names(attrs: &[Attribute], file: FileId) -> Vec<(String, Span)> {
         }
         let _ = attr.parse_nested_meta(|meta| {
             if let Some(last) = meta.path.segments.last() {
-                out.push((last.ident.to_string(), Span::of_node(file, &meta.path)));
+                out.push((
+                    last.ident.to_string(),
+                    Span::of_node(file, &meta.path),
+                    last.ident.span(),
+                ));
             }
             Ok(())
         });
@@ -56,7 +68,7 @@ pub fn expand(
         return Vec::new();
     }
     let mut items = Vec::new();
-    for (name, span) in derive_names(attrs, file) {
+    for (name, span, at) in derive_paths(attrs, file) {
         let tokens = match name.as_str() {
             "Clone" => Some(clone(&target)),
             "Copy" => Some(marker(&target, quote!(Copy))),
@@ -77,7 +89,8 @@ pub fn expand(
             }
         };
         if let Some(tokens) = tokens {
-            match syn::parse2::<Item>(tokens) {
+            // Diagnostics inside the generated impl point at the derive.
+            match syn::parse2::<Item>(respan(tokens, at)) {
                 Ok(item) => items.push(item),
                 Err(err) => diags.error(
                     codes::MACRO_EXPANSION,
@@ -88,6 +101,22 @@ pub fn expand(
         }
     }
     items
+}
+
+fn respan(tokens: TokenStream, span: proc_macro2::Span) -> TokenStream {
+    tokens
+        .into_iter()
+        .map(|mut tt| {
+            if let proc_macro2::TokenTree::Group(g) = &tt {
+                let mut inner = proc_macro2::Group::new(g.delimiter(), respan(g.stream(), span));
+                inner.set_span(span);
+                tt = proc_macro2::TokenTree::Group(inner);
+            } else {
+                tt.set_span(span);
+            }
+            tt
+        })
+        .collect()
 }
 
 fn ident(target: &Target<'_>) -> Ident {

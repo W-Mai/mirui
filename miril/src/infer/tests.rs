@@ -537,3 +537,10 @@ fn role_code_names_stay_unchecked_until_used() {
         codes::UNKNOWN_TYPE,
     );
 }
+
+#[test]
+fn derive_errors_point_at_the_derive() {
+    let (codes, text) = errs("pub struct A;\n#[derive(Debug)]\npub struct B { a: A }");
+    assert_eq!(codes, [codes::NO_METHOD], "{text}");
+    assert!(text.contains(":2:10:"), "{text}");
+}
