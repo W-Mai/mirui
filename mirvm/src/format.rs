@@ -1234,12 +1234,12 @@ fn read_component(bytes: &[u8]) -> Option<(ComponentView<'_>, &[u8])> {
 
 impl<'a> ModuleView<'a> {
     /// Count module-local component declarations.
-    pub fn component_count(self) -> u16 {
+    pub fn component_count(&self) -> u16 {
         read_u16(self.components, 0).unwrap_or(0)
     }
 
     /// Iterate component schemas in local type ID order.
-    pub fn iter_components(self) -> impl Iterator<Item = ComponentView<'a>> {
+    pub fn iter_components(&self) -> impl Iterator<Item = ComponentView<'a>> {
         let mut bytes = self.components.get(2..).unwrap_or_default();
         (0..self.component_count()).map_while(move |_| {
             let (schema, rest) = read_component(bytes)?;
@@ -1249,16 +1249,16 @@ impl<'a> ModuleView<'a> {
     }
 
     /// Resolve a module-local component type ID.
-    pub fn get_component(self, type_id: u16) -> Option<ComponentView<'a>> {
+    pub fn get_component(&self, type_id: u16) -> Option<ComponentView<'a>> {
         self.iter_components().nth(usize::from(type_id))
     }
 
     /// Count system and timer declarations.
-    pub fn system_count(self) -> u16 {
+    pub fn system_count(&self) -> u16 {
         read_u16(self.systems, 0).unwrap_or(0)
     }
 
-    pub fn get_system(self, index: u16) -> Option<SystemDesc> {
+    pub fn get_system(&self, index: u16) -> Option<SystemDesc> {
         if index >= self.system_count() {
             return None;
         }
@@ -1296,15 +1296,15 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
 }
 
 impl<'a> ModuleView<'a> {
-    pub const fn bytes(self) -> &'a [u8] {
+    pub const fn bytes(&self) -> &'a [u8] {
         self.bytes
     }
 
-    pub const fn format_minor(self) -> u16 {
+    pub const fn format_minor(&self) -> u16 {
         self.format_minor
     }
 
-    pub fn module_name(self) -> Option<&'a str> {
+    pub fn module_name(&self) -> Option<&'a str> {
         if self.module_name_str_idx == u16::MAX {
             None
         } else {
@@ -1312,14 +1312,14 @@ impl<'a> ModuleView<'a> {
         }
     }
 
-    pub fn string_count(self) -> u16 {
+    pub fn string_count(&self) -> u16 {
         if self.strings.len() < 2 {
             return 0;
         }
         read_u16(self.strings, 0).unwrap_or(0)
     }
 
-    pub fn get_str(self, index: u16) -> Option<&'a str> {
+    pub fn get_str(&self, index: u16) -> Option<&'a str> {
         let count = self.string_count();
         if index >= count {
             return None;
@@ -1334,18 +1334,18 @@ impl<'a> ModuleView<'a> {
         core::str::from_utf8(slice).ok()
     }
 
-    pub fn const_count(self) -> u16 {
+    pub fn const_count(&self) -> u16 {
         u16::try_from(self.const_pool.len() / 8).unwrap_or(u16::MAX)
     }
 
-    pub fn get_const(self, index: u16) -> Option<Val> {
+    pub fn get_const(&self, index: u16) -> Option<Val> {
         let off = usize::from(index).checked_mul(8)?;
         let end = off.checked_add(8)?;
         let slice = self.const_pool.get(off..end)?;
         Some(Val::from_le_bytes(slice.try_into().ok()?))
     }
 
-    pub fn get_const_blob(self, index: u16) -> Option<&'a [u8; 72]> {
+    pub fn get_const_blob(&self, index: u16) -> Option<&'a [u8; 72]> {
         let start = usize::from(index).checked_mul(72)?;
         self.const_blobs
             .get(start..start.checked_add(72)?)?
@@ -1354,22 +1354,22 @@ impl<'a> ModuleView<'a> {
     }
 
     /// Number of slots in the constant data section.
-    pub fn const_data_len(self) -> u16 {
+    pub fn const_data_len(&self) -> u16 {
         u16::try_from(self.const_data.len() / 8).unwrap_or(u16::MAX)
     }
 
     /// Read one constant data slot.
-    pub fn const_data_slot(self, offset: u32) -> Option<Val> {
+    pub fn const_data_slot(&self, offset: u32) -> Option<Val> {
         let off = usize::try_from(offset).ok()?.checked_mul(8)?;
         let slice = self.const_data.get(off..off.checked_add(8)?)?;
         Some(Val::from_le_bytes(slice.try_into().ok()?))
     }
 
-    pub fn native_import_count(self) -> u16 {
+    pub fn native_import_count(&self) -> u16 {
         u16::try_from(self.native_imports.len() / NATIVE_IMPORT_LEN).unwrap_or(u16::MAX)
     }
 
-    pub fn get_native_import(self, index: u16) -> Option<NativeImport> {
+    pub fn get_native_import(&self, index: u16) -> Option<NativeImport> {
         let off = usize::from(index).checked_mul(NATIVE_IMPORT_LEN)?;
         let slice = self
             .native_imports
@@ -1382,11 +1382,11 @@ impl<'a> ModuleView<'a> {
         })
     }
 
-    pub fn native_dep_count(self) -> u16 {
+    pub fn native_dep_count(&self) -> u16 {
         u16::try_from(self.native_deps.len() / NATIVE_DEP_LEN).unwrap_or(u16::MAX)
     }
 
-    pub fn get_native_dep(self, index: u16) -> Option<NativeDep> {
+    pub fn get_native_dep(&self, index: u16) -> Option<NativeDep> {
         let off = usize::from(index).checked_mul(NATIVE_DEP_LEN)?;
         let slice = self
             .native_deps
@@ -1398,11 +1398,11 @@ impl<'a> ModuleView<'a> {
         })
     }
 
-    pub fn function_count(self) -> u16 {
+    pub fn function_count(&self) -> u16 {
         u16::try_from(self.functions.len() / FUNCTION_HEADER_LEN).unwrap_or(u16::MAX)
     }
 
-    pub fn get_function(self, index: u16) -> Option<FunctionHeader> {
+    pub fn get_function(&self, index: u16) -> Option<FunctionHeader> {
         let off = usize::from(index).checked_mul(FUNCTION_HEADER_LEN)?;
         let end = off.checked_add(FUNCTION_HEADER_LEN)?;
         let slice = self.functions.get(off..end)?;
@@ -1418,7 +1418,7 @@ impl<'a> ModuleView<'a> {
         })
     }
 
-    pub fn find_function(self, name: &str) -> Option<u16> {
+    pub fn find_function(&self, name: &str) -> Option<u16> {
         for idx in 0..self.function_count() {
             let hdr = self.get_function(idx)?;
             if self.get_str(hdr.name_str_idx) == Some(name) {
@@ -1428,18 +1428,18 @@ impl<'a> ModuleView<'a> {
         None
     }
 
-    pub fn function_code(self, hdr: FunctionHeader) -> Option<&'a [u8]> {
+    pub fn function_code(&self, hdr: FunctionHeader) -> Option<&'a [u8]> {
         let start = usize::try_from(hdr.code_offset).ok()?;
         let len = usize::try_from(hdr.code_len).ok()?;
         let end = start.checked_add(len)?;
         self.code.get(start..end)
     }
 
-    pub fn import_count(self) -> u16 {
+    pub fn import_count(&self) -> u16 {
         u16::try_from(self.imports.len() / 16).unwrap_or(u16::MAX)
     }
 
-    pub fn get_import(self, index: u16) -> Option<ImportEntry> {
+    pub fn get_import(&self, index: u16) -> Option<ImportEntry> {
         let off = usize::from(index).checked_mul(16)?;
         let end = off.checked_add(16)?;
         let slice = self.imports.get(off..end)?;
@@ -1458,11 +1458,11 @@ impl<'a> ModuleView<'a> {
         })
     }
 
-    pub fn export_count(self) -> u16 {
+    pub fn export_count(&self) -> u16 {
         u16::try_from(self.exports.len() / 16).unwrap_or(u16::MAX)
     }
 
-    pub fn get_export(self, index: u16) -> Option<ExportEntry> {
+    pub fn get_export(&self, index: u16) -> Option<ExportEntry> {
         let off = usize::from(index).checked_mul(16)?;
         let end = off.checked_add(16)?;
         let slice = self.exports.get(off..end)?;
@@ -1482,7 +1482,7 @@ impl<'a> ModuleView<'a> {
         })
     }
 
-    pub fn model_count(self) -> u16 {
+    pub fn model_count(&self) -> u16 {
         if self.models.len() < 2 {
             return 0;
         }
@@ -1490,7 +1490,7 @@ impl<'a> ModuleView<'a> {
     }
 
     /// Iterate over model schemas in the `Models` section without allocating per field.
-    pub fn iter_models(self) -> ModelIter<'a> {
+    pub fn iter_models(&self) -> ModelIter<'a> {
         let count = self.model_count();
         ModelIter {
             bytes: self.models,
@@ -1503,14 +1503,14 @@ impl<'a> ModuleView<'a> {
         }
     }
 
-    pub fn format_spec_count(self) -> u16 {
+    pub fn format_spec_count(&self) -> u16 {
         if self.format_specs.len() < 2 {
             return 0;
         }
         read_u16(self.format_specs, 0).unwrap_or(0)
     }
 
-    pub fn format_spec_parts(self, index: u16) -> Option<FormatPartIter<'a>> {
+    pub fn format_spec_parts(&self, index: u16) -> Option<FormatPartIter<'a>> {
         let count = self.format_spec_count();
         if index >= count {
             return None;
@@ -1529,14 +1529,14 @@ impl<'a> ModuleView<'a> {
         })
     }
 
-    pub fn blueprint_count(self) -> u16 {
+    pub fn blueprint_count(&self) -> u16 {
         if self.blueprints.len() < 2 {
             return 0;
         }
         read_u16(self.blueprints, 0).unwrap_or(0)
     }
 
-    pub fn blueprint_stream(self, index: u16) -> Option<BlueprintIter<'a>> {
+    pub fn blueprint_stream(&self, index: u16) -> Option<BlueprintIter<'a>> {
         let count = self.blueprint_count();
         if index >= count {
             return None;
@@ -1554,11 +1554,11 @@ impl<'a> ModuleView<'a> {
         })
     }
 
-    pub fn bundle_asset_count(self) -> u16 {
+    pub fn bundle_asset_count(&self) -> u16 {
         u16::try_from(self.bundle_assets.len() / 8).unwrap_or(u16::MAX)
     }
 
-    pub fn get_bundle_asset(self, index: u16) -> Option<BundleAssetEntry> {
+    pub fn get_bundle_asset(&self, index: u16) -> Option<BundleAssetEntry> {
         let off = usize::from(index).checked_mul(8)?;
         let end = off.checked_add(8)?;
         let slice = self.bundle_assets.get(off..end)?;

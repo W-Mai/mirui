@@ -188,7 +188,7 @@ enum Args<'a> {
     Slice(&'a [Val]),
     /// `len` slots starting at an absolute value-stack index.
     Stack(usize, usize),
-    /// A closure environment followed by the closure's arguments.
+    /// One slot (a closure environment, a receiver) followed by arguments.
     Env(Val, &'a [Val]),
 }
 
@@ -211,7 +211,7 @@ pub(crate) fn exec_function(
     module_id: ModuleId,
     fn_idx: u16,
     args: &[Val],
-    ctx: ExecContext,
+    ctx: &ExecContext,
     fuel: &mut u32,
     depth: usize,
 ) -> Result<Val, VmError> {
@@ -221,6 +221,39 @@ pub(crate) fn exec_function(
         module_id,
         fn_idx,
         Args::Slice(args),
+        ctx,
+        fuel,
+        depth,
+        false,
+    )?;
+    Ok(if count > 0 {
+        rt.vstack[base]
+    } else {
+        Val::UNIT
+    })
+}
+
+/// Run `fn_idx` with `receiver` as its first argument, followed by `args`,
+/// and return its first result slot (or `Unit`). Unlike [`exec_function`],
+/// the caller needs no buffer to put the receiver in front.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn exec_function_with_receiver(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    module_id: ModuleId,
+    fn_idx: u16,
+    receiver: Val,
+    args: &[Val],
+    ctx: &ExecContext,
+    fuel: &mut u32,
+    depth: usize,
+) -> Result<Val, VmError> {
+    let (base, count) = call_frame(
+        rt,
+        world,
+        module_id,
+        fn_idx,
+        Args::Env(receiver, args),
         ctx,
         fuel,
         depth,
@@ -243,7 +276,7 @@ pub(crate) fn exec_function_slots(
     fn_idx: u16,
     args: &[Val],
     out: &mut [Val],
-    ctx: ExecContext,
+    ctx: &ExecContext,
     fuel: &mut u32,
     depth: usize,
 ) -> Result<usize, VmError> {
@@ -319,7 +352,7 @@ fn call_frame(
     module_id: ModuleId,
     fn_idx: u16,
     args: Args<'_>,
-    ctx: ExecContext,
+    ctx: &ExecContext,
     fuel: &mut u32,
     depth: usize,
     parent_scoped: bool,
@@ -380,7 +413,7 @@ fn call_frame(
 /// into the first locals.
 fn enter_frame(
     rt: &mut VmRuntime,
-    view: ModuleView<'_>,
+    view: &ModuleView<'_>,
     module_id: ModuleId,
     fn_idx: u16,
     args: Args<'_>,
@@ -469,7 +502,7 @@ fn interpret(
     module_id: ModuleId,
     entry: Activation,
     args: Args<'_>,
-    ctx: ExecContext,
+    ctx: &ExecContext,
     fuel: &mut u32,
     record_base: usize,
 ) -> Result<(usize, bool), VmError> {
@@ -478,9 +511,11 @@ fn interpret(
         .ok_or(VmError::ModuleNotFound)?
         .module
         .clone();
-    let view = module.view().ok_or(VmError::ModuleNotFound)?;
+    let Some(view) = module.view() else {
+        return Err(VmError::ModuleNotFound);
+    };
     let mut act = Activation {
-        frame: enter_frame(rt, view, module_id, entry.fn_idx, args)?,
+        frame: enter_frame(rt, &view, module_id, entry.fn_idx, args)?,
         ..entry
     };
     let preparing_installer = rt.pending_install.is_some();
@@ -505,7 +540,7 @@ fn interpret(
             view: &view,
             hdr,
             code,
-            ctx: &ctx,
+            ctx,
             depth,
             scoped,
             cursor_base,
@@ -841,7 +876,7 @@ fn interpret(
                 let callee_cursor_base = rt.query_cursors.len();
                 let callee_override_base = rt.anim_guards.len();
                 let callee_frame =
-                    enter_frame(rt, view, module_id, callee, Args::Stack(start, argc))?;
+                    enter_frame(rt, &view, module_id, callee, Args::Stack(start, argc))?;
                 rt.call_stack.push(CallRecord {
                     caller: Activation {
                         fn_idx,
@@ -3541,7 +3576,7 @@ fn op_mount_blueprint(
 ) -> Result<(), VmError> {
     let module_id = at.module_id;
     let hdr = at.hdr;
-    let ctx = *at.ctx;
+    let ctx = at.ctx;
     let depth = at.depth;
     let base = frame.base;
     let local_slots = frame.stack_base - frame.base;
@@ -3557,7 +3592,7 @@ fn op_mount_blueprint(
         };
     }
     let parent_val = pop!()?;
-    let parent = resolve_mount_parent(world, module_id, parent_val, ctx)?;
+    let parent = resolve_mount_parent(world, module_id, parent_val, ctx.self_entity)?;
     let mut compose_args = ctx.compose_args;
     let fwd_count = if inst.aux > 0 {
         usize::from(inst.aux).min(8)
@@ -3577,7 +3612,7 @@ fn op_mount_blueprint(
         module_id,
         parent,
         inst.imm,
-        compose_args,
+        &compose_args,
         fuel,
         depth + 1,
     )?;
@@ -4078,7 +4113,7 @@ impl crate::native::NativeVm for VmBridge<'_> {
             self.module,
             callable.function,
             Args::Env(callable.env, args),
-            *self.ctx,
+            self.ctx,
             self.fuel,
             self.depth + 1,
             self.scoped,
@@ -4191,8 +4226,14 @@ fn resolve_model_slot(
 }
 
 pub(crate) fn decode_entity_with_ctx(val: Val, ctx: ExecContext) -> Result<Entity, VmError> {
+    decode_entity(val, ctx.self_entity)
+}
+
+/// The entity `val` names; `Unit` and a truncated generation resolve to
+/// `self_entity`.
+fn decode_entity(val: Val, self_entity: Option<Entity>) -> Result<Entity, VmError> {
     if let Some(approx) = val.as_entity() {
-        if let Some(self_e) = ctx.self_entity
+        if let Some(self_e) = self_entity
             && self_e.id == approx.id
             && (self_e.generation & 0x00ff_ffff) == approx.generation
         {
@@ -4201,7 +4242,7 @@ pub(crate) fn decode_entity_with_ctx(val: Val, ctx: ExecContext) -> Result<Entit
         return Ok(approx);
     }
     if val.tag == ValTag::Unit as u8
-        && let Some(entity) = ctx.self_entity
+        && let Some(entity) = self_entity
     {
         return Ok(entity);
     }
@@ -4232,13 +4273,13 @@ fn resolve_mount_parent(
     world: &World,
     module_id: ModuleId,
     val: Val,
-    ctx: ExecContext,
+    self_entity: Option<Entity>,
 ) -> Result<Entity, VmError> {
-    let entity = decode_entity_with_ctx(val, ctx)?;
+    let entity = decode_entity(val, self_entity)?;
     if !world.is_alive(entity) {
         return Err(VmError::InvalidEntity);
     }
-    if ctx.self_entity == Some(entity)
+    if self_entity == Some(entity)
         || crate::runtime::is_entity_owned_by_module(world, entity, module_id)
     {
         return Ok(entity);
