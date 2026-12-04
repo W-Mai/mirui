@@ -26,6 +26,7 @@ pub struct ProgramIr {
     /// Component declarations and their source module paths.
     pub components: Vec<(String, ComponentStructIr)>,
     pub plain_structs: Vec<(String, ItemStruct)>,
+    pub plain_impls: Vec<(String, syn::ItemImpl)>,
     pub models: Vec<ModelStructIr>,
     pub model_impls: Vec<ModelImplIr>,
     pub composes: Vec<(String, ComposeFnIr)>,
@@ -57,6 +58,9 @@ impl ProgramIr {
         );
         for s in ir.plain_structs {
             self.plain_structs.push((prefix.to_string(), s));
+        }
+        for i in ir.plain_impls {
+            self.plain_impls.push((prefix.to_string(), i));
         }
         self.models.extend(ir.models);
         self.model_impls.extend(ir.model_impls);

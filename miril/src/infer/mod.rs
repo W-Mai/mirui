@@ -23,6 +23,7 @@ mod expr;
 mod format;
 mod iter;
 mod method;
+mod mono;
 mod pat;
 mod unify;
 
@@ -121,6 +122,7 @@ pub fn check_crate(
         instances: HashMap::new(),
         instance_keys: Vec::new(),
         generic_scopes: Vec::new(),
+        mono: mono::MonoState::default(),
         fns: Vec::new(),
         queue: VecDeque::new(),
         consts: HashMap::new(),
@@ -136,13 +138,18 @@ pub fn check_crate(
     if diags.has_errors() {
         return None;
     }
-    let mut adts: Vec<AdtDef> = cx.adts.into_values().flatten().collect();
+    let mut adts: Vec<AdtDef> = cx.adts.values().flatten().cloned().collect();
     adts.sort_by_key(|a| a.def);
-    Some(Program {
+    let mut program = Program {
         adts,
-        fns: cx.fns.into_iter().map(|f| f.expect("lowered")).collect(),
-        consts: cx.const_defs,
-    })
+        fns: std::mem::take(&mut cx.fns)
+            .into_iter()
+            .map(|f| f.expect("lowered"))
+            .collect(),
+        consts: std::mem::take(&mut cx.const_defs),
+    };
+    cx.finish_generics(&mut program);
+    Some(program)
 }
 
 pub(crate) struct Cx<'a> {
@@ -162,6 +169,7 @@ pub(crate) struct Cx<'a> {
     /// an inference variable (a call site). Only the innermost scope is
     /// visible.
     generic_scopes: Vec<HashMap<String, Ty>>,
+    mono: mono::MonoState,
     consts: HashMap<DefId, ConstState>,
     const_defs: Vec<ConstDef>,
     pub macros: crate::hir::macros::MacroTable,
@@ -191,6 +199,8 @@ impl<'a> Cx<'a> {
     pub fn ty_name(&self, ty: &Ty) -> String {
         match ty {
             Ty::Adt(id) => self.krate.path_of(*id),
+            Ty::Generic(id, args) => self.generic_name(*id, args),
+            Ty::ArrayParam(t, n) => format!("[{}; {}]", self.ty_name(t), self.ty_name(n)),
             Ty::Tuple(ts) => {
                 let inner: Vec<String> = ts.iter().map(|t| self.ty_name(t)).collect();
                 if ts.len() == 1 {
@@ -222,7 +232,9 @@ impl<'a> Cx<'a> {
             else {
                 continue;
             };
-            let ty = self.lower_ty(def.module, None, self_ty, def.file, None);
+            let ty = self.with_param_scope(id, |cx| {
+                cx.lower_ty(def.module, None, self_ty, def.file, None)
+            });
             let trait_def = match trait_path {
                 Some(path) => {
                     let segs = path_segments(path);
@@ -282,7 +294,7 @@ impl<'a> Cx<'a> {
     pub(crate) fn inherent_item(&self, ty: &Ty, name: &str) -> Option<DefId> {
         self.impls
             .iter()
-            .filter(|i| i.trait_def.is_none() && &i.self_ty == ty)
+            .filter(|i| i.trait_def.is_none() && mono::impl_matches(&i.self_ty, ty))
             .flat_map(|i| self.impl_items(i.def).iter().copied())
             .find(|&item| self.krate.def(item).name == name)
     }
@@ -290,7 +302,11 @@ impl<'a> Cx<'a> {
     /// Trait-provided item `name` for `ty`: (item def, trait def). The item is
     /// the impl's own item or the trait's default.
     pub(crate) fn trait_item(&self, ty: &Ty, name: &str) -> Option<(DefId, DefId)> {
-        for info in self.impls.iter().filter(|i| &i.self_ty == ty) {
+        for info in self
+            .impls
+            .iter()
+            .filter(|i| mono::impl_matches(&i.self_ty, ty))
+        {
             let Some(tr) = info.trait_def else { continue };
             if let Some(&item) = self
                 .impl_items(info.def)
@@ -317,7 +333,7 @@ impl<'a> Cx<'a> {
         };
         self.impls
             .iter()
-            .any(|i| i.trait_def == Some(tr) && &i.self_ty == ty)
+            .any(|i| i.trait_def == Some(tr) && mono::impl_matches(&i.self_ty, ty))
     }
 
     pub(crate) fn lang_trait(&self, lang: &str) -> Option<DefId> {
@@ -357,7 +373,7 @@ impl<'a> Cx<'a> {
             Ty::Extern(e) => e.desc.derives.contains(mirui_schema::api::Derives::COPY),
             // A handle names a registered instance; a prepared local owns one.
             Ty::Model(m) => !m.prepared,
-            Ty::Adt(_) => self.implements(ty, "Copy"),
+            Ty::Adt(_) | Ty::Generic(..) => self.implements(ty, "Copy"),
             _ => false,
         }
     }
@@ -406,6 +422,16 @@ impl<'a> Cx<'a> {
             )),
             syn::Type::Array(a) => {
                 let elem = self.lower_ty(module, self_ty, &a.elem, file, vars);
+                match self.generic_len(&a.len) {
+                    Some(Ty::ConstArg(n)) => {
+                        return match u32::try_from(n) {
+                            Ok(n) => Ty::Array(Box::new(elem), n),
+                            Err(_) => Ty::Error,
+                        };
+                    }
+                    Some(len) => return Ty::ArrayParam(Box::new(elem), Box::new(len)),
+                    None => {}
+                }
                 match self.eval_usize(module, self_ty, &a.len, file) {
                     Some(n) => Ty::Array(Box::new(elem), n),
                     None => Ty::Error,
@@ -580,12 +606,18 @@ impl<'a> Cx<'a> {
             return t.clone();
         }
         let last = path.segments.last().expect("non-empty path");
-        let args = self.generic_args(module, self_ty, last, file, vars);
         let Some(pr) = self.res.resolve_segments(module, &segs, Ns::Type) else {
             self.res
                 .report_unresolved(&mut self.diags, span, &segs.join("::"), Ns::Type);
             return Ty::Error;
         };
+        if let Res::Def(id) = pr.res
+            && pr.consumed == segs.len()
+            && self.is_generic_adt(id)
+        {
+            return self.generic_adt_ty(id, last, module, self_ty, file, vars, span);
+        }
+        let args = self.generic_args(module, self_ty, last, file, vars);
         if pr.consumed != segs.len() {
             if pr.res != Res::Err {
                 self.error(
@@ -814,7 +846,7 @@ impl<'a> Cx<'a> {
             if !self.adts_in_progress.insert(id) {
                 return None;
             }
-            let built = self.build_adt(id);
+            let built = self.with_param_scope(id, |cx| cx.build_adt(id));
             self.adts_in_progress.remove(&id);
             self.adts.insert(id, built);
         }
@@ -828,7 +860,7 @@ impl<'a> Cx<'a> {
 
     fn build_adt(&mut self, id: DefId) -> Option<AdtDef> {
         let def = self.krate.def(id);
-        let self_ty = Ty::Adt(id);
+        let self_ty = self.template_ty(id);
         let lower_fields = |cx: &mut Self, fields: &syn::Fields| -> Vec<FieldDef> {
             fields
                 .iter()
@@ -926,7 +958,9 @@ impl<'a> Cx<'a> {
     pub(crate) fn self_ty_of(&self, item: DefId, instance: Option<&Ty>) -> Option<Ty> {
         let parent = self.krate.def(item).parent?;
         match self.krate.def(parent).kind {
-            DefKind::Impl => self.impl_self_ty(parent),
+            DefKind::Impl => self
+                .impl_self_ty(parent)
+                .map(|t| self.impl_self_in_scope(parent, t)),
             DefKind::Trait => instance.cloned(),
             _ => None,
         }
@@ -1052,18 +1086,7 @@ impl<'a> Cx<'a> {
 
     /// Names of the type parameters of a function.
     pub(crate) fn generic_params(&self, item: DefId) -> Vec<String> {
-        match &self.krate.def(item).node {
-            ItemNode::Fn { sig, .. } => sig
-                .generics
-                .params
-                .iter()
-                .filter_map(|p| match p {
-                    syn::GenericParam::Type(t) => Some(t.ident.to_string()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
+        self.params_of(item).into_iter().map(|p| p.name).collect()
     }
 
     /// The type bound to a generic parameter name in the innermost scope.
@@ -1078,14 +1101,9 @@ impl<'a> Cx<'a> {
         args: &[Ty],
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let scope = self
-            .generic_params(item)
-            .into_iter()
-            .zip(args.iter().cloned())
-            .collect();
-        self.generic_scopes.push(scope);
+        self.push_generic_scope(item, args);
         let r = f(self);
-        self.generic_scopes.pop();
+        self.pop_generic_scope();
         r
     }
 
@@ -1213,6 +1231,7 @@ impl<'a> Cx<'a> {
                 && has_default
                 && tdef.kind == DefKind::Fn
                 && self.generic_params(ti).is_empty()
+                && self.params_of_impl(impl_def).is_empty()
             {
                 // Instantiate default methods so their bodies are checked.
                 self.instance(ti, Some(info.self_ty.clone()));

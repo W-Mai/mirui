@@ -244,16 +244,8 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
             );
             return;
         }
-        // Functions may be generic over types and lifetimes: the typed
-        // front end monomorphizes them.
-        if let Some(c) = sig.generics.const_params().next() {
-            self.deny(
-                c.span(),
-                "const generic parameter",
-                "const generic parameters are outside the dynamic subset",
-            );
-            return;
-        }
+        // Functions may be generic over types, consts and lifetimes: the
+        // typed front end monomorphizes them.
         for input in &sig.inputs {
             self.visit_fn_arg(input);
         }
@@ -297,6 +289,22 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
             }
         }
         visit::visit_item_impl(self, node);
+    }
+
+    fn visit_item_struct(&mut self, node: &'ast syn::ItemStruct) {
+        let model = node
+            .attrs
+            .iter()
+            .any(|a| a.path().segments.last().is_some_and(|s| s.ident == "model"));
+        if model && !node.generics.params.is_empty() {
+            self.deny(
+                node.generics.params.span(),
+                "generic model",
+                "`#[model]` structs cannot be generic; give the model concrete field types",
+            );
+            return;
+        }
+        visit::visit_item_struct(self, node);
     }
 
     fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
@@ -346,30 +354,9 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
             );
             return;
         }
-        if node.type_params().next().is_some() {
-            self.deny(
-                node.params.span(),
-                "generic type parameter",
-                "generic type parameters are outside the dynamic subset; use concrete types",
-            );
-            return;
-        }
-        if node.const_params().next().is_some() {
-            self.deny(
-                node.params.span(),
-                "const generic parameter",
-                "const generic parameters are outside the dynamic subset",
-            );
-            return;
-        }
-        if node.where_clause.is_some() {
-            self.deny(
-                node.where_clause.span(),
-                "where clause",
-                "generic where bounds are outside the dynamic subset",
-            );
-            return;
-        }
+        // Type and const parameters, bounds and where clauses are
+        // monomorphized by the typed front end; the role lowering rejects
+        // generic items itself.
         visit::visit_generics(self, node);
     }
 

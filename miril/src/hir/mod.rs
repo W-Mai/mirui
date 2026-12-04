@@ -81,6 +81,8 @@ pub enum ItemNode {
         self_ty: Box<syn::Type>,
         trait_path: Option<syn::Path>,
         items: Vec<DefId>,
+        /// `impl<T, const N: usize>` parameters.
+        generics: Box<syn::Generics>,
     },
     TypeAlias(Box<syn::Type>),
     Macro(Box<syn::ItemMacro>),
@@ -355,15 +357,15 @@ impl Builder<'_> {
     }
 
     /// Lifetime parameters are annotations and accepted everywhere; type
-    /// parameters are monomorphized on functions (`types`); the rest is
-    /// rejected.
+    /// and const parameters are monomorphized on functions, structs, enums,
+    /// impls and traits (`types`); the rest is rejected.
     fn check_generics(&mut self, file: FileId, generics: &syn::Generics, types: bool) -> bool {
         let mut ok = true;
         for param in &generics.params {
             let span = Span::of_node(file, param);
             match param {
                 syn::GenericParam::Lifetime(_) => {}
-                syn::GenericParam::Type(_) if types => {}
+                syn::GenericParam::Type(_) | syn::GenericParam::Const(_) if types => {}
                 syn::GenericParam::Type(t) => {
                     self.rejected_generics.insert(t.ident.to_string());
                     self.diags.error(
@@ -479,7 +481,7 @@ impl Builder<'_> {
             }
             Item::Struct(s) => {
                 let model = has_attr(&s.attrs, "model");
-                let ok = self.check_generics(file, &s.generics, false);
+                let ok = self.check_generics(file, &s.generics, true);
                 derived.extend(derive::expand(
                     &s.attrs,
                     derive::Target::Struct(&s),
@@ -504,7 +506,7 @@ impl Builder<'_> {
                 let _ = (id, ok);
             }
             Item::Enum(e) => {
-                self.check_generics(file, &e.generics, false);
+                self.check_generics(file, &e.generics, true);
                 derived.extend(derive::expand(
                     &e.attrs,
                     derive::Target::Enum(&e),
@@ -635,7 +637,11 @@ impl Builder<'_> {
                 );
             }
             Item::Type(t) => {
-                self.check_generics(file, &t.generics, false);
+                if !self.check_generics(file, &t.generics, false) {
+                    // Its uses stay silent: the alias was reported here.
+                    self.rejected_generics.insert(t.ident.to_string());
+                    return;
+                }
                 self.add(
                     module,
                     module,
@@ -649,7 +655,7 @@ impl Builder<'_> {
                 );
             }
             Item::Trait(t) => {
-                self.check_generics(file, &t.generics, false);
+                self.check_generics(file, &t.generics, true);
                 if t.unsafety.is_some() {
                     self.diags
                         .error(codes::UNSAFE, span, "`unsafe trait` is not supported");
@@ -719,7 +725,7 @@ impl Builder<'_> {
                 }
             }
             Item::Impl(i) => {
-                self.check_generics(file, &i.generics, false);
+                self.check_generics(file, &i.generics, true);
                 if i.unsafety.is_some() {
                     self.diags
                         .error(codes::UNSAFE, span, "`unsafe impl` is not supported");
@@ -741,6 +747,7 @@ impl Builder<'_> {
                         self_ty: i.self_ty,
                         trait_path: i.trait_.map(|(_, p, _)| p),
                         items: Vec::new(),
+                        generics: Box::new(i.generics),
                     },
                 );
                 for ii in i.items {

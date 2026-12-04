@@ -167,6 +167,9 @@ pub struct ModuleIr {
     /// Component declarations in this source module.
     pub components: Vec<ComponentStructIr>,
     pub plain_structs: Vec<ItemStruct>,
+    /// Inherent `impl` blocks of plain structs and enums; only the typed
+    /// pipeline compiles them.
+    pub plain_impls: Vec<syn::ItemImpl>,
     pub models: Vec<ModelStructIr>,
     pub model_impls: Vec<ModelImplIr>,
     pub composes: Vec<ComposeFnIr>,
@@ -263,9 +266,10 @@ fn is_default_via_new(item: &syn::ItemImpl) -> bool {
         && (segments[0] == "Self" || Some(&segments[0]) == self_name.as_ref())
 }
 
-/// Dynamic modules compile methods only from `#[model] impl` blocks; any other
-/// `impl` would be dropped, so it is rejected with a working rewrite.
-fn unsupported_impl(item: &syn::ItemImpl) -> syn::Error {
+/// The role lowering compiles methods only from `#[model] impl` blocks; any
+/// other `impl` would be dropped, so it is rejected with a working rewrite.
+/// The typed pipeline compiles inherent impls.
+pub fn unsupported_impl(item: &syn::ItemImpl) -> syn::Error {
     let span_source = item.self_ty.as_ref();
     let message = if item.trait_.is_some() {
         "trait implementations are not supported in dynamic modules; \
@@ -405,6 +409,8 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                     reject_model_impl_options(&attribute_arguments(attr))?;
                     validate_model_methods(item_impl)?;
                     module.model_impls.push(parse_model_impl(item_impl)?);
+                } else if item_impl.trait_.is_none() {
+                    module.plain_impls.push(item_impl.clone());
                 } else if !is_default_via_new(item_impl) {
                     return Err(unsupported_impl(item_impl));
                 }

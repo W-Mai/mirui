@@ -454,6 +454,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         let (item, self_ty, args) = self.generic_calls[(id.0 - PENDING) as usize].clone();
         let mut unresolved = false;
+        let self_ty = self_ty.map(|t| self.vars.resolve(&t, &mut unresolved));
         let args: Vec<Ty> = args
             .iter()
             .map(|t| self.vars.resolve(t, &mut unresolved))
@@ -1630,7 +1631,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 );
                 err_expr(span)
             }
-            Ty::Adt(_) => self.trait_comparison(op, l, r, span),
+            Ty::Adt(_) | Ty::Generic(..) => self.trait_comparison(op, l, r, span),
             Ty::Tuple(ts) if !ts.is_empty() && !matches!(op, BinOp::Eq | BinOp::Ne) => {
                 self.tuple_ordering(op, l, r, ts.len(), span)
             }
@@ -1727,7 +1728,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             );
             return err_expr(span);
         };
-        let id = self.cx.instance(item, Some(t.clone()));
+        let id = self.method_instance(item, t.clone());
         let lr = self.autoref(l, false);
         let rr = self.autoref(r, false);
         let call = mk(
@@ -2088,8 +2089,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     err_expr(span)
                 }
             },
-            Ty::Adt(id) => {
-                let adt = self.cx.adt(*id).cloned();
+            Ty::Adt(_) | Ty::Generic(..) => {
+                let adt = self.cx.adt_of(&bt);
                 let Some(adt) = adt else {
                     return err_expr(span);
                 };
@@ -2775,6 +2776,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 let ty = self.locals[id.0 as usize].ty.clone();
                 return mk(ExprKind::Local(id), ty, span);
             }
+            if let Some(e) = self.const_param_expr(&segs[0], span) {
+                return e;
+            }
         }
         match self.resolve_value_path(&p.path, span) {
             Some(target) => self.value_of(target, &p.path, expected, span),
@@ -2828,7 +2832,22 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let owner_seg = &path.segments[pr.consumed - 1];
         let owner_ty = match pr.res {
             Res::Def(id) => match self.cx.def(id).kind {
-                DefKind::Struct | DefKind::Enum => Ty::Adt(id),
+                DefKind::Struct | DefKind::Enum => {
+                    let (module, file, st) = (self.module, self.file, self.self_ty.clone());
+                    if self.cx.is_generic_adt(id) {
+                        self.cx.generic_adt_ty(
+                            id,
+                            owner_seg,
+                            module,
+                            st.as_ref(),
+                            file,
+                            Some(&mut self.vars),
+                            span,
+                        )
+                    } else {
+                        Ty::Adt(id)
+                    }
+                }
                 DefKind::TypeAlias => {
                     let ItemNode::TypeAlias(t) = &self.cx.def(id).node else {
                         return None;
@@ -2940,7 +2959,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     ) -> Option<ValueTarget> {
         let _ = path;
         match &owner {
-            Ty::Adt(id) if self.cx.def(*id).kind == DefKind::Enum => {
+            Ty::Adt(id) | Ty::Generic(id, _) if self.cx.def(*id).kind == DefKind::Enum => {
                 if let Some(v) = self.cx.res.enum_variant(*id, name) {
                     return Some(ValueTarget::Res(Res::Def(v)));
                 }
@@ -3076,13 +3095,17 @@ impl<'c, 'a> FnCx<'c, 'a> {
                             span,
                         )
                     }
-                    DefKind::Struct => self.unit_ctor(Ty::Adt(id), 0, span),
+                    DefKind::Struct => {
+                        let ty = self.adt_ty(id);
+                        self.unit_ctor(ty, 0, span)
+                    }
                     DefKind::Variant => {
                         let parent = def.parent.expect("variant parent");
                         let ItemNode::Variant { index } = def.node else {
                             return err_expr(span);
                         };
-                        self.unit_ctor(Ty::Adt(parent), index, span)
+                        let ty = self.adt_ty(parent);
+                        self.unit_ctor(ty, index, span)
                     }
                     DefKind::RoleFn => {
                         self.error(
@@ -3115,7 +3138,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     },
                     DefKind::Fn => {
                         let sig = self.cx.fn_sig(item, Some(&owner));
-                        let fid = self.cx.instance(item, Some(owner));
+                        let fid = self.method_instance(item, owner);
                         mk(
                             ExprKind::FnPtr(fid),
                             Ty::FnPtr(sig.params, Box::new(sig.ret)),
@@ -3209,10 +3232,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     }
 
     fn unit_ctor(&mut self, ty: Ty, variant: u32, span: Span) -> Expr {
-        let Ty::Adt(id) = ty else {
-            return err_expr(span);
-        };
-        let Some(adt) = self.cx.adt(id).cloned() else {
+        let Some(adt) = self.cx.adt_of(&ty) else {
             return err_expr(span);
         };
         let v = &adt.variants[variant as usize];
@@ -3227,11 +3247,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         mk(
             ExprKind::Adt {
-                ty: Ty::Adt(id),
+                ty: ty.clone(),
                 variant,
                 fields: Vec::new(),
             },
-            Ty::Adt(id),
+            ty,
             span,
         )
     }
@@ -3249,12 +3269,13 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let (ty, variant) = match target {
             ValueTarget::SelfCtor(t) => (t, 0u32),
             ValueTarget::Res(Res::Def(id)) => match self.cx.def(id).kind {
-                DefKind::Struct => (Ty::Adt(id), 0),
+                DefKind::Struct => (self.adt_ty(id), 0),
                 DefKind::Variant => {
                     let ItemNode::Variant { index } = self.cx.def(id).node else {
                         return err_expr(span);
                     };
-                    (Ty::Adt(self.cx.def(id).parent.expect("enum")), index)
+                    let parent = self.cx.def(id).parent.expect("enum");
+                    (self.adt_ty(parent), index)
                 }
                 _ => {
                     self.error(codes::NOT_A_TYPE, span, "expected a struct or variant");
@@ -3268,7 +3289,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
         };
         let fields: Vec<FieldDef> = match &ty {
-            Ty::Adt(id) => match self.cx.adt(*id).cloned() {
+            Ty::Adt(_) | Ty::Generic(..) => match self.cx.adt_of(&ty) {
                 Some(adt) => adt.variants[variant as usize].fields.clone(),
                 None => return err_expr(span),
             },
@@ -3564,12 +3585,16 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         let turbofish = self.turbofish(path);
                         self.call_fn_with(id, None, None, args, turbofish, span)
                     }
-                    DefKind::Struct => self.tuple_ctor(Ty::Adt(id), 0, args, span),
+                    DefKind::Struct => {
+                        let ty = self.adt_ty(id);
+                        self.tuple_ctor(ty, 0, args, span)
+                    }
                     DefKind::Variant => {
                         let ItemNode::Variant { index } = def.node else {
                             return err_expr(span);
                         };
-                        self.tuple_ctor(Ty::Adt(def.parent.expect("enum")), index, args, span)
+                        let ty = self.adt_ty(def.parent.expect("enum"));
+                        self.tuple_ctor(ty, index, args, span)
                     }
                     DefKind::Const | DefKind::Static => {
                         let f = self.value_of(ValueTarget::Res(Res::Def(id)), path, None, span);
@@ -3661,10 +3686,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     }
 
     fn tuple_ctor(&mut self, ty: Ty, variant: u32, args: &[&syn::Expr], span: Span) -> Expr {
-        let Ty::Adt(id) = ty else {
-            return err_expr(span);
-        };
-        let Some(adt) = self.cx.adt(id).cloned() else {
+        let Some(adt) = self.cx.adt_of(&ty) else {
             return err_expr(span);
         };
         let fields = &adt.variants[variant as usize].fields;
@@ -3688,11 +3710,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
             .collect();
         mk(
             ExprKind::Adt {
-                ty: Ty::Adt(id),
+                ty: ty.clone(),
                 variant,
                 fields: vals,
             },
-            Ty::Adt(id),
+            ty,
             span,
         )
     }
@@ -3705,10 +3727,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         Some(
             a.args
                 .iter()
-                .filter_map(|g| match g {
-                    syn::GenericArgument::Type(t) => Some(self.lower_ty(t)),
-                    _ => None,
-                })
+                .filter_map(|g| self.turbofish_arg(g))
                 .collect(),
         )
     }
@@ -3735,26 +3754,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
         turbofish: Option<Vec<Ty>>,
         span: Span,
     ) -> Expr {
-        let generics = self.cx.generic_params(item);
-        let gargs: Vec<Ty> = match turbofish {
-            Some(given) if !generics.is_empty() => {
-                if given.len() != generics.len() {
-                    self.error(
-                        codes::GENERICS,
-                        span,
-                        format!(
-                            "`{}` takes {} type argument(s) but {} were supplied",
-                            self.cx.def(item).name,
-                            generics.len(),
-                            given.len()
-                        ),
-                    );
-                    return err_expr(span);
-                }
-                given
-            }
-            _ => generics.iter().map(|_| self.vars.general()).collect(),
+        let Some(gargs) = self.call_generics(item, turbofish, span) else {
+            return err_expr(span);
         };
+        self.bind_impl_args(item, self_ty.as_ref(), &gargs);
         let sig = self.cx.fn_sig_with(item, self_ty.as_ref(), &gargs);
         let given = args.len() + receiver.is_some() as usize;
         if sig.params.len() != given {
@@ -3912,7 +3915,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             PatKind::Tuple(ps) => ps.iter().any(|p| self.refutable(p)),
             PatKind::Adt { fields, .. } => {
                 let multi = match self.vars.shallow(&pat.ty) {
-                    Ty::Adt(id) => {
+                    Ty::Adt(id) | Ty::Generic(id, _) => {
                         self.cx.def(id).kind == DefKind::Enum && {
                             match &self.cx.def(id).node {
                                 ItemNode::Enum { variants, .. } => variants.len() > 1,

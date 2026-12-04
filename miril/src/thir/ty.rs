@@ -76,6 +76,19 @@ pub enum Ty {
     Ref(bool, Box<Ty>),
     /// A struct or enum defined in the module or the prelude.
     Adt(DefId),
+    /// A generic struct or enum at its generic arguments (types, and
+    /// [`Ty::ConstArg`] for const parameters). Only seen during type
+    /// checking: the output names each instance as an [`Ty::Adt`] of its own.
+    Generic(DefId, Vec<Ty>),
+    /// Generic parameter `i` of the definition being described (generic
+    /// struct and enum fields, `impl<T>` self types); substituted before use.
+    Param(u32),
+    /// Value of a const generic argument.
+    ConstArg(i128),
+    /// `[T; N]` whose length `N` is a const generic parameter or an
+    /// inference variable ([`Ty::Param`] / [`Ty::Infer`]); becomes
+    /// [`Ty::Array`] once the length is known.
+    ArrayParam(Box<Ty>, Box<Ty>),
     Option(Box<Ty>),
     Result(Box<Ty>, Box<Ty>),
     Vec(Box<Ty>),
@@ -121,7 +134,8 @@ impl Ty {
     pub fn contains_infer(&self) -> bool {
         match self {
             Ty::Infer(_) => true,
-            Ty::Tuple(ts) => ts.iter().any(Ty::contains_infer),
+            Ty::Tuple(ts) | Ty::Generic(_, ts) => ts.iter().any(Ty::contains_infer),
+            Ty::ArrayParam(t, n) => t.contains_infer() || n.contains_infer(),
             Ty::FnPtr(ps, r) => ps.iter().any(Ty::contains_infer) || r.contains_infer(),
             Ty::Array(t, _)
             | Ty::Slice(t)
@@ -137,7 +151,8 @@ impl Ty {
     pub fn contains_error(&self) -> bool {
         match self {
             Ty::Error => true,
-            Ty::Tuple(ts) => ts.iter().any(Ty::contains_error),
+            Ty::Tuple(ts) | Ty::Generic(_, ts) => ts.iter().any(Ty::contains_error),
+            Ty::ArrayParam(t, n) => t.contains_error() || n.contains_error(),
             Ty::FnPtr(ps, r) => ps.iter().any(Ty::contains_error) || r.contains_error(),
             Ty::Array(t, _)
             | Ty::Slice(t)
@@ -179,6 +194,19 @@ impl fmt::Display for Ty {
             Ty::Slice(t) => write!(f, "[{t}]"),
             Ty::Ref(m, t) => write!(f, "&{}{t}", if *m { "mut " } else { "" }),
             Ty::Adt(id) => write!(f, "adt#{}", id.0),
+            Ty::Generic(id, args) => {
+                write!(f, "adt#{}<", id.0)?;
+                for (i, t) in args.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{t}")?;
+                }
+                write!(f, ">")
+            }
+            Ty::Param(i) => write!(f, "param#{i}"),
+            Ty::ConstArg(n) => write!(f, "{n}"),
+            Ty::ArrayParam(t, n) => write!(f, "[{t}; {n}]"),
             Ty::Option(t) => write!(f, "Option<{t}>"),
             Ty::Result(a, b) => write!(f, "Result<{a}, {b}>"),
             Ty::Vec(t) => write!(f, "Vec<{t}>"),

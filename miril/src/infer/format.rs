@@ -498,7 +498,7 @@ impl FnCx<'_, '_> {
         let o = self.fresh_ident("dbgout");
         let v = self.fresh_ident("dbgval");
         let body: syn::Expr = match &t {
-            Ty::Adt(_) => {
+            Ty::Adt(_) | Ty::Generic(..) => {
                 if self.cx.trait_item(&t, "fmt_debug").is_none() {
                     let shown = self.show(&t);
                     self.error(

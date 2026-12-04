@@ -156,7 +156,7 @@ fn multiple_errors_are_all_reported_with_location() {
 #[test]
 fn rejected_constructs_have_codes_and_help() {
     let cases: &[(&str, Code)] = &[
-        ("pub struct S<T> { x: T }", codes::GENERICS),
+        ("pub type A<T> = Option<T>;", codes::GENERICS),
         ("pub struct S<'a> { x: &'a i32 }", codes::REF_IN_STRUCT),
         ("pub fn f(x: &dyn Fn()) {}", codes::DYN_TRAIT),
         ("pub fn f() -> impl Fn() { || {} }", codes::IMPL_TRAIT),
@@ -467,8 +467,9 @@ fn exhaustive_matches_pass() {
 
 #[test]
 fn rejected_generics_do_not_cascade() {
-    let (codes, text) =
-        errs("pub struct G<T> { a: T } pub struct S<const N: usize> { a: [i32; N] }");
+    let (codes, text) = errs(
+        "pub type G<T> = Option<T>; pub type S<const N: usize> = [i32; N]; pub fn f(x: G<i32>, y: S<2>) {}",
+    );
     assert_eq!(codes, [codes::GENERICS, codes::GENERICS], "{text}");
 }
 

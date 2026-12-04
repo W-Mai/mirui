@@ -119,11 +119,11 @@ impl FnCx<'_, '_> {
                     other
                         if !matches!(other, Ty::Ref(..))
                             && self.cx.is_copy(other)
-                            && !matches!(other, Ty::Adt(_)) =>
+                            && !matches!(other, Ty::Adt(_) | Ty::Generic(..)) =>
                     {
                         return cur;
                     }
-                    Ty::Adt(_)
+                    Ty::Adt(_) | Ty::Generic(..)
                         if self.cx.is_copy(&t) && self.cx.trait_item(&t, "clone").is_none() =>
                     {
                         return cur;

@@ -110,7 +110,12 @@ impl<'a> Layout<'a> {
                 }
             }
             Ty::Extern(e) => self.desc_slots(e.desc, d)?,
-            Ty::Infer(_) | Ty::Error => {
+            Ty::Infer(_)
+            | Ty::Error
+            | Ty::Generic(..)
+            | Ty::Param(_)
+            | Ty::ConstArg(_)
+            | Ty::ArrayParam(..) => {
                 return Err(format!("type `{ty}` reached code generation"));
             }
         })

@@ -64,9 +64,6 @@ pub fn expand(
         Target::Struct(s) => &s.generics,
         Target::Enum(e) => &e.generics,
     };
-    if !generics.params.is_empty() {
-        return Vec::new();
-    }
     let mut items = Vec::new();
     for (name, span, at) in derive_paths(attrs, file) {
         let tokens = match name.as_str() {
@@ -91,7 +88,7 @@ pub fn expand(
         if let Some(tokens) = tokens {
             // Diagnostics inside the generated impl point at the derive.
             match syn::parse2::<Item>(respan(tokens, at)) {
-                Ok(item) => items.push(item),
+                Ok(item) => items.push(with_generics(item, generics)),
                 Err(err) => diags.error(
                     codes::MACRO_EXPANSION,
                     span,
@@ -101,6 +98,40 @@ pub fn expand(
         }
     }
     items
+}
+
+/// The derived impl of a generic type is generic over the same parameters:
+/// `impl<T: Bound> Trait for Name<T>`.
+fn with_generics(item: Item, generics: &syn::Generics) -> Item {
+    let Item::Impl(mut imp) = item else {
+        return item;
+    };
+    if generics.params.is_empty() {
+        return Item::Impl(imp);
+    }
+    let mut params = generics.clone();
+    for p in params.params.iter_mut() {
+        match p {
+            syn::GenericParam::Type(t) => {
+                t.eq_token = None;
+                t.default = None;
+            }
+            syn::GenericParam::Const(c) => {
+                c.eq_token = None;
+                c.default = None;
+            }
+            syn::GenericParam::Lifetime(_) => {}
+        }
+    }
+    let (_, ty_generics, _) = generics.split_for_impl();
+    if let syn::Type::Path(p) = imp.self_ty.as_mut()
+        && let Some(last) = p.path.segments.last_mut()
+        && let Ok(args) = syn::parse2::<syn::AngleBracketedGenericArguments>(quote!(#ty_generics))
+    {
+        last.arguments = syn::PathArguments::AngleBracketed(args);
+    }
+    imp.generics = params;
+    Item::Impl(imp)
 }
 
 fn respan(tokens: TokenStream, span: proc_macro2::Span) -> TokenStream {

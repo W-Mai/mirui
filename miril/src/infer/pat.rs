@@ -515,12 +515,13 @@ impl FnCx<'_, '_> {
         let (ty, variant) = match target {
             ValueTarget::SelfCtor(t) => (t, 0),
             ValueTarget::Res(Res::Def(id)) => match self.cx.def(id).kind {
-                DefKind::Struct => (Ty::Adt(id), 0),
+                DefKind::Struct => (self.adt_ty(id), 0),
                 DefKind::Variant => {
                     let ItemNode::Variant { index } = self.cx.def(id).node else {
                         return wild(expected);
                     };
-                    (Ty::Adt(self.cx.def(id).parent.expect("enum")), index)
+                    let parent = self.cx.def(id).parent.expect("enum");
+                    (self.adt_ty(parent), index)
                 }
                 DefKind::Const => {
                     let Some((cty, value)) = self.cx.const_value(id) else {
@@ -570,7 +571,7 @@ impl FnCx<'_, '_> {
             return wild(expected);
         }
         let fields: Vec<FieldDef> = match &ty {
-            Ty::Adt(id) => match self.cx.adt(*id).cloned() {
+            Ty::Adt(_) | Ty::Generic(..) => match self.cx.adt_of(&ty) {
                 Some(a) => a.variants[variant as usize].fields.clone(),
                 None => return wild(expected),
             },

@@ -251,6 +251,10 @@ impl Lowerer {
             self.enums.insert(enum_name, empty);
         }
         for (idx, (prefix, item_enum)) in program.enums.iter().enumerate() {
+            // Generic enums exist only as typed-pipeline instances.
+            if !item_enum.generics.params.is_empty() {
+                continue;
+            }
             let type_id = idx as u16;
             let enum_name = item_enum.ident.to_string();
             let mut variants = BTreeMap::new();
@@ -1616,27 +1620,51 @@ pub fn lower_program_with_extensions(
     if let Some(number) = &program.wide_number {
         return Err(number.error());
     }
+    if let Some((prefix, item)) = program.plain_impls.first() {
+        let error = miril::module::unsupported_impl(item);
+        return Err(CompileError::Parse {
+            file: source_file(program, prefix),
+            message: error.to_string(),
+        }
+        .at(error.span(), ""));
+    }
     Lowerer::new(extensions).lower_program(program)
+}
+
+fn source_file(program: &ProgramIr, prefix: &str) -> String {
+    if prefix.is_empty() {
+        program.files.first().cloned().unwrap_or_default()
+    } else {
+        format!("{}.rs", prefix.replace("::", "/"))
+    }
 }
 
 /// Generic functions and lifetime parameters need the typed pipeline,
 /// which monomorphizes them.
 fn reject_generic_helpers(program: &ProgramIr) -> Result<(), CompileError> {
     use syn::spanned::Spanned;
-    for (prefix, f) in &program.helper_fns {
-        if f.sig.generics.params.is_empty() {
+    let fns = program
+        .helper_fns
+        .iter()
+        .map(|(prefix, f)| (prefix, &f.sig.generics));
+    let structs = program
+        .plain_structs
+        .iter()
+        .map(|(prefix, s)| (prefix, &s.generics));
+    let enums = program
+        .enums
+        .iter()
+        .map(|(prefix, e)| (prefix, &e.generics));
+    for (prefix, generics) in fns.chain(structs).chain(enums) {
+        if generics.params.is_empty() {
             continue;
         }
-        let start = f.sig.generics.params.span().start();
-        let file = if prefix.is_empty() {
-            program.files.first().cloned().unwrap_or_default()
-        } else {
-            format!("{}.rs", prefix.replace("::", "/"))
-        };
+        let start = generics.params.span().start();
+        let file = source_file(program, prefix);
         return Err(CompileError::Denylist {
             file: format!("{file}:{}:{}", start.line, start.column + 1),
             feature: "generic type parameter",
-            guidance: "generic functions are compiled by the typed pipeline (`--new-pipeline`)",
+            guidance: "generic functions and types are compiled by the typed pipeline (`--new-pipeline`)",
         });
     }
     Ok(())

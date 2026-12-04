@@ -218,7 +218,7 @@ impl FnCx<'_, '_> {
 
     fn adt_ctor(&mut self, ty: &Ty, variant: u32) -> Ctor {
         match ty {
-            Ty::Adt(id) => match self.cx.adt(*id) {
+            Ty::Adt(_) | Ty::Generic(..) => match self.cx.adt_of(ty) {
                 Some(a) if a.kind == AdtKind::Enum => Ctor::Variant(variant),
                 _ => Ctor::Single,
             },
@@ -238,8 +238,8 @@ impl FnCx<'_, '_> {
             Ty::Bool => Some(vec![Ctor::Variant(0), Ctor::Variant(1)]),
             Ty::Unit | Ty::Tuple(_) | Ty::Ref(..) => Some(vec![Ctor::Single]),
             Ty::Option(_) | Ty::Result(..) => Some(vec![Ctor::Variant(0), Ctor::Variant(1)]),
-            Ty::Adt(id) => {
-                let a = self.cx.adt(*id)?;
+            Ty::Adt(_) | Ty::Generic(..) => {
+                let a = self.cx.adt_of(ty)?;
                 Some(match a.kind {
                     AdtKind::Enum => (0..a.variants.len() as u32).map(Ctor::Variant).collect(),
                     _ => vec![Ctor::Single],
@@ -299,13 +299,14 @@ impl FnCx<'_, '_> {
             (Ty::Option(t), Ctor::Variant(1)) => vec![t.as_ref().clone()],
             (Ty::Result(t, _), Ctor::Variant(0)) => vec![t.as_ref().clone()],
             (Ty::Result(_, e), Ctor::Variant(1)) => vec![e.as_ref().clone()],
-            (Ty::Adt(id), c) => {
+            (Ty::Adt(_) | Ty::Generic(..), c) => {
                 let v = match c {
                     Ctor::Variant(v) => *v as usize,
                     _ => 0,
                 };
                 self.cx
-                    .adt(*id)
+                    .adt_of(ty)
+                    .as_ref()
                     .and_then(|a| a.variants.get(v))
                     .map(|v| v.fields.iter().map(|f| f.ty.clone()).collect())
                     .unwrap_or_default()
@@ -456,8 +457,8 @@ impl FnCx<'_, '_> {
                 }
                 format!("[{}]", parts.join(", "))
             }
-            (Ty::Adt(id), c) => {
-                let Some(a) = self.cx.adt(*id).cloned() else {
+            (Ty::Adt(_) | Ty::Generic(..), c) => {
+                let Some(a) = self.cx.adt_of(&ty) else {
                     return "_".into();
                 };
                 let v = match c {

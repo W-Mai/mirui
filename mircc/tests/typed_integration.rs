@@ -340,3 +340,136 @@ mod model_init {
         assert_eq!(dual.same_text("out"), "22");
     }
 }
+
+mod generic_types {
+    use super::{Compiler, Dual};
+
+    crate::dual_module!(module {
+        struct Pair<T> {
+            a: T,
+            b: T,
+        }
+
+        impl<T> Pair<T> {
+            fn new(a: T, b: T) -> Self {
+                Pair { a, b }
+            }
+        }
+
+        impl<T: Copy + PartialOrd> Pair<T> {
+            fn max(&self) -> T {
+                if self.a > self.b { self.a } else { self.b }
+            }
+            fn swap(&mut self) {
+                let t = self.a;
+                self.a = self.b;
+                self.b = t;
+            }
+        }
+
+        enum Slot<T> {
+            Empty,
+            Full(T),
+        }
+
+        impl<T: Copy> Slot<T> {
+            fn or(&self, d: T) -> T {
+                match self {
+                    Slot::Empty => d,
+                    Slot::Full(x) => *x,
+                }
+            }
+        }
+
+        fn above<T>(xs: &[T], t: T) -> i32
+        where
+            T: Copy + PartialOrd,
+        {
+            let mut n = 0;
+            for &x in xs {
+                if x > t {
+                    n += 1;
+                }
+            }
+            n
+        }
+
+        fn sum_n<const N: usize>(xs: [i32; N]) -> i32 {
+            let mut s = 0;
+            let mut i = 0;
+            while i < N {
+                s += xs[i];
+                i += 1;
+            }
+            s * N as i32
+        }
+
+        struct Grid<const W: usize> {
+            cells: [u8; W],
+        }
+
+        impl<const W: usize> Grid<W> {
+            fn filled(v: u8) -> Self {
+                Grid { cells: [v; W] }
+            }
+            fn width(&self) -> usize {
+                W
+            }
+        }
+
+        #[model(export)]
+        pub struct P {
+            #[observe]
+            pub v: i32,
+        }
+
+        #[model]
+        impl P {
+            pub fn new() -> Self {
+                Self { v: 0 }
+            }
+            pub fn run(&mut self) {
+                let mut p = Pair::new(3, 9);
+                p.swap();
+                let q = Pair::<u8>::new(4, 2);
+                let nested = Pair::new(Pair::new(1i16, 2), Pair::new(5, 0));
+                let slots = [Slot::Full(4u8), Slot::Empty];
+                let g = Grid::<4>::filled(2);
+                let a = p.max() + p.a + q.max() as i32;
+                let b = (nested.a.max() + nested.b.max()) as i32;
+                let c = (slots[0].or(1) + slots[1].or(2)) as i32 + above(&[1.5, 3.0, 4.5], 2.0);
+                let d = sum_n([1, 2, 3]) + (g.width() as i32) * (g.cells[3] as i32);
+                self.v = self.v * 1000 + a * 100 + b * 10 + c + d;
+            }
+        }
+
+        #[compose(export)]
+        pub fn panel(m: model!(P)) -> Entity {
+            ui! {
+                Column {
+                    Text (id: "out", capacity: 32, "{}", m.v())
+                    Button (id: "go", "go") on Tap { m.run(); }
+                }
+            }
+        }
+    });
+
+    #[test]
+    fn generic_types_are_monomorphized() {
+        let compiler = Compiler::new().with_new_pipeline();
+        let mut dual = Dual::with_compiler(
+            &compiler,
+            module::SOURCE,
+            "panel",
+            (160, 80),
+            |app, root| {
+                let model = app.add_model(module::P::new()).finish();
+                app.compose(root, module::panel(model));
+            },
+        );
+        dual.tap("go");
+        assert_eq!(dual.same_text("out"), "2304");
+        dual.tap("go");
+        assert_eq!(dual.same_text("out"), "2306304");
+    }
+}

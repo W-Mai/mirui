@@ -36,7 +36,8 @@ impl Vars {
         self.fresh(VarState::Float)
     }
 
-    /// Resolve the outermost variable chain.
+    /// Resolve the outermost variable chain; an array whose length
+    /// variable is known becomes a plain [`Ty::Array`].
     pub fn shallow(&self, ty: &Ty) -> Ty {
         let mut cur = ty.clone();
         while let Ty::Infer(v) = cur {
@@ -44,6 +45,12 @@ impl Vars {
                 VarState::Bound(b) => cur = b.clone(),
                 _ => return cur,
             }
+        }
+        if let Ty::ArrayParam(elem, n) = &cur
+            && let Ty::ConstArg(n) = self.shallow(n)
+            && let Ok(n) = u32::try_from(n)
+        {
+            return Ty::Array(elem.clone(), n);
         }
         cur
     }
@@ -83,6 +90,20 @@ impl Vars {
                 }
             },
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.resolve(t, unresolved)).collect()),
+            Ty::Generic(id, ts) => Ty::Generic(
+                *id,
+                ts.iter().map(|t| self.resolve(t, unresolved)).collect(),
+            ),
+            Ty::ArrayParam(t, n) => {
+                let elem = self.resolve(t, unresolved);
+                match self.resolve(n, unresolved) {
+                    Ty::ConstArg(n) => match u32::try_from(n) {
+                        Ok(n) => Ty::Array(Box::new(elem), n),
+                        Err(_) => Ty::Error,
+                    },
+                    _ => Ty::Error,
+                }
+            }
             Ty::Array(t, n) => Ty::Array(Box::new(self.resolve(t, unresolved)), *n),
             Ty::Slice(t) => Ty::Slice(Box::new(self.resolve(t, unresolved))),
             Ty::Ref(m, t) => Ty::Ref(*m, Box::new(self.resolve(t, unresolved))),
@@ -104,7 +125,8 @@ impl Vars {
     fn occurs(&self, v: TyVar, ty: &Ty) -> bool {
         match self.shallow(ty) {
             Ty::Infer(w) => v == w,
-            Ty::Tuple(ts) => ts.iter().any(|t| self.occurs(v, t)),
+            Ty::Tuple(ts) | Ty::Generic(_, ts) => ts.iter().any(|t| self.occurs(v, t)),
+            Ty::ArrayParam(t, n) => self.occurs(v, &t) || self.occurs(v, &n),
             Ty::FnPtr(ps, r) => ps.iter().any(|t| self.occurs(v, t)) || self.occurs(v, &r),
             Ty::Array(t, _)
             | Ty::Slice(t)
@@ -170,6 +192,15 @@ impl Vars {
                 x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| self.unify(p, q))
             }
             (Ty::Array(x, n), Ty::Array(y, m)) => n == m && self.unify(x, y),
+            (Ty::Generic(d1, x), Ty::Generic(d2, y)) => {
+                d1 == d2
+                    && x.len() == y.len()
+                    && x.iter().zip(y.iter()).all(|(p, q)| self.unify(p, q))
+            }
+            (Ty::ArrayParam(x, n), Ty::Array(y, m)) | (Ty::Array(y, m), Ty::ArrayParam(x, n)) => {
+                self.unify(n, &Ty::ConstArg(i128::from(*m))) && self.unify(x, y)
+            }
+            (Ty::ArrayParam(x, n), Ty::ArrayParam(y, m)) => self.unify(n, m) && self.unify(x, y),
             (Ty::Slice(x), Ty::Slice(y))
             | (Ty::Option(x), Ty::Option(y))
             | (Ty::Vec(x), Ty::Vec(y)) => self.unify(x, y),

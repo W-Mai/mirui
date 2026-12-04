@@ -239,9 +239,9 @@ impl Interp<'_, '_> {
                         value: Some(Box::new(self.to_const(items.first()?, t)?)),
                     }
                 }
-                Ty::Adt(id) => {
+                Ty::Adt(_) | Ty::Generic(..) => {
                     let variant = tag.unwrap_or(0);
-                    let def = self.cx.adt_def(*id)?;
+                    let def = self.cx.adt_def_of(ty)?;
                     let fields = &def.variants.get(variant as usize)?.fields;
                     ConstValue::Adt {
                         variant,
@@ -498,7 +498,7 @@ impl Interp<'_, '_> {
                 for f in fields {
                     v.push(self.expr(f)?);
                 }
-                let is_enum = matches!(ty, Ty::Adt(id) if self.cx.adt_def(*id).is_some_and(|d| d.kind == AdtKind::Enum));
+                let is_enum = matches!(ty, Ty::Adt(id) | Ty::Generic(id, _) if self.cx.adt_def(*id).is_some_and(|d| d.kind == AdtKind::Enum));
                 Val::Agg(if is_enum { Some(*variant) } else { None }, v)
             }
             ExprKind::LangVariant { variant, value } => {
@@ -953,7 +953,7 @@ impl Interp<'_, '_> {
             Val::Agg(Some(tag), _) => {
                 // Fieldless enum → its discriminant.
                 let disc = match from {
-                    Ty::Adt(id) => self
+                    Ty::Adt(id) | Ty::Generic(id, _) => self
                         .cx
                         .adt_def(*id)
                         .and_then(|d| d.variants.get(tag as usize).map(|v| v.discriminant))
