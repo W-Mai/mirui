@@ -21,6 +21,7 @@ pub mod format;
 mod frames;
 mod handles;
 pub mod heap;
+pub mod lang;
 pub mod linker;
 pub mod model;
 pub mod native;

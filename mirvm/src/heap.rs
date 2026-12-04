@@ -143,6 +143,27 @@ impl Heap {
         Ok((object.len, object.elem_slots, object.owns))
     }
 
+    /// Element slots the vector's buffer holds without growing.
+    pub fn capacity(&self, owner: ModuleId, handle: Val) -> Result<usize, TrapCode> {
+        Ok(self.objects[self.index_of(owner, handle)?].data.capacity())
+    }
+
+    /// Give an empty vector made without an element width the width of its
+    /// first element.
+    pub fn bind_elem_slots(
+        &mut self,
+        owner: ModuleId,
+        handle: Val,
+        elem_slots: u16,
+    ) -> Result<(), TrapCode> {
+        let idx = self.index_of(owner, handle)?;
+        let object = &mut self.objects[idx];
+        if object.len == 0 && object.elem_slots == 0 {
+            object.elem_slots = elem_slots;
+        }
+        Ok(())
+    }
+
     /// Whether `handle` names a live vector of `owner` whose elements it owns.
     pub fn owns_elements(&self, owner: ModuleId, handle: Val) -> bool {
         self.index_of(owner, handle)

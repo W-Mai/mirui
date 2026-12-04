@@ -488,6 +488,18 @@ impl NativeRegistry {
         use alloc::string::ToString;
         let mut bases = Vec::with_capacity(dependencies.len());
         for dep in dependencies {
+            if dep.namespace == crate::lang::NAMESPACE {
+                // The VM's own namespace: always present, never registered.
+                if dep.fingerprint != 0 || dep.version != 0 {
+                    return Err(NativeLinkError::FingerprintMismatch {
+                        namespace: dep.namespace.to_string(),
+                        expected: dep.fingerprint,
+                        found: 0,
+                    });
+                }
+                bases.push((crate::lang::LINK_BIT, crate::lang::INTRINSICS.len() as u32));
+                continue;
+            }
             let reg = self
                 .registered
                 .iter()

@@ -1404,7 +1404,7 @@ impl VmRuntime {
 
     /// Fail with [`VmError::ResourceLimitExceeded`] when replacing `removed`
     /// bytes by `added` bytes would exceed the module's string budget.
-    fn check_string_budget(
+    pub(crate) fn check_string_budget(
         &self,
         owner_module: ModuleId,
         removed: usize,
@@ -1884,6 +1884,13 @@ impl VmRuntime {
             self.native_links.push((module_id, links));
         }
         old
+    }
+
+    /// The `lang` intrinsic a native import of the module links to.
+    pub(crate) fn lang_intrinsic(&self, module_id: ModuleId, index: u16) -> Option<u32> {
+        let (_, links) = self.native_links.iter().find(|(id, _)| *id == module_id)?;
+        let link = *links.get(usize::from(index))?;
+        (link & crate::lang::LINK_BIT != 0).then_some(link & !crate::lang::LINK_BIT)
     }
 
     pub(crate) fn native_thunk(

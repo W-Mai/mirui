@@ -1390,6 +1390,23 @@ fn exec_function_inner(
                     .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
                 let params = usize::from(import.param_slots);
                 let rets = usize::from(import.ret_slots);
+                if let Some(id) = rt.lang_intrinsic(module_id, inst.imm) {
+                    let start = frame.take(params)?;
+                    let call = crate::lang::Call {
+                        id,
+                        start,
+                        params,
+                        rets,
+                    };
+                    let live_end = frame.stack_base;
+                    if let Err(code) =
+                        crate::lang::run(rt, view, module_id, scoped, base, live_end, call)
+                    {
+                        trap!(code);
+                    }
+                    frame.reserve(rets)?;
+                    continue;
+                }
                 let Some(thunk) = rt.native_thunk(module_id, inst.imm) else {
                     trap!(TrapCode::Native(crate::native::Trap::Unlinked));
                 };
@@ -2234,7 +2251,7 @@ fn exec_numeric(slots: &mut [Val], frame: &mut Frame, inst: Inst) -> Result<(), 
 
 /// Read slot `extra` past a reference. `live_end` bounds stack references to
 /// the locals of the running frame and its callers.
-fn ref_read(
+pub(crate) fn ref_read(
     rt: &VmRuntime,
     view: ModuleView<'_>,
     module_id: ModuleId,
@@ -2263,7 +2280,7 @@ fn ref_read(
 
 /// Write through a reference; `false` when the target is read-only or out of
 /// range.
-fn ref_write(
+pub(crate) fn ref_write(
     rt: &mut VmRuntime,
     module_id: ModuleId,
     frame_base: usize,
