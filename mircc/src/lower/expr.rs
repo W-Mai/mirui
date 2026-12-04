@@ -1131,12 +1131,18 @@ impl<'a> FnCompiler<'a> {
 
         let mut constructor = name.rsplit("::");
         match (constructor.next(), constructor.next()) {
-            (Some("preset"), Some("Tween" | "Spring")) if call.args.len() == 3 => {
+            (Some("preset"), Some(kind @ ("Tween" | "Spring"))) if call.args.len() == 3 => {
+                let kind = if kind == "Tween" {
+                    ExprTy::Tween
+                } else {
+                    ExprTy::Spring
+                };
                 return self.compile_motion(
                     &call.args[2],
                     &call.args[0],
                     &call.args[1],
                     PlayMode::Once.operand(),
+                    kind,
                 );
             }
             (Some("ease_to"), Some("Tween")) if call.args.len() == 3 => {
@@ -1147,6 +1153,7 @@ impl<'a> FnCompiler<'a> {
                     &call.args[0],
                     &call.args[1],
                     PlayMode::Once.operand(),
+                    ExprTy::Tween,
                 );
             }
             (Some("new"), Some("Tween")) => {
@@ -1181,7 +1188,13 @@ impl<'a> FnCompiler<'a> {
                         detail: "expected a Tween PlayMode variant".into(),
                     });
                 };
-                return self.compile_motion(&config, &call.args[0], &call.args[1], mode);
+                return self.compile_motion(
+                    &config,
+                    &call.args[0],
+                    &call.args[1],
+                    mode,
+                    ExprTy::Tween,
+                );
             }
             _ => {}
         }
@@ -1438,13 +1451,14 @@ impl<'a> FnCompiler<'a> {
         from: &Expr,
         to: &Expr,
         mode: u8,
+        kind: ExprTy,
     ) -> Result<ExprTy, CompileError> {
         self.compile_motion_endpoints(from, to)?;
         if self.compile_expr_as_val(transition)? != ExprTy::Transition {
             return Err(super::const_eval::invalid_transition());
         }
         self.emit(Inst::new(Op::MotionFromTransition, mode, 0));
-        Ok(ExprTy::Motion)
+        Ok(kind)
     }
 
     fn compile_motion_endpoints(&mut self, from: &Expr, to: &Expr) -> Result<(), CompileError> {
@@ -1717,8 +1731,21 @@ impl<'a> FnCompiler<'a> {
                 self.patch_jump(jmp_keep, keep_pc);
                 Ok(def_ty)
             }
-            "into" if rty == ExprTy::Motion && mc.args.is_empty() => Ok(ExprTy::Motion),
-            "looping" | "ping_pong" | "repeat" if rty == ExprTy::Motion && mc.args.is_empty() => {
+            "into"
+                if matches!(rty, ExprTy::Motion | ExprTy::Tween | ExprTy::Spring)
+                    && mc.args.is_empty() =>
+            {
+                Ok(ExprTy::Motion)
+            }
+            "looping" | "ping_pong" | "repeat"
+                if mc.args.is_empty()
+                    && rty
+                        == if mname == "repeat" {
+                            ExprTy::Spring
+                        } else {
+                            ExprTy::Tween
+                        } =>
+            {
                 let mode = match mname.as_str() {
                     "ping_pong" => PlayMode::PingPong,
                     "looping" => PlayMode::Loop,
@@ -1727,7 +1754,7 @@ impl<'a> FnCompiler<'a> {
                 }
                 .operand();
                 self.emit(Inst::new(Op::MotionSetMode, mode, 0));
-                Ok(ExprTy::Motion)
+                Ok(rty)
             }
             "as_str" if rty == ExprTy::Str && mc.args.is_empty() => Ok(ExprTy::Str),
             "to_string" | "to_owned" | "into_owned" | "clone" | "into"

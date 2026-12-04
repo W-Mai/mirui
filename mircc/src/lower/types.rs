@@ -19,6 +19,10 @@ use crate::error::CompileError;
 pub(super) enum ExprTy {
     Transition,
     Motion,
+    /// A `Tween` value that has not been converted into `Motion`.
+    Tween,
+    /// A `Spring` value that has not been converted into `Motion`.
+    Spring,
     StyleSheet,
     Transform,
     Transform3D,
