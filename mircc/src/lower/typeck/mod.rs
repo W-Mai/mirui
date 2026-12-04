@@ -406,15 +406,22 @@ fn collect(program: &ProgramIr) -> Items {
     items
 }
 
-pub(super) fn check_program(program: &ProgramIr) -> Result<(), CompileError> {
+/// Check every item the role lowering compiles. With `typed`, constants and
+/// plain functions were already checked by the typed front end.
+pub(super) fn check_program(program: &ProgramIr, typed: bool) -> Result<(), CompileError> {
     let items = collect(program);
-    for (module, item) in &program.consts {
+    let (consts, helper_fns) = if typed {
+        (&[][..], &[][..])
+    } else {
+        (&program.consts[..], &program.helper_fns[..])
+    };
+    for (module, item) in consts {
         let mut checker = Checker::new(&items, module);
         let ty = checker.written(&item.ty);
         checker.expect(&item.expr, &ty)?;
         checker.finish()?;
     }
-    for (module, item) in &program.helper_fns {
+    for (module, item) in helper_fns {
         let mut checker = Checker::new(&items, module);
         for input in &item.sig.inputs {
             if let FnArg::Typed(typed) = input {

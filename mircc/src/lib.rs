@@ -44,8 +44,6 @@ pub struct CompileOutput {
     pub bind_rs: String,
     /// Structural summary of compiled models, composes, functions, and blueprints.
     pub summary: CompiledSummary,
-    #[doc(hidden)]
-    pub new_pipeline: Option<new_pipeline::NewPipelineOutput>,
 }
 
 /// Reusable, chainable compiler configuration for mirui dynamic Rust modules.
@@ -98,9 +96,9 @@ impl Compiler {
         mirui_schema::api::SliceCatalog(&self.native_apis)
     }
 
-    /// Also compile plain functions, impl methods and const / static items
-    /// through the typed front end and slot-model code generator; its
-    /// diagnostics then gate compilation.
+    /// Compile plain functions and const / static items through the typed
+    /// front end and slot-model code generator, inside the same module;
+    /// its diagnostics then gate compilation.
     #[doc(hidden)]
     pub fn with_new_pipeline(mut self) -> Self {
         self.new_pipeline = true;
@@ -117,18 +115,6 @@ impl Compiler {
         new_pipeline::check(&new_pipeline::Input::File(path.as_ref()), &apis)
     }
 
-    fn run_new_pipeline(
-        &self,
-        input: new_pipeline::Input<'_>,
-        name: &str,
-    ) -> Result<Option<new_pipeline::NewPipelineOutput>, CompileError> {
-        if !self.new_pipeline {
-            return Ok(None);
-        }
-        let apis = new_pipeline::catalog_apis(&self.native_apis);
-        new_pipeline::compile(&input, name, &apis).map(Some)
-    }
-
     /// Register multiple host plugin [`ExtensionSchema`] descriptors.
     pub fn with_extensions<I>(mut self, extensions: I) -> Self
     where
@@ -142,16 +128,14 @@ impl Compiler {
     pub fn compile_str(&self, source: &str) -> Result<CompileOutput, CompileError> {
         let name = self.module_name.as_deref().unwrap_or("module");
         let program = graph::load_program_str(name, source)?;
-        let mut out = self.finish_compile(&program)?;
         let empty = BTreeMap::new();
-        out.new_pipeline = self.run_new_pipeline(
+        self.finish_compile(
+            &program,
             new_pipeline::Input::Virtual {
                 root: source,
                 submodules: &empty,
             },
-            name,
-        )?;
-        Ok(out)
+        )
     }
 
     /// Compile a root `.rs` file (resolving `mod sub;` files on disk) into `MRVM` + `.bind.rs`.
@@ -160,10 +144,7 @@ impl Compiler {
         if let Some(name) = &self.module_name {
             program.root_name = name.clone();
         }
-        let mut out = self.finish_compile(&program)?;
-        out.new_pipeline =
-            self.run_new_pipeline(new_pipeline::Input::File(path.as_ref()), &program.root_name)?;
-        Ok(out)
+        self.finish_compile(&program, new_pipeline::Input::File(path.as_ref()))
     }
 
     /// Compile an in-memory multi-file module graph (`rs <-> rs`) into `MRVM` + `.bind.rs`.
@@ -174,15 +155,13 @@ impl Compiler {
     ) -> Result<CompileOutput, CompileError> {
         let name = self.module_name.as_deref().unwrap_or("module");
         let program = graph::load_program_virtual(name, root_source, submodules)?;
-        let mut out = self.finish_compile(&program)?;
-        out.new_pipeline = self.run_new_pipeline(
+        self.finish_compile(
+            &program,
             new_pipeline::Input::Virtual {
                 root: root_source,
                 submodules,
             },
-            name,
-        )?;
-        Ok(out)
+        )
     }
 
     /// Parse, verify subset compliance, and check a source string without writing files.
@@ -197,14 +176,31 @@ impl Compiler {
         Ok(out.summary)
     }
 
-    fn finish_compile(&self, program: &graph::ProgramIr) -> Result<CompileOutput, CompileError> {
-        let lowered = lower::lower_program_with_extensions(program, &self.extensions)?;
+    fn finish_compile(
+        &self,
+        program: &graph::ProgramIr,
+        input: new_pipeline::Input<'_>,
+    ) -> Result<CompileOutput, CompileError> {
+        let lowered = if self.new_pipeline {
+            let apis = new_pipeline::catalog_apis(&self.native_apis);
+            let typed = new_pipeline::program(&input, &apis)?;
+            let module = new_pipeline::codegen(&typed, &apis)?;
+            lower::lower_program_typed(
+                program,
+                &self.extensions,
+                lower::Typed {
+                    program: &typed,
+                    module: &module,
+                },
+            )?
+        } else {
+            lower::lower_program_with_extensions(program, &self.extensions)?
+        };
         let bind_rs = bindgen::generate_bind_rs(&lowered.summary);
         Ok(CompileOutput {
             mrvm_bytes: lowered.mrvm_bytes,
             bind_rs,
             summary: lowered.summary,
-            new_pipeline: None,
         })
     }
 }

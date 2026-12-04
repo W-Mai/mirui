@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use mircc::new_pipeline::{self, Input};
+use mircc::Compiler;
 
 #[test]
 fn new_pipeline_over_fixtures() {
@@ -17,14 +17,14 @@ fn new_pipeline_over_fixtures() {
         .filter(|p| p.extension().is_some_and(|x| x == "rs"))
         .collect();
     paths.sort();
-    let apis = new_pipeline::catalog_apis(&[]);
+    let compiler = Compiler::new().with_new_pipeline();
     let mut passed = 0;
     for path in &paths {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        match new_pipeline::compile(&Input::File(path), "fixture", &apis) {
+        match compiler.compile_file(path) {
             Ok(out) => {
                 passed += 1;
-                println!("pass {name} ({} fns)", out.functions.len());
+                println!("pass {name} ({} fns)", out.summary.function_count);
             }
             Err(err) => {
                 let text = err.to_string();

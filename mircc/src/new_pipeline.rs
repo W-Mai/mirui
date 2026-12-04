@@ -12,19 +12,9 @@ use miril::hir::{FsLoader, SourceLoader, VirtualLoader};
 use miril::infer::{FrontendOutput, check_source};
 use miril::thir::Program;
 use mirui::api::{ApiDescription, NativeApi, SliceCatalog};
-use mirvm::format::{ModuleBuilder, VerifyLimits, verify_module};
 
 use crate::CompileError;
 use crate::codegen::{CodegenModule, generate_with_catalog};
-
-/// Result of the new pipeline for one module.
-#[derive(Debug)]
-pub struct NewPipelineOutput {
-    /// Verified `MRVM` module holding the generated functions.
-    pub mrvm_bytes: Vec<u8>,
-    /// Generated function names in function-index order.
-    pub functions: Vec<String>,
-}
 
 /// Where the module source comes from.
 pub enum Input<'a> {
@@ -99,25 +89,5 @@ pub fn codegen(
 ) -> Result<CodegenModule, CompileError> {
     generate_with_catalog(program, &SliceCatalog(apis)).map_err(|errs| CompileError::Unsupported {
         detail: errs.join("; "),
-    })
-}
-
-/// Front end, code generation, encoding and verification.
-pub fn compile(
-    input: &Input<'_>,
-    module_name: &str,
-    apis: &[&'static ApiDescription],
-) -> Result<NewPipelineOutput, CompileError> {
-    let program = program(input, apis)?;
-    let module = codegen(&program, apis)?;
-    let mut builder = ModuleBuilder::new().with_module_name(module_name);
-    module
-        .emit_into(&mut builder, 0)
-        .map_err(|detail| CompileError::Unsupported { detail })?;
-    let mrvm_bytes = builder.encode();
-    verify_module(&mrvm_bytes, &VerifyLimits::default()).map_err(CompileError::Verify)?;
-    Ok(NewPipelineOutput {
-        mrvm_bytes,
-        functions: module.functions.iter().map(|f| f.name.clone()).collect(),
     })
 }

@@ -59,7 +59,12 @@ pub struct Dual {
 
 /// Compile `source` with `mircc` and return the verified module.
 pub fn compile(source: &str) -> Result<mirvm::Module, CompileError> {
-    let out = Compiler::new().compile_str(source)?;
+    compile_with(&Compiler::new(), source)
+}
+
+/// Compile `source` with a configured `compiler` and return the verified module.
+pub fn compile_with(compiler: &Compiler, source: &str) -> Result<mirvm::Module, CompileError> {
+    let out = compiler.compile_str(source)?;
     let bytes: Rc<[u8]> = Rc::from(
         ModulePackage::new(out.mrvm_bytes)
             .encode_mirx()
@@ -77,7 +82,19 @@ impl Dual {
         size: (u16, u16),
         mount_native: impl FnOnce(&mut Headless, Entity),
     ) -> Self {
-        let module = compile(source).unwrap_or_else(|error| panic!("mircc rejected: {error}"));
+        Self::with_compiler(&Compiler::new(), source, compose, size, mount_native)
+    }
+
+    /// [`Dual::new`] with the VM side compiled by `compiler`.
+    pub fn with_compiler(
+        compiler: &Compiler,
+        source: &str,
+        compose: &str,
+        size: (u16, u16),
+        mount_native: impl FnOnce(&mut Headless, Entity),
+    ) -> Self {
+        let module = compile_with(compiler, source)
+            .unwrap_or_else(|error| panic!("mircc rejected: {error}"));
 
         let mut native: Headless = App::headless(size.0, size.1);
         native.with_default_widgets();

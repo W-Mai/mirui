@@ -97,8 +97,17 @@ pub struct LowerResult {
     pub summary: CompiledSummary,
 }
 
+/// Functions and constants already compiled by the typed pipeline; the
+/// lowerer places them in its module and calls them from `ui!` code.
+pub struct Typed<'a> {
+    pub program: &'a miril::thir::Program,
+    pub module: &'a crate::codegen::CodegenModule,
+}
+
 struct Lowerer {
     builder: ModuleBuilder,
+    /// Present when the typed pipeline owns plain functions and constants.
+    typed: Option<(miril::thir::Program, crate::codegen::CodegenModule)>,
     capabilities: CapabilityMask,
     extensions: Vec<&'static ExtensionSchema>,
     consts: BTreeMap<String, ConstValue>,
@@ -131,6 +140,7 @@ impl Lowerer {
     pub(super) fn new(extensions: &[&'static ExtensionSchema]) -> Self {
         Self {
             builder: ModuleBuilder::new(),
+            typed: None,
             capabilities: CapabilityMask::NONE,
             extensions: extensions.to_vec(),
             consts: BTreeMap::new(),
@@ -321,6 +331,9 @@ impl Lowerer {
                 match self.eval_const_expr(&item_const.expr) {
                     Ok(v) => v,
                     Err(err) if is_style_macro => return Err(err),
+                    // The typed pipeline owns this constant; `ui!` code only
+                    // needs the ones the old evaluator understands.
+                    Err(_) if self.typed.is_some() => continue,
                     // A const that cannot be evaluated would otherwise surface later as an
                     // undefined symbol, or turn into a catch-all binding in a pattern.
                     Err(err) => {
@@ -556,8 +569,52 @@ impl Lowerer {
             u16::try_from(self.fn_count).map_err(|_| CompileError::Unsupported {
                 detail: "module exceeds maximum function count".into(),
             })?;
+        let typed_base = next_reserved_fn;
+        if let Some((_, module)) = &self.typed {
+            let module = module.clone();
+            module
+                .emit_into(&mut self.builder, typed_base)
+                .map_err(|detail| CompileError::Unsupported { detail })?;
+            self.fn_count += module.functions.len();
+            next_reserved_fn =
+                u16::try_from(self.fn_count).map_err(|_| CompileError::Unsupported {
+                    detail: "module exceeds maximum function count".into(),
+                })?;
+        }
         for (prefix, func) in &program.helper_fns {
             let short = func.sig.ident.to_string();
+            if let Some((tp, module)) = &self.typed {
+                let full = if prefix.is_empty() {
+                    short.clone()
+                } else {
+                    format!("{prefix}::{short}")
+                };
+                let index = tp
+                    .fns
+                    .iter()
+                    .position(|f| !f.prelude && f.self_ty.is_none() && f.name == full)
+                    .and_then(|i| module.function_index(miril::thir::FnId(i as u32)));
+                let Some(index) = index else {
+                    return Err(CompileError::Unsupported {
+                        detail: format!("typed pipeline did not compile `{full}`"),
+                    });
+                };
+                let ret_ty = self.resolve_return_ty(&func.sig.output);
+                let fn_idx = typed_base + index;
+                let params = func
+                    .sig
+                    .inputs
+                    .iter()
+                    .map(|input| match input {
+                        syn::FnArg::Typed(typed) => self.resolve_syn_ty(&typed.ty),
+                        syn::FnArg::Receiver(_) => ExprTy::Unknown,
+                    })
+                    .collect();
+                self.fn_params.insert(fn_idx, params);
+                self.fns.insert(full.clone(), FnMeta { fn_idx, ret_ty });
+                self.fns.entry(short).or_insert(FnMeta { fn_idx, ret_ty });
+                continue;
+            }
             let full = if prefix.is_empty() {
                 short.clone()
             } else {
@@ -783,7 +840,7 @@ impl Lowerer {
         // Lowering reports what it cannot express first. Names and types are
         // checked before an ill-formed program reaches bytecode verification.
         model_scope::check_models(program)?;
-        typeck::check_program(program)?;
+        typeck::check_program(program, self.typed.is_some())?;
 
         // Mandatory self-verification gate before returning bytecode!
         let limits = VerifyLimits {
@@ -1163,6 +1220,18 @@ pub fn lower_program_with_extensions(
     extensions: &[&'static ExtensionSchema],
 ) -> Result<LowerResult, CompileError> {
     Lowerer::new(extensions).lower_program(program)
+}
+
+/// [`lower_program_with_extensions`] with plain functions and constants
+/// taken from the typed pipeline.
+pub fn lower_program_typed(
+    program: &ProgramIr,
+    extensions: &[&'static ExtensionSchema],
+    typed: Typed<'_>,
+) -> Result<LowerResult, CompileError> {
+    let mut lowerer = Lowerer::new(extensions);
+    lowerer.typed = Some((typed.program.clone(), typed.module.clone()));
+    lowerer.lower_program(program)
 }
 
 /// Declarations that an installer registers unconditionally.
