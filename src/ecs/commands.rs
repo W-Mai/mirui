@@ -453,6 +453,78 @@ impl Drop for CommandQueue {
     }
 }
 
+/// An owned buffer of staged commands for a host that runs foreign callbacks
+/// (the dynamic-module VM): begin one per callback, stage into it through
+/// [`Self::commands`] for the whole callback, then [`Self::commit`] on
+/// success. Dropping it, or [`Self::discard`], drops every staged command
+/// without touching the World.
+///
+/// [`Self::commit_through`] applies a prefix, so a host with its own command
+/// list can interleave both in program order.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct StagedCommands {
+    queue: CommandQueue,
+    applied: usize,
+}
+
+impl StagedCommands {
+    /// An empty buffer; allocates nothing until a command is staged.
+    pub fn begin() -> Self {
+        Self::default()
+    }
+
+    /// Stage commands into this buffer.
+    pub fn commands(&mut self) -> DeferredCommands<'_> {
+        DeferredCommands {
+            queue: &mut self.queue,
+        }
+    }
+
+    /// Commands staged so far, applied ones included.
+    pub fn len(&self) -> usize {
+        self.queue.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.records.is_empty()
+    }
+
+    /// Apply the staged commands up to (not including) position `end`, in
+    /// order. Commands already applied are skipped.
+    pub fn commit_through(&mut self, world: &mut World, end: usize) -> Result<(), CommandError> {
+        if let Some(error) = self.queue.error {
+            return Err(error);
+        }
+        let end = end.min(self.queue.records.len());
+        while self.applied < end {
+            let index = self.applied;
+            self.applied += 1;
+            let record = self.queue.records[index];
+            self.queue.records[index].consumed = true;
+            let payload = self.queue.record_ptr(record);
+            // SAFETY: the record's apply function matches the stored payload
+            // type and each record is consumed at most once.
+            unsafe { (record.apply)(world, record.target, payload, None) }?;
+        }
+        Ok(())
+    }
+
+    /// Apply every remaining command in order and empty the buffer, keeping
+    /// its storage. On error the commands after the failing one are dropped.
+    pub fn commit(&mut self, world: &mut World) -> Result<(), CommandError> {
+        let result = self.commit_through(world, usize::MAX);
+        self.discard();
+        result
+    }
+
+    /// Drop every command not yet applied and empty the buffer.
+    pub fn discard(&mut self) {
+        self.queue.discard();
+        self.applied = 0;
+    }
+}
+
 pub(crate) struct CommandBatch<'queue> {
     queue: &'queue mut CommandQueue,
     finished: bool,

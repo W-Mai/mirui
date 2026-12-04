@@ -10,7 +10,9 @@ pub mod time;
 pub mod world;
 
 pub use bundle::{Component, IntoBundle};
-pub use commands::{CommandCapacity, CommandCommitError, CommandError, DeferredOperation};
+pub use commands::{
+    CommandCapacity, CommandCommitError, CommandError, DeferredOperation, StagedCommands,
+};
 pub use entity::Entity;
 pub use query::QueryBuilder;
 pub use sparse_set::SparseSet;

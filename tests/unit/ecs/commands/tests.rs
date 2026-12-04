@@ -640,3 +640,37 @@ fn over_aligned_zero_sized_commands_need_records_but_no_payload_bytes() {
     assert_eq!(queue.payload.capacity(), 0);
     assert!(!world.has::<Empty>(entity));
 }
+
+#[test]
+fn staged_commands_commit_prefixes_in_order_and_drop_the_rest() {
+    let mut world = World::new();
+    let entity = world.spawn_empty();
+    world.insert(entity, Marker(0));
+    let drops = Rc::new(Cell::new(0));
+
+    let mut staged = StagedCommands::begin();
+    staged.commands().insert(entity, Marker(1));
+    staged.commands().insert(entity, Marker(2));
+    assert_eq!(staged.len(), 2);
+    staged.commit_through(&mut world, 1).unwrap();
+    assert_eq!(world.get::<Marker>(entity), Some(&Marker(1)));
+    staged.commit_through(&mut world, 1).unwrap();
+    assert_eq!(world.get::<Marker>(entity), Some(&Marker(1)));
+    staged.commit(&mut world).unwrap();
+    assert_eq!(world.get::<Marker>(entity), Some(&Marker(2)));
+    assert!(staged.is_empty());
+
+    // Discarding, or dropping, never touches the World.
+    staged.commands().insert(entity, Marker(3));
+    staged.commands().insert(entity, DropMarker(drops.clone()));
+    staged.discard();
+    assert_eq!(world.get::<Marker>(entity), Some(&Marker(2)));
+    assert_eq!(drops.get(), 1);
+    {
+        let mut dropped = StagedCommands::begin();
+        dropped.commands().insert(entity, Marker(4));
+        dropped.commands().insert(entity, DropMarker(drops.clone()));
+    }
+    assert_eq!(world.get::<Marker>(entity), Some(&Marker(2)));
+    assert_eq!(drops.get(), 2);
+}
