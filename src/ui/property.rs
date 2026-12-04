@@ -1187,33 +1187,12 @@ pub mod schema_dispatch {
         mirui_schema::anim::ease_by_short_name(name).map(crate::anim::wire_easing)
     }
 
-    fn parse_transition_fields(
-        fields: &mut core::str::Split<'_, char>,
-    ) -> Option<mirui_schema::anim::AnimTransitionSpec> {
-        Some(mirui_schema::anim::AnimTransitionSpec {
-            kind_or_ease: fields.next()?.parse().ok()?,
-            pad: 0,
-            duration_ms: fields.next()?.parse().ok()?,
-            param_raw: fields.next()?.parse().ok()?,
-        })
-    }
-
     fn parse_presence(source: &str) -> Option<crate::anim::Presence> {
-        let mut fields = source.split(',');
-        let spec = mirui_schema::anim::PresenceSpec {
-            transition: parse_transition_fields(&mut fields)?,
-            mask: fields.next()?.parse().ok()?,
-            translate_x_raw: fields.next()?.parse().ok()?,
-            translate_y_raw: fields.next()?.parse().ok()?,
-            scale_x_raw: fields.next()?.parse().ok()?,
-            scale_y_raw: fields.next()?.parse().ok()?,
-            rotate_deg_raw: fields.next()?.parse().ok()?,
-            opacity: fields.next()?.parse().ok()?,
-        };
-        if fields.next().is_some() {
-            return None;
-        }
-        spec.try_into().ok()
+        source
+            .parse::<mirui_schema::anim::PresenceSpec>()
+            .ok()?
+            .try_into()
+            .ok()
     }
 
     fn apply_page_transition(
@@ -1264,12 +1243,11 @@ pub mod schema_dispatch {
                 let first = parts.next();
                 let motion: crate::anim::Transition =
                     if let Some(encoded) = first.filter(|value| value.contains(',')) {
-                        let mut fields = encoded.split(',');
-                        let spec = parse_transition_fields(&mut fields).ok_or_else(invalid)?;
-                        if fields.next().is_some() {
-                            return Err(invalid());
-                        }
-                        spec.try_into().map_err(|_| invalid())?
+                        encoded
+                            .parse::<mirui_schema::anim::AnimTransitionSpec>()
+                            .ok()
+                            .and_then(|spec| spec.try_into().ok())
+                            .ok_or_else(invalid)?
                     } else {
                         TweenConfig::new(parse_duration(first)?, parse_easing(parts.next())?).into()
                     };

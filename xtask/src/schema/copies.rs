@@ -28,6 +28,20 @@ use syn::{Expr, ImplItem, Item, Lit, Pat, Token};
 
 use super::{AuditResult, parse, public};
 
+/// Raw `PresenceSpec` and `AnimTransitionSpec` fields that only their string
+/// forms put side by side.
+const STRING_FORM_FIELDS: &[&str] = &[
+    "kind_or_ease",
+    "param_raw",
+    "translate_x_raw",
+    "translate_y_raw",
+    "scale_x_raw",
+    "scale_y_raw",
+    "rotate_deg_raw",
+];
+
+const STRING_FORM_TYPES: &[&str] = &["AnimTransitionSpec", "PresenceSpec"];
+
 /// Crates and files that consume the wire tables.
 const CONSUMERS: &[&str] = &[
     "mircc/src",
@@ -188,6 +202,16 @@ fn value_expr(expr: &Expr) -> &Expr {
     match expr {
         Expr::Call(call) if call.args.len() == 1 => value_expr(&call.args[0]),
         _ => expr,
+    }
+}
+
+/// Whether an expression calls `.parse()`.
+struct ParseCalls(bool);
+
+impl<'ast> Visit<'ast> for ParseCalls {
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.0 |= call.method == "parse";
+        syn::visit::visit_expr_method_call(self, call);
     }
 }
 
@@ -353,7 +377,42 @@ impl<'ast> Visit<'ast> for Copies<'_> {
         syn::visit::visit_expr_array(self, expr);
     }
 
+    fn visit_expr_struct(&mut self, expr: &'ast syn::ExprStruct) {
+        let mut parses = ParseCalls(false);
+        expr.fields
+            .iter()
+            .for_each(|field| parses.visit_expr(&field.expr));
+        if let Some(ty) = expr.path.segments.last()
+            && STRING_FORM_TYPES.iter().any(|name| ty.ident == name)
+            && parses.0
+        {
+            self.findings.insert(format!(
+                "{}: `{}` parses the fields of `{}`. Use its `FromStr`.",
+                self.file, self.function, ty.ident
+            ));
+        }
+        syn::visit::visit_expr_struct(self, expr);
+    }
+
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if ["format", "format_args", "write", "writeln"]
+            .iter()
+            .any(|name| mac.path.is_ident(name))
+        {
+            let mut names = BTreeSet::new();
+            identifiers(mac.tokens.clone(), &mut names);
+            if STRING_FORM_FIELDS
+                .iter()
+                .filter(|field| names.contains(**field))
+                .count()
+                >= 2
+            {
+                self.findings.insert(format!(
+                    "{}: `{}` formats descriptor fields by hand. Use their `Display`.",
+                    self.file, self.function
+                ));
+            }
+        }
         if !mac.path.is_ident("matches") {
             return;
         }
@@ -616,6 +675,10 @@ mod tests {
                 "LINEAR" => Some("linear"), "OUT_QUAD" => Some("out_quad"), _ => None } }"#,
             r#"fn f(name: &str) -> u32 { match name {
                 "Axis::Both" | "Row" | "Column" | "Stack" | "x" | "y" | "z" => 0, _ => 1 } }"#,
+            r#"fn f(s: AnimTransitionSpec) -> String {
+                format!("{},{}", s.kind_or_ease, s.param_raw) }"#,
+            r#"fn f(fields: &mut Split) -> Option<AnimTransitionSpec> {
+                Some(AnimTransitionSpec { duration_ms: fields.next()?.parse().ok()?, ..BASE }) }"#,
         ] {
             assert_eq!(findings(copy), 1, "{copy}");
         }

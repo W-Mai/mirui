@@ -868,11 +868,7 @@ impl Lowerer {
                         }
                         let enter = self.eval_presence_expr(&call.args[0])?;
                         let exit = self.eval_presence_expr(&call.args[1])?;
-                        return Ok(Some(format!(
-                            "{prefix}:{}:{}",
-                            encode_presence(enter),
-                            encode_presence(exit)
-                        )));
+                        return Ok(Some(format!("{prefix}:{enter}:{exit}")));
                     }
                     PageTransitionKind::Slide | PageTransitionKind::Fade => {}
                 }
@@ -883,7 +879,7 @@ impl Lowerer {
                 let mut spec = if let Ok(value) = self.eval_transition(arg) {
                     format!(
                         "{prefix}:{}",
-                        encode_transition(value.transition_spec().ok_or_else(invalid_transition)?)
+                        value.transition_spec().ok_or_else(invalid_transition)?
                     )
                 } else {
                     let (ms, ease) = self.extract_tween_ms_and_ease(arg)?;
@@ -964,27 +960,6 @@ fn ease_constant(constant: &str) -> Option<&'static str> {
 fn associated_name<'a>(path: &'a str, ty: &str) -> Option<&'a str> {
     let (owner, name) = path.rsplit_once("::")?;
     owner.ends_with(ty).then_some(name)
-}
-
-fn encode_transition(spec: AnimTransitionSpec) -> String {
-    format!(
-        "{},{},{}",
-        spec.kind_or_ease, spec.duration_ms, spec.param_raw
-    )
-}
-
-fn encode_presence(spec: PresenceSpec) -> String {
-    format!(
-        "{},{},{},{},{},{},{},{}",
-        encode_transition(spec.transition),
-        spec.mask,
-        spec.translate_x_raw,
-        spec.translate_y_raw,
-        spec.scale_x_raw,
-        spec.scale_y_raw,
-        spec.rotate_deg_raw,
-        spec.opacity,
-    )
 }
 
 fn transition_val(transition: Transition) -> Val {

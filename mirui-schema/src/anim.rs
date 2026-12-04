@@ -1,5 +1,8 @@
 //! Built-in property animation descriptors.
 
+use core::fmt;
+use core::str::{FromStr, Split};
+
 use crate::ease::{BUILTIN_EASES, EaseId};
 use crate::wire::wire_enum;
 
@@ -83,6 +86,58 @@ anim_table! {
     Opacity => ("opacity", &[]),
 }
 
+/// One value of a comma-separated descriptor string.
+trait CommaField: Sized {
+    fn read(fields: &mut Split<'_, char>) -> Option<Self>;
+}
+
+macro_rules! comma_number {
+    ($($ty:ty),+) => {$(
+        impl CommaField for $ty {
+            fn read(fields: &mut Split<'_, char>) -> Option<Self> {
+                fields.next()?.parse().ok()
+            }
+        }
+    )+};
+}
+
+comma_number!(u8, u16, i32);
+
+/// Declares the comma-separated string form of a descriptor used inside page
+/// transition strings. The listed order is the order of the string; fields
+/// after `;` are absent from it.
+macro_rules! comma_form {
+    ($ty:ident { $first:ident $(, $field:ident)* $(; $($skipped:ident: $value:expr),+)? }) => {
+        impl CommaField for $ty {
+            fn read(fields: &mut Split<'_, char>) -> Option<Self> {
+                Some(Self {
+                    $first: CommaField::read(fields)?,
+                    $($field: CommaField::read(fields)?,)*
+                    $($($skipped: $value,)+)?
+                })
+            }
+        }
+
+        impl fmt::Display for $ty {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt::Display::fmt(&self.$first, f)?;
+                $(write!(f, ",{}", self.$field)?;)*
+                Ok(())
+            }
+        }
+
+        impl FromStr for $ty {
+            type Err = ();
+
+            fn from_str(source: &str) -> Result<Self, Self::Err> {
+                let mut fields = source.split(',');
+                let value = <Self as CommaField>::read(&mut fields).ok_or(())?;
+                fields.next().is_none().then_some(value).ok_or(())
+            }
+        }
+    };
+}
+
 /// Compact transition descriptor for the bytecode schema.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +149,13 @@ pub struct AnimTransitionSpec {
 }
 
 const _: () = assert!(core::mem::size_of::<AnimTransitionSpec>() == 8);
+
+comma_form!(AnimTransitionSpec {
+    kind_or_ease,
+    duration_ms,
+    param_raw;
+    pad: 0
+});
 
 impl AnimTransitionSpec {
     pub const SPRING: u8 = u8::MAX;
@@ -137,6 +199,17 @@ pub struct PresenceSpec {
     pub rotate_deg_raw: i32,
     pub opacity: u8,
 }
+
+comma_form!(PresenceSpec {
+    transition,
+    mask,
+    translate_x_raw,
+    translate_y_raw,
+    scale_x_raw,
+    scale_y_raw,
+    rotate_deg_raw,
+    opacity
+});
 
 impl PresenceSpec {
     pub const TX: u8 = 1 << 0;
