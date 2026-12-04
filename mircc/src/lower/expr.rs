@@ -2908,12 +2908,14 @@ impl<'a> FnCompiler<'a> {
             let next = self.code.len();
             self.patch_jump(jf, next);
         }
-        // Out of bounds: native code panics, so the callback must stop with an error.
-        // The VM has no trap instruction yet; an integer division by zero aborts the
-        // callback the same way.
-        self.emit(Inst::new(Op::PushSmallI32, 0, 1));
-        self.emit(Inst::new(Op::PushSmallI32, 0, 0));
-        self.emit(Inst::op(Op::Div));
+        // Out of bounds: native code panics, so the callback stops with an
+        // out-of-bounds trap. The bounds check fails before the reference is used.
+        let len = u16::try_from(items.len()).map_err(|_| CompileError::Unsupported {
+            detail: "const array has too many elements".into(),
+        })?;
+        self.emit(Inst::new(Op::LocalRef, 0, u16::from(idx_slot)));
+        self.emit(Inst::new(Op::LoadLocal, idx_slot, 0));
+        self.emit(Inst::new(Op::IndexRef, 1, len));
         let end = self.code.len();
         for j in end_jumps {
             self.patch_jump(j, end);
