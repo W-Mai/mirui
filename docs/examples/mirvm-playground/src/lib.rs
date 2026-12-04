@@ -26,6 +26,8 @@ const UI_FONT_MIRX: &[u8] = include_bytes!("../../../../src/gallery/demos/assets
 const FALLBACK_CJK_MIRX: &[u8] =
     include_bytes!("../../../../src/gallery/demos/assets/play_ui.mirx");
 const BUNDLE_MONO_MIRX: &[u8] = include_bytes!("../../../../src/render/font/assets/default.mirx");
+const NEARBY_PIXEL_MIRX: &[u8] =
+    include_bytes!("../../../../src/gallery/demos/assets/nearby-menu.mirx");
 
 static BOLT_PATH: VectorPath = path!("M 14 2 L 5 13 L 11 13 L 10 22 L 19 10 L 13 10 Z");
 static APEX_CREST_PATH: VectorPath = path!(
@@ -38,6 +40,7 @@ pub enum BundleTheme {
     TrackHud,
     MotionLab,
     EcsLab,
+    Nearby,
 }
 
 impl BundleTheme {
@@ -46,6 +49,7 @@ impl BundleTheme {
             "track" => Self::TrackHud,
             "motion" => Self::MotionLab,
             "ecs" => Self::EcsLab,
+            "nearby" => Self::Nearby,
             _ => Self::Telemetry,
         }
     }
@@ -57,9 +61,10 @@ fn build_emblem_rgba(theme: BundleTheme) -> Vec<u8> {
     let cx = 11.5f32;
     let cy = 11.5f32;
     let (ar, ag, ab) = match theme {
-        BundleTheme::Telemetry | BundleTheme::MotionLab | BundleTheme::EcsLab => {
-            (92u8, 114u8, 255u8)
-        }
+        BundleTheme::Telemetry
+        | BundleTheme::MotionLab
+        | BundleTheme::EcsLab
+        | BundleTheme::Nearby => (92u8, 114u8, 255u8),
         BundleTheme::TrackHud => (52u8, 178u8, 84u8),
     };
     for y in 0..N {
@@ -131,7 +136,10 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
     let font = mirx::font::Font::from_mirx(BUNDLE_MONO_MIRX)
         .map_err(|err| format!("decode bundled font mirx: {err}"))?;
     let icon_path = match theme {
-        BundleTheme::Telemetry | BundleTheme::MotionLab | BundleTheme::EcsLab => &BOLT_PATH,
+        BundleTheme::Telemetry
+        | BundleTheme::MotionLab
+        | BundleTheme::EcsLab
+        | BundleTheme::Nearby => &BOLT_PATH,
         BundleTheme::TrackHud => &APEX_CREST_PATH,
     };
     let pulse_bytes;
@@ -171,6 +179,11 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
             .with_i18n(Locale::ZhCn, "ecs.caption", "脉冲由弹性动效驱动。")
             .with_i18n(Locale::EnUs, "ecs.pulse", "Send pulse")
             .with_i18n(Locale::ZhCn, "ecs.pulse", "发送脉冲"),
+        BundleTheme::Nearby => {
+            let nearby_font = mirx::font::Font::from_mirx(NEARBY_PIXEL_MIRX)
+                .map_err(|err| format!("decode nearby pixel font mirx: {err}"))?;
+            pkg.with_font("nearby_pixel", 12, nearby_font)
+        }
         BundleTheme::MotionLab => {
             pulse_bytes = pulse_frames().map_err(|err| format!("encode pulse frames: {err:?}"))?;
             let frames = mirx::frames::FramesView::open(
@@ -1324,5 +1337,64 @@ mod tests {
         assert_eq!(beats(&host), 0);
         tick(&mut host, 1900);
         assert_eq!(beats(&host), 1);
+    }
+
+    #[test]
+    fn all_gallery_and_nearby_presets_compile_mount_and_render_cleanly() {
+        use mirui::ui::widgets::{BackgroundBlur, Canvas, TabBar, WidgetTransform3D};
+
+        let mut host = PlaygroundHost::new(App::headless(400, 320), true).unwrap();
+        host.app.add_resource(MonoClock::manual(0));
+
+        for (name, source, theme) in [
+            ("nearby", presets::NEARBY, BundleTheme::Nearby),
+            (
+                "orbit_console",
+                presets::ORBIT_CONSOLE,
+                BundleTheme::Telemetry,
+            ),
+            (
+                "tabbar_widgets",
+                presets::TABBAR_WIDGETS,
+                BundleTheme::Telemetry,
+            ),
+            ("glass_theme", presets::GLASS_THEME, BundleTheme::Telemetry),
+            ("three_body", presets::THREE_BODY, BundleTheme::Telemetry),
+        ] {
+            let report = host.compile_and_reload(source, theme, 0.0);
+            assert!(report.ok, "preset `{name}` failed: {:?}", report.error);
+            host.app
+                .world
+                .resource_mut::<MonoClock>()
+                .unwrap()
+                .advance_ms(100);
+            host.app.step();
+
+            match name {
+                "nearby" => {
+                    let canvas_ops = {
+                        let q = host.app.world.query::<Canvas>();
+                        q.iter().next().expect("nearby canvas").1.ops.len()
+                    };
+                    assert!(canvas_ops >= 8, "nearby canvas should paint pixel scene");
+                    assert!(host.app.world.query::<TabBar>().iter().count() >= 1);
+                }
+                "orbit_console" | "three_body" => {
+                    let canvas_ops = {
+                        let q = host.app.world.query::<Canvas>();
+                        q.iter().next().expect("canvas").1.ops.len()
+                    };
+                    assert!(canvas_ops >= 6, "`{name}` canvas should paint ops");
+                }
+                "tabbar_widgets" => {
+                    assert!(host.app.world.query::<TabBar>().iter().count() >= 1);
+                }
+                "glass_theme" => {
+                    assert!(host.app.world.query::<BackgroundBlur>().iter().count() >= 1);
+                    assert!(host.app.world.query::<WidgetTransform3D>().iter().count() >= 1);
+                }
+                _ => {}
+            }
+        }
     }
 }

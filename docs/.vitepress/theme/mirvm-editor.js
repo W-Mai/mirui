@@ -169,8 +169,31 @@ const SCOPED_MEMBERS = {
   ],
   Fixed: [
     { label: 'from_int(0)', insert: 'from_int(0)', kind: 'fn', detail: 'Q24.8 Fixed' },
+    { label: 'from_bits(0)', insert: 'from_bits(0)', kind: 'fn', detail: 'Raw Q24.8 bits' },
+    { label: 'sin_deg(angle)', insert: 'sin_deg(angle)', kind: 'fn', detail: 'Fixed sine in degrees' },
+    { label: 'cos_deg(angle)', insert: 'cos_deg(angle)', kind: 'fn', detail: 'Fixed cosine in degrees' },
     { label: 'ZERO', insert: 'ZERO', kind: 'const', detail: '0.0' },
+    { label: 'HALF', insert: 'HALF', kind: 'const', detail: '0.5' },
     { label: 'ONE', insert: 'ONE', kind: 'const', detail: '1.0' },
+  ],
+  Theme: [
+    { label: 'set("dark")', insert: 'set("dark")', kind: 'fn', detail: 'Switch active theme' },
+    { label: 'apply_palette(...)', insert: 'apply_palette("custom", surface, surface_variant, primary, secondary, on_surface, on_surface_variant, outline, error)', kind: 'fn', detail: 'Install custom palette' },
+    { label: 'resolve(ColorToken::Primary)', insert: 'resolve(ColorToken::Primary)', kind: 'fn', detail: 'Resolve color token' },
+    { label: 'id()', insert: 'id()', kind: 'fn', detail: 'Active theme id' },
+  ],
+  PhysicalKey: [
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    'Enter', 'Space', 'Escape', 'Tab', 'Backspace',
+    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyT', 'KeyR',
+  ].map(name => ({ label: name, insert: name, kind: 'enum', detail: 'PhysicalKey' })),
+  CompositeMode: [
+    'SourceOver', 'Add', 'Screen', 'Multiply', 'Darken', 'Lighten', 'Difference',
+  ].map(name => ({ label: name, insert: name, kind: 'enum', detail: 'CompositeMode' })),
+  Transform3D: [
+    { label: 'IDENTITY', insert: 'IDENTITY', kind: 'const', detail: 'Identity homography' },
+    { label: 'rotate_y_perspective(deg, dist)', insert: 'rotate_y_perspective(Fixed::from_int(14), Fixed::from_int(220))', kind: 'fn', detail: '3D Y-axis perspective' },
+    { label: 'rotate_x_perspective(deg, dist)', insert: 'rotate_x_perspective(Fixed::from_int(14), Fixed::from_int(220))', kind: 'fn', detail: '3D X-axis perspective' },
   ],
 };
 
@@ -183,6 +206,10 @@ const GENERAL_COMPLETIONS = [
   { label: 'Text', insert: 'Text (font_size: 14, text_color: ColorToken::OnSurface, "")', kind: 'widget', detail: 'Text label' },
   { label: 'Button', insert: 'Button (frame: (96, 30), border_radius: 8, "Click") on Tap {\n    \n}', kind: 'widget', detail: 'Interactive button' },
   { label: 'Image', insert: 'Image (src: "emblem_img", frame: (22, 22))', kind: 'widget', detail: 'Raster / vector image' },
+  { label: 'Icon', insert: 'Icon (path: ICON_STAR, color: ColorToken::Primary, width: 16, height: 16)', kind: 'widget', detail: 'Built-in vector icon' },
+  { label: 'Canvas', insert: 'Canvas (width: Dimension::FULL, height: 120)', kind: 'widget', detail: '2D retained drawing surface' },
+  { label: 'TabBar', insert: 'TabBar (id: "tabs", count: 2, height: 32) {\n    Text ("One")\n    Text ("Two")\n} on SelectionChanged {\n    \n}', kind: 'widget', detail: 'Horizontal tab strip' },
+  { label: 'PageView', insert: 'PageView (page: ${ 0 }) on CreatePage {\n    \n}', kind: 'widget', detail: 'Animated page container' },
   { label: 'ProgressBar', insert: 'ProgressBar (value: ${ 50 })', kind: 'widget', detail: 'Progress indicator' },
   { label: 'Slider', insert: 'Slider (min: 0, max: 100, value: ${ 50 })', kind: 'widget', detail: 'Range slider' },
   { label: 'Switch', insert: 'Switch (checked: ${ true })', kind: 'widget', detail: 'Boolean switch' },
@@ -226,10 +253,12 @@ const GENERAL_COMPLETIONS = [
   { label: 'Setup', insert: "Setup<'_>", kind: 'type', detail: 'Application registration context' },
   ...['DropShadow', 'DropGlow', 'BackgroundBlur', 'FollowBounds', 'TemporalMix', 'WidgetTransform3D', 'TransformOrigin']
     .map(name => ({ label: name, insert: name, kind: 'type', detail: 'Built-in enchant' })),
-  ...['Transition', 'Presence', 'PageTransition', 'OffscreenRender', 'FlexDirection', 'Transform3D']
+  ...['Transition', 'Presence', 'PageTransition', 'OffscreenRender', 'FlexDirection', 'Transform3D', 'PhysicalKey', 'Theme', 'CompositeMode']
     .map(name => ({ label: name, insert: `${name}::`, kind: 'type', detail: 'mirui built-in' })),
   ...['SNAPPY', 'SMOOTH', 'BOUNCY', 'INTERACTIVE']
     .map(name => ({ label: name, insert: name, kind: 'const', detail: 'Spring preset' })),
+  ...['ICON_HOME', 'ICON_STAR', 'ICON_HEART', 'ICON_PLAY', 'ICON_PAUSE', 'ICON_CHECK', 'ICON_CROSS']
+    .map(name => ({ label: name, insert: name, kind: 'const', detail: 'Built-in 24x24 vector icon' })),
   // Common DSL properties
   { label: 'frame', insert: 'frame: (332, 232)', kind: 'prop', detail: '(width, height)' },
   { label: 'width', insert: 'width: 304', kind: 'prop', detail: 'Box width' },
@@ -253,6 +282,10 @@ const GENERAL_COMPLETIONS = [
   { label: 'normal_color', insert: 'normal_color: ColorToken::Primary', kind: 'prop', detail: 'Button fill' },
   { label: 'pressed_color', insert: 'pressed_color: ColorToken::Secondary', kind: 'prop', detail: 'Button pressed fill' },
   { label: 'on Tap', insert: 'on Tap {\n    \n}', kind: 'event', detail: 'Tap handler' },
+  { label: 'on Key', insert: 'on Key {\n    if event.pressed {\n        \n    }\n}', kind: 'event', detail: 'Keyboard event handler' },
+  { label: 'on SelectionChanged', insert: 'on SelectionChanged {\n    \n}', kind: 'event', detail: 'TabBar selection handler' },
+  { label: 'on ValueChanged', insert: 'on ValueChanged {\n    \n}', kind: 'event', detail: 'Slider value handler' },
+  { label: 'on Toggled', insert: 'on Toggled {\n    \n}', kind: 'event', detail: 'Switch / Checkbox handler' },
   { label: 'walk', insert: 'walk 0..8 with idx {\n    \n}', kind: 'keyword', detail: 'Range UI loop' },
 ];
 

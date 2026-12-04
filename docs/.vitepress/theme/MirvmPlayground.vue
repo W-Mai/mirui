@@ -56,6 +56,51 @@ const PRESETS = [
     code: sourceByName.ECS_LAB,
   },
   {
+    id: 'nearby',
+    theme: 'nearby',
+    en: 'Nearby Handheld',
+    zh: 'Nearby 掌机',
+    tipEn: 'Click the preview then press ←/→ (or A/D) to switch games, Space to toggle radar, and T to cycle Forest/Sunset/Night themes — powered by nested owned models, Canvas 2D pixel sprites, TabBar, and Key events.',
+    tipZh: '点击右侧画布后按 ←/→（或 A/D）切换卡带、Space 暂停雷达、T 切换 Forest/Sunset/Night 三套配色 —— 由嵌套 owned Model、Canvas 2D 像素绘制、TabBar 与键盘事件驱动。',
+    code: sourceByName.NEARBY,
+  },
+  {
+    id: 'orbit',
+    theme: 'telemetry',
+    en: 'Orbit Console',
+    zh: '轨道控制台',
+    tipEn: 'Real-time orbital scene painted via retained Canvas 2D and Fixed::sin_deg/cos_deg. Drag the speed slider or edit orbit radii and hot-reload live.',
+    tipZh: '使用保留式 Canvas 2D 与 Fixed::sin_deg/cos_deg 实时绘制双轨天体。拖动速度滑块或直接修改轨道半径与弧长即可热重载。',
+    code: sourceByName.ORBIT_CONSOLE,
+  },
+  {
+    id: 'widgets',
+    theme: 'telemetry',
+    en: 'TabBar & Widgets',
+    zh: 'TabBar 与控件',
+    tipEn: 'Interactive TabBar + TabContent, built-in 24×24 vector Icons (ICON_*), Slider, ProgressBar, Switch, and Checkbox all running in mirvm.',
+    tipZh: '完整的 TabBar + TabContent、内置 24×24 矢量图标（ICON_*）、Slider、ProgressBar、Switch 与 Checkbox 控件组合。',
+    code: sourceByName.TABBAR_WIDGETS,
+  },
+  {
+    id: 'glass',
+    theme: 'telemetry',
+    en: 'Glass & 3D Theme',
+    zh: '毛玻璃与 3D 主题',
+    tipEn: 'Drag the 3D and Blur sliders to mutate WidgetTransform3D and BackgroundBlur via ECS queries, or toggle live dark/light themes with Theme::set.',
+    tipZh: '拖动 3D 与 Blur 滑块通过 ECS query 实时修改 WidgetTransform3D 和 BackgroundBlur，或点击按钮调用 Theme::set 热切明暗主题。',
+    code: sourceByName.GLASS_THEME,
+  },
+  {
+    id: 'wave',
+    theme: 'telemetry',
+    en: 'Signal Scope',
+    zh: '信号示波器',
+    tipEn: 'Animated dual-harmonic wave field drawn on Canvas at 30fps. Tap Nodes +2 or edit the wave equation in paint_wave and press Cmd/Ctrl+Enter.',
+    tipZh: '30fps Canvas 双谐波示波器。点击「Nodes +2」或直接修改 paint_wave 中的波形公式并按 Cmd/Ctrl+Enter 热重载。',
+    code: sourceByName.THREE_BODY,
+  },
+  {
     id: 'counter',
     theme: 'telemetry',
     en: 'Minimal Counter',
@@ -372,9 +417,16 @@ function selectPreset(preset) {
   source.value = preset.code;
   activeLine.value = 1;
   if (playground) {
+    playground.set_dark(isDark.value);
     compileNow();
   } else {
     faultMode.value = false;
+  }
+}
+
+function onCanvasKeydown(e) {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', ' '].includes(e.key) || e.code === 'Space') {
+    e.preventDefault();
   }
 }
 
@@ -949,6 +1001,8 @@ onBeforeUnmount(() => {
               ref="canvas"
               tabindex="0"
               :aria-label="zh ? 'mirvm 实时渲染画布' : 'mirvm live render canvas'"
+              @pointerdown="canvas?.focus()"
+              @keydown="onCanvasKeydown"
             ></canvas>
           </div>
         </div>
