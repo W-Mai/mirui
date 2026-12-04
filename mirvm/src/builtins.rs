@@ -457,8 +457,6 @@ fn spawn_button(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
     spawn_with_schema(world, parent, WidgetId::Button, |world, e| {
         world.insert(e, HitTarget);
         world.insert(e, Button::default());
-        // Pre-seed label paragraph style so text binding stays widget-agnostic.
-        world.insert(e, Text::new("").with_paragraph(ParagraphStyle::label()));
     })
 }
 

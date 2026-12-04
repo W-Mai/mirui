@@ -11,6 +11,7 @@ use mirui_schema::extension::ExtensionWidgetDesc;
 use mirui_schema::layout::{AlignItems, FlexWrap, JustifyContent, Position};
 use mirui_schema::prop::{PropId, PropValueKind, prop_by_id, style_prop};
 use mirui_schema::style::StyleFieldId;
+use mirui_schema::text::ParagraphBase;
 use mirui_schema::widget::{RESERVED_LAYOUT_NAMES, WidgetDescriptor, WidgetId, widget_by_id};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, Inst, Op};
 use mirvm::val::Val;
@@ -1168,6 +1169,27 @@ impl Lowerer {
             }
         }
 
+        // A labelled widget holds a label `Text` only when it is given text, as natively.
+        if builtin_wid
+            .and_then(widget_by_id)
+            .is_some_and(|desc| desc.has_label())
+            && plan
+                .authored()
+                .any(|(authored, _)| holds_text(&authored.class))
+        {
+            let str_idx = self.builder.add_str("");
+            ops.push(BlueprintOp::SetStaticText {
+                str_idx,
+                capacity: 0,
+            });
+            let label = self.builder.add_str(ParagraphBase::Label.token());
+            let const_idx = self.builder.add_const(Val::const_str(label));
+            ops.push(BlueprintOp::SetConstProp {
+                prop_id: PropId::Paragraph as u16,
+                const_idx,
+            });
+        }
+
         // 3. Scan explicit capacities first for bounded text
         let capacity = self.widget_capacity(&plan, env, false)?;
         let preedit_capacity = self.widget_capacity(&plan, env, true)?;
@@ -1242,7 +1264,6 @@ impl Lowerer {
         Ok(())
     }
 
-    /// Lower one authored attribute.
     /// Lower one authored attribute. A value without `$` is read once, as the
     /// native build reads it.
     fn lower_attr(
@@ -2558,4 +2579,14 @@ fn can_mount_once<'a>(
     depth > 0
         && env.plain_params.len() < 8
         && bodies.all(|body| first_direct_reactive_walk(body).is_none())
+}
+
+/// Whether an attribute gives a widget text.
+fn holds_text(class: &Class<'_>) -> bool {
+    match class {
+        Class::PrimaryText | Class::Paragraph | Class::ParagraphPart(_) => true,
+        Class::Capacity { preedit } => !preedit,
+        Class::Bound(prop) => prop.id == PropId::TextContent,
+        _ => false,
+    }
 }
