@@ -138,13 +138,16 @@ crate::native_manifest! {
         crate::ui::theme::ThemeInfo,
         crate::ui::theme::Theme,
         crate::ui::theme::Theme_builders,
+        crate::ui::theme::Default_for_Theme,
         crate::ui::theme::ThemeCatalog,
+        crate::ui::theme::Default_for_ThemeCatalog,
         crate::core::i18n::Locale,
         crate::types::fixed::Mul_i32_for_Fixed,
         crate::types::fixed::Div_i32_for_Fixed,
         crate::anim::property::presence::Transition_presence,
         crate::anim::property::presence::Presence,
         crate::types::transform::Transform,
+        crate::types::transform::Default_for_Transform,
     ];
     fns: [
         crate::core::i18n::locale,

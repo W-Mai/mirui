@@ -510,6 +510,7 @@ impl Theme {
     }
 }
 
+#[mirui::native]
 impl Default for Theme {
     fn default() -> Self {
         Self::dark()
@@ -565,6 +566,7 @@ impl ThemeCatalog {
     }
 }
 
+#[mirui::native]
 impl Default for ThemeCatalog {
     fn default() -> Self {
         Self::with_builtins()

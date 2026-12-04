@@ -701,6 +701,65 @@ fn framework_model_constructors_prepare_locals_and_adopt_them() {
 }
 
 #[test]
+fn derived_trait_methods_call_the_native_impls() {
+    let r = registry();
+    let (a, b) = (Fixed::from_int(3), Fixed::HALF);
+    let fx = |name: &str, args: &[Fixed]| {
+        let args: Vec<Val> = args.iter().map(|v| Val::fixed(*v)).collect();
+        call(&r, method(&r, "mirui", "Fixed", name), &args, 1)[0]
+    };
+    assert_eq!(fx("max", &[a, b]).as_fixed().unwrap(), a.max(b));
+    assert_eq!(fx("min", &[a, b]).as_fixed().unwrap(), a.min(b));
+    assert_eq!(
+        fx("clamp", &[a, b, Fixed::ONE]).as_fixed().unwrap(),
+        a.clamp(b, Fixed::ONE)
+    );
+    assert_eq!(fx("lt", &[a, b]).as_bool().unwrap(), a < b);
+    assert_eq!(fx("ge", &[a, b]).as_bool().unwrap(), a >= b);
+    assert_eq!(fx("eq", &[a, a]).as_bool().unwrap(), a == a);
+    assert_eq!(fx("ne", &[a, b]).as_bool().unwrap(), a != b);
+    assert_eq!(fx("clone", &[a]).as_fixed().unwrap(), a);
+    assert_eq!(fx("default", &[]).as_fixed().unwrap(), Fixed::default());
+    // `Ord::clamp` panics on `min > max`; the thunk traps instead.
+    let mut out = [Val::UNIT];
+    assert_eq!(
+        r.call(
+            method(&r, "mirui", "Fixed", "clamp"),
+            &mut NativeCx::pure(),
+            &[Val::fixed(a), Val::fixed(Fixed::ONE), Val::fixed(b)],
+            &mut out,
+        )
+        .unwrap_err(),
+        Trap::OutOfBounds
+    );
+
+    // Derived on an extension type: `Vec2` derives Clone, PartialEq, Default.
+    let v = [Val::i32(2), Val::i32(5)];
+    let w = [Val::i32(2), Val::i32(6)];
+    let eq = method(&r, "ext_a", "Vec2", "eq");
+    assert!(call(&r, eq, &[v, v].concat(), 1)[0].as_bool().unwrap());
+    assert!(!call(&r, eq, &[v, w].concat(), 1)[0].as_bool().unwrap());
+    let d = call(&r, method(&r, "ext_a", "Vec2", "default"), &[], 2);
+    assert_eq!((d[0].as_i32().unwrap(), d[1].as_i32().unwrap()), (0, 0));
+    let c = call(&r, method(&r, "ext_a", "Vec2", "clone"), &v, 2);
+    assert_eq!((c[0].as_i32().unwrap(), c[1].as_i32().unwrap()), (2, 5));
+    // No derived `Ord` on `Vec2`, so no `max`.
+    assert!(r.find_method("ext_a", "Vec2", "max").is_none());
+
+    // Hand-written `Default` impls are described the same way.
+    let t = r.find_method("mirui", "Transform", "default").unwrap();
+    let identity = r.find_const("mirui", "Transform", "IDENTITY").unwrap();
+    let slots = <mirui::types::Transform as mirui::api::ApiType>::SLOTS;
+    assert_eq!(
+        call(&r, link(&r, "mirui", t.id.unwrap()), &[], slots),
+        call(&r, link(&r, "mirui", identity.id.unwrap()), &[], slots)
+    );
+    for ty in ["Theme", "ThemeCatalog"] {
+        assert!(r.find_method("mirui", ty, "default").is_some(), "{ty}");
+    }
+}
+
+#[test]
 fn mirui_events_carry_routes_and_unique_names() {
     use mirui::api::RouteKind;
     let desc = mirui::api::Mirui::description();

@@ -238,6 +238,7 @@ impl Transform {
     }
 }
 
+#[mirui::native]
 impl Default for Transform {
     fn default() -> Self {
         Self::IDENTITY

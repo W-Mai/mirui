@@ -1508,6 +1508,14 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         _ => Vec::new(),
     };
 
+    out.extend(derived_fragment(
+        ident,
+        if args.ty_only || !type_params.is_empty() {
+            0
+        } else {
+            derives
+        },
+    )?);
     if args.resource {
         out.extend(resource_fragment(ident, &args)?);
     }
@@ -1527,6 +1535,96 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         #item
         #out
     })
+}
+
+/// Methods of the derived standard traits, described as trait impls at
+/// their real paths: `Fixed::max(a, b)` and `a.max(b)` call `Ord::max`.
+fn derived_fragment(ident: &Ident, derives: u16) -> Result<TokenStream> {
+    let p = p();
+    let self_ty: Type = syn::parse_quote!(#ident);
+    let self_tr = ty_ref(&self_ty)?;
+    let traits: [(u16, &str, TokenStream, Vec<syn::Signature>); 5] = [
+        (
+            1 << 0,
+            "Clone",
+            quote!(::core::clone::Clone),
+            vec![syn::parse_quote!(fn clone(&self) -> Self)],
+        ),
+        (
+            1 << 2,
+            "PartialEq",
+            quote!(::core::cmp::PartialEq),
+            vec![
+                syn::parse_quote!(fn eq(&self, other: &Self) -> bool),
+                syn::parse_quote!(fn ne(&self, other: &Self) -> bool),
+            ],
+        ),
+        (
+            1 << 4,
+            "PartialOrd",
+            quote!(::core::cmp::PartialOrd),
+            vec![
+                syn::parse_quote!(fn lt(&self, other: &Self) -> bool),
+                syn::parse_quote!(fn le(&self, other: &Self) -> bool),
+                syn::parse_quote!(fn gt(&self, other: &Self) -> bool),
+                syn::parse_quote!(fn ge(&self, other: &Self) -> bool),
+            ],
+        ),
+        (
+            1 << 5,
+            "Ord",
+            quote!(::core::cmp::Ord),
+            vec![
+                syn::parse_quote!(fn max(self, other: Self) -> Self),
+                syn::parse_quote!(fn min(self, other: Self) -> Self),
+                syn::parse_quote!(fn clamp(self, min: Self, max: Self) -> Self),
+            ],
+        ),
+        (
+            1 << 6,
+            "Default",
+            quote!(::core::default::Default),
+            vec![syn::parse_quote!(fn default() -> Self)],
+        ),
+    ];
+    let mut impls = Vec::new();
+    let mut thunks = Vec::new();
+    for (bit, name, path, sigs) in traits {
+        if derives & bit == 0 {
+            continue;
+        }
+        let target = Target::Path(quote!(<#self_ty as #path>));
+        let mut fns = Vec::new();
+        for sig in sigs {
+            let mut c = analyze_sig(&sig, Some(&self_ty), &[], 0)?;
+            if c.name == "clamp" {
+                // `Ord::clamp` panics when `min > max`.
+                c.checks.push((
+                    syn::parse_quote!(min <= max),
+                    syn::parse_quote!(OutOfBounds),
+                ));
+            }
+            fns.push(fn_desc(&c)?);
+            thunks.push((
+                format_ident!("__{}_{}", name, sig.ident),
+                thunk_body(&c, &target, Some(&self_ty))?,
+            ));
+        }
+        impls.push(quote!(#p::ImplDesc {
+            self_ty: #self_tr,
+            trait_name: Some(#name),
+            consts: &[],
+            fns: &[#(#fns),*],
+        }));
+    }
+    let marker = format_ident!("__native_derived_{}", ident);
+    Ok(fragment(
+        &marker,
+        &syn::Generics::default(),
+        quote!(&'static [#p::ImplDesc]),
+        quote!(&[#(#impls),*]),
+        thunks,
+    ))
 }
 
 fn strip_field_attrs(item: &mut DeriveInput) {
@@ -2004,6 +2102,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         };
         let types = markers("types", "type")?;
         let impls = markers("impls", "impl")?;
+        let derived = markers("types", "derived")?;
         let mut modules = markers("fns", "fn")?;
         modules.extend(markers("consts", "const")?);
         let resources = markers("resources", "resource")?;
@@ -2017,7 +2116,19 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
 
         let desc = |list: &[Type]| quote!(&[#(<#list as #p::NativeFragment>::DESC),*]);
         let types_d = desc(&types);
-        let impls_d = desc(&impls);
+        let impls_len = impls.len();
+        let impls_copy = derived.iter().map(|d| {
+            quote! {
+                let src = <#d as #p::NativeFragment>::DESC;
+                let mut i = 0;
+                while i < src.len() {
+                    out[at] = src[i];
+                    at += 1;
+                    i += 1;
+                }
+            }
+        });
+        let impls_len_d = quote!(#impls_len #(+ <#derived as #p::NativeFragment>::DESC.len())*);
         let modules_d = desc(&modules);
         let resources_d = desc(&resources);
         let events_d = desc(&events);
@@ -2048,6 +2159,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         // widgets, components, models (fields then methods), composes.
         let mut order = Vec::new();
         order.extend(impls.iter().cloned());
+        order.extend(derived.iter().cloned());
         order.extend(modules.iter().cloned());
         order.extend(resources.iter().cloned());
         order.extend(commands.iter().cloned());
@@ -2100,12 +2212,26 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                     #(#cmd_copy)*
                     out
                 };
+                const IMPLS_LEN: usize = #impls_len_d;
+                const IMPLS: [#p::ImplDesc; IMPLS_LEN] = {
+                    let mut out = [#p::__private::PLACEHOLDER_IMPL; IMPLS_LEN];
+                    let explicit: [#p::ImplDesc; #impls_len] =
+                        [#(<#impls as #p::NativeFragment>::DESC),*];
+                    #[allow(unused_mut, unused_variables, unused_assignments)]
+                    let mut at = 0usize;
+                    while at < explicit.len() {
+                        out[at] = explicit[at];
+                        at += 1;
+                    }
+                    #(#impls_copy)*
+                    out
+                };
                 const DESC: #p::ApiDescription = #p::ApiDescription {
                     namespace: #ns,
                     version: #version,
                     fingerprint: 0,
                     types: #types_d,
-                    impls: #impls_d,
+                    impls: &IMPLS,
                     modules: #modules_d,
                     aliases: &[#(#alias_d),*],
                     resources: #resources_d,
