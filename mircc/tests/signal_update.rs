@@ -117,3 +117,45 @@ fn closures_that_native_rust_rejects_do_not_compile() {
         );
     }
 }
+
+#[test]
+fn get_and_set_follow_the_native_signal() {
+    let mut app = mount(
+        r#"
+        #[compose(export)]
+        pub fn panel() {
+            let count = Signal::new(1u32);
+            let tracked = Signal::new(0);
+            let silent = Signal::new(0);
+            let runs = Signal::new(0);
+            ui! {
+                Column () {
+                    Text (id: "next", capacity: 16, ${ format_args!("{}", count.get() + 1) })
+                    Text (id: "tracked", capacity: 16, ${
+                        runs.update(|v| *v += 1);
+                        format_args!("{} {}", tracked.get(), runs.get_untracked())
+                    })
+                    Text (id: "silent", capacity: 16, ${ format_args!("{}", silent.get_untracked()) })
+                    Button (id: "go", "go") on Tap {
+                        tracked.set(0);
+                        silent.set(5);
+                    }
+                }
+            }
+        }
+        "#,
+    );
+    assert_eq!(text(&app.world, "next"), "2");
+    assert_eq!(text(&app.world, "tracked"), "0 1");
+    tap(&mut app, "go");
+    assert_eq!(
+        text(&app.world, "tracked"),
+        "0 2",
+        "an equal value notifies"
+    );
+    assert_eq!(
+        text(&app.world, "silent"),
+        "0",
+        "untracked reads do not subscribe"
+    );
+}

@@ -1682,13 +1682,18 @@ impl<'a> FnCompiler<'a> {
                 Ok(rty)
             }
             "clone" if matches!(rty, ExprTy::Signal(_)) && mc.args.is_empty() => Ok(rty),
-            "get" | "get_untracked" if matches!(rty, ExprTy::Signal(_)) && mc.args.is_empty() => {
-                self.emit(Inst::op(Op::SignalGet));
-                Ok(ExprTy::Unknown)
+            "get" | "get_untracked" if mc.args.is_empty() && matches!(rty, ExprTy::Signal(_)) => {
+                let ExprTy::Signal(elem) = rty else {
+                    unreachable!("guarded by the match arm");
+                };
+                let untracked = u8::from(mname == "get_untracked");
+                self.emit(Inst::new(Op::SignalGet, untracked, 0));
+                Ok(elem.ty())
             }
             "set" if matches!(rty, ExprTy::Signal(_)) && mc.args.len() == 1 => {
                 self.compile_expr_as_val(&mc.args[0])?;
-                self.emit(Inst::op(Op::SignalSet));
+                // `Signal::set` notifies when the value is unchanged.
+                self.emit(Inst::new(Op::SignalSet, 1, 0));
                 Ok(ExprTy::Unit)
             }
             "update" if mc.args.len() == 1 && matches!(rty, ExprTy::Signal(_)) => {
