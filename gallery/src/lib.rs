@@ -323,6 +323,7 @@ register_demos! {
     ("lazy_list",            "lazy list",            "Scroll",      lazy_list, source = demo_sources::LAZY_LIST),
     ("cover_flow",           "cover flow",           "Scroll",      cover_flow, source = demo_sources::COVER_FLOW),
 
+    ("canvas",               "canvas 2d",            "Components",  canvas),
     ("slider_value_changed", "slider valueChanged",  "Components",  slider_value_changed),
     ("tabbar",               "tabbar",               "Components",  tabbar),
     ("text_input",           "text input",           "Components",  text_input),

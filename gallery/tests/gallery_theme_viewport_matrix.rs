@@ -269,6 +269,7 @@ fn registered_demos_render_in_both_themes_across_supported_viewports() {
     responsive!(nested_scroll);
     responsive!(lazy_list);
     responsive!(cover_flow);
+    responsive!(canvas);
     responsive!(slider_value_changed);
     responsive!(tabbar);
     responsive!(text_input);

@@ -35,6 +35,31 @@
 | **`Icon`** | `path`、`frame` / `size`、`color`、`viewbox`、`scale` | 绘制期直接通过变换矩阵缩放编译期 `path!` 图标，零逐帧分配（详见 [矢量绘制、渐变着色与图标](vector-drawing.md)）。 |
 | **`Image`** | `ImageSource`（静态 MIRX `Texture` 或托管 `Handle<Texture>`） | 支持等比缩放与圆角裁剪（详见 [MIRX 媒体资产与编解码](mirx-media.md)）。 |
 | **`ProgressBar`** | `value`（`0.0..=1.0`）、`border_radius`、`frame`、主题配色 | 线性进度指示条，支持绑定状态或补间动画驱动。 |
+| **`Canvas`** | `clear`、`fill_rect`、`fill_rounded_rect`、`stroke_rect`、`fill_circle`、`stroke_circle`、`line`、`arc` | 保留式 `#![no_std]` 2D 绘图画布，自动裁剪到控件边界并遵循 `WidgetTransform`；通过 `clear()` 复用内部操作缓冲实现稳态零分配，原生 Rust 与 `mirvm` 动态模块使用同一套 API。 |
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::ui::ComputedRect;
+use mirui::ui::widgets::Canvas;
+
+#[component]
+struct RadarStage;
+
+#[system(order = Animation)]
+fn paint_radar(rows: query!(mut Canvas, optional ComputedRect; with RadarStage;)) {
+    for (canvas, rect) in rows {
+        let (w, h) = rect.map_or((Fixed::from_int(200), Fixed::from_int(120)), |r| {
+            (r.0.w, r.0.h)
+        });
+        let cx = w / Fixed::from_int(2);
+        let cy = h / Fixed::from_int(2);
+        canvas.clear();
+        canvas.fill_rounded_rect(0, 0, w, h, 8, ColorToken::SurfaceVariant);
+        canvas.stroke_circle(cx, cy, 28, 2, ColorToken::Primary);
+        canvas.arc(cx, cy, 28, 0, 120, 3, ColorToken::Secondary);
+    }
+}
+```
 
 ## 交互类控件 {#interactive-controls}
 

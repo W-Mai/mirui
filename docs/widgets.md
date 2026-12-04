@@ -35,6 +35,31 @@ Note that `App::spawn_root()` uses `FlexDirection::Stack` + `AlignItems::Stretch
 | **`Icon`** | `path`, `frame` / `size`, `color`, `viewbox`, `scale` | Renders compile-time `path!` vector icons via draw transform with zero per-frame allocation (see [Vector drawing](vector-drawing.md)). |
 | **`Image`** | `ImageSource` (static MIRX `Texture` or `Handle<Texture>`) | Supports aspect fit/fill and rounded clipping (see [MIRX media assets](mirx-media.md)). |
 | **`ProgressBar`** | `value` (`0.0..=1.0`), `border_radius`, `frame`, theme colors | Smooth animated or direct linear progress indicator. |
+| **`Canvas`** | `clear`, `fill_rect`, `fill_rounded_rect`, `stroke_rect`, `fill_circle`, `stroke_circle`, `line`, `arc` | Retained `#![no_std]` 2D drawing surface clipped to widget bounds; reuses its internal op buffer across frames via `clear()` and works identically in native Rust and `mirvm` dynamic modules. |
+
+```rust,ignore
+use mirui::prelude::*;
+use mirui::ui::ComputedRect;
+use mirui::ui::widgets::Canvas;
+
+#[component]
+struct RadarStage;
+
+#[system(order = Animation)]
+fn paint_radar(rows: query!(mut Canvas, optional ComputedRect; with RadarStage;)) {
+    for (canvas, rect) in rows {
+        let (w, h) = rect.map_or((Fixed::from_int(200), Fixed::from_int(120)), |r| {
+            (r.0.w, r.0.h)
+        });
+        let cx = w / Fixed::from_int(2);
+        let cy = h / Fixed::from_int(2);
+        canvas.clear();
+        canvas.fill_rounded_rect(0, 0, w, h, 8, ColorToken::SurfaceVariant);
+        canvas.stroke_circle(cx, cy, 28, 2, ColorToken::Primary);
+        canvas.arc(cx, cy, 28, 0, 120, 3, ColorToken::Secondary);
+    }
+}
+```
 
 ## Interactive controls {#interactive-controls}
 
