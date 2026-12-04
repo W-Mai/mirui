@@ -553,8 +553,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
             | ExprKind::Static(_)
             | ExprKind::FnPtr(_)
             | ExprKind::Continue(_)
-            | ExprKind::Trap(..)
+            | ExprKind::Trap(_, None)
             | ExprKind::Error => {}
+            ExprKind::Trap(_, Some(m)) => self.zonk_expr(m, reported),
         }
     }
 

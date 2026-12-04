@@ -245,8 +245,8 @@ pub enum ExprKind {
     },
     Continue(LabelId),
     Return(Option<Box<Expr>>),
-    /// Abort the current callback.
-    Trap(TrapKind, String),
+    /// Abort the current callback, with an optional message (`&str` or `String`).
+    Trap(TrapKind, Option<Box<Expr>>),
     /// Expression whose type checking failed (never reaches the code generator).
     Error,
 }

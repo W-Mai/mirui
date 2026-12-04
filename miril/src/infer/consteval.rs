@@ -594,10 +594,14 @@ impl Interp<'_, '_> {
                     TrapKind::UnwrapErr => "called `unwrap()` on an `Err` value",
                     TrapKind::Expect => "`expect` failed",
                 };
-                let m = if msg.is_empty() {
+                let text = match msg.as_deref().map(|m| &m.kind) {
+                    Some(ExprKind::Lit(Lit::Str(s))) => s.clone(),
+                    _ => String::new(),
+                };
+                let m = if text.is_empty() {
                     what.to_string()
                 } else {
-                    format!("{what}: {msg}")
+                    text
                 };
                 return fail(sp, format!("evaluation of constant panicked: {m}"));
             }

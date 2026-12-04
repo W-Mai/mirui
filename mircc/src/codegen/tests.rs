@@ -1226,10 +1226,7 @@ mod exec {
             vec![],
             0,
             I32,
-            ex(
-                ExprKind::Trap(TrapKind::UnwrapNone, String::new()),
-                Ty::Never,
-            ),
+            ex(ExprKind::Trap(TrapKind::UnwrapNone, None), Ty::Never),
         );
         let prog = program(vec![f, t]);
         let some = [Val::u32(1), Val::i32(2), Val::i32(3)];

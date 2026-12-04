@@ -5,6 +5,7 @@ use mirui_schema::api::SliceCatalog;
 use super::*;
 use crate::diag::codes::Code;
 use crate::hir::VirtualLoader;
+use crate::thir::{Expr, ExprKind, Stmt};
 
 fn run_files(root: &str, files: &[(&str, &str)]) -> FrontendOutput {
     let map: BTreeMap<String, String> = files
@@ -340,4 +341,57 @@ fn closure_reference_operands_debug() {
             a + stepped
         }
     "#);
+}
+
+fn trap_messages(p: &Program, name: &str) -> Vec<Option<Ty>> {
+    let f = p.func(p.fn_by_name(name).expect("fn"));
+    let mut out = Vec::new();
+    fn walk(e: &Expr, out: &mut Vec<Option<Ty>>) {
+        if let ExprKind::Trap(_, m) = &e.kind {
+            out.push(m.as_ref().map(|m| m.ty.clone()));
+        }
+        match &e.kind {
+            ExprKind::Block(b) => {
+                for s in &b.stmts {
+                    match s {
+                        Stmt::Expr(x) => walk(x, out),
+                        Stmt::Let { init: Some(x), .. } => walk(x, out),
+                        _ => {}
+                    }
+                }
+                if let Some(t) = &b.tail {
+                    walk(t, out);
+                }
+            }
+            ExprKind::If {
+                then, otherwise, ..
+            } => {
+                walk(then, out);
+                if let Some(o) = otherwise {
+                    walk(o, out);
+                }
+            }
+            ExprKind::Match { arms, .. } => arms.iter().for_each(|a| walk(&a.body, out)),
+            _ => {}
+        }
+    }
+    walk(&f.body.value, &mut out);
+    out
+}
+
+#[test]
+fn trap_messages_are_kept() {
+    let p = ok(r#"
+        pub fn a() -> i32 { panic!("boom") }
+        pub fn b(x: i32) -> i32 { panic!("bad {}", x) }
+        pub fn c(o: Option<i32>) -> i32 { o.expect("need a value") }
+        pub fn d(x: i32) { assert!(x > 0); }
+        pub fn e() -> i32 { unreachable!() }
+    "#);
+    let str_ref = Some(Ty::Ref(false, Box::new(Ty::Str)));
+    assert_eq!(trap_messages(&p, "a"), [str_ref.clone()]);
+    assert_eq!(trap_messages(&p, "b"), [Some(Ty::String)]);
+    assert_eq!(trap_messages(&p, "c"), [str_ref.clone()]);
+    assert_eq!(trap_messages(&p, "d"), [str_ref.clone()]);
+    assert_eq!(trap_messages(&p, "e"), [str_ref]);
 }

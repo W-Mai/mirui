@@ -439,8 +439,9 @@ pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::Static(_)
         | ExprKind::FnPtr(_)
         | ExprKind::Continue(_)
-        | ExprKind::Trap(..)
+        | ExprKind::Trap(_, None)
         | ExprKind::Error => {}
+        ExprKind::Trap(_, Some(m)) => go(m),
         ExprKind::Unary(_, a)
         | ExprKind::Cast(a)
         | ExprKind::Field(a, _)

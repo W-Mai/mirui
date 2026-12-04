@@ -742,14 +742,24 @@ impl FnCx<'_, '_> {
                 }
                 self.emit(Inst::op(Op::Ret), u32::from(self.ret_slots), 0)
             }
-            ExprKind::Trap(kind, _) => self.trap(match kind {
-                TrapKind::Panic | TrapKind::Expect => trap::PANIC,
-                TrapKind::UnwrapNone => trap::UNWRAP_NONE,
-                TrapKind::UnwrapErr => trap::UNWRAP_ERR,
-                TrapKind::AssertFailed => trap::ASSERT,
-                TrapKind::Unreachable => trap::UNREACHABLE,
-                TrapKind::Todo => trap::TODO,
-            }),
+            ExprKind::Trap(kind, msg) => {
+                let code = match kind {
+                    TrapKind::Panic | TrapKind::Expect => trap::PANIC,
+                    TrapKind::UnwrapNone => trap::UNWRAP_NONE,
+                    TrapKind::UnwrapErr => trap::UNWRAP_ERR,
+                    TrapKind::AssertFailed => trap::ASSERT,
+                    TrapKind::Unreachable => trap::UNREACHABLE,
+                    TrapKind::Todo => trap::TODO,
+                };
+                match msg {
+                    // The message string sits on top of the stack (`aux = 1`).
+                    Some(m) => {
+                        self.expr_n(m, 1)?;
+                        self.emit(Inst::new(Op::Trap, 1, code), 1, 0)
+                    }
+                    None => self.trap(code),
+                }
+            }
             ExprKind::Error => Err("error expression reached code generation".into()),
         }
     }

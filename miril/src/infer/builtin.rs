@@ -201,11 +201,11 @@ impl FnCx<'_, '_> {
                         expand!(recv, false, match #v { Some(_) => false, None => true })
                     }
                     "unwrap" if want(0, self) => {
-                        expand!(recv, false, match #v { Some(x) => x, None => __mir_trap!(2) })
+                        expand!(recv, false, match #v { Some(x) => x, None => __mir_trap!(2, "called `Option::unwrap()` on a `None` value") })
                     }
                     "expect" if want(1, self) => {
                         let m = a(0)?;
-                        expand!(recv, false, match #v { Some(x) => x, None => { let _ = #m; __mir_trap!(2) } })
+                        expand!(recv, false, match #v { Some(x) => x, None => __mir_trap!(2, #m) })
                     }
                     "unwrap_or" if want(1, self) => {
                         let d = a(0)?;
@@ -321,17 +321,18 @@ impl FnCx<'_, '_> {
                         expand!(recv, false, match #v { Ok(_) => false, Err(_) => true })
                     }
                     "unwrap" if want(0, self) => {
-                        expand!(recv, false, match #v { Ok(x) => x, Err(_) => __mir_trap!(3) })
+                        expand!(recv, false, match #v { Ok(x) => x, Err(__mir_e) => __mir_trap!(3, format!("called `Result::unwrap()` on an `Err` value: {:?}", __mir_e)) })
                     }
                     "expect" if want(1, self) => {
                         let m = a(0)?;
-                        expand!(recv, false, match #v { Ok(x) => x, Err(_) => { let _ = #m; __mir_trap!(3) } })
+                        expand!(recv, false, match #v { Ok(x) => x, Err(__mir_e) => __mir_trap!(3, format!("{}: {:?}", #m, __mir_e)) })
                     }
                     "unwrap_err" if want(0, self) => {
-                        expand!(recv, false, match #v { Err(e) => e, Ok(_) => __mir_trap!(3) })
+                        expand!(recv, false, match #v { Err(e) => e, Ok(__mir_o) => __mir_trap!(3, format!("called `Result::unwrap_err()` on an `Ok` value: {:?}", __mir_o)) })
                     }
                     "expect_err" if want(1, self) => {
-                        expand!(recv, false, match #v { Err(e) => e, Ok(_) => __mir_trap!(3) })
+                        let m = a(0)?;
+                        expand!(recv, false, match #v { Err(e) => e, Ok(__mir_o) => __mir_trap!(3, format!("{}: {:?}", #m, __mir_o)) })
                     }
                     "unwrap_or" if want(1, self) => {
                         let d = a(0)?;
@@ -702,6 +703,58 @@ impl FnCx<'_, '_> {
 
     // ------------------------------------------------------------ macros
 
+    /// Message of a `panic!`-like macro: `None` without arguments and no
+    /// prefix, a string literal when there is nothing to format, otherwise
+    /// a `format!` result. `prefix` is joined with `": "` as in std.
+    fn panic_message(&mut self, tokens: &TokenStream, prefix: &str, span: Span) -> Option<Expr> {
+        let args = Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated
+            .parse2(tokens.clone())
+            .map(|p| p.into_iter().collect::<Vec<_>>())
+            .unwrap_or_default();
+        let str_ty = Ty::Ref(false, Box::new(Ty::Str));
+        let lit = |s: String| mk(ExprKind::Lit(Lit::Str(s)), str_ty.clone(), span);
+        let Some(first) = args.first() else {
+            return Some(lit(if prefix.is_empty() {
+                "explicit panic".into()
+            } else {
+                prefix.into()
+            }));
+        };
+        let fmt = match first {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(s),
+                ..
+            }) => s.value(),
+            other => {
+                // `panic!(value)` style: show the value.
+                let e = self.trap_message(other);
+                return Some(e);
+            }
+        };
+        let joined = if prefix.is_empty() {
+            fmt
+        } else {
+            format!("{prefix}: {fmt}")
+        };
+        let has_placeholders = joined.replace("{{", "").replace("}}", "").contains('{');
+        if args.len() == 1 && !has_placeholders {
+            return Some(lit(joined.replace("{{", "{").replace("}}", "}")));
+        }
+        let rest = &args[1..];
+        let l = syn::LitStr::new(&joined, PSpan::call_site());
+        let e: syn::Expr = syn::parse_quote_spanned!(PSpan::call_site()=> format!(#l #(, #rest)*));
+        Some(self.expr(&e, Some(&Ty::String)))
+    }
+
+    /// A message expression given as `&str` or `String`.
+    pub(crate) fn trap_message(&mut self, m: &syn::Expr) -> Expr {
+        let e = self.expr(m, None);
+        match self.shallow(&e.ty) {
+            Ty::String => e,
+            _ => self.coerce(e, &Ty::Ref(false, Box::new(Ty::Str))),
+        }
+    }
+
     pub fn macro_expr(&mut self, mac: &syn::Macro, expected: Option<&Ty>, span: Span) -> Expr {
         let name = mac
             .path
@@ -716,7 +769,15 @@ impl FnCx<'_, '_> {
         };
         match name.as_str() {
             "__mir_trap" => {
-                let code: u32 = mac.tokens.to_string().trim().parse().unwrap_or(1);
+                let args = parse_args(&mac.tokens).unwrap_or_default();
+                let code: u32 = match args.first() {
+                    Some(syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Int(i),
+                        ..
+                    })) => i.base10_parse().unwrap_or(1),
+                    _ => 1,
+                };
+                let msg = args.get(1).map(|m| Box::new(self.trap_message(m)));
                 let kind = match code {
                     2 => TrapKind::UnwrapNone,
                     3 => TrapKind::UnwrapErr,
@@ -725,7 +786,7 @@ impl FnCx<'_, '_> {
                     6 => TrapKind::Todo,
                     _ => TrapKind::Panic,
                 };
-                mk(ExprKind::Trap(kind, String::new()), Ty::Never, span)
+                mk(ExprKind::Trap(kind, msg), Ty::Never, span)
             }
             "panic" | "unreachable" | "todo" | "unimplemented" => {
                 let kind = match name.as_str() {
@@ -733,16 +794,14 @@ impl FnCx<'_, '_> {
                     "unreachable" => TrapKind::Unreachable,
                     _ => TrapKind::Todo,
                 };
-                let msg = mac.tokens.to_string();
-                if let Ok(args) = parse_args(&mac.tokens)
-                    && args.len() > 1
-                {
-                    // Type-check format arguments.
-                    for a in &args[1..] {
-                        let _ = self.expr(a, None);
-                    }
-                }
-                mk(ExprKind::Trap(kind, msg), Ty::Never, span)
+                let prefix = match name.as_str() {
+                    "panic" => "",
+                    "unreachable" => "internal error: entered unreachable code",
+                    "todo" => "not yet implemented",
+                    _ => "not implemented",
+                };
+                let msg = self.panic_message(&mac.tokens, prefix, span);
+                mk(ExprKind::Trap(kind, msg.map(Box::new)), Ty::Never, span)
             }
             "assert" | "debug_assert" => {
                 let Ok(args) = parse_args(&mac.tokens) else {
@@ -759,8 +818,19 @@ impl FnCx<'_, '_> {
                     return unit(span);
                 }
                 let not = mk(ExprKind::Unary(UnOp::Not, Box::new(c)), Ty::Bool, span);
+                let msg = if args.len() > 1 {
+                    let rest: TokenStream = args[1..].iter().map(|a| quote::quote!(#a,)).collect();
+                    self.panic_message(&rest, "", span)
+                } else {
+                    let text = format!("assertion failed: {}", quote::quote!(#cond));
+                    Some(mk(
+                        ExprKind::Lit(Lit::Str(text)),
+                        Ty::Ref(false, Box::new(Ty::Str)),
+                        span,
+                    ))
+                };
                 let trap = mk(
-                    ExprKind::Trap(TrapKind::AssertFailed, mac.tokens.to_string()),
+                    ExprKind::Trap(TrapKind::AssertFailed, msg.map(Box::new)),
                     Ty::Never,
                     span,
                 );
@@ -789,10 +859,16 @@ impl FnCx<'_, '_> {
                 } else {
                     quote::quote!(!=)
                 };
+                let text = format!(
+                    "assertion `left {} right` failed\n  left: {{:?}}\n right: {{:?}}",
+                    if name.ends_with("_eq") { "==" } else { "!=" }
+                );
                 let body: syn::Expr = syn::parse_quote_spanned!(PSpan::call_site()=> {
                     let __mir_l = &#l;
                     let __mir_r = &#r;
-                    if !(*__mir_l #op *__mir_r) { __mir_trap!(4) }
+                    if !(*__mir_l #op *__mir_r) {
+                        __mir_trap!(4, format!(#text, __mir_l, __mir_r))
+                    }
                 });
                 let e = self.expr(&body, Some(&Ty::Unit));
                 if name.starts_with("debug_") {
