@@ -1032,15 +1032,19 @@ pub enum BlueprintOp {
         item_bp_idx: u16,
         var_arg_idx: u8,
     },
+    /// Set the transition of one animation slot on the current widget, in
+    /// the widget's own layer (`is_ui_layer`) or its `style:` preset layer.
     SetAnimSlot {
         slot: u8,
         kind_or_ease: u8,
         duration_ms: u16,
         param_raw: i32,
+        is_ui_layer: bool,
     },
     SetAnimSlotDynamic {
         slot: u8,
         fn_idx: u16,
+        is_ui_layer: bool,
     },
     BindBranchVisibility {
         fn_idx: u16,
@@ -1085,6 +1089,15 @@ const BP_TAG_MOUNT_LOCAL_COMPOSE: u8 = 22;
 const BP_TAG_ATTACH_ENCHANT: u8 = 23;
 const BP_TAG_ATTACH_ENCHANT_DYNAMIC: u8 = 24;
 const BP_TAG_SET_PRESENCE: u8 = 25;
+
+/// The layer byte of an animation slot operation: `0` or `1`.
+fn layer_flag(byte: u8) -> Option<bool> {
+    match byte {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
 const BP_TAG_ATTACH_LOCAL_COMPONENT: u8 = 26;
 const BP_TAG_BIND_NAMED_EVENT: u8 = 27;
 const BP_TAG_STYLE_CLASS: u8 = 28;
@@ -1734,25 +1747,33 @@ impl Iterator for BlueprintIter<'_> {
                 BlueprintOp::SetConstProp { prop_id, const_idx }
             }
             BP_TAG_SET_ANIM_SLOT => {
-                let Some(bytes) = self.bytes.get(self.pos..self.pos + 8) else {
+                let Some(bytes) = self.bytes.get(self.pos..self.pos + 9) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
-                self.pos += 8;
+                let Some(is_ui_layer) = layer_flag(bytes[1]) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 9;
                 BlueprintOp::SetAnimSlot {
                     slot: bytes[0],
-                    kind_or_ease: bytes[1],
-                    duration_ms: u16::from_le_bytes([bytes[2], bytes[3]]),
-                    param_raw: i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+                    is_ui_layer,
+                    kind_or_ease: bytes[2],
+                    duration_ms: u16::from_le_bytes([bytes[3], bytes[4]]),
+                    param_raw: i32::from_le_bytes([bytes[5], bytes[6], bytes[7], bytes[8]]),
                 }
             }
             BP_TAG_SET_ANIM_SLOT_DYNAMIC => {
-                let Some(bytes) = self.bytes.get(self.pos..self.pos + 3) else {
+                let Some(bytes) = self.bytes.get(self.pos..self.pos + 4) else {
                     return Some(Err(VerifyError::InvalidBlueprint));
                 };
-                self.pos += 3;
+                let Some(is_ui_layer) = layer_flag(bytes[1]) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 4;
                 BlueprintOp::SetAnimSlotDynamic {
                     slot: bytes[0],
-                    fn_idx: u16::from_le_bytes([bytes[1], bytes[2]]),
+                    is_ui_layer,
+                    fn_idx: u16::from_le_bytes([bytes[2], bytes[3]]),
                 }
             }
             BP_TAG_SET_STATIC_TEXT => {
@@ -2228,6 +2249,7 @@ fn verify_style_class(
                 kind_or_ease,
                 duration_ms,
                 param_raw,
+                ..
             } => {
                 mirui_schema::anim::AnimSlot::from_u8(slot).is_some()
                     && AnimTransitionSpec {
@@ -4081,6 +4103,7 @@ pub fn verify_module<'a>(
                     kind_or_ease,
                     duration_ms,
                     param_raw,
+                    ..
                 } => {
                     let spec = AnimTransitionSpec {
                         kind_or_ease,
@@ -4092,7 +4115,7 @@ pub fn verify_module<'a>(
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
-                BlueprintOp::SetAnimSlotDynamic { slot, fn_idx } => {
+                BlueprintOp::SetAnimSlotDynamic { slot, fn_idx, .. } => {
                     if depth == 0
                         || AnimSlot::from_u8(slot).is_none()
                         || !view
@@ -5057,13 +5080,27 @@ impl ModuleBuilder {
                         kind_or_ease,
                         duration_ms,
                         param_raw,
+                        is_ui_layer,
                     } => {
-                        data.extend_from_slice(&[BP_TAG_SET_ANIM_SLOT, slot, kind_or_ease]);
+                        data.extend_from_slice(&[
+                            BP_TAG_SET_ANIM_SLOT,
+                            slot,
+                            u8::from(is_ui_layer),
+                            kind_or_ease,
+                        ]);
                         data.extend_from_slice(&duration_ms.to_le_bytes());
                         data.extend_from_slice(&param_raw.to_le_bytes());
                     }
-                    BlueprintOp::SetAnimSlotDynamic { slot, fn_idx } => {
-                        data.extend_from_slice(&[BP_TAG_SET_ANIM_SLOT_DYNAMIC, slot]);
+                    BlueprintOp::SetAnimSlotDynamic {
+                        slot,
+                        fn_idx,
+                        is_ui_layer,
+                    } => {
+                        data.extend_from_slice(&[
+                            BP_TAG_SET_ANIM_SLOT_DYNAMIC,
+                            slot,
+                            u8::from(is_ui_layer),
+                        ]);
                         data.extend_from_slice(&fn_idx.to_le_bytes());
                     }
                     BlueprintOp::BindAnimatedSignal {

@@ -145,6 +145,7 @@ pub(crate) fn decode(view: ModuleView<'_>, index: u16) -> Result<(&str, ClassRul
                 kind_or_ease,
                 duration_ms,
                 param_raw,
+                ..
             } => {
                 let slot = AnimSlot::from_u8(slot).ok_or(VmError::TypeMismatch)?;
                 let spec = AnimTransitionSpec {

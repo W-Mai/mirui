@@ -1133,7 +1133,7 @@ impl Lowerer {
             }
         }
 
-        self.lower_transitions(&node.transitions, Some(env), ops)?;
+        self.lower_transitions(&node.transitions, Some(env), true, ops)?;
         self.lower_presence(node.enter.as_ref(), node.exit.as_ref(), true, ops)?;
 
         // 2b. Style classes (`class: "btn primary"`, `class: ["a", "b"]`, or `class: ${ ... }`)
@@ -1734,7 +1734,7 @@ impl Lowerer {
             attrs::reject_float_transform(name, expr, "")?;
             self.lower_transform_attr(name, expr, false, &empty_env, ops)?;
         }
-        self.lower_transitions(&style_ir.transitions, None, ops)?;
+        self.lower_transitions(&style_ir.transitions, None, false, ops)?;
         self.lower_presence(style_ir.enter.as_ref(), style_ir.exit.as_ref(), false, ops)?;
         Ok(())
     }
@@ -1796,10 +1796,13 @@ impl Lowerer {
         Ok(())
     }
 
+    /// Lower transitions into the widget's own layer (`is_ui_layer`, written on
+    /// the widget) or the layer of its `style:` preset.
     fn lower_transitions(
         &mut self,
         transitions: &[miril::anim::TransitionIr],
         env: Option<&ComposeEnv>,
+        is_ui_layer: bool,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
         for declaration in transitions {
@@ -1817,6 +1820,7 @@ impl Lowerer {
                             kind_or_ease: spec.kind_or_ease,
                             duration_ms: spec.duration_ms,
                             param_raw: spec.param_raw,
+                            is_ui_layer,
                         });
                     }
                 }
@@ -1833,6 +1837,7 @@ impl Lowerer {
                         ops.push(BlueprintOp::SetAnimSlotDynamic {
                             slot: slot as u8,
                             fn_idx,
+                            is_ui_layer,
                         });
                     }
                 }

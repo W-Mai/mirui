@@ -3525,6 +3525,7 @@ impl VmRuntime {
                     kind_or_ease,
                     duration_ms,
                     param_raw,
+                    is_ui_layer,
                 } => {
                     let spec = AnimTransitionSpec {
                         kind_or_ease,
@@ -3534,9 +3535,13 @@ impl VmRuntime {
                     };
                     let transition =
                         Transition::try_from(spec).map_err(|_| VmError::TypeMismatch)?;
-                    set_anim_slot(world, current, slot, transition)?;
+                    set_anim_slot(world, current, slot, transition, is_ui_layer)?;
                 }
-                BlueprintOp::SetAnimSlotDynamic { slot, fn_idx } => {
+                BlueprintOp::SetAnimSlotDynamic {
+                    slot,
+                    fn_idx,
+                    is_ui_layer,
+                } => {
                     let ctx = ExecContext {
                         compose_args,
                         default_model_slot,
@@ -3547,7 +3552,7 @@ impl VmRuntime {
                         exec_function(self, world, module_id, fn_idx, &[], ctx, fuel, depth + 1)
                     })?
                     .as_transition()?;
-                    set_anim_slot(world, current, slot, transition)?;
+                    set_anim_slot(world, current, slot, transition, is_ui_layer)?;
                 }
                 BlueprintOp::SetConstProp { prop_id, const_idx } => {
                     if bp_depth <= 1 {
@@ -4380,6 +4385,7 @@ fn set_anim_slot(
     entity: Entity,
     slot: u8,
     transition: Transition,
+    is_ui_layer: bool,
 ) -> Result<(), VmError> {
     let slot = AnimSlot::from_u8(slot).ok_or(VmError::TypeMismatch)?;
     if !world.has::<EntityTransitions>(entity) {
@@ -4388,7 +4394,11 @@ fn set_anim_slot(
     let layers = world
         .get_mut::<EntityTransitions>(entity)
         .ok_or(VmError::InvalidEntity)?;
-    let rules = layers.ui_layer.to_mut();
+    let rules = if is_ui_layer {
+        layers.ui_layer.to_mut()
+    } else {
+        layers.inline_layer.to_mut()
+    };
     match rules.binary_search_by_key(&slot, |rule| rule.0) {
         Ok(index) => rules[index].1 = transition,
         Err(index) => rules.insert(index, (slot, transition)),

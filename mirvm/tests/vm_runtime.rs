@@ -1194,6 +1194,7 @@ fn vm_animation_retargets_without_allocations_and_recovers_from_scope_traps() {
             kind_or_ease: AnimTransitionSpec::SPRING,
             duration_ms: 200,
             param_raw: 0,
+            is_ui_layer: true,
         },
         BlueprintOp::BindReactiveProp {
             prop_id: PropId::BorderRadius as u16,

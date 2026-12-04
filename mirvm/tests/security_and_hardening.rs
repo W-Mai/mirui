@@ -951,6 +951,7 @@ fn verifier_rejects_invalid_transition_descriptors_and_scope_paths() {
                 kind_or_ease: kind,
                 duration_ms: 100,
                 param_raw,
+                is_ui_layer: true,
             },
             BlueprintOp::PopWidget,
             BlueprintOp::End,
