@@ -8,6 +8,7 @@ use syn::{
 
 use crate::animate::{AnimateArgs, reject_motion_component_alias};
 use crate::binding::BindingSpec;
+use crate::component::reject_component_arguments;
 use crate::compose::{ComposeFnIr, ComposeParamIr, parse_compose_fn};
 use crate::compose_decl::{parse_compose_export, validate_compose_declaration};
 use crate::event::{parse_event_parameters, reject_event_arguments, validate_event_signature};
@@ -268,13 +269,13 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                             && attr.path().segments[0].ident == "mirui"
                             && attr_is(attr, "component")
                 }) {
-                    if !matches!(attr.meta, Meta::Path(_))
-                        || !item_struct.generics.params.is_empty()
+                    reject_component_arguments(&attribute_arguments(attr))?;
+                    if !item_struct.generics.params.is_empty()
                         || item_struct.generics.where_clause.is_some()
                     {
                         return Err(syn::Error::new_spanned(
                             item_struct,
-                            "expected a non-generic struct with bare #[component]",
+                            "module-local components cannot be generic",
                         ));
                     }
                     for field in &item_struct.fields {

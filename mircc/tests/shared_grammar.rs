@@ -197,3 +197,11 @@ fn model_declarations() {
         ),
     ]);
 }
+
+#[test]
+fn component_declarations() {
+    rejects(&[(
+        "#[component(sparse)]\nstruct Spin { speed: i32 }",
+        "`#[component]` does not accept arguments",
+    )]);
+}

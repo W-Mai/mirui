@@ -2,6 +2,7 @@ use crate::function_attrs::cfg_attrs;
 use miril::binding::{
     BindingCardinality, BindingSource, BindingSpec, COMPONENT_FIELD_ROLES, ModelSource, RoleKind,
 };
+use miril::component::reject_component_arguments;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote, quote_spanned};
 use syn::visit::Visit;
@@ -11,7 +12,7 @@ use syn::{
 };
 
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
-    reject_attribute_arguments(attr)?;
+    reject_component_arguments(&attr)?;
     let mut item = syn::parse2::<Item>(item)?;
     let greedy_viewport = take_greedy_viewport(&mut item)?;
     let dependencies = lower_output_dependencies(&mut item)?;
@@ -443,16 +444,6 @@ fn take_conditional_helpers(
     }
     *attrs = retained;
     Ok(declarations)
-}
-
-fn reject_attribute_arguments(attr: TokenStream) -> syn::Result<()> {
-    if attr.is_empty() {
-        return Ok(());
-    }
-    Err(syn::Error::new_spanned(
-        attr,
-        "`#[component]` does not accept arguments; declare Model fields with `model!(T)`",
-    ))
 }
 
 fn lower_model_field(field: &mut Field, generics: &mut syn::Generics) -> syn::Result<bool> {

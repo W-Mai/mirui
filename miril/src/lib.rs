@@ -8,6 +8,7 @@
 pub mod anim;
 pub mod animate;
 pub mod binding;
+pub mod component;
 pub mod compose;
 pub mod compose_decl;
 pub mod event;
