@@ -27,6 +27,7 @@ Dynamic modules use the same macros and layout DSL as ordinary mirui application
 ```rust,ignore
 use mirui::prelude::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DriveMode {
     Eco,
     Sport,
@@ -122,6 +123,7 @@ Give nested `#[compose]` functions an explicit widget root when assigning presen
 
 - **Supported**: `#[model(export)]` structs and `impl` blocks, `#[compose(export)]`, `#[timer]`, `const style! { ... }` presets, `ui!` trees (`Column`, `Row`, `Stack`, `Text`, `Button`, `Image`, `Slider`, `Switch`, `Checkbox`, `ProgressBar`, `LazyList`, etc.), `${ ... }` reactive expressions, `@width` / `@(width, height)` responsive layout queries, `walk range with idx`, `if` / `match` / loops, `i32` / `bool` / `Fixed` / `Color` / `ColorToken` / `FontToken::custom(...)` / enums / `Option` / `Result`, `format_args!`, `t!("key")`, multi-file `mod sub;` graphs, and host `ExtensionSchema` widgets/events.
 - **Rejected at compile time**: `unsafe` blocks/functions/traits, raw pointers, `extern` / FFI items, `async` / `await`, `std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`, arbitrary trait impls, and non-subset macros. Compilation fails immediately with a clear diagnostic and never writes untrusted bytecode.
+- **Native spellings only**: attribute, event, field, and method names are the ones the native macros accept. `Image` and `Icon` have no reactive `color`; select between widgets with `if`. A spelling the native macros reject is reported with its line and column.
 
 ### Enchants {#enchants}
 
@@ -140,6 +142,10 @@ The target fields on `DropShadow`, `DropGlow`, `FollowBounds`, `MirrorOf`, `Temp
 ### Module-local ECS {#module-ecs}
 
 Declare module-local unit, tuple, or named-field components with `#[component]`. Initialize them in a node’s bracket list or with `commands!()`. Use `query!(Entity, mut Counter)` for entity and component rows, `res!(DeltaTimeMs)` for a built-in resource, `entity!()` for the current entity where the declaration provides one, and `com!` for entity-scoped component access. Commands queue insertions, removals, and despawns for successful callback completion.
+
+Parameter roles follow the native declarations: `#[system]` takes `model!`, `res!`, `query!`, and `commands!`; `#[timer]` takes `model!`, `entity!`, and `commands!`. `res!` is a parameter role, not an expression.
+
+Read the active palette through `res!(Theme)` and change it with `commands.set_theme(...)`, passing a theme id such as `"light"` or a palette built as `Theme::dark().with(token, color).with_info(ThemeInfo::new(id, name, description))`. The change applies after the current delivery. A palette value applies to the running App without being added to its `ThemeCatalog`, and reports the id `"dynamic"`.
 
 The bytecode verifier requires `CapabilityMask::ECS_SYSTEMS` for system and command operations. The runtime uses `VmEntityOwner` to identify the module responsible for each mounted entity. ECS writes and commands are limited to entities owned by the executing module.
 

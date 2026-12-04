@@ -27,6 +27,7 @@
 ```rust,ignore
 use mirui::prelude::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DriveMode {
     Eco,
     Sport,
@@ -122,6 +123,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
 - **支持能力**：`#[model(export)]` 结构体与 `impl` 方法、`#[compose(export)]`、`#[timer]`、`const style! { ... }` 预设、完整 `ui!` 控件树（`Column`、`Row`、`Stack`、`Text`、`Button`、`Image`、`Slider`、`Switch`、`Checkbox`、`ProgressBar`、`LazyList` 等）、`${ ... }` 响应式绑定、`@width` / `@(width, height)` 响应式布局查询、`walk range with idx`、`if` / `match` / 循环、`i32` / `bool` / `Fixed` / `Color` / `ColorToken` / `FontToken::custom(...)` / 枚举 / `Option` / `Result`、`format_args!`、`t!("key")`、多文件 `mod sub;` 模块图，以及宿主注册的 `ExtensionSchema` 自定义控件与事件。
 - **编译期直接拒绝**：`unsafe` 代码块/函数/Trait、裸指针、`extern` / FFI、`async` / `await`、`std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`、任意 Trait 实现及非子集宏。一旦命中立即报错中止，绝不产出不受信任的字节码。
+- **只接受原生写法**：属性、事件、字段和方法名与原生宏一致。`Image` 和 `Icon` 没有响应式 `color`，用 `if` 在控件间选择。原生宏不接受的写法会报出行号和列号。
 
 ### 附加组件 {#enchants}
 
@@ -140,6 +142,10 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 ### 模块局部 ECS {#module-ecs}
 
 使用 `#[component]` 声明模块局部的单元组件、元组组件或具名字段组件。可在节点的方括号列表中初始化组件，也可通过 `commands!()` 插入组件。`query!(Entity, mut Counter)` 读取实体和组件行，`res!(DeltaTimeMs)` 读取内置资源，`entity!()` 在相应声明中绑定当前实体，`com!` 按实体访问组件。插入、移除和销毁命令在回调成功后提交。
+
+参数角色与原生声明一致：`#[system]` 接受 `model!`、`res!`、`query!` 和 `commands!`；`#[timer]` 接受 `model!`、`entity!` 和 `commands!`。`res!` 是参数角色，不能作表达式使用。
+
+通过 `res!(Theme)` 读取当前调色板，用 `commands.set_theme(...)` 切换：参数可以是 `"light"` 这样的主题 id，或 `Theme::dark().with(token, color).with_info(ThemeInfo::new(id, name, description))` 构造的调色板。变更在本次派发结束后生效。调色板值只作用于运行中的 App，不写入其 `ThemeCatalog`，其 id 读作 `"dynamic"`。
 
 字节码验证器要求系统和命令操作具备 `CapabilityMask::ECS_SYSTEMS` 权限。运行时用 `VmEntityOwner` 标记挂载实体所属的模块。ECS 写入和命令仅能作用于执行模块拥有的实体。
 
