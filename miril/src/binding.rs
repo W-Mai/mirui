@@ -1,4 +1,4 @@
-//! Shared binding-role IR for authoring attribute macros.
+//! Binding-role grammar and IR shared by `mirui-macros` and `mircc`.
 //!
 //! Role macros are syntax consumed by an enclosing attribute macro. They are
 //! never emitted as standalone macro invocations.
@@ -15,40 +15,40 @@ mod keyword {
     syn::custom_keyword!(optional);
 }
 
-const MAX_QUERY_ARITY: usize = miril::compose::MAX_QUERY_ARITY;
-pub(crate) const MAX_FETCH_ARITY: usize = 8;
+const MAX_QUERY_ARITY: usize = crate::compose::MAX_QUERY_ARITY;
+pub const MAX_FETCH_ARITY: usize = 8;
 const MAX_ANIMATE_COMPONENTS: usize = MAX_QUERY_ARITY - 2;
 
 /// One authored parameter after its role syntax has been normalized.
 #[derive(Clone)]
-pub(crate) struct BindingSpec {
-    pub(crate) name: Ident,
+pub struct BindingSpec {
+    pub name: Ident,
     /// The complete authored role syntax and its diagnostic span.
-    pub(crate) syntax: BindingSyntax,
-    pub(crate) logical_type: LogicalType,
-    pub(crate) source: BindingSource,
-    pub(crate) access: BindingAccess,
-    pub(crate) cardinality: BindingCardinality,
+    pub syntax: BindingSyntax,
+    pub logical_type: LogicalType,
+    pub source: BindingSource,
+    pub access: BindingAccess,
+    pub cardinality: BindingCardinality,
     /// Named Model getters observed by a View binding.
-    pub(crate) watch_selectors: Vec<Ident>,
+    pub watch_selectors: Vec<Ident>,
     /// Dirty policy applied when an observed value changes.
-    pub(crate) invalidation: Option<BindingInvalidation>,
+    pub invalidation: Option<BindingInvalidation>,
 }
 
 /// Original syntax retained separately from normalized binding semantics.
 #[derive(Clone)]
-pub(crate) enum BindingSyntax {
+pub enum BindingSyntax {
     TypeRole(syn::TypeMacro),
     ExprRole(syn::ExprMacro),
 }
 
-pub(crate) enum ComposeResourceExpression {
+pub enum ComposeResourceExpression {
     Resource(Box<BindingSpec>),
     Gateway(ExprMacro),
 }
 
 impl BindingSyntax {
-    pub(crate) fn span(&self) -> Span {
+    pub fn span(&self) -> Span {
         match self {
             Self::TypeRole(role) => role.span(),
             Self::ExprRole(role) => role.span(),
@@ -62,14 +62,14 @@ impl BindingSyntax {
 /// `BindingSource`, so they use `SourceDefined` instead of inventing a scalar
 /// type here.
 #[derive(Clone)]
-pub(crate) enum LogicalType {
+pub enum LogicalType {
     Explicit(Box<Type>),
     SourceDefined,
 }
 
 /// Runtime domain from which a binding obtains its value.
 #[derive(Clone)]
-pub(crate) enum BindingSource {
+pub enum BindingSource {
     Model(ModelSource),
     Resource(ResourceSource),
     Component(ComponentSource),
@@ -78,24 +78,26 @@ pub(crate) enum BindingSource {
     Capability(BindingCapability),
 }
 
+// Parsed once per parameter; boxing would only complicate the consumers.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
-pub(crate) enum ModelSource {
+pub enum ModelSource {
     Registered { ty: Type },
     ViewComponentField { field: Member },
 }
 
 #[derive(Clone)]
-pub(crate) struct ResourceSource {
-    pub(crate) ty: Type,
+pub struct ResourceSource {
+    pub ty: Type,
 }
 
 #[derive(Clone)]
-pub(crate) struct ComponentSource {
-    pub(crate) ty: Type,
+pub struct ComponentSource {
+    pub ty: Type,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BindingCapability {
+pub enum BindingCapability {
     Commands,
     Entity,
     Paint,
@@ -103,7 +105,7 @@ pub(crate) enum BindingCapability {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RoleKind {
+pub enum RoleKind {
     Model,
     Prop,
     Event,
@@ -117,7 +119,7 @@ pub(crate) enum RoleKind {
 }
 
 impl RoleKind {
-    fn from_macro(role: &Macro) -> Option<Self> {
+    pub fn from_macro(role: &Macro) -> Option<Self> {
         let name = role.path.get_ident()?;
         Some(match name.to_string().as_str() {
             "model" => Self::Model,
@@ -134,7 +136,7 @@ impl RoleKind {
         })
     }
 
-    pub(crate) const fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Model => "model",
             Self::Prop => "prop",
@@ -151,14 +153,14 @@ impl RoleKind {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct RoleSet {
+pub struct RoleSet {
     roles: &'static [RoleKind],
 }
 
-pub(crate) const COMPONENT_FIELD_ROLES: RoleSet = RoleSet::new(&[RoleKind::Model]);
-pub(crate) const COMPOSE_ROLES: RoleSet = RoleSet::new(&[RoleKind::Model, RoleKind::Prop]);
-pub(crate) const NICHE_ROLES: RoleSet = RoleSet::new(&[RoleKind::Prop]);
-pub(crate) const VIEW_ROLES: RoleSet = RoleSet::new(&[
+pub const COMPONENT_FIELD_ROLES: RoleSet = RoleSet::new(&[RoleKind::Model]);
+pub const COMPOSE_ROLES: RoleSet = RoleSet::new(&[RoleKind::Model, RoleKind::Prop]);
+pub const NICHE_ROLES: RoleSet = RoleSet::new(&[RoleKind::Prop]);
+pub const VIEW_ROLES: RoleSet = RoleSet::new(&[
     RoleKind::Component,
     RoleKind::Model,
     RoleKind::Res,
@@ -166,13 +168,13 @@ pub(crate) const VIEW_ROLES: RoleSet = RoleSet::new(&[
     RoleKind::Entity,
     RoleKind::Paint,
 ]);
-pub(crate) const SYSTEM_ROLES: RoleSet = RoleSet::new(&[
+pub const SYSTEM_ROLES: RoleSet = RoleSet::new(&[
     RoleKind::Model,
     RoleKind::Res,
     RoleKind::Query,
     RoleKind::Commands,
 ]);
-pub(crate) const EVENT_ROLES: RoleSet = RoleSet::new(&[
+pub const EVENT_ROLES: RoleSet = RoleSet::new(&[
     RoleKind::Model,
     RoleKind::Event,
     RoleKind::Res,
@@ -180,9 +182,9 @@ pub(crate) const EVENT_ROLES: RoleSet = RoleSet::new(&[
     RoleKind::Entity,
     RoleKind::Commands,
 ]);
-pub(crate) const TIMER_ROLES: RoleSet =
+pub const TIMER_ROLES: RoleSet =
     RoleSet::new(&[RoleKind::Model, RoleKind::Entity, RoleKind::Commands]);
-pub(crate) const ANIMATE_ROLES: RoleSet = RoleSet::new(&[
+pub const ANIMATE_ROLES: RoleSet = RoleSet::new(&[
     RoleKind::Model,
     RoleKind::Entity,
     RoleKind::Motion,
@@ -195,7 +197,7 @@ impl RoleSet {
         Self { roles }
     }
 
-    pub(crate) fn classify(
+    pub fn classify(
         self,
         ty: &Type,
         context: &str,
@@ -211,7 +213,7 @@ impl RoleSet {
         Ok(Some((kind, type_role.clone())))
     }
 
-    pub(crate) fn parse_required(
+    pub fn parse_required(
         self,
         ty: &Type,
         context: &str,
@@ -262,36 +264,36 @@ impl RoleSet {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BindingAccess {
+pub enum BindingAccess {
     Read,
     Write,
     Command,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BindingCardinality {
+pub enum BindingCardinality {
     Required,
     Optional,
     Many,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BindingInvalidation {
+pub enum BindingInvalidation {
     Visual,
     Layout,
 }
 
 /// Hierarchical query definition retained for typed-query lowering.
 #[derive(Clone)]
-pub(crate) struct QuerySpec {
-    pub(crate) items: Vec<QueryItemSpec>,
-    pub(crate) filters: Vec<QueryFilterSpec>,
+pub struct QuerySpec {
+    pub items: Vec<QueryItemSpec>,
+    pub filters: Vec<QueryFilterSpec>,
     /// The first required component item, otherwise the first `with` filter.
-    pub(crate) driver: QueryDriver,
+    pub driver: QueryDriver,
 }
 
 #[derive(Clone)]
-pub(crate) enum QueryItemSpec {
+pub enum QueryItemSpec {
     Entity(Ident),
     Component {
         ty: Box<Type>,
@@ -301,26 +303,26 @@ pub(crate) enum QueryItemSpec {
 }
 
 #[derive(Clone)]
-pub(crate) struct QueryFilterSpec {
-    pub(crate) kind: QueryFilterKind,
-    pub(crate) ty: Type,
+pub struct QueryFilterSpec {
+    pub kind: QueryFilterKind,
+    pub ty: Type,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum QueryFilterKind {
+pub enum QueryFilterKind {
     With,
     Without,
 }
 
 /// Index into the matching query item or filter vector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum QueryDriver {
+pub enum QueryDriver {
     Item(usize),
     WithFilter(usize),
 }
 
 impl BindingSpec {
-    pub(crate) fn parse_compose_resource_expression(
+    pub fn parse_compose_resource_expression(
         expression: ExprMacro,
     ) -> syn::Result<Option<ComposeResourceExpression>> {
         if RoleKind::from_macro(&expression.mac) != Some(RoleKind::Res) {
@@ -344,7 +346,7 @@ impl BindingSpec {
         ))))
     }
 
-    pub(crate) fn parse_event_expression(expression: ExprMacro) -> syn::Result<Option<Self>> {
+    pub fn parse_event_expression(expression: ExprMacro) -> syn::Result<Option<Self>> {
         if !is_event_commands(&expression.mac.path) {
             return Ok(None);
         }
@@ -377,7 +379,7 @@ impl BindingSpec {
     /// `Ok(None)` means the type is not a Model role. Context-specific
     /// frontends still decide whether registered and projected Model sources
     /// are legal in that position.
-    pub(crate) fn parse_model_type_role(name: Ident, ty: &Type) -> syn::Result<Option<Self>> {
+    pub fn parse_model_type_role(name: Ident, ty: &Type) -> syn::Result<Option<Self>> {
         let Type::Macro(type_role) = ty else {
             return Ok(None);
         };
@@ -389,7 +391,7 @@ impl BindingSpec {
     }
 
     /// Parse and validate the complete parameter list for one `#[animate]`.
-    pub(crate) fn parse_animate_parameters(
+    pub fn parse_animate_parameters(
         inputs: &Punctuated<FnArg, syn::Token![,]>,
     ) -> syn::Result<Vec<Self>> {
         let mut bindings = Vec::with_capacity(inputs.len());
@@ -519,7 +521,7 @@ impl BindingSpec {
     /// component/model traits, scheduler registration validates aliases after
     /// type normalization, and callback preparation handles missing required
     /// resources.
-    pub(crate) fn parse_system_parameters(
+    pub fn parse_system_parameters(
         inputs: &Punctuated<FnArg, syn::Token![,]>,
     ) -> syn::Result<Vec<Self>> {
         let mut bindings = Vec::with_capacity(inputs.len());
@@ -567,7 +569,7 @@ impl BindingSpec {
     }
 
     /// Parse one parameter from the frozen `#[system]` role grammar.
-    pub(crate) fn parse_system_parameter(input: &FnArg) -> syn::Result<Self> {
+    pub fn parse_system_parameter(input: &FnArg) -> syn::Result<Self> {
         let FnArg::Typed(parameter) = input else {
             return Err(syn::Error::new_spanned(
                 input,
@@ -606,7 +608,7 @@ impl BindingSpec {
         }
     }
 
-    pub(crate) fn parse_event_parameter(name: Ident, ty: &Type) -> syn::Result<Option<Self>> {
+    pub fn parse_event_parameter(name: Ident, ty: &Type) -> syn::Result<Option<Self>> {
         let Some((role, type_role)) = EVENT_ROLES.classify(ty, "#[event]")? else {
             return Ok(None);
         };
@@ -650,7 +652,7 @@ impl BindingSpec {
     }
 }
 
-fn is_event_commands(path: &syn::Path) -> bool {
+pub fn is_event_commands(path: &syn::Path) -> bool {
     let segments = path.segments.iter().collect::<Vec<_>>();
     let name = match segments.as_slice() {
         [name] => &name.ident,
@@ -660,7 +662,7 @@ fn is_event_commands(path: &syn::Path) -> bool {
     name == "commands"
 }
 
-fn parse_system_model(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
+pub fn parse_system_model(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
     let binding = parse_model_binding(name, type_role)?;
     if !matches!(
         &binding.source,
@@ -675,7 +677,7 @@ fn parse_system_model(name: Ident, type_role: syn::TypeMacro) -> syn::Result<Bin
     Ok(binding)
 }
 
-fn parse_model_binding(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
+pub fn parse_model_binding(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
     let parsed = type_role.mac.parse_body::<ModelRole>()?;
     let syntax = BindingSyntax::TypeRole(type_role);
     Ok(match parsed {
@@ -706,9 +708,9 @@ fn parse_model_binding(name: Ident, type_role: syn::TypeMacro) -> syn::Result<Bi
     })
 }
 
-struct AnimateComponentRole {
-    ty: Type,
-    access: BindingAccess,
+pub struct AnimateComponentRole {
+    pub ty: Type,
+    pub access: BindingAccess,
 }
 
 impl Parse for AnimateComponentRole {
@@ -738,7 +740,7 @@ impl Parse for AnimateComponentRole {
     }
 }
 
-fn reject_primitive_component_type(ty: &Type) -> syn::Result<()> {
+pub fn reject_primitive_component_type(ty: &Type) -> syn::Result<()> {
     let Type::Path(path) = ty else {
         return Ok(());
     };
@@ -778,7 +780,7 @@ fn reject_primitive_component_type(ty: &Type) -> syn::Result<()> {
     Ok(())
 }
 
-fn parse_animate_component(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
+pub fn parse_animate_component(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
     let parsed = type_role.mac.parse_body::<AnimateComponentRole>()?;
     Ok(BindingSpec {
         name,
@@ -792,7 +794,7 @@ fn parse_animate_component(name: Ident, type_role: syn::TypeMacro) -> syn::Resul
     })
 }
 
-fn parse_animate_capability(
+pub fn parse_animate_capability(
     name: Ident,
     type_role: syn::TypeMacro,
     capability: BindingCapability,
@@ -823,7 +825,7 @@ fn parse_animate_capability(
     })
 }
 
-fn capability_name(capability: BindingCapability) -> &'static str {
+pub fn capability_name(capability: BindingCapability) -> &'static str {
     match capability {
         BindingCapability::Commands => "commands",
         BindingCapability::Entity => "entity",
@@ -832,10 +834,7 @@ fn capability_name(capability: BindingCapability) -> &'static str {
     }
 }
 
-pub(crate) fn parse_resource_role(
-    name: Ident,
-    type_role: syn::TypeMacro,
-) -> syn::Result<BindingSpec> {
+pub fn parse_resource_role(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
     let parsed = type_role.mac.parse_body::<ResourceRole>()?;
     Ok(resource_binding(
         name,
@@ -844,7 +843,7 @@ pub(crate) fn parse_resource_role(
     ))
 }
 
-fn resource_binding(name: Ident, syntax: BindingSyntax, parsed: ResourceRole) -> BindingSpec {
+pub fn resource_binding(name: Ident, syntax: BindingSyntax, parsed: ResourceRole) -> BindingSpec {
     BindingSpec {
         name,
         syntax,
@@ -857,7 +856,7 @@ fn resource_binding(name: Ident, syntax: BindingSyntax, parsed: ResourceRole) ->
     }
 }
 
-pub(crate) fn parse_query_role(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
+pub fn parse_query_role(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
     let query = type_role.mac.parse_body::<QuerySpec>()?;
     let access = if query.items.iter().any(|item| {
         matches!(
@@ -884,7 +883,7 @@ pub(crate) fn parse_query_role(name: Ident, type_role: syn::TypeMacro) -> syn::R
     })
 }
 
-fn parse_system_commands(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
+pub fn parse_system_commands(name: Ident, type_role: syn::TypeMacro) -> syn::Result<BindingSpec> {
     type_role.mac.parse_body::<EmptyCommandsRole>()?;
     Ok(BindingSpec {
         name,
@@ -898,7 +897,7 @@ fn parse_system_commands(name: Ident, type_role: syn::TypeMacro) -> syn::Result<
     })
 }
 
-fn require_parentheses(role: &Macro) -> syn::Result<()> {
+pub fn require_parentheses(role: &Macro) -> syn::Result<()> {
     if matches!(role.delimiter, syn::MacroDelimiter::Paren(_)) {
         return Ok(());
     }
@@ -908,7 +907,9 @@ fn require_parentheses(role: &Macro) -> syn::Result<()> {
     ))
 }
 
-enum ModelRole {
+// Parsed once per parameter; boxing would only complicate the consumers.
+#[allow(clippy::large_enum_variant)]
+pub enum ModelRole {
     Declared {
         ty: Type,
         cardinality: BindingCardinality,
@@ -962,12 +963,12 @@ impl Parse for ModelRole {
     }
 }
 
-fn is_projection(input: ParseStream<'_>) -> bool {
+pub fn is_projection(input: ParseStream<'_>) -> bool {
     let projection = input.fork();
     projection.parse::<Ident>().is_ok() && projection.peek(syn::Token![.])
 }
 
-fn parse_model_projection(
+pub fn parse_model_projection(
     input: ParseStream<'_>,
     cardinality: BindingCardinality,
 ) -> syn::Result<ModelRole> {
@@ -1013,7 +1014,7 @@ fn parse_model_projection(
     })
 }
 
-struct EmptyCommandsRole;
+pub struct EmptyCommandsRole;
 
 impl Parse for EmptyCommandsRole {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
@@ -1025,10 +1026,10 @@ impl Parse for EmptyCommandsRole {
     }
 }
 
-struct ResourceRole {
-    ty: Type,
-    access: BindingAccess,
-    cardinality: BindingCardinality,
+pub struct ResourceRole {
+    pub ty: Type,
+    pub access: BindingAccess,
+    pub cardinality: BindingCardinality,
 }
 
 impl Parse for ResourceRole {
@@ -1072,13 +1073,13 @@ impl Parse for ResourceRole {
 
 impl Parse for QuerySpec {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let ir = input.parse::<miril::compose::QueryIr>()?;
+        let ir = input.parse::<crate::compose::QueryIr>()?;
         let items = ir
             .items
             .into_iter()
             .map(|item| match item {
-                miril::compose::QueryItemIr::Entity(entity) => QueryItemSpec::Entity(entity),
-                miril::compose::QueryItemIr::Component {
+                crate::compose::QueryItemIr::Entity(entity) => QueryItemSpec::Entity(entity),
+                crate::compose::QueryItemIr::Component {
                     ty,
                     mutable,
                     optional,
@@ -1102,15 +1103,15 @@ impl Parse for QuerySpec {
             .into_iter()
             .map(|filter| QueryFilterSpec {
                 kind: match filter.kind {
-                    miril::compose::QueryFilterKind::With => QueryFilterKind::With,
-                    miril::compose::QueryFilterKind::Without => QueryFilterKind::Without,
+                    crate::compose::QueryFilterKind::With => QueryFilterKind::With,
+                    crate::compose::QueryFilterKind::Without => QueryFilterKind::Without,
                 },
                 ty: filter.ty,
             })
             .collect();
         let driver = match ir.driver {
-            miril::compose::QueryDriver::Item(index) => QueryDriver::Item(index),
-            miril::compose::QueryDriver::WithFilter(index) => QueryDriver::WithFilter(index),
+            crate::compose::QueryDriver::Item(index) => QueryDriver::Item(index),
+            crate::compose::QueryDriver::WithFilter(index) => QueryDriver::WithFilter(index),
         };
         Ok(Self {
             items,

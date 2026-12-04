@@ -1,5 +1,5 @@
 //! Shared typed parameter and access-plan lowering.
-use crate::binding::{
+use miril::binding::{
     BindingAccess, BindingCapability, BindingCardinality, BindingSource, BindingSpec, ModelSource,
     QueryDriver, QueryFilterKind, QueryItemSpec, QuerySpec,
 };

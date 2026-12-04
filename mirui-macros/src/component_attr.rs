@@ -1,7 +1,7 @@
-use crate::binding::{
+use crate::function_attrs::cfg_attrs;
+use miril::binding::{
     BindingCardinality, BindingSource, BindingSpec, COMPONENT_FIELD_ROLES, ModelSource, RoleKind,
 };
-use crate::function_attrs::cfg_attrs;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote, quote_spanned};
 use syn::visit::Visit;

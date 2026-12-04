@@ -6,6 +6,7 @@
 //! tools can invoke the exact same parser outside procedural macros.
 
 pub mod anim;
+pub mod binding;
 pub mod compose;
 pub mod expr_macro;
 pub mod layout;

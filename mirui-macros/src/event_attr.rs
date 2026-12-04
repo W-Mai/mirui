@@ -3,12 +3,12 @@ use quote::{format_ident, quote};
 use std::collections::HashSet;
 use syn::{Expr, ExprMacro, FnArg, Ident, ItemFn, LitStr, Pat, ReturnType, Type};
 
-use crate::binding::{
-    BindingCapability, BindingSource, BindingSpec, LogicalType, MAX_FETCH_ARITY, ModelSource,
-};
 use crate::callback_lowering::{lower_fetched_parameter, lower_helper_parameter};
 use crate::child_scope::ChildScope;
 use crate::function_attrs::{FunctionAttributes, classify_function_attributes};
+use miril::binding::{
+    BindingCapability, BindingSource, BindingSpec, LogicalType, MAX_FETCH_ARITY, ModelSource,
+};
 
 enum EventParameter {
     Binding(Box<BindingSpec>),

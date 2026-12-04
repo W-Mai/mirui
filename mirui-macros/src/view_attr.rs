@@ -7,14 +7,14 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Expr, FnArg, Ident, ItemFn, LitStr, Pat, ReturnType, Token, Type, bracketed};
 
-use crate::binding::{
+use crate::callback_lowering;
+use crate::child_scope::ChildScope;
+use crate::function_attrs::{FunctionAttributes, classify_function_attributes};
+use miril::binding::{
     BindingAccess, BindingCapability, BindingCardinality, BindingInvalidation, BindingSource,
     BindingSpec, BindingSyntax, ComponentSource, LogicalType, ModelSource, RoleKind, VIEW_ROLES,
     parse_query_role, parse_resource_role,
 };
-use crate::callback_lowering;
-use crate::child_scope::ChildScope;
-use crate::function_attrs::{FunctionAttributes, classify_function_attributes};
 
 struct ViewArgs {
     component: Type,

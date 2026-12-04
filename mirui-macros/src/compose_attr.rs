@@ -1,4 +1,4 @@
-use crate::binding::{
+use miril::binding::{
     BindingAccess, BindingCardinality, BindingSource, BindingSpec, COMPOSE_ROLES,
     ComposeResourceExpression, LogicalType, ModelSource, RoleKind,
 };

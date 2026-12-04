@@ -5,10 +5,10 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{Ident, ItemFn, LitStr, ReturnType, Token, Type, bracketed};
 
-use crate::binding::{BindingCapability, BindingSource, BindingSpec, ModelSource};
 use crate::callback_lowering::{lower_fetched_parameter, lower_helper_parameter};
 use crate::child_scope::ChildScope;
 use crate::function_attrs::{FunctionAttributes, classify_function_attributes};
+use miril::binding::{BindingCapability, BindingSource, BindingSpec, ModelSource};
 
 struct SystemArgs {
     name: Option<LitStr>,

@@ -5,7 +5,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{Ident, ItemFn, LitStr, ReturnType, Token};
 
-use crate::binding::{BindingAccess, BindingCapability, BindingSource, BindingSpec, ModelSource};
+use miril::binding::{BindingAccess, BindingCapability, BindingSource, BindingSpec, ModelSource};
 
 struct AnimateArgs {
     component: Ident,

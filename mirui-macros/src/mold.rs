@@ -21,8 +21,8 @@ impl Parse for MoldParam {
         let name: syn::Ident = input.parse()?;
         input.parse::<syn::Token![:]>()?;
         let mut ty: syn::Type = input.parse()?;
-        let role = crate::binding::NICHE_ROLES.classify(&ty, "ui!(compose ...)")?;
-        let prop = if let Some((crate::binding::RoleKind::Prop, role)) = role {
+        let role = miril::binding::NICHE_ROLES.classify(&ty, "ui!(compose ...)")?;
+        let prop = if let Some((miril::binding::RoleKind::Prop, role)) = role {
             let value: syn::Type = syn::parse2(role.mac.tokens)?;
             ty = syn::parse_quote!(::mirui::ui::Prop<#value>);
             true

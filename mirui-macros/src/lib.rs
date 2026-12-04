@@ -1,7 +1,6 @@
 extern crate proc_macro;
 
 mod animate_attr;
-mod binding;
 mod callback_lowering;
 mod capture;
 mod child_scope;

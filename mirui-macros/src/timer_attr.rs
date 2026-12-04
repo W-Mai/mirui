@@ -7,7 +7,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{Expr, FnArg, Ident, ItemFn, Pat, ReturnType, Token};
 
-use crate::binding::{
+use miril::binding::{
     BindingAccess, BindingCapability, BindingCardinality, BindingSource, BindingSpec,
     BindingSyntax, LogicalType, ModelSource, RoleKind, TIMER_ROLES,
 };

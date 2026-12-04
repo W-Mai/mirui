@@ -6,6 +6,11 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{Block, FnArg, Ident, ItemFn, Pat, ReturnType, Token, Type};
 
+use crate::binding::{
+    AnimateComponentRole, BindingAccess, BindingCardinality, EmptyCommandsRole, ModelRole,
+    ResourceRole, RoleKind, require_parentheses,
+};
+
 mod keyword {
     syn::custom_keyword!(optional);
     syn::custom_keyword!(with);
@@ -294,89 +299,75 @@ pub struct ComposeFnIr {
     pub body: Block,
 }
 
+/// Parse one parameter type with the shared role grammar. Types that are not
+/// roles stay plain Rust types.
 pub fn parse_role_type(ty: &Type) -> syn::Result<ComposeParamKind> {
-    let Type::Macro(mac) = ty else {
+    let Type::Macro(role) = ty else {
         return Ok(ComposeParamKind::Plain(ty.clone()));
     };
-    let Some(ident) = mac.mac.path.get_ident() else {
+    let Some(kind) = RoleKind::from_macro(&role.mac) else {
         return Ok(ComposeParamKind::Plain(ty.clone()));
     };
-    let name = ident.to_string();
-    let tokens = mac.mac.tokens.clone();
-    if matches!(
-        name.as_str(),
-        "query" | "commands" | "entity" | "event" | "res" | "motion" | "component"
-    ) && !matches!(mac.mac.delimiter, syn::MacroDelimiter::Paren(_))
-    {
-        return Err(syn::Error::new_spanned(
-            mac,
-            "binding roles use parentheses",
-        ));
+    if matches!(kind, RoleKind::Paint) {
+        return Ok(ComposeParamKind::Plain(ty.clone()));
     }
-    match name.as_str() {
-        "query" => syn::parse2(tokens).map(ComposeParamKind::Query),
-        "commands" if tokens.is_empty() => Ok(ComposeParamKind::Commands),
-        "entity" if tokens.is_empty() => Ok(ComposeParamKind::Entity),
-        "motion" if tokens.is_empty() => Ok(ComposeParamKind::Motion),
-        "component" => syn::parse::Parser::parse2(
-            |input: syn::parse::ParseStream| {
-                let mutable = input.parse::<Option<syn::Token![mut]>>()?.is_some();
-                Ok(ComposeParamKind::Component {
-                    ty: input.parse()?,
-                    mutable,
-                })
-            },
-            tokens,
-        ),
-        "commands" | "entity" | "motion" => {
-            Err(syn::Error::new_spanned(mac, "role takes no arguments"))
-        }
-        "event" => syn::parse2(tokens).map(ComposeParamKind::Event),
-        "model" => {
-            let mut iter = tokens.into_iter().peekable();
-            let mode = iter.peek().map(ToString::to_string);
-            match mode.as_deref() {
-                Some("mut") => Err(syn::Error::new_spanned(
+    require_parentheses(&role.mac)?;
+    let mac = &role.mac;
+    Ok(match kind {
+        RoleKind::Model => match mac.parse_body::<ModelRole>()? {
+            ModelRole::Declared { ty, cardinality } => {
+                if cardinality == BindingCardinality::Optional {
+                    ComposeParamKind::ModelOptional(ty)
+                } else {
+                    ComposeParamKind::ModelRead(ty)
+                }
+            }
+            ModelRole::ViewComponentField { .. } => {
+                return Err(syn::Error::new_spanned(
                     mac,
-                    "`model!(mut T)` is not a role; declare `model!(T)`",
-                )),
-                Some("optional") => {
-                    iter.next();
-                    let inner: Type = syn::parse2(iter.collect())?;
-                    Ok(ComposeParamKind::ModelOptional(inner))
+                    "model field projections are only available in `#[view]`",
+                ));
+            }
+        },
+        RoleKind::Res => {
+            let resource = mac.parse_body::<ResourceRole>()?;
+            match (resource.access, resource.cardinality) {
+                (BindingAccess::Write, _) => ComposeParamKind::ResourceMut(resource.ty),
+                (_, BindingCardinality::Optional) => {
+                    ComposeParamKind::ResourceOptional(resource.ty)
                 }
-                _ => {
-                    let inner: Type = syn::parse2(iter.collect())?;
-                    Ok(ComposeParamKind::ModelRead(inner))
-                }
+                _ => ComposeParamKind::ResourceRead(resource.ty),
             }
         }
-        "res" => {
-            let mut iter = tokens.into_iter().peekable();
-            let mode = iter.peek().map(ToString::to_string);
-            match mode.as_deref() {
-                Some("mut") => {
-                    iter.next();
-                    let inner: Type = syn::parse2(iter.collect())?;
-                    Ok(ComposeParamKind::ResourceMut(inner))
-                }
-                Some("optional") => {
-                    iter.next();
-                    let inner: Type = syn::parse2(iter.collect())?;
-                    Ok(ComposeParamKind::ResourceOptional(inner))
-                }
-                _ => {
-                    let inner: Type = syn::parse2(iter.collect())?;
-                    Ok(ComposeParamKind::ResourceRead(inner))
-                }
+        RoleKind::Query => ComposeParamKind::Query(mac.parse_body()?),
+        RoleKind::Commands => {
+            mac.parse_body::<EmptyCommandsRole>()?;
+            ComposeParamKind::Commands
+        }
+        RoleKind::Component => {
+            let component = mac.parse_body::<AnimateComponentRole>()?;
+            ComposeParamKind::Component {
+                ty: component.ty,
+                mutable: component.access == BindingAccess::Write,
             }
         }
-        "prop" => {
-            let inner: Type = syn::parse2(tokens)?;
-            Ok(ComposeParamKind::Prop(inner))
+        RoleKind::Entity | RoleKind::Motion => {
+            if !mac.tokens.is_empty() {
+                return Err(syn::Error::new_spanned(
+                    &mac.tokens,
+                    format!("`{}!()` does not accept arguments", kind.name()),
+                ));
+            }
+            if kind == RoleKind::Entity {
+                ComposeParamKind::Entity
+            } else {
+                ComposeParamKind::Motion
+            }
         }
-        _ => Ok(ComposeParamKind::Plain(ty.clone())),
-    }
+        RoleKind::Event => ComposeParamKind::Event(mac.parse_body()?),
+        RoleKind::Prop => ComposeParamKind::Prop(mac.parse_body()?),
+        RoleKind::Paint => unreachable!("handled above"),
+    })
 }
 
 pub fn parse_compose_fn(item: &ItemFn, exported: bool) -> syn::Result<ComposeFnIr> {
