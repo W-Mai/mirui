@@ -12,7 +12,7 @@ use crate::ui::{ComputedRect, Hidden, Style};
 
 mod geometry;
 mod item;
-mod items;
+pub(crate) mod items;
 use geometry::ItemGeometry;
 pub use item::ListItem;
 use item::{CellItem, ItemHandle};

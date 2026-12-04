@@ -1,6 +1,7 @@
 use alloc::{borrow::Cow, string::String, vec::Vec};
 
 /// Ordered class names for one widget. Later names can override earlier ones.
+#[mirui::native(opaque)]
 #[derive(Clone, Default)]
 pub struct ClassList(Names);
 

@@ -15,6 +15,7 @@ use crate::ui::view::PaintCtx;
 /// A resource token, vector path or directly retained texture.
 ///
 /// Converting an owned texture allocates one shared handle. Converting an existing handle moves it without allocating or copying pixels. Direct handles retain their original budget and backend lifetime. With `sync`, image sources support `Send + Sync`; otherwise the shared texture representation is local.
+#[mirui::native(opaque)]
 #[derive(Clone)]
 pub enum ImageSource {
     Texture(Cow<'static, str>),

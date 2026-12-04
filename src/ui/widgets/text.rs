@@ -151,6 +151,7 @@ pub struct FontFeatureCapacityError {
     pub count: usize,
 }
 
+#[mirui::native(opaque)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParagraphStyle {
     pub wrap: TextWrap,

@@ -93,7 +93,7 @@ mod binding;
 pub(crate) use binding::StyleBinding;
 pub use binding::{StyleDefaults, prepare_style_binding};
 
-mod classes;
+pub(crate) mod classes;
 pub(crate) use classes::{
     ClassBinding, StaticClasses, reconcile_classes, replace_classes, set_or_replace_classes,
 };

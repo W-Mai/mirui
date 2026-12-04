@@ -16,6 +16,7 @@ pub enum PathDirection {
 }
 
 #[crate::component]
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextPath {
     path: PathId,

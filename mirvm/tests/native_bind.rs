@@ -1510,6 +1510,7 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
         for d in found {
             assert_eq!(d.apply_first, p.id.apply_first(), "{}", p.attr_name);
             assert_eq!(d.responsive, p.supports_responsive, "{}", p.attr_name);
+            assert_eq!(d.reactive, p.supports_reactive, "{}", p.attr_name);
         }
     }
 
@@ -1574,6 +1575,38 @@ fn builtin_widgets_spawn_and_apply_props_like_native() {
             "SliderDragCancelled"
         ]
     );
+}
+
+#[test]
+fn builtin_opaque_prop_values_apply_like_native() {
+    use mirui::api::PropMode;
+    use mirui::ui::property::{apply_to_world, prop};
+    use mirui::ui::widgets::{ParagraphStyle, Text, TextWrap};
+    use mirvm::native::NativeHandles;
+    let r = registry();
+    let mut world = World::new();
+    let parent = world.spawn_empty();
+    let dynamic = mirui::ui::widgets::builtin::spawn_text(&mut world, parent);
+    let native = mirui::ui::widgets::builtin::spawn_text(&mut world, parent);
+    let style = ParagraphStyle::label_end().with_wrap(TextWrap::NoWrap);
+    let mut handles = HandleTable::new();
+    let handle = handles.put(Box::new(style.clone())).unwrap();
+    let p = r.find_prop("mirui", "Text", "paragraph").unwrap();
+    assert!(p.item.responsive);
+    r.call(
+        link(&r, "mirui", p.id.unwrap()),
+        &mut NativeCx::new(&mut world, Caps::ALL).with_handles(&mut handles),
+        &[
+            Val::from_entity(dynamic),
+            handle,
+            Val::u32(PropMode::Set as u32),
+        ],
+        &mut [],
+    )
+    .unwrap();
+    apply_to_world::<prop::Paragraph>(&mut world, native, style);
+    let para = |e| world.get::<Text>(e).unwrap().paragraph().clone();
+    assert_eq!(para(dynamic), para(native));
 }
 
 #[test]

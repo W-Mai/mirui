@@ -10,6 +10,7 @@ use crate::ecs::{Entity, World};
 /// A generated row count or a registered Model collection used by `LazyList`.
 ///
 /// Numbers create indexed rows without allocating Models. List and Map instances supply observable membership and stable item identities. Cloning this value shares its source.
+#[mirui::native(opaque)]
 #[derive(Clone)]
 pub struct ListItems(Source);
 

@@ -16,7 +16,7 @@ use super::{
     update_paragraph,
 };
 
-mod list;
+pub(crate) mod list;
 pub use list::ClassList;
 
 /// Typed style stored by a stylesheet rule.

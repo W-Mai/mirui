@@ -23,6 +23,7 @@ pub enum PathCmd {
     Close,
 }
 
+#[mirui::native(opaque)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Path {
     pub(crate) cmds: Cow<'static, [PathCmd]>,

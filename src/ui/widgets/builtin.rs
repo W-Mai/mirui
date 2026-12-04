@@ -121,7 +121,7 @@ pub fn spawn_spacer(world: &mut World, parent: Entity) -> Entity {
 }
 
 /// The built-in `Text` widget.
-#[mirui::native(widget, spawn = spawn_text, direction = "row", children = "many", primary = "text")]
+#[mirui::native(widget, spawn = spawn_text, direction = "row", children = "many", primary = "text", props(path = prop::TextPath, paragraph = prop::Paragraph), responsive(paragraph))]
 #[derive(Clone, Copy, Debug)]
 pub struct Text;
 
@@ -133,7 +133,7 @@ pub fn spawn_text(world: &mut World, parent: Entity) -> Entity {
 }
 
 /// The built-in `Button` widget.
-#[mirui::native(widget, spawn = spawn_button, direction = "row", children = "many", primary = "text", props(normal_color = prop::ButtonNormalColor), responsive(normal_color))]
+#[mirui::native(widget, spawn = spawn_button, direction = "row", children = "many", primary = "text", props(paragraph = prop::Paragraph, normal_color = prop::ButtonNormalColor), responsive(paragraph, normal_color))]
 #[derive(Clone, Copy, Debug)]
 pub struct Button;
 
@@ -146,7 +146,7 @@ pub fn spawn_button(world: &mut World, parent: Entity) -> Entity {
 }
 
 /// The built-in `Image` widget.
-#[mirui::native(widget, spawn = spawn_image, direction = "row", children = "many", primary = "src", props(composite = prop::ImageCompositeMode))]
+#[mirui::native(widget, spawn = spawn_image, direction = "row", children = "many", primary = "src", props(src = prop::ImageSource, composite = prop::ImageCompositeMode))]
 #[derive(Clone, Copy, Debug)]
 pub struct Image;
 
@@ -158,7 +158,7 @@ pub fn spawn_image(world: &mut World, parent: Entity) -> Entity {
 }
 
 /// The built-in `Icon` widget.
-#[mirui::native(widget, spawn = spawn_icon, direction = "row", children = "many")]
+#[mirui::native(widget, spawn = spawn_icon, direction = "row", children = "many", props(path = prop::IconPath))]
 #[derive(Clone, Copy, Debug)]
 pub struct Icon;
 
@@ -235,7 +235,7 @@ pub fn spawn_text_input(world: &mut World, parent: Entity) -> Entity {
 }
 
 /// The built-in `LazyList` widget.
-#[mirui::native(widget, spawn = spawn_lazy_list, direction = "row", children = "many", greedy, props(item_extent = prop::LazyListExtent))]
+#[mirui::native(widget, spawn = spawn_lazy_list, direction = "row", children = "many", greedy, props(items = prop::LazyListItems, item_extent = prop::LazyListExtent))]
 #[derive(Clone, Copy, Debug)]
 pub struct LazyList;
 
@@ -312,7 +312,8 @@ pub fn spawn_canvas(world: &mut World, parent: Entity) -> Entity {
     })
 }
 
-/// Props every widget accepts.
-#[mirui::native(common_props, props(text = prop::TextContent, visible = prop::Visible, render_key = prop::RenderKey, transform = prop::Transform, scroll_offset = prop::ScrollOffset, bg_color = prop::BackgroundColor, border_color = prop::BorderColor, border_width = prop::BorderWidth, text_color = prop::TextColor, font_size = prop::FontSize, direction = prop::Direction, padding = prop::Padding, row_gap = prop::RowGap, column_gap = prop::ColumnGap, width = prop::Width, min_width = prop::MinWidth, max_width = prop::MaxWidth, height = prop::Height, min_height = prop::MinHeight, max_height = prop::MaxHeight, left = prop::Left, top = prop::Top, border_radius = prop::BorderRadius, translate_x = prop::TranslateX, translate_y = prop::TranslateY, scale_x = prop::ScaleX, scale_y = prop::ScaleY, rotate_deg = prop::RotateDeg, opacity = prop::Opacity, origin = prop::Origin), responsive(visible, bg_color, text_color, font_size, direction, padding, row_gap, column_gap, width, min_width, max_width, height, min_height, max_height, left, top, border_radius))]
+/// Props every widget accepts. `padding` is a style field set once, so
+/// it takes no reactive binding.
+#[mirui::native(common_props, props(text = prop::TextContent, visible = prop::Visible, render_key = prop::RenderKey, transform = prop::Transform, scroll_offset = prop::ScrollOffset, bg_color = prop::BackgroundColor, border_color = prop::BorderColor, border_width = prop::BorderWidth, text_color = prop::TextColor, font_size = prop::FontSize, direction = prop::Direction, padding = prop::Padding, row_gap = prop::RowGap, column_gap = prop::ColumnGap, width = prop::Width, min_width = prop::MinWidth, max_width = prop::MaxWidth, height = prop::Height, min_height = prop::MinHeight, max_height = prop::MaxHeight, left = prop::Left, top = prop::Top, border_radius = prop::BorderRadius, translate_x = prop::TranslateX, translate_y = prop::TranslateY, scale_x = prop::ScaleX, scale_y = prop::ScaleY, rotate_deg = prop::RotateDeg, opacity = prop::Opacity, origin = prop::Origin, class = prop::Class), responsive(visible, bg_color, text_color, font_size, direction, padding, row_gap, column_gap, width, min_width, max_width, height, min_height, max_height, left, top, border_radius), static_props(padding))]
 #[derive(Clone, Copy, Debug)]
 pub struct CommonProps;

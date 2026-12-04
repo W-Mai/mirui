@@ -112,6 +112,12 @@ crate::native_manifest! {
         crate::ui::style::typography::FontSize,
         crate::ui::widgets::transform_3d::TransformOrigin,
         crate::render::command::CompositeMode,
+        crate::ui::widgets::text::ParagraphStyle,
+        crate::ui::style::classes::list::ClassList,
+        crate::text::path::TextPath,
+        crate::ui::widgets::image::ImageSource,
+        crate::ui::widgets::lazy_list::items::ListItems,
+        crate::render::path::Path,
     ];
     impls: [
         crate::types::fixed::Fixed,
