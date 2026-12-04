@@ -3379,17 +3379,35 @@ pub fn verify_module<'a>(
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
-                    if let Some(fn_idx) = target_fn
-                        && let Some(callee) = view.get_function(fn_idx)
-                        && let Some(code) = view.function_code(callee)
-                    {
-                        for raw in code.chunks_exact(4) {
-                            if let Some(inst) = Inst::from_bytes([raw[0], raw[1], raw[2], raw[3]])
-                                && inst.op == Op::MountBlueprint
-                                && inst.imm < bp_count
-                                && !edges.contains(&inst.imm)
+                    if let Some(fn_idx) = target_fn {
+                        let fn_count = view.function_count();
+                        let mut worklist = Vec::new();
+                        let mut visited = Vec::new();
+                        worklist.push(fn_idx);
+                        visited.push(fn_idx);
+                        while let Some(cur_fn) = worklist.pop() {
+                            if let Some(callee) = view.get_function(cur_fn)
+                                && let Some(code) = view.function_code(callee)
                             {
-                                edges.push(inst.imm);
+                                for raw in code.chunks_exact(4) {
+                                    let Some(inst) =
+                                        Inst::from_bytes([raw[0], raw[1], raw[2], raw[3]])
+                                    else {
+                                        continue;
+                                    };
+                                    if inst.op == Op::MountBlueprint
+                                        && inst.imm < bp_count
+                                        && !edges.contains(&inst.imm)
+                                    {
+                                        edges.push(inst.imm);
+                                    } else if inst.op == Op::Call
+                                        && inst.imm < fn_count
+                                        && !visited.contains(&inst.imm)
+                                    {
+                                        visited.push(inst.imm);
+                                        worklist.push(inst.imm);
+                                    }
+                                }
                             }
                         }
                     }

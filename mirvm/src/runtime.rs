@@ -536,6 +536,7 @@ pub struct VmRuntime {
     next_module_id: u32,
     next_mount_id: u32,
     next_asset_revision: u64,
+    pub(crate) active_palette_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -989,6 +990,7 @@ impl VmRuntime {
             next_module_id: 1,
             next_mount_id: 1,
             next_asset_revision: 1,
+            active_palette_id: None,
         }
     }
 
@@ -2031,7 +2033,8 @@ impl VmRuntime {
         for (_, lid) in self.modules[mod_pos].app_listeners.drain(..) {
             let _ = remove_event_listener(world, lid);
         }
-        migrate_local_components(world, module_id, old_view, new_view);
+        let old_local_components_snapshot =
+            migrate_local_components(world, module_id, old_view, new_view);
 
         // 7. Refresh exported compose table (preserving module namespace) and swap module & assets.
         let new_namespace = String::from(
@@ -2095,6 +2098,34 @@ impl VmRuntime {
                 {
                     keep_strings.push(value.data);
                     snapshot_only_strings.push(value.data);
+                }
+            }
+        }
+        for (_, instances) in &old_local_components_snapshot {
+            for instance in instances {
+                for &value in instance.fields.as_slice() {
+                    if let Some(id) = value.motion_slot() {
+                        if !keep_motions.contains(&id) {
+                            keep_motions.push(id);
+                            snapshot_only_motions.push(id);
+                        }
+                    } else if let Ok(id) = value.as_signal_slot() {
+                        if !keep_signals.contains(&id) {
+                            keep_signals.push(id);
+                            snapshot_only_signals.push(id);
+                        }
+                    } else if let Ok(id) = value.as_string_slot() {
+                        if !keep_strings.contains(&id) {
+                            keep_strings.push(id);
+                            snapshot_only_strings.push(id);
+                        }
+                    } else if value.tag == ValTag::EnumPayload as u8
+                        && value.aux == ValTag::Handle as u8
+                        && !keep_strings.contains(&value.data)
+                    {
+                        keep_strings.push(value.data);
+                        snapshot_only_strings.push(value.data);
+                    }
                 }
             }
         }
@@ -2166,6 +2197,7 @@ impl VmRuntime {
             self.modules[mod_pos].model_slots = existing_slots;
             self.registry.unregister_module_exports(module_id);
             let restored_view = self.modules[mod_pos].view();
+            let restored_component_count = restored_view.component_count();
             for i in 0..restored_view.export_count() {
                 if let Some(exp) = restored_view.get_export(i)
                     && exp.kind == crate::format::ExportKind::Compose
@@ -2175,6 +2207,12 @@ impl VmRuntime {
                         .register_module_compose(&old_namespace, ename, module_id);
                 }
             }
+            restore_local_components(
+                world,
+                module_id,
+                restored_component_count,
+                old_local_components_snapshot,
+            );
             failed_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
             self.resync_module_timers(world, mod_pos);
             let restored_slots = self.modules[mod_pos].model_slots.clone();
@@ -3402,20 +3440,30 @@ fn migrate_local_components(
     module_id: ModuleId,
     old: ModuleView<'_>,
     new: ModuleView<'_>,
-) {
+) -> Vec<(Entity, Vec<VmComponentInstance>)> {
     let Some(entries) = world
         .resource_mut::<VmComponentIndex>()
         .and_then(|index| index.take_module(module_id))
     else {
-        return;
+        return Vec::new();
     };
     let mut entities: Vec<_> = entries.iter().flatten().copied().collect();
     entities.sort_unstable_by_key(|entity| (entity.id, entity.generation));
     entities.dedup();
+    let mut snapshot = Vec::new();
     for entity in entities {
         let Some(components) = world.get_mut::<VmLocalComponents>(entity) else {
             continue;
         };
+        let saved: Vec<VmComponentInstance> = components
+            .0
+            .iter()
+            .filter(|instance| instance.module_id == module_id)
+            .cloned()
+            .collect();
+        if !saved.is_empty() {
+            snapshot.push((entity, saved));
+        }
         components.0.retain_mut(|instance| {
             if instance.module_id != module_id {
                 return true;
@@ -3479,6 +3527,36 @@ fn migrate_local_components(
                     .resource_mut::<VmComponentIndex>()
                     .expect("installed component index")
                     .insert(module_id, type_id, new.component_count(), entity);
+            }
+        }
+    }
+    snapshot
+}
+
+fn restore_local_components(
+    world: &mut World,
+    module_id: ModuleId,
+    old_component_count: u16,
+    snapshot: Vec<(Entity, Vec<VmComponentInstance>)>,
+) {
+    if let Some(index) = world.resource_mut::<VmComponentIndex>() {
+        let _ = index.take_module(module_id);
+    }
+    for (entity, saved) in snapshot {
+        if !world.is_alive(entity) {
+            continue;
+        }
+        if let Some(components) = world.get_mut::<VmLocalComponents>(entity) {
+            components
+                .0
+                .retain(|instance| instance.module_id != module_id);
+            components.0.extend(saved.iter().cloned());
+        } else {
+            world.insert(entity, VmLocalComponents(saved.clone()));
+        }
+        if let Some(index) = world.resource_mut::<VmComponentIndex>() {
+            for instance in &saved {
+                index.insert(module_id, instance.type_id, old_component_count, entity);
             }
         }
     }

@@ -785,8 +785,22 @@ impl Lowerer {
             }
         }
 
-        // 4. Widget attributes
-        for attr in &node.attrs {
+        // 4. Widget attributes (ensure Slider `min`/`max` and TabBar `count`
+        //    are applied before `value`/`selected` so initial values aren't
+        //    clamped against default bounds).
+        let mut attr_order: Vec<usize> = (0..node.attrs.len()).collect();
+        attr_order.sort_by_key(|&idx| match &node.attrs[idx] {
+            WidgetAttrIr::ComponentField { name, .. }
+                if matches!(
+                    (builtin_wid, name.as_str()),
+                    (Some(WidgetId::Slider), "min" | "max") | (Some(WidgetId::TabBar), "count")
+                ) =>
+            {
+                0u8
+            }
+            _ => 1u8,
+        });
+        for attr in attr_order.into_iter().map(|idx| &node.attrs[idx]) {
             match attr {
                 WidgetAttrIr::Capacity(_) | WidgetAttrIr::PreeditCapacity(_) => {}
                 WidgetAttrIr::PrimaryText { expr, reactive } => {

@@ -1052,14 +1052,25 @@ fn exec_function_inner(
             }
             Op::FixedMath => {
                 let raw = frame.pop()?;
+                let frac_mask = Fixed::ONE.to_bits() - 1;
                 let out = match inst.aux {
                     0 => Val::fixed(Fixed::sin_deg(raw.as_fixed()?)),
                     1 => Val::fixed(Fixed::cos_deg(raw.as_fixed()?)),
                     2 => Val::fixed(raw.as_fixed()?.floor()),
-                    3 => Val::fixed(raw.as_fixed()?.ceil()),
-                    4 => Val::fixed(raw.as_fixed()?.round()),
+                    3 => {
+                        let bits = raw.as_fixed()?.to_bits();
+                        Val::fixed(Fixed::from_bits(
+                            bits.saturating_add(frac_mask) & !frac_mask,
+                        ))
+                    }
+                    4 => {
+                        let bits = raw.as_fixed()?.to_bits();
+                        Val::fixed(Fixed::from_bits(
+                            bits.saturating_add(Fixed::ONE.to_bits() >> 1) & !frac_mask,
+                        ))
+                    }
                     5 => Val::fixed(raw.as_fixed()?.sqrt()),
-                    6 => Val::fixed(raw.as_fixed()?.abs()),
+                    6 => Val::fixed(Fixed::from_bits(raw.as_fixed()?.to_bits().saturating_abs())),
                     7 => Val::fixed(Fixed::from_bits(raw.as_i32()?)),
                     8 => Val::i32(raw.as_fixed()?.to_bits()),
                     _ => return Err(VmError::TypeMismatch),
@@ -1212,12 +1223,18 @@ fn exec_function_inner(
                 if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
                     return Err(VmError::InvalidEntity);
                 }
+                const MAX_CANVAS_OPS: usize = 2048;
                 let canvas = world
                     .get_mut::<mirui::ui::widgets::Canvas>(entity)
                     .ok_or(VmError::TypeMismatch)?;
                 match op_opt {
                     None => canvas.clear(),
-                    Some(op) => canvas.ops.push(op),
+                    Some(op) => {
+                        if canvas.ops.len() >= MAX_CANVAS_OPS {
+                            return Err(VmError::ResourceLimitExceeded);
+                        }
+                        canvas.ops.push(op);
+                    }
                 }
                 mirui::ui::property::invalidate_for_change(
                     world,
@@ -1237,9 +1254,14 @@ fn exec_function_inner(
                     frame.push(Val::color(resolved))?;
                 }
                 1 => {
-                    let id_str = world
+                    let theme_id = world
                         .resource::<mirui::ui::Theme>()
                         .map_or("dark", |t| t.id().as_str());
+                    let id_str = if theme_id == "dynamic" {
+                        rt.active_palette_id.as_deref().unwrap_or("dynamic")
+                    } else {
+                        theme_id
+                    };
                     let offset = u16::try_from(rt.scratch.len())
                         .map_err(|_| VmError::ScratchBufferOverflow)?;
                     let length =
@@ -1251,14 +1273,16 @@ fn exec_function_inner(
                     let name_val = frame.pop()?;
                     let name =
                         resolve_str_val(module_id, name_val, view, &rt.scratch, &rt.string_slots)?;
-                    let theme_opt = match name {
-                        "dark" => Some(mirui::ui::Theme::dark()),
-                        "light" => Some(mirui::ui::Theme::light()),
-                        other => world
-                            .resource::<mirui::ui::theme::ThemeCatalog>()
-                            .and_then(|cat| cat.iter().find(|t| t.id().as_str() == other).cloned()),
-                    };
+                    let theme_opt = world
+                        .resource::<mirui::ui::theme::ThemeCatalog>()
+                        .and_then(|cat| cat.iter().find(|t| t.id().as_str() == name).cloned())
+                        .or_else(|| match name {
+                            "dark" => Some(mirui::ui::Theme::dark()),
+                            "light" => Some(mirui::ui::Theme::light()),
+                            _ => None,
+                        });
                     if let Some(theme) = theme_opt {
+                        rt.active_palette_id = None;
                         let _ = mirui::ui::theme::apply_theme(world, theme);
                     }
                 }
@@ -1272,8 +1296,19 @@ fn exec_function_inner(
                     let primary = frame.pop()?.as_color()?;
                     let surface_variant = frame.pop()?.as_color()?;
                     let surface = frame.pop()?.as_color()?;
-                    let _id_val = frame.pop()?;
+                    let id_val = frame.pop()?;
+                    let id_str =
+                        resolve_str_val(module_id, id_val, view, &rt.scratch, &rt.string_slots)?;
+                    if id_str.len() > 64 {
+                        return Err(VmError::ScratchBufferOverflow);
+                    }
+                    let id_owned = alloc::string::String::from(id_str);
                     let theme = mirui::ui::Theme::dark()
+                        .with_info(mirui::ui::theme::ThemeInfo::new(
+                            "dynamic",
+                            "Dynamic",
+                            "Dynamic module palette",
+                        ))
                         .with(ColorToken::Surface, surface)
                         .with(ColorToken::SurfaceVariant, surface_variant)
                         .with(ColorToken::Primary, primary)
@@ -1282,7 +1317,8 @@ fn exec_function_inner(
                         .with(ColorToken::OnSurfaceVariant, on_surface_variant)
                         .with(ColorToken::Outline, outline)
                         .with(ColorToken::Error, error);
-                    let _ = mirui::ui::theme::apply_theme(world, theme);
+                    rt.active_palette_id = Some(id_owned);
+                    mirui::ui::theme::apply_ephemeral_theme(world, theme);
                 }
                 _ => return Err(VmError::TypeMismatch),
             },

@@ -1530,22 +1530,60 @@ pub mod schema_dispatch {
         };
     }
 
-    widget_field_prop!(
-        apply_tab_bar_count,
-        TabBarCount,
-        crate::ui::widgets::TabBar,
-        count,
-        U32,
-        |v| v.min(u32::from(u8::MAX)) as u8
-    );
-    widget_field_prop!(
-        apply_tab_bar_selected,
-        TabBarSelected,
-        crate::ui::widgets::TabBar,
-        selected,
-        U32,
-        |v| v.min(u32::from(u8::MAX)) as u8
-    );
+    fn apply_tab_bar_count(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::TabBarCount,
+            });
+        };
+        let next = raw.min(u32::from(u8::MAX)) as u8;
+        let Some(comp) = world.get_mut::<crate::ui::widgets::TabBar>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        let next_selected = if next == 0 {
+            0
+        } else {
+            comp.selected.min(next - 1)
+        };
+        if comp.count == next && comp.selected == next_selected {
+            return Ok(PropertyChange::Unchanged);
+        }
+        comp.count = next;
+        comp.selected = next_selected;
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        Ok(PropertyChange::Visual)
+    }
+
+    fn apply_tab_bar_selected(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::TabBarSelected,
+            });
+        };
+        let requested = raw.min(u32::from(u8::MAX)) as u8;
+        let Some(comp) = world.get_mut::<crate::ui::widgets::TabBar>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        let next = if comp.count == 0 {
+            0
+        } else {
+            requested.min(comp.count - 1)
+        };
+        if comp.selected == next {
+            return Ok(PropertyChange::Unchanged);
+        }
+        comp.selected = next;
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        Ok(PropertyChange::Visual)
+    }
     widget_field_prop!(
         apply_tab_bar_indicator_color,
         TabBarIndicatorColor,
@@ -1562,22 +1600,55 @@ pub mod schema_dispatch {
         Fixed,
         |v| v
     );
-    widget_field_prop!(
-        apply_slider_min,
-        SliderMin,
-        crate::ui::widgets::Slider,
-        min,
-        Fixed,
-        |v| v
-    );
-    widget_field_prop!(
-        apply_slider_max,
-        SliderMax,
-        crate::ui::widgets::Slider,
-        max,
-        Fixed,
-        |v| v
-    );
+    fn apply_slider_min(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::Fixed(next) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::SliderMin,
+            });
+        };
+        let Some(comp) = world.get_mut::<crate::ui::widgets::Slider>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        let lower = next.min(comp.max);
+        let upper = next.max(comp.max);
+        let clamped_val = comp.value.clamp(lower, upper);
+        if comp.min == next && comp.value == clamped_val {
+            return Ok(PropertyChange::Unchanged);
+        }
+        comp.min = next;
+        comp.value = clamped_val;
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        Ok(PropertyChange::Visual)
+    }
+
+    fn apply_slider_max(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::Fixed(next) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::SliderMax,
+            });
+        };
+        let Some(comp) = world.get_mut::<crate::ui::widgets::Slider>(entity) else {
+            return Ok(PropertyChange::Unchanged);
+        };
+        let lower = comp.min.min(next);
+        let upper = comp.min.max(next);
+        let clamped_val = comp.value.clamp(lower, upper);
+        if comp.max == next && comp.value == clamped_val {
+            return Ok(PropertyChange::Unchanged);
+        }
+        comp.max = next;
+        comp.value = clamped_val;
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        Ok(PropertyChange::Visual)
+    }
     widget_field_prop!(
         apply_slider_track_color,
         SliderTrackColor,
@@ -1676,6 +1747,9 @@ pub mod schema_dispatch {
         let Some(icon) = world.get_mut::<crate::ui::widgets::Icon>(entity) else {
             return Ok(PropertyChange::Unchanged);
         };
+        if &icon.path == asset.path() {
+            return Ok(PropertyChange::Unchanged);
+        }
         icon.path = asset.into();
         super::invalidate_for_change(world, entity, PropertyChange::Visual);
         Ok(PropertyChange::Visual)

@@ -927,20 +927,22 @@ impl<'a> FnCompiler<'a> {
                     });
                 };
                 let fname = field_ident.to_string();
-                if let Expr::Path(p) = f.base.as_ref()
-                    && path_to_string(&p.path) == "self"
-                    && let Some((ref mname, slot_idx)) = self.self_model
-                {
+                if let Some((mname, true)) = self.resolve_local_model_receiver(&f.base) {
                     if !self.mut_self {
                         return Err(CompileError::Unsupported {
                             detail: format!("cannot mutate `self.{fname}` in a `&self` method"),
                         });
                     }
-                    let (fidx, fty) = self
+                    let (slot_idx, fidx, fty) = self
                         .lowerer
                         .models
-                        .get(mname)
-                        .and_then(|m| m.fields.get(&fname).copied())
+                        .get(&mname)
+                        .and_then(|m| {
+                            m.fields
+                                .get(&fname)
+                                .copied()
+                                .map(|(fidx, fty)| (m.slot_index, fidx, fty))
+                        })
                         .ok_or_else(|| CompileError::UndefinedSymbol {
                             name: format!("{mname}.{fname}"),
                         })?;

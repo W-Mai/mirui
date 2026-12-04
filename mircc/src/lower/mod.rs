@@ -297,18 +297,34 @@ impl Lowerer {
         }
 
         // 3. Register local #[model] structs & extract defaults from `fn new()` if present
+        let mut owned_fields_by_model: BTreeMap<String, std::collections::BTreeSet<String>> =
+            BTreeMap::new();
+        for model in &program.models {
+            let mname = model.name.to_string();
+            let owned: std::collections::BTreeSet<String> = model
+                .fields
+                .iter()
+                .filter(|f| f.owned_child_ty.is_some())
+                .map(|f| f.name.to_string())
+                .collect();
+            if !owned.is_empty() {
+                owned_fields_by_model.insert(mname, owned);
+            }
+        }
         let mut new_defaults: BTreeMap<String, BTreeMap<String, Val>> = BTreeMap::new();
         for imp in &program.model_impls {
             let model_name = type_short_name(&imp.self_ty);
+            let skip = owned_fields_by_model.get(&model_name);
             for method in &imp.methods {
                 if method.name == "new"
-                    && let Some(map) = self.extract_struct_lit_defaults(&method.body)?
+                    && let Some(map) = self.extract_struct_lit_defaults(&method.body, skip)?
                 {
                     new_defaults.insert(model_name.clone(), map);
                 }
             }
         }
 
+        let mut claimed_owned_targets: BTreeMap<String, String> = BTreeMap::new();
         for (slot_idx, model) in program.models.iter().enumerate() {
             self.capabilities = self.capabilities.union(CapabilityMask::MODELS);
             let mname = model.name.to_string();
@@ -327,6 +343,16 @@ impl Lowerer {
                     if !program.models.iter().any(|m| m.name == child_name) {
                         return Err(CompileError::UndefinedSymbol {
                             name: format!("model!(owned {child_name})"),
+                        });
+                    }
+                    let owner_path = format!("{mname}.{fname}");
+                    if let Some(prev) =
+                        claimed_owned_targets.insert(child_name.clone(), owner_path.clone())
+                    {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "duplicate `model!(owned {child_name})` in `{owner_path}` (already owned by `{prev}`); `mircc` supports at most one owned instance per child model type"
+                            ),
                         });
                     }
                     owned_children.insert(fname, child_name);
@@ -410,6 +436,27 @@ impl Lowerer {
                 fields: field_infos,
                 methods: Vec::new(),
             });
+        }
+
+        // Reject cyclic `model!(owned ...)` graphs (e.g. `A -> A` or `A -> B -> A`).
+        for start in self.models.keys() {
+            let mut stack: Vec<(&str, Vec<&str>)> = vec![(start.as_str(), vec![start.as_str()])];
+            while let Some((cur, path)) = stack.pop() {
+                if let Some(meta) = self.models.get(cur) {
+                    for child in meta.owned_children.values() {
+                        if path.contains(&child.as_str()) {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "cyclic `model!(owned ...)` ownership involving `{child}`"
+                                ),
+                            });
+                        }
+                        let mut next_path = path.clone();
+                        next_path.push(child.as_str());
+                        stack.push((child.as_str(), next_path));
+                    }
+                }
+            }
         }
 
         // 4. Two-pass function & model-method registration so forward and recursive calls resolve!

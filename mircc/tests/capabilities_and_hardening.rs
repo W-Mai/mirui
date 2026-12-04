@@ -86,7 +86,11 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
         #[model]
         impl AppState {
             pub fn new() -> Self {
-                Self { tab: 0, palette: 0 }
+                Self {
+                    tab: 0,
+                    palette: 0,
+                    deck: Deck::new().into(),
+                }
             }
             pub fn select_tab(&mut self, next: u32) {
                 self.tab = next;
@@ -96,6 +100,9 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
             }
             pub fn nudge_deck(&mut self, delta: i32) {
                 self.deck.step(delta);
+            }
+            pub fn reset_deck(&mut self) {
+                self.deck.angle = 0;
             }
         }
 
@@ -168,9 +175,9 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
                     Row (gap: 6) {
                         Icon (path: ICON_STAR, color: ColorToken::Primary, width: 16, height: 16)
                         Slider (
+                            value: Fixed::from_int(50),
                             min: Fixed::from_int(0),
                             max: Fixed::from_int(100),
-                            value: Fixed::from_int(50),
                             track_color: ColorToken::SurfaceVariant,
                             fill_color: ColorToken::Primary,
                             thumb_color: ColorToken::OnPrimary,
@@ -211,11 +218,17 @@ fn nested_owned_models_canvas_key_theme_tabbar_and_fixed_math_work_end_to_end() 
     let tabs = app.world.find_by_id("tabs").expect("tabs");
     assert_eq!(app.world.get::<TabBar>(tabs).unwrap().count, 2);
     assert!(app.world.query::<Icon>().iter().count() >= 1);
-    let slider_max = {
+    let (slider_val, slider_max) = {
         let q = app.world.query::<Slider>();
-        q.iter().next().expect("slider").1.max
+        let s = q.iter().next().expect("slider").1;
+        (s.value, s.max)
     };
     assert_eq!(slider_max, Fixed::from_int(100));
+    assert_eq!(
+        slider_val,
+        Fixed::from_int(50),
+        "Slider value listed before min/max must not clamp to default 0..=1"
+    );
 
     // Send Key ArrowRight -> updates nested Deck::angle (30 -> 45).
     app.backend.events.push_back(InputEvent::Key {
@@ -302,4 +315,293 @@ fn hardening_skew_90_traps_cleanly_and_empty_create_page_does_not_cycle() {
     // 3. Fixed::sin_deg(Fixed::MAX) finishes immediately in O(1).
     let _ = Fixed::sin_deg(Fixed::MAX);
     let _ = Fixed::cos_deg(Fixed::MIN);
+}
+
+#[test]
+fn theme_apply_palette_preserves_catalog_and_reports_custom_id() {
+    let src = r#"
+        #[model(export)]
+        pub struct ThemeProbe {
+            #[observe]
+            pub saw_forest: bool,
+            #[observe]
+            pub saw_dark_after_restore: bool,
+        }
+        #[model]
+        impl ThemeProbe {
+            pub fn new() -> Self {
+                Self {
+                    saw_forest: false,
+                    saw_dark_after_restore: false,
+                }
+            }
+            pub fn apply_and_check(&mut self) {
+                Theme::apply_palette(
+                    "forest",
+                    Color::rgb(20, 32, 26),
+                    Color::rgb(31, 49, 40),
+                    Color::rgb(112, 214, 140),
+                    Color::rgb(235, 198, 102),
+                    Color::rgb(228, 242, 232),
+                    Color::rgb(142, 174, 152),
+                    Color::rgb(64, 98, 78),
+                    Color::rgb(234, 108, 96),
+                );
+                self.saw_forest = Theme::id() == "forest";
+            }
+            pub fn restore_dark(&mut self) {
+                Theme::set("dark");
+                self.saw_dark_after_restore = Theme::id() == "dark";
+            }
+        }
+        #[compose(export)]
+        pub fn panel(state: model!(ThemeProbe)) -> Entity {
+            ui! { View () }
+        }
+    "#;
+    let out = Compiler::new()
+        .with_module_name("theme_probe")
+        .compile_str(src)
+        .expect("compile theme_probe");
+    let module = Module::from_mrvm(out.mrvm_bytes).expect("verify theme_probe");
+    let mut app = make_app();
+    let default_dark_surface = app.theme().resolve(ColorToken::Surface);
+    let handle = app.load_module(&module).expect("load theme_probe");
+    let root = app.spawn_root().id();
+    app.compose(root, handle.mount("panel"));
+    app.step();
+
+    let slot = app
+        .module_model_slot(handle.id(), "ThemeProbe")
+        .expect("slot");
+    app.call_model_method(handle.id(), slot, "apply_and_check", &[])
+        .expect("apply_and_check");
+    assert_eq!(
+        app.theme().resolve(ColorToken::Surface),
+        Color::rgb(20, 32, 26)
+    );
+    assert_eq!(
+        app.world
+            .resource::<mirui::ui::theme::ThemeCatalog>()
+            .and_then(|c| c.get("dark"))
+            .map(|t| t.resolve(ColorToken::Surface)),
+        Some(default_dark_surface),
+        "ThemeCatalog[\"dark\"] must stay untouched by apply_palette"
+    );
+
+    app.call_model_method(handle.id(), slot, "restore_dark", &[])
+        .expect("restore_dark");
+    assert_eq!(
+        app.theme().resolve(ColorToken::Surface),
+        default_dark_surface,
+        "Theme::set(\"dark\") must restore the original dark palette"
+    );
+    let saw_forest = app.read_model_field(slot, "saw_forest").unwrap();
+    let saw_dark = app
+        .read_model_field(slot, "saw_dark_after_restore")
+        .unwrap();
+    assert_eq!(saw_forest.as_bool(), Ok(true));
+    assert_eq!(saw_dark.as_bool(), Ok(true));
+}
+
+#[test]
+fn fixed_math_extremes_and_canvas_op_cap_do_not_panic() {
+    let src = r#"
+        #[model(export)]
+        pub struct MathState {
+            #[observe]
+            pub ok: bool,
+        }
+        #[model]
+        impl MathState {
+            pub fn new() -> Self { Self { ok: false } }
+            pub fn run_extremes(&mut self) {
+                let min_f = Fixed::from_bits(-2147483648);
+                let max_f = Fixed::from_bits(2147483647);
+                let _a = min_f.abs();
+                let _c = max_f.ceil();
+                let _r = max_f.round();
+                let _f = min_f.floor();
+                let _s = max_f.sqrt();
+                self.ok = true;
+            }
+        }
+        #[system(order = Animation, export)]
+        fn overflow_canvas(canvases: query!(mut Canvas)) {
+            for canvas in canvases {
+                let mut i = 0;
+                while i < 150 {
+                    canvas.fill_rect(0, 0, 2, 2, ColorToken::Primary);
+                    i = i + 1;
+                }
+            }
+        }
+        #[install(export)]
+        fn setup(app: &mut Setup<'_>) {
+            app.add_system(overflow_canvas::system());
+        }
+        #[compose(export)]
+        pub fn panel(state: model!(MathState)) -> Entity {
+            ui! { Canvas (id: "c", width: 40, height: 40) }
+        }
+    "#;
+    let out = Compiler::new()
+        .with_module_name("math_cap")
+        .compile_str(src)
+        .expect("compile math_cap");
+    let module = Module::from_mrvm(out.mrvm_bytes).expect("verify math_cap");
+    let mut app = make_app();
+    let handle = app.load_module(&module).expect("load math_cap");
+    app.install_module(&handle).expect("install math_cap");
+    let root = app.spawn_root().id();
+    app.compose(root, handle.mount("panel"));
+    // Step 15 frames without calling `canvas.clear()` (15 * 150 = 2250 > 2048 cap).
+    for _ in 0..15 {
+        app.step();
+    }
+
+    let slot = app
+        .module_model_slot(handle.id(), "MathState")
+        .expect("slot");
+    app.call_model_method(handle.id(), slot, "run_extremes", &[])
+        .expect("extremes must not panic");
+    assert_eq!(
+        app.read_model_field(slot, "ok").unwrap().as_bool(),
+        Ok(true)
+    );
+    let c = app.world.find_by_id("c").expect("canvas entity");
+    assert_eq!(
+        app.world.get::<Canvas>(c).unwrap().ops.len(),
+        2048,
+        "Canvas ops must stop cleanly at MAX_CANVAS_OPS (2048)"
+    );
+}
+
+#[test]
+fn owned_model_rejects_duplicates_and_cycles() {
+    let dup_src = r#"
+        #[model]
+        pub struct Child { #[observe] pub v: i32 }
+        #[model]
+        impl Child { pub fn new() -> Self { Self { v: 1 } } }
+        #[model(export)]
+        pub struct Parent {
+            pub a: model!(owned Child),
+            pub b: model!(owned Child),
+        }
+        #[compose(export)]
+        pub fn panel(_state: model!(Parent)) -> Entity { ui! { View () } }
+    "#;
+    assert!(
+        Compiler::new().compile_str(dup_src).is_err(),
+        "duplicate owned child model type must be rejected"
+    );
+
+    let cycle_src = r#"
+        #[model(export)]
+        pub struct A { pub b: model!(owned B) }
+        #[model]
+        pub struct B { pub a: model!(owned A) }
+        #[compose(export)]
+        pub fn panel(_state: model!(A)) -> Entity { ui! { View () } }
+    "#;
+    assert!(
+        Compiler::new().compile_str(cycle_src).is_err(),
+        "cyclic owned model graph must be rejected"
+    );
+}
+
+#[test]
+fn hot_reload_rollback_restores_surviving_local_components() {
+    let v1 = r#"
+        #[component]
+        struct Counter {
+            val: i32,
+        }
+        #[compose(export)]
+        pub fn panel() -> Entity {
+            ui! {
+                Column () {
+                    View () [Counter { val: 7 }]
+                }
+            }
+        }
+    "#;
+    // v2 drops `Counter` and fails during remount via division by zero so reload rolls back.
+    let v2 = r#"
+        #[component]
+        struct Other {
+            flag: bool,
+        }
+        fn explode(x: i32) -> i32 {
+            10 / x
+        }
+        #[compose(export)]
+        pub fn panel() -> Entity {
+            let _boom = explode(0);
+            ui! { View (id: "child") [Other { flag: true }] }
+        }
+    "#;
+    let out1 = Compiler::new()
+        .with_module_name("rb_comp")
+        .compile_str(v1)
+        .expect("compile v1");
+    let mod1 = Module::from_mrvm(out1.mrvm_bytes).expect("verify v1");
+    let out2 = Compiler::new()
+        .with_module_name("rb_comp")
+        .compile_str(v2)
+        .expect("compile v2");
+    let mod2 = Module::from_mrvm(out2.mrvm_bytes).expect("verify v2");
+
+    let mut app = make_app();
+    let handle = app.load_module(&mod1).expect("load v1");
+    let root = app.spawn_root().id();
+    app.compose(root, handle.mount("panel"));
+    app.step();
+
+    // Reparent the inner View directly under host `root` so it survives Step 6 mount despawn
+    // while keeping its `VmLocalComponents` and `VmComponentIndex` registration.
+    let mount_col = app.world.get::<mirui::ui::Children>(root).unwrap().0[0];
+    let survivor = app.world.get::<mirui::ui::Children>(mount_col).unwrap().0[0];
+    app.world
+        .get_mut::<mirui::ui::Children>(mount_col)
+        .unwrap()
+        .0
+        .retain(|&e| e != survivor);
+    app.world
+        .get_mut::<mirui::ui::Children>(root)
+        .unwrap()
+        .0
+        .push(survivor);
+    app.world.get_mut::<mirui::ui::Parent>(survivor).unwrap().0 = root;
+
+    let original_type_id = app
+        .world
+        .get::<mirvm::runtime::VmLocalComponents>(survivor)
+        .expect("survivor local comp")
+        .0[0]
+        .type_id;
+
+    // Reloading v2 fails during remount and must roll back `survivor`'s local component & index!
+    assert!(app.reload_module(&handle, &mod2).is_err());
+    let restored = app
+        .world
+        .get::<mirvm::runtime::VmLocalComponents>(survivor)
+        .expect("surviving local component must be restored on rollback");
+    assert_eq!(restored.0.len(), 1);
+    assert_eq!(restored.0[0].type_id, original_type_id);
+    assert_eq!(
+        restored.0[0].fields.as_slice()[0].as_i32(),
+        Ok(7),
+        "restored field value must match pre-reload snapshot"
+    );
+    let indexed = app
+        .world
+        .resource::<mirvm::runtime::VmComponentIndex>()
+        .expect("index")
+        .entities(handle.id(), original_type_id);
+    assert!(
+        indexed.contains(&survivor),
+        "VmComponentIndex must re-index surviving entity after rollback"
+    );
 }

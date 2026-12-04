@@ -62,7 +62,7 @@ impl Slider {
         if range <= Fixed::ZERO {
             return Fixed::ZERO;
         }
-        (self.value - self.min) / range
+        ((self.value - self.min) / range).clamp(Fixed::ZERO, Fixed::ONE)
     }
 
     pub fn set_ratio(&mut self, ratio: Fixed) {

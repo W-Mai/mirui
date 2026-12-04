@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::ecs::{Entity, World};
 use crate::render::command::DrawCommand;
-use crate::types::{Fixed, Point, Rect, Transform};
+use crate::types::{Fixed, Point, Rect};
 use crate::ui::theme::ThemedColor;
 
 /// Retained 2D vector primitive rendered inside a [`Canvas`] widget's local
@@ -255,6 +255,11 @@ fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: pai
         return;
     }
     let rect = paint.rect();
+    let transform = paint.transform();
+    let canvas_clip = transform.apply_rect_bbox(rect);
+    let Some(clip) = paint.clip().intersect(&canvas_clip) else {
+        return;
+    };
     let ox = rect.x;
     let oy = rect.y;
     for &op in &canvas.ops {
@@ -271,14 +276,17 @@ fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: pai
                     continue;
                 }
                 let resolved = color.resolve(&theme);
-                paint.draw(&DrawCommand::Fill {
-                    area: Rect::new(ox + x, oy + y, w, h),
-                    transform: Transform::IDENTITY,
-                    quad: None,
-                    color: resolved,
-                    radius,
-                    opa: resolved.a,
-                });
+                paint.draw_clipped(
+                    &DrawCommand::Fill {
+                        area: Rect::new(ox + x, oy + y, w, h),
+                        transform,
+                        quad: None,
+                        color: resolved,
+                        radius,
+                        opa: resolved.a,
+                    },
+                    clip,
+                );
             }
             CanvasOp::StrokeRect {
                 x,
@@ -293,15 +301,18 @@ fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: pai
                     continue;
                 }
                 let resolved = color.resolve(&theme);
-                paint.draw(&DrawCommand::Border {
-                    area: Rect::new(ox + x, oy + y, w, h),
-                    transform: Transform::IDENTITY,
-                    quad: None,
-                    color: resolved,
-                    width,
-                    radius,
-                    opa: resolved.a,
-                });
+                paint.draw_clipped(
+                    &DrawCommand::Border {
+                        area: Rect::new(ox + x, oy + y, w, h),
+                        transform,
+                        quad: None,
+                        color: resolved,
+                        width,
+                        radius,
+                        opa: resolved.a,
+                    },
+                    clip,
+                );
             }
             CanvasOp::FillCircle { cx, cy, r, color } => {
                 if r <= Fixed::ZERO {
@@ -309,14 +320,17 @@ fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: pai
                 }
                 let resolved = color.resolve(&theme);
                 let d = r * 2;
-                paint.draw(&DrawCommand::Fill {
-                    area: Rect::new(ox + cx - r, oy + cy - r, d, d),
-                    transform: Transform::IDENTITY,
-                    quad: None,
-                    color: resolved,
-                    radius: r,
-                    opa: resolved.a,
-                });
+                paint.draw_clipped(
+                    &DrawCommand::Fill {
+                        area: Rect::new(ox + cx - r, oy + cy - r, d, d),
+                        transform,
+                        quad: None,
+                        color: resolved,
+                        radius: r,
+                        opa: resolved.a,
+                    },
+                    clip,
+                );
             }
             CanvasOp::StrokeCircle {
                 cx,
@@ -330,15 +344,18 @@ fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: pai
                 }
                 let resolved = color.resolve(&theme);
                 let d = r * 2;
-                paint.draw(&DrawCommand::Border {
-                    area: Rect::new(ox + cx - r, oy + cy - r, d, d),
-                    transform: Transform::IDENTITY,
-                    quad: None,
-                    color: resolved,
-                    width,
-                    radius: r,
-                    opa: resolved.a,
-                });
+                paint.draw_clipped(
+                    &DrawCommand::Border {
+                        area: Rect::new(ox + cx - r, oy + cy - r, d, d),
+                        transform,
+                        quad: None,
+                        color: resolved,
+                        width,
+                        radius: r,
+                        opa: resolved.a,
+                    },
+                    clip,
+                );
             }
             CanvasOp::Line {
                 x1,
@@ -352,14 +369,17 @@ fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: pai
                     continue;
                 }
                 let resolved = color.resolve(&theme);
-                paint.draw(&DrawCommand::Line {
-                    p1: Point::new(ox + x1, oy + y1),
-                    p2: Point::new(ox + x2, oy + y2),
-                    transform: Transform::IDENTITY,
-                    color: resolved,
-                    width,
-                    opa: resolved.a,
-                });
+                paint.draw_clipped(
+                    &DrawCommand::Line {
+                        p1: Point::new(ox + x1, oy + y1),
+                        p2: Point::new(ox + x2, oy + y2),
+                        transform,
+                        color: resolved,
+                        width,
+                        opa: resolved.a,
+                    },
+                    clip,
+                );
             }
             CanvasOp::Arc {
                 cx,
@@ -374,16 +394,19 @@ fn canvas_render(canvas: component!(), theme: res!(crate::ui::Theme), paint: pai
                     continue;
                 }
                 let resolved = color.resolve(&theme);
-                paint.draw(&DrawCommand::Arc {
-                    center: Point::new(ox + cx, oy + cy),
-                    radius: r,
-                    start_angle: start_deg,
-                    end_angle: end_deg,
-                    transform: Transform::IDENTITY,
-                    color: resolved,
-                    width,
-                    opa: resolved.a,
-                });
+                paint.draw_clipped(
+                    &DrawCommand::Arc {
+                        center: Point::new(ox + cx, oy + cy),
+                        radius: r,
+                        start_angle: start_deg,
+                        end_angle: end_deg,
+                        transform,
+                        color: resolved,
+                        width,
+                        opa: resolved.a,
+                    },
+                    clip,
+                );
             }
         }
     }

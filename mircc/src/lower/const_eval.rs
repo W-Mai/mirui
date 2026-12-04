@@ -25,6 +25,7 @@ impl Lowerer {
     pub(super) fn extract_struct_lit_defaults(
         &mut self,
         block: &Block,
+        skip_fields: Option<&std::collections::BTreeSet<String>>,
     ) -> Result<Option<BTreeMap<String, Val>>, CompileError> {
         let Some(last) = block.stmts.last() else {
             return Ok(None);
@@ -41,6 +42,10 @@ impl Lowerer {
             let syn::Member::Named(ident) = member else {
                 continue;
             };
+            let fname = ident.to_string();
+            if skip_fields.is_some_and(|skip| skip.contains(&fname)) {
+                continue;
+            }
             let val = self
                 .eval_model_default_val(expr)
                 .ok_or_else(|| CompileError::Unsupported {
@@ -49,7 +54,7 @@ impl Lowerer {
                         quote::quote!(#expr)
                     ),
                 })?;
-            map.insert(ident.to_string(), val);
+            map.insert(fname, val);
         }
         Ok(Some(map))
     }
