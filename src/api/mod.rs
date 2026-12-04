@@ -1,8 +1,7 @@
 //! Native API bindings for dynamic modules.
 //!
 //! The `#[mirui::native]` annotation turns a type, an `impl` block, a free
-//! function, a resource, an event, a widget, a component, an exported model
-//! or an exported compose into two things:
+//! function, a resource, an event, a widget or a component into two things:
 //!
 //! - a `'static` description ([`mirui_schema::api`]) that the dynamic-module
 //!   compiler type-checks against;
@@ -13,6 +12,18 @@
 //! context and trap types. [`native_manifest!`](crate::native_manifest)
 //! collects the annotated items of one crate into one [`ApiDescription`] and
 //! one thunk table in callable order.
+//!
+//! Models and composes use the annotations dynamic modules use:
+//! `#[model(export)]` describes the model's fields, `#[model] impl` its
+//! methods (called through the model handle), and `#[compose(export)]` a
+//! mount callable. Their types are checked when a manifest lists them, so an
+//! exported model whose fields cannot cross the boundary still compiles
+//! until a manifest names it.
+//!
+//! Every exported body must not panic on VM input: indexing, unwrapping,
+//! division by a value and the panicking macros need a declared
+//! `#[native(check = "..", trap = Kind)]` precheck or a
+//! `#[native(no_panic = "..")]` justification.
 //!
 //! Slot layout: `bool`, `char`, integers up to 32 bits, `f32`, `Fixed`,
 //! `Color`, strings, `Entity` and opaque handles take one slot; `i64`, `u64`
@@ -128,6 +139,76 @@ pub mod __private {
         let result = f(world, batch.commands());
         batch.finish(world)?;
         Ok(result)
+    }
+
+    /// Slot codec whose `T: ApiValue` requirement is checked where a
+    /// manifest lists the item, not where the item is defined.
+    ///
+    /// `#[model(export)]`, `#[model]` impls and `#[compose(export)]` describe
+    /// themselves through this so that a model or compose whose types are
+    /// not describable still compiles; listing it in `native_manifest!` is
+    /// what requires every type to cross the boundary.
+    pub struct Defer<G, T: ?Sized>(core::marker::PhantomData<fn() -> (G, *const T)>);
+
+    pub trait Deferred {
+        type Value;
+        const TY: TyRef;
+        const SLOTS: usize;
+        fn read<A: super::NativeAbi>(
+            cx: &mut A::Cx<'_>,
+            slots: &[A::Slot],
+            base: usize,
+        ) -> Result<Self::Value, A::Trap>;
+        fn write<A: super::NativeAbi>(
+            value: Self::Value,
+            cx: &mut A::Cx<'_>,
+            out: &mut [A::Slot],
+        ) -> Result<(), A::Trap>;
+        fn clone_value(value: &Self::Value) -> Self::Value;
+    }
+
+    impl<G, T: super::ApiValue + Clone> Deferred for Defer<G, T> {
+        type Value = T;
+        const TY: TyRef = T::TY;
+        const SLOTS: usize = T::SLOTS;
+        #[inline]
+        fn read<A: super::NativeAbi>(
+            cx: &mut A::Cx<'_>,
+            slots: &[A::Slot],
+            base: usize,
+        ) -> Result<T, A::Trap> {
+            T::read::<A>(cx, slots, base)
+        }
+        #[inline]
+        fn write<A: super::NativeAbi>(
+            value: T,
+            cx: &mut A::Cx<'_>,
+            out: &mut [A::Slot],
+        ) -> Result<(), A::Trap> {
+            value.write::<A>(cx, out)
+        }
+        #[inline]
+        fn clone_value(value: &T) -> T {
+            value.clone()
+        }
+    }
+
+    /// The root entity a mounted compose reports: its returned entity, or
+    /// the parent for a compose returning `()`.
+    pub trait ComposeOutput {
+        fn entity(self, parent: Entity) -> Entity;
+    }
+
+    impl ComposeOutput for Entity {
+        fn entity(self, _: Entity) -> Entity {
+            self
+        }
+    }
+
+    impl ComposeOutput for () {
+        fn entity(self, parent: Entity) -> Entity {
+            parent
+        }
     }
 
     /// Largest of `values`, for enum payload widths in `const` context.

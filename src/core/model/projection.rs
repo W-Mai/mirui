@@ -177,4 +177,12 @@ impl<R: Model, P: ModelPath<R>> ModelAccess<P::Target> for Projection<R, P> {
         self.root()
             .metadata(&mut |metadata| self.path.metadata(metadata, &mut *read));
     }
+
+    fn ready(&self, write: bool) -> bool {
+        self.generation().is_some()
+            && self
+                .root
+                .upgrade()
+                .is_some_and(|root| root.ready_path(&self.path, write))
+    }
 }

@@ -33,6 +33,13 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     if let Err(error) = validate_compose_signature(&function) {
         return error.to_compile_error();
     }
+    let original_block = function.block.clone();
+    let describable = is_export
+        && function.sig.generics.params.is_empty()
+        && function.sig.inputs.iter().all(|input| {
+            matches!(input, syn::FnArg::Typed(p) if crate::native_attr::compose_passable(&p.ty))
+        });
+    let mut native_params = Vec::new();
     for (index, parameter) in function.sig.inputs.iter_mut().enumerate() {
         if let syn::FnArg::Typed(parameter) = parameter {
             let mut lowering = ArgumentImplTraits {
@@ -55,6 +62,27 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
         let syn::FnArg::Typed(parameter) = input else {
             unreachable!("receivers are rejected");
         };
+        let param_name = match &*parameter.pat {
+            syn::Pat::Ident(p) => p.ident.to_string(),
+            _ => format!("arg{index}"),
+        };
+        match &role {
+            ComposeInput::Plain => native_params.push((
+                param_name,
+                crate::native_attr::ComposeArg::Value((*parameter.ty).clone()),
+            )),
+            ComposeInput::Prop { ty, .. } => native_params.push((
+                param_name,
+                crate::native_attr::ComposeArg::Prop((**ty).clone()),
+            )),
+            ComposeInput::Model { ty, optional, .. } => native_params.push((
+                param_name,
+                crate::native_attr::ComposeArg::Model {
+                    handle: syn::parse_quote!(<#ty as ::mirui::core::model::BindType>::Shared),
+                    optional: *optional,
+                },
+            )),
+        }
         match role {
             ComposeInput::Plain => {}
             ComposeInput::Prop { name, ty } => {
@@ -156,10 +184,13 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
             move |cx| #run
         }
     };
+    let native = describable.then(|| {
+        crate::native_attr::compose_export(&function.sig.ident, &original_block, &native_params)
+    });
     if is_export {
         function.attrs.push(syn::parse_quote!(#[allow(dead_code)]));
     }
-    quote! { #function }
+    quote! { #function #native }
 }
 
 struct ArgumentImplTraits {

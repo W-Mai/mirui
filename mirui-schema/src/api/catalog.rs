@@ -51,16 +51,13 @@ pub enum CallableRef {
     ComponentInsert(&'static ComponentDesc),
     /// Removes the component; argument is the entity.
     ComponentRemove(&'static ComponentDesc),
-    /// Reads a field of the exported model instance.
+    /// Reads a field of an exported model; the argument is the model handle.
+    /// Writes go through the model's methods so that observers see them.
     ModelGet {
         model: &'static ModelDesc,
         field: &'static FieldDesc,
     },
-    /// Writes a field of the exported model instance.
-    ModelSet {
-        model: &'static ModelDesc,
-        field: &'static FieldDesc,
-    },
+    /// Calls a model method; the receiver is the model handle.
     ModelMethod {
         model: &'static ModelDesc,
         item: &'static FnDesc,
@@ -118,12 +115,7 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
         model
             .fields
             .iter()
-            .flat_map(move |field| {
-                [
-                    CallableRef::ModelGet { model, field },
-                    CallableRef::ModelSet { model, field },
-                ]
-            })
+            .map(move |field| CallableRef::ModelGet { model, field })
             .chain(
                 model
                     .methods

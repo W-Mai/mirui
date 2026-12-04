@@ -14,4 +14,4 @@ help: the following other types implement trait `mirui::ui::outputs::OutputSourc
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `mirui::ecs::Entity`
 ...
   | impl OutputSource for Option<Entity> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Option<mirui::ecs::Entity>`
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `std::option::Option<mirui::ecs::Entity>`

@@ -22,7 +22,7 @@ fn p() -> TokenStream {
 }
 
 #[derive(Default)]
-struct Args {
+pub(crate) struct Args {
     opaque: bool,
     packed: bool,
     scalar: bool,
@@ -33,8 +33,6 @@ struct Args {
     widget: bool,
     component: bool,
     enchant: bool,
-    model: bool,
-    compose: bool,
     io: bool,
     skip: bool,
     name: Option<String>,
@@ -84,8 +82,11 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
             "widget" => args.widget = true,
             "component" => args.component = true,
             "enchant" => args.enchant = true,
-            "model" => args.model = true,
-            "compose" => args.compose = true,
+            "model" | "compose" => {
+                return Err(meta.error(
+                    "exported models and composes use `#[model(export)]` and `#[compose(export)]`",
+                ));
+            }
             "io" => args.io = true,
             "skip" => args.skip = true,
             "greedy" => args.greedy = true,
@@ -328,8 +329,8 @@ enum Target {
     Free,
     /// `commands.name(..)`.
     Commands,
-    /// Exported model instance stored as a World resource.
-    Model(Type),
+    /// A model handle decoded from the receiver slot.
+    Handle(Type),
 }
 
 struct Callable {
@@ -343,6 +344,10 @@ struct Callable {
     call_names: Vec<String>,
     /// Prechecks evaluated on the decoded arguments.
     checks: Vec<(Expr, Expr)>,
+    /// Codecs are checked when a manifest lists the item, not at definition.
+    deferred: bool,
+    /// Associated const of the fragment that fails when the thunk is used.
+    panic_gate: Option<Ident>,
     ret: Type,
     caps: u8,
     is_const: bool,
@@ -410,10 +415,52 @@ fn analyze_sig(
         call_params,
         call_names,
         checks: Vec::new(),
+        deferred: false,
+        panic_gate: None,
         ret,
         caps,
         is_const: sig.constness.is_some(),
     })
+}
+
+/// Slot codec path of `t`: `<T as ApiValue>` directly, or, for items that
+/// are described only when a manifest lists them, the deferred
+/// `<Defer<__G, T> as Deferred>` whose bound is checked at that point.
+fn codec(t: &Type, deferred: bool) -> TokenStream {
+    let p = p();
+    if deferred {
+        quote!(<#p::__private::Defer<__G, #t> as #p::__private::Deferred>)
+    } else {
+        quote!(<#t as #p::ApiValue>)
+    }
+}
+
+fn slots_of(t: &Type, deferred: bool) -> TokenStream {
+    let p = p();
+    if deferred {
+        quote!(<#p::__private::Defer<__G, #t> as #p::__private::Deferred>::SLOTS)
+    } else {
+        quote!(<#t as #p::ApiType>::SLOTS)
+    }
+}
+
+fn ty_ref_of(t: &Type, deferred: bool) -> Result<TokenStream> {
+    let p = p();
+    if !deferred || is_str_ref(t) {
+        return ty_ref(t);
+    }
+    if let Type::Reference(r) = t {
+        let inner = ty_ref_of(&r.elem, deferred)?;
+        return Ok(if r.mutability.is_some() {
+            quote!(#p::TyRef::RefMut(&#inner))
+        } else {
+            quote!(#p::TyRef::Ref(&#inner))
+        });
+    }
+    if let Some(inner) = into_target(t) {
+        return ty_ref_of(&inner, deferred);
+    }
+    Ok(quote!(<#p::__private::Defer<__G, #t> as #p::__private::Deferred>::TY))
 }
 
 fn fn_desc(c: &Callable) -> Result<TokenStream> {
@@ -429,11 +476,11 @@ fn fn_desc(c: &Callable) -> Result<TokenStream> {
         .params
         .iter()
         .map(|(n, t)| {
-            let tr = ty_ref(t)?;
+            let tr = ty_ref_of(t, c.deferred)?;
             Ok(quote!(#p::ParamDesc { name: #n, ty: #tr }))
         })
         .collect::<Result<Vec<_>>>()?;
-    let ret = ty_ref(&c.ret)?;
+    let ret = ty_ref_of(&c.ret, c.deferred)?;
     let caps = caps_tokens(c.caps);
     let is_const = c.is_const;
     Ok(quote!(#p::FnDesc {
@@ -449,18 +496,31 @@ fn fn_desc(c: &Callable) -> Result<TokenStream> {
 /// Body of a thunk calling `c` through `target`.
 fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<TokenStream> {
     let p = p();
+    let d = c.deferred;
     let mut decode = Vec::new();
     let mut arg_slots = vec![quote!(0usize)];
-    let recv_ty = self_ty.cloned();
-    let decoded_recv = matches!(target, Target::Path(_)) && c.recv != Recv::None;
+    let recv_ty: Option<Type> = match target {
+        Target::Handle(h) => Some(h.clone()),
+        _ => self_ty.cloned(),
+    };
+    let decoded_recv =
+        matches!(target, Target::Path(_) | Target::Handle(_)) && c.recv != Recv::None;
     if decoded_recv {
         let st = recv_ty.as_ref().expect("receiver type");
-        arg_slots.push(quote!(<#st as #p::ApiType>::SLOTS));
+        let (cd, sl) = (codec(st, d), slots_of(st, d));
+        arg_slots.push(sl.clone());
         decode.push(quote! {
             #[allow(unused_mut)]
-            let mut __recv: #st = <#st as #p::ApiValue>::read::<__A>(
-                __cx, &__args[__at..__at + <#st as #p::ApiType>::SLOTS], __at)?;
-            __at += <#st as #p::ApiType>::SLOTS;
+            let mut __recv: #st = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+            __at += #sl;
+        });
+    }
+    if let Target::Handle(_) = target {
+        let write = c.recv == Recv::RefMut;
+        decode.push(quote! {
+            if !::mirui::core::model::ModelHandle::ready(&__recv, #write) {
+                return Err(__A::trap(#p::NativeTrap::InvalidHandle));
+            }
         });
     }
     let mut call_args = Vec::new();
@@ -484,11 +544,11 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                 call_args.push(quote!(&#var));
             }
             Param::ByRef(t) | Param::ByValue(t) => {
-                arg_slots.push(quote!(<#t as #p::ApiType>::SLOTS));
+                let (cd, sl) = (codec(t, d), slots_of(t, d));
+                arg_slots.push(sl.clone());
                 decode.push(quote! {
-                    let #var: #t = <#t as #p::ApiValue>::read::<__A>(
-                        __cx, &__args[__at..__at + <#t as #p::ApiType>::SLOTS], __at)?;
-                    __at += <#t as #p::ApiType>::SLOTS;
+                    let #var: #t = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                    __at += #sl;
                 });
                 if matches!(param, Param::ByRef(_)) {
                     call_args.push(quote!(&#var));
@@ -512,35 +572,30 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             let all = recv.into_iter().chain(call_args);
             quote!(#path::#name(#(#all),*))
         }
+        Target::Handle(_) => quote!(__recv.#name(#(#call_args),*)),
         Target::Free => quote!(#name(#(#call_args),*)),
         Target::Commands => quote!(__A::commands(__cx)?.#name(#(#call_args),*)),
-        Target::Model(m) => {
-            let access = if c.recv == Recv::RefMut {
-                quote!(__A::world_mut(__cx)?.resource_mut::<#m>())
-            } else {
-                quote!(__A::world(__cx)?.resource::<#m>())
-            };
-            quote!(#access.ok_or_else(|| __A::trap(#p::NativeTrap::MissingResource))?.#name(#(#call_args),*))
-        }
     };
-    let write_back = if decoded_recv && c.recv == Recv::RefMut {
+    let write_recv = decoded_recv && c.recv == Recv::RefMut && matches!(target, Target::Path(_));
+    let (write_back, out_recv) = if write_recv {
         let st = recv_ty.as_ref().expect("receiver type");
-        quote! {
-            <#st as #p::ApiValue>::write::<__A>(__recv, __cx, &mut __out[..<#st as #p::ApiType>::SLOTS])?;
-            __o = <#st as #p::ApiType>::SLOTS;
-        }
+        let (cd, sl) = (codec(st, d), slots_of(st, d));
+        (
+            quote! {
+                #cd::write::<__A>(__recv, __cx, &mut __out[..#sl])?;
+                __o = #sl;
+            },
+            sl,
+        )
     } else {
-        quote!()
+        (quote!(), quote!(0usize))
     };
-    let out_recv = if decoded_recv && c.recv == Recv::RefMut {
-        let st = recv_ty.as_ref().expect("receiver type");
-        quote!(<#st as #p::ApiType>::SLOTS)
-    } else {
-        quote!(0usize)
-    };
+    let gate = c.panic_gate.as_ref().map(|g| quote!(let () = Self::#g;));
+    let (ret_cd, ret_sl) = (codec(ret, d), slots_of(ret, d));
     Ok(quote! {
+        #gate
         #p::__check_slots::<__A>(#(#arg_slots)+*, __args.len())?;
-        #p::__check_slots::<__A>(#out_recv + <#ret as #p::ApiType>::SLOTS, __out.len())?;
+        #p::__check_slots::<__A>(#out_recv + #ret_sl, __out.len())?;
         #[allow(unused_mut, unused_variables, unused_assignments)]
         let mut __at = 0usize;
         #(#decode)*
@@ -549,7 +604,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         #[allow(unused_mut, unused_assignments)]
         let mut __o = 0usize;
         #write_back
-        <#ret as #p::ApiValue>::write::<__A>(__r, __cx, &mut __out[__o..])?;
+        #ret_cd::write::<__A>(__r, __cx, &mut __out[__o..])?;
         Ok(())
     })
 }
@@ -593,11 +648,7 @@ fn precheck_tokens(c: &Callable, target: &Target) -> Result<TokenStream> {
     let p = p();
     let recv = match target {
         Target::Path(_) if c.recv != Recv::None => Some(quote!(__recv)),
-        Target::Model(m) => Some(quote! {
-            *__A::world(__cx)?
-                .resource::<#m>()
-                .ok_or_else(|| __A::trap(#p::NativeTrap::MissingResource))?
-        }),
+        Target::Handle(_) => Some(quote!(*__data)),
         _ => None,
     };
     let mut out = Vec::new();
@@ -612,6 +663,11 @@ fn precheck_tokens(c: &Callable, target: &Target) -> Result<TokenStream> {
         if let Some(e) = vars.error {
             return Err(e);
         }
+        let cond = if let Target::Handle(_) = target {
+            quote!(::mirui::core::model::ModelHandle::read(&__recv, |__data| #cond))
+        } else {
+            quote!(#cond)
+        };
         out.push(quote! {
             if !(#cond) {
                 return Err(__A::trap(#p::NativeTrap::#trap));
@@ -773,8 +829,6 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
         "commands"
     } else if args.builders {
         "builders"
-    } else if args.model {
-        "model_methods"
     } else {
         "impl"
     };
@@ -785,8 +839,6 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
     };
     let target = if is_commands {
         Target::Commands
-    } else if args.model {
-        Target::Model(self_ty.clone())
     } else {
         Target::Path(path_tokens.clone())
     };
@@ -854,13 +906,6 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
             if is_commands {
                 c.recv = Recv::None;
             }
-            if args.model {
-                c.caps |= match c.recv {
-                    Recv::RefMut => READ | WRITE,
-                    Recv::None => 0,
-                    _ => READ,
-                };
-            }
             if args.builders {
                 let ret = &c.ret;
                 let returns_self = quote!(#ret).to_string() == quote!(#self_ty).to_string();
@@ -920,7 +965,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
             }),
             thunks,
         )
-    } else if is_commands || args.model {
+    } else if is_commands {
         fragment(
             &marker,
             &generics,
@@ -963,36 +1008,6 @@ fn expand_fn(args: Args, item: ItemFn) -> Result<TokenStream> {
         !args.checks.is_empty(),
         args.no_panic.is_some(),
     )?;
-    if args.compose {
-        // fn name(world: &mut World, parent: Entity, params..) -> Entity
-        let mut c = analyze_sig(&item.sig, None, &[], extra)?;
-        c.checks = args.checks.clone();
-        if !matches!(c.call_params.first(), Some(Param::Ctx(Ctx::WorldMut))) || c.params.is_empty()
-        {
-            return Err(Error::new(
-                item.sig.span(),
-                "an exported compose takes `world: &mut World, parent: Entity` followed by its parameters",
-            ));
-        }
-        let params = c.params[1..]
-            .iter()
-            .map(|(n, t)| {
-                let tr = ty_ref(t)?;
-                Ok(quote!(#p::ParamDesc { name: #n, ty: #tr }))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let name = args.name.clone().unwrap_or_else(|| ident.to_string());
-        let marker = format_ident!("__native_compose_{}", ident);
-        let body = thunk_body(&c, &Target::Free, None)?;
-        let frag = fragment(
-            &marker,
-            &syn::Generics::default(),
-            quote!(#p::ComposeDesc),
-            quote!(#p::ComposeDesc { name: #name, params: &[#(#params),*] }),
-            vec![(format_ident!("__mount"), body)],
-        );
-        return Ok(quote! { #item #frag });
-    }
     let mut c = analyze_sig(&item.sig, None, &[], extra)?;
     c.checks = args.checks.clone();
     let mut desc_c = Callable {
@@ -1369,9 +1384,6 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
     if args.component || args.enchant {
         out.extend(component_fragment(ident, &name, &args, &fields)?);
     }
-    if args.model {
-        out.extend(model_fragment(ident, &name, &fields)?);
-    }
 
     let mut item = input;
     strip_field_attrs(&mut item);
@@ -1743,55 +1755,6 @@ fn component_fragment(
     ))
 }
 
-fn model_fragment(
-    ident: &Ident,
-    name: &str,
-    fields: &[(String, Type, TokenStream, bool)],
-) -> Result<TokenStream> {
-    let p = p();
-    let mut descs = Vec::new();
-    let mut thunks = Vec::new();
-    for (fname, ty, access, _) in prop_fields(fields) {
-        let tr = ty_ref(ty)?;
-        descs.push(quote!(#p::FieldDesc { name: #fname, ty: #tr }));
-        thunks.push((
-            format_ident!("__get_{}", fname),
-            quote! {
-                #p::__check_slots::<__A>(0, __args.len())?;
-                #p::__check_slots::<__A>(<#ty as #p::ApiType>::SLOTS, __out.len())?;
-                let __v: #ty = ::core::clone::Clone::clone(
-                    &__A::world(__cx)?
-                        .resource::<#ident>()
-                        .ok_or_else(|| __A::trap(#p::NativeTrap::MissingResource))?
-                        .#access,
-                );
-                <#ty as #p::ApiValue>::write::<__A>(__v, __cx, __out)
-            },
-        ));
-        thunks.push((
-            format_ident!("__set_{}", fname),
-            quote! {
-                #p::__check_slots::<__A>(<#ty as #p::ApiType>::SLOTS, __args.len())?;
-                #p::__check_slots::<__A>(0, __out.len())?;
-                let __v: #ty = <#ty as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
-                __A::world_mut(__cx)?
-                    .resource_mut::<#ident>()
-                    .ok_or_else(|| __A::trap(#p::NativeTrap::MissingResource))?
-                    .#access = __v;
-                Ok(())
-            },
-        ));
-    }
-    let marker = format_ident!("__native_model_{}", ident);
-    Ok(fragment(
-        &marker,
-        &syn::Generics::default(),
-        quote!(#p::ModelDesc),
-        quote!(#p::ModelDesc { name: #name, fields: &[#(#descs),*], methods: &[] }),
-        thunks,
-    ))
-}
-
 // ---------------------------------------------------------------------------
 // manifest
 // ---------------------------------------------------------------------------
@@ -1985,4 +1948,361 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         })
     });
     result.unwrap_or_else(Error::into_compile_error)
+}
+
+// ---------------------------------------------------------------------------
+// `#[model(export)]`, `#[model]` impls and `#[compose(export)]`
+// ---------------------------------------------------------------------------
+
+/// A fragment whose codecs are checked where a manifest lists it: the marker
+/// is generic over `__G` (defaulting to `()`), and every type that crosses
+/// the boundary is a `Defer<__G, T>: Deferred<Value = T>` bound.
+fn deferred_fragment(
+    marker: &Ident,
+    desc_ty: TokenStream,
+    desc: TokenStream,
+    thunks: Vec<(Ident, TokenStream)>,
+    types: &[Type],
+    inherent: Vec<TokenStream>,
+) -> TokenStream {
+    let p = p();
+    let mut seen = std::collections::BTreeSet::new();
+    let preds: Vec<_> = types
+        .iter()
+        .filter(|t| seen.insert(quote!(#t).to_string()))
+        .map(|t| quote!(#p::__private::Defer<__G, #t>: #p::__private::Deferred<Value = #t>))
+        .collect();
+    let thunk_items = thunks
+        .iter()
+        .map(|(ident, body)| thunk_fn(ident, body.clone()));
+    let thunk_refs = thunks
+        .iter()
+        .map(|(ident, _)| quote!(Self::#ident::<__A> as #p::Thunk<__A>));
+    quote! {
+        #[doc(hidden)]
+        #[allow(non_camel_case_types)]
+        pub struct #marker<__G = ()>(::core::marker::PhantomData<fn() -> __G>);
+
+        #[allow(non_snake_case, non_upper_case_globals, dead_code)]
+        impl<__G: 'static> #marker<__G> where #(#preds,)* {
+            #(#inherent)*
+            #(#thunk_items)*
+        }
+
+        impl<__G: 'static> #p::NativeFragment for #marker<__G> where #(#preds,)* {
+            type Desc = #desc_ty;
+            const DESC: Self::Desc = #desc;
+            fn thunks<__A: #p::NativeAbi>() -> &'static [#p::Thunk<__A>] {
+                const { &[#(#thunk_refs),*] }
+            }
+        }
+    }
+}
+
+/// Whether `ty` holds a reference or a lifetime anywhere.
+fn borrows(ty: &Type) -> bool {
+    struct Find(bool);
+    impl<'ast> syn::visit::Visit<'ast> for Find {
+        fn visit_type_reference(&mut self, _: &'ast syn::TypeReference) {
+            self.0 = true;
+        }
+        fn visit_lifetime(&mut self, _: &'ast syn::Lifetime) {
+            self.0 = true;
+        }
+        fn visit_type_impl_trait(&mut self, _: &'ast syn::TypeImplTrait) {
+            self.0 = true;
+        }
+    }
+    let mut find = Find(false);
+    syn::visit::Visit::visit_type(&mut find, ty);
+    find.0
+}
+
+/// A parameter a thunk can pass: owned, or a plain `&T` / `&str` of an
+/// owned `T`.
+fn passable(ty: &Type) -> bool {
+    match ty {
+        Type::Reference(r) => r.lifetime.is_none() && r.mutability.is_none() && !borrows(&r.elem),
+        _ => !borrows(ty) || into_target(ty).is_some_and(|t| !borrows(&t)),
+    }
+}
+
+/// A `const` that fails compilation when a thunk using it is instantiated.
+fn panic_gate(name: &Ident, block: &syn::Block, args: &Args) -> Option<(Ident, TokenStream)> {
+    if !args.checks.is_empty() || args.no_panic.is_some() {
+        return None;
+    }
+    let sites = crate::native_panic::panic_sites(block);
+    let first = sites.first()?;
+    let gate = format_ident!("__PANICS_{}", name);
+    let msg = format!(
+        "`{name}` is exported to dynamic modules and can panic on their input ({}); \
+         declare `#[native(check = \"..\", trap = Kind)]`, justify it with \
+         `#[native(no_panic = \"..\")]`, or mark it `#[native(skip)]`",
+        first.what
+    );
+    Some((
+        gate.clone(),
+        quote!(const #gate: () = ::core::panic!(#msg);),
+    ))
+}
+
+/// Native side of `#[model(export)]`: the handle crosses the boundary as an
+/// opaque handle typed by the model, and every exported field gets a reader.
+pub(crate) fn model_export(name: &Ident, handle: &Ident, fields: &[(String, Type)]) -> TokenStream {
+    let p = p();
+    let ns = std::env::var("CARGO_CRATE_NAME").unwrap_or_else(|_| "crate".into());
+    let model_name = name.to_string();
+    let mut descs = Vec::new();
+    let mut thunks = Vec::new();
+    let mut types = Vec::new();
+    for (fname, ty) in fields {
+        let field = format_ident!("{}", fname);
+        let tr = ty_ref_of(ty, true).unwrap_or_else(Error::into_compile_error);
+        descs.push(quote!(#p::FieldDesc { name: #fname, ty: #tr }));
+        let (cd, sl) = (codec(ty, true), slots_of(ty, true));
+        thunks.push((
+            format_ident!("__get_{}", fname),
+            quote! {
+                #p::__check_slots::<__A>(1, __args.len())?;
+                #p::__check_slots::<__A>(#sl, __out.len())?;
+                let __h = <#handle as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
+                if !::mirui::core::model::ModelHandle::ready(&__h, false) {
+                    return Err(__A::trap(#p::NativeTrap::InvalidHandle));
+                }
+                let __v: #ty = ::mirui::core::model::ModelHandle::read(&__h, |__d| {
+                    #cd::clone_value(&__d.#field)
+                });
+                #cd::write::<__A>(__v, __cx, __out)
+            },
+        ));
+        types.push(ty.clone());
+    }
+    let marker = format_ident!("__native_model_{}", name);
+    let frag = deferred_fragment(
+        &marker,
+        quote!(#p::ModelDesc),
+        quote!(#p::ModelDesc { name: #model_name, fields: &[#(#descs),*], methods: &[] }),
+        thunks,
+        &types,
+        Vec::new(),
+    );
+    quote! {
+        impl #p::ApiType for #handle {
+            const TY: #p::TyRef = #p::TyRef::Named(#p::TypePath {
+                namespace: #ns,
+                name: #model_name,
+                args: &[],
+            });
+            const SLOTS: usize = 1;
+        }
+
+        impl #p::ApiValue for #handle {
+            fn read<__A: #p::NativeAbi>(
+                __cx: &mut __A::Cx<'_>,
+                __slots: &[__A::Slot],
+                _base: usize,
+            ) -> ::core::result::Result<Self, __A::Trap> {
+                __A::get_handle::<Self>(__cx, __slots[0])
+            }
+            fn write<__A: #p::NativeAbi>(
+                self,
+                __cx: &mut __A::Cx<'_>,
+                __out: &mut [__A::Slot],
+            ) -> ::core::result::Result<(), __A::Trap> {
+                __out[0] = __A::put_handle::<Self>(__cx, self)?;
+                Ok(())
+            }
+        }
+
+        #frag
+    }
+}
+
+/// Native side of a `#[model]` impl: forwarded and derived methods, called
+/// through the model handle. Methods whose signature cannot cross the
+/// boundary (generic, borrowed results, `&mut` arguments) are left out.
+pub(crate) fn model_methods(
+    name: &Ident,
+    raw: &Type,
+    handle: &Type,
+    methods: &[(syn::ImplItemFn, Args)],
+) -> TokenStream {
+    let p = p();
+    let mut descs = Vec::new();
+    let mut thunks = Vec::new();
+    let mut types = vec![handle.clone()];
+    let mut inherent = Vec::new();
+    for (method, args) in methods {
+        // Conditionally compiled methods stay native-only.
+        let cfg = method.attrs.iter().any(|a| a.path().is_ident("cfg"));
+        if args.skip || cfg {
+            continue;
+        }
+        let extra = if args.io { IO } else { 0 };
+        let typed = method.sig.inputs.iter().filter_map(|a| match a {
+            FnArg::Typed(pt) => Some(&*pt.ty),
+            FnArg::Receiver(_) => None,
+        });
+        let ret_borrows = matches!(&method.sig.output, ReturnType::Type(_, t) if borrows(t));
+        if ret_borrows || typed.clone().any(|t| !passable(t)) {
+            continue;
+        }
+        let Ok(mut c) = analyze_sig(&method.sig, Some(raw), &[], extra) else {
+            continue;
+        };
+        if c.recv == Recv::None || c.recv == Recv::Value {
+            continue;
+        }
+        c.deferred = true;
+        c.checks = args.checks.clone();
+        c.caps |= if c.recv == Recv::RefMut {
+            READ | WRITE
+        } else {
+            READ
+        };
+        if let Some((gate, item)) = panic_gate(&method.sig.ident, &method.block, args) {
+            c.panic_gate = Some(gate);
+            inherent.push(item);
+        }
+        for param in &c.call_params {
+            if let Param::ByRef(t) | Param::ByValue(t) = param {
+                types.push(t.clone());
+            }
+        }
+        types.push(c.ret.clone());
+        let desc = match fn_desc(&c) {
+            Ok(d) => d,
+            Err(e) => return e.into_compile_error(),
+        };
+        let body = match thunk_body(&c, &Target::Handle(handle.clone()), None) {
+            Ok(b) => b,
+            Err(e) => return e.into_compile_error(),
+        };
+        descs.push(desc);
+        thunks.push((format_ident!("__fn_{}", method.sig.ident), body));
+    }
+    let marker = format_ident!("__native_model_methods_{}", name);
+    deferred_fragment(
+        &marker,
+        quote!(&'static [#p::FnDesc]),
+        quote!(&[#(#descs),*]),
+        thunks,
+        &types,
+        inherent,
+    )
+}
+
+/// One `#[compose(export)]` parameter as the native side passes it.
+pub(crate) enum ComposeArg {
+    /// Passed as is.
+    Value(Type),
+    /// `prop!(T)`: the value becomes a static `Prop<T>`.
+    Prop(Type),
+    /// `model!(T)` / `model!(optional T)`: the (optional) model handle.
+    Model { handle: Type, optional: bool },
+}
+
+/// Native side of `#[compose(export)]`: a mount callable taking the parent
+/// entity followed by the compose parameters and returning the mounted root.
+pub(crate) fn compose_export(
+    func: &Ident,
+    block: &syn::Block,
+    params: &[(String, ComposeArg)],
+) -> TokenStream {
+    let p = p();
+    let name = func.to_string();
+    let mut descs = Vec::new();
+    let mut types = Vec::new();
+    let mut slots = vec![quote!(1usize)];
+    let mut decode = Vec::new();
+    let mut call = Vec::new();
+    for (i, (pname, arg)) in params.iter().enumerate() {
+        let var = format_ident!("__p{}", i);
+        let ty = match arg {
+            ComposeArg::Value(t) | ComposeArg::Prop(t) => t.clone(),
+            ComposeArg::Model {
+                handle,
+                optional: false,
+            } => handle.clone(),
+            ComposeArg::Model {
+                handle,
+                optional: true,
+            } => syn::parse_quote!(::core::option::Option<#handle>),
+        };
+        let tr = match ty_ref_of(&ty, true) {
+            Ok(t) => t,
+            Err(e) => return e.into_compile_error(),
+        };
+        descs.push(quote!(#p::ParamDesc { name: #pname, ty: #tr }));
+        let (cd, sl) = (codec(&ty, true), slots_of(&ty, true));
+        slots.push(sl.clone());
+        decode.push(quote! {
+            let #var: #ty = #cd::read::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+            __at += #sl;
+        });
+        match arg {
+            ComposeArg::Model {
+                optional: false, ..
+            } => decode.push(quote! {
+                if !::mirui::core::model::ModelHandle::ready(&#var, false) {
+                    return Err(__A::trap(#p::NativeTrap::InvalidHandle));
+                }
+            }),
+            ComposeArg::Model { optional: true, .. } => decode.push(quote! {
+                if #var.as_ref().is_some_and(|h| !::mirui::core::model::ModelHandle::ready(h, false)) {
+                    return Err(__A::trap(#p::NativeTrap::InvalidHandle));
+                }
+            }),
+            _ => {}
+        }
+        call.push(quote!(#var));
+        types.push(ty);
+    }
+    let args = Args::default();
+    let mut inherent = Vec::new();
+    let gate = panic_gate(func, block, &args).map(|(gate, item)| {
+        inherent.push(item);
+        quote!(let () = Self::#gate;)
+    });
+    let body = quote! {
+        #gate
+        #p::__check_slots::<__A>(#(#slots)+*, __args.len())?;
+        #p::__check_slots::<__A>(1, __out.len())?;
+        let __parent = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
+        #[allow(unused_mut, unused_assignments)]
+        let mut __at = 1usize;
+        #(#decode)*
+        let __build = #func(#(#call),*);
+        let __world = __A::world_mut(__cx)?;
+        if !__world.is_alive(__parent) {
+            return Err(__A::trap(#p::NativeTrap::MissingComponent));
+        }
+        let __r = {
+            let mut __scope = ::mirui::__macro_support::new_scope(__world, __parent);
+            __build(&mut __scope)
+        };
+        let __e = #p::__private::ComposeOutput::entity(__r, __parent);
+        <#p::__private::Entity as #p::ApiValue>::write::<__A>(__e, __cx, __out)
+    };
+    let marker = format_ident!("__native_compose_{}", func);
+    deferred_fragment(
+        &marker,
+        quote!(#p::ComposeDesc),
+        quote!(#p::ComposeDesc { name: #name, params: &[#(#descs),*] }),
+        vec![(format_ident!("__mount"), body)],
+        &types,
+        inherent,
+    )
+}
+
+/// Strip `#[native(..)]` from a `#[model]` impl method and return its options.
+pub(crate) fn take_method_args(attrs: &mut Vec<Attribute>) -> Result<Args> {
+    strip_native_attrs(attrs)
+}
+
+/// Whether a compose parameter of type `ty` can be decoded from slots and
+/// passed by value (role macros such as `model!(T)` are owned handles).
+pub(crate) fn compose_passable(ty: &Type) -> bool {
+    matches!(ty, Type::Macro(_)) || !borrows(ty)
 }

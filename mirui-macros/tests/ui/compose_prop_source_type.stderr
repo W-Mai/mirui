@@ -1,4 +1,4 @@
-error[E0277]: the trait bound `u32: From<String>` is not satisfied
+error[E0277]: the trait bound `u32: From<std::string::String>` is not satisfied
   --> tests/ui/compose_prop_source_type.rs:12:9
    |
 12 | /         ui! {
@@ -6,7 +6,7 @@ error[E0277]: the trait bound `u32: From<String>` is not satisfied
 14 | |         }
    | |         ^
    | |         |
-   | |_________the trait `From<String>` is not implemented for `u32`
+   | |_________the trait `From<std::string::String>` is not implemented for `u32`
    |           required by a bound introduced by this call
    |
    = help: `u32` implements trait `From<T>`:
@@ -17,5 +17,5 @@ error[E0277]: the trait bound `u32: From<String>` is not satisfied
              From<std::ascii::Char>
              From<u16>
              From<u8>
-   = note: required for `String` to implement `Into<u32>`
+   = note: required for `std::string::String` to implement `Into<u32>`
    = note: this error originates in the macro `ui` (in Nightly builds, run with -Z macro-backtrace for more info)

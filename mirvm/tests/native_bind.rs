@@ -3,7 +3,7 @@
 //! capability kind, namespace isolation, and fingerprint checks at load.
 
 use mirui::api::{ApiCatalog, CallableRef, Caps, NativeApi};
-use mirui::ecs::{Entity, World};
+use mirui::ecs::World;
 use mirui::types::{Color, Fixed};
 use mirvm::Val;
 use mirvm::native::{
@@ -220,44 +220,11 @@ mod ext_a {
 
     impl Component for Speed {}
 
-    #[native(namespace = "ext_a", model)]
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    pub struct Counter {
-        pub count: i32,
-        pub step: i32,
-    }
-
-    #[native(model)]
-    impl Counter {
-        pub fn bump(&mut self) -> i32 {
-            self.count += self.step;
-            self.count
-        }
-
-        pub fn peek(&self) -> i32 {
-            self.count
-        }
-    }
-
-    #[native(compose)]
-    pub fn badge(world: &mut World, parent: Entity, level: i32) -> Entity {
-        let entity = mirui::api::__private::spawn_widget::<Gauge>(
-            world,
-            parent,
-            mirui::api::__private::DefaultDirection::Row,
-            false,
-        );
-        if let Some(gauge) = world.get_mut::<Gauge>(entity) {
-            gauge.level = level;
-        }
-        entity
-    }
-
     mirui::native_manifest! {
         pub ExtA;
         namespace = "ext_a";
         version = 1;
-        types: [Vec2, Shape, Score, Pinged, Poked, Gauge, Speed, Trail, Counter];
+        types: [Vec2, Shape, Score, Pinged, Poked, Gauge, Speed, Trail];
         impls: [Vec2, Add_for_Vec2, Shape, mirui::core::bounded_vec::BoundedVec<i32, 3>];
         fns: [dot, score_value, read_sensor, greet];
         resources: [Score];
@@ -265,8 +232,6 @@ mod ext_a {
         events: [Pinged, Poked];
         widgets: [Gauge];
         components: [Speed, Trail];
-        models: [Counter];
-        composes: [badge];
     }
 }
 
@@ -307,6 +272,57 @@ impl NativeStrings for Strings {
     fn alloc(&mut self, text: &str) -> Result<Val, Trap> {
         self.0.push(text.into());
         Ok(Val::u32(self.0.len() as u32 - 1))
+    }
+}
+
+/// Host models and composes exported with the same annotations dynamic
+/// modules use.
+mod ext_m {
+    use mirui::prelude::*;
+    use mirui::ui::widgets::Text;
+
+    #[model(export)]
+    pub struct Counter {
+        #[observe]
+        pub count: i32,
+        pub step: i32,
+        #[export(skip)]
+        pub history: Vec<i32>,
+    }
+
+    #[model]
+    impl Counter {
+        pub fn bump(&mut self) {
+            self.count += self.step;
+            self.history.push(self.count);
+        }
+
+        #[native(check = "index < self.history.len() as u32", trap = OutOfBounds)]
+        pub fn at(&self, index: u32) -> i32 {
+            self.history[index as usize]
+        }
+
+        /// `Vec` has no slot layout, so this stays native-only.
+        #[native(skip)]
+        pub fn history(&self) -> Vec<i32> {
+            self.history.clone()
+        }
+    }
+
+    #[compose(export)]
+    pub fn badge(counter: model!(Counter), scale: i32) -> Entity {
+        ui! {
+            Column () {
+                Text (${ format_args!("{}", counter.count() * scale) })
+            }
+        }
+    }
+
+    mirui::native_manifest! {
+        pub ExtM;
+        namespace = "native_bind";
+        models: [Counter];
+        composes: [badge];
     }
 }
 
@@ -606,11 +622,10 @@ fn capability_bits_gate_world_and_io() {
 }
 
 #[test]
-fn resources_commands_events_components_widgets_models_composes() {
+fn resources_commands_events_components_widgets() {
     let r = registry();
     let mut world = World::new();
     world.insert_resource(ext_a::Score(1));
-    world.insert_resource(ext_a::Counter { count: 0, step: 3 });
     let all = Caps::ALL;
 
     // Resource read / write.
@@ -713,44 +728,6 @@ fn resources_commands_events_components_widgets_models_composes() {
             shape: ext_a::Shape::Circle(2)
         })
     );
-
-    // Exported model: fields then methods.
-    let model = r.find_model("ext_a", "Counter").unwrap();
-    assert_eq!(model.methods.len(), 2);
-    let bump = r
-        .find_callable(
-            "ext_a",
-            &mut |c| matches!(c, CallableRef::ModelMethod { item, .. } if item.name == "bump"),
-        )
-        .unwrap();
-    let mut out = [Val::UNIT];
-    let bump = link(&r, "ext_a", bump.id.unwrap());
-    r.call(bump, &mut NativeCx::new(&mut world, all), &[], &mut out)
-        .unwrap();
-    r.call(bump, &mut NativeCx::new(&mut world, all), &[], &mut out)
-        .unwrap();
-    assert_eq!(out[0].as_i32().unwrap(), 6);
-    let denied = r.call(
-        bump,
-        &mut NativeCx::new(&mut world, Caps::READ_WORLD),
-        &[],
-        &mut out,
-    );
-    assert!(matches!(denied, Err(Trap::CapabilityDenied { .. })));
-
-    // Exported compose.
-    let badge = r.find_compose("ext_a", "badge").unwrap();
-    assert_eq!(badge.item.params.len(), 1);
-    let mut out = [Val::UNIT];
-    r.call(
-        link(&r, "ext_a", badge.id.unwrap()),
-        &mut NativeCx::new(&mut world, all),
-        &[Val::from_entity(parent), Val::i32(7)],
-        &mut out,
-    )
-    .unwrap();
-    let mounted: Entity = out[0].as_entity().unwrap();
-    assert_eq!(world.get::<ext_a::Gauge>(mounted).unwrap().level, 7);
 }
 
 #[test]
@@ -1013,4 +990,87 @@ fn event_routes_options_and_component_builders() {
         world.get::<ext_a::Trail>(host).map(ext_a::Trail::fade),
         Some(Fixed::HALF)
     );
+}
+
+#[test]
+fn exported_models_and_composes_share_the_export_annotations() {
+    use mirui::api::TyRef;
+    use mirui::prelude::*;
+
+    let mut r = NativeRegistry::with_mirui();
+    r.register::<ext_m::ExtM>().unwrap();
+    let ns = "native_bind";
+    let model = r.find_model(ns, "Counter").unwrap();
+    let fields: Vec<_> = model.fields.iter().map(|f| f.name).collect();
+    assert_eq!(fields, ["count", "step"]);
+    let methods: Vec<_> = model.methods.iter().map(|m| m.name).collect();
+    assert_eq!(methods, ["bump", "at"]);
+    let handle_ty = TyRef::Named(mirui::api::TypePath::new(ns, "Counter"));
+    let badge = r.find_compose(ns, "badge").unwrap();
+    assert_eq!(badge.item.params[0].ty, handle_ty);
+    assert_eq!(badge.item.params[1].ty, TyRef::I32);
+
+    let mut app = App::headless(64, 64);
+    app.with_default_widgets();
+    let root = app.spawn_root().id();
+    let counter = app
+        .add_model(ext_m::Counter {
+            count: 0,
+            step: 3,
+            history: Vec::new(),
+        })
+        .finish();
+    let mut handles = HandleTable::new();
+    let handle =
+        mirvm::native::NativeHandles::put(&mut handles, Box::new(counter.clone())).unwrap();
+    let method = |name: &str| {
+        let entry = r
+            .find_callable(
+                ns,
+                &mut |c| matches!(c, CallableRef::ModelMethod { item, .. } if item.name == name),
+            )
+            .unwrap();
+        link(&r, ns, entry.id.unwrap())
+    };
+    let mut out = [Val::UNIT];
+    for _ in 0..2 {
+        let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+        r.call(method("bump"), &mut cx, &[handle], &mut []).unwrap();
+    }
+    assert_eq!(counter.count(), 6);
+    assert_eq!(counter.history(), [3, 6]);
+    let get = r.find_callable(
+        ns,
+        &mut |c| matches!(c, CallableRef::ModelGet { field, .. } if field.name == "count"),
+    );
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+    r.call(
+        link(&r, ns, get.unwrap().id.unwrap()),
+        &mut cx,
+        &[handle],
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out[0].as_i32().unwrap(), 6);
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+    r.call(method("at"), &mut cx, &[handle, Val::u32(1)], &mut out)
+        .unwrap();
+    assert_eq!(out[0].as_i32().unwrap(), 6);
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+    assert_eq!(
+        r.call(method("at"), &mut cx, &[handle, Val::u32(2)], &mut out),
+        Err(Trap::OutOfBounds)
+    );
+
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+    r.call(
+        link(&r, ns, badge.id.unwrap()),
+        &mut cx,
+        &[Val::from_entity(root), handle, Val::i32(2)],
+        &mut out,
+    )
+    .unwrap();
+    let column = out[0].as_entity().unwrap();
+    assert!(app.world.is_alive(column));
+    assert_ne!(column, root);
 }

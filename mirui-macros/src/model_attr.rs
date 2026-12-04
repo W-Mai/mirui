@@ -128,11 +128,16 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
     let export_flag = options.export;
     let mut observed = Vec::new();
     let mut exported_fields: Vec<String> = Vec::new();
+    let mut native_fields = Vec::new();
     for field in &mut item.fields {
         let export_skipped = parse_export_marker(field)?;
         field.attrs.retain(|attr| !attr.path().is_ident("export"));
         if !export_skipped && let Some(ident) = &field.ident {
             exported_fields.push(ident.to_string());
+            let owned_child = owned_fields.iter().any(|owned| &owned.name == ident);
+            if !owned_child && !field.attrs.iter().any(|attr| attr.path().is_ident("cfg")) {
+                native_fields.push((ident.to_string(), field.ty.clone()));
+            }
         }
         if !parse_observe_marker(field)? {
             continue;
@@ -369,6 +374,8 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
         .as_ref()
         .map(|options| persistence::expand(&item, &model_generics, &persisted, options));
 
+    let native = (export_flag && generics.params.is_empty())
+        .then(|| crate::native_attr::model_export(name, &handle, &native_fields));
     let allow_dead_code = export_flag.then(|| quote!(#[allow(dead_code)]));
     if export_flag {
         item.attrs.push(syn::parse_quote!(#[allow(dead_code)]));
@@ -376,6 +383,8 @@ fn expand_struct(mut item: syn::ItemStruct, options: ModelOptions) -> syn::Resul
 
     Ok(quote! {
         #item
+
+        #native
 
         #snapshot_definition
 
@@ -531,11 +540,19 @@ fn expand_impl(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
     let mut owned_forwards = Vec::new();
     let mut observed = Vec::new();
     let mut effects = Vec::new();
+    let mut native_methods = Vec::new();
     for member in &mut item.items {
         let ImplItem::Fn(method) = member else {
             continue;
         };
         let role = parse_model_method(method)?;
+        let native_args = crate::native_attr::take_method_args(&mut method.attrs)?;
+        if matches!(
+            role,
+            ModelMethodRole::Forwarded | ModelMethodRole::Observed { .. }
+        ) {
+            native_methods.push((method.clone(), native_args));
+        }
         method.attrs.retain(|attr| {
             !attr.path().is_ident("model")
                 && !attr.path().is_ident("observe")
@@ -850,8 +867,17 @@ fn expand_impl(mut item: syn::ItemImpl) -> syn::Result<TokenStream> {
             }
         }
     });
+    let native = (target.arguments.is_empty() && item.generics.params.is_empty()).then(|| {
+        let raw = syn::Type::Path(self_type.clone());
+        let handle_ty: syn::Type = syn::Type::Path(syn::TypePath {
+            qself: None,
+            path: handle_path.clone(),
+        });
+        crate::native_attr::model_methods(&name, &raw, &handle_ty, &native_methods)
+    });
     Ok(quote! {
         #item
+        #native
 
         #snapshot_definition
         #effect_storage

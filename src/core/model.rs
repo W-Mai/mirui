@@ -482,6 +482,10 @@ pub trait ModelAccess<M: Model> {
     fn update(&self, update: &mut ModelUpdate<'_, M>);
 
     fn metadata(&self, read: &mut dyn FnMut(&ModelMetadata<M>));
+
+    /// Whether a read (or, with `write`, an update) would pass every
+    /// runtime assertion of [`read`](Self::read) / [`update`](Self::update).
+    fn ready(&self, write: bool) -> bool;
 }
 
 /// The registered owner of one statically declared model tree.
@@ -511,6 +515,22 @@ impl<M: Model> ModelRoot<M> {
                 persistence: M::Persistence::default(),
             }
         })
+    }
+
+    fn ready_path<P: ModelPath<M>>(&self, path: &P, write: bool) -> bool {
+        let owner = self.metadata.owner;
+        if self.generation().is_none() || self.poisoned.get() {
+            return false;
+        }
+        if !write {
+            return crate::core::reactive::current_model_read_owner().is_none_or(|a| a == owner)
+                && self.value.try_borrow().is_ok();
+        }
+        crate::core::reactive::model_writes_allowed()
+            && crate::core::reactive::current_world_id().is_none_or(|a| a == owner)
+            && !self.updating.get()
+            && path.metadata(&self.metadata, |metadata| metadata.children.is_writable())
+            && self.value.try_borrow_mut().is_ok()
     }
 
     fn assert_active(&self) {
@@ -598,6 +618,10 @@ impl<M: Model> ModelAccess<M> for ModelRoot<M> {
         self.assert_active();
         read(&self.metadata);
     }
+
+    fn ready(&self, write: bool) -> bool {
+        self.ready_path(&projection::RootPath, write)
+    }
 }
 
 impl<M: Model> ModelRoot<M> {
@@ -678,6 +702,15 @@ pub trait ModelHandle: Clone {
 
     #[doc(hidden)]
     fn access(&self) -> &ModelRef<Self::Data>;
+
+    /// Whether a read (or, with `write`, an update) through this handle
+    /// would succeed instead of panicking.
+    #[doc(hidden)]
+    fn ready(&self, write: bool) -> bool {
+        self.access()
+            .upgrade()
+            .is_some_and(|access| access.ready(write))
+    }
 
     #[doc(hidden)]
     fn callback_ready(&self) -> bool {
