@@ -17,6 +17,7 @@ mirui = { path = "../..", default-features = false, optional = true }
 
 [dev-dependencies]
 mirui = { path = "../..", default-features = false, features = ["std"] }
+mirvm = { path = "../../mirvm", features = ["std"] }
 
 [[example]]
 name = "turntable"

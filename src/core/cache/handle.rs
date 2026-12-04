@@ -49,6 +49,7 @@ impl<V> CacheEntry<V> {
     }
 }
 
+#[mirui::native(opaque)]
 pub struct Handle<V> {
     pub(crate) inner: EntryRc<V>,
 }

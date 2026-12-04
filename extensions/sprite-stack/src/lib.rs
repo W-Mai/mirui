@@ -61,3 +61,23 @@ pub use viewport::{
     TerrainMember, TerrainTarget, ViewProjection, ViewportCamera, ViewportContent, ViewportOutput,
     ViewportOverlay, ViewportResolution, ViewportStage, WorldCamera,
 };
+
+/// Native API description and VM thunks of this crate for dynamic modules.
+#[cfg(feature = "widget")]
+mod native_api {
+    mirui::native_manifest! {
+        pub SpriteStackApi;
+        version = 1;
+        types: [
+            crate::asset::SpriteStackAsset,
+            crate::geometry::Pose,
+            crate::widget::LayerSpacing,
+            crate::widget::SpriteStack,
+        ];
+        impls: [crate::geometry::Pose, crate::widget::SpriteStack];
+        widgets: [crate::widget::SpriteStack];
+    }
+}
+
+#[cfg(feature = "widget")]
+pub use native_api::SpriteStackApi;

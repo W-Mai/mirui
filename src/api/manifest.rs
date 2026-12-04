@@ -14,6 +14,7 @@ crate::native_manifest! {
         crate::types::dimension::Dimension,
         crate::ecs::entity::Entity,
         crate::core::reactive::Signal,
+        crate::core::cache::handle::Handle,
         crate::core::model::collection::ModelItemId,
         crate::input::event::scroll::components::ScrollOffset,
         crate::input::event::scroll::commands::ScrollTarget,

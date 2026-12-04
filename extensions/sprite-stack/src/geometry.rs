@@ -5,6 +5,7 @@ use mirui::{
 };
 
 /// Y points up. Yaw is measured around Y, pitch around X and roll around Z, in degrees.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Pose {
     pub position: [Fixed; 3],
@@ -13,6 +14,7 @@ pub struct Pose {
     pub roll: Fixed,
 }
 
+#[mirui::native]
 impl Pose {
     pub fn at(x: impl Into<Fixed>, y: impl Into<Fixed>, z: impl Into<Fixed>) -> Self {
         Self {

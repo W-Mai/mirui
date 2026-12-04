@@ -26,6 +26,7 @@ struct Args {
     opaque: bool,
     packed: bool,
     scalar: bool,
+    ty_only: bool,
     resource: bool,
     writable: bool,
     event: bool,
@@ -63,6 +64,7 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
             "opaque" => args.opaque = true,
             "packed" => args.packed = true,
             "scalar" => args.scalar = true,
+            "ty_only" => args.ty_only = true,
             "resource" => args.resource = true,
             "writable" => args.writable = true,
             "event" => args.event = true,
@@ -855,9 +857,7 @@ fn derives_of(attrs: &[Attribute]) -> u16 {
     bits
 }
 
-fn field_list(
-    fields: &Fields,
-) -> Result<(TokenStream, TokenStream, Vec<FieldInfo>)> {
+fn field_list(fields: &Fields) -> Result<(TokenStream, TokenStream, Vec<FieldInfo>)> {
     let p = p();
     let shape = match fields {
         Fields::Named(_) => quote!(#p::Shape::Named),
@@ -938,22 +938,26 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
                 param.bounds.push(syn::parse_quote!('static));
             }
             let (cg, _, _) = codec_g.split_for_impl();
-            codec = quote! {
-                impl #cg #p::ApiValue for #ident #ty_g #where_g {
-                    fn read<__A: #p::NativeAbi>(
-                        __cx: &mut __A::Cx<'_>,
-                        __slots: &[__A::Slot],
-                        _base: usize,
-                    ) -> ::core::result::Result<Self, __A::Trap> {
-                        __A::get_handle::<Self>(__cx, __slots[0])
-                    }
-                    fn write<__A: #p::NativeAbi>(
-                        self,
-                        __cx: &mut __A::Cx<'_>,
-                        __out: &mut [__A::Slot],
-                    ) -> ::core::result::Result<(), __A::Trap> {
-                        __out[0] = __A::put_handle::<Self>(__cx, self)?;
-                        Ok(())
+            codec = if args.ty_only {
+                quote!()
+            } else {
+                quote! {
+                    impl #cg #p::ApiValue for #ident #ty_g #where_g {
+                        fn read<__A: #p::NativeAbi>(
+                            __cx: &mut __A::Cx<'_>,
+                            __slots: &[__A::Slot],
+                            _base: usize,
+                        ) -> ::core::result::Result<Self, __A::Trap> {
+                            __A::get_handle::<Self>(__cx, __slots[0])
+                        }
+                        fn write<__A: #p::NativeAbi>(
+                            self,
+                            __cx: &mut __A::Cx<'_>,
+                            __out: &mut [__A::Slot],
+                        ) -> ::core::result::Result<(), __A::Trap> {
+                            __out[0] = __A::put_handle::<Self>(__cx, self)?;
+                            Ok(())
+                        }
                     }
                 }
             };

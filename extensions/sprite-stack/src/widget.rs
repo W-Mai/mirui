@@ -24,6 +24,7 @@ mod draw;
 pub mod props;
 
 /// Uses the asset's layer spacing until the author supplies a distance.
+#[mirui::native]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct LayerSpacing(Option<Fixed>);
 
@@ -34,6 +35,7 @@ impl<T: Into<Fixed>> From<T> for LayerSpacing {
 }
 
 /// A layered sprite. Angles use degrees and scale is logical pixels per model pixel.
+#[mirui::native(widget)]
 #[mirui::component]
 pub struct SpriteStack {
     #[property(props::SpriteAsset)]
@@ -60,6 +62,7 @@ impl Default for SpriteStack {
     }
 }
 
+#[mirui::native]
 impl SpriteStack {
     pub fn new(asset: Handle<SpriteStackAsset>) -> Self {
         Self {
