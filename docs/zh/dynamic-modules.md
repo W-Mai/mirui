@@ -239,13 +239,13 @@ cargo run -p mircc -- inspect dist/hud.mirx
 ```rust,ignore
 use mirui::core::i18n::Locale;
 use mirui::render::path::Path;
-use mirvm::ModulePackage;
+use mirvm::{BundleFont, ModulePackage};
 
 let bolt_path = Path::from_svg("M 13 2 L 4 14 H 11 L 10 22 L 20 10 H 13 Z");
 let mirx_bytes: Vec<u8> = ModulePackage::new(out.mrvm_bytes)
     .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
     .with_i18n(Locale::ZhCn, "hud.banner", "动力遥测")
-    .with_font("hud_mono", 12, font_view)
+    .with_font("hud_mono", 12, BundleFont::from_mirx(FONT_MIRX)?)
     .with_image_rgba("emblem_img", 24, 24, rgba_pixels)
     .with_frames("anim", encoded_frames)
     .with_path("bolt_vec", &bolt_path)

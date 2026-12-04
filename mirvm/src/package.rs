@@ -28,7 +28,9 @@ use mirx::font::{Font, FontView};
 use mirx::frames::{EncodedFrames, FramesView};
 use mirx::image::{ColorFormat, EncodedImageAsset, ImageAsset, ImageRef, ImageView, SurfaceView};
 use mirx::meta::{Meta, MetaEntry};
+use mirx::reader::PayloadLimits;
 use mirx::scene::{Scene, VectorView};
+use mirx::{ChunkType, Reader};
 
 use crate::error::VerifyError;
 use crate::format::{
@@ -46,6 +48,7 @@ pub enum PackageError {
     Encode(EncodeError),
     InvalidFrames(String),
     InvalidImage(&'static str),
+    InvalidAsset(String),
     AlreadyBundled,
     DuplicateAsset(String),
     UnsupportedIndexedImage(String),
@@ -64,6 +67,7 @@ impl fmt::Display for PackageError {
                 write!(f, "invalid or unsupported bundled FRAMES asset `{name}`")
             }
             Self::InvalidImage(msg) => write!(f, "invalid bundled image: {msg}"),
+            Self::InvalidAsset(msg) => write!(f, "invalid MIRX asset container: {msg}"),
             Self::AlreadyBundled => write!(
                 f,
                 "MRVM module already contains BundleAssets entries; pass unbundled bytecode to ModulePackage"
@@ -177,6 +181,37 @@ pub fn inspect_mirx(mirx_bytes: &[u8]) -> Result<InspectReport, PackageError> {
     inspect_mrvm(module.bytes())
 }
 
+fn open_single_chunk<'a>(
+    expected: ChunkType,
+    bytes: &'a [u8],
+) -> Result<mirx::ChunkRef<'a>, PackageError> {
+    let reader = Reader::open(bytes)?;
+    if reader.flat_image().is_some() {
+        return Err(PackageError::InvalidAsset(format!(
+            "expected {expected:?} chunk, found FLAT IMAGE"
+        )));
+    }
+    let mut matched = None;
+    let mut count = 0usize;
+    for chunk in reader.chunks() {
+        if chunk.chunk_type() == expected {
+            count += 1;
+            if matched.is_none() {
+                matched = Some(chunk);
+            }
+        }
+    }
+    match count {
+        0 => Err(PackageError::InvalidAsset(format!(
+            "missing {expected:?} chunk"
+        ))),
+        1 => Ok(matched.expect("count == 1")),
+        n => Err(PackageError::InvalidAsset(format!(
+            "expected 1 {expected:?} chunk, found {n}"
+        ))),
+    }
+}
+
 #[derive(Clone, Debug)]
 enum FontPayload<'a> {
     Owned(Font),
@@ -191,6 +226,23 @@ pub struct BundleFont<'a> {
 }
 
 impl<'a> BundleFont<'a> {
+    /// Open a pre-encoded `.mirx` font container for zero-reencode grafting
+    /// using [`PayloadLimits::EMBEDDED`].
+    pub fn from_mirx(bytes: &'a [u8]) -> Result<Self, PackageError> {
+        Self::from_mirx_with(bytes, &PayloadLimits::EMBEDDED)
+    }
+
+    /// Open a pre-encoded `.mirx` font container for zero-reencode grafting
+    /// with explicit [`PayloadLimits`].
+    pub fn from_mirx_with(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, PackageError> {
+        let chunk = open_single_chunk(ChunkType::FONT, bytes)?;
+        let font = chunk
+            .font(limits)
+            .map_err(|err| PackageError::InvalidAsset(format!("invalid FONT payload: {err:?}")))?
+            .ok_or_else(|| PackageError::InvalidAsset(String::from("missing FONT payload")))?;
+        Ok(Self::from(font).with_flags(chunk.flags()))
+    }
+
     /// Override the MIRX chunk flags written for this font chunk.
     pub const fn with_flags(mut self, flags: ChunkFlags) -> Self {
         self.flags = flags;
@@ -233,6 +285,21 @@ pub struct BundleImage<'a> {
 }
 
 impl<'a> BundleImage<'a> {
+    /// Open a pre-encoded `.mirx` image container (flat or chunked) for
+    /// zero-reencode grafting while preserving original chunk flags.
+    pub fn from_mirx(bytes: &'a [u8]) -> Result<Self, PackageError> {
+        let reader = Reader::open(bytes)?;
+        if let Some(flat) = reader.flat_image() {
+            return Ok(Self::from(flat));
+        }
+        let chunk = open_single_chunk(ChunkType::IMAGE, bytes)?;
+        let img = chunk
+            .image()
+            .map_err(|err| PackageError::InvalidAsset(format!("invalid IMAGE payload: {err:?}")))?
+            .ok_or_else(|| PackageError::InvalidAsset(String::from("missing IMAGE payload")))?;
+        Ok(Self::from(img).with_flags(chunk.flags()))
+    }
+
     /// Override the MIRX chunk flags written for this image chunk.
     pub const fn with_flags(mut self, flags: ChunkFlags) -> Self {
         self.flags = flags;
@@ -322,6 +389,23 @@ pub struct BundleVector<'a> {
 }
 
 impl<'a> BundleVector<'a> {
+    /// Open a pre-encoded `.mirx` vector container for zero-reencode grafting
+    /// using [`PayloadLimits::EMBEDDED`].
+    pub fn from_mirx(bytes: &'a [u8]) -> Result<Self, PackageError> {
+        Self::from_mirx_with(bytes, &PayloadLimits::EMBEDDED)
+    }
+
+    /// Open a pre-encoded `.mirx` vector container for zero-reencode grafting
+    /// with explicit [`PayloadLimits`].
+    pub fn from_mirx_with(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, PackageError> {
+        let chunk = open_single_chunk(ChunkType::VECTOR, bytes)?;
+        let vector = chunk
+            .vector(limits)
+            .map_err(|err| PackageError::InvalidAsset(format!("invalid VECTOR payload: {err:?}")))?
+            .ok_or_else(|| PackageError::InvalidAsset(String::from("missing VECTOR payload")))?;
+        Ok(Self::from(vector).with_flags(chunk.flags()))
+    }
+
     /// Override the MIRX chunk flags written for this vector chunk.
     pub const fn with_flags(mut self, flags: ChunkFlags) -> Self {
         self.flags = flags;
@@ -369,7 +453,24 @@ pub struct BundleFrames<'a> {
     flags: ChunkFlags,
 }
 
-impl BundleFrames<'_> {
+impl<'a> BundleFrames<'a> {
+    /// Open a pre-encoded `.mirx` `FRAMES` container for zero-reencode grafting
+    /// using [`PayloadLimits::EMBEDDED`].
+    pub fn from_mirx(bytes: &'a [u8]) -> Result<Self, PackageError> {
+        Self::from_mirx_with(bytes, &PayloadLimits::EMBEDDED)
+    }
+
+    /// Open a pre-encoded `.mirx` `FRAMES` container for zero-reencode grafting
+    /// with explicit [`PayloadLimits`].
+    pub fn from_mirx_with(bytes: &'a [u8], limits: &PayloadLimits) -> Result<Self, PackageError> {
+        let chunk = open_single_chunk(ChunkType::FRAMES, bytes)?;
+        let frames = chunk
+            .frames(limits)
+            .map_err(|err| PackageError::InvalidAsset(format!("invalid FRAMES payload: {err:?}")))?
+            .ok_or_else(|| PackageError::InvalidAsset(String::from("missing FRAMES payload")))?;
+        Ok(Self::from(frames).with_flags(chunk.flags()))
+    }
+
     /// Override the flags written for this FRAMES chunk.
     pub const fn with_flags(mut self, flags: ChunkFlags) -> Self {
         self.flags = flags;
@@ -380,7 +481,7 @@ impl BundleFrames<'_> {
         match &self.payload {
             FramesPayload::View(view) => Ok(**view),
             FramesPayload::Encoded(encoded) => {
-                FramesView::open(encoded.payload(), &mirx::reader::PayloadLimits::EMBEDDED)
+                FramesView::open(encoded.payload(), &PayloadLimits::EMBEDDED)
             }
         }
     }

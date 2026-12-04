@@ -13,8 +13,6 @@ use std::path::{Path, PathBuf};
 use mirui::core::i18n::Locale;
 use mirvm::format::{CapabilityMask, VerifyLimits, verify_module};
 use mirvm::{BundleFont, BundleFrames, BundleImage, BundleVector, ModulePackage, PackageError};
-use mirx::reader::PayloadLimits;
-use mirx::{ChunkType, Reader};
 
 use crate::{CompileError, CompiledSummary, Compiler};
 use icu::IcuRunner;
@@ -216,109 +214,27 @@ fn write_output_file(path: &Path, bytes: &[u8]) -> Result<(), PackError> {
     })
 }
 
-fn open_single_chunk<'a>(
-    asset: &str,
-    expected: ChunkType,
-    bytes: &'a [u8],
-) -> Result<mirx::ChunkRef<'a>, PackError> {
-    let reader = Reader::open(bytes).map_err(|err| PackError::AssetContainer {
+fn map_asset_err(asset: &str, err: PackageError) -> PackError {
+    PackError::AssetContainer {
         asset: asset.to_string(),
-        message: format!("{err:?}"),
-    })?;
-    if reader.flat_image().is_some() {
-        return Err(PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: format!("expected {expected:?} chunk, found FLAT IMAGE"),
-        });
-    }
-    let mut matched = None;
-    let mut count = 0usize;
-    for chunk in reader.chunks() {
-        if chunk.chunk_type() == expected {
-            count += 1;
-            if matched.is_none() {
-                matched = Some(chunk);
-            }
-        }
-    }
-    match count {
-        0 => Err(PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: format!("missing {expected:?} chunk"),
-        }),
-        1 => Ok(matched.expect("count == 1")),
-        n => Err(PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: format!("expected 1 {expected:?} chunk, found {n}"),
-        }),
+        message: err.to_string(),
     }
 }
 
 fn open_bundle_image<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleImage<'a>, PackError> {
-    let reader = Reader::open(bytes).map_err(|err| PackError::AssetContainer {
-        asset: asset.to_string(),
-        message: format!("{err:?}"),
-    })?;
-    if let Some(flat) = reader.flat_image() {
-        return Ok(BundleImage::from(flat));
-    }
-    let chunk = open_single_chunk(asset, ChunkType::IMAGE, bytes)?;
-    let img = chunk
-        .image()
-        .map_err(|err| PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: format!("invalid IMAGE payload: {err:?}"),
-        })?
-        .ok_or_else(|| PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: "missing IMAGE payload".to_string(),
-        })?;
-    Ok(BundleImage::from(img).with_flags(chunk.flags()))
+    BundleImage::from_mirx(bytes).map_err(|err| map_asset_err(asset, err))
 }
 
 fn open_bundle_font<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleFont<'a>, PackError> {
-    let chunk = open_single_chunk(asset, ChunkType::FONT, bytes)?;
-    let font = chunk
-        .font(&PayloadLimits::EMBEDDED)
-        .map_err(|err| PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: format!("invalid FONT payload: {err:?}"),
-        })?
-        .ok_or_else(|| PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: "missing FONT payload".to_string(),
-        })?;
-    Ok(BundleFont::from(font).with_flags(chunk.flags()))
+    BundleFont::from_mirx(bytes).map_err(|err| map_asset_err(asset, err))
 }
 
 fn open_bundle_vector<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleVector<'a>, PackError> {
-    let chunk = open_single_chunk(asset, ChunkType::VECTOR, bytes)?;
-    let vector = chunk
-        .vector(&PayloadLimits::EMBEDDED)
-        .map_err(|err| PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: format!("invalid VECTOR payload: {err:?}"),
-        })?
-        .ok_or_else(|| PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: "missing VECTOR payload".to_string(),
-        })?;
-    Ok(BundleVector::from(vector).with_flags(chunk.flags()))
+    BundleVector::from_mirx(bytes).map_err(|err| map_asset_err(asset, err))
 }
 
 fn open_bundle_frames<'a>(asset: &str, bytes: &'a [u8]) -> Result<BundleFrames<'a>, PackError> {
-    let chunk = open_single_chunk(asset, ChunkType::FRAMES, bytes)?;
-    let frames = chunk
-        .frames(&PayloadLimits::EMBEDDED)
-        .map_err(|err| PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: format!("invalid FRAMES payload: {err:?}"),
-        })?
-        .ok_or_else(|| PackError::AssetContainer {
-            asset: asset.to_string(),
-            message: "missing FRAMES payload".to_string(),
-        })?;
-    Ok(BundleFrames::from(frames).with_flags(chunk.flags()))
+    BundleFrames::from_mirx(bytes).map_err(|err| map_asset_err(asset, err))
 }
 
 /// Pack a declarative `mirvm.toml` manifest into a self-contained `.mirx` module bundle.

@@ -600,3 +600,56 @@ fn frames_pack_rejects_unsupported_layout_and_shared_image_name() {
         Err(PackageError::DuplicateAsset(name)) if name == "anim"
     ));
 }
+
+#[test]
+fn bundle_asset_from_mirx_grafts_zero_reencode_and_rejects_mismatched_chunks() {
+    let rle_img_mirx = encoded_rle_image_mirx();
+    let flat_img_mirx = flat_rgb565_image_mirx();
+    let font_mirx: &'static [u8] = include_bytes!("../../src/render/font/assets/default.mirx");
+    let vec_mirx = vector_mirx();
+    let frames_payload = animation_frames(SampleLayout::RGBA8888, &[0; 8], &[255; 8]);
+    let mut frames_doc = Document::new();
+    let fid = frames_doc
+        .push_frames_view_with_flags(
+            mirx::frames::FramesView::open(frames_payload.payload(), &PayloadLimits::EMBEDDED)
+                .unwrap(),
+            ChunkFlags::CRITICAL,
+        )
+        .unwrap();
+    frames_doc.set_primary(fid).unwrap();
+    let frames_mirx = frames_doc.encode(&EncodeOptions::default()).unwrap();
+
+    let bundled = ModulePackage::new(minimal_mrvm("from_mirx_graft"))
+        .with_image("rle", BundleImage::from_mirx(&rle_img_mirx).unwrap())
+        .with_image("flat", BundleImage::from_mirx(&flat_img_mirx).unwrap())
+        .with_font("mono", 8, BundleFont::from_mirx(font_mirx).unwrap())
+        .with_vector("vec", BundleVector::from_mirx(&vec_mirx).unwrap())
+        .with_frames(
+            "anim",
+            mirvm::BundleFrames::from_mirx(&frames_mirx).unwrap(),
+        )
+        .encode_mirx()
+        .expect("encode grafted bundle via Bundle*::from_mirx");
+
+    let reader = Reader::open(&bundled).unwrap();
+    let chunks: Vec<_> = reader.chunks().collect();
+    assert_eq!(chunks.len(), 6);
+    assert_eq!(chunks[0].chunk_type(), ChunkType::MODULE);
+    assert_eq!(chunks[1].chunk_type(), ChunkType::IMAGE);
+    assert_eq!(chunks[1].flags(), ChunkFlags::CRITICAL);
+    assert_eq!(chunks[2].chunk_type(), ChunkType::IMAGE);
+    assert_eq!(chunks[3].chunk_type(), ChunkType::FONT);
+    assert_eq!(chunks[4].chunk_type(), ChunkType::VECTOR);
+    assert_eq!(chunks[4].flags(), ChunkFlags::CRITICAL);
+    assert_eq!(chunks[5].chunk_type(), ChunkType::FRAMES);
+    assert_eq!(chunks[5].flags(), ChunkFlags::CRITICAL);
+
+    assert!(matches!(
+        BundleFont::from_mirx(&flat_img_mirx),
+        Err(PackageError::InvalidAsset(_))
+    ));
+    assert!(matches!(
+        BundleVector::from_mirx(font_mirx),
+        Err(PackageError::InvalidAsset(_))
+    ));
+}
