@@ -228,7 +228,55 @@ pub fn __checked_u64_mul(a: u64, b: u64) -> Option<u64> {
     if r / b != a { None } else { Some(r) }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IntErrorKind { Empty, InvalidDigit, PosOverflow, NegOverflow, Zero }
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ParseIntError { kind: IntErrorKind }
+impl ParseIntError {
+    pub fn kind(&self) -> &IntErrorKind { &self.kind }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FloatErrorKind { Empty, Invalid }
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ParseFloatError { kind: FloatErrorKind }
+
+/// The error `str::parse` reports for an integer that did not parse.
+pub fn __parse_int_error(s: &str, signed: bool) -> ParseIntError {
+    let mut digits = 0;
+    let mut neg = false;
+    let mut first = true;
+    let mut bad = false;
+    for c in s.chars() {
+        if first && (c == '+' || (c == '-' && signed)) {
+            neg = c == '-';
+        } else if c.is_ascii_digit() {
+            digits += 1;
+        } else {
+            bad = true;
+        }
+        first = false;
+    }
+    let kind = if s.is_empty() {
+        IntErrorKind::Empty
+    } else if bad || digits == 0 {
+        IntErrorKind::InvalidDigit
+    } else if neg {
+        IntErrorKind::NegOverflow
+    } else {
+        IntErrorKind::PosOverflow
+    };
+    ParseIntError { kind }
+}
+pub fn __parse_float_error(s: &str) -> ParseFloatError {
+    ParseFloatError { kind: if s.is_empty() { FloatErrorKind::Empty } else { FloatErrorKind::Invalid } }
+}
+
 pub mod std {
+    pub mod num {
+        pub use super::super::IntErrorKind;
+        pub use super::super::ParseIntError;
+        pub use super::super::ParseFloatError;
+    }
     pub mod f32 {
         pub mod consts {
             pub const PI: f32 = 3.14159265358979323846264338327950288_f32;

@@ -21,6 +21,7 @@ const SOURCES: &[&str] = &[
     "chars",
     "bytes",
     "char_indices",
+    "split",
 ];
 const ADAPTERS: &[&str] = &[
     "map",
@@ -84,6 +85,8 @@ enum SourceKind {
     },
     /// Elements by value (`into_iter()` on an owned array or `Vec`).
     SeqVal,
+    /// `str::split(pat)` with a `char` or `&str` pattern.
+    Split(syn::Expr),
     Chars,
     CharIndices,
     Bytes,
@@ -162,6 +165,17 @@ impl FnCx<'_, '_> {
                 "into_iter" => SourceKind::SeqVal,
                 "chars" => SourceKind::Chars,
                 "char_indices" => SourceKind::CharIndices,
+                "split" => {
+                    let [pat] = c.args.as_slice() else {
+                        self.error(
+                            codes::WRONG_ARG_COUNT,
+                            span,
+                            "`split` takes 1 argument (the pattern)",
+                        );
+                        return Some(Err(()));
+                    };
+                    SourceKind::Split((*pat).clone())
+                }
                 _ => SourceKind::Bytes,
             };
             Source {
@@ -1087,6 +1101,48 @@ impl FnCx<'_, '_> {
                     pre.extend(quote_spanned!(sp=> let mut #i: usize = 0;));
                     quote_spanned!(sp=> if #i >= #len { break #seg; } let #e0 = #elem; #i += 1;)
                 };
+                Ok((head, quote!(#e0)))
+            }
+            SourceKind::Split(pat) => {
+                if src.rev {
+                    return Err("`split(..).rev()` is not supported; use `rsplit`".into());
+                }
+                let base = src.base.expect("str base");
+                let v = self.expr(base, None);
+                let v = self.as_str_ref(v);
+                let s = format_ident!("__mir_str{}_{}", id, si, span = sp);
+                bindings.push((s.clone(), v, false));
+                let p = self.expr(pat, None);
+                let ps = format_ident!("__mir_pat{}_{}", id, si, span = sp);
+                let done = format_ident!("__mir_done{}_{}", id, si, span = sp);
+                let pat_str = if let Ty::Char = self.shallow(&p.ty) {
+                    let c = format_ident!("__mir_pc{}_{}", id, si, span = sp);
+                    bindings.push((c.clone(), p, false));
+                    pre.extend(quote_spanned!(sp=> let #ps = #c.to_string();));
+                    quote_spanned!(sp=> #ps.as_str())
+                } else {
+                    bindings.push((ps.clone(), p, false));
+                    quote_spanned!(sp=> #ps)
+                };
+                pre.extend(quote_spanned!(sp=>
+                    if #pat_str.is_empty() {
+                        __mir_trap!(2, "`split` with an empty pattern is not supported");
+                    }
+                    let mut #i: usize = 0;
+                    let mut #done = false;
+                ));
+                let head = quote_spanned!(sp=>
+                    if #done { break #seg; }
+                    let __mir_rest = #s.__slice(#i, #s.len());
+                    let #e0 = match __mir_rest.find(#pat_str) {
+                        Some(k) => {
+                            let __mir_part = #s.__slice(#i, #i + k);
+                            #i = #i + k + #pat_str.len();
+                            __mir_part
+                        }
+                        None => { #done = true; __mir_rest }
+                    };
+                );
                 Ok((head, quote!(#e0)))
             }
             SourceKind::Chars | SourceKind::CharIndices | SourceKind::Bytes => {

@@ -393,6 +393,114 @@ impl FnCx<'_, '_> {
             Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) => {
                 self.seq_method(recv, t, name, args, expected, span)
             }
+            Ty::Str => match name {
+                "parse" if want(0, self) => {
+                    let target = match _turbofish {
+                        Some([t]) => Some(self.shallow(t)),
+                        _ => expected.map(|e| self.shallow(e)).and_then(|e| match e {
+                            Ty::Result(t, _) => Some(self.shallow(&t)),
+                            _ => None,
+                        }),
+                    };
+                    let s = self.as_str_ref(recv);
+                    let s_tmp = self.fresh_ident("text");
+                    let p_tmp = self.fresh_ident("parsed");
+                    let (intrinsic, inner) = match &target {
+                        Some(Ty::Float(FloatTy::F32)) => {
+                            ("str::parse_f32", Ty::Float(FloatTy::F32))
+                        }
+                        Some(Ty::Int(
+                            IntTy::I8 | IntTy::I16 | IntTy::I32 | IntTy::U8 | IntTy::U16,
+                        )) => ("str::parse_i32", Ty::Int(IntTy::I32)),
+                        Some(Ty::Infer(_)) | None => {
+                            self.error(
+                                codes::TYPE_ANNOTATIONS_NEEDED,
+                                span,
+                                "type annotations needed: write `parse::<i32>()`",
+                            );
+                            return Some(err_expr(span));
+                        }
+                        Some(other) => {
+                            let shown = self.show(other);
+                            self.error(
+                                codes::NO_METHOD,
+                                span,
+                                format!(
+                                    "`parse::<{shown}>()` is not supported in dynamic modules; \
+                                     parse as `i32` or `f32` and convert"
+                                ),
+                            );
+                            return Some(err_expr(span));
+                        }
+                    };
+                    let call = mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic(intrinsic.into()),
+                            args: vec![mk(ExprKind::Local(LocalId(0)), Ty::Error, span)],
+                        },
+                        Ty::Option(Box::new(inner)),
+                        span,
+                    );
+                    let body = match target.as_ref() {
+                        Some(Ty::Int(i)) => {
+                            let ty = quote::format_ident!("{}", i.name());
+                            let signed = i.signed();
+                            quote_spanned!(sp=> match #p_tmp {
+                                Some(x) if (#ty::MIN as i32) <= x
+                                    && x <= (#ty::MAX as i32)
+                                    && (#signed || !#s_tmp.starts_with("-")) => Ok(x as #ty),
+                                _ => Err(__parse_int_error(#s_tmp, #signed)),
+                            })
+                        }
+                        _ => quote_spanned!(sp=> match #p_tmp {
+                            Some(x) => Ok(x),
+                            None => Err(__parse_float_error(#s_tmp)),
+                        }),
+                    };
+                    let body: syn::Expr = match syn::parse2(body) {
+                        Ok(b) => b,
+                        Err(e) => {
+                            self.error(
+                                codes::UNSUPPORTED_EXPR,
+                                span,
+                                format!("internal expansion error: {e}"),
+                            );
+                            return Some(err_expr(span));
+                        }
+                    };
+                    // The intrinsic reads the bound text.
+                    self.scopes.push(Vec::new());
+                    let s_ty = s.ty.clone();
+                    let (bind_s, s_local) = self.temp_stmt(&s_tmp, s, false);
+                    let s_local = mk(ExprKind::Local(s_local), s_ty, span);
+                    let mut call = call;
+                    if let ExprKind::Call { args, .. } = &mut call.kind {
+                        args[0] = s_local;
+                    }
+                    let (bind_p, _) = self.temp_stmt(&p_tmp, call, false);
+                    let v = self.expr(&body, expected);
+                    self.scopes.pop();
+                    let ty = v.ty.clone();
+                    Some(mk(
+                        ExprKind::Block(Block {
+                            stmts: vec![bind_s, bind_p],
+                            tail: Some(Box::new(v)),
+                        }),
+                        ty,
+                        span,
+                    ))
+                }
+                "as_bytes" => {
+                    self.error(
+                        codes::NO_METHOD,
+                        span,
+                        "`str::as_bytes` is not supported in dynamic modules; iterate with \
+                         `.bytes()` or index a byte with `.bytes().nth(i)`",
+                    );
+                    Some(err_expr(span))
+                }
+                _ => None,
+            },
             Ty::Bool => match name {
                 "then" if want(1, self) => {
                     let f = closure!(a(0), []);
