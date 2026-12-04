@@ -1421,7 +1421,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
         let r = self.auto_deref_operand(r);
         let rt = self.shallow(&r.ty);
         let (l, r) = if let Ty::Extern(x) = self.shallow(&lt)
-            && (self.vars.is_int_var(&rt) || matches!(rt, Ty::Int(_)))
+            && (self.vars.is_int_var(&rt)
+                || matches!(rt, Ty::Int(_))
+                || matches!(&rt, Ty::Extern(_)) && !is_fixed(&x))
         {
             match self.extern_int_operator(op, x, l, r, span) {
                 Ok(e) => return e,
@@ -1454,7 +1456,15 @@ impl<'c, 'a> FnCx<'c, 'a> {
             BinOp::Mul => "Mul",
             BinOp::Div => "Div",
             BinOp::Rem => "Rem",
+            BinOp::BitAnd => "BitAnd",
+            BinOp::BitOr => "BitOr",
+            BinOp::BitXor => "BitXor",
             _ => return Err(Box::new((l, r))),
+        };
+        let rt = self.shallow(&r.ty);
+        let rhs_extern = match &rt {
+            Ty::Extern(y) => Some(y.desc.name),
+            _ => None,
         };
         let is_int = |t: &TyRef| {
             matches!(
@@ -1479,7 +1489,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     owner.trait_name == Some(trait_name)
                         && matches!(&owner.self_ty, TyRef::Named(p) if p.name == x.desc.name)
                         && item.params.len() == 1
-                        && is_int(&item.params[0].ty)
+                        && match rhs_extern {
+                            Some(name) => {
+                                matches!(&item.params[0].ty, TyRef::Named(p) if p.name == name)
+                            }
+                            None => is_int(&item.params[0].ty),
+                        }
                 }
                 _ => false,
             })

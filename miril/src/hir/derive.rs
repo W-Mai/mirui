@@ -353,7 +353,7 @@ fn debug(target: &Target<'_>) -> TokenStream {
                     } else {
                         quote!(out.push_str(", ");)
                     };
-                    quote!(#sep Debug::fmt_debug(#v, out);)
+                    quote!(#sep let _ = write!(out, "{:?}", #v);)
                 });
                 quote!(out.push_str(#open); #(#steps)* out.push_str(")");)
             }
@@ -371,7 +371,7 @@ fn debug(target: &Target<'_>) -> TokenStream {
                         } else {
                             format!(", {f}: ")
                         };
-                        quote!(out.push_str(#key); Debug::fmt_debug(#v, out);)
+                        quote!(out.push_str(#key); let _ = write!(out, "{:?}", #v);)
                     });
                 quote!(out.push_str(#open); #(#steps)* out.push_str(" }");)
             }
