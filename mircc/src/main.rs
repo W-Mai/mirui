@@ -8,7 +8,7 @@ use mirvm::{CapabilityMask, ModulePackage, inspect_mirx, inspect_mrvm};
 fn print_usage() {
     eprintln!(
         "Usage:\n  \
-         mircc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
+         mircc compile <input.rs> [--out-mirx <file.mirx>] [--out-mrvm <file.mrvm>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--extension <api.mrapi>]...\n  \
          mircc pack <mirvm.toml> [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>] [--icu <bin>] [--cache-dir <dir>] [--no-cache] [--offline]\n  \
          mircc pack <input.rs> [--image <name>=<file.mirx>]... [--font <name>:<size>=<file.mirx>]... [--vector <name>=<file.mirx>]... [--frames <name>=<file.mirx>]... [--i18n <locale>=<file.toml|json>]... [--out-mirx <file.mirx>] [--out-bind <file.bind.rs>] [--no-bind] [--name <module>]\n  \
          mircc check <input.rs>\n  \
@@ -81,6 +81,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     let mut out_bind: Option<PathBuf> = None;
     let mut no_bind = false;
     let mut module_name: Option<String> = None;
+    let mut extensions: Vec<PathBuf> = Vec::new();
 
     let mut i = 1;
     while i < args.len() {
@@ -112,6 +113,13 @@ fn run_compile(args: &[String]) -> ExitCode {
             }
             "--name" => match take_flag_value(args, &mut i, flag) {
                 Ok(v) => module_name = Some(v.to_string()),
+                Err(msg) => {
+                    eprintln!("error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            "--extension" => match take_flag_value(args, &mut i, flag) {
+                Ok(v) => extensions.push(PathBuf::from(v)),
                 Err(msg) => {
                     eprintln!("error: {msg}");
                     return ExitCode::FAILURE;
@@ -156,6 +164,15 @@ fn run_compile(args: &[String]) -> ExitCode {
     let mut compiler = Compiler::new();
     if let Some(name) = module_name {
         compiler = compiler.with_module_name(name);
+    }
+    for path in &extensions {
+        compiler = match compiler.with_api_file(path) {
+            Ok(compiler) => compiler,
+            Err(msg) => {
+                eprintln!("error: {msg}");
+                return ExitCode::FAILURE;
+            }
+        };
     }
 
     match compiler.compile_file(input_path) {

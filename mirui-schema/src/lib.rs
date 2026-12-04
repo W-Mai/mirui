@@ -6,6 +6,9 @@
 
 #![no_std]
 
+#[cfg(feature = "alloc")]
+extern crate alloc;
+
 pub mod anim;
 pub mod api;
 pub mod binding;

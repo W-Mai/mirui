@@ -755,3 +755,19 @@ fn fingerprint_mismatch_and_missing_namespace_rejected_at_load() {
     // The extension's description differs from the other one.
     assert_ne!(good.fingerprint, r.dependency("ext_b").unwrap().fingerprint);
 }
+
+#[test]
+fn description_files_round_trip_losslessly() {
+    use mirui_schema::api::wire;
+    for desc in [mirui::api::Mirui::description(), ext_a::ExtA::description()] {
+        let bytes = wire::encode(desc);
+        let decoded = wire::decode(&bytes).unwrap();
+        assert_eq!(decoded, desc);
+        assert_eq!(wire::encode(decoded), bytes);
+    }
+    let mut bytes = wire::encode(ext_a::ExtA::description());
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    assert!(wire::decode(&bytes).is_err());
+    assert_eq!(wire::decode(b"nope"), Err(wire::WireError::Truncated));
+}

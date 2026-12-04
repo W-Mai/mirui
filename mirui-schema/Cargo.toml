@@ -10,4 +10,8 @@ readme = "README.md"
 rust-version = "1.85"
 publish = true
 
+[features]
+# Binary description files (`api::wire`) for compilers.
+alloc = []
+
 [dependencies]

@@ -15,7 +15,7 @@ default = ["pack"]
 pack = ["dep:mirx", "dep:serde", "dep:toml", "dep:serde_json"]
 
 [dependencies]
-mirui-schema = { version = "0.59.0", path = "../mirui-schema" }
+mirui-schema = { version = "0.59.0", path = "../mirui-schema", features = ["alloc"] }
 miril = { version = "0.59.0", path = "../miril" }
 mirvm = { version = "0.59.0", path = "../mirvm", features = ["std"] }
 mirui = { version = "0.59.0", path = "..", features = ["std"] }

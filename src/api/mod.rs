@@ -38,6 +38,20 @@ pub trait NativeApi {
     fn thunks<A: NativeAbi>() -> alloc::vec::Vec<Thunk<A>>;
 }
 
+/// The description file (`mircc --extension <file>`) of a crate's API.
+pub fn encode_description<N: NativeApi>() -> alloc::vec::Vec<u8> {
+    wire::encode(N::description())
+}
+
+/// Write the description file of a crate's API, e.g. from an example or a
+/// build helper of the extension crate.
+#[cfg(feature = "std")]
+pub fn write_description_file<N: NativeApi>(
+    path: impl AsRef<std::path::Path>,
+) -> std::io::Result<()> {
+    std::fs::write(path, encode_description::<N>())
+}
+
 #[doc(hidden)]
 pub mod __private {
     pub use crate::__macro_support::DeferredCommands;

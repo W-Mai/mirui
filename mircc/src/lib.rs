@@ -47,6 +47,7 @@ pub struct CompileOutput {
 pub struct Compiler {
     module_name: Option<String>,
     extensions: Vec<&'static ExtensionSchema>,
+    native_apis: Vec<&'static mirui_schema::api::ApiDescription>,
 }
 
 impl Compiler {
@@ -65,6 +66,29 @@ impl Compiler {
     pub fn with_extension(mut self, extension: &'static ExtensionSchema) -> Self {
         self.extensions.push(extension);
         self
+    }
+
+    /// Make a native API description (`mirui`, an extension, or a host
+    /// crate) visible to name resolution and type inference.
+    pub fn with_api(mut self, api: &'static mirui_schema::api::ApiDescription) -> Self {
+        self.native_apis.push(api);
+        self
+    }
+
+    /// Load a description file written from the same `'static` description
+    /// (`mircc --extension <file>`).
+    pub fn with_api_file(self, path: impl AsRef<Path>) -> Result<Self, String> {
+        let path = path.as_ref();
+        let bytes = std::fs::read(path)
+            .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
+        let api = mirui_schema::api::wire::decode(&bytes)
+            .map_err(|err| format!("invalid API description {}: {err:?}", path.display()))?;
+        Ok(self.with_api(api))
+    }
+
+    /// The native API descriptions registered on this compiler.
+    pub fn api_catalog(&self) -> mirui_schema::api::SliceCatalog<'_> {
+        mirui_schema::api::SliceCatalog(&self.native_apis)
     }
 
     /// Register multiple host plugin [`ExtensionSchema`] descriptors.

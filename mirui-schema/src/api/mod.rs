@@ -14,6 +14,8 @@
 
 mod catalog;
 mod fingerprint;
+#[cfg(feature = "alloc")]
+pub mod wire;
 
 pub use catalog::{ApiCatalog, CallableRef, CatalogEntry, SliceCatalog};
 pub use fingerprint::description_fingerprint;
