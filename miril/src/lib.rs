@@ -7,6 +7,7 @@
 
 pub mod anim;
 pub mod compose;
+pub mod expr_macro;
 pub mod layout;
 pub mod model;
 pub mod module;

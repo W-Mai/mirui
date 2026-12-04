@@ -34,7 +34,6 @@ mod visit_id;
 
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::parse::{Parse, ParseStream};
 use syn::parse_macro_input;
 
 mod model_attr;
@@ -110,25 +109,12 @@ pub fn view(attr: TokenStream, item: TokenStream) -> TokenStream {
         .into()
 }
 
-struct ComponentRead {
-    entity: syn::Expr,
-    component: syn::Type,
-}
-
-impl Parse for ComponentRead {
-    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let entity = input.parse()?;
-        input.parse::<syn::Token![,]>()?;
-        let component = input.parse()?;
-        Ok(Self { entity, component })
-    }
-}
-
 /// Read one component from the active `#[compose]` context.
 /// The read does not subscribe to later changes.
 #[proc_macro]
 pub fn com(input: TokenStream) -> TokenStream {
-    let ComponentRead { entity, component } = parse_macro_input!(input as ComponentRead);
+    let miril::expr_macro::ComponentRead { entity, component } =
+        parse_macro_input!(input as miril::expr_macro::ComponentRead);
     quote! { cx.component::<#component>(#entity) }.into()
 }
 

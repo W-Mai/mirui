@@ -746,18 +746,11 @@ impl FnCompiler<'_> {
                 )
                 .at(syn::spanned::Spanned::span(mac), &self.module_path));
             }
-            struct ComponentExpr(Expr, Type);
-            impl syn::parse::Parse for ComponentExpr {
-                fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
-                    let entity = input.parse()?;
-                    input.parse::<syn::Token![,]>()?;
-                    let ty = input.parse()?;
-                    input.parse::<Option<syn::Token![,]>>()?;
-                    Ok(Self(entity, ty))
-                }
-            }
-            let ComponentExpr(entity, ty) =
-                syn::parse2(mac.mac.tokens.clone()).map_err(|e| invalid(e.to_string()))?;
+            let miril::expr_macro::ComponentRead {
+                entity,
+                component: ty,
+            } = syn::parse2(mac.mac.tokens.clone())
+                .map_err(|e| invalid(e.to_string()).at(e.span(), &self.module_path))?;
             let comp = self.component_ref(&ty)?;
             self.ecs_capability();
             self.compile_expr_as_val(&entity)?;
