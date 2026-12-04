@@ -6,6 +6,7 @@ use crate::ui::retained::InputLease;
 use core::cell::Cell;
 
 /// Keyboard focus entered or left this node. `related` is the other node in the transition.
+#[mirui::native(event, no_emit)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FocusChanged {
     pub focused: bool,

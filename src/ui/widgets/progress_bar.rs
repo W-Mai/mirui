@@ -7,7 +7,7 @@ use crate::ui::theme::{ColorToken, ThemedColor};
 
 crate::input::event::contract::widget_events! {
     ProgressBar;
-    ValueChanged { new: Fixed, old: Fixed },
+    ValueChanged as "ProgressBarValueChanged" { new: Fixed, old: Fixed },
 }
 
 #[crate::component]

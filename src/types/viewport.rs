@@ -7,6 +7,7 @@ use super::{Fixed, PhysicalRect, Point, Rect, Transform};
 /// `scale = 1` means 1 logical pixel == 1 physical pixel; `scale = 2` is
 /// a typical HiDPI desktop ratio. Widget-level 2D affine transforms are
 /// a separate concern — see [`super::Transform`].
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Viewport {
     physical_w: u16,

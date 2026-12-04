@@ -17,11 +17,11 @@ pub struct CursorBlinkPhase(pub bool);
 crate::input::event::contract::widget_events! {
     TextEditing;
     /// The editor changed the document's content.
-    Changed { len: u32 },
+    Changed as "TextEditingChanged" { len: u32 },
     /// The editor changed its directed UTF-8 selection.
-    SelectionChanged { anchor: u32, cursor: u32 },
+    SelectionChanged as "TextEditingSelectionChanged" { anchor: u32, cursor: u32 },
     /// The editor accepted Return.
-    Submitted,
+    Submitted as "TextEditingSubmitted",
 }
 
 /// Directed selection expressed as UTF-8 byte offsets.

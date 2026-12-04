@@ -8,7 +8,7 @@ use crate::ui::theme::{ColorToken, ThemedColor};
 
 crate::input::event::contract::widget_events! {
     TabBar;
-    SelectionChanged { new: u8, old: u8 },
+    SelectionChanged as "TabBarSelectionChanged" { new: u8, old: u8 },
 }
 
 pub(crate) const INDICATOR_TWEEN_MS: u16 = 220;

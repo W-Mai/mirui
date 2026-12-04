@@ -385,6 +385,33 @@ fn mirui_description_is_sealed_and_fully_linked() {
 }
 
 #[test]
+fn mirui_events_carry_routes_and_unique_names() {
+    use mirui::api::RouteKind;
+    let desc = mirui::api::Mirui::description();
+    let mut names: Vec<_> = desc.types.iter().map(|t| t.name).collect();
+    names.sort_unstable();
+    let len = names.len();
+    names.dedup();
+    assert_eq!(names.len(), len, "type names are unique");
+    let event = |name: &str| {
+        desc.events
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    assert_eq!(event("Tap").route, RouteKind::Bubble);
+    assert_eq!(event("Tap").options.len(), 1);
+    assert!(!event("Tap").emittable);
+    assert_eq!(event("Started").route, RouteKind::App);
+    assert_eq!(event("SizeChanged").route, RouteKind::Layout);
+    assert_eq!(event("Key").route, RouteKind::InputFallback);
+    assert_eq!(event("SelectAll").route, RouteKind::Request);
+    assert_eq!(event("SliderValueChanged").route, RouteKind::Notification);
+    assert!(event("SliderValueChanged").emittable);
+    assert!(event("SwitchToggled").emittable);
+}
+
+#[test]
 fn fixed_color_point_rect_dimension_through_thunks() {
     let r = registry();
     let half = call(

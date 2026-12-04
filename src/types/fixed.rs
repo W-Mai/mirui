@@ -510,6 +510,7 @@ impl fmt::Debug for Fixed {
 /// use mirui::types::Fixed64;
 /// let value = Fixed64::ONE.raw();
 /// ```
+#[mirui::native]
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[repr(transparent)]
 pub struct Fixed64(i64);

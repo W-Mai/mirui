@@ -36,6 +36,7 @@ mod sealed {
 }
 
 /// Keyboard modifiers active when a key event was produced.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct KeyModifiers {
     pub shift: bool,
@@ -58,6 +59,7 @@ pub(crate) fn selection_shortcut_key(key: &str, modifiers: KeyModifiers) -> Opti
 }
 
 /// Platform-reported pointer device category.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PointerKind {
     Mouse,
@@ -72,6 +74,7 @@ pub enum PointerKind {
 pub trait InputPayload: Event<Route = InputFallback> + sealed::InputPayload {}
 
 /// One complete text fragment delivered by an input source.
+#[mirui::native(opaque, event, no_emit)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextCommitted {
     text: Cow<'static, str>,
@@ -134,6 +137,7 @@ macro_rules! typed_inputs {
         $(
             /// A concrete input payload with its platform data.
             $(#[$doc])*
+            #[mirui::native(event, no_emit)]
             #[derive(Clone, Copy, Debug, PartialEq, Eq)]
             pub struct $kind {
                 $($(#[$field_doc])* pub $field: $ty),+

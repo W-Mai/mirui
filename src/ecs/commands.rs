@@ -200,6 +200,7 @@ struct CommandLimits {
 }
 
 /// Failure to record or submit deferred commands.
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommandError {
     RecordCapacity { available: usize },

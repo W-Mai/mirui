@@ -8,10 +8,10 @@ use crate::ui::theme::{ColorToken, ThemedColor};
 
 crate::input::event::contract::widget_events! {
     Slider;
-    ValueChanged { new: Fixed, old: Fixed },
-    DragStarted,
-    DragEnded,
-    DragCancelled,
+    ValueChanged as "SliderValueChanged" { new: Fixed, old: Fixed },
+    DragStarted as "SliderDragStarted",
+    DragEnded as "SliderDragEnded",
+    DragCancelled as "SliderDragCancelled",
 }
 
 #[crate::component]

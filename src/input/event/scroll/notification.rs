@@ -11,12 +11,14 @@ use crate::input::event::contract::{EntityNotification, Event, EventKey, ScrollS
 use crate::input::event::listeners::{EventListeners, InputBranch, ListenerError};
 
 /// Content started moving from this offset.
+#[mirui::native(event, no_emit)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollStarted {
     pub offset: ScrollOffset,
 }
 
 /// Actual content displacement, including fractional and elastic positions.
+#[mirui::native(event, no_emit)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollChanged {
     pub old: ScrollOffset,
@@ -24,6 +26,7 @@ pub struct ScrollChanged {
 }
 
 /// Why a scroll motion ended.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollEndReason {
     Settled,
@@ -31,6 +34,7 @@ pub enum ScrollEndReason {
 }
 
 /// Content stopped moving, after any inertia or rebound.
+#[mirui::native(event, no_emit)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollEnded {
     pub offset: ScrollOffset,

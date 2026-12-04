@@ -14,6 +14,7 @@ use super::input::InputEvent;
 use super::listeners::{EventListeners, InputBranch, ListenerError};
 
 /// A single-pointer press started on this node's captured path.
+#[mirui::native(event, no_emit)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pressed {
     pub pointer_id: u8,
@@ -22,6 +23,7 @@ pub struct Pressed {
 }
 
 /// A captured press ended normally. This does not imply activation or a tap.
+#[mirui::native(event, no_emit)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Released {
     pub pointer_id: u8,
@@ -30,6 +32,7 @@ pub struct Released {
 }
 
 /// Why a single-pointer press stopped without normal release.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PressCancelReason {
     Scroll,
@@ -40,6 +43,7 @@ pub enum PressCancelReason {
 }
 
 /// A captured press was cancelled instead of released.
+#[mirui::native(event, no_emit)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PressCancelled {
     pub pointer_id: u8,

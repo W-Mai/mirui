@@ -6,7 +6,7 @@ use crate::ui::theme::{ColorToken, ThemedColor};
 
 crate::input::event::contract::widget_events! {
     Checkbox;
-    Toggled { now: bool },
+    Toggled as "CheckboxToggled" { now: bool },
 }
 
 #[crate::component]

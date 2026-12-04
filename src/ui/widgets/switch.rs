@@ -9,7 +9,7 @@ use crate::ui::theme::{ColorToken, ThemedColor};
 
 crate::input::event::contract::widget_events! {
     Switch;
-    Toggled { now: bool },
+    Toggled as "SwitchToggled" { now: bool },
 }
 
 #[crate::component]

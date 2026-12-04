@@ -92,6 +92,7 @@ pub struct DisplayInfo {
 }
 
 /// Logical padding required to keep UI content clear of system-owned screen areas.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SafeAreaInsets {
     pub top: Fixed,

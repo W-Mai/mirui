@@ -23,6 +23,7 @@ mod deferred;
 pub(crate) use data::validate_mime;
 pub use data::{ClipboardData, ClipboardFormat, ClipboardItem};
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardError {
     Unsupported,
@@ -110,6 +111,7 @@ request_event!(CutSelection, ());
 request_event!(PasteSelection, ());
 
 /// Identity of one clipboard operation issued by an App.
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipboardOperationId {
     owner: WorldId,
@@ -117,12 +119,14 @@ pub struct ClipboardOperationId {
 }
 
 /// A completed clipboard operation. Empty selections complete without a platform write.
+#[mirui::native(event, no_emit)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipboardFinished {
     pub operation: ClipboardOperationId,
     pub result: Result<ClipboardOutcome, ClipboardError>,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardOutcome {
     Copied,

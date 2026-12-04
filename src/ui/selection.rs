@@ -10,6 +10,8 @@ pub use crate::input::event::contract::RequestError;
 /// Select all content owned by the receiving component.
 ///
 /// Register a custom handler through `on SelectAll` or a View's `input` callbacks. The handler returns `Result<(), RequestError>`; the request does not bubble or enter the notification queue.
+#[mirui::native(event, no_emit)]
+#[derive(Clone, Copy, Debug)]
 pub struct SelectAll;
 
 impl Event for SelectAll {

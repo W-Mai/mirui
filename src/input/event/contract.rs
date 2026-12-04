@@ -49,6 +49,7 @@ pub struct WidgetConstruction;
 /// A direct, single-provider request with a typed return value.
 pub struct EntityRequest<D: 'static>(PhantomData<fn() -> D>);
 /// A direct capability request that could not be completed.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestError {
     Unsupported,
@@ -357,7 +358,7 @@ notification_results!(
 macro_rules! widget_events {
     (
         $widget:ty;
-        $($(#[$variant_attribute:meta])* $kind:ident
+        $($(#[$variant_attribute:meta])* $kind:ident as $native:literal
             $({ $($(#[$field_attribute:meta])* $field:ident: $ty:ty),+ $(,)? })?
         ),+ $(,)?
     ) => {
@@ -365,7 +366,7 @@ macro_rules! widget_events {
             $crate::input::event::contract::widget_events!(
                 @payload
                 $(#[$variant_attribute])*
-                $kind $({ $($(#[$field_attribute])* $field: $ty),+ })?
+                $kind $native $({ $($(#[$field_attribute])* $field: $ty),+ })?
             );
 
             impl $crate::input::event::contract::Event for $kind {
@@ -383,15 +384,17 @@ macro_rules! widget_events {
             )+
         }
     };
-    (@payload $(#[$attribute:meta])* $kind:ident { $($(#[$field_attribute:meta])* $field:ident: $ty:ty),+ }) => {
+    (@payload $(#[$attribute:meta])* $kind:ident $native:literal { $($(#[$field_attribute:meta])* $field:ident: $ty:ty),+ }) => {
         $(#[$attribute])*
+        #[mirui::native(event, name = $native)]
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub struct $kind {
             $($(#[$field_attribute])* pub $field: $ty),+
         }
     };
-    (@payload $(#[$attribute:meta])* $kind:ident) => {
+    (@payload $(#[$attribute:meta])* $kind:ident $native:literal) => {
         $(#[$attribute])*
+        #[mirui::native(event, name = $native)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct $kind;
     };

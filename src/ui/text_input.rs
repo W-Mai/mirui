@@ -34,6 +34,7 @@ pub enum TextInputMode {
 }
 
 /// Identity of one editor and input source, issued by the App.
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextInputSession {
     owner: WorldId,
@@ -79,6 +80,7 @@ impl From<TextInputEvent> for crate::surface::InputEvent {
 }
 
 /// Current editor session and its surface-space caret, when layout is available.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextInputState {
     pub session: TextInputSession,
@@ -86,6 +88,7 @@ pub struct TextInputState {
 }
 
 /// Input-method context. A missing state clears the provider's active editor.
+#[mirui::native(event, no_emit)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextInputChanged {
     pub state: Option<TextInputState>,
