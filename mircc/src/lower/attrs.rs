@@ -146,23 +146,12 @@ impl Lowerer {
     ) -> Result<(), CompileError> {
         let fail =
             |detail: String, span| Err(CompileError::Unsupported { detail }.at(span, module));
-        let names: BTreeSet<&str> = node.attrs.iter().map(attr_name).collect();
         let is_label = matches!(widget, Some(WidgetId::Text | WidgetId::Button));
         let mut layout_keys = BTreeSet::new();
         let mut single = BTreeSet::new();
         for attr in &node.attrs {
             let name = attr_name(attr);
             let span = attr_span(attr);
-            let conflict = (name == "frame"
-                && (names.contains("width") || names.contains("height")))
-                || (name == "border"
-                    && (names.contains("border_color") || names.contains("border_width")));
-            if conflict {
-                return fail(
-                    format!("`{name}` conflicts with its long-form attributes"),
-                    span,
-                );
-            }
             let keys: &[&str] = match attr {
                 WidgetAttrIr::FrameSingle(_) | WidgetAttrIr::FramePair(..) => &["width", "height"],
                 WidgetAttrIr::Gap(_) => &["row_gap", "column_gap"],
@@ -174,9 +163,7 @@ impl Lowerer {
             if keys.iter().any(|key| !layout_keys.insert(*key)) {
                 return fail(format!("duplicate `{name}` attribute"), span);
             }
-            if (is_paragraph_attr(name) || matches!(name, "capacity" | "preedit_capacity"))
-                && !single.insert(name)
-            {
+            if is_paragraph_attr(name) && !single.insert(name) {
                 return fail(format!("duplicate `{name}` attribute"), span);
             }
             let supported = match name {

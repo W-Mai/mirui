@@ -4,10 +4,11 @@
 //! `MRVM` blueprints/bytecode and that shares widget classification and layout
 //! preprocessing with `mirui-macros`.
 
+use crate::ui_rules::AttributeRules;
 use mirui_schema::event::{EventId, event_by_name};
 use mirui_schema::prop::{PropId, reactive_prop, responsive_prop};
 use mirui_schema::style::{StyleFieldSpec, fields_by_name};
-use mirui_schema::widget::{WidgetId, is_reserved_layout_name, primary_attr_for, widget_by_name};
+use mirui_schema::widget::{WidgetId, is_reserved_layout_name, widget_by_name};
 use proc_macro2::TokenStream;
 use syn::spanned::Spanned;
 use syn::{Expr, Ident, Pat};
@@ -301,44 +302,28 @@ impl UiLowerer {
         let mut style_preset = None;
         let mut classes = None;
         let mut out = Vec::new();
-        let mut positional_consumed = false;
+        let mut rules = AttributeRules::new(widget_name);
 
         for attr in attrs {
-            let name = match &attr.name {
-                Some(ident) => ident.to_string(),
-                None => match (primary_attr_for(widget_name), positional_consumed) {
-                    (Some(primary), false) => {
-                        positional_consumed = true;
-                        primary.to_string()
-                    }
-                    (Some(_), true) => {
-                        self.record_error(syn::Error::new(
-                            attr.value.span(),
-                            format!(
-                                "{widget_name} accepts only one positional argument; pass extra fields by name"
-                            ),
-                        ));
-                        continue;
-                    }
-                    (None, _) => {
-                        self.record_error(syn::Error::new(
-                            attr.value.span(),
-                            format!(
-                                "{widget_name} does not accept positional arguments; use `name: value` form"
-                            ),
-                        ));
-                        continue;
-                    }
-                },
+            if attr.name.as_ref().is_some_and(|name| {
+                name == "animate" || name == "enter" || name == "exit" || name == "container"
+            }) {
+                continue;
+            }
+            let name = match rules.name(attr) {
+                Ok(name) => name,
+                Err(error) => {
+                    self.record_error(error);
+                    continue;
+                }
             };
-
-            let span = attr
-                .name
-                .as_ref()
-                .map_or_else(|| attr.value.span(), Ident::span);
+            let span = AttributeRules::span(attr);
+            if let Err(error) = rules.check(&name, attr) {
+                self.record_error(error);
+                continue;
+            }
 
             match name.as_str() {
-                "animate" | "enter" | "exit" | "container" => continue,
                 "id" => {
                     if id.is_some() {
                         self.record_error(syn::Error::new(span, "duplicate `id` attribute"));
@@ -353,9 +338,7 @@ impl UiLowerer {
                     continue;
                 }
                 "style" => {
-                    if style_preset.is_some() {
-                        self.record_error(syn::Error::new(span, "duplicate `style` attribute"));
-                    } else if layout::is_layout_placeholder(&attr.value) {
+                    if layout::is_layout_placeholder(&attr.value) {
                         self.record_error(syn::Error::new(
                             span,
                             "`style` does not support layout-responsive `@` binding",
@@ -369,9 +352,7 @@ impl UiLowerer {
                     continue;
                 }
                 "class" => {
-                    if classes.is_some() {
-                        self.record_error(syn::Error::new(span, "duplicate `class` attribute"));
-                    } else if layout::is_layout_placeholder(&attr.value) {
+                    if layout::is_layout_placeholder(&attr.value) {
                         self.record_error(syn::Error::new(
                             span,
                             "`class` does not support layout-responsive `@` binding",
@@ -407,21 +388,7 @@ impl UiLowerer {
                     continue;
                 }
                 "frame" => {
-                    if attr.reactive || layout::is_layout_placeholder(&attr.value) {
-                        self.record_error(syn::Error::new(
-                            span,
-                            "`frame` shorthand does not support `$` or `@` (use `width`/`height`)",
-                        ));
-                        continue;
-                    }
                     if let Expr::Tuple(tuple) = &attr.value {
-                        if tuple.elems.len() != 2 {
-                            self.record_error(syn::Error::new(
-                                tuple.span(),
-                                "`frame` tuple must have exactly two elements: (width, height)",
-                            ));
-                            continue;
-                        }
                         out.push(WidgetAttrIr::FramePair(
                             tuple.elems[0].clone(),
                             tuple.elems[1].clone(),
@@ -432,26 +399,13 @@ impl UiLowerer {
                     continue;
                 }
                 "border" => {
-                    if attr.reactive || layout::is_layout_placeholder(&attr.value) {
-                        self.record_error(syn::Error::new(
-                            span,
-                            "`border` shorthand does not support `$` or `@` (use `border_color`/`border_width`)",
-                        ));
-                        continue;
-                    }
-                    if let Expr::Tuple(tuple) = &attr.value
-                        && tuple.elems.len() == 2
-                    {
-                        out.push(WidgetAttrIr::Border(
-                            tuple.elems[0].clone(),
-                            tuple.elems[1].clone(),
-                        ));
-                    } else {
-                        self.record_error(syn::Error::new(
-                            attr.value.span(),
-                            "`border` must be a two-element tuple: (color, width)",
-                        ));
-                    }
+                    let Expr::Tuple(tuple) = &attr.value else {
+                        unreachable!("the attribute rules require a two-element tuple");
+                    };
+                    out.push(WidgetAttrIr::Border(
+                        tuple.elems[0].clone(),
+                        tuple.elems[1].clone(),
+                    ));
                     continue;
                 }
                 "gap" => {

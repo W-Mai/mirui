@@ -205,3 +205,34 @@ fn component_declarations() {
         "`#[component]` does not accept arguments",
     )]);
 }
+
+#[test]
+fn ui_attribute_rules() {
+    let module = |widget: &str| {
+        format!("#[compose(export)]\nfn panel(n: prop!(i32)) {{ ui! {{ {widget} }} }}")
+    };
+    for (widget, expected) in [
+        (
+            "View (frame: $ n)",
+            "`frame` does not support reactive `$` binding; bind `width` and `height` separately",
+        ),
+        (
+            "View (width: 4, frame: 4)",
+            "duplicate `width` or `height` attribute (conflicts with `frame`)",
+        ),
+        (
+            "View (border: 4)",
+            "`border` must be a two-element tuple: (color, width)",
+        ),
+        (
+            "Text (\"a\", capacity: $ n)",
+            "`capacity` must be a compile-time constant",
+        ),
+        (
+            "Text (\"a\", \"b\")",
+            "Text accepts only one positional argument",
+        ),
+    ] {
+        rejects(&[(&module(widget), expected)]);
+    }
+}

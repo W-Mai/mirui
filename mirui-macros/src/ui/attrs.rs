@@ -1,5 +1,6 @@
 use super::*;
 use crate::style::StyleFieldCodegen as _;
+use miril::ui_rules::AttributeRules;
 
 impl MiruiRune {
     pub(crate) fn parse_attrs(
@@ -77,10 +78,7 @@ impl MiruiRune {
             }
         }
         let is_builtin_widget = mirui_schema::widget::widget_by_name(widget_name).is_some();
-        let mut transform_names = std::collections::BTreeSet::new();
         let mut style_fields = std::collections::BTreeSet::new();
-        let mut frame_set = false;
-        let mut border_set = false;
         let mut static_border_color: Option<proc_macro2::TokenStream> = None;
         if is_builtin_widget && let Err(error) = miril::anim::validate_transform_attributes(attrs) {
             errors.push(error.to_compile_error());
@@ -113,7 +111,7 @@ impl MiruiRune {
         let is_button_widget = widget_name == "Button";
         let is_text_input_widget = widget_name == "TextInput";
 
-        let mut positional_consumed = false;
+        let mut rules = AttributeRules::new(widget_name);
         for attr in attrs {
             if attr.name.as_ref().is_some_and(|name| {
                 name == "animate" || name == "enter" || name == "exit" || name == "container"
@@ -136,45 +134,18 @@ impl MiruiRune {
                 value
             };
 
-            let name = match &attr.name {
-                Some(n) => n.to_string(),
-                None => match (primary_attr_for(widget_name), positional_consumed) {
-                    (Some(primary), false) => {
-                        positional_consumed = true;
-                        primary.to_string()
-                    }
-                    (Some(_), true) => {
-                        errors.push(
-                            syn::Error::new(
-                                syn::spanned::Spanned::span(&attr.value),
-                                format!(
-                                    "{widget_name} accepts only one positional argument; pass extra fields by name",
-                                ),
-                            )
-                            .to_compile_error(),
-                        );
-                        continue;
-                    }
-                    (None, _) => {
-                        errors.push(
-                            syn::Error::new(
-                                syn::spanned::Spanned::span(&attr.value),
-                                format!(
-                                    "{widget_name} does not accept positional arguments; use `name: value` form",
-                                ),
-                            )
-                            .to_compile_error(),
-                        );
-                        continue;
-                    }
-                },
+            let name = match rules.name(attr) {
+                Ok(name) => name,
+                Err(error) => {
+                    errors.push(error.to_compile_error());
+                    continue;
+                }
             };
-
-            let attr_span = attr
-                .name
-                .as_ref()
-                .map(|n| n.span())
-                .unwrap_or_else(|| syn::spanned::Spanned::span(&attr.value));
+            let attr_span = AttributeRules::span(attr);
+            if let Err(error) = rules.check(&name, attr) {
+                errors.push(error.to_compile_error());
+                continue;
+            }
 
             let channels = if is_builtin_widget {
                 miril::anim::transform_fields(&name)
@@ -182,23 +153,6 @@ impl MiruiRune {
                 &[]
             };
             if !channels.is_empty() {
-                if channels.iter().any(|field| !transform_names.insert(*field)) {
-                    errors.push(
-                        syn::Error::new(attr_span, "duplicate transform attribute")
-                            .to_compile_error(),
-                    );
-                    continue;
-                }
-                if crate::layout_reactive::is_layout_placeholder(value) {
-                    errors.push(
-                        syn::Error::new(
-                            attr_span,
-                            "transform attributes do not support `@` binding",
-                        )
-                        .to_compile_error(),
-                    );
-                    continue;
-                }
                 style_fields.extend(channels.iter().copied());
                 let property = match name.as_str() {
                     "scale" => "Scale",
@@ -233,60 +187,14 @@ impl MiruiRune {
                     reactive: attr.reactive,
                     static_input: compose_input::direct_prop(&attr.value, &self.props).cloned(),
                 };
-                if target.replace(next).is_some() {
-                    errors.push(
-                        syn::Error::new(attr_span, format!("duplicate `{name}` attribute"))
-                            .to_compile_error(),
-                    );
-                }
+                *target = Some(next);
                 continue;
             }
             if name == "frame" {
-                if attr.reactive {
-                    errors.push(
-                        syn::Error::new(
-                            attr_span,
-                            "`frame` does not support reactive `$` binding; bind `width` and `height` separately",
-                        )
-                        .to_compile_error(),
-                    );
-                    continue;
-                }
-                if crate::layout_reactive::is_layout_placeholder(&attr.value) {
-                    errors.push(
-                        syn::Error::new(
-                            attr_span,
-                            "`frame` does not support layout-responsive `@` binding; bind `width` and `height` separately",
-                        )
-                        .to_compile_error(),
-                    );
-                    continue;
-                }
-                if frame_set || style_fields.contains("width") || style_fields.contains("height") {
-                    errors.push(
-                        syn::Error::new(
-                            attr_span,
-                            "duplicate `width` or `height` attribute (conflicts with `frame`)",
-                        )
-                        .to_compile_error(),
-                    );
-                    continue;
-                }
-                frame_set = true;
                 style_fields.insert("width");
                 style_fields.insert("height");
                 match value {
                     syn::Expr::Tuple(tuple) => {
-                        if tuple.elems.len() != 2 {
-                            errors.push(
-                                syn::Error::new_spanned(
-                                    tuple,
-                                    "`frame` tuple must have exactly two elements: (width, height)",
-                                )
-                                .to_compile_error(),
-                            );
-                            continue;
-                        }
                         let w = &tuple.elems[0];
                         let h = &tuple.elems[1];
                         layout_fields.push(quote! { width: ::mirui::types::Dimension::from(#w) });
@@ -303,115 +211,25 @@ impl MiruiRune {
                 }
                 continue;
             }
-            if frame_set && matches!(name.as_str(), "width" | "height") {
-                errors.push(
-                    syn::Error::new(
-                        attr_span,
-                        format!("duplicate `{name}` attribute (already set by `frame`)"),
-                    )
-                    .to_compile_error(),
-                );
-                continue;
-            }
             if name == "border" {
-                if attr.reactive {
-                    errors.push(
-                        syn::Error::new(
-                            attr_span,
-                            "`border` does not support reactive `$` binding; bind `border_color` and `border_width` separately",
-                        )
-                        .to_compile_error(),
-                    );
-                    continue;
-                }
-                if crate::layout_reactive::is_layout_placeholder(&attr.value) {
-                    errors.push(
-                        syn::Error::new(
-                            attr_span,
-                            "`border` does not support layout-responsive `@` binding; bind `border_color` and `border_width` separately",
-                        )
-                        .to_compile_error(),
-                    );
-                    continue;
-                }
-                if border_set
-                    || style_fields.contains("border_color")
-                    || style_fields.contains("border_width")
-                {
-                    errors.push(
-                        syn::Error::new(
-                            attr_span,
-                            "duplicate `border_color` or `border_width` attribute (conflicts with `border`)",
-                        )
-                        .to_compile_error(),
-                    );
-                    continue;
-                }
-                match value {
-                    syn::Expr::Tuple(tuple) if tuple.elems.len() == 2 => {
-                        border_set = true;
-                        style_fields.insert("border_color");
-                        style_fields.insert("border_width");
-                        let color = &tuple.elems[0];
-                        let width = &tuple.elems[1];
-                        builder_calls.push(quote! { .border(#color, #width) });
-                    }
-                    other => {
-                        errors.push(
-                            syn::Error::new_spanned(
-                                other,
-                                "`border` must be a two-element tuple: (color, width)",
-                            )
-                            .to_compile_error(),
-                        );
-                    }
-                }
-                continue;
-            }
-            if border_set && matches!(name.as_str(), "border_color" | "border_width") {
-                errors.push(
-                    syn::Error::new(
-                        attr_span,
-                        format!("duplicate `{name}` attribute (already set by `border`)"),
-                    )
-                    .to_compile_error(),
-                );
+                let syn::Expr::Tuple(tuple) = value else {
+                    unreachable!("the attribute rules require a two-element tuple");
+                };
+                style_fields.insert("border_color");
+                style_fields.insert("border_width");
+                let color = &tuple.elems[0];
+                let width = &tuple.elems[1];
+                builder_calls.push(quote! { .border(#color, #width) });
                 continue;
             }
             style_fields.extend(style::fields(&name).map(|field| field.key));
 
             if name == "preedit_capacity" && is_text_input_widget {
-                if preedit_capacity.is_some() {
-                    errors.push(
-                        syn::Error::new(attr_span, "duplicate `preedit_capacity`")
-                            .to_compile_error(),
-                    );
-                } else if attr.reactive {
-                    errors.push(
-                        syn::Error::new(
-                            attr_span,
-                            "`preedit_capacity` must be a compile-time constant",
-                        )
-                        .to_compile_error(),
-                    );
-                } else {
-                    preedit_capacity = Some(quote! { #value });
-                }
+                preedit_capacity = Some(quote! { #value });
                 continue;
             }
             if name == "capacity" && (is_text_widget || is_button_widget || is_text_input_widget) {
-                if capacity.is_some() {
-                    errors.push(
-                        syn::Error::new(attr_span, "duplicate `capacity`").to_compile_error(),
-                    );
-                } else if attr.reactive {
-                    errors.push(
-                        syn::Error::new(attr_span, "`capacity` must be a compile-time constant")
-                            .to_compile_error(),
-                    );
-                } else {
-                    capacity = Some(quote! { #value });
-                }
+                capacity = Some(quote! { #value });
                 continue;
             }
 

@@ -171,10 +171,13 @@ fn unsupported_attributes_are_positioned_errors() {
             "Text (\"a\", capacity: missing)",
             "requires a constant integer",
         ),
-        ("View (frame: 4, width: 4)", "conflicts with its long-form"),
+        (
+            "View (frame: 4, width: 4)",
+            "duplicate `width` attribute (already set by `frame`)",
+        ),
         (
             "View (border: (ColorToken::Primary, 1), border_width: 2)",
-            "conflicts with its long-form",
+            "duplicate `border_width` attribute (already set by `border`)",
         ),
         ("View (gap: 1, row_gap: 2)", "duplicate `row_gap`"),
         (
