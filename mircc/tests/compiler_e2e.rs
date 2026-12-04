@@ -402,7 +402,7 @@ fn multi_model_slot_routing_keeps_each_model_isolated() {
 }
 
 #[test]
-fn for_loop_continue_and_left_int_fixed_arithmetic() {
+fn for_loop_continue_and_fixed_arithmetic() {
     let src = r#"
         #[model(export)]
         pub struct Calc {
@@ -430,9 +430,9 @@ fn for_loop_continue_and_left_int_fixed_arithmetic() {
                 }
                 self.sum = acc;
                 let f: Fixed = Fixed::from_int(7);
-                let prod: Fixed = 2 * f;
+                let prod: Fixed = f * 2;
                 self.scaled = prod.to_int();
-                let rem: Fixed = 100 - Fixed::from_int(35);
+                let rem: Fixed = Fixed::from_int(100) - Fixed::from_int(35);
                 self.diff = rem.to_int();
             }
         }
@@ -1980,8 +1980,8 @@ fn pooled_string_model_fields_and_text_input_binding() {
             }
 
             pub fn set_name(&mut self, next: &str) {
-                self.name = next;
-                self.is_admin = match self.name {
+                self.name = String::from(next);
+                self.is_admin = match self.name.as_str() {
                     "admin" => true,
                     _ => false,
                 };
@@ -1989,7 +1989,7 @@ fn pooled_string_model_fields_and_text_input_binding() {
 
             pub fn append_bang(&mut self) {
                 self.name.push_str("!");
-                if self.input.set_text(self.name).is_err() {
+                if self.input.set_text(&self.name).is_err() {
                     self.is_admin = false;
                 }
             }
@@ -2002,7 +2002,7 @@ fn pooled_string_model_fields_and_text_input_binding() {
             }
 
             pub fn submit(&mut self, text: &str) {
-                self.saved = text;
+                self.saved = String::from(text);
             }
         }
 

@@ -9,6 +9,7 @@ mod enchant;
 mod expr;
 mod model_scope;
 mod niche;
+mod typeck;
 mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -729,8 +730,10 @@ impl Lowerer {
         self.builder.set_capabilities(self.capabilities);
         let mrvm_bytes = self.builder.encode();
 
-        // Lowering reports what it cannot express before names are resolved.
+        // Lowering reports what it cannot express first. Names and types are
+        // checked before an ill-formed program reaches bytecode verification.
         model_scope::check_models(program)?;
+        typeck::check_program(program)?;
 
         // Mandatory self-verification gate before returning bytecode!
         let limits = VerifyLimits {

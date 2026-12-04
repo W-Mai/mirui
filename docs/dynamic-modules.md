@@ -214,6 +214,7 @@ Documents offer `read`, `len`, `is_empty`, `revision`, `capacity`, `set_text`, `
 - **Rejected at compile time**: `unsafe` blocks/functions/traits, raw pointers, `extern` / FFI items, `async` / `await`, `std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`, arbitrary trait impls, and non-subset macros. Compilation fails immediately with a clear diagnostic and never writes untrusted bytecode.
 - **Reactive `walk`**: the range is `0..count` or `0..=last`, rows are identified by index, and `by` accepts only the loop variable. As in native builds, a reactive `walk` needs a widget parent inside a reactive `walk` body, a cached `if` branch, or a reactive `match` arm.
 - **Native spellings only**: attribute, event, field, and method names are the ones the native macros accept. `Image` and `Icon` have no reactive `color`; select between widgets with `if`. A spelling the native macros reject is reported with its line and column.
+- **Types**: operators, assignments, arguments, conditions, `if` / `match` branches, and patterns are type-checked against the module's declarations, with the error's line and column. Values the module does not declare, such as host model results, resources, and event payloads, are left unchecked.
 - **Host models**: as in native code, a `model!(Name)` that the module does not declare is imported with `use`.
 
 ### Enchants {#enchants}
