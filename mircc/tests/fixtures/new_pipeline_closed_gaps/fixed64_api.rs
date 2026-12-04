@@ -1,5 +1,5 @@
-// `Fixed64` items are missing from the API catalog (M0106): `from_fixed`,
-// `from_int`, `ZERO`. Native: 5.
+// `Fixed64` constructors, constants and operators through the catalog;
+// its two-word values cross native calls as word halves. Native: 5.
 // expect: 5
 use mirui::prelude::*;
 use mirui::types::Fixed64;
