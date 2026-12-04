@@ -201,7 +201,7 @@ pub fn build_widgets() {
         id: "compact_widgets_progress",
         frame: (Dimension::FULL, 5),
         border_radius: 2,
-        value: ${ progress.get().to_f32() }
+        value: ${ progress.get() }
         )
                                 Row (grow: 1, align: AlignItems::Center, gap: 5) {
                                     Button (

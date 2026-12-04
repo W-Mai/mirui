@@ -2752,7 +2752,7 @@ fn controls_gallery_scene(deck: model!(ControlDeck)) {
                 fill_color: ColorToken::Primary
             ) on ValueChanged { deck.set_gain(event.new.round().to_int()); }
             ProgressBar (
-                value: ${ if deck.armed() { deck.gain() as f32 / 100.0 } else { 0.0 } },
+                value: ${ if deck.armed() { Fixed::from_ratio(deck.gain(), 100) } else { Fixed::ZERO } },
                 height: 12,
                 fill_color: ColorToken::Primary
             )
@@ -3954,7 +3954,7 @@ fn timing_probe_scene(state: model!(TimingProbeState)) {
                 frame: (Dimension::FULL, 10),
                 border_radius: 5,
                 fill_color: ColorToken::Primary,
-                value: ${ f32::from(timing_dirty_pct(state.mode())) / 100.0 }
+                value: ${ Fixed::from_ratio(i32::from(timing_dirty_pct(state.mode())), 100) }
             )
             Row (gap: 6) {
                 Button ("Idle (0%)", style: AUDIO_CTRL) on Tap { state.select(0); }

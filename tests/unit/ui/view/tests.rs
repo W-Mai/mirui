@@ -1178,7 +1178,7 @@ fn builtin_typed_views_preserve_descriptors_and_borrowed_paint_execution() {
         1,
     );
     let mut progress = ProgressBar::new();
-    progress.value = 0.5;
+    progress.value = crate::types::Fixed::from_ratio(1, 2);
     check(
         progress,
         crate::ui::widgets::progress_bar::view(),

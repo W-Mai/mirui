@@ -141,7 +141,7 @@ pub fn build_widgets() {
                         grow: 1,
                         height: 10,
                         border_radius: 5,
-                        value: 0.6,
+                        value: Fixed::from_ratio(3, 5),
                         track_color: ColorToken::Outline
                     )
                 }

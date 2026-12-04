@@ -179,7 +179,9 @@ where
             let source = controls.clone();
             c.spawn(
                 ProgressBar::build()
-                    .bind_property::<prop::ProgressValue>(move || source.level().to_f32() / 100.0)
+                    .bind_property::<prop::ProgressValue>(move || {
+                        source.level() / Fixed::from_int(100)
+                    })
                     .style(row_style(12))
                     .track_color(ColorToken::Outline)
                     .fill_color(ColorToken::Primary),
@@ -285,12 +287,18 @@ mod tests {
             app.world.get::<Slider>(slider).unwrap().value,
             Fixed::from_int(75)
         );
-        assert_eq!(app.world.get::<ProgressBar>(progress).unwrap().value, 0.75);
+        assert_eq!(
+            app.world.get::<ProgressBar>(progress).unwrap().value,
+            Fixed::from_ratio(3, 4)
+        );
         assert!(app.world.get::<Switch>(switch).unwrap().on);
 
         click(&mut app, reset, Fixed::from_f32(0.5));
         assert_eq!(app.world.get::<Slider>(slider).unwrap().value, Fixed::ZERO);
-        assert_eq!(app.world.get::<ProgressBar>(progress).unwrap().value, 0.0);
+        assert_eq!(
+            app.world.get::<ProgressBar>(progress).unwrap().value,
+            Fixed::ZERO
+        );
         assert!(!app.world.get::<Switch>(switch).unwrap().on);
     }
 }

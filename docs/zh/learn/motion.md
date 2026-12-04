@@ -52,7 +52,7 @@ fn gauge(model: model!(GaugeModel)) -> Entity {
     ui! {
         Column () {
             Text ("{:04}", capacity: 8, smooth.get())
-            ProgressBar (value: ${ smooth.get() as f32 / 100.0 })
+            ProgressBar (value: ${ Fixed::from_ratio(smooth.get(), 100) })
         }
     }
 }

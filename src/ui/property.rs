@@ -711,14 +711,15 @@ pub mod prop {
     transform_pair!(Scale, ScaleX, ScaleY);
 
     impl Property for ProgressValue {
-        type Value = f32;
+        type Value = crate::types::Fixed;
 
         fn apply(world: &mut World, entity: Entity, value: Self::Value) -> PropertyChange {
+            use crate::types::Fixed;
             let Some(progress) = world.get_mut::<crate::ui::widgets::ProgressBar>(entity) else {
                 return PropertyChange::Unchanged;
             };
-            let value = value.clamp(0.0, 1.0);
-            if (progress.value - value).abs() <= f32::EPSILON {
+            let value = value.clamp(Fixed::ZERO, Fixed::ONE);
+            if progress.value == value {
                 return PropertyChange::Unchanged;
             }
             progress.value = value;
@@ -999,8 +1000,7 @@ pub mod schema_dispatch {
         apply_progress_value,
         ProgressValue,
         prop::ProgressValue,
-        Fixed,
-        |v| v.to_f32()
+        Fixed
     );
     prop_fn!(apply_slider_value, SliderValue, prop::SliderValue, Fixed);
     prop_fn!(
@@ -2095,10 +2095,13 @@ mod tests {
         world.insert(progress, Widget);
         world.insert(progress, ProgressBar::new());
         assert_eq!(
-            apply_to_world::<prop::ProgressValue>(&mut world, progress, 0.5),
+            apply_to_world::<prop::ProgressValue>(&mut world, progress, Fixed::from_ratio(1, 2)),
             PropertyChange::Visual
         );
-        assert_eq!(world.get::<ProgressBar>(progress).unwrap().value, 0.5);
+        assert_eq!(
+            world.get::<ProgressBar>(progress).unwrap().value,
+            Fixed::from_ratio(1, 2)
+        );
     }
 
     #[test]

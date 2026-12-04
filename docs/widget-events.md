@@ -304,7 +304,7 @@ Toggle the `Switch` (`on Toggled`) or `Checkbox` (`Limiter`) and drag the `Slide
 | **`Slider`** | `ValueChanged { new, old }`, `DragStarted`, `DragEnded`, `DragCancelled` | User drags or taps the track; cancellation preserves the last value without emitting `DragEnded` |
 | **`Switch`** | `Toggled { now: bool }` | User taps the switch (`WidgetSource<Switch>`) |
 | **`Checkbox`** | `Toggled { now: bool }` | User taps the checkbox (`WidgetSource<Checkbox>`) |
-| **`ProgressBar`** | `ValueChanged { new: f32, old: f32 }` | Interactive scrub changes normalized progress (`0.0..=1.0`) |
+| **`ProgressBar`** | `ValueChanged { new: Fixed, old: Fixed }` | Interactive scrub changes normalized progress (`0..=1`) |
 | **`TabBar`** | `SelectionChanged { new: u8, old: u8 }` | User selects a different tab index |
 | **`TextEditing`** | `Changed { len }`, `SelectionChanged { anchor, cursor }`, `Submitted` | User commits/deletes text, moves caret/selection, or presses Return |
 

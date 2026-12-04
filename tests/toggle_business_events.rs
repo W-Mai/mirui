@@ -126,7 +126,7 @@ mod tests {
             ui! {
                 ProgressBar (width: 100, height: 16) on ValueChanged {
                     let _ = event.old;
-                    PROGRESS_LAST_NEW.store((event.new * 100.0) as i64, Ordering::SeqCst);
+                    PROGRESS_LAST_NEW.store((event.new * Fixed::from_int(100)).to_int().into(), Ordering::SeqCst);
                     PROGRESS_FIRES.fetch_add(1, Ordering::SeqCst);
                 }
             }

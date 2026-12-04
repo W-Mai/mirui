@@ -34,7 +34,7 @@ Note that `App::spawn_root()` uses `FlexDirection::Stack` + `AlignItems::Stretch
 | **`Text`** | `text`, `capacity`, `font_size`, `text_color`, `text_align`, `overflow`, `max_lines`, `paragraph` | Shaped paragraphs, ellipsis truncation, CJK fallback, and `TextPath` curved layout (see [Typography](typography.md)). |
 | **`Icon`** | `path`, `frame` / `size`, `color`, `viewbox`, `scale` | Renders compile-time `path!` vector icons via draw transform with zero per-frame allocation (see [Vector drawing](vector-drawing.md)). |
 | **`Image`** | `ImageSource` (texture token, vector `Path`, or `Handle<Texture>`), `composite`, `radius` | Textures stretch to the widget rect with optional rounded clipping (see [MIRX media assets](mirx-media.md)). |
-| **`ProgressBar`** | `value` (`0.0..=1.0`), `border_radius`, `frame`, theme colors | Smooth animated or direct linear progress indicator. |
+| **`ProgressBar`** | `value: Fixed` (`0..=1`), `border_radius`, `frame`, theme colors | Smooth animated or direct linear progress indicator. |
 | **`Canvas`** | `clear`, `fill_rect`, `fill_rounded_rect`, `stroke_rect`, `fill_circle`, `stroke_circle`, `line`, `arc` | Retained `#![no_std]` 2D drawing surface clipped to widget bounds; reuses its internal op buffer across frames via `clear()` and works identically in native Rust and `mirvm` dynamic modules. |
 
 ```rust,ignore
@@ -89,7 +89,7 @@ ui! {
         ) on ValueChanged {
             state.set_level(event.new);
         }
-        ProgressBar (frame: (Dimension::FULL, 8), value: ${ state.level().to_f32() / 100.0 })
+        ProgressBar (frame: (Dimension::FULL, 8), value: ${ state.level() / Fixed::from_int(100) })
         Button ("Reset") on Tap { state.reset(); }
     }
 };

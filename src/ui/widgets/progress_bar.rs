@@ -7,12 +7,13 @@ use crate::ui::theme::{ColorToken, ThemedColor};
 
 crate::input::event::contract::widget_events! {
     ProgressBar;
-    ValueChanged { new: f32, old: f32 },
+    ValueChanged { new: Fixed, old: Fixed },
 }
 
 #[crate::component]
 pub struct ProgressBar {
-    pub value: f32, // 0.0 ~ 1.0
+    /// Filled fraction in `0..=1`.
+    pub value: Fixed,
     pub track_color: ThemedColor,
     pub fill_color: ThemedColor,
 }
@@ -20,7 +21,7 @@ pub struct ProgressBar {
 impl Default for ProgressBar {
     fn default() -> Self {
         Self {
-            value: 0.0,
+            value: Fixed::ZERO,
             track_color: ThemedColor::Token(ColorToken::SurfaceVariant),
             fill_color: ThemedColor::Token(ColorToken::Primary),
         }
@@ -65,8 +66,8 @@ impl<P, B> ProgressBarBuilder<P, B> {
         self
     }
 
-    pub fn value(mut self, v: f32) -> Self {
-        self.progress_bar.value = v;
+    pub fn value(mut self, value: impl Into<Fixed>) -> Self {
+        self.progress_bar.value = value.into();
         self
     }
 
@@ -112,7 +113,7 @@ fn progress_bar_render(pb: component!(), theme: res!(crate::ui::Theme), paint: p
         radius: paint.style().border_radius,
         opa: 255,
     });
-    let fill_w = Fixed::from_f32(rect.w.to_f32() * pb.value.clamp(0.0, 1.0));
+    let fill_w = rect.w * pb.value.clamp(Fixed::ZERO, Fixed::ONE);
     if fill_w > Fixed::ZERO {
         paint.draw(&DrawCommand::Fill {
             area: Rect {
@@ -131,7 +132,7 @@ fn progress_bar_render(pb: component!(), theme: res!(crate::ui::Theme), paint: p
 }
 
 fn set_progress(bar: &mut ProgressBar, rect: Rect, x: Fixed) -> Option<ValueChanged> {
-    let new = ((x - rect.x).to_f32() / rect.w.to_f32()).clamp(0.0, 1.0);
+    let new = ((x - rect.x) / rect.w).clamp(Fixed::ZERO, Fixed::ONE);
     let old = bar.value;
     bar.value = new;
     (old != new).then_some(ValueChanged { old, new })
@@ -232,8 +233,8 @@ mod tests {
         assert_eq!(
             world.resource::<ValueTrace>().unwrap().0,
             Some(ValueChanged {
-                old: 0.0,
-                new: 0.75
+                old: Fixed::ZERO,
+                new: Fixed::from_ratio(3, 4)
             })
         );
         world.resource_mut::<ValueTrace>().unwrap().0 = None;
@@ -275,7 +276,7 @@ mod tests {
             )
             .unwrap()
         );
-        assert_eq!(world.get::<ProgressBar>(entity).unwrap().value, 1.0);
+        assert_eq!(world.get::<ProgressBar>(entity).unwrap().value, Fixed::ONE);
         assert_eq!(crate::ui::delivery::flush(&mut world).unwrap(), 0);
     }
 }

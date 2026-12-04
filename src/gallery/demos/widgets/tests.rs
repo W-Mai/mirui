@@ -112,7 +112,10 @@ fn slider_progress_sync_reuses_stable_traversal() {
     scheduler.add(slider_to_progress_system::system());
     scheduler.run_all(&mut world).unwrap();
 
-    assert!((world.get::<ProgressBar>(progress).unwrap().value - 0.37).abs() < 0.001);
+    assert_eq!(
+        world.get::<ProgressBar>(progress).unwrap().value,
+        Fixed::from_ratio(37, 100)
+    );
     assert!(world.get::<VisualDirty>(progress).is_some());
 
     world.remove::<VisualDirty>(progress);

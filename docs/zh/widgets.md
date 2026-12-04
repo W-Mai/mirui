@@ -34,7 +34,7 @@
 | **`Text`** | `text`、`capacity`、`font_size`、`text_color`、`text_align`、`overflow`、`max_lines`、`paragraph` | 双向段落整形、省略号截断、CJK 字体回退以及 `TextPath` 曲线排字（详见 [字体栈与曲线排字](typography.md)）。 |
 | **`Icon`** | `path`、`frame` / `size`、`color`、`viewbox`、`scale` | 绘制期直接通过变换矩阵缩放编译期 `path!` 图标，零逐帧分配（详见 [矢量绘制、渐变着色与图标](vector-drawing.md)）。 |
 | **`Image`** | `ImageSource`（纹理标识、矢量 `Path` 或 `Handle<Texture>`）、`composite`、`radius` | 纹理拉伸到控件矩形，支持圆角裁剪（详见 [MIRX 媒体资产与编解码](mirx-media.md)）。 |
-| **`ProgressBar`** | `value`（`0.0..=1.0`）、`border_radius`、`frame`、主题配色 | 线性进度指示条，支持绑定状态或补间动画驱动。 |
+| **`ProgressBar`** | `value: Fixed`（`0..=1`）、`border_radius`、`frame`、主题配色 | 线性进度指示条，支持绑定状态或补间动画驱动。 |
 | **`Canvas`** | `clear`、`fill_rect`、`fill_rounded_rect`、`stroke_rect`、`fill_circle`、`stroke_circle`、`line`、`arc` | 保留式 `#![no_std]` 2D 绘图画布，自动裁剪到控件边界并遵循 `WidgetTransform`；通过 `clear()` 复用内部操作缓冲实现稳态零分配，原生 Rust 与 `mirvm` 动态模块使用同一套 API。 |
 
 ```rust,ignore
@@ -89,7 +89,7 @@ ui! {
         ) on ValueChanged {
             state.set_level(event.new);
         }
-        ProgressBar (frame: (Dimension::FULL, 8), value: ${ state.level().to_f32() / 100.0 })
+        ProgressBar (frame: (Dimension::FULL, 8), value: ${ state.level() / Fixed::from_int(100) })
         Button ("Reset") on Tap { state.reset(); }
     }
 };

@@ -1,4 +1,5 @@
 use super::state::{FormProgress, FormSlider};
+use crate::types::Fixed;
 use crate::ui::property::prop;
 use crate::ui::widgets::{ProgressBar, Slider};
 
@@ -11,10 +12,10 @@ pub fn slider_to_progress_system(
     let value = sliders
         .into_iter()
         .next()
-        .map(|(_, slider)| slider.value.to_f32() / 100.0);
+        .map(|(_, slider)| slider.value / Fixed::from_int(100));
     let Some(v) = value else { return };
     for (entity, pb) in progress_bars {
-        if (pb.value - v).abs() > 0.001 {
+        if pb.value != v {
             commands.set::<prop::ProgressValue>(entity, v);
         }
     }

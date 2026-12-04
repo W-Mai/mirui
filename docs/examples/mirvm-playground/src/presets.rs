@@ -1305,7 +1305,7 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                     ProgressBar (
                         width: Dimension::FULL,
                         height: 8,
-                        value: ${ state.level().to_f32() / 100.0 }
+                        value: ${ state.level() / Fixed::from_int(100) }
                     )
                 }
                 Row (

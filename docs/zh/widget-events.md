@@ -304,7 +304,7 @@ fn checkbox_input() {}
 | **`Slider`** | `ValueChanged { new, old }`、`DragStarted`、`DragEnded`、`DragCancelled` | 用户拖动或点击滑轨时触发；中途取消会保留最后一次有效值且不再发送 `DragEnded` |
 | **`Switch`** | `Toggled { now: bool }` | 用户点击切换开关时触发（受 `WidgetSource<Switch>` 约束） |
 | **`Checkbox`** | `Toggled { now: bool }` | 用户点击复选框时触发（受 `WidgetSource<Checkbox>` 约束） |
-| **`ProgressBar`** | `ValueChanged { new: f32, old: f32 }` | 交互式拖动改变归一化进度（`0.0..=1.0`）时触发 |
+| **`ProgressBar`** | `ValueChanged { new: Fixed, old: Fixed }` | 交互式拖动改变归一化进度（`0..=1`）时触发 |
 | **`TabBar`** | `SelectionChanged { new: u8, old: u8 }` | 用户切换到不同标签页下标时触发 |
 | **`TextEditing`** | `Changed { len }`、`SelectionChanged { anchor, cursor }`、`Submitted` | 用户输入/删除文本、移动光标/选区或按下回车键提交时触发 |
 

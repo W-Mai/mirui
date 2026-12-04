@@ -34,7 +34,7 @@ fn compact_widgets_fit_and_render_at_native_size() {
     assert_eq!(shell_rect.h.to_int(), 128);
     assert_eq!(
         app.world.get::<ProgressBar>(progress).unwrap().value,
-        Fixed::from_ratio(62, 100).to_f32(),
+        Fixed::from_ratio(62, 100),
     );
     assert!(
         app.backend
@@ -78,7 +78,7 @@ fn compact_progress_tracks_slider_events_without_polling() {
     );
     assert_eq!(
         app.world.get::<ProgressBar>(progress).unwrap().value,
-        app.world.get::<Slider>(slider).unwrap().ratio().to_f32(),
+        app.world.get::<Slider>(slider).unwrap().ratio(),
     );
 }
 
