@@ -425,6 +425,19 @@ mod tests {
     }
 
     #[test]
+    fn component_style_fields_have_a_widget_property() {
+        for widget in widget::BUILTIN_WIDGETS {
+            for field in widget.component_style_fields {
+                assert!(
+                    prop::widget_prop(widget.name, field).is_some(),
+                    "`{}` declares the style field `{field}` without a property",
+                    widget.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn style_field_ids_fit_in_mask_and_are_unique() {
         let mut seen = style::StyleFieldMask::EMPTY;
         for field in style::STYLE_FIELDS {

@@ -322,7 +322,8 @@ pub(super) fn parse_format_spec_flags(fmt_part: &str) -> Result<(u8, u8), Compil
 pub(super) fn expected_ty_for_value_kind(kind: PropValueKind) -> ExprTy {
     match kind {
         PropValueKind::Bool => ExprTy::Bool,
-        PropValueKind::U16
+        PropValueKind::U8
+        | PropValueKind::U16
         | PropValueKind::U32
         | PropValueKind::U64
         | PropValueKind::FlexDirection => ExprTy::U32,
@@ -341,11 +342,14 @@ pub(super) fn coerce_const_for_value_kind(kind: PropValueKind, val: Val) -> Val 
             .as_i32()
             .map(|i| Val::fixed(Fixed::from_int(i)))
             .unwrap_or(val),
-        PropValueKind::U16 | PropValueKind::U32 | PropValueKind::U64 | PropValueKind::FontSize => {
-            val.as_i32()
-                .map(|i| Val::u32(i.max(0) as u32))
-                .unwrap_or(val)
-        }
+        PropValueKind::U8
+        | PropValueKind::U16
+        | PropValueKind::U32
+        | PropValueKind::U64
+        | PropValueKind::FontSize => val
+            .as_i32()
+            .map(|i| Val::u32(i.max(0) as u32))
+            .unwrap_or(val),
         _ => val,
     }
 }

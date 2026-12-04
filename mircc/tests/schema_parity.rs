@@ -43,7 +43,7 @@ fn source_and_schema_are_in_sync() {
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x522d_5924_af88_7793
+        0xdc48_7dec_3cd4_c02b
     );
 }
 

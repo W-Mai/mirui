@@ -9,7 +9,7 @@ use mirui::types::Fixed;
 use mirui_schema::event::{EventId, event_by_id};
 use mirui_schema::extension::ExtensionWidgetDesc;
 use mirui_schema::layout::{AlignItems, FlexWrap, JustifyContent, Position};
-use mirui_schema::prop::{PropId, PropValueKind, style_prop};
+use mirui_schema::prop::{PropId, PropValueKind, prop_by_id, style_prop};
 use mirui_schema::style::StyleFieldId;
 use mirui_schema::widget::{RESERVED_LAYOUT_NAMES, WidgetDescriptor, WidgetId, widget_by_id};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, Inst, Op};
@@ -1255,18 +1255,16 @@ impl Lowerer {
             Class::Responsive(prop, layout) => {
                 self.lower_responsive_attr(name, prop.id, layout, env, ops)?;
             }
-            Class::ComponentSetter => {
-                self.lower_named_attr(authored, target, true, env, ops)?;
-            }
             // The VM has these only as far as the widget declares a property.
-            Class::BoundField
+            Class::ComponentSetter
+            | Class::BoundField
             | Class::Property(_)
             | Class::TextPath
             | Class::Image
             | Class::LayoutText
             | Class::Field
             | Class::Unknown => {
-                self.lower_named_attr(authored, target, false, env, ops)?;
+                self.lower_named_attr(authored, target, env, ops)?;
             }
         }
         Ok(())
@@ -1277,7 +1275,6 @@ impl Lowerer {
         &mut self,
         authored: &Authored<'_>,
         target: &AttrTarget<'_>,
-        setter: bool,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
@@ -1285,9 +1282,8 @@ impl Lowerer {
         let name = authored.name.as_str();
         let expr = authored.value;
         let reactive = authored.binding == Binding::Reactive;
-        // `ui!` assigns a bare float literal to the field without `Into`.
+        // No field or builder method `ui!` writes takes a bare float literal.
         if !reactive
-            && !setter
             && matches!(
                 expr,
                 Expr::Lit(syn::ExprLit {
@@ -1359,6 +1355,18 @@ impl Lowerer {
                     const_idx: c,
                 });
             } else if let Ok(ConstValue::Scalar(val, _)) = self.eval_const_expr(expr) {
+                // The native parameter is a `u8`, which rejects other values.
+                if prop_by_id(pid).is_some_and(|prop| prop.value_kind == PropValueKind::U8)
+                    && val
+                        .as_u32()
+                        .ok()
+                        .and_then(|v| u8::try_from(v).ok())
+                        .is_none()
+                {
+                    return Err(CompileError::Unsupported {
+                        detail: format!("`{name}` requires an integer from 0 to 255"),
+                    });
+                }
                 let val = coerce_const_for_prop(pid, val);
                 let c = self.builder.add_const(val);
                 ops.push(BlueprintOp::SetConstProp {

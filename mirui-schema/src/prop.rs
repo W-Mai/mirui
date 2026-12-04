@@ -64,11 +64,11 @@ impl PropDescriptor {
 use PropertyEffectRole::{Display, Maintenance, Ordinary};
 
 macro_rules! prop_table {
-    ($($id:ident => { $($fields:tt)* }),+ $(,)?) => {
+    ($($(#[$meta:meta])* $id:ident => { $($fields:tt)* }),+ $(,)?) => {
         #[repr(u16)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum PropId {
-            $($id),+
+            $($(#[$meta])* $id),+
         }
 
         impl PropId {
@@ -614,6 +614,42 @@ prop_table! {
         value_kind: PropValueKind::U32,
         effect_role: Display,
         supports_reactive: true,
+        supports_responsive: false,
+    },
+    #[doc(hidden)]
+    TextInputLines => {
+        attr_name: "lines",
+        widgets: &["TextInput"],
+        value_kind: PropValueKind::U8,
+        effect_role: Display,
+        supports_reactive: false,
+        supports_responsive: false,
+    },
+    #[doc(hidden)]
+    TextInputPlaceholderColor => {
+        attr_name: "placeholder_color",
+        widgets: &["TextInput"],
+        value_kind: PropValueKind::ThemedColor,
+        effect_role: Display,
+        supports_reactive: false,
+        supports_responsive: false,
+    },
+    #[doc(hidden)]
+    TextInputCursorColor => {
+        attr_name: "cursor_color",
+        widgets: &["TextInput"],
+        value_kind: PropValueKind::ThemedColor,
+        effect_role: Display,
+        supports_reactive: false,
+        supports_responsive: false,
+    },
+    #[doc(hidden)]
+    TextInputFocusBorderColor => {
+        attr_name: "focus_border_color",
+        widgets: &["TextInput"],
+        value_kind: PropValueKind::ThemedColor,
+        effect_role: Display,
+        supports_reactive: false,
         supports_responsive: false,
     },
 }

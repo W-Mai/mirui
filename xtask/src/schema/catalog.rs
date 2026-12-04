@@ -177,6 +177,22 @@ pub(super) const PROPS_OUTSIDE_PROP_MODULE: &[(&str, &str)] = &[
         "PageTransition",
         "Native navigation configuration applied by apply_page_transition.",
     ),
+    (
+        "TextInputCursorColor",
+        "A TextInput style field applied when a dynamic module builds the widget.",
+    ),
+    (
+        "TextInputFocusBorderColor",
+        "A TextInput style field applied when a dynamic module builds the widget.",
+    ),
+    (
+        "TextInputLines",
+        "A TextInput style field applied when a dynamic module builds the widget.",
+    ),
+    (
+        "TextInputPlaceholderColor",
+        "A TextInput style field applied when a dynamic module builds the widget.",
+    ),
 ];
 
 // `ui!` writes these route-generic fields without a `prop` type.

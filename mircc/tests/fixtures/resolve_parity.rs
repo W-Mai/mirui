@@ -4,7 +4,7 @@ use mirui::input::event::scroll::ScrollConfig;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::layout::{FlexDirection, Position};
-use mirui::ui::widgets::{Button, Checkbox, ProgressBar, Slider, Switch, TabBar, Text};
+use mirui::ui::widgets::{Button, Checkbox, ProgressBar, Slider, Switch, TabBar, Text, TextInput};
 
 const THICK: StylePreset = style!(border_width: 4);
 
@@ -15,6 +15,16 @@ pub fn setup(app: &mut Setup<'_>) {
             .class("relative", style!(position: Position::Flex))
             .class("thick", style!(border_width: 5)),
     );
+}
+
+const ROWS: u8 = 5;
+const TINT: Color = Color::rgb(14, 0, 0);
+
+#[compose]
+fn input_from(rows: u8, tint: Color) -> Entity {
+    ui! {
+        TextInput (id: "input_params", lines: rows, cursor_color: tint, focus_border_color: tint)
+    }
 }
 
 #[compose(export)]
@@ -50,6 +60,17 @@ pub fn panel() -> Entity {
             View (id: "bordered_preset", border_color: Color::rgb(1, 2, 3), style: THICK) {}
             View (id: "moved", translate: (3, 4), scale: 2, rotate: 5) {}
             View (id: "shorthands", frame: 9, gap: 6, opacity: 128) {}
+            TextInput (id: "input_default")
+            TextInput (
+                id: "input_styled",
+                lines: 3,
+                placeholder_color: ColorToken::Primary,
+                cursor_color: Color::rgb(12, 0, 0),
+                focus_border_color: Color::rgb(13, 0, 0),
+            )
+            TextInput (id: "input_zero_lines", lines: 0)
+            TextInput (id: "input_const_lines", lines: ROWS)
+            input_from(4, TINT)
             Text (id: "caption", "caption", max_lines: 2, line_height: 14, capacity: 12)
             Button (
                 id: "key",

@@ -1,17 +1,23 @@
 error: duplicate `id` attribute
- --> tests/ui/duplicate_widget_attributes.rs:8:32
+ --> tests/ui/duplicate_widget_attributes.rs:9:32
   |
-8 |             View (id: "first", id: "second")
+9 |             View (id: "first", id: "second")
   |                                ^^
 
 error: duplicate `paragraph` attribute
- --> tests/ui/duplicate_widget_attributes.rs:9:58
-  |
-9 |             Text ("a", paragraph: ParagraphStyle::new(), paragraph: ParagraphStyle::label())
-  |                                                          ^^^^^^^^^
+  --> tests/ui/duplicate_widget_attributes.rs:10:58
+   |
+10 |             Text ("a", paragraph: ParagraphStyle::new(), paragraph: ParagraphStyle::label())
+   |                                                          ^^^^^^^^^
 
 error: duplicate `paragraph` attribute
-  --> tests/ui/duplicate_widget_attributes.rs:10:60
+  --> tests/ui/duplicate_widget_attributes.rs:11:60
    |
-10 |             Button ("a", paragraph: ParagraphStyle::new(), paragraph: ParagraphStyle::label())
+11 |             Button ("a", paragraph: ParagraphStyle::new(), paragraph: ParagraphStyle::label())
    |                                                            ^^^^^^^^^
+
+error: `lines` does not support reactive `$` binding
+  --> tests/ui/duplicate_widget_attributes.rs:12:24
+   |
+12 |             TextInput (lines: ${ lines.get() })
+   |                        ^^^^^

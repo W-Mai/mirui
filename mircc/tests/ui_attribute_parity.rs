@@ -299,3 +299,67 @@ fn id_and_paragraph_are_written_once() {
         rejected(&module(body), diagnostic);
     }
 }
+
+#[test]
+fn text_input_style_fields_reject_what_native_builds_reject() {
+    for (body, diagnostic) in [
+        (
+            "TextInput (lines: ${ 2 })",
+            "`lines` does not support reactive `$` binding",
+        ),
+        (
+            "TextInput (cursor_color: ${ ColorToken::Primary })",
+            "`cursor_color` does not support reactive `$` binding",
+        ),
+        (
+            "TextInput (lines: @width { 2 })",
+            "`lines` does not support layout-responsive `@` binding",
+        ),
+        (
+            "TextInput (lines: 256)",
+            "`lines` requires an integer from 0 to 255",
+        ),
+        (
+            "TextInput (lines: -1)",
+            "`lines` requires an integer from 0 to 255",
+        ),
+        ("TextInput (lines: 2.0)", "floating-point literal"),
+        ("TextInput (cursor_color: 1.5)", "floating-point literal"),
+    ] {
+        rejected(&module(body), diagnostic);
+    }
+}
+
+/// Each field in a widget's schema style field list changes the component a
+/// dynamic module builds. A new entry needs a sample and a reader here.
+#[test]
+fn every_component_style_field_reaches_its_component() {
+    use mirui::ui::widgets::TextInput;
+
+    for widget in mirui_schema::widget::BUILTIN_WIDGETS {
+        for field in widget.component_style_fields {
+            let (value, read): (&str, fn(&TextInput) -> String) = match (widget.name, *field) {
+                ("TextInput", "lines") => ("7", |input| input.lines.to_string()),
+                ("TextInput", "placeholder_color") => ("Color::rgb(1, 2, 3)", |input| {
+                    format!("{:?}", input.placeholder_color)
+                }),
+                ("TextInput", "cursor_color") => ("Color::rgb(1, 2, 3)", |input| {
+                    format!("{:?}", input.cursor_color)
+                }),
+                ("TextInput", "focus_border_color") => ("Color::rgb(1, 2, 3)", |input| {
+                    format!("{:?}", input.focus_border_color)
+                }),
+                other => panic!("no dynamic module check for {other:?}"),
+            };
+            let app = mount(&module(&format!(
+                "{} (id: \"target\", {field}: {value})",
+                widget.name
+            )));
+            let built = app
+                .world
+                .get::<TextInput>(entity(&app.world, "target"))
+                .unwrap();
+            assert_ne!(read(built), read(&TextInput::new()), "{field}");
+        }
+    }
+}

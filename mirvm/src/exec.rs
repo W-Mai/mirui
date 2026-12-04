@@ -2062,7 +2062,7 @@ pub(crate) fn apply_val_to_prop(
                 string_slots,
             )?),
             PropValueKind::Bool => DynamicPropValue::Bool(val.as_bool()?),
-            PropValueKind::U32 => DynamicPropValue::U32(val.as_u32()?),
+            PropValueKind::U8 | PropValueKind::U32 => DynamicPropValue::U32(val.as_u32()?),
             PropValueKind::Fixed => DynamicPropValue::Fixed(val.as_fixed()?),
             PropValueKind::Dimension => DynamicPropValue::Dimension(val.as_dimension()?),
             PropValueKind::ThemedColor | PropValueKind::OptionalThemedColor => {

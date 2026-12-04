@@ -7,7 +7,7 @@ use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::layout::{FlexDirection, Position};
 use mirui::ui::widgets::{
-    Button, Checkbox, ProgressBar, Slider, Switch, TabBar, Text, WidgetTransform,
+    Button, Checkbox, ProgressBar, Slider, Switch, TabBar, Text, TextInput, WidgetTransform,
 };
 use mirui::ui::{IgnoreHitTest, Style};
 use mirvm::{MirvmAppExt, Module, VmRuntime};
@@ -82,6 +82,26 @@ fn text_and_button(world: &World) -> String {
     )
 }
 
+fn text_inputs(world: &World) -> Vec<String> {
+    [
+        "input_default",
+        "input_styled",
+        "input_zero_lines",
+        "input_const_lines",
+        "input_params",
+    ]
+    .map(|name| {
+        let input = world
+            .get::<TextInput>(world.find_by_id(name).unwrap())
+            .unwrap();
+        format!(
+            "{name}: {} {:?} {:?} {:?}",
+            input.lines, input.placeholder_color, input.cursor_color, input.focus_border_color
+        )
+    })
+    .to_vec()
+}
+
 fn properties(world: &World) -> String {
     let widget = |name| world.find_by_id(name).unwrap();
     let slider = world.get::<Slider>(widget("slider")).unwrap();
@@ -142,6 +162,7 @@ fn widgets_start_in_the_same_state_in_both_builds() {
     }
     assert_eq!(properties(&vm.world), properties(&aot.world));
     assert_eq!(text_and_button(&vm.world), text_and_button(&aot.world));
+    assert_eq!(text_inputs(&vm.world), text_inputs(&aot.world));
 
     let widget = |name| aot.world.find_by_id(name).unwrap();
     let style = |name| aot.world.get::<Style>(widget(name)).unwrap();

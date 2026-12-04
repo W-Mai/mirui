@@ -540,16 +540,21 @@ fn classify<'a>(
     // Comes before the static `text` routes, or a bound `text` would be frozen
     // as static content.
     if binding == Binding::Reactive {
-        let prop = reactive_prop(widget, name);
-        if component && ((name == "text" && !shows_text) || prop.is_none()) {
-            return Ok(Class::BoundField);
-        }
-        return prop.map(Class::Bound).ok_or_else(|| {
+        let unsupported = || {
             syn::Error::new(
                 span,
                 format!("`{name}` does not support reactive `$` binding"),
             )
-        });
+        };
+        // A component style field is set once, when the component is built.
+        if is_component_style_field(widget, name) {
+            return Err(unsupported());
+        }
+        let prop = reactive_prop(widget, name);
+        if component && ((name == "text" && !shows_text) || prop.is_none()) {
+            return Ok(Class::BoundField);
+        }
+        return prop.map(Class::Bound).ok_or_else(unsupported);
     }
     if shows_text {
         match name {
@@ -740,6 +745,11 @@ mod tests {
                 "duplicate `overflow` attribute",
             ),
             ("Text", quote!(other: 1), "Text has no attribute `other`"),
+            (
+                "TextInput",
+                quote!(lines: ${ n }),
+                "`lines` does not support reactive `$` binding",
+            ),
         ] {
             plan(widget, attrs, |plan| {
                 assert_eq!(plan.errors.len(), 1);

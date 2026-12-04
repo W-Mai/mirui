@@ -1561,6 +1561,78 @@ pub mod schema_dispatch {
         Ok(PropertyChange::Visual)
     }
 
+    /// Writes one `TextInput` style field.
+    fn set_text_input<T: PartialEq>(
+        world: &mut World,
+        entity: Entity,
+        value: T,
+        field: fn(&mut crate::ui::widgets::TextInput) -> &mut T,
+    ) -> PropertyChange {
+        let Some(input) = world.get_mut::<crate::ui::widgets::TextInput>(entity) else {
+            return PropertyChange::Unchanged;
+        };
+        let slot = field(input);
+        if *slot == value {
+            return PropertyChange::Unchanged;
+        }
+        *slot = value;
+        super::invalidate_for_change(world, entity, PropertyChange::Visual);
+        PropertyChange::Visual
+    }
+
+    fn apply_text_input_lines(
+        world: &mut World,
+        entity: Entity,
+        value: DynamicPropValue<'_>,
+    ) -> Result<PropertyChange, PropDispatchError> {
+        let DynamicPropValue::U32(raw) = value else {
+            return Err(PropDispatchError::TypeMismatch {
+                prop: PropId::TextInputLines,
+            });
+        };
+        // The builder method holds the lower limit.
+        let lines = crate::ui::widgets::TextInput::new()
+            .with_lines(narrow_u8(raw))
+            .lines;
+        Ok(set_text_input(world, entity, lines, |input| {
+            &mut input.lines
+        }))
+    }
+
+    macro_rules! text_input_color_fn {
+        ($fn_name:ident, $prop_id:ident, $field:ident) => {
+            fn $fn_name(
+                world: &mut World,
+                entity: Entity,
+                value: DynamicPropValue<'_>,
+            ) -> Result<PropertyChange, PropDispatchError> {
+                let DynamicPropValue::ThemedColor(color) = value else {
+                    return Err(PropDispatchError::TypeMismatch {
+                        prop: PropId::$prop_id,
+                    });
+                };
+                Ok(set_text_input(world, entity, color, |input| {
+                    &mut input.$field
+                }))
+            }
+        };
+    }
+    text_input_color_fn!(
+        apply_text_input_placeholder_color,
+        TextInputPlaceholderColor,
+        placeholder_color
+    );
+    text_input_color_fn!(
+        apply_text_input_cursor_color,
+        TextInputCursorColor,
+        cursor_color
+    );
+    text_input_color_fn!(
+        apply_text_input_focus_border_color,
+        TextInputFocusBorderColor,
+        focus_border_color
+    );
+
     prop_fn!(apply_origin, Origin, prop::Origin, Origin);
 
     fn narrow_u8(raw: u32) -> u8 {
@@ -1743,6 +1815,10 @@ pub mod schema_dispatch {
         apply_switch_on_color,
         apply_icon_path,
         apply_image_composite_mode,
+        apply_text_input_lines,
+        apply_text_input_placeholder_color,
+        apply_text_input_cursor_color,
+        apply_text_input_focus_border_color,
     ];
 
     /// Dispatch a dynamic property write through the constant `APPLY_PROP` jump table.
