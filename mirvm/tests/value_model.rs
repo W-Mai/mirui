@@ -583,6 +583,106 @@ fn value_stack_and_call_depth_are_host_limits() {
     assert_eq!(error, VmError::CallDepthExceeded);
 }
 
+/// `fn down(n) -> i32 { if n == 0 { 0 } else { down(n - 1) + 1 } }`, as
+/// function 0 through `CallN` and as function 1 through `CallIndirect`.
+fn recursion_module() -> ModuleBuilder {
+    let mut b = ModuleBuilder::new();
+    let direct = b.add_function_slots(
+        "down",
+        FunctionFlags::NONE,
+        slots(1, 1, 1, 4),
+        vec![
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::PushSmallI32, 0, 0),
+            cmp(CmpOp::Eq, NumKind::I32),
+            Inst::new(Op::JumpIfTrue, 0, 11),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            arith(ArithOp::Sub, NumKind::I32),
+            Inst::new(Op::CallN, 0, 0),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            arith(ArithOp::Add, NumKind::I32),
+            Inst::op(Op::Ret),
+            Inst::new(Op::PushSmallI32, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let indirect = b.add_function_slots(
+        "down_indirect",
+        FunctionFlags::NONE,
+        slots(1, 1, 1, 4),
+        vec![
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::PushSmallI32, 0, 0),
+            cmp(CmpOp::Eq, NumKind::I32),
+            Inst::new(Op::JumpIfTrue, 0, 12),
+            Inst::new(Op::PushFn, 0, 1),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            arith(ArithOp::Sub, NumKind::I32),
+            Inst::new(Op::CallIndirect, 1, 1),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            arith(ArithOp::Add, NumKind::I32),
+            Inst::op(Op::Ret),
+            Inst::new(Op::PushSmallI32, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    assert_eq!((direct, indirect), (0, 1));
+    b
+}
+
+/// Bytecode calls run in the dispatch loop rather than recursing natively:
+/// the deepest recursion the limits allow fits in a 64 KiB thread even in a
+/// debug build, at the default depth and at a depth of 1000, without
+/// allocating once warm.
+#[test]
+fn max_depth_bytecode_recursion_runs_on_a_small_native_stack() {
+    let run = || {
+        let mut app = App::headless(64, 64);
+        app.world.insert_resource(VmRuntime::new());
+        let module =
+            VmRuntime::load_mrvm(&mut app.world, Rc::from(recursion_module().encode())).unwrap();
+        let mut out = [Val::UNIT];
+        for depth in [usize::from(VmLimits::default().max_call_depth), 1000] {
+            app.world
+                .resource_mut::<VmRuntime>()
+                .unwrap()
+                .set_vm_limits(VmLimits {
+                    max_call_depth: depth as u16,
+                    value_stack_slots: 8 * 1024,
+                    fuel_per_callback: 1 << 20,
+                    ..VmLimits::default()
+                });
+            let deepest = depth as i32 - 1;
+            for f in [0, 1] {
+                call(&mut app.world, module, f, &[Val::i32(deepest)], &mut out).unwrap();
+                assert_eq!(out[0], Val::i32(deepest));
+                let (result, allocs) = count_allocs(|| {
+                    call(&mut app.world, module, f, &[Val::i32(deepest)], &mut out)
+                });
+                result.unwrap();
+                assert_eq!((out[0], allocs), (Val::i32(deepest), 0));
+                let error = call(
+                    &mut app.world,
+                    module,
+                    f,
+                    &[Val::i32(deepest + 1)],
+                    &mut out,
+                )
+                .unwrap_err();
+                assert_eq!(error, VmError::CallDepthExceeded);
+            }
+        }
+    };
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 #[test]
 fn scoped_strings_are_released_on_return_unless_moved_out() {
     let mut b = ModuleBuilder::new();

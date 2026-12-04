@@ -566,6 +566,15 @@ pub struct VmRuntime {
     /// The event an event-handler callback is dispatching, for native calls;
     /// set only while that handler runs.
     pub(crate) current_event: Option<*const dyn core::any::Any>,
+    /// Callers suspended by bytecode calls of every running dispatch loop,
+    /// innermost last; capacity `max_call_depth`.
+    pub(crate) call_stack: Vec<crate::exec::CallRecord>,
+    /// Animation overrides the running functions entered, innermost last.
+    pub(crate) anim_guards: Vec<mirui::core::reactive::TransitionOverrideGuard>,
+    /// Depth a call entering the VM from inside a running dispatch loop
+    /// starts at, so native and host re-entry counts toward
+    /// [`VmLimits::max_call_depth`]; 0 when no loop runs.
+    pub(crate) reentry_depth: usize,
 }
 
 /// Host-configurable execution limits.
@@ -1264,6 +1273,9 @@ impl VmRuntime {
             native_links: Vec::new(),
             native_handles: crate::handles::VmHandles::default(),
             current_event: None,
+            call_stack: Vec::new(),
+            anim_guards: Vec::new(),
+            reentry_depth: 0,
             next_module_id: 1,
             next_mount_id: 1,
             next_asset_revision: 1,

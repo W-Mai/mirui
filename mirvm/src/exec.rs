@@ -17,7 +17,9 @@ use mirui_schema::prop::{BUILTIN_PROPS, PropId, PropValueKind};
 use mirui_schema::api::Caps;
 
 use crate::error::{TrapCode, TrapInfo, VmError};
-use crate::format::{DocumentOpKind, FormatPart, FunctionFlags, Inst, ModuleView, Op};
+use crate::format::{
+    DocumentOpKind, FormatPart, FunctionFlags, FunctionHeader, Inst, ModuleView, Op,
+};
 use crate::model::ModelSlotId;
 use crate::native::NativeCx;
 use crate::num::{ArithOp, CmpOp, Num, NumFault, NumKind, UnaryOp};
@@ -78,6 +80,7 @@ fn query_matches(
 }
 
 impl QueryCursor {
+    #[inline(never)]
     fn next(
         &mut self,
         world: &World,
@@ -107,6 +110,7 @@ impl QueryCursor {
 
 /// A function's window on the runtime value stack: `local_slots` locals
 /// followed by `max_stack` operand slots. All indices are absolute.
+#[derive(Clone, Copy)]
 struct Frame {
     base: usize,
     stack_base: usize,
@@ -115,6 +119,13 @@ struct Frame {
 }
 
 impl Frame {
+    const EMPTY: Self = Self {
+        base: 0,
+        stack_base: 0,
+        sp: 0,
+        limit: 0,
+    };
+
     #[inline(always)]
     fn push(&mut self, slots: &mut [Val], val: Val) -> Result<(), VmError> {
         if self.sp >= self.limit {
@@ -201,17 +212,7 @@ pub(crate) fn exec_function(
     fuel: &mut u32,
     depth: usize,
 ) -> Result<Val, VmError> {
-    let (base, count) = call_frame(
-        rt,
-        world,
-        module_id,
-        fn_idx,
-        Args::Slice(args),
-        ctx,
-        fuel,
-        depth,
-        false,
-    )?;
+    let (base, count) = call_frame(rt, world, module_id, fn_idx, args, ctx, fuel, depth)?;
     Ok(if count > 0 {
         rt.vstack[base]
     } else {
@@ -233,23 +234,58 @@ pub(crate) fn exec_function_slots(
     fuel: &mut u32,
     depth: usize,
 ) -> Result<usize, VmError> {
-    let (base, count) = call_frame(
-        rt,
-        world,
-        module_id,
-        fn_idx,
-        Args::Slice(args),
-        ctx,
-        fuel,
-        depth,
-        false,
-    )?;
+    let (base, count) = call_frame(rt, world, module_id, fn_idx, args, ctx, fuel, depth)?;
     let copied = count.min(out.len());
     out[..copied].copy_from_slice(&rt.vstack[base..base + copied]);
     Ok(count)
 }
 
-/// Push a frame, run it, and pop it. On success the result slots sit at
+/// The function a dispatch loop is running.
+#[derive(Clone, Copy)]
+struct Activation {
+    fn_idx: u16,
+    /// Index of the next instruction.
+    pc: usize,
+    frame: Frame,
+    depth: usize,
+    /// First query cursor of this function.
+    cursor_base: usize,
+    /// First animation override this function entered.
+    override_base: usize,
+}
+
+/// Where a caller takes its callee's result slots.
+#[derive(Clone, Copy)]
+enum ResultsTo {
+    /// Push the first slot, or `Unit` when there is none (`Call`).
+    First,
+    /// Copy every slot to this value-stack index (`CallN`, `CallIndirect`).
+    Slots(usize),
+}
+
+/// How the dispatch loop leaves the running function.
+enum Exit {
+    /// Call `callee` with the `argc` argument slots at `start`.
+    Call(u16, usize, usize, ResultsTo),
+    /// Return the result slots at the frame base.
+    Return(usize),
+}
+
+/// A caller suspended in [`VmRuntime::call_stack`] while its bytecode callee
+/// runs in the same dispatch loop.
+#[derive(Clone, Copy)]
+pub(crate) struct CallRecord {
+    caller: Activation,
+    caller_scoped: bool,
+    /// Start of the callee's entries in the string scope.
+    string_base: usize,
+    results: ResultsTo,
+}
+
+/// Run a function to completion. Bytecode calls inside it run in the same
+/// loop, so they take no native stack; a call the runtime makes on behalf of
+/// bytecode (a mount, a host bridge) enters here again and continues the
+/// running depth. On success the result slots sit at
 /// `rt.vstack[base..base + count]`, just above the value-stack top, until the
 /// next call overwrites them.
 #[allow(clippy::too_many_arguments)]
@@ -258,38 +294,50 @@ fn call_frame(
     world: &mut World,
     module_id: ModuleId,
     fn_idx: u16,
-    args: Args<'_>,
+    args: &[Val],
     ctx: ExecContext,
     fuel: &mut u32,
     depth: usize,
-    parent_scoped: bool,
 ) -> Result<(usize, usize), VmError> {
-    if depth >= usize::from(rt.vm_limits.max_call_depth) {
+    let depth = depth.max(rt.reentry_depth);
+    let max_depth = usize::from(rt.vm_limits.max_call_depth);
+    if depth >= max_depth {
         return Err(VmError::CallDepthExceeded);
     }
     rt.ensure_value_stack();
+    if rt.call_stack.capacity() < max_depth {
+        rt.call_stack.reserve_exact(max_depth - rt.call_stack.len());
+    }
     let cursor_base = rt.query_cursors.len();
     let saved_top = rt.vstack_top;
     let string_base = rt.string_scope.len();
-    let result = exec_function_inner(
-        rt,
-        world,
-        module_id,
+    let record_base = rt.call_stack.len();
+    let override_base = rt.anim_guards.len();
+    let saved_reentry = rt.reentry_depth;
+    let entry = Activation {
         fn_idx,
-        args,
-        ctx,
-        fuel,
+        pc: 0,
+        frame: Frame::EMPTY,
         depth,
         cursor_base,
-    );
+        override_base,
+    };
+    let result = interpret(rt, world, module_id, entry, args, ctx, fuel, record_base);
+    rt.reentry_depth = saved_reentry;
+    // A failure leaves the callees it unwound on the call stack.
+    while rt.call_stack.len() > record_base {
+        if let Some(record) = rt.call_stack.pop() {
+            rt.close_string_scope(record.string_base, false, &(0..0));
+        }
+    }
+    rt.anim_guards.truncate(override_base);
     rt.query_cursors.truncate(cursor_base);
     rt.vstack_top = saved_top;
     match result {
         Ok((count, scoped)) => {
             let base = saved_top;
-            let returns_strings = scoped || parent_scoped;
-            if returns_strings {
-                rt.close_string_scope(string_base, parent_scoped, &(base..base + count));
+            if scoped {
+                rt.close_string_scope(string_base, false, &(base..base + count));
             }
             Ok((base, count))
         }
@@ -301,6 +349,45 @@ fn call_frame(
             Err(error)
         }
     }
+}
+
+/// Claim `fn_idx`'s window above the value-stack top and copy its arguments
+/// into the first locals.
+fn enter_frame(
+    rt: &mut VmRuntime,
+    view: ModuleView<'_>,
+    module_id: ModuleId,
+    fn_idx: u16,
+    args: Args<'_>,
+) -> Result<Frame, VmError> {
+    let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
+    view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
+    let base = rt.vstack_top;
+    let local_slots = usize::from(hdr.local_slots);
+    let limit = base + local_slots + usize::from(hdr.max_stack);
+    let window_end = limit.max(base + usize::from(hdr.ret_slots));
+    if window_end > rt.vstack.len() {
+        return Err(trap_error(
+            module_id.0,
+            fn_idx,
+            0,
+            TrapCode::StackExhausted,
+            None,
+        ));
+    }
+    rt.vstack_top = window_end;
+    rt.vstack[base..base + local_slots].fill(Val::UNIT);
+    let copied = args.len().min(local_slots);
+    match args {
+        Args::Slice(args) => rt.vstack[base..base + copied].copy_from_slice(&args[..copied]),
+        Args::Stack(start, _) => rt.vstack.copy_within(start..start + copied, base),
+    }
+    Ok(Frame {
+        base,
+        stack_base: base + local_slots,
+        sp: base + local_slots,
+        limit,
+    })
 }
 
 /// Builds a trap outside the interpreter loop, so its many trap sites stay
@@ -323,59 +410,485 @@ fn trap_error(
     }))
 }
 
+/// What an instruction run outside the dispatch loop reads about the running
+/// function.
+#[derive(Clone, Copy)]
+struct At<'a> {
+    module_id: ModuleId,
+    fn_idx: u16,
+    view: &'a ModuleView<'a>,
+    hdr: FunctionHeader,
+    code: &'a [u8],
+    ctx: &'a ExecContext,
+    depth: usize,
+    scoped: bool,
+    cursor_base: usize,
+    override_base: usize,
+}
+
+/// The dispatch loop. Runs `entry` with `args`; a bytecode call suspends the
+/// caller on `rt.call_stack` (above `record_base`) and switches to the
+/// callee, a return resumes the caller. Only control flow runs in this
+/// function: other instructions run in helpers, the rare ones
+/// `#[inline(never)]`, so their locals stay out of this frame.
 #[allow(clippy::too_many_arguments)]
-fn exec_function_inner(
+fn interpret(
     rt: &mut VmRuntime,
     world: &mut World,
     module_id: ModuleId,
-    fn_idx: u16,
-    args: Args<'_>,
+    entry: Activation,
+    args: &[Val],
     ctx: ExecContext,
     fuel: &mut u32,
-    depth: usize,
-    cursor_base: usize,
+    record_base: usize,
 ) -> Result<(usize, bool), VmError> {
-    let (hdr, module) = {
-        let loaded = rt.get_module(module_id).ok_or(VmError::ModuleNotFound)?;
-        let view = loaded.view();
-        let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
-        (hdr, loaded.module.clone())
-    };
+    let module = rt
+        .get_module(module_id)
+        .ok_or(VmError::ModuleNotFound)?
+        .module
+        .clone();
     let view = module.view().ok_or(VmError::ModuleNotFound)?;
-    let code = view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
-    let inst_count = code.len() / 4;
-    let scoped = hdr.flags.contains(FunctionFlags::SCOPED_STRINGS);
-
-    macro_rules! trap_at {
-        ($pc:expr, $code:expr) => {
-            trap_error(module_id.0, fn_idx, $pc as u16, $code, None)
-        };
-        ($pc:expr, $code:expr, $message:expr) => {
-            trap_error(module_id.0, fn_idx, $pc as u16, $code, $message)
-        };
-    }
-
-    let base = rt.vstack_top;
-    let local_slots = usize::from(hdr.local_slots);
-    let limit = base + local_slots + usize::from(hdr.max_stack);
-    let window_end = limit.max(base + usize::from(hdr.ret_slots));
-    if window_end > rt.vstack.len() {
-        return Err(trap_at!(0, TrapCode::StackExhausted));
-    }
-    rt.vstack_top = window_end;
-    let mut frame = Frame {
-        base,
-        stack_base: base + local_slots,
-        sp: base + local_slots,
-        limit,
+    let mut act = Activation {
+        frame: enter_frame(rt, view, module_id, entry.fn_idx, Args::Slice(args))?,
+        ..entry
     };
-    rt.vstack[base..base + local_slots].fill(Val::UNIT);
-    let copied = args.len().min(local_slots);
-    match args {
-        Args::Slice(args) => rt.vstack[base..base + copied].copy_from_slice(&args[..copied]),
-        Args::Stack(start, _) => rt.vstack.copy_within(start..start + copied, base),
-    }
+    let preparing_installer = rt.pending_install.is_some();
+    loop {
+        let Activation {
+            fn_idx,
+            mut pc,
+            mut frame,
+            depth,
+            cursor_base,
+            override_base,
+        } = act;
+        rt.reentry_depth = depth + 1;
+        let hdr = view.get_function(fn_idx).ok_or(VmError::FunctionNotFound)?;
+        let code = view.function_code(hdr).ok_or(VmError::FunctionNotFound)?;
+        let inst_count = code.len() / 4;
+        let scoped = hdr.flags.contains(FunctionFlags::SCOPED_STRINGS);
+        let base = frame.base;
+        let at = At {
+            module_id,
+            fn_idx,
+            view: &view,
+            hdr,
+            code,
+            ctx: &ctx,
+            depth,
+            scoped,
+            cursor_base,
+            override_base,
+        };
+        macro_rules! pop {
+            () => {
+                frame.pop(&rt.vstack)
+            };
+        }
+        macro_rules! trap {
+            ($code:expr) => {
+                return Err(trap_error(
+                    module_id.0,
+                    fn_idx,
+                    (pc - 1) as u16,
+                    $code,
+                    None,
+                ))
+            };
+        }
 
+        let exit = loop {
+            if pc >= inst_count {
+                // Falling off the end returns the top `ret_slots` operands,
+                // or `Unit`s when fewer are left.
+                let count = usize::from(hdr.ret_slots);
+                if frame.sp - frame.stack_base >= count {
+                    rt.vstack.copy_within(frame.sp - count..frame.sp, base);
+                } else {
+                    rt.vstack[base..base + count].fill(Val::UNIT);
+                }
+                break Exit::Return(count);
+            }
+            if *fuel == 0 {
+                return Err(VmError::OutOfFuel);
+            }
+            *fuel -= 1;
+
+            let off = pc * 4;
+            let inst = Inst::from_bytes([code[off], code[off + 1], code[off + 2], code[off + 3]])
+                .ok_or(VmError::TypeMismatch)?;
+            pc += 1;
+
+            // Installer preparation can stage registrations and read application state.
+            // Reject effects that could escape the staging buffer, including from callees.
+            let writes_document =
+                inst.op == Op::DocumentOp && inst.aux >= DocumentOpKind::SetText as u8;
+            if preparing_installer
+                && (writes_document
+                    || matches!(
+                        inst.op,
+                        Op::CallImport
+                            | Op::HostModelCallMethod
+                            | Op::ModelStoreField
+                            | Op::ModelCommit
+                            | Op::ApplyProp
+                            | Op::ApplyTextScratch
+                            | Op::MountBlueprint
+                            | Op::SignalNew
+                            | Op::SignalSet
+                            | Op::StrNew
+                            | Op::StrAssign
+                            | Op::StrPush
+                            | Op::StrClear
+                            | Op::LocalCompStoreField
+                            | Op::BuiltinCompStoreField
+                            | Op::MotionFromTransition
+                            | Op::MotionSetMode
+                            | Op::MotionAdvance
+                            | Op::MotionRetire
+                    ))
+            {
+                return Err(VmError::PermissionDenied);
+            }
+
+            if !rt.string_scope.is_empty() && moves_operands(inst.op) {
+                let (pops, _) = crate::format::op_stack_effect(inst, view, hdr);
+                let first = frame
+                    .sp
+                    .saturating_sub(usize::from(pops))
+                    .max(frame.stack_base);
+                for idx in first..frame.sp {
+                    note_string_moved(rt, rt.vstack[idx]);
+                }
+            }
+
+            let step = match inst.op {
+                Op::Nop | Op::QueryWith | Op::QueryWithout => Ok(()),
+                Op::Jump => {
+                    pc = usize::from(inst.imm);
+                    Ok(())
+                }
+                Op::JumpIfFalse => {
+                    if !pop!()?.as_bool()? {
+                        pc = usize::from(inst.imm);
+                    }
+                    Ok(())
+                }
+                Op::JumpIfTrue => {
+                    if pop!()?.as_bool()? {
+                        pc = usize::from(inst.imm);
+                    }
+                    Ok(())
+                }
+                Op::Switch => {
+                    let tag = pop!()?;
+                    let tag = match tag.tag_enum() {
+                        Some(ValTag::I32 | ValTag::U32 | ValTag::Enum) => tag.data,
+                        _ => trap!(TrapCode::BadOperand),
+                    };
+                    let cases = u32::from(inst.imm);
+                    let entry = pc + tag.min(cases) as usize;
+                    let target = instruction_at(code, entry)
+                        .filter(|entry| entry.op == Op::CaseTarget)
+                        .ok_or(VmError::TypeMismatch)?;
+                    pc = usize::from(target.imm);
+                    Ok(())
+                }
+                Op::CaseTarget => Err(VmError::TypeMismatch),
+                Op::Call => {
+                    let argc = usize::from(inst.aux);
+                    let start = frame.take(argc)?;
+                    break Exit::Call(inst.imm, start, argc, ResultsTo::First);
+                }
+                Op::CallN | Op::CallIndirect => {
+                    let (callee, params, dest) = if inst.op == Op::CallN {
+                        let callee = view
+                            .get_function(inst.imm)
+                            .ok_or(VmError::FunctionNotFound)?;
+                        let start = frame.take(usize::from(callee.param_slots))?;
+                        (inst.imm, start, start)
+                    } else {
+                        let start = frame.take(usize::from(inst.aux))?;
+                        let pointer = pop!()?;
+                        if pointer.tag != ValTag::FnRef as u8 {
+                            trap!(TrapCode::BadOperand);
+                        }
+                        let callee = pointer.data as u16;
+                        let matches = view.get_function(callee).is_some_and(|hdr| {
+                            hdr.param_slots == u16::from(inst.aux) && hdr.ret_slots == inst.imm
+                        });
+                        if !matches {
+                            trap!(TrapCode::BadOperand);
+                        }
+                        (callee, start, frame.sp)
+                    };
+                    let param_slots = view
+                        .get_function(callee)
+                        .map_or(0, |hdr| usize::from(hdr.param_slots));
+                    break Exit::Call(callee, params, param_slots, ResultsTo::Slots(dest));
+                }
+                Op::Return => {
+                    let count = usize::from(hdr.ret_slots);
+                    rt.vstack[base..base + count].fill(Val::UNIT);
+                    break Exit::Return(count);
+                }
+                Op::ReturnVal => {
+                    let value = pop!()?;
+                    rt.vstack[base] = value;
+                    break Exit::Return(1);
+                }
+                Op::Ret => {
+                    let count = usize::from(hdr.ret_slots);
+                    let start = frame.take(count)?;
+                    rt.vstack.copy_within(start..start + count, base);
+                    break Exit::Return(count);
+                }
+                Op::PushConst
+                | Op::PushUnit
+                | Op::PushTrue
+                | Op::PushFalse
+                | Op::PushSmallI32
+                | Op::Pop
+                | Op::Dup
+                | Op::LoadLocal
+                | Op::StoreLocal
+                | Op::EcsMissing
+                | Op::ReadSelfEntity
+                | Op::Swap
+                | Op::LoadSlots
+                | Op::StoreSlots
+                | Op::LocalRef
+                | Op::ConstLoad
+                | Op::ConstRef
+                | Op::DupSlots
+                | Op::PopSlots
+                | Op::PushFn
+                | Op::LoadLayoutValue
+                | Op::LoadEventField
+                | Op::LoadComposeArg
+                | Op::PushNone => exec_stack(rt, &at, &mut frame, inst, pc),
+                Op::Add
+                | Op::Sub
+                | Op::Mul
+                | Op::Div
+                | Op::Mod
+                | Op::Neg
+                | Op::BitAnd
+                | Op::BitOr
+                | Op::BitXor
+                | Op::Shl
+                | Op::Shr
+                | Op::Arith
+                | Op::Cmp
+                | Op::Unary
+                | Op::Cast
+                | Op::I32ToU32
+                | Op::U32ToI32
+                | Op::SaturatingAdd
+                | Op::SaturatingSub
+                | Op::BitNot => exec_integer(rt, &at, &mut frame, inst, pc),
+                Op::FixedAdd
+                | Op::FixedSub
+                | Op::FixedMul
+                | Op::FixedDiv
+                | Op::FixedFromInt
+                | Op::FixedToInt
+                | Op::Eq
+                | Op::Ne
+                | Op::Lt
+                | Op::Le
+                | Op::Gt
+                | Op::Ge
+                | Op::Not => exec_fixed_cmp(rt, &mut frame, inst),
+                Op::QueryOpen
+                | Op::QueryNext
+                | Op::QueryClose
+                | Op::RefLoad
+                | Op::RefStore
+                | Op::IndexRef
+                | Op::IndexRefDyn
+                | Op::VecLen
+                | Op::VecIndexRef
+                | Op::RefOffset
+                | Op::ModelLoadField
+                | Op::IsNone
+                | Op::IsSome
+                | Op::SignalGet
+                | Op::WrapErr
+                | Op::IsOk
+                | Op::IsErr
+                | Op::UnwrapErr
+                | Op::MakeEnumPayload
+                | Op::EnumDiscriminant
+                | Op::EnumUnwrapPayload => exec_data(rt, world, &at, &mut frame, inst, fuel, pc),
+                Op::ReadAnimatedSignal => op_read_animated_signal(rt, world, &at, &mut frame, inst),
+                Op::MakeOrigin => op_make_origin(rt, &mut frame),
+                Op::MakeTransition => op_make_transition(rt, &mut frame, inst),
+                Op::PushAnimOverride => op_push_anim_override(rt, &at, &mut frame, inst),
+                Op::PopAnimOverride => op_pop_anim_override(rt, &at),
+                Op::QueryTest => op_query_test(rt, world, &at, &mut frame, inst),
+                Op::HasComponent => op_has_component(rt, world, &at, &mut frame, inst),
+                Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
+                    op_builtin_comp_field(rt, world, &at, &mut frame, inst)
+                }
+                Op::SetupNewStyleSheet | Op::SetupAddStyleClass | Op::SetupInstallStyleSheet => {
+                    op_setup_style_sheet(rt, &at, &mut frame, inst)
+                }
+                Op::SetupAddSystem | Op::SetupAddTimer => {
+                    op_setup_registration(rt, world, &at, &mut frame, inst)
+                }
+                Op::ReadModelBinding => op_read_model_binding(rt, &at, &mut frame, inst),
+                Op::MotionFromTransition => op_motion_from_transition(rt, &at, &mut frame, inst),
+                Op::MotionSetMode => op_motion_set_mode(rt, &at, &mut frame, inst),
+                Op::MotionAdvance => op_motion_advance(rt, &at, &mut frame),
+                Op::MotionRetire => op_motion_retire(rt, world, &at, &mut frame, inst),
+                Op::ReadBuiltinRes => op_read_builtin_res(rt, world, &mut frame, inst),
+                Op::CmdInsertEnchant
+                | Op::CmdInsertLocalComp
+                | Op::CmdRemoveComp
+                | Op::CmdDespawn => op_stage_command(rt, world, &at, &mut frame, inst),
+                Op::LocalCompStoreField | Op::LocalCompLoadField => {
+                    op_local_comp_field(rt, world, &at, &mut frame, inst)
+                }
+                Op::CallImport => op_call_import(rt, world, &at, &mut frame, inst),
+                Op::ModelRef => op_model_ref(rt, &at, &mut frame, inst, pc),
+                Op::VecNew => op_vec_new(rt, &at, &mut frame, inst, pc),
+                Op::VecPush | Op::VecInsert => op_vec_push_insert(rt, &at, &mut frame, inst, pc),
+                Op::VecPop => op_vec_pop(rt, &at, &mut frame, inst, pc),
+                Op::VecRemove => op_vec_remove(rt, &at, &mut frame, inst, pc),
+                Op::VecData => op_vec_data(rt, &at, &mut frame, pc),
+                Op::VecClear => op_vec_clear(rt, &at, &mut frame, pc),
+                Op::Drop => op_drop(rt, &at, &mut frame, inst),
+                Op::NativeCall => op_native_call(rt, world, &at, &mut frame, inst, pc),
+                Op::Trap => op_trap(rt, &at, &mut frame, inst, pc),
+                Op::ModelLoadFieldUntracked => {
+                    op_model_load_field_untracked(rt, &at, &mut frame, inst)
+                }
+                Op::ModelStoreField => op_model_store_field(rt, &at, &mut frame, inst),
+                Op::ModelCommit => op_model_commit(rt, &at, &mut frame, inst),
+                Op::HostModelGetField => op_host_model_get_field(rt, world, &at, &mut frame, inst),
+                Op::HostModelCallMethod => {
+                    op_host_model_call_method(rt, world, &at, &mut frame, inst)
+                }
+                Op::MakeColorRgba => op_make_color_rgba(rt, &mut frame),
+                Op::MakeTransform3D => op_make_transform3d(rt, &mut frame, inst),
+                Op::ComposeTransform3D => op_compose_transform3d(rt, &at, &mut frame),
+                Op::MakeTransformTranslate => op_make_transform_translate(rt, &mut frame),
+                Op::MakeTransformRotate => op_make_transform_rotate(rt, &mut frame),
+                Op::MakeTransformSkew => op_make_transform_skew(rt, &mut frame),
+                Op::ComposeTransform => op_compose_transform(rt, &at, &mut frame),
+                Op::MakeTransformScale => op_make_transform_scale(rt, &mut frame),
+                Op::FixedMath => op_fixed_math(rt, &mut frame, inst),
+                Op::CanvasDraw => op_canvas_draw(rt, world, &at, &mut frame, inst),
+                Op::DocumentOp => op_document_op(rt, world, &at, &mut frame, inst),
+                Op::ThemeOp => op_theme_op(rt, world, &at, &mut frame, inst),
+                Op::MakePaddingAll => op_make_padding_all(rt, &mut frame),
+                Op::MakePaddingHv => op_make_padding_hv(rt, &mut frame),
+                Op::MakeDimensionPx => op_make_dimension_px(rt, &mut frame),
+                Op::FormatToScratch => op_format_to_scratch(rt, &at, &mut frame, inst),
+                Op::ApplyProp => op_apply_prop(rt, world, &at, &mut frame, inst),
+                Op::ApplyTextScratch => op_apply_text_scratch(rt, world, &at, &mut frame),
+                Op::MountBlueprint => op_mount_blueprint(rt, world, &at, &mut frame, inst, fuel),
+                Op::SignalNew => op_signal_new(rt, &at, &mut frame),
+                Op::SignalSet => op_signal_set(rt, &at, &mut frame, inst),
+                Op::StrNew => op_str_new(rt, &at, &mut frame, pc),
+                Op::StrAssign => op_str_assign(rt, &at, &mut frame, pc),
+                Op::StrPush => op_str_push(rt, &at, &mut frame, pc),
+                Op::StrClear => op_str_clear(rt, &at, &mut frame),
+                Op::StrLen => op_str_len(rt, &at, &mut frame),
+                Op::StrEq => op_str_eq(rt, &at, &mut frame),
+            };
+            step?;
+        };
+
+        match exit {
+            Exit::Call(callee, start, argc, results) => {
+                if depth + 1 >= usize::from(rt.vm_limits.max_call_depth) {
+                    return Err(VmError::CallDepthExceeded);
+                }
+                let string_base = rt.string_scope.len();
+                let callee_cursor_base = rt.query_cursors.len();
+                let callee_override_base = rt.anim_guards.len();
+                let callee_frame =
+                    enter_frame(rt, view, module_id, callee, Args::Stack(start, argc))?;
+                rt.call_stack.push(CallRecord {
+                    caller: Activation {
+                        fn_idx,
+                        pc,
+                        frame,
+                        depth,
+                        cursor_base,
+                        override_base,
+                    },
+                    caller_scoped: scoped,
+                    string_base,
+                    results,
+                });
+                act = Activation {
+                    fn_idx: callee,
+                    pc: 0,
+                    frame: callee_frame,
+                    depth: depth + 1,
+                    cursor_base: callee_cursor_base,
+                    override_base: callee_override_base,
+                };
+            }
+            Exit::Return(count) => {
+                // The result slots sit at `base`.
+                if rt.call_stack.len() == record_base {
+                    return Ok((count, scoped));
+                }
+                let Some(record) = rt.call_stack.pop() else {
+                    return Err(VmError::StackUnderflow);
+                };
+                rt.query_cursors.truncate(cursor_base);
+                rt.anim_guards.truncate(override_base);
+                rt.vstack_top = base;
+                if scoped || record.caller_scoped {
+                    rt.close_string_scope(
+                        record.string_base,
+                        record.caller_scoped,
+                        &(base..base + count),
+                    );
+                }
+                act = record.caller;
+                match record.results {
+                    ResultsTo::First => {
+                        let result = if count > 0 {
+                            rt.vstack[base]
+                        } else {
+                            Val::UNIT
+                        };
+                        act.frame.push(&mut rt.vstack, result)?;
+                    }
+                    ResultsTo::Slots(dest) => {
+                        act.frame.sp = dest;
+                        act.frame.reserve(count)?;
+                        rt.vstack.copy_within(base..base + count, dest);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The instructions below run outside `interpret`. The common ones are
+// grouped into helpers the optimizer inlines back into the loop (each has one
+// caller); the rare ones are `#[inline(never)]`, so their locals never add to
+// the loop's stack frame.
+
+/// Constants, locals, slot moves and context reads.
+fn exec_stack(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    pc: usize,
+) -> Result<(), VmError> {
+    let view = *at.view;
+    let ctx = at.ctx;
+    let base = frame.base;
+    let local_slots = frame.stack_base - frame.base;
     macro_rules! push {
         ($val:expr $(,)?) => {{
             let val: Val = $val;
@@ -387,22 +900,2730 @@ fn exec_function_inner(
             frame.pop(&rt.vstack)
         };
     }
-
-    let mut override_guards = [const { None }; crate::format::MAX_ANIM_OVERRIDE_DEPTH as usize];
-    let mut override_depth = 0usize;
-    let mut pc: usize = 0;
     macro_rules! trap {
         ($code:expr) => {
-            return Err(trap_at!(pc - 1, $code))
+            return Err(trap_error(
+                at.module_id.0,
+                at.fn_idx,
+                (pc - 1) as u16,
+                $code,
+                None,
+            ))
         };
     }
-    // A string operation that ran over the module's string budget traps.
+    match inst.op {
+        Op::PushConst => {
+            let val = view.get_const(inst.imm).ok_or(VmError::TypeMismatch)?;
+            push!(val)?;
+        }
+        Op::PushUnit => push!(Val::UNIT)?,
+        Op::PushTrue => push!(Val::bool(true))?,
+        Op::PushFalse => push!(Val::bool(false))?,
+        Op::PushSmallI32 => push!(Val::i32(i32::from(inst.imm as i16)))?,
+        Op::Pop => {
+            let _ = pop!()?;
+        }
+        Op::Dup => {
+            let top = frame.peek(&rt.vstack)?;
+            push!(top)?;
+        }
+        Op::LoadLocal => {
+            let idx = usize::from(inst.aux);
+            if idx >= local_slots {
+                return Err(VmError::InvalidLocal { index: inst.aux });
+            }
+            push!(rt.vstack[base + idx])?;
+        }
+        Op::StoreLocal => {
+            let idx = usize::from(inst.aux);
+            if idx >= local_slots {
+                return Err(VmError::InvalidLocal { index: inst.aux });
+            }
+            let value = pop!()?;
+            rt.vstack[base + idx] = value;
+        }
+        Op::EcsMissing => return Err(VmError::InvalidEntity),
+        Op::ReadSelfEntity => push!(ctx.self_entity.map_or(Val::NONE, Val::from_entity))?,
+        Op::Swap => {
+            let top = pop!()?;
+            let next = pop!()?;
+            push!(top)?;
+            push!(next)?;
+        }
+        Op::LoadSlots => {
+            let count = usize::from(inst.aux);
+            let offset = usize::from(inst.imm);
+            if offset + count > local_slots {
+                trap!(TrapCode::BadReference);
+            }
+            let dest = frame.reserve(count)?;
+            rt.vstack
+                .copy_within(base + offset..base + offset + count, dest);
+        }
+        Op::StoreSlots => {
+            let count = usize::from(inst.aux);
+            let offset = usize::from(inst.imm);
+            if offset + count > local_slots {
+                trap!(TrapCode::BadReference);
+            }
+            let start = frame.take(count)?;
+            rt.vstack.copy_within(start..start + count, base + offset);
+        }
+        Op::LocalRef => {
+            let at = base + usize::from(inst.imm);
+            push!(Val::reference(RefRegion::Stack, 0, at as u32))?;
+        }
+        Op::ConstLoad => {
+            let count = usize::from(inst.aux);
+            let dest = frame.reserve(count)?;
+            for i in 0..count {
+                let Some(val) = view.const_data_slot(u32::from(inst.imm) + i as u32) else {
+                    trap!(TrapCode::BadReference);
+                };
+                rt.vstack[dest + i] = val;
+            }
+        }
+        Op::ConstRef => push!(Val::reference(RefRegion::Const, 0, u32::from(inst.imm)))?,
+        Op::DupSlots => {
+            let count = usize::from(inst.aux);
+            let start = frame.take(count)?;
+            frame.reserve(count * 2)?;
+            rt.vstack.copy_within(start..start + count, start + count);
+        }
+        Op::PopSlots => {
+            frame.take(usize::from(inst.aux))?;
+        }
+        Op::PushFn => push!(Val::fn_ref(inst.imm))?,
+        Op::LoadLayoutValue => {
+            let dep = usize::from(inst.aux);
+            let val = ctx
+                .layout_values
+                .get(dep)
+                .copied()
+                .ok_or(VmError::TypeMismatch)?;
+            push!(Val::fixed(val))?;
+        }
+        Op::LoadEventField => {
+            let field = usize::from(inst.aux);
+            if field == 4 {
+                push!(ctx.event_origin.map_or(Val::NONE, Val::from_entity))?;
+                return Ok(());
+            }
+            let val = ctx
+                .event_fields
+                .get(field)
+                .copied()
+                .ok_or(VmError::TypeMismatch)?;
+            push!(val)?;
+        }
+        Op::LoadComposeArg => {
+            let idx = usize::from(inst.aux);
+            let val = ctx
+                .compose_args
+                .get(idx)
+                .copied()
+                .ok_or(VmError::TypeMismatch)?;
+            push!(val)?;
+        }
+        Op::PushNone => push!(Val::NONE)?,
+        _ => return Err(VmError::TypeMismatch),
+    }
+    Ok(())
+}
+
+/// Integer arithmetic and the typed numeric instructions.
+fn exec_integer(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    pc: usize,
+) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_error(
+                at.module_id.0,
+                at.fn_idx,
+                (pc - 1) as u16,
+                $code,
+                None,
+            ))
+        };
+    }
+    match inst.op {
+        Op::Add => {
+            let b = pop!()?;
+            let a = pop!()?;
+            match (a.tag_enum(), b.tag_enum()) {
+                (Some(ValTag::I32), Some(ValTag::I32)) => {
+                    push!(Val::i32(a.as_i32()?.wrapping_add(b.as_i32()?)))?;
+                }
+                (Some(ValTag::U32), Some(ValTag::U32)) => {
+                    push!(Val::u32(a.data.wrapping_add(b.data)))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::Sub => {
+            let b = pop!()?;
+            let a = pop!()?;
+            match (a.tag_enum(), b.tag_enum()) {
+                (Some(ValTag::I32), Some(ValTag::I32)) => {
+                    push!(Val::i32(a.as_i32()?.wrapping_sub(b.as_i32()?)))?;
+                }
+                (Some(ValTag::U32), Some(ValTag::U32)) => {
+                    push!(Val::u32(a.data.wrapping_sub(b.data)))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::Mul => {
+            let b = pop!()?;
+            let a = pop!()?;
+            match (a.tag_enum(), b.tag_enum()) {
+                (Some(ValTag::I32), Some(ValTag::I32)) => {
+                    push!(Val::i32(a.as_i32()?.wrapping_mul(b.as_i32()?)))?;
+                }
+                (Some(ValTag::U32), Some(ValTag::U32)) => {
+                    push!(Val::u32(a.data.wrapping_mul(b.data)))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::Div => {
+            let b = pop!()?;
+            let a = pop!()?;
+            match (a.tag_enum(), b.tag_enum()) {
+                (Some(ValTag::I32), Some(ValTag::I32)) => {
+                    let bv = b.as_i32()?;
+                    if bv == 0 {
+                        return Err(VmError::DivisionByZero);
+                    }
+                    push!(Val::i32(a.as_i32()?.wrapping_div(bv)))?;
+                }
+                (Some(ValTag::U32), Some(ValTag::U32)) => {
+                    if b.data == 0 {
+                        return Err(VmError::DivisionByZero);
+                    }
+                    push!(Val::u32(a.data / b.data))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::Mod => {
+            let b = pop!()?;
+            let a = pop!()?;
+            match (a.tag_enum(), b.tag_enum()) {
+                (Some(ValTag::I32), Some(ValTag::I32)) => {
+                    let bv = b.as_i32()?;
+                    if bv == 0 {
+                        return Err(VmError::DivisionByZero);
+                    }
+                    push!(Val::i32(a.as_i32()?.wrapping_rem(bv)))?;
+                }
+                (Some(ValTag::U32), Some(ValTag::U32)) => {
+                    if b.data == 0 {
+                        return Err(VmError::DivisionByZero);
+                    }
+                    push!(Val::u32(a.data % b.data))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::Neg => {
+            let v = pop!()?;
+            match v.tag_enum() {
+                Some(ValTag::I32) => push!(Val::i32(v.as_i32()?.wrapping_neg()))?,
+                Some(ValTag::Fixed) => {
+                    let bits = v.as_fixed()?.to_bits().wrapping_neg();
+                    push!(Val::fixed(Fixed::from_bits(bits)))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::BitAnd => {
+            let b = pop!()?;
+            let a = pop!()?;
+            match (a.tag_enum(), b.tag_enum()) {
+                (Some(ValTag::I32), Some(ValTag::I32)) => {
+                    push!(Val::i32(a.as_i32()? & b.as_i32()?))?;
+                }
+                (Some(ValTag::U32), Some(ValTag::U32)) => {
+                    push!(Val::u32(a.data & b.data))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::BitOr => {
+            let b = pop!()?;
+            let a = pop!()?;
+            match (a.tag_enum(), b.tag_enum()) {
+                (Some(ValTag::I32), Some(ValTag::I32)) => {
+                    push!(Val::i32(a.as_i32()? | b.as_i32()?))?;
+                }
+                (Some(ValTag::U32), Some(ValTag::U32)) => {
+                    push!(Val::u32(a.data | b.data))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::BitXor => {
+            let b = pop!()?;
+            let a = pop!()?;
+            match (a.tag_enum(), b.tag_enum()) {
+                (Some(ValTag::I32), Some(ValTag::I32)) => {
+                    push!(Val::i32(a.as_i32()? ^ b.as_i32()?))?;
+                }
+                (Some(ValTag::U32), Some(ValTag::U32)) => {
+                    push!(Val::u32(a.data ^ b.data))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::Shl => {
+            let b = pop!()?;
+            let a = pop!()?;
+            let shift = match b.tag_enum() {
+                Some(ValTag::I32 | ValTag::U32) => b.data,
+                _ => return Err(VmError::TypeMismatch),
+            };
+            match a.tag_enum() {
+                Some(ValTag::I32) => push!(Val::i32(a.as_i32()?.wrapping_shl(shift)))?,
+                Some(ValTag::U32) => push!(Val::u32(a.data.wrapping_shl(shift)))?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::Shr => {
+            let b = pop!()?;
+            let a = pop!()?;
+            let shift = match b.tag_enum() {
+                Some(ValTag::I32 | ValTag::U32) => b.data,
+                _ => return Err(VmError::TypeMismatch),
+            };
+            match a.tag_enum() {
+                Some(ValTag::I32) => push!(Val::i32(a.as_i32()?.wrapping_shr(shift)))?,
+                Some(ValTag::U32) => push!(Val::u32(a.data.wrapping_shr(shift)))?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::Arith | Op::Cmp | Op::Unary | Op::Cast => {
+            if let Err(fault) = exec_numeric(&mut rt.vstack, frame, inst) {
+                match fault {
+                    NumericError::Fault(NumFault::DivideByZero) => {
+                        trap!(TrapCode::DivideByZero)
+                    }
+                    NumericError::Fault(NumFault::Overflow) => trap!(TrapCode::Overflow),
+                    NumericError::Fault(NumFault::Type) => trap!(TrapCode::BadOperand),
+                    NumericError::Vm(error) => return Err(error),
+                }
+            }
+        }
+        Op::I32ToU32 => {
+            let v = pop!()?;
+            match v.tag_enum() {
+                Some(ValTag::I32 | ValTag::U32) => push!(Val::u32(v.data))?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::U32ToI32 => {
+            let v = pop!()?;
+            match v.tag_enum() {
+                Some(ValTag::I32 | ValTag::U32) => push!(Val::i32(v.data as i32))?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::SaturatingAdd => {
+            let b = pop!()?;
+            let a = pop!()?;
+            match (a.tag_enum(), b.tag_enum()) {
+                (Some(ValTag::I32), Some(ValTag::I32)) => {
+                    push!(Val::i32(a.as_i32()?.saturating_add(b.as_i32()?)))?;
+                }
+                (Some(ValTag::U32), Some(ValTag::U32)) => {
+                    push!(Val::u32(a.data.saturating_add(b.data)))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::SaturatingSub => {
+            let b = pop!()?;
+            let a = pop!()?;
+            match (a.tag_enum(), b.tag_enum()) {
+                (Some(ValTag::I32), Some(ValTag::I32)) => {
+                    push!(Val::i32(a.as_i32()?.saturating_sub(b.as_i32()?)))?;
+                }
+                (Some(ValTag::U32), Some(ValTag::U32)) => {
+                    push!(Val::u32(a.data.saturating_sub(b.data)))?;
+                }
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        Op::BitNot => {
+            let v = pop!()?;
+            match v.tag_enum() {
+                Some(ValTag::I32) => push!(Val::i32(!v.as_i32()?))?,
+                Some(ValTag::U32) => push!(Val::u32(!v.data))?,
+                _ => return Err(VmError::TypeMismatch),
+            }
+        }
+        _ => return Err(VmError::TypeMismatch),
+    }
+    Ok(())
+}
+
+/// Fixed-point arithmetic and comparisons.
+fn exec_fixed_cmp(rt: &mut VmRuntime, frame: &mut Frame, inst: Inst) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    match inst.op {
+        Op::FixedAdd => {
+            let b = pop!()?.as_fixed()?;
+            let a = pop!()?.as_fixed()?;
+            push!(Val::fixed(Fixed::from_bits(
+                a.to_bits().wrapping_add(b.to_bits()),
+            )))?;
+        }
+        Op::FixedSub => {
+            let b = pop!()?.as_fixed()?;
+            let a = pop!()?.as_fixed()?;
+            push!(Val::fixed(Fixed::from_bits(
+                a.to_bits().wrapping_sub(b.to_bits()),
+            )))?;
+        }
+        Op::FixedMul => {
+            let b = pop!()?.as_fixed()?;
+            let a = pop!()?.as_fixed()?;
+            push!(Val::fixed(a * b))?;
+        }
+        Op::FixedDiv => {
+            let b = pop!()?.as_fixed()?;
+            if b == Fixed::ZERO {
+                return Err(VmError::DivisionByZero);
+            }
+            let a = pop!()?.as_fixed()?;
+            push!(Val::fixed(a / b))?;
+        }
+        Op::FixedFromInt => {
+            let a = pop!()?.as_i32()?;
+            push!(Val::fixed(Fixed::from_int(a)))?;
+        }
+        Op::FixedToInt => {
+            let a = pop!()?.as_fixed()?;
+            push!(Val::i32(a.to_int()))?;
+        }
+        Op::Eq => {
+            let b = pop!()?;
+            let a = pop!()?;
+            push!(Val::bool(a == b))?;
+        }
+        Op::Ne => {
+            let b = pop!()?;
+            let a = pop!()?;
+            push!(Val::bool(a != b))?;
+        }
+        Op::Lt => {
+            let b = pop!()?;
+            let a = pop!()?;
+            push!(Val::bool(cmp_vals(a, b)? < 0))?;
+        }
+        Op::Le => {
+            let b = pop!()?;
+            let a = pop!()?;
+            push!(Val::bool(cmp_vals(a, b)? <= 0))?;
+        }
+        Op::Gt => {
+            let b = pop!()?;
+            let a = pop!()?;
+            push!(Val::bool(cmp_vals(a, b)? > 0))?;
+        }
+        Op::Ge => {
+            let b = pop!()?;
+            let a = pop!()?;
+            push!(Val::bool(cmp_vals(a, b)? >= 0))?;
+        }
+        Op::Not => {
+            let a = pop!()?.as_bool()?;
+            push!(Val::bool(!a))?;
+        }
+        _ => return Err(VmError::TypeMismatch),
+    }
+    Ok(())
+}
+
+/// References, vectors, queries, model reads and enum values.
+fn exec_data(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    fuel: &mut u32,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    let code = at.code;
+    let ctx = *at.ctx;
+    let cursor_base = at.cursor_base;
+    let base = frame.base;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_error(
+                at.module_id.0,
+                at.fn_idx,
+                (pc - 1) as u16,
+                $code,
+                None,
+            ))
+        };
+    }
     macro_rules! heap {
         ($result:expr) => {
             match $result {
                 Ok(value) => value,
                 Err(code) => trap!(code),
             }
+        };
+    }
+    match inst.op {
+        Op::QueryOpen => {
+            let index = cursor_base + usize::from(inst.aux);
+            if index >= rt.query_cursors.len() {
+                rt.query_cursors.resize(index + 1, None);
+            }
+            rt.query_cursors[index] = Some(QueryCursor {
+                descriptor: pc - 1,
+                next: 0,
+            });
+        }
+        Op::QueryNext => {
+            let slot = &mut rt.query_cursors[cursor_base + usize::from(inst.aux)];
+            let next = slot
+                .as_mut()
+                .ok_or(VmError::TypeMismatch)?
+                .next(world, module_id, code, fuel)?;
+            if next.is_none() {
+                *slot = None;
+            }
+            push!(next.map_or(Val::NONE, Val::from_entity))?;
+        }
+        Op::QueryClose => rt.query_cursors[cursor_base + usize::from(inst.aux)] = None,
+        Op::RefLoad => {
+            let count = usize::from(inst.aux);
+            let reference = pop!()?;
+            let dest = frame.reserve(count)?;
+            for i in 0..count {
+                let Some(val) = ref_read(
+                    rt,
+                    view,
+                    module_id,
+                    frame.stack_base,
+                    reference,
+                    u32::from(inst.imm) + i as u32,
+                ) else {
+                    trap!(TrapCode::BadReference);
+                };
+                rt.vstack[dest + i] = val;
+            }
+        }
+        Op::RefStore => {
+            let count = usize::from(inst.aux);
+            let start = frame.take(count)?;
+            let reference = pop!()?;
+            for i in 0..count {
+                let value = rt.vstack[start + i];
+                if !ref_write(
+                    rt,
+                    module_id,
+                    base,
+                    frame.stack_base,
+                    reference,
+                    u32::from(inst.imm) + i as u32,
+                    value,
+                ) {
+                    trap!(TrapCode::BadReference);
+                }
+            }
+        }
+        Op::IndexRef | Op::IndexRefDyn => {
+            let index = pop!()?;
+            let len = if inst.op == Op::IndexRef {
+                u32::from(inst.imm)
+            } else {
+                let len = pop!()?;
+                match len.tag_enum() {
+                    Some(ValTag::I32 | ValTag::U32) => len.data,
+                    _ => trap!(TrapCode::BadOperand),
+                }
+            };
+            let reference = pop!()?;
+            let index = match index.tag_enum() {
+                Some(ValTag::I32 | ValTag::U32) => index.data,
+                _ => trap!(TrapCode::BadOperand),
+            };
+            if index >= len {
+                trap!(TrapCode::OutOfBounds { index, len });
+            }
+            let Some((region, key, offset)) = reference.as_reference() else {
+                trap!(TrapCode::BadOperand);
+            };
+            let Some(offset) = index
+                .checked_mul(u32::from(inst.aux))
+                .and_then(|step| offset.checked_add(step))
+            else {
+                trap!(TrapCode::BadReference);
+            };
+            push!(Val::reference(region, key, offset))?;
+        }
+        Op::VecLen => {
+            let handle = pop!()?;
+            let (len, _, _) = heap!(rt.heap.shape(module_id, handle));
+            push!(Val::u32(len))?;
+        }
+        Op::VecIndexRef => {
+            let index = pop!()?;
+            let index = match index.tag_enum() {
+                Some(ValTag::I32 | ValTag::U32) => index.data,
+                _ => trap!(TrapCode::BadOperand),
+            };
+            let handle = pop!()?;
+            push!(heap!(rt.heap.element_ref(module_id, handle, index)))?;
+        }
+        Op::RefOffset => {
+            let reference = pop!()?;
+            let Some((region, key, offset)) = reference.as_reference() else {
+                trap!(TrapCode::BadOperand);
+            };
+            let Some(offset) = offset.checked_add(u32::from(inst.imm)) else {
+                trap!(TrapCode::BadReference);
+            };
+            push!(Val::reference(region, key, offset))?;
+        }
+        Op::ModelLoadField => {
+            let slot_id =
+                resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
+            let val = rt
+                .get_model_slot(slot_id)
+                .ok_or(VmError::ModelSlotNotFound)?
+                .load_observed(inst.imm)?;
+            push!(val)?;
+        }
+        Op::IsNone => {
+            let val = pop!()?;
+            push!(Val::bool(val.is_none()))?;
+        }
+        Op::IsSome => {
+            let val = pop!()?;
+            push!(Val::bool(val.is_some()))?;
+        }
+        Op::SignalGet => {
+            let sig_val = pop!()?;
+            let slot_id = sig_val.as_signal_slot()?;
+            let val = rt.signal_get(module_id, slot_id, inst.aux == 0)?;
+            push!(val)?;
+        }
+        Op::WrapErr => {
+            let payload = pop!()?;
+            push!(Val::wrap_err(payload))?;
+        }
+        Op::IsOk => {
+            let val = pop!()?;
+            push!(Val::bool(val.is_ok()))?;
+        }
+        Op::IsErr => {
+            let val = pop!()?;
+            push!(Val::bool(val.is_err()))?;
+        }
+        Op::UnwrapErr => {
+            let val = pop!()?;
+            if !val.is_err() {
+                return Err(VmError::TypeMismatch);
+            }
+            push!(val.unwrap_err())?;
+        }
+        Op::MakeEnumPayload => {
+            let payload = pop!()?;
+            push!(Val::enum_payload(inst.imm, payload)?)?;
+        }
+        Op::EnumDiscriminant => {
+            let val = pop!()?;
+            push!(Val::u32(val.enum_discriminant()?))?;
+        }
+        Op::EnumUnwrapPayload => {
+            let val = pop!()?;
+            push!(val.enum_unwrap_payload()?)?;
+        }
+        _ => return Err(VmError::TypeMismatch),
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_read_animated_signal(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let ctx = *at.ctx;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    let val = crate::runtime::read_animated_signal(world, module_id, &ctx.compose_args, inst.aux)?;
+    push!(val)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_origin(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let y = pop!()?.as_fixed()?;
+    let x = pop!()?.as_fixed()?;
+    push!(
+        rt.arena
+            .alloc_origin(mirui::ui::widgets::TransformOrigin { x, y })?,
+    )?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_transition(rt: &mut VmRuntime, frame: &mut Frame, inst: Inst) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let param_raw = if inst.aux == AnimTransitionSpec::SPRING {
+        pop!()?.as_fixed()?.to_bits()
+    } else {
+        0
+    };
+    let duration_ms = u16::try_from(pop!()?.as_u32()?).map_err(|_| VmError::TypeMismatch)?;
+    push!(Val::transition(AnimTransitionSpec {
+        kind_or_ease: inst.aux,
+        pad: 0,
+        duration_ms,
+        param_raw,
+    }))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_push_anim_override(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let transition = if inst.aux == 0 {
+        None
+    } else {
+        Some(frame.pop(&rt.vstack)?.as_transition()?)
+    };
+    if rt.anim_guards.len() - at.override_base
+        >= usize::from(crate::format::MAX_ANIM_OVERRIDE_DEPTH)
+    {
+        return Err(VmError::StackOverflow);
+    }
+    let guard = TransitionOverrideGuard::enter_vm(transition).ok_or(VmError::StackOverflow)?;
+    rt.anim_guards.push(guard);
+    Ok(())
+}
+
+#[inline(never)]
+fn op_pop_anim_override(rt: &mut VmRuntime, at: &At<'_>) -> Result<(), VmError> {
+    if rt.anim_guards.len() <= at.override_base {
+        return Err(VmError::StackUnderflow);
+    }
+    drop(rt.anim_guards.pop());
+    Ok(())
+}
+
+#[inline(never)]
+fn op_query_test(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let code = at.code;
+    let ctx = *at.ctx;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let value = pop!()?;
+    let matches = decode_entity_with_ctx(value, ctx)
+        .is_ok_and(|entity| query_matches(world, module_id, code, usize::from(inst.imm), entity));
+    push!(Val::bool(matches))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_has_component(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let ctx = *at.ctx;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let value = pop!()?;
+    let has = decode_entity_with_ctx(value, ctx)
+        .is_ok_and(|entity| crate::ecs_bridge::has_component(world, module_id, entity, inst.imm));
+    push!(Val::bool(has))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_builtin_comp_field(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    let ctx = *at.ctx;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    use crate::ecs_bridge::{in_query_scope, load_field, store_field};
+    let id = BuiltinCompId::from_wire(inst.imm).ok_or(VmError::TypeMismatch)?;
+    if inst.op == Op::BuiltinCompStoreField {
+        let value = pop!()?;
+        let entity = decode_entity_with_ctx(pop!()?, ctx)?;
+        if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
+            return Err(VmError::PermissionDenied);
+        }
+        store_field(rt, world, module_id, entity, view, id, inst.aux, value)?;
+    } else {
+        let entity = decode_entity_with_ctx(pop!()?, ctx)?;
+        if !in_query_scope(world, module_id, entity) {
+            return Err(VmError::PermissionDenied);
+        }
+        push!(load_field(rt, world, entity, view, id, inst.aux)?)?;
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_setup_style_sheet(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let pending = rt
+        .pending_install
+        .as_mut()
+        .ok_or(VmError::PermissionDenied)?;
+    match inst.op {
+        Op::SetupNewStyleSheet => push!(pending.new_style_sheet()?)?,
+        Op::SetupAddStyleClass => {
+            let sheet = pop!()?;
+            pending.add_style_class(sheet, view, inst.imm)?;
+            push!(sheet)?;
+        }
+        Op::SetupInstallStyleSheet => pending.install_style_sheet(pop!()?)?,
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_setup_registration(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let end = frame.sp;
+    let start = frame.take(usize::from(inst.aux))?;
+    let slots = core::mem::take(&mut rt.vstack);
+    let staged = rt.stage_setup_registration(world, module_id, inst.imm, &slots[start..end]);
+    rt.vstack = slots;
+    staged?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_read_model_binding(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    let value = if inst.aux == 0 {
+        let slot = rt
+            .module_model_slots(module_id)
+            .and_then(|slots| slots.get(usize::from(inst.imm)))
+            .ok_or(VmError::ModelSlotNotFound)?;
+        Val::handle(HandleKind::ModelSlot, slot.0)
+    } else {
+        Val::handle(HandleKind::HostModel, u32::from(inst.imm))
+    };
+    push!(value)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_motion_from_transition(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    use mirui::anim::{Motion, PlayMode, Spring, Transition, Tween};
+    let config = if inst.aux == 0 {
+        None
+    } else {
+        Some(pop!()?.as_transition()?)
+    };
+    let to = pop!()?.as_fixed()?;
+    let from = pop!()?.as_fixed()?;
+    let transition = match config {
+        Some(transition) => transition,
+        None => pop!()?.as_transition()?,
+    };
+    let motion = match (inst.aux, transition) {
+        (0, transition) => transition.motion(from, to),
+        (operand, Transition::Tween(config)) => {
+            let mode = mirui_schema::anim::PlayMode::from_operand(operand)
+                .map(PlayMode::from)
+                .ok_or(VmError::TypeMismatch)?;
+            Motion::from(Tween::new(from, to, config.duration_ms, config.ease, mode))
+        }
+        (1, Transition::Spring(config)) => Spring::preset(from, to, config).into(),
+        _ => return Err(VmError::TypeMismatch),
+    };
+    push!(rt.motions.allocate(module_id, motion)?)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_motion_set_mode(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    use mirui::anim::Motion;
+    let handle = pop!()?;
+    let motion = rt.motions.get_mut(module_id, handle)?;
+    use mirui_schema::anim::PlayMode;
+    match (motion, PlayMode::from_operand(inst.aux)) {
+        (Motion::Tween(tween), Some(PlayMode::Loop)) => *tween = tween.looping(),
+        (Motion::Tween(tween), Some(PlayMode::PingPong)) => *tween = tween.ping_pong(),
+        // A spring has one repeating form, carried by the first operand.
+        (Motion::Spring(spring), Some(PlayMode::Once)) => *spring = spring.repeat(),
+        _ => return Err(VmError::TypeMismatch),
+    }
+    push!(handle)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_motion_advance(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let dt = pop!()?;
+    let dt = if dt.is_none() {
+        16
+    } else {
+        u16::try_from(dt.as_u32()?).map_err(|_| VmError::TypeMismatch)?
+    };
+    let handle = pop!()?;
+    let motion = rt.motions.get_mut(module_id, handle)?;
+    motion.tick(dt);
+    push!(Val::fixed(motion.value()))?;
+    push!(Val::bool(motion.is_done()))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_motion_retire(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let ctx = *at.ctx;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let entity = decode_entity_with_ctx(pop!()?, ctx)?;
+    rt.stage_command(
+        world,
+        module_id,
+        entity,
+        crate::runtime::DeferredKind::RemoveLocal(inst.imm),
+        &[],
+    )?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_read_builtin_res(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    let id = BuiltinResId::from_u16(inst.imm).ok_or(VmError::TypeMismatch)?;
+    push!(crate::ecs_bridge::read_resource(world, id, inst.aux)?)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_stage_command(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let ctx = *at.ctx;
+    use crate::runtime::DeferredKind;
+    let (kind, count) = match inst.op {
+        Op::CmdInsertEnchant => (DeferredKind::InsertEnchant(inst.imm), usize::from(inst.aux)),
+        Op::CmdInsertLocalComp => (DeferredKind::InsertLocal(inst.imm), usize::from(inst.aux)),
+        Op::CmdRemoveComp if inst.aux == 0 => (DeferredKind::RemoveLocal(inst.imm), 0),
+        Op::CmdRemoveComp => (DeferredKind::RemoveEnchant(inst.imm), 0),
+        _ => (DeferredKind::Despawn, 0),
+    };
+    let end = frame.sp;
+    let value_start = frame.take(count)?;
+    let entity_slot = frame.take(1)?;
+    let entity = decode_entity_with_ctx(rt.vstack[entity_slot], ctx)?;
+    let slots = core::mem::take(&mut rt.vstack);
+    let staged = rt.stage_command(world, module_id, entity, kind, &slots[value_start..end]);
+    rt.vstack = slots;
+    staged?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_local_comp_field(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    let ctx = *at.ctx;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    use crate::runtime::VmLocalComponents;
+
+    let value = if inst.op == Op::LocalCompStoreField {
+        Some(pop!()?)
+    } else {
+        None
+    };
+    let entity = decode_entity_with_ctx(pop!()?, ctx)?;
+    if !world.is_alive(entity) {
+        return Err(VmError::InvalidEntity);
+    }
+    let field_idx = usize::from(inst.aux);
+    if let Some(mut value) = value {
+        let schema = view
+            .get_component(inst.imm)
+            .and_then(|schema| schema.get_field(inst.aux))
+            .ok_or(VmError::TypeMismatch)?;
+        if !schema.accepts(value) {
+            return Err(VmError::TypeMismatch);
+        }
+        let field = world
+            .get_mut::<VmLocalComponents>(entity)
+            .and_then(|components| components.get_mut(module_id, inst.imm))
+            .and_then(|instance| instance.fields.as_mut_slice().get_mut(field_idx))
+            .ok_or(VmError::TypeMismatch)?;
+        let string_value = if value.tag == ValTag::EnumPayload as u8 {
+            value.enum_unwrap_payload()?
+        } else {
+            value
+        };
+        if let Ok(slot) = string_value.as_string_slot() {
+            rt.string_get(module_id, slot)?;
+        }
+        if matches!(
+            string_value.tag_enum(),
+            Some(ValTag::ConstStr | ValTag::CustomColorToken)
+        ) && view.get_str(string_value.flags).is_none()
+        {
+            return Err(VmError::TypeMismatch);
+        }
+        if value.tag == ValTag::ScratchStr as u8 {
+            value = Val::string_slot(alloc_string_from(rt, module_id, view, value)?);
+        }
+        if value.motion_slot().is_some() {
+            rt.motions.claim(module_id, value)?;
+            rt.motions.release(module_id, *field);
+        } else if schema.ty_tag == ValTag::Handle as u8 {
+            return Err(VmError::TypeMismatch);
+        }
+        *field = value;
+    } else {
+        let value = world
+            .get::<VmLocalComponents>(entity)
+            .and_then(|components| components.get(module_id, inst.imm))
+            .and_then(|instance| instance.fields.as_slice().get(field_idx))
+            .copied()
+            .ok_or(VmError::TypeMismatch)?;
+        push!(value)?;
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_call_import(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let argc = usize::from(inst.aux);
+    let mut call_args = [Val::UNIT; 8];
+    if argc > call_args.len() {
+        return Err(VmError::StackOverflow);
+    }
+    for i in (0..argc).rev() {
+        call_args[i] = pop!()?;
+    }
+    let import = view
+        .get_import(inst.imm)
+        .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
+    let name = view
+        .get_str(import.name_str_idx)
+        .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
+    let res = rt
+        .registry
+        .find_host_fn(name)
+        .ok_or(VmError::ImportNotLinked { index: inst.imm })?
+        .call(world, &call_args[..argc])?;
+    push!(res)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_model_ref(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let ctx = *at.ctx;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    let slot_id = resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
+    let Ok(key) = u16::try_from(slot_id.0) else {
+        trap!(TrapCode::BadReference);
+    };
+    push!(Val::reference(RefRegion::Model, key, u32::from(inst.imm)))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_vec_new(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let scoped = at.scoped;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    macro_rules! heap {
+        ($result:expr) => {
+            match $result {
+                Ok(value) => value,
+                Err(code) => trap!(code),
+            }
+        };
+    }
+    let owns = inst.aux & crate::heap::VEC_OWNS_ELEMENTS != 0;
+    let handle = heap!(
+        rt.heap
+            .alloc(module_id, inst.imm, owns, rt.vm_limits.heap_bytes)
+    );
+    if scoped && let Some(entry) = VmRuntime::scope_entry(handle) {
+        rt.string_scope.push(entry);
+    }
+    push!(handle)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_vec_push_insert(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    macro_rules! heap {
+        ($result:expr) => {
+            match $result {
+                Ok(value) => value,
+                Err(code) => trap!(code),
+            }
+        };
+    }
+    let count = usize::from(inst.imm);
+    let start = frame.take(count)?;
+    let index = if inst.op == Op::VecInsert {
+        let index = pop!()?;
+        match index.tag_enum() {
+            Some(ValTag::I32 | ValTag::U32) => Some(index.data),
+            _ => trap!(TrapCode::BadOperand),
+        }
+    } else {
+        None
+    };
+    let handle = pop!()?;
+    let elem = &rt.vstack[start..start + count];
+    let budget = rt.vm_limits.heap_bytes;
+    match index {
+        Some(index) => heap!(rt.heap.insert(module_id, handle, index, elem, budget)),
+        None => heap!(rt.heap.push(module_id, handle, elem, budget)),
+    }
+    if !rt.string_scope.is_empty() && rt.heap.owns_elements(module_id, handle) {
+        for idx in start..start + count {
+            note_string_moved(rt, rt.vstack[idx]);
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_vec_pop(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let scoped = at.scoped;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    macro_rules! heap {
+        ($result:expr) => {
+            match $result {
+                Ok(value) => value,
+                Err(code) => trap!(code),
+            }
+        };
+    }
+    let count = usize::from(inst.imm);
+    let handle = pop!()?;
+    let dest = frame.reserve(1 + count)?;
+    heap!(
+        rt.heap
+            .pop(module_id, handle, &mut rt.vstack[dest..dest + 1 + count])
+    );
+    if scoped && rt.heap.owns_elements(module_id, handle) {
+        adopt_owned(rt, dest + 1..dest + 1 + count);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_vec_remove(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let scoped = at.scoped;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    macro_rules! heap {
+        ($result:expr) => {
+            match $result {
+                Ok(value) => value,
+                Err(code) => trap!(code),
+            }
+        };
+    }
+    let count = usize::from(inst.imm);
+    let index = pop!()?;
+    let index = match index.tag_enum() {
+        Some(ValTag::I32 | ValTag::U32) => index.data,
+        _ => trap!(TrapCode::BadOperand),
+    };
+    let handle = pop!()?;
+    let dest = frame.reserve(count)?;
+    heap!(
+        rt.heap
+            .remove(module_id, handle, index, &mut rt.vstack[dest..dest + count])
+    );
+    if scoped && rt.heap.owns_elements(module_id, handle) {
+        adopt_owned(rt, dest..dest + count);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_vec_data(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    macro_rules! heap {
+        ($result:expr) => {
+            match $result {
+                Ok(value) => value,
+                Err(code) => trap!(code),
+            }
+        };
+    }
+    let handle = pop!()?;
+    let (len, _, _) = heap!(rt.heap.shape(module_id, handle));
+    let Some((idx, _)) = handle.as_vec_handle() else {
+        trap!(TrapCode::BadOperand);
+    };
+    push!(Val::reference(RefRegion::Heap, idx, 0))?;
+    push!(Val::u32(len))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_vec_clear(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    macro_rules! heap {
+        ($result:expr) => {
+            match $result {
+                Ok(value) => value,
+                Err(code) => trap!(code),
+            }
+        };
+    }
+    let handle = pop!()?;
+    heap!(rt.vec_clear(module_id, handle));
+    Ok(())
+}
+
+#[inline(never)]
+fn op_drop(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame, inst: Inst) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let count = usize::from(inst.aux);
+    let start = frame.take(count)?;
+    for idx in start..start + count {
+        let value = rt.vstack[idx];
+        rt.drop_value(module_id, value);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_native_call(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    let ctx = *at.ctx;
+    let scoped = at.scoped;
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    let import = view
+        .get_native_import(inst.imm)
+        .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
+    let params = usize::from(import.param_slots);
+    let rets = usize::from(import.ret_slots);
+    if let Some(id) = rt.lang_intrinsic(module_id, inst.imm) {
+        let start = frame.take(params)?;
+        let call = crate::lang::Call {
+            id,
+            start,
+            params,
+            rets,
+        };
+        let live_end = frame.stack_base;
+        if let Err(code) = crate::lang::run(rt, view, module_id, scoped, frame.base, live_end, call)
+        {
+            trap!(code);
+        }
+        frame.reserve(rets)?;
+        return Ok(());
+    }
+    let Some(thunk) = rt.native_thunk(module_id, inst.imm) else {
+        trap!(TrapCode::Native(crate::native::Trap::Unlinked));
+    };
+    let start = frame.take(params)?;
+    let out_start = start + params;
+    if out_start + rets > rt.vstack.len() {
+        trap!(TrapCode::StackExhausted);
+    }
+    let granted = native_caps(view.capabilities);
+    // The stack and the handle table leave the runtime for the call
+    // so the string store can borrow it.
+    let mut stack = core::mem::take(&mut rt.vstack);
+    let mut handles = core::mem::take(&mut rt.native_handles);
+    let mut commands = core::mem::take(&mut rt.native_commands);
+    let staging = rt.ecs_call_active;
+    // SAFETY: `current_event` is set only while the event handler
+    // that owns the event runs, and this call ends inside it.
+    let event = rt.current_event.map(|event| unsafe { &*event });
+    handles.begin_call(module_id);
+    let result = {
+        let (lower, upper) = stack.split_at_mut(out_start);
+        let out = &mut upper[..rets];
+        out.fill(Val::UNIT);
+        let mut strings = VmStrings {
+            rt: &mut *rt,
+            view,
+            module: module_id,
+            scoped,
+        };
+        let mut cx = NativeCx::new(world, granted)
+            .with_strings(&mut strings)
+            .with_handles(&mut handles);
+        if let Some(entity) = ctx.self_entity {
+            cx = cx.with_entity(entity);
+        }
+        if let Some(event) = event {
+            cx = cx.with_event(event);
+        }
+        if staging {
+            cx = cx.with_commands(commands.commands());
+        }
+        let result = thunk(&mut cx, &lower[start..], out);
+        handles.end_call(out, result.is_ok());
+        result
+    };
+    rt.vstack = stack;
+    rt.native_handles = handles;
+    rt.native_commands = commands;
+    if scoped && result.is_ok() {
+        for idx in out_start..out_start + rets {
+            let value = rt.vstack[idx];
+            if rt.native_handles.created_in_call(value) {
+                rt.string_scope
+                    .push(crate::handles::HANDLE_SCOPE_BIT | value.data);
+            }
+        }
+    }
+    match result {
+        Ok(()) => {}
+        Err(crate::native::Trap::StringBudget) => trap!(TrapCode::StringBudget),
+        Err(native) => trap!(TrapCode::Native(native)),
+    }
+    frame.reserve(rets)?;
+    rt.vstack.copy_within(out_start..out_start + rets, start);
+    Ok(())
+}
+
+#[inline(never)]
+fn op_trap(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    let message = if inst.aux == 1 {
+        let text = pop!()?;
+        let text = if text.tag == ValTag::ConstStr as u8 {
+            view.get_str(text.flags)
+        } else {
+            text.as_string_slot()
+                .ok()
+                .and_then(|slot| rt.string_get(module_id, slot).ok())
+        };
+        let Some(text) = text else {
+            trap!(TrapCode::BadOperand);
+        };
+        Some(crate::error::TrapMessage::new(text))
+    } else {
+        None
+    };
+    Err(trap_at!(pc - 1, TrapCode::User(inst.imm), message))
+}
+
+#[inline(never)]
+fn op_model_load_field_untracked(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let ctx = *at.ctx;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    let slot_id = resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
+    let val = rt
+        .get_model_slot(slot_id)
+        .ok_or(VmError::ModelSlotNotFound)?
+        .load_untracked(inst.imm)?;
+    push!(val)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_model_store_field(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    let ctx = *at.ctx;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let val = pop!()?;
+    let slot_id = resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
+    let existing = rt
+        .get_model_slot(slot_id)
+        .ok_or(VmError::ModelSlotNotFound)?
+        .load_untracked(inst.imm)?;
+    if let Ok(dst_str_slot) = existing.as_string_slot()
+        && is_string_val(val)
+    {
+        if val.as_string_slot() != Ok(dst_str_slot) {
+            let changed = assign_str_val_into_slot(rt, module_id, view, dst_str_slot, val)?;
+            if changed {
+                rt.get_model_slot_mut(slot_id)
+                    .ok_or(VmError::ModelSlotNotFound)?
+                    .mark_dirty(inst.imm)?;
+            }
+        } else {
+            rt.get_model_slot_mut(slot_id)
+                .ok_or(VmError::ModelSlotNotFound)?
+                .mark_dirty(inst.imm)?;
+        }
+    } else if val.tag == ValTag::ScratchStr as u8 {
+        let new_slot = alloc_string_from(rt, module_id, view, val)?;
+        rt.get_model_slot_mut(slot_id)
+            .ok_or(VmError::ModelSlotNotFound)?
+            .store(inst.imm, Val::string_slot(new_slot))?;
+    } else {
+        rt.get_model_slot_mut(slot_id)
+            .ok_or(VmError::ModelSlotNotFound)?
+            .store(inst.imm, val)?;
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_model_commit(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let ctx = *at.ctx;
+    let slot_id = resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
+    rt.get_model_slot_mut(slot_id)
+        .ok_or(VmError::ModelSlotNotFound)?
+        .commit();
+    Ok(())
+}
+
+#[inline(never)]
+fn op_host_model_get_field(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    let imp_idx = u16::from(inst.aux);
+    let import = view
+        .get_import(imp_idx)
+        .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
+    let name = view
+        .get_str(import.name_str_idx)
+        .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
+    let val = rt
+        .registry
+        .find_host_model(name)
+        .ok_or(VmError::ImportNotLinked { index: imp_idx })?
+        .get_field(world, inst.imm)?;
+    push!(val)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_host_model_call_method(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let imp_idx = u16::from(inst.aux & 0x1f);
+    let argc = usize::from(inst.aux >> 5);
+    let mut call_args = [Val::UNIT; 8];
+    if argc > call_args.len() {
+        return Err(VmError::StackOverflow);
+    }
+    for i in (0..argc).rev() {
+        call_args[i] = pop!()?;
+    }
+    let import = view
+        .get_import(imp_idx)
+        .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
+    let name = view
+        .get_str(import.name_str_idx)
+        .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
+    let val = rt
+        .registry
+        .find_host_model(name)
+        .ok_or(VmError::ImportNotLinked { index: imp_idx })?
+        .call_method(world, inst.imm, &call_args[..argc])?;
+    push!(val)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_color_rgba(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let a = pop!()?.as_i32()?.clamp(0, 255) as u8;
+    let b = pop!()?.as_i32()?.clamp(0, 255) as u8;
+    let g = pop!()?.as_i32()?.clamp(0, 255) as u8;
+    let r = pop!()?.as_i32()?.clamp(0, 255) as u8;
+    push!(Val::color(Color::rgba(r, g, b, a)))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_transform3d(rt: &mut VmRuntime, frame: &mut Frame, inst: Inst) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let kind =
+        crate::val::Transform3DConstructor::from_u8(inst.aux).ok_or(VmError::TypeMismatch)?;
+    let b = if kind.arity() == 2 {
+        pop!()?.as_fixed()?
+    } else {
+        Fixed::ZERO
+    };
+    let a = pop!()?.as_fixed()?;
+    push!(rt.arena.alloc_transform_3d(kind.apply(a, b))?)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_compose_transform3d(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+) -> Result<(), VmError> {
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let b = pop!()?.as_transform_3d(view, &rt.arena)?;
+    let a = pop!()?.as_transform_3d(view, &rt.arena)?;
+    push!(rt.arena.alloc_transform_3d(a.compose(&b))?)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_transform_translate(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let ty = pop!()?.as_fixed()?;
+    let tx = pop!()?.as_fixed()?;
+    let handle = rt.arena.alloc_transform(Transform::translate(tx, ty))?;
+    push!(handle)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_transform_rotate(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let angle = pop!()?.as_fixed()?;
+    push!(rt.arena.alloc_transform(Transform::rotate_deg(angle))?)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_transform_skew(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let y = pop!()?.as_fixed()?;
+    let x = pop!()?.as_fixed()?;
+    if Fixed::cos_deg(x) == Fixed::ZERO || Fixed::cos_deg(y) == Fixed::ZERO {
+        return Err(VmError::DivisionByZero);
+    }
+    push!(rt.arena.alloc_transform(Transform::skew_deg(x, y))?)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_compose_transform(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Result<(), VmError> {
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let b = pop!()?.as_transform(view, &rt.arena)?;
+    let a = pop!()?.as_transform(view, &rt.arena)?;
+    push!(rt.arena.alloc_transform(a.compose(&b))?)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_transform_scale(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let sy = pop!()?.as_fixed()?;
+    let sx = pop!()?.as_fixed()?;
+    let handle = rt.arena.alloc_transform(Transform::scale(sx, sy))?;
+    push!(handle)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_fixed_math(rt: &mut VmRuntime, frame: &mut Frame, inst: Inst) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let raw = pop!()?;
+    let frac_mask = Fixed::ONE.to_bits() - 1;
+    let out = match inst.aux {
+        0 => Val::fixed(Fixed::sin_deg(raw.as_fixed()?)),
+        1 => Val::fixed(Fixed::cos_deg(raw.as_fixed()?)),
+        2 => Val::fixed(raw.as_fixed()?.floor()),
+        3 => {
+            let bits = raw.as_fixed()?.to_bits();
+            Val::fixed(Fixed::from_bits(
+                bits.saturating_add(frac_mask) & !frac_mask,
+            ))
+        }
+        4 => {
+            let bits = raw.as_fixed()?.to_bits();
+            Val::fixed(Fixed::from_bits(
+                bits.saturating_add(Fixed::ONE.to_bits() >> 1) & !frac_mask,
+            ))
+        }
+        5 => Val::fixed(raw.as_fixed()?.sqrt()),
+        6 => Val::fixed(Fixed::from_bits(raw.as_fixed()?.to_bits().saturating_abs())),
+        7 => Val::fixed(Fixed::from_bits(raw.as_i32()?)),
+        8 => Val::i32(raw.as_fixed()?.to_bits()),
+        _ => return Err(VmError::TypeMismatch),
+    };
+    push!(out)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_canvas_draw(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let resolve_color = |val: Val| -> Result<mirui::ui::ThemedColor, VmError> {
+        val.as_themed_color_with(|idx| view.get_str(idx))
+    };
+    let (entity, op_opt) = match inst.aux {
+        0 => {
+            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
+            (entity, None)
+        }
+        1 => {
+            let color = resolve_color(pop!()?)?;
+            let h = pop!()?.as_fixed()?;
+            let w = pop!()?.as_fixed()?;
+            let y = pop!()?.as_fixed()?;
+            let x = pop!()?.as_fixed()?;
+            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
+            (
+                entity,
+                Some(mirui::ui::widgets::CanvasOp::FillRect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    radius: Fixed::ZERO,
+                    color,
+                }),
+            )
+        }
+        2 => {
+            let color = resolve_color(pop!()?)?;
+            let radius = pop!()?.as_fixed()?;
+            let h = pop!()?.as_fixed()?;
+            let w = pop!()?.as_fixed()?;
+            let y = pop!()?.as_fixed()?;
+            let x = pop!()?.as_fixed()?;
+            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
+            (
+                entity,
+                Some(mirui::ui::widgets::CanvasOp::FillRect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    radius,
+                    color,
+                }),
+            )
+        }
+        3 => {
+            let color = resolve_color(pop!()?)?;
+            let width = pop!()?.as_fixed()?;
+            let radius = pop!()?.as_fixed()?;
+            let h = pop!()?.as_fixed()?;
+            let w = pop!()?.as_fixed()?;
+            let y = pop!()?.as_fixed()?;
+            let x = pop!()?.as_fixed()?;
+            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
+            (
+                entity,
+                Some(mirui::ui::widgets::CanvasOp::StrokeRect {
+                    x,
+                    y,
+                    w,
+                    h,
+                    radius,
+                    width,
+                    color,
+                }),
+            )
+        }
+        4 => {
+            let color = resolve_color(pop!()?)?;
+            let r = pop!()?.as_fixed()?;
+            let cy = pop!()?.as_fixed()?;
+            let cx = pop!()?.as_fixed()?;
+            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
+            (
+                entity,
+                Some(mirui::ui::widgets::CanvasOp::FillCircle { cx, cy, r, color }),
+            )
+        }
+        5 => {
+            let color = resolve_color(pop!()?)?;
+            let width = pop!()?.as_fixed()?;
+            let r = pop!()?.as_fixed()?;
+            let cy = pop!()?.as_fixed()?;
+            let cx = pop!()?.as_fixed()?;
+            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
+            (
+                entity,
+                Some(mirui::ui::widgets::CanvasOp::StrokeCircle {
+                    cx,
+                    cy,
+                    r,
+                    width,
+                    color,
+                }),
+            )
+        }
+        6 => {
+            let color = resolve_color(pop!()?)?;
+            let width = pop!()?.as_fixed()?;
+            let y2 = pop!()?.as_fixed()?;
+            let x2 = pop!()?.as_fixed()?;
+            let y1 = pop!()?.as_fixed()?;
+            let x1 = pop!()?.as_fixed()?;
+            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
+            (
+                entity,
+                Some(mirui::ui::widgets::CanvasOp::Line {
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    width,
+                    color,
+                }),
+            )
+        }
+        7 => {
+            let color = resolve_color(pop!()?)?;
+            let width = pop!()?.as_fixed()?;
+            let end_deg = pop!()?.as_fixed()?;
+            let start_deg = pop!()?.as_fixed()?;
+            let r = pop!()?.as_fixed()?;
+            let cy = pop!()?.as_fixed()?;
+            let cx = pop!()?.as_fixed()?;
+            let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
+            (
+                entity,
+                Some(mirui::ui::widgets::CanvasOp::Arc {
+                    cx,
+                    cy,
+                    r,
+                    start_deg,
+                    end_deg,
+                    width,
+                    color,
+                }),
+            )
+        }
+        _ => return Err(VmError::TypeMismatch),
+    };
+    if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
+        return Err(VmError::InvalidEntity);
+    }
+    const MAX_CANVAS_OPS: usize = 2048;
+    let canvas = world
+        .get_mut::<mirui::ui::widgets::Canvas>(entity)
+        .ok_or(VmError::TypeMismatch)?;
+    match op_opt {
+        None => canvas.clear(),
+        Some(op) => {
+            if canvas.ops.len() >= MAX_CANVAS_OPS {
+                return Err(VmError::ResourceLimitExceeded);
+            }
+            canvas.ops.push(op);
+        }
+    }
+    mirui::ui::property::invalidate_for_change(
+        world,
+        entity,
+        mirui::ui::property::PropertyChange::Visual,
+    );
+    Ok(())
+}
+
+#[inline(never)]
+fn op_document_op(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    let ctx = *at.ctx;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let kind = DocumentOpKind::from_u8(inst.aux).ok_or(VmError::TypeMismatch)?;
+    let count = usize::from(kind.arity());
+    let mut args = [Val::UNIT; 3];
+    for arg in args[..count].iter_mut().rev() {
+        *arg = pop!()?;
+    }
+    let receiver = pop!()?;
+    let value = crate::document::run(
+        rt,
+        world,
+        module_id,
+        view,
+        ctx,
+        kind,
+        receiver,
+        &args[..count],
+    )?;
+    push!(value)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_theme_op(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    match inst.aux {
+        0 => {
+            let color_val = pop!()?;
+            let themed = color_val.as_themed_color_with(|idx| view.get_str(idx))?;
+            let resolved = world
+                .resource::<mirui::ui::Theme>()
+                .map_or(mirui::types::Color::rgb(255, 255, 255), |t| {
+                    themed.resolve(t)
+                });
+            push!(Val::color(resolved))?;
+        }
+        1 => {
+            let id_str = world
+                .resource::<mirui::ui::Theme>()
+                .map_or("dark", |t| t.id().as_str());
+            let offset =
+                u16::try_from(rt.scratch.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
+            let length = u16::try_from(id_str.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
+            rt.scratch.push_str_bounded(id_str)?;
+            push!(Val::scratch_str(offset, length))?;
+        }
+        2 => {
+            let name = pop!()?;
+            rt.stage_theme(module_id, view, &[name])?;
+        }
+        3 => {
+            let description = pop!()?;
+            let name = pop!()?;
+            let id = pop!()?;
+            let base = pop!()?;
+            rt.stage_theme_value(module_id, view, [base, id, name, description])?;
+        }
+        4 => {
+            let color = pop!()?;
+            let token = pop!()?;
+            rt.stage_theme_color(token, color)?;
+        }
+        _ => return Err(VmError::TypeMismatch),
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_padding_all(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let v = pop!()?.as_fixed()?;
+    let handle = rt.arena.alloc_padding(Padding::all(v))?;
+    push!(handle)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_padding_hv(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let v = pop!()?.as_fixed()?;
+    let h = pop!()?.as_fixed()?;
+    let handle = rt.arena.alloc_padding(Padding::hv(h, v))?;
+    push!(handle)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_make_dimension_px(rt: &mut VmRuntime, frame: &mut Frame) -> Result<(), VmError> {
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let v = pop!()?.as_fixed()?;
+    push!(Val::dimension_px_fixed(v))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_format_to_scratch(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let argc = usize::from(inst.aux);
+    let mut fmt_args = [Val::UNIT; 8];
+    if argc > fmt_args.len() {
+        return Err(VmError::StackOverflow);
+    }
+    for i in (0..argc).rev() {
+        fmt_args[i] = pop!()?;
+    }
+    let val = format_into_scratch(
+        &mut rt.scratch,
+        module_id,
+        view,
+        inst.imm,
+        &fmt_args[..argc],
+        &rt.string_slots,
+    )?;
+    push!(val)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_apply_prop(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    let ctx = *at.ctx;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let val = pop!()?;
+    let target_val = pop!()?;
+    let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
+    rt.apply_prop_by_id(
+        world, module_id, entity, inst.imm, val, view, &rt.arena, None,
+    )?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_apply_text_scratch(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    let ctx = *at.ctx;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let text_val = pop!()?;
+    let target_val = pop!()?;
+    let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
+    let text = resolve_str_val(module_id, text_val, view, &rt.scratch, &rt.string_slots)?;
+    mirui::ui::property::apply_text_str(world, entity, text);
+    Ok(())
+}
+
+#[inline(never)]
+fn op_mount_blueprint(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+    fuel: &mut u32,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let hdr = at.hdr;
+    let ctx = *at.ctx;
+    let depth = at.depth;
+    let base = frame.base;
+    let local_slots = frame.stack_base - frame.base;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let parent_val = pop!()?;
+    let parent = resolve_mount_parent(world, module_id, parent_val, ctx)?;
+    let mut compose_args = ctx.compose_args;
+    let fwd_count = if inst.aux > 0 {
+        usize::from(inst.aux).min(8)
+    } else {
+        usize::from(hdr.param_slots).saturating_sub(1).min(8)
+    };
+    for (i, slot) in compose_args.iter_mut().take(fwd_count).enumerate() {
+        *slot = if 1 + i < local_slots {
+            rt.vstack[base + 1 + i]
+        } else {
+            Val::UNIT
+        };
+        note_string_moved(rt, *slot);
+    }
+    let spawned = rt.mount_blueprint_nested(
+        world,
+        module_id,
+        parent,
+        inst.imm,
+        compose_args,
+        fuel,
+        depth + 1,
+    )?;
+    push!(Val::from_entity(spawned))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_signal_new(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let init = pop!()?;
+    let slot_id = rt.alloc_signal(module_id, init)?;
+    push!(Val::signal(slot_id))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_signal_set(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    inst: Inst,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let new_val = pop!()?;
+    let sig_val = pop!()?;
+    let slot_id = sig_val.as_signal_slot()?;
+    rt.signal_set(module_id, slot_id, new_val, inst.aux == 1)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_str_new(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    let scoped = at.scoped;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
         };
     }
     macro_rules! budget {
@@ -413,1774 +3634,176 @@ fn exec_function_inner(
             }
         };
     }
-    let preparing_installer = rt.pending_install.is_some();
-    while pc < inst_count {
-        if *fuel == 0 {
-            return Err(VmError::OutOfFuel);
+    let init_val = pop!()?;
+    let slot_id = match init_val.tag_enum() {
+        Some(ValTag::ConstStr) => {
+            let s = view.get_str(init_val.flags).ok_or(VmError::TypeMismatch)?;
+            budget!(rt.alloc_string_slot(module_id, s))
         }
-        *fuel -= 1;
-
-        let off = pc * 4;
-        let inst = Inst::from_bytes([code[off], code[off + 1], code[off + 2], code[off + 3]])
-            .ok_or(VmError::TypeMismatch)?;
-        pc += 1;
-
-        // Installer preparation can stage registrations and read application state.
-        // Reject effects that could escape the staging buffer, including from callees.
-        let writes_document =
-            inst.op == Op::DocumentOp && inst.aux >= DocumentOpKind::SetText as u8;
-        if preparing_installer
-            && (writes_document
-                || matches!(
-                    inst.op,
-                    Op::CallImport
-                        | Op::HostModelCallMethod
-                        | Op::ModelStoreField
-                        | Op::ModelCommit
-                        | Op::ApplyProp
-                        | Op::ApplyTextScratch
-                        | Op::MountBlueprint
-                        | Op::SignalNew
-                        | Op::SignalSet
-                        | Op::StrNew
-                        | Op::StrAssign
-                        | Op::StrPush
-                        | Op::StrClear
-                        | Op::LocalCompStoreField
-                        | Op::BuiltinCompStoreField
-                        | Op::MotionFromTransition
-                        | Op::MotionSetMode
-                        | Op::MotionAdvance
-                        | Op::MotionRetire
-                ))
-        {
-            return Err(VmError::PermissionDenied);
+        Some(ValTag::ScratchStr | ValTag::Handle) => {
+            budget!(alloc_string_from(rt, module_id, view, init_val))
         }
-
-        if !rt.string_scope.is_empty() && moves_operands(inst.op) {
-            let (pops, _) = crate::format::op_stack_effect(inst, view, hdr);
-            let first = frame
-                .sp
-                .saturating_sub(usize::from(pops))
-                .max(frame.stack_base);
-            for idx in first..frame.sp {
-                note_string_moved(rt, rt.vstack[idx]);
-            }
-        }
-
-        match inst.op {
-            Op::Nop => {}
-            Op::ReadAnimatedSignal => {
-                let val = crate::runtime::read_animated_signal(
-                    world,
-                    module_id,
-                    &ctx.compose_args,
-                    inst.aux,
-                )?;
-                push!(val)?;
-            }
-            Op::MakeOrigin => {
-                let y = pop!()?.as_fixed()?;
-                let x = pop!()?.as_fixed()?;
-                push!(
-                    rt.arena
-                        .alloc_origin(mirui::ui::widgets::TransformOrigin { x, y })?,
-                )?;
-            }
-            Op::MakeTransition => {
-                let param_raw = if inst.aux == AnimTransitionSpec::SPRING {
-                    pop!()?.as_fixed()?.to_bits()
-                } else {
-                    0
-                };
-                let duration_ms =
-                    u16::try_from(pop!()?.as_u32()?).map_err(|_| VmError::TypeMismatch)?;
-                push!(Val::transition(AnimTransitionSpec {
-                    kind_or_ease: inst.aux,
-                    pad: 0,
-                    duration_ms,
-                    param_raw,
-                }))?;
-            }
-            Op::PushAnimOverride => {
-                let transition = if inst.aux == 0 {
-                    None
-                } else {
-                    Some(pop!()?.as_transition()?)
-                };
-                let slot = override_guards
-                    .get_mut(override_depth)
-                    .ok_or(VmError::StackOverflow)?;
-                *slot = Some(
-                    TransitionOverrideGuard::enter_vm(transition).ok_or(VmError::StackOverflow)?,
-                );
-                override_depth += 1;
-            }
-            Op::PopAnimOverride => {
-                override_depth = override_depth
-                    .checked_sub(1)
-                    .ok_or(VmError::StackUnderflow)?;
-                drop(override_guards[override_depth].take());
-            }
-            Op::PushConst => {
-                let val = view.get_const(inst.imm).ok_or(VmError::TypeMismatch)?;
-                push!(val)?;
-            }
-            Op::PushUnit => push!(Val::UNIT)?,
-            Op::PushTrue => push!(Val::bool(true))?,
-            Op::PushFalse => push!(Val::bool(false))?,
-            Op::PushSmallI32 => push!(Val::i32(i32::from(inst.imm as i16)))?,
-            Op::Pop => {
-                let _ = pop!()?;
-            }
-            Op::Dup => {
-                let top = frame.peek(&rt.vstack)?;
-                push!(top)?;
-            }
-            Op::LoadLocal => {
-                let idx = usize::from(inst.aux);
-                if idx >= local_slots {
-                    return Err(VmError::InvalidLocal { index: inst.aux });
-                }
-                push!(rt.vstack[base + idx])?;
-            }
-            Op::StoreLocal => {
-                let idx = usize::from(inst.aux);
-                if idx >= local_slots {
-                    return Err(VmError::InvalidLocal { index: inst.aux });
-                }
-                let value = pop!()?;
-                rt.vstack[base + idx] = value;
-            }
-            Op::QueryOpen => {
-                let index = cursor_base + usize::from(inst.aux);
-                if index >= rt.query_cursors.len() {
-                    rt.query_cursors.resize(index + 1, None);
-                }
-                rt.query_cursors[index] = Some(QueryCursor {
-                    descriptor: pc - 1,
-                    next: 0,
-                });
-            }
-            Op::QueryWith | Op::QueryWithout => {}
-            Op::QueryNext => {
-                let slot = &mut rt.query_cursors[cursor_base + usize::from(inst.aux)];
-                let next = slot
-                    .as_mut()
-                    .ok_or(VmError::TypeMismatch)?
-                    .next(world, module_id, code, fuel)?;
-                if next.is_none() {
-                    *slot = None;
-                }
-                push!(next.map_or(Val::NONE, Val::from_entity))?;
-            }
-            Op::QueryClose => rt.query_cursors[cursor_base + usize::from(inst.aux)] = None,
-            Op::QueryTest => {
-                let value = pop!()?;
-                let matches = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
-                    query_matches(world, module_id, code, usize::from(inst.imm), entity)
-                });
-                push!(Val::bool(matches))?;
-            }
-            Op::HasComponent => {
-                let value = pop!()?;
-                let has = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
-                    crate::ecs_bridge::has_component(world, module_id, entity, inst.imm)
-                });
-                push!(Val::bool(has))?;
-            }
-            Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
-                use crate::ecs_bridge::{in_query_scope, load_field, store_field};
-                let id = BuiltinCompId::from_wire(inst.imm).ok_or(VmError::TypeMismatch)?;
-                if inst.op == Op::BuiltinCompStoreField {
-                    let value = pop!()?;
-                    let entity = decode_entity_with_ctx(pop!()?, ctx)?;
-                    if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
-                        return Err(VmError::PermissionDenied);
-                    }
-                    store_field(rt, world, module_id, entity, view, id, inst.aux, value)?;
-                } else {
-                    let entity = decode_entity_with_ctx(pop!()?, ctx)?;
-                    if !in_query_scope(world, module_id, entity) {
-                        return Err(VmError::PermissionDenied);
-                    }
-                    push!(load_field(rt, world, entity, view, id, inst.aux)?)?;
-                }
-            }
-            Op::SetupNewStyleSheet | Op::SetupAddStyleClass | Op::SetupInstallStyleSheet => {
-                let pending = rt
-                    .pending_install
-                    .as_mut()
-                    .ok_or(VmError::PermissionDenied)?;
-                match inst.op {
-                    Op::SetupNewStyleSheet => push!(pending.new_style_sheet()?)?,
-                    Op::SetupAddStyleClass => {
-                        let sheet = pop!()?;
-                        pending.add_style_class(sheet, view, inst.imm)?;
-                        push!(sheet)?;
-                    }
-                    Op::SetupInstallStyleSheet => pending.install_style_sheet(pop!()?)?,
-                    _ => unreachable!(),
-                }
-            }
-            Op::SetupAddSystem | Op::SetupAddTimer => {
-                let end = frame.sp;
-                let start = frame.take(usize::from(inst.aux))?;
-                let slots = core::mem::take(&mut rt.vstack);
-                let staged =
-                    rt.stage_setup_registration(world, module_id, inst.imm, &slots[start..end]);
-                rt.vstack = slots;
-                staged?;
-            }
-            Op::ReadModelBinding => {
-                let value = if inst.aux == 0 {
-                    let slot = rt
-                        .module_model_slots(module_id)
-                        .and_then(|slots| slots.get(usize::from(inst.imm)))
-                        .ok_or(VmError::ModelSlotNotFound)?;
-                    Val::handle(HandleKind::ModelSlot, slot.0)
-                } else {
-                    Val::handle(HandleKind::HostModel, u32::from(inst.imm))
-                };
-                push!(value)?;
-            }
-            Op::MotionFromTransition => {
-                use mirui::anim::{Motion, PlayMode, Spring, Transition, Tween};
-                let config = if inst.aux == 0 {
-                    None
-                } else {
-                    Some(pop!()?.as_transition()?)
-                };
-                let to = pop!()?.as_fixed()?;
-                let from = pop!()?.as_fixed()?;
-                let transition = match config {
-                    Some(transition) => transition,
-                    None => pop!()?.as_transition()?,
-                };
-                let motion = match (inst.aux, transition) {
-                    (0, transition) => transition.motion(from, to),
-                    (operand, Transition::Tween(config)) => {
-                        let mode = mirui_schema::anim::PlayMode::from_operand(operand)
-                            .map(PlayMode::from)
-                            .ok_or(VmError::TypeMismatch)?;
-                        Motion::from(Tween::new(from, to, config.duration_ms, config.ease, mode))
-                    }
-                    (1, Transition::Spring(config)) => Spring::preset(from, to, config).into(),
-                    _ => return Err(VmError::TypeMismatch),
-                };
-                push!(rt.motions.allocate(module_id, motion)?)?;
-            }
-            Op::MotionSetMode => {
-                use mirui::anim::Motion;
-                let handle = pop!()?;
-                let motion = rt.motions.get_mut(module_id, handle)?;
-                use mirui_schema::anim::PlayMode;
-                match (motion, PlayMode::from_operand(inst.aux)) {
-                    (Motion::Tween(tween), Some(PlayMode::Loop)) => *tween = tween.looping(),
-                    (Motion::Tween(tween), Some(PlayMode::PingPong)) => *tween = tween.ping_pong(),
-                    // A spring has one repeating form, carried by the first operand.
-                    (Motion::Spring(spring), Some(PlayMode::Once)) => *spring = spring.repeat(),
-                    _ => return Err(VmError::TypeMismatch),
-                }
-                push!(handle)?;
-            }
-            Op::MotionAdvance => {
-                let dt = pop!()?;
-                let dt = if dt.is_none() {
-                    16
-                } else {
-                    u16::try_from(dt.as_u32()?).map_err(|_| VmError::TypeMismatch)?
-                };
-                let handle = pop!()?;
-                let motion = rt.motions.get_mut(module_id, handle)?;
-                motion.tick(dt);
-                push!(Val::fixed(motion.value()))?;
-                push!(Val::bool(motion.is_done()))?;
-            }
-            Op::MotionRetire => {
-                let entity = decode_entity_with_ctx(pop!()?, ctx)?;
-                rt.stage_command(
-                    world,
-                    module_id,
-                    entity,
-                    crate::runtime::DeferredKind::RemoveLocal(inst.imm),
-                    &[],
-                )?;
-            }
-            Op::ReadBuiltinRes => {
-                let id = BuiltinResId::from_u16(inst.imm).ok_or(VmError::TypeMismatch)?;
-                push!(crate::ecs_bridge::read_resource(world, id, inst.aux)?)?
-            }
-            Op::EcsMissing => return Err(VmError::InvalidEntity),
-            Op::ReadSelfEntity => push!(ctx.self_entity.map_or(Val::NONE, Val::from_entity))?,
-            Op::CmdInsertEnchant | Op::CmdInsertLocalComp | Op::CmdRemoveComp | Op::CmdDespawn => {
-                use crate::runtime::DeferredKind;
-                let (kind, count) = match inst.op {
-                    Op::CmdInsertEnchant => {
-                        (DeferredKind::InsertEnchant(inst.imm), usize::from(inst.aux))
-                    }
-                    Op::CmdInsertLocalComp => {
-                        (DeferredKind::InsertLocal(inst.imm), usize::from(inst.aux))
-                    }
-                    Op::CmdRemoveComp if inst.aux == 0 => (DeferredKind::RemoveLocal(inst.imm), 0),
-                    Op::CmdRemoveComp => (DeferredKind::RemoveEnchant(inst.imm), 0),
-                    _ => (DeferredKind::Despawn, 0),
-                };
-                let end = frame.sp;
-                let value_start = frame.take(count)?;
-                let entity_slot = frame.take(1)?;
-                let entity = decode_entity_with_ctx(rt.vstack[entity_slot], ctx)?;
-                let slots = core::mem::take(&mut rt.vstack);
-                let staged =
-                    rt.stage_command(world, module_id, entity, kind, &slots[value_start..end]);
-                rt.vstack = slots;
-                staged?;
-            }
-            Op::Swap => {
-                let top = pop!()?;
-                let next = pop!()?;
-                push!(top)?;
-                push!(next)?;
-            }
-            Op::LocalCompStoreField | Op::LocalCompLoadField => {
-                use crate::runtime::VmLocalComponents;
-
-                let value = if inst.op == Op::LocalCompStoreField {
-                    Some(pop!()?)
-                } else {
-                    None
-                };
-                let entity = decode_entity_with_ctx(pop!()?, ctx)?;
-                if !world.is_alive(entity) {
-                    return Err(VmError::InvalidEntity);
-                }
-                let field_idx = usize::from(inst.aux);
-                if let Some(mut value) = value {
-                    let schema = view
-                        .get_component(inst.imm)
-                        .and_then(|schema| schema.get_field(inst.aux))
-                        .ok_or(VmError::TypeMismatch)?;
-                    if !schema.accepts(value) {
-                        return Err(VmError::TypeMismatch);
-                    }
-                    let field = world
-                        .get_mut::<VmLocalComponents>(entity)
-                        .and_then(|components| components.get_mut(module_id, inst.imm))
-                        .and_then(|instance| instance.fields.as_mut_slice().get_mut(field_idx))
-                        .ok_or(VmError::TypeMismatch)?;
-                    let string_value = if value.tag == ValTag::EnumPayload as u8 {
-                        value.enum_unwrap_payload()?
-                    } else {
-                        value
-                    };
-                    if let Ok(slot) = string_value.as_string_slot() {
-                        rt.string_get(module_id, slot)?;
-                    }
-                    if matches!(
-                        string_value.tag_enum(),
-                        Some(ValTag::ConstStr | ValTag::CustomColorToken)
-                    ) && view.get_str(string_value.flags).is_none()
-                    {
-                        return Err(VmError::TypeMismatch);
-                    }
-                    if value.tag == ValTag::ScratchStr as u8 {
-                        value = Val::string_slot(alloc_string_from(rt, module_id, view, value)?);
-                    }
-                    if value.motion_slot().is_some() {
-                        rt.motions.claim(module_id, value)?;
-                        rt.motions.release(module_id, *field);
-                    } else if schema.ty_tag == ValTag::Handle as u8 {
-                        return Err(VmError::TypeMismatch);
-                    }
-                    *field = value;
-                } else {
-                    let value = world
-                        .get::<VmLocalComponents>(entity)
-                        .and_then(|components| components.get(module_id, inst.imm))
-                        .and_then(|instance| instance.fields.as_slice().get(field_idx))
-                        .copied()
-                        .ok_or(VmError::TypeMismatch)?;
-                    push!(value)?;
-                }
-            }
-            Op::Add => {
-                let b = pop!()?;
-                let a = pop!()?;
-                match (a.tag_enum(), b.tag_enum()) {
-                    (Some(ValTag::I32), Some(ValTag::I32)) => {
-                        push!(Val::i32(a.as_i32()?.wrapping_add(b.as_i32()?)))?;
-                    }
-                    (Some(ValTag::U32), Some(ValTag::U32)) => {
-                        push!(Val::u32(a.data.wrapping_add(b.data)))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::Sub => {
-                let b = pop!()?;
-                let a = pop!()?;
-                match (a.tag_enum(), b.tag_enum()) {
-                    (Some(ValTag::I32), Some(ValTag::I32)) => {
-                        push!(Val::i32(a.as_i32()?.wrapping_sub(b.as_i32()?)))?;
-                    }
-                    (Some(ValTag::U32), Some(ValTag::U32)) => {
-                        push!(Val::u32(a.data.wrapping_sub(b.data)))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::Mul => {
-                let b = pop!()?;
-                let a = pop!()?;
-                match (a.tag_enum(), b.tag_enum()) {
-                    (Some(ValTag::I32), Some(ValTag::I32)) => {
-                        push!(Val::i32(a.as_i32()?.wrapping_mul(b.as_i32()?)))?;
-                    }
-                    (Some(ValTag::U32), Some(ValTag::U32)) => {
-                        push!(Val::u32(a.data.wrapping_mul(b.data)))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::Div => {
-                let b = pop!()?;
-                let a = pop!()?;
-                match (a.tag_enum(), b.tag_enum()) {
-                    (Some(ValTag::I32), Some(ValTag::I32)) => {
-                        let bv = b.as_i32()?;
-                        if bv == 0 {
-                            return Err(VmError::DivisionByZero);
-                        }
-                        push!(Val::i32(a.as_i32()?.wrapping_div(bv)))?;
-                    }
-                    (Some(ValTag::U32), Some(ValTag::U32)) => {
-                        if b.data == 0 {
-                            return Err(VmError::DivisionByZero);
-                        }
-                        push!(Val::u32(a.data / b.data))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::Mod => {
-                let b = pop!()?;
-                let a = pop!()?;
-                match (a.tag_enum(), b.tag_enum()) {
-                    (Some(ValTag::I32), Some(ValTag::I32)) => {
-                        let bv = b.as_i32()?;
-                        if bv == 0 {
-                            return Err(VmError::DivisionByZero);
-                        }
-                        push!(Val::i32(a.as_i32()?.wrapping_rem(bv)))?;
-                    }
-                    (Some(ValTag::U32), Some(ValTag::U32)) => {
-                        if b.data == 0 {
-                            return Err(VmError::DivisionByZero);
-                        }
-                        push!(Val::u32(a.data % b.data))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::Neg => {
-                let v = pop!()?;
-                match v.tag_enum() {
-                    Some(ValTag::I32) => push!(Val::i32(v.as_i32()?.wrapping_neg()))?,
-                    Some(ValTag::Fixed) => {
-                        let bits = v.as_fixed()?.to_bits().wrapping_neg();
-                        push!(Val::fixed(Fixed::from_bits(bits)))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::BitAnd => {
-                let b = pop!()?;
-                let a = pop!()?;
-                match (a.tag_enum(), b.tag_enum()) {
-                    (Some(ValTag::I32), Some(ValTag::I32)) => {
-                        push!(Val::i32(a.as_i32()? & b.as_i32()?))?;
-                    }
-                    (Some(ValTag::U32), Some(ValTag::U32)) => {
-                        push!(Val::u32(a.data & b.data))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::BitOr => {
-                let b = pop!()?;
-                let a = pop!()?;
-                match (a.tag_enum(), b.tag_enum()) {
-                    (Some(ValTag::I32), Some(ValTag::I32)) => {
-                        push!(Val::i32(a.as_i32()? | b.as_i32()?))?;
-                    }
-                    (Some(ValTag::U32), Some(ValTag::U32)) => {
-                        push!(Val::u32(a.data | b.data))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::BitXor => {
-                let b = pop!()?;
-                let a = pop!()?;
-                match (a.tag_enum(), b.tag_enum()) {
-                    (Some(ValTag::I32), Some(ValTag::I32)) => {
-                        push!(Val::i32(a.as_i32()? ^ b.as_i32()?))?;
-                    }
-                    (Some(ValTag::U32), Some(ValTag::U32)) => {
-                        push!(Val::u32(a.data ^ b.data))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::Shl => {
-                let b = pop!()?;
-                let a = pop!()?;
-                let shift = match b.tag_enum() {
-                    Some(ValTag::I32 | ValTag::U32) => b.data,
-                    _ => return Err(VmError::TypeMismatch),
-                };
-                match a.tag_enum() {
-                    Some(ValTag::I32) => push!(Val::i32(a.as_i32()?.wrapping_shl(shift)))?,
-                    Some(ValTag::U32) => push!(Val::u32(a.data.wrapping_shl(shift)))?,
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::Shr => {
-                let b = pop!()?;
-                let a = pop!()?;
-                let shift = match b.tag_enum() {
-                    Some(ValTag::I32 | ValTag::U32) => b.data,
-                    _ => return Err(VmError::TypeMismatch),
-                };
-                match a.tag_enum() {
-                    Some(ValTag::I32) => push!(Val::i32(a.as_i32()?.wrapping_shr(shift)))?,
-                    Some(ValTag::U32) => push!(Val::u32(a.data.wrapping_shr(shift)))?,
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::FixedAdd => {
-                let b = pop!()?.as_fixed()?;
-                let a = pop!()?.as_fixed()?;
-                push!(Val::fixed(Fixed::from_bits(
-                    a.to_bits().wrapping_add(b.to_bits()),
-                )))?;
-            }
-            Op::FixedSub => {
-                let b = pop!()?.as_fixed()?;
-                let a = pop!()?.as_fixed()?;
-                push!(Val::fixed(Fixed::from_bits(
-                    a.to_bits().wrapping_sub(b.to_bits()),
-                )))?;
-            }
-            Op::FixedMul => {
-                let b = pop!()?.as_fixed()?;
-                let a = pop!()?.as_fixed()?;
-                push!(Val::fixed(a * b))?;
-            }
-            Op::FixedDiv => {
-                let b = pop!()?.as_fixed()?;
-                if b == Fixed::ZERO {
-                    return Err(VmError::DivisionByZero);
-                }
-                let a = pop!()?.as_fixed()?;
-                push!(Val::fixed(a / b))?;
-            }
-            Op::FixedFromInt => {
-                let a = pop!()?.as_i32()?;
-                push!(Val::fixed(Fixed::from_int(a)))?;
-            }
-            Op::FixedToInt => {
-                let a = pop!()?.as_fixed()?;
-                push!(Val::i32(a.to_int()))?;
-            }
-            Op::Eq => {
-                let b = pop!()?;
-                let a = pop!()?;
-                push!(Val::bool(a == b))?;
-            }
-            Op::Ne => {
-                let b = pop!()?;
-                let a = pop!()?;
-                push!(Val::bool(a != b))?;
-            }
-            Op::Lt => {
-                let b = pop!()?;
-                let a = pop!()?;
-                push!(Val::bool(cmp_vals(a, b)? < 0))?;
-            }
-            Op::Le => {
-                let b = pop!()?;
-                let a = pop!()?;
-                push!(Val::bool(cmp_vals(a, b)? <= 0))?;
-            }
-            Op::Gt => {
-                let b = pop!()?;
-                let a = pop!()?;
-                push!(Val::bool(cmp_vals(a, b)? > 0))?;
-            }
-            Op::Ge => {
-                let b = pop!()?;
-                let a = pop!()?;
-                push!(Val::bool(cmp_vals(a, b)? >= 0))?;
-            }
-            Op::Not => {
-                let a = pop!()?.as_bool()?;
-                push!(Val::bool(!a))?;
-            }
-            Op::Jump => {
-                pc = usize::from(inst.imm);
-            }
-            Op::JumpIfFalse => {
-                if !pop!()?.as_bool()? {
-                    pc = usize::from(inst.imm);
-                }
-            }
-            Op::JumpIfTrue => {
-                if pop!()?.as_bool()? {
-                    pc = usize::from(inst.imm);
-                }
-            }
-            Op::Call => {
-                let start = frame.take(usize::from(inst.aux))?;
-                let (results, count) = call_frame(
-                    rt,
-                    world,
-                    module_id,
-                    inst.imm,
-                    Args::Stack(start, usize::from(inst.aux)),
-                    ctx,
-                    fuel,
-                    depth + 1,
-                    scoped,
-                )?;
-                let result = if count > 0 {
-                    rt.vstack[results]
-                } else {
-                    Val::UNIT
-                };
-                push!(result)?;
-            }
-            Op::CallImport => {
-                let argc = usize::from(inst.aux);
-                let mut call_args = [Val::UNIT; 8];
-                if argc > call_args.len() {
-                    return Err(VmError::StackOverflow);
-                }
-                for i in (0..argc).rev() {
-                    call_args[i] = pop!()?;
-                }
-                let import = view
-                    .get_import(inst.imm)
-                    .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
-                let name = view
-                    .get_str(import.name_str_idx)
-                    .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
-                let res = rt
-                    .registry
-                    .find_host_fn(name)
-                    .ok_or(VmError::ImportNotLinked { index: inst.imm })?
-                    .call(world, &call_args[..argc])?;
-                push!(res)?;
-            }
-            Op::Return => {
-                let count = usize::from(hdr.ret_slots);
-                rt.vstack[base..base + count].fill(Val::UNIT);
-                return Ok((count, scoped));
-            }
-            Op::ReturnVal => {
-                let value = pop!()?;
-                rt.vstack[base] = value;
-                return Ok((1, scoped));
-            }
-            Op::Ret => {
-                let count = usize::from(hdr.ret_slots);
-                let start = frame.take(count)?;
-                rt.vstack.copy_within(start..start + count, base);
-                return Ok((count, scoped));
-            }
-            Op::LoadSlots => {
-                let count = usize::from(inst.aux);
-                let offset = usize::from(inst.imm);
-                if offset + count > local_slots {
-                    trap!(TrapCode::BadReference);
-                }
-                let dest = frame.reserve(count)?;
-                rt.vstack
-                    .copy_within(base + offset..base + offset + count, dest);
-            }
-            Op::StoreSlots => {
-                let count = usize::from(inst.aux);
-                let offset = usize::from(inst.imm);
-                if offset + count > local_slots {
-                    trap!(TrapCode::BadReference);
-                }
-                let start = frame.take(count)?;
-                rt.vstack.copy_within(start..start + count, base + offset);
-            }
-            Op::LocalRef => {
-                let at = base + usize::from(inst.imm);
-                push!(Val::reference(RefRegion::Stack, 0, at as u32))?;
-            }
-            Op::ConstLoad => {
-                let count = usize::from(inst.aux);
-                let dest = frame.reserve(count)?;
-                for i in 0..count {
-                    let Some(val) = view.const_data_slot(u32::from(inst.imm) + i as u32) else {
-                        trap!(TrapCode::BadReference);
-                    };
-                    rt.vstack[dest + i] = val;
-                }
-            }
-            Op::ConstRef => push!(Val::reference(RefRegion::Const, 0, u32::from(inst.imm)))?,
-            Op::ModelRef => {
-                let slot_id =
-                    resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
-                let Ok(key) = u16::try_from(slot_id.0) else {
-                    trap!(TrapCode::BadReference);
-                };
-                push!(Val::reference(RefRegion::Model, key, u32::from(inst.imm)))?;
-            }
-            Op::RefLoad => {
-                let count = usize::from(inst.aux);
-                let reference = pop!()?;
-                let dest = frame.reserve(count)?;
-                for i in 0..count {
-                    let Some(val) = ref_read(
-                        rt,
-                        view,
-                        module_id,
-                        frame.stack_base,
-                        reference,
-                        u32::from(inst.imm) + i as u32,
-                    ) else {
-                        trap!(TrapCode::BadReference);
-                    };
-                    rt.vstack[dest + i] = val;
-                }
-            }
-            Op::RefStore => {
-                let count = usize::from(inst.aux);
-                let start = frame.take(count)?;
-                let reference = pop!()?;
-                for i in 0..count {
-                    let value = rt.vstack[start + i];
-                    if !ref_write(
-                        rt,
-                        module_id,
-                        base,
-                        frame.stack_base,
-                        reference,
-                        u32::from(inst.imm) + i as u32,
-                        value,
-                    ) {
-                        trap!(TrapCode::BadReference);
-                    }
-                }
-            }
-            Op::IndexRef | Op::IndexRefDyn => {
-                let index = pop!()?;
-                let len = if inst.op == Op::IndexRef {
-                    u32::from(inst.imm)
-                } else {
-                    let len = pop!()?;
-                    match len.tag_enum() {
-                        Some(ValTag::I32 | ValTag::U32) => len.data,
-                        _ => trap!(TrapCode::BadOperand),
-                    }
-                };
-                let reference = pop!()?;
-                let index = match index.tag_enum() {
-                    Some(ValTag::I32 | ValTag::U32) => index.data,
-                    _ => trap!(TrapCode::BadOperand),
-                };
-                if index >= len {
-                    trap!(TrapCode::OutOfBounds { index, len });
-                }
-                let Some((region, key, offset)) = reference.as_reference() else {
-                    trap!(TrapCode::BadOperand);
-                };
-                let Some(offset) = index
-                    .checked_mul(u32::from(inst.aux))
-                    .and_then(|step| offset.checked_add(step))
-                else {
-                    trap!(TrapCode::BadReference);
-                };
-                push!(Val::reference(region, key, offset))?;
-            }
-            Op::DupSlots => {
-                let count = usize::from(inst.aux);
-                let start = frame.take(count)?;
-                frame.reserve(count * 2)?;
-                rt.vstack.copy_within(start..start + count, start + count);
-            }
-            Op::PopSlots => {
-                frame.take(usize::from(inst.aux))?;
-            }
-            Op::VecNew => {
-                let owns = inst.aux & crate::heap::VEC_OWNS_ELEMENTS != 0;
-                let handle =
-                    heap!(
-                        rt.heap
-                            .alloc(module_id, inst.imm, owns, rt.vm_limits.heap_bytes)
-                    );
-                if scoped && let Some(entry) = VmRuntime::scope_entry(handle) {
-                    rt.string_scope.push(entry);
-                }
-                push!(handle)?;
-            }
-            Op::VecLen => {
-                let handle = pop!()?;
-                let (len, _, _) = heap!(rt.heap.shape(module_id, handle));
-                push!(Val::u32(len))?;
-            }
-            Op::VecPush | Op::VecInsert => {
-                let count = usize::from(inst.imm);
-                let start = frame.take(count)?;
-                let index = if inst.op == Op::VecInsert {
-                    let index = pop!()?;
-                    match index.tag_enum() {
-                        Some(ValTag::I32 | ValTag::U32) => Some(index.data),
-                        _ => trap!(TrapCode::BadOperand),
-                    }
-                } else {
-                    None
-                };
-                let handle = pop!()?;
-                let elem = &rt.vstack[start..start + count];
-                let budget = rt.vm_limits.heap_bytes;
-                match index {
-                    Some(index) => heap!(rt.heap.insert(module_id, handle, index, elem, budget)),
-                    None => heap!(rt.heap.push(module_id, handle, elem, budget)),
-                }
-                if !rt.string_scope.is_empty() && rt.heap.owns_elements(module_id, handle) {
-                    for idx in start..start + count {
-                        note_string_moved(rt, rt.vstack[idx]);
-                    }
-                }
-            }
-            Op::VecPop => {
-                let count = usize::from(inst.imm);
-                let handle = pop!()?;
-                let dest = frame.reserve(1 + count)?;
-                heap!(
-                    rt.heap
-                        .pop(module_id, handle, &mut rt.vstack[dest..dest + 1 + count])
-                );
-                if scoped && rt.heap.owns_elements(module_id, handle) {
-                    adopt_owned(rt, dest + 1..dest + 1 + count);
-                }
-            }
-            Op::VecRemove => {
-                let count = usize::from(inst.imm);
-                let index = pop!()?;
-                let index = match index.tag_enum() {
-                    Some(ValTag::I32 | ValTag::U32) => index.data,
-                    _ => trap!(TrapCode::BadOperand),
-                };
-                let handle = pop!()?;
-                let dest = frame.reserve(count)?;
-                heap!(
-                    rt.heap
-                        .remove(module_id, handle, index, &mut rt.vstack[dest..dest + count])
-                );
-                if scoped && rt.heap.owns_elements(module_id, handle) {
-                    adopt_owned(rt, dest..dest + count);
-                }
-            }
-            Op::VecIndexRef => {
-                let index = pop!()?;
-                let index = match index.tag_enum() {
-                    Some(ValTag::I32 | ValTag::U32) => index.data,
-                    _ => trap!(TrapCode::BadOperand),
-                };
-                let handle = pop!()?;
-                push!(heap!(rt.heap.element_ref(module_id, handle, index)))?;
-            }
-            Op::VecData => {
-                let handle = pop!()?;
-                let (len, _, _) = heap!(rt.heap.shape(module_id, handle));
-                let Some((idx, _)) = handle.as_vec_handle() else {
-                    trap!(TrapCode::BadOperand);
-                };
-                push!(Val::reference(RefRegion::Heap, idx, 0))?;
-                push!(Val::u32(len))?;
-            }
-            Op::VecClear => {
-                let handle = pop!()?;
-                heap!(rt.vec_clear(module_id, handle));
-            }
-            Op::Drop => {
-                let count = usize::from(inst.aux);
-                let start = frame.take(count)?;
-                for idx in start..start + count {
-                    let value = rt.vstack[idx];
-                    rt.drop_value(module_id, value);
-                }
-            }
-            Op::Arith | Op::Cmp | Op::Unary | Op::Cast => {
-                if let Err(fault) = exec_numeric(&mut rt.vstack, &mut frame, inst) {
-                    match fault {
-                        NumericError::Fault(NumFault::DivideByZero) => {
-                            trap!(TrapCode::DivideByZero)
-                        }
-                        NumericError::Fault(NumFault::Overflow) => trap!(TrapCode::Overflow),
-                        NumericError::Fault(NumFault::Type) => trap!(TrapCode::BadOperand),
-                        NumericError::Vm(error) => return Err(error),
-                    }
-                }
-            }
-            Op::Switch => {
-                let tag = pop!()?;
-                let tag = match tag.tag_enum() {
-                    Some(ValTag::I32 | ValTag::U32 | ValTag::Enum) => tag.data,
-                    _ => trap!(TrapCode::BadOperand),
-                };
-                let cases = u32::from(inst.imm);
-                let entry = pc + tag.min(cases) as usize;
-                let target = instruction_at(code, entry)
-                    .filter(|entry| entry.op == Op::CaseTarget)
-                    .ok_or(VmError::TypeMismatch)?;
-                pc = usize::from(target.imm);
-            }
-            Op::CaseTarget => return Err(VmError::TypeMismatch),
-            Op::PushFn => push!(Val::fn_ref(inst.imm))?,
-            Op::CallN | Op::CallIndirect => {
-                let (callee, params, dest) = if inst.op == Op::CallN {
-                    let callee = view
-                        .get_function(inst.imm)
-                        .ok_or(VmError::FunctionNotFound)?;
-                    let start = frame.take(usize::from(callee.param_slots))?;
-                    (inst.imm, start, start)
-                } else {
-                    let start = frame.take(usize::from(inst.aux))?;
-                    let pointer = pop!()?;
-                    if pointer.tag != ValTag::FnRef as u8 {
-                        trap!(TrapCode::BadOperand);
-                    }
-                    let callee = pointer.data as u16;
-                    let matches = view.get_function(callee).is_some_and(|hdr| {
-                        hdr.param_slots == u16::from(inst.aux) && hdr.ret_slots == inst.imm
-                    });
-                    if !matches {
-                        trap!(TrapCode::BadOperand);
-                    }
-                    (callee, start, frame.sp)
-                };
-                let param_slots = view
-                    .get_function(callee)
-                    .map_or(0, |hdr| usize::from(hdr.param_slots));
-                let (results, count) = call_frame(
-                    rt,
-                    world,
-                    module_id,
-                    callee,
-                    Args::Stack(params, param_slots),
-                    ctx,
-                    fuel,
-                    depth + 1,
-                    scoped,
-                )?;
-                frame.sp = dest;
-                frame.reserve(count)?;
-                rt.vstack.copy_within(results..results + count, dest);
-            }
-            Op::NativeCall => {
-                let import = view
-                    .get_native_import(inst.imm)
-                    .ok_or(VmError::ImportNotLinked { index: inst.imm })?;
-                let params = usize::from(import.param_slots);
-                let rets = usize::from(import.ret_slots);
-                if let Some(id) = rt.lang_intrinsic(module_id, inst.imm) {
-                    let start = frame.take(params)?;
-                    let call = crate::lang::Call {
-                        id,
-                        start,
-                        params,
-                        rets,
-                    };
-                    let live_end = frame.stack_base;
-                    if let Err(code) =
-                        crate::lang::run(rt, view, module_id, scoped, base, live_end, call)
-                    {
-                        trap!(code);
-                    }
-                    frame.reserve(rets)?;
-                    continue;
-                }
-                let Some(thunk) = rt.native_thunk(module_id, inst.imm) else {
-                    trap!(TrapCode::Native(crate::native::Trap::Unlinked));
-                };
-                let start = frame.take(params)?;
-                let out_start = start + params;
-                if out_start + rets > rt.vstack.len() {
-                    trap!(TrapCode::StackExhausted);
-                }
-                let granted = native_caps(view.capabilities);
-                // The stack and the handle table leave the runtime for the call
-                // so the string store can borrow it.
-                let mut stack = core::mem::take(&mut rt.vstack);
-                let mut handles = core::mem::take(&mut rt.native_handles);
-                let mut commands = core::mem::take(&mut rt.native_commands);
-                let staging = rt.ecs_call_active;
-                // SAFETY: `current_event` is set only while the event handler
-                // that owns the event runs, and this call ends inside it.
-                let event = rt.current_event.map(|event| unsafe { &*event });
-                handles.begin_call(module_id);
-                let result = {
-                    let (lower, upper) = stack.split_at_mut(out_start);
-                    let out = &mut upper[..rets];
-                    out.fill(Val::UNIT);
-                    let mut strings = VmStrings {
-                        rt: &mut *rt,
-                        view,
-                        module: module_id,
-                        scoped,
-                    };
-                    let mut cx = NativeCx::new(world, granted)
-                        .with_strings(&mut strings)
-                        .with_handles(&mut handles);
-                    if let Some(entity) = ctx.self_entity {
-                        cx = cx.with_entity(entity);
-                    }
-                    if let Some(event) = event {
-                        cx = cx.with_event(event);
-                    }
-                    if staging {
-                        cx = cx.with_commands(commands.commands());
-                    }
-                    let result = thunk(&mut cx, &lower[start..], out);
-                    handles.end_call(out, result.is_ok());
-                    result
-                };
-                rt.vstack = stack;
-                rt.native_handles = handles;
-                rt.native_commands = commands;
-                if scoped && result.is_ok() {
-                    for idx in out_start..out_start + rets {
-                        let value = rt.vstack[idx];
-                        if rt.native_handles.created_in_call(value) {
-                            rt.string_scope
-                                .push(crate::handles::HANDLE_SCOPE_BIT | value.data);
-                        }
-                    }
-                }
-                match result {
-                    Ok(()) => {}
-                    Err(crate::native::Trap::StringBudget) => trap!(TrapCode::StringBudget),
-                    Err(native) => trap!(TrapCode::Native(native)),
-                }
-                frame.reserve(rets)?;
-                rt.vstack.copy_within(out_start..out_start + rets, start);
-            }
-            Op::Trap => {
-                let message = if inst.aux == 1 {
-                    let text = pop!()?;
-                    let text = if text.tag == ValTag::ConstStr as u8 {
-                        view.get_str(text.flags)
-                    } else {
-                        text.as_string_slot()
-                            .ok()
-                            .and_then(|slot| rt.string_get(module_id, slot).ok())
-                    };
-                    let Some(text) = text else {
-                        trap!(TrapCode::BadOperand);
-                    };
-                    Some(crate::error::TrapMessage::new(text))
-                } else {
-                    None
-                };
-                return Err(trap_at!(pc - 1, TrapCode::User(inst.imm), message));
-            }
-            Op::RefOffset => {
-                let reference = pop!()?;
-                let Some((region, key, offset)) = reference.as_reference() else {
-                    trap!(TrapCode::BadOperand);
-                };
-                let Some(offset) = offset.checked_add(u32::from(inst.imm)) else {
-                    trap!(TrapCode::BadReference);
-                };
-                push!(Val::reference(region, key, offset))?;
-            }
-            Op::ModelLoadField => {
-                let slot_id =
-                    resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
-                let val = rt
-                    .get_model_slot(slot_id)
-                    .ok_or(VmError::ModelSlotNotFound)?
-                    .load_observed(inst.imm)?;
-                push!(val)?;
-            }
-            Op::ModelLoadFieldUntracked => {
-                let slot_id =
-                    resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
-                let val = rt
-                    .get_model_slot(slot_id)
-                    .ok_or(VmError::ModelSlotNotFound)?
-                    .load_untracked(inst.imm)?;
-                push!(val)?;
-            }
-            Op::ModelStoreField => {
-                let val = pop!()?;
-                let slot_id =
-                    resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
-                let existing = rt
-                    .get_model_slot(slot_id)
-                    .ok_or(VmError::ModelSlotNotFound)?
-                    .load_untracked(inst.imm)?;
-                if let Ok(dst_str_slot) = existing.as_string_slot()
-                    && is_string_val(val)
-                {
-                    if val.as_string_slot() != Ok(dst_str_slot) {
-                        let changed =
-                            assign_str_val_into_slot(rt, module_id, view, dst_str_slot, val)?;
-                        if changed {
-                            rt.get_model_slot_mut(slot_id)
-                                .ok_or(VmError::ModelSlotNotFound)?
-                                .mark_dirty(inst.imm)?;
-                        }
-                    } else {
-                        rt.get_model_slot_mut(slot_id)
-                            .ok_or(VmError::ModelSlotNotFound)?
-                            .mark_dirty(inst.imm)?;
-                    }
-                } else if val.tag == ValTag::ScratchStr as u8 {
-                    let new_slot = alloc_string_from(rt, module_id, view, val)?;
-                    rt.get_model_slot_mut(slot_id)
-                        .ok_or(VmError::ModelSlotNotFound)?
-                        .store(inst.imm, Val::string_slot(new_slot))?;
-                } else {
-                    rt.get_model_slot_mut(slot_id)
-                        .ok_or(VmError::ModelSlotNotFound)?
-                        .store(inst.imm, val)?;
-                }
-            }
-            Op::ModelCommit => {
-                let slot_id =
-                    resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
-                rt.get_model_slot_mut(slot_id)
-                    .ok_or(VmError::ModelSlotNotFound)?
-                    .commit();
-            }
-            Op::HostModelGetField => {
-                let imp_idx = u16::from(inst.aux);
-                let import = view
-                    .get_import(imp_idx)
-                    .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
-                let name = view
-                    .get_str(import.name_str_idx)
-                    .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
-                let val = rt
-                    .registry
-                    .find_host_model(name)
-                    .ok_or(VmError::ImportNotLinked { index: imp_idx })?
-                    .get_field(world, inst.imm)?;
-                push!(val)?;
-            }
-            Op::HostModelCallMethod => {
-                let imp_idx = u16::from(inst.aux & 0x1f);
-                let argc = usize::from(inst.aux >> 5);
-                let mut call_args = [Val::UNIT; 8];
-                if argc > call_args.len() {
-                    return Err(VmError::StackOverflow);
-                }
-                for i in (0..argc).rev() {
-                    call_args[i] = pop!()?;
-                }
-                let import = view
-                    .get_import(imp_idx)
-                    .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
-                let name = view
-                    .get_str(import.name_str_idx)
-                    .ok_or(VmError::ImportNotLinked { index: imp_idx })?;
-                let val = rt
-                    .registry
-                    .find_host_model(name)
-                    .ok_or(VmError::ImportNotLinked { index: imp_idx })?
-                    .call_method(world, inst.imm, &call_args[..argc])?;
-                push!(val)?;
-            }
-            Op::MakeColorRgba => {
-                let a = pop!()?.as_i32()?.clamp(0, 255) as u8;
-                let b = pop!()?.as_i32()?.clamp(0, 255) as u8;
-                let g = pop!()?.as_i32()?.clamp(0, 255) as u8;
-                let r = pop!()?.as_i32()?.clamp(0, 255) as u8;
-                push!(Val::color(Color::rgba(r, g, b, a)))?;
-            }
-            Op::MakeTransform3D => {
-                let kind = crate::val::Transform3DConstructor::from_u8(inst.aux)
-                    .ok_or(VmError::TypeMismatch)?;
-                let b = if kind.arity() == 2 {
-                    pop!()?.as_fixed()?
-                } else {
-                    Fixed::ZERO
-                };
-                let a = pop!()?.as_fixed()?;
-                push!(rt.arena.alloc_transform_3d(kind.apply(a, b))?)?;
-            }
-            Op::ComposeTransform3D => {
-                let b = pop!()?.as_transform_3d(view, &rt.arena)?;
-                let a = pop!()?.as_transform_3d(view, &rt.arena)?;
-                push!(rt.arena.alloc_transform_3d(a.compose(&b))?)?;
-            }
-            Op::MakeTransformTranslate => {
-                let ty = pop!()?.as_fixed()?;
-                let tx = pop!()?.as_fixed()?;
-                let handle = rt.arena.alloc_transform(Transform::translate(tx, ty))?;
-                push!(handle)?;
-            }
-            Op::MakeTransformRotate => {
-                let angle = pop!()?.as_fixed()?;
-                push!(rt.arena.alloc_transform(Transform::rotate_deg(angle))?)?;
-            }
-            Op::MakeTransformSkew => {
-                let y = pop!()?.as_fixed()?;
-                let x = pop!()?.as_fixed()?;
-                if Fixed::cos_deg(x) == Fixed::ZERO || Fixed::cos_deg(y) == Fixed::ZERO {
-                    return Err(VmError::DivisionByZero);
-                }
-                push!(rt.arena.alloc_transform(Transform::skew_deg(x, y))?)?;
-            }
-            Op::ComposeTransform => {
-                let b = pop!()?.as_transform(view, &rt.arena)?;
-                let a = pop!()?.as_transform(view, &rt.arena)?;
-                push!(rt.arena.alloc_transform(a.compose(&b))?)?;
-            }
-            Op::MakeTransformScale => {
-                let sy = pop!()?.as_fixed()?;
-                let sx = pop!()?.as_fixed()?;
-                let handle = rt.arena.alloc_transform(Transform::scale(sx, sy))?;
-                push!(handle)?;
-            }
-            Op::FixedMath => {
-                let raw = pop!()?;
-                let frac_mask = Fixed::ONE.to_bits() - 1;
-                let out = match inst.aux {
-                    0 => Val::fixed(Fixed::sin_deg(raw.as_fixed()?)),
-                    1 => Val::fixed(Fixed::cos_deg(raw.as_fixed()?)),
-                    2 => Val::fixed(raw.as_fixed()?.floor()),
-                    3 => {
-                        let bits = raw.as_fixed()?.to_bits();
-                        Val::fixed(Fixed::from_bits(
-                            bits.saturating_add(frac_mask) & !frac_mask,
-                        ))
-                    }
-                    4 => {
-                        let bits = raw.as_fixed()?.to_bits();
-                        Val::fixed(Fixed::from_bits(
-                            bits.saturating_add(Fixed::ONE.to_bits() >> 1) & !frac_mask,
-                        ))
-                    }
-                    5 => Val::fixed(raw.as_fixed()?.sqrt()),
-                    6 => Val::fixed(Fixed::from_bits(raw.as_fixed()?.to_bits().saturating_abs())),
-                    7 => Val::fixed(Fixed::from_bits(raw.as_i32()?)),
-                    8 => Val::i32(raw.as_fixed()?.to_bits()),
-                    _ => return Err(VmError::TypeMismatch),
-                };
-                push!(out)?;
-            }
-            Op::CanvasDraw => {
-                let resolve_color = |val: Val| -> Result<mirui::ui::ThemedColor, VmError> {
-                    val.as_themed_color_with(|idx| view.get_str(idx))
-                };
-                let (entity, op_opt) = match inst.aux {
-                    0 => {
-                        let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-                        (entity, None)
-                    }
-                    1 => {
-                        let color = resolve_color(pop!()?)?;
-                        let h = pop!()?.as_fixed()?;
-                        let w = pop!()?.as_fixed()?;
-                        let y = pop!()?.as_fixed()?;
-                        let x = pop!()?.as_fixed()?;
-                        let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-                        (
-                            entity,
-                            Some(mirui::ui::widgets::CanvasOp::FillRect {
-                                x,
-                                y,
-                                w,
-                                h,
-                                radius: Fixed::ZERO,
-                                color,
-                            }),
-                        )
-                    }
-                    2 => {
-                        let color = resolve_color(pop!()?)?;
-                        let radius = pop!()?.as_fixed()?;
-                        let h = pop!()?.as_fixed()?;
-                        let w = pop!()?.as_fixed()?;
-                        let y = pop!()?.as_fixed()?;
-                        let x = pop!()?.as_fixed()?;
-                        let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-                        (
-                            entity,
-                            Some(mirui::ui::widgets::CanvasOp::FillRect {
-                                x,
-                                y,
-                                w,
-                                h,
-                                radius,
-                                color,
-                            }),
-                        )
-                    }
-                    3 => {
-                        let color = resolve_color(pop!()?)?;
-                        let width = pop!()?.as_fixed()?;
-                        let radius = pop!()?.as_fixed()?;
-                        let h = pop!()?.as_fixed()?;
-                        let w = pop!()?.as_fixed()?;
-                        let y = pop!()?.as_fixed()?;
-                        let x = pop!()?.as_fixed()?;
-                        let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-                        (
-                            entity,
-                            Some(mirui::ui::widgets::CanvasOp::StrokeRect {
-                                x,
-                                y,
-                                w,
-                                h,
-                                radius,
-                                width,
-                                color,
-                            }),
-                        )
-                    }
-                    4 => {
-                        let color = resolve_color(pop!()?)?;
-                        let r = pop!()?.as_fixed()?;
-                        let cy = pop!()?.as_fixed()?;
-                        let cx = pop!()?.as_fixed()?;
-                        let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-                        (
-                            entity,
-                            Some(mirui::ui::widgets::CanvasOp::FillCircle { cx, cy, r, color }),
-                        )
-                    }
-                    5 => {
-                        let color = resolve_color(pop!()?)?;
-                        let width = pop!()?.as_fixed()?;
-                        let r = pop!()?.as_fixed()?;
-                        let cy = pop!()?.as_fixed()?;
-                        let cx = pop!()?.as_fixed()?;
-                        let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-                        (
-                            entity,
-                            Some(mirui::ui::widgets::CanvasOp::StrokeCircle {
-                                cx,
-                                cy,
-                                r,
-                                width,
-                                color,
-                            }),
-                        )
-                    }
-                    6 => {
-                        let color = resolve_color(pop!()?)?;
-                        let width = pop!()?.as_fixed()?;
-                        let y2 = pop!()?.as_fixed()?;
-                        let x2 = pop!()?.as_fixed()?;
-                        let y1 = pop!()?.as_fixed()?;
-                        let x1 = pop!()?.as_fixed()?;
-                        let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-                        (
-                            entity,
-                            Some(mirui::ui::widgets::CanvasOp::Line {
-                                x1,
-                                y1,
-                                x2,
-                                y2,
-                                width,
-                                color,
-                            }),
-                        )
-                    }
-                    7 => {
-                        let color = resolve_color(pop!()?)?;
-                        let width = pop!()?.as_fixed()?;
-                        let end_deg = pop!()?.as_fixed()?;
-                        let start_deg = pop!()?.as_fixed()?;
-                        let r = pop!()?.as_fixed()?;
-                        let cy = pop!()?.as_fixed()?;
-                        let cx = pop!()?.as_fixed()?;
-                        let entity = pop!()?.as_entity().ok_or(VmError::InvalidEntity)?;
-                        (
-                            entity,
-                            Some(mirui::ui::widgets::CanvasOp::Arc {
-                                cx,
-                                cy,
-                                r,
-                                start_deg,
-                                end_deg,
-                                width,
-                                color,
-                            }),
-                        )
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                };
-                if !crate::runtime::is_entity_owned_by_module(world, entity, module_id) {
-                    return Err(VmError::InvalidEntity);
-                }
-                const MAX_CANVAS_OPS: usize = 2048;
-                let canvas = world
-                    .get_mut::<mirui::ui::widgets::Canvas>(entity)
-                    .ok_or(VmError::TypeMismatch)?;
-                match op_opt {
-                    None => canvas.clear(),
-                    Some(op) => {
-                        if canvas.ops.len() >= MAX_CANVAS_OPS {
-                            return Err(VmError::ResourceLimitExceeded);
-                        }
-                        canvas.ops.push(op);
-                    }
-                }
-                mirui::ui::property::invalidate_for_change(
-                    world,
-                    entity,
-                    mirui::ui::property::PropertyChange::Visual,
-                );
-            }
-            Op::DocumentOp => {
-                let kind = DocumentOpKind::from_u8(inst.aux).ok_or(VmError::TypeMismatch)?;
-                let count = usize::from(kind.arity());
-                let mut args = [Val::UNIT; 3];
-                for arg in args[..count].iter_mut().rev() {
-                    *arg = pop!()?;
-                }
-                let receiver = pop!()?;
-                let value = crate::document::run(
-                    rt,
-                    world,
-                    module_id,
-                    view,
-                    ctx,
-                    kind,
-                    receiver,
-                    &args[..count],
-                )?;
-                push!(value)?;
-            }
-            Op::ThemeOp => match inst.aux {
-                0 => {
-                    let color_val = pop!()?;
-                    let themed = color_val.as_themed_color_with(|idx| view.get_str(idx))?;
-                    let resolved = world
-                        .resource::<mirui::ui::Theme>()
-                        .map_or(mirui::types::Color::rgb(255, 255, 255), |t| {
-                            themed.resolve(t)
-                        });
-                    push!(Val::color(resolved))?;
-                }
-                1 => {
-                    let id_str = world
-                        .resource::<mirui::ui::Theme>()
-                        .map_or("dark", |t| t.id().as_str());
-                    let offset = u16::try_from(rt.scratch.len())
-                        .map_err(|_| VmError::ScratchBufferOverflow)?;
-                    let length =
-                        u16::try_from(id_str.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
-                    rt.scratch.push_str_bounded(id_str)?;
-                    push!(Val::scratch_str(offset, length))?;
-                }
-                2 => {
-                    let name = pop!()?;
-                    rt.stage_theme(module_id, view, &[name])?;
-                }
-                3 => {
-                    let description = pop!()?;
-                    let name = pop!()?;
-                    let id = pop!()?;
-                    let base = pop!()?;
-                    rt.stage_theme_value(module_id, view, [base, id, name, description])?;
-                }
-                4 => {
-                    let color = pop!()?;
-                    let token = pop!()?;
-                    rt.stage_theme_color(token, color)?;
-                }
-                _ => return Err(VmError::TypeMismatch),
-            },
-            Op::MakePaddingAll => {
-                let v = pop!()?.as_fixed()?;
-                let handle = rt.arena.alloc_padding(Padding::all(v))?;
-                push!(handle)?;
-            }
-            Op::MakePaddingHv => {
-                let v = pop!()?.as_fixed()?;
-                let h = pop!()?.as_fixed()?;
-                let handle = rt.arena.alloc_padding(Padding::hv(h, v))?;
-                push!(handle)?;
-            }
-            Op::MakeDimensionPx => {
-                let v = pop!()?.as_fixed()?;
-                push!(Val::dimension_px_fixed(v))?;
-            }
-            Op::FormatToScratch => {
-                let argc = usize::from(inst.aux);
-                let mut fmt_args = [Val::UNIT; 8];
-                if argc > fmt_args.len() {
-                    return Err(VmError::StackOverflow);
-                }
-                for i in (0..argc).rev() {
-                    fmt_args[i] = pop!()?;
-                }
-                let val = format_into_scratch(
-                    &mut rt.scratch,
-                    module_id,
-                    view,
-                    inst.imm,
-                    &fmt_args[..argc],
-                    &rt.string_slots,
-                )?;
-                push!(val)?;
-            }
-            Op::ApplyProp => {
-                let val = pop!()?;
-                let target_val = pop!()?;
-                let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
-                rt.apply_prop_by_id(
-                    world, module_id, entity, inst.imm, val, view, &rt.arena, None,
-                )?;
-            }
-            Op::ApplyTextScratch => {
-                let text_val = pop!()?;
-                let target_val = pop!()?;
-                let entity = resolve_owned_entity(world, module_id, target_val, ctx)?;
-                let text =
-                    resolve_str_val(module_id, text_val, view, &rt.scratch, &rt.string_slots)?;
-                mirui::ui::property::apply_text_str(world, entity, text);
-            }
-            Op::LoadLayoutValue => {
-                let dep = usize::from(inst.aux);
-                let val = ctx
-                    .layout_values
-                    .get(dep)
-                    .copied()
-                    .ok_or(VmError::TypeMismatch)?;
-                push!(Val::fixed(val))?;
-            }
-            Op::LoadEventField => {
-                let field = usize::from(inst.aux);
-                if field == 4 {
-                    push!(ctx.event_origin.map_or(Val::NONE, Val::from_entity))?;
-                    continue;
-                }
-                let val = ctx
-                    .event_fields
-                    .get(field)
-                    .copied()
-                    .ok_or(VmError::TypeMismatch)?;
-                push!(val)?;
-            }
-            Op::MountBlueprint => {
-                let parent_val = pop!()?;
-                let parent = resolve_mount_parent(world, module_id, parent_val, ctx)?;
-                let mut compose_args = ctx.compose_args;
-                let fwd_count = if inst.aux > 0 {
-                    usize::from(inst.aux).min(8)
-                } else {
-                    usize::from(hdr.param_slots).saturating_sub(1).min(8)
-                };
-                for (i, slot) in compose_args.iter_mut().take(fwd_count).enumerate() {
-                    *slot = if 1 + i < local_slots {
-                        rt.vstack[base + 1 + i]
-                    } else {
-                        Val::UNIT
-                    };
-                    note_string_moved(rt, *slot);
-                }
-                let spawned = rt.mount_blueprint_nested(
-                    world,
-                    module_id,
-                    parent,
-                    inst.imm,
-                    compose_args,
-                    fuel,
-                    depth + 1,
-                )?;
-                push!(Val::from_entity(spawned))?;
-            }
-            Op::LoadComposeArg => {
-                let idx = usize::from(inst.aux);
-                let val = ctx
-                    .compose_args
-                    .get(idx)
-                    .copied()
-                    .ok_or(VmError::TypeMismatch)?;
-                push!(val)?;
-            }
-            Op::PushNone => push!(Val::NONE)?,
-            Op::IsNone => {
-                let val = pop!()?;
-                push!(Val::bool(val.is_none()))?;
-            }
-            Op::IsSome => {
-                let val = pop!()?;
-                push!(Val::bool(val.is_some()))?;
-            }
-            Op::SignalNew => {
-                let init = pop!()?;
-                let slot_id = rt.alloc_signal(module_id, init)?;
-                push!(Val::signal(slot_id))?;
-            }
-            Op::SignalGet => {
-                let sig_val = pop!()?;
-                let slot_id = sig_val.as_signal_slot()?;
-                let val = rt.signal_get(module_id, slot_id, inst.aux == 0)?;
-                push!(val)?;
-            }
-            Op::SignalSet => {
-                let new_val = pop!()?;
-                let sig_val = pop!()?;
-                let slot_id = sig_val.as_signal_slot()?;
-                rt.signal_set(module_id, slot_id, new_val, inst.aux == 1)?;
-            }
-            Op::WrapErr => {
-                let payload = pop!()?;
-                push!(Val::wrap_err(payload))?;
-            }
-            Op::IsOk => {
-                let val = pop!()?;
-                push!(Val::bool(val.is_ok()))?;
-            }
-            Op::IsErr => {
-                let val = pop!()?;
-                push!(Val::bool(val.is_err()))?;
-            }
-            Op::UnwrapErr => {
-                let val = pop!()?;
-                if !val.is_err() {
-                    return Err(VmError::TypeMismatch);
-                }
-                push!(val.unwrap_err())?;
-            }
-            Op::MakeEnumPayload => {
-                let payload = pop!()?;
-                push!(Val::enum_payload(inst.imm, payload)?)?;
-            }
-            Op::EnumDiscriminant => {
-                let val = pop!()?;
-                push!(Val::u32(val.enum_discriminant()?))?;
-            }
-            Op::EnumUnwrapPayload => {
-                let val = pop!()?;
-                push!(val.enum_unwrap_payload()?)?;
-            }
-            Op::StrNew => {
-                let init_val = pop!()?;
-                let slot_id = match init_val.tag_enum() {
-                    Some(ValTag::ConstStr) => {
-                        let s = view.get_str(init_val.flags).ok_or(VmError::TypeMismatch)?;
-                        budget!(rt.alloc_string_slot(module_id, s))
-                    }
-                    Some(ValTag::ScratchStr | ValTag::Handle) => {
-                        budget!(alloc_string_from(rt, module_id, view, init_val))
-                    }
-                    Some(ValTag::Unit) => rt.alloc_string_slot(module_id, "")?,
-                    _ => return Err(VmError::TypeMismatch),
-                };
-                if scoped {
-                    rt.string_scope.push(slot_id);
-                }
-                push!(Val::string_slot(slot_id))?;
-            }
-            Op::StrAssign => {
-                let src_val = pop!()?;
-                let dst_val = pop!()?;
-                let dst_slot = dst_val.as_string_slot()?;
-                budget!(assign_str_val_into_slot(
-                    rt, module_id, view, dst_slot, src_val
-                ));
-                push!(dst_val)?;
-            }
-            Op::StrPush => {
-                let suffix_val = pop!()?;
-                let dst_val = pop!()?;
-                let dst_slot = dst_val.as_string_slot()?;
-                budget!(push_str_val_into_slot(
-                    rt, module_id, view, dst_slot, suffix_val
-                ));
-            }
-            Op::StrClear => {
-                let dst_val = pop!()?;
-                let dst_slot = dst_val.as_string_slot()?;
-                let _ = rt.string_clear_in_place(module_id, dst_slot)?;
-            }
-            Op::StrLen => {
-                let val = pop!()?;
-                let s = resolve_str_val(module_id, val, view, &rt.scratch, &rt.string_slots)?;
-                push!(Val::u32(s.len() as u32))?;
-            }
-            Op::StrEq => {
-                let b = pop!()?;
-                let a = pop!()?;
-                let sa = resolve_str_val(module_id, a, view, &rt.scratch, &rt.string_slots)?;
-                let sb = resolve_str_val(module_id, b, view, &rt.scratch, &rt.string_slots)?;
-                push!(Val::bool(sa == sb))?;
-            }
-            Op::I32ToU32 => {
-                let v = pop!()?;
-                match v.tag_enum() {
-                    Some(ValTag::I32 | ValTag::U32) => push!(Val::u32(v.data))?,
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::U32ToI32 => {
-                let v = pop!()?;
-                match v.tag_enum() {
-                    Some(ValTag::I32 | ValTag::U32) => push!(Val::i32(v.data as i32))?,
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::SaturatingAdd => {
-                let b = pop!()?;
-                let a = pop!()?;
-                match (a.tag_enum(), b.tag_enum()) {
-                    (Some(ValTag::I32), Some(ValTag::I32)) => {
-                        push!(Val::i32(a.as_i32()?.saturating_add(b.as_i32()?)))?;
-                    }
-                    (Some(ValTag::U32), Some(ValTag::U32)) => {
-                        push!(Val::u32(a.data.saturating_add(b.data)))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::SaturatingSub => {
-                let b = pop!()?;
-                let a = pop!()?;
-                match (a.tag_enum(), b.tag_enum()) {
-                    (Some(ValTag::I32), Some(ValTag::I32)) => {
-                        push!(Val::i32(a.as_i32()?.saturating_sub(b.as_i32()?)))?;
-                    }
-                    (Some(ValTag::U32), Some(ValTag::U32)) => {
-                        push!(Val::u32(a.data.saturating_sub(b.data)))?;
-                    }
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-            Op::BitNot => {
-                let v = pop!()?;
-                match v.tag_enum() {
-                    Some(ValTag::I32) => push!(Val::i32(!v.as_i32()?))?,
-                    Some(ValTag::U32) => push!(Val::u32(!v.data))?,
-                    _ => return Err(VmError::TypeMismatch),
-                }
-            }
-        }
+        Some(ValTag::Unit) => rt.alloc_string_slot(module_id, "")?,
+        _ => return Err(VmError::TypeMismatch),
+    };
+    if scoped {
+        rt.string_scope.push(slot_id);
     }
+    push!(Val::string_slot(slot_id))?;
+    Ok(())
+}
 
-    // Falling off the end returns the top `ret_slots` operands, or `Unit`s
-    // when fewer are left.
-    let count = usize::from(hdr.ret_slots);
-    if frame.sp - frame.stack_base >= count {
-        rt.vstack.copy_within(frame.sp - count..frame.sp, base);
-    } else {
-        rt.vstack[base..base + count].fill(Val::UNIT);
+#[inline(never)]
+fn op_str_assign(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
     }
-    Ok((count, scoped))
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    macro_rules! budget {
+        ($result:expr) => {
+            match $result {
+                Err(VmError::ResourceLimitExceeded) => trap!(TrapCode::StringBudget),
+                other => other?,
+            }
+        };
+    }
+    let src_val = pop!()?;
+    let dst_val = pop!()?;
+    let dst_slot = dst_val.as_string_slot()?;
+    budget!(assign_str_val_into_slot(
+        rt, module_id, view, dst_slot, src_val
+    ));
+    push!(dst_val)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_str_push(
+    rt: &mut VmRuntime,
+    at: &At<'_>,
+    frame: &mut Frame,
+    pc: usize,
+) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    macro_rules! trap_at {
+        ($pc:expr, $code:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(at.module_id.0, at.fn_idx, $pc as u16, $code, $message)
+        };
+    }
+    macro_rules! trap {
+        ($code:expr) => {
+            return Err(trap_at!(pc - 1, $code))
+        };
+    }
+    macro_rules! budget {
+        ($result:expr) => {
+            match $result {
+                Err(VmError::ResourceLimitExceeded) => trap!(TrapCode::StringBudget),
+                other => other?,
+            }
+        };
+    }
+    let suffix_val = pop!()?;
+    let dst_val = pop!()?;
+    let dst_slot = dst_val.as_string_slot()?;
+    budget!(push_str_val_into_slot(
+        rt, module_id, view, dst_slot, suffix_val
+    ));
+    Ok(())
+}
+
+#[inline(never)]
+fn op_str_clear(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let dst_val = pop!()?;
+    let dst_slot = dst_val.as_string_slot()?;
+    let _ = rt.string_clear_in_place(module_id, dst_slot)?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_str_len(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let val = pop!()?;
+    let s = resolve_str_val(module_id, val, view, &rt.scratch, &rt.string_slots)?;
+    push!(Val::u32(s.len() as u32))?;
+    Ok(())
+}
+
+#[inline(never)]
+fn op_str_eq(rt: &mut VmRuntime, at: &At<'_>, frame: &mut Frame) -> Result<(), VmError> {
+    let module_id = at.module_id;
+    let view = *at.view;
+    macro_rules! push {
+        ($val:expr $(,)?) => {{
+            let val: Val = $val;
+            frame.push(&mut rt.vstack, val)
+        }};
+    }
+    macro_rules! pop {
+        () => {
+            frame.pop(&rt.vstack)
+        };
+    }
+    let b = pop!()?;
+    let a = pop!()?;
+    let sa = resolve_str_val(module_id, a, view, &rt.scratch, &rt.string_slots)?;
+    let sb = resolve_str_val(module_id, b, view, &rt.scratch, &rt.string_slots)?;
+    push!(Val::bool(sa == sb))?;
+    Ok(())
 }
 
 enum NumericError {
@@ -2201,6 +3824,7 @@ impl From<VmError> for NumericError {
 }
 
 /// Typed `Arith` / `Cmp` / `Unary` / `Cast` on the operand stack.
+#[inline(never)]
 fn exec_numeric(slots: &mut [Val], frame: &mut Frame, inst: Inst) -> Result<(), NumericError> {
     let kind = NumKind::from_u8(inst.aux & 0x0f).ok_or(NumFault::Type)?;
     let sub = inst.aux >> 4;
@@ -2251,6 +3875,7 @@ fn exec_numeric(slots: &mut [Val], frame: &mut Frame, inst: Inst) -> Result<(), 
 
 /// Read slot `extra` past a reference. `live_end` bounds stack references to
 /// the locals of the running frame and its callers.
+#[inline(never)]
 pub(crate) fn ref_read(
     rt: &VmRuntime,
     view: ModuleView<'_>,
@@ -2280,6 +3905,7 @@ pub(crate) fn ref_read(
 
 /// Write through a reference; `false` when the target is read-only or out of
 /// range.
+#[inline(never)]
 pub(crate) fn ref_write(
     rt: &mut VmRuntime,
     module_id: ModuleId,
@@ -2416,6 +4042,7 @@ fn moves_operands(op: Op) -> bool {
     )
 }
 
+#[inline(never)]
 fn resolve_model_slot(
     rt: &VmRuntime,
     module_id: ModuleId,
