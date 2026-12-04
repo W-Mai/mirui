@@ -1,0 +1,965 @@
+//! Built-in methods of language types (`Option`, `Result`, `Vec`, arrays,
+//! slices) and built-in macros. Closure-taking methods are expanded inline.
+
+use proc_macro2::{Span as PSpan, TokenStream};
+use quote::quote_spanned;
+use syn::parse::Parser;
+use syn::punctuated::Punctuated;
+
+use super::expr::{FnCx, err_expr, mk, unit};
+use crate::diag::{Diagnostic, Span, codes};
+use crate::thir::*;
+
+/// Inline a closure (or function path) applied to argument expressions.
+pub(crate) fn inline_call(
+    f: &syn::Expr,
+    inputs: &[TokenStream],
+    sp: PSpan,
+) -> Result<syn::Expr, &'static str> {
+    match f {
+        syn::Expr::Closure(c) => {
+            if c.inputs.len() != inputs.len() {
+                return Err("closure takes the wrong number of parameters");
+            }
+            if c.asyncness.is_some() || c.capture.is_some() && false {
+                return Err("unsupported closure");
+            }
+            let mut body = (*c.body).clone();
+            if contains_question(&body) {
+                return Err("`?` inside a closure is not supported; use `match`");
+            }
+            let label = syn::Lifetime::new("'__mir_closure", sp);
+            let has_return = rewrite_returns(&mut body, &label);
+            let lets = c
+                .inputs
+                .iter()
+                .zip(inputs.iter())
+                .map(|(p, v)| quote_spanned!(sp=> let #p = #v;));
+            let ret_ty = match &c.output {
+                syn::ReturnType::Default => None,
+                syn::ReturnType::Type(_, t) => Some(t),
+            };
+            let inner = match ret_ty {
+                Some(t) => quote_spanned!(sp=> { let __mir_ret: #t = #body; __mir_ret }),
+                None => quote_spanned!(sp=> #body),
+            };
+            let tokens = if has_return {
+                quote_spanned!(sp=> { #(#lets)* #label: { #inner } })
+            } else {
+                quote_spanned!(sp=> { #(#lets)* #inner })
+            };
+            syn::parse2(tokens).map_err(|_| "closure expansion failed")
+        }
+        syn::Expr::Path(_) => {
+            let tokens = quote_spanned!(sp=> #f(#(#inputs),*));
+            syn::parse2(tokens).map_err(|_| "call expansion failed")
+        }
+        _ => Err("expected a closure or a function name"),
+    }
+}
+
+fn contains_question(e: &syn::Expr) -> bool {
+    struct V(bool);
+    impl<'ast> syn::visit::Visit<'ast> for V {
+        fn visit_expr_try(&mut self, _: &'ast syn::ExprTry) {
+            self.0 = true;
+        }
+        fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
+    }
+    let mut v = V(false);
+    syn::visit::Visit::visit_expr(&mut v, e);
+    v.0
+}
+
+/// Replace `return x` (outside nested closures) by `break 'label x`.
+fn rewrite_returns(e: &mut syn::Expr, label: &syn::Lifetime) -> bool {
+    struct V<'a>(&'a syn::Lifetime, bool);
+    impl syn::visit_mut::VisitMut for V<'_> {
+        fn visit_expr_mut(&mut self, e: &mut syn::Expr) {
+            if let syn::Expr::Return(r) = e {
+                let label = self.0.clone();
+                let value = r.expr.take();
+                *e = syn::Expr::Break(syn::ExprBreak {
+                    attrs: Vec::new(),
+                    break_token: Default::default(),
+                    label: Some(label),
+                    expr: value,
+                });
+                self.1 = true;
+                if let syn::Expr::Break(b) = e
+                    && let Some(v) = &mut b.expr
+                {
+                    self.visit_expr_mut(v);
+                }
+                return;
+            }
+            if matches!(e, syn::Expr::Closure(_)) {
+                return;
+            }
+            syn::visit_mut::visit_expr_mut(self, e);
+        }
+    }
+    let mut v = V(label, false);
+    syn::visit_mut::VisitMut::visit_expr_mut(&mut v, e);
+    v.1
+}
+
+impl FnCx<'_, '_> {
+    /// Lower generated syntax inside a scope where `bindings` are bound to
+    /// already-lowered values.
+    pub fn with_bindings(
+        &mut self,
+        bindings: Vec<(proc_macro2::Ident, Expr, bool)>,
+        body: &syn::Expr,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Expr {
+        self.scopes.push(Vec::new());
+        let mut stmts = Vec::new();
+        for (name, value, mutable) in bindings {
+            let (s, _) = self.temp_stmt(&name, value, mutable);
+            stmts.push(s);
+        }
+        let v = self.expr(body, expected);
+        self.scopes.pop();
+        let ty = v.ty.clone();
+        mk(
+            ExprKind::Block(Block {
+                stmts,
+                tail: Some(Box::new(v)),
+            }),
+            ty,
+            span,
+        )
+    }
+
+    fn closure_arg_error(&mut self, span: Span, msg: &str) -> Expr {
+        self.error(codes::ESCAPING_CLOSURE, span, msg.to_string());
+        err_expr(span)
+    }
+
+    /// Methods of `Option`, `Result`, `Vec`, arrays and slices.
+    #[allow(clippy::too_many_arguments)]
+    pub fn lang_method(
+        &mut self,
+        recv: Expr,
+        t: &Ty,
+        name: &str,
+        args: &[&syn::Expr],
+        _turbofish: Option<&[Ty]>,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Option<Expr> {
+        let sp = PSpan::call_site();
+        let a = |i: usize| -> Option<&syn::Expr> { args.get(i).copied() };
+        let tmp = self.fresh_ident("recv");
+        let v = quote::quote!(#tmp);
+        macro_rules! expand {
+            ($recv:expr, $mutable:expr, $($tt:tt)*) => {{
+                let body: syn::Expr = match syn::parse2(quote_spanned!(sp=> $($tt)*)) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        self.error(codes::UNSUPPORTED_EXPR, span, format!("internal expansion error: {e}"));
+                        return Some(err_expr(span));
+                    }
+                };
+                return Some(self.with_bindings(vec![(tmp.clone(), $recv, $mutable)], &body, expected, span));
+            }};
+        }
+        macro_rules! closure {
+            ($f:expr, [$($input:expr),*]) => {{
+                let Some(f) = $f else {
+                    return Some(self.closure_arg_error(span, "missing closure argument"));
+                };
+                match inline_call(f, &[$($input),*], sp) {
+                    Ok(e) => e,
+                    Err(msg) => return Some(self.closure_arg_error(span, msg)),
+                }
+            }};
+        }
+        let n_args = args.len();
+        let want = |n: usize, cx: &mut Self| -> bool {
+            if n_args != n {
+                cx.error(
+                    codes::WRONG_ARG_COUNT,
+                    span,
+                    format!("`{name}` takes {n} argument(s) but {n_args} were supplied"),
+                );
+                false
+            } else {
+                true
+            }
+        };
+        match t {
+            Ty::Option(_) => {
+                let x = quote::quote!(__mir_x);
+                match name {
+                    "is_some" if want(0, self) => {
+                        expand!(recv, false, match #v { Some(_) => true, None => false })
+                    }
+                    "is_none" if want(0, self) => {
+                        expand!(recv, false, match #v { Some(_) => false, None => true })
+                    }
+                    "unwrap" if want(0, self) => {
+                        expand!(recv, false, match #v { Some(x) => x, None => __mir_trap!(2) })
+                    }
+                    "expect" if want(1, self) => {
+                        let m = a(0)?;
+                        expand!(recv, false, match #v { Some(x) => x, None => { let _ = #m; __mir_trap!(2) } })
+                    }
+                    "unwrap_or" if want(1, self) => {
+                        let d = a(0)?;
+                        expand!(recv, false, match #v { Some(x) => x, None => #d })
+                    }
+                    "unwrap_or_default" if want(0, self) => {
+                        expand!(recv, false, match #v { Some(x) => x, None => Default::default() })
+                    }
+                    "unwrap_or_else" if want(1, self) => {
+                        let f = closure!(a(0), []);
+                        expand!(recv, false, match #v { Some(x) => x, None => #f })
+                    }
+                    "map" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Some(#x) => Some(#f), None => None })
+                    }
+                    "and_then" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Some(#x) => #f, None => None })
+                    }
+                    "map_or" if want(2, self) => {
+                        let d = a(0)?;
+                        let f = closure!(a(1), [x.clone()]);
+                        expand!(recv, false, match #v { Some(#x) => #f, None => #d })
+                    }
+                    "map_or_else" if want(2, self) => {
+                        let d = closure!(a(0), []);
+                        let f = closure!(a(1), [x.clone()]);
+                        expand!(recv, false, match #v { Some(#x) => #f, None => #d })
+                    }
+                    "is_some_and" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Some(#x) => #f, None => false })
+                    }
+                    "is_none_or" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Some(#x) => #f, None => true })
+                    }
+                    "filter" if want(1, self) => {
+                        let f = closure!(a(0), [quote::quote!(&#x)]);
+                        expand!(recv, false, match #v { Some(#x) => if #f { Some(#x) } else { None }, None => None })
+                    }
+                    "or" if want(1, self) => {
+                        let o = a(0)?;
+                        expand!(recv, false, match #v { Some(x) => Some(x), None => #o })
+                    }
+                    "or_else" if want(1, self) => {
+                        let f = closure!(a(0), []);
+                        expand!(recv, false, match #v { Some(x) => Some(x), None => #f })
+                    }
+                    "xor" if want(1, self) => {
+                        let o = a(0)?;
+                        expand!(recv, false, match (#v, #o) { (Some(x), None) => Some(x), (None, Some(y)) => Some(y), _ => None })
+                    }
+                    "ok_or" if want(1, self) => {
+                        let e = a(0)?;
+                        expand!(recv, false, match #v { Some(x) => Ok(x), None => Err(#e) })
+                    }
+                    "ok_or_else" if want(1, self) => {
+                        let f = closure!(a(0), []);
+                        expand!(recv, false, match #v { Some(x) => Ok(x), None => Err(#f) })
+                    }
+                    "zip" if want(1, self) => {
+                        let o = a(0)?;
+                        expand!(recv, false, match (#v, #o) { (Some(x), Some(y)) => Some((x, y)), _ => None })
+                    }
+                    "copied" | "cloned" if want(0, self) => {
+                        expand!(recv, false, match #v { Some(x) => Some(*x), None => None })
+                    }
+                    "as_ref" if want(0, self) => {
+                        let r = self.autoref(recv, false);
+                        expand!(r, false, match #v { Some(x) => Some(x), None => None })
+                    }
+                    "as_mut" if want(0, self) => {
+                        let r = self.autoref(recv, true);
+                        expand!(r, false, match #v { Some(x) => Some(x), None => None })
+                    }
+                    "take" if want(0, self) => {
+                        let r = self.autoref(recv, true);
+                        expand!(r, false, { let old = *#v; *#v = None; old })
+                    }
+                    "replace" if want(1, self) => {
+                        let r = self.autoref(recv, true);
+                        let n = a(0)?;
+                        expand!(r, false, { let old = *#v; *#v = Some(#n); old })
+                    }
+                    "insert" if want(1, self) => {
+                        let r = self.autoref(recv, true);
+                        let n = a(0)?;
+                        expand!(r, false, { *#v = Some(#n); match #v { Some(x) => x, None => __mir_trap!(5) } })
+                    }
+                    "get_or_insert" if want(1, self) => {
+                        let r = self.autoref(recv, true);
+                        let n = a(0)?;
+                        expand!(r, false, { if let None = *#v { *#v = Some(#n); } match #v { Some(x) => x, None => __mir_trap!(5) } })
+                    }
+                    "get_or_insert_with" if want(1, self) => {
+                        let r = self.autoref(recv, true);
+                        let f = closure!(a(0), []);
+                        expand!(r, false, { if let None = *#v { *#v = Some(#f); } match #v { Some(x) => x, None => __mir_trap!(5) } })
+                    }
+                    "unwrap_unchecked" | "iter" | "iter_mut" | "into_iter" => None,
+                    _ => None,
+                }
+            }
+            Ty::Result(..) => {
+                let x = quote::quote!(__mir_x);
+                match name {
+                    "is_ok" if want(0, self) => {
+                        expand!(recv, false, match #v { Ok(_) => true, Err(_) => false })
+                    }
+                    "is_err" if want(0, self) => {
+                        expand!(recv, false, match #v { Ok(_) => false, Err(_) => true })
+                    }
+                    "unwrap" if want(0, self) => {
+                        expand!(recv, false, match #v { Ok(x) => x, Err(_) => __mir_trap!(3) })
+                    }
+                    "expect" if want(1, self) => {
+                        let m = a(0)?;
+                        expand!(recv, false, match #v { Ok(x) => x, Err(_) => { let _ = #m; __mir_trap!(3) } })
+                    }
+                    "unwrap_err" if want(0, self) => {
+                        expand!(recv, false, match #v { Err(e) => e, Ok(_) => __mir_trap!(3) })
+                    }
+                    "expect_err" if want(1, self) => {
+                        expand!(recv, false, match #v { Err(e) => e, Ok(_) => __mir_trap!(3) })
+                    }
+                    "unwrap_or" if want(1, self) => {
+                        let d = a(0)?;
+                        expand!(recv, false, match #v { Ok(x) => x, Err(_) => #d })
+                    }
+                    "unwrap_or_default" if want(0, self) => {
+                        expand!(recv, false, match #v { Ok(x) => x, Err(_) => Default::default() })
+                    }
+                    "unwrap_or_else" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Ok(x) => x, Err(#x) => #f })
+                    }
+                    "ok" if want(0, self) => {
+                        expand!(recv, false, match #v { Ok(x) => Some(x), Err(_) => None })
+                    }
+                    "err" if want(0, self) => {
+                        expand!(recv, false, match #v { Ok(_) => None, Err(e) => Some(e) })
+                    }
+                    "map" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Ok(#x) => Ok(#f), Err(e) => Err(e) })
+                    }
+                    "map_err" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Ok(o) => Ok(o), Err(#x) => Err(#f) })
+                    }
+                    "and_then" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Ok(#x) => #f, Err(e) => Err(e) })
+                    }
+                    "or_else" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Ok(o) => Ok(o), Err(#x) => #f })
+                    }
+                    "map_or" if want(2, self) => {
+                        let d = a(0)?;
+                        let f = closure!(a(1), [x.clone()]);
+                        expand!(recv, false, match #v { Ok(#x) => #f, Err(_) => #d })
+                    }
+                    "is_ok_and" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Ok(#x) => #f, Err(_) => false })
+                    }
+                    "is_err_and" if want(1, self) => {
+                        let f = closure!(a(0), [x.clone()]);
+                        expand!(recv, false, match #v { Err(#x) => #f, Ok(_) => false })
+                    }
+                    "as_ref" if want(0, self) => {
+                        let r = self.autoref(recv, false);
+                        expand!(r, false, match #v { Ok(x) => Ok(x), Err(e) => Err(e) })
+                    }
+                    "copied" | "cloned" if want(0, self) => {
+                        expand!(recv, false, match #v { Ok(x) => Ok(*x), Err(e) => Err(e) })
+                    }
+                    _ => None,
+                }
+            }
+            Ty::Vec(_) | Ty::Array(..) | Ty::Slice(_) => {
+                self.seq_method(recv, t, name, args, expected, span)
+            }
+            _ => None,
+        }
+    }
+
+    /// Methods shared by arrays, slices and `Vec`.
+    fn seq_method(
+        &mut self,
+        recv: Expr,
+        t: &Ty,
+        name: &str,
+        args: &[&syn::Expr],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Option<Expr> {
+        let sp = PSpan::call_site();
+        let tmp = self.fresh_ident("seq");
+        let v = quote::quote!(#tmp);
+        let is_vec = matches!(t, Ty::Vec(_));
+        let elem = match t {
+            Ty::Vec(e) | Ty::Array(e, _) | Ty::Slice(e) => (**e).clone(),
+            _ => return None,
+        };
+        macro_rules! expand {
+            ($recv:expr, $($tt:tt)*) => {{
+                let body: syn::Expr = match syn::parse2(quote_spanned!(sp=> $($tt)*)) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        self.error(codes::UNSUPPORTED_EXPR, span, format!("internal expansion error: {e}"));
+                        return Some(err_expr(span));
+                    }
+                };
+                return Some(self.with_bindings(vec![(tmp.clone(), $recv, false)], &body, expected, span));
+            }};
+        }
+        let intrinsic = |cx: &mut Self,
+                         name: &str,
+                         mut lowered: Vec<Expr>,
+                         ret: Ty,
+                         args: &[&syn::Expr],
+                         arg_tys: &[Ty]|
+         -> Expr {
+            if args.len() != arg_tys.len() {
+                cx.error(
+                    codes::WRONG_ARG_COUNT,
+                    span,
+                    format!("`{name}` takes {} argument(s)", arg_tys.len()),
+                );
+                return err_expr(span);
+            }
+            for (a, t) in args.iter().zip(arg_tys) {
+                lowered.push(cx.expr_coerce(a, t));
+            }
+            mk(
+                ExprKind::Call {
+                    callee: Callee::Intrinsic(format!("Vec::{name}")),
+                    args: lowered,
+                },
+                ret,
+                span,
+            )
+        };
+        let a = |i: usize| args.get(i).copied();
+        match name {
+            "len" if args.is_empty() => Some(mk(ExprKind::Len(Box::new(recv)), Ty::usize(), span)),
+            "is_empty" if args.is_empty() => {
+                let len = mk(ExprKind::Len(Box::new(recv)), Ty::usize(), span);
+                let zero = mk(ExprKind::Lit(Lit::Int(0)), Ty::usize(), span);
+                Some(mk(
+                    ExprKind::Binary(BinOp::Eq, Box::new(len), Box::new(zero)),
+                    Ty::Bool,
+                    span,
+                ))
+            }
+            "push" if is_vec => {
+                let r = self.autoref(recv, true);
+                Some(intrinsic(self, "push", vec![r], Ty::Unit, args, &[elem]))
+            }
+            "pop" if is_vec => {
+                let r = self.autoref(recv, true);
+                Some(intrinsic(
+                    self,
+                    "pop",
+                    vec![r],
+                    Ty::Option(Box::new(elem)),
+                    args,
+                    &[],
+                ))
+            }
+            "clear" if is_vec => {
+                let r = self.autoref(recv, true);
+                Some(intrinsic(self, "clear", vec![r], Ty::Unit, args, &[]))
+            }
+            "truncate" if is_vec => {
+                let r = self.autoref(recv, true);
+                Some(intrinsic(
+                    self,
+                    "truncate",
+                    vec![r],
+                    Ty::Unit,
+                    args,
+                    &[Ty::usize()],
+                ))
+            }
+            "insert" if is_vec => {
+                let r = self.autoref(recv, true);
+                Some(intrinsic(
+                    self,
+                    "insert",
+                    vec![r],
+                    Ty::Unit,
+                    args,
+                    &[Ty::usize(), elem],
+                ))
+            }
+            "remove" if is_vec => {
+                let r = self.autoref(recv, true);
+                Some(intrinsic(
+                    self,
+                    "remove",
+                    vec![r],
+                    elem,
+                    args,
+                    &[Ty::usize()],
+                ))
+            }
+            "swap_remove" if is_vec => {
+                let r = self.autoref(recv, true);
+                Some(intrinsic(
+                    self,
+                    "swap_remove",
+                    vec![r],
+                    elem,
+                    args,
+                    &[Ty::usize()],
+                ))
+            }
+            "extend_from_slice" if is_vec => {
+                let r = self.autoref(recv, true);
+                Some(intrinsic(
+                    self,
+                    "extend_from_slice",
+                    vec![r],
+                    Ty::Unit,
+                    args,
+                    &[Ty::Ref(false, Box::new(Ty::Slice(Box::new(elem))))],
+                ))
+            }
+            "capacity" if is_vec => {
+                let r = self.autoref(recv, false);
+                Some(intrinsic(self, "capacity", vec![r], Ty::usize(), args, &[]))
+            }
+            "as_slice" if args.is_empty() => {
+                let r = self.autoref(recv, false);
+                Some(self.coerce(r, &Ty::Ref(false, Box::new(Ty::Slice(Box::new(elem))))))
+            }
+            "get" if args.len() == 1 => {
+                let r = self.autoref(recv, false);
+                let i = a(0)?;
+                expand!(r, { let i: usize = #i; if i < (*#v).len() { Some(&(*#v)[i]) } else { None } })
+            }
+            "get_mut" if args.len() == 1 => {
+                let r = self.autoref(recv, true);
+                let i = a(0)?;
+                expand!(r, { let i: usize = #i; if i < (*#v).len() { Some(&mut (*#v)[i]) } else { None } })
+            }
+            "first" if args.is_empty() => {
+                let r = self.autoref(recv, false);
+                expand!(r, if (*#v).len() > 0 { Some(&(*#v)[0]) } else { None })
+            }
+            "last" if args.is_empty() => {
+                let r = self.autoref(recv, false);
+                expand!(r, { let n = (*#v).len(); if n > 0 { Some(&(*#v)[n - 1]) } else { None } })
+            }
+            "first_mut" if args.is_empty() => {
+                let r = self.autoref(recv, true);
+                expand!(r, if (*#v).len() > 0 { Some(&mut (*#v)[0]) } else { None })
+            }
+            "last_mut" if args.is_empty() => {
+                let r = self.autoref(recv, true);
+                expand!(r, { let n = (*#v).len(); if n > 0 { Some(&mut (*#v)[n - 1]) } else { None } })
+            }
+            "contains" if args.len() == 1 => {
+                let r = self.autoref(recv, false);
+                let x = a(0)?;
+                expand!(r, {
+                    let needle = #x;
+                    let mut found = false;
+                    let mut i = 0usize;
+                    while i < (*#v).len() {
+                        if (*#v)[i] == *needle { found = true; break; }
+                        i += 1;
+                    }
+                    found
+                })
+            }
+            "swap" if args.len() == 2 => {
+                let r = self.autoref(recv, true);
+                let (i, j) = (a(0)?, a(1)?);
+                expand!(r, { let i: usize = #i; let j: usize = #j; let t = (*#v)[i]; (*#v)[i] = (*#v)[j]; (*#v)[j] = t; })
+            }
+            "fill" if args.len() == 1 => {
+                let r = self.autoref(recv, true);
+                let x = a(0)?;
+                expand!(r, { let x = #x; let mut i = 0usize; while i < (*#v).len() { (*#v)[i] = x; i += 1; } })
+            }
+            "reverse" if args.is_empty() => {
+                let r = self.autoref(recv, true);
+                expand!(r, {
+                    let n = (*#v).len();
+                    let mut i = 0usize;
+                    while i < n / 2 { let t = (*#v)[i]; (*#v)[i] = (*#v)[n - 1 - i]; (*#v)[n - 1 - i] = t; i += 1; }
+                })
+            }
+            "sort" | "sort_unstable" if args.is_empty() => {
+                let r = self.autoref(recv, true);
+                expand!(r, {
+                    let n = (*#v).len();
+                    let mut i = 1usize;
+                    while i < n {
+                        let mut j = i;
+                        while j > 0 && (*#v)[j] < (*#v)[j - 1] {
+                            let t = (*#v)[j]; (*#v)[j] = (*#v)[j - 1]; (*#v)[j - 1] = t;
+                            j -= 1;
+                        }
+                        i += 1;
+                    }
+                })
+            }
+            "sort_by_key" | "sort_unstable_by_key" if args.len() == 1 => {
+                let r = self.autoref(recv, true);
+                let kj = match inline_call(a(0)?, &[quote::quote!(&(*#v)[j])], sp) {
+                    Ok(e) => e,
+                    Err(m) => return Some(self.closure_arg_error(span, m)),
+                };
+                let kp = match inline_call(a(0)?, &[quote::quote!(&(*#v)[j - 1])], sp) {
+                    Ok(e) => e,
+                    Err(m) => return Some(self.closure_arg_error(span, m)),
+                };
+                expand!(r, {
+                    let n = (*#v).len();
+                    let mut i = 1usize;
+                    while i < n {
+                        let mut j = i;
+                        while j > 0 && #kj < #kp {
+                            let t = (*#v)[j]; (*#v)[j] = (*#v)[j - 1]; (*#v)[j - 1] = t;
+                            j -= 1;
+                        }
+                        i += 1;
+                    }
+                })
+            }
+            "sort_by" | "sort_unstable_by" if args.len() == 1 => {
+                let r = self.autoref(recv, true);
+                let c = match inline_call(
+                    a(0)?,
+                    &[quote::quote!(&(*#v)[j]), quote::quote!(&(*#v)[j - 1])],
+                    sp,
+                ) {
+                    Ok(e) => e,
+                    Err(m) => return Some(self.closure_arg_error(span, m)),
+                };
+                expand!(r, {
+                    let n = (*#v).len();
+                    let mut i = 1usize;
+                    while i < n {
+                        let mut j = i;
+                        while j > 0 && (#c).is_lt() {
+                            let t = (*#v)[j]; (*#v)[j] = (*#v)[j - 1]; (*#v)[j - 1] = t;
+                            j -= 1;
+                        }
+                        i += 1;
+                    }
+                })
+            }
+            "retain" if is_vec && args.len() == 1 => {
+                let r = self.autoref(recv, true);
+                let p = match inline_call(a(0)?, &[quote::quote!(&(*#v)[i])], sp) {
+                    Ok(e) => e,
+                    Err(m) => return Some(self.closure_arg_error(span, m)),
+                };
+                expand!(r, {
+                    let mut i = 0usize;
+                    while i < (*#v).len() {
+                        if #p { i += 1; } else { (*#v).remove(i); }
+                    }
+                })
+            }
+            "to_vec" if args.is_empty() => {
+                let r = self.autoref(recv, false);
+                expand!(r, {
+                    let mut out = Vec::new();
+                    let mut i = 0usize;
+                    while i < (*#v).len() { out.push((*#v)[i]); i += 1; }
+                    out
+                })
+            }
+            "iter" | "iter_mut" | "into_iter" | "chars" | "bytes" => {
+                self.push_diag(Diagnostic::error(
+                    codes::UNBOUNDED_ITERATOR,
+                    span,
+                    format!("`.{name}()` must be consumed in the same expression"),
+                ));
+                Some(err_expr(span))
+            }
+            _ => None,
+        }
+    }
+
+    // ------------------------------------------------------------ macros
+
+    pub fn macro_expr(&mut self, mac: &syn::Macro, expected: Option<&Ty>, span: Span) -> Expr {
+        let name = mac
+            .path
+            .segments
+            .last()
+            .map(|s| s.ident.to_string())
+            .unwrap_or_default();
+        let parse_args = |tokens: &TokenStream| -> syn::Result<Vec<syn::Expr>> {
+            let p =
+                Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated.parse2(tokens.clone())?;
+            Ok(p.into_iter().collect())
+        };
+        match name.as_str() {
+            "__mir_trap" => {
+                let code: u32 = mac.tokens.to_string().trim().parse().unwrap_or(1);
+                let kind = match code {
+                    2 => TrapKind::UnwrapNone,
+                    3 => TrapKind::UnwrapErr,
+                    4 => TrapKind::AssertFailed,
+                    5 => TrapKind::Unreachable,
+                    6 => TrapKind::Todo,
+                    _ => TrapKind::Panic,
+                };
+                mk(ExprKind::Trap(kind, String::new()), Ty::Never, span)
+            }
+            "panic" | "unreachable" | "todo" | "unimplemented" => {
+                let kind = match name.as_str() {
+                    "panic" => TrapKind::Panic,
+                    "unreachable" => TrapKind::Unreachable,
+                    _ => TrapKind::Todo,
+                };
+                let msg = mac.tokens.to_string();
+                if let Ok(args) = parse_args(&mac.tokens)
+                    && args.len() > 1
+                {
+                    // Type-check format arguments.
+                    for a in &args[1..] {
+                        let _ = self.expr(a, None);
+                    }
+                }
+                mk(ExprKind::Trap(kind, msg), Ty::Never, span)
+            }
+            "assert" | "debug_assert" => {
+                let Ok(args) = parse_args(&mac.tokens) else {
+                    self.error(codes::MACRO_EXPANSION, span, "malformed `assert!`");
+                    return err_expr(span);
+                };
+                let Some(cond) = args.first() else {
+                    self.error(codes::MACRO_EXPANSION, span, "`assert!` needs a condition");
+                    return err_expr(span);
+                };
+                let c = self.expr_coerce(cond, &Ty::Bool);
+                if name == "debug_assert" {
+                    // Release builds do not evaluate `debug_assert!`.
+                    return unit(span);
+                }
+                let not = mk(ExprKind::Unary(UnOp::Not, Box::new(c)), Ty::Bool, span);
+                let trap = mk(
+                    ExprKind::Trap(TrapKind::AssertFailed, mac.tokens.to_string()),
+                    Ty::Never,
+                    span,
+                );
+                mk(
+                    ExprKind::If {
+                        cond: Box::new(not),
+                        then: Box::new(trap),
+                        otherwise: None,
+                    },
+                    Ty::Unit,
+                    span,
+                )
+            }
+            "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne" => {
+                let Ok(args) = parse_args(&mac.tokens) else {
+                    self.error(codes::MACRO_EXPANSION, span, "malformed assertion");
+                    return err_expr(span);
+                };
+                if args.len() < 2 {
+                    self.error(codes::MACRO_EXPANSION, span, "assertion needs two values");
+                    return err_expr(span);
+                }
+                let (l, r) = (&args[0], &args[1]);
+                let op = if name.ends_with("_eq") {
+                    quote::quote!(==)
+                } else {
+                    quote::quote!(!=)
+                };
+                let body: syn::Expr = syn::parse_quote_spanned!(PSpan::call_site()=> {
+                    let __mir_l = &#l;
+                    let __mir_r = &#r;
+                    if !(*__mir_l #op *__mir_r) { __mir_trap!(4) }
+                });
+                let e = self.expr(&body, Some(&Ty::Unit));
+                if name.starts_with("debug_") {
+                    return unit(span);
+                }
+                e
+            }
+            "matches" => {
+                let parsed = (|input: syn::parse::ParseStream| {
+                    let e: syn::Expr = input.parse()?;
+                    input.parse::<syn::Token![,]>()?;
+                    let p = syn::Pat::parse_multi_with_leading_vert(input)?;
+                    let guard = if input.peek(syn::Token![if]) {
+                        input.parse::<syn::Token![if]>()?;
+                        Some(input.parse::<syn::Expr>()?)
+                    } else {
+                        None
+                    };
+                    let _ = input.parse::<Option<syn::Token![,]>>()?;
+                    Ok((e, p, guard))
+                })
+                .parse2(mac.tokens.clone());
+                let Ok((e, p, guard)) = parsed else {
+                    self.error(codes::MACRO_EXPANSION, span, "malformed `matches!`");
+                    return err_expr(span);
+                };
+                let g = guard.map(|g| quote::quote!(if #g));
+                let body: syn::Expr = syn::parse_quote_spanned!(PSpan::call_site()=> match #e { #p #g => true, _ => false });
+                self.expr(&body, Some(&Ty::Bool))
+            }
+            "vec" => self.vec_macro(mac, expected, span),
+            "format" => self.format_macro(&mac.tokens, None, span),
+            "write" | "writeln" => {
+                let parsed = (|input: syn::parse::ParseStream| {
+                    let dst: syn::Expr = input.parse()?;
+                    input.parse::<syn::Token![,]>()?;
+                    let rest: TokenStream = input.parse()?;
+                    Ok((dst, rest))
+                })
+                .parse2(mac.tokens.clone());
+                let Ok((dst, rest)) = parsed else {
+                    self.error(codes::MACRO_EXPANSION, span, "malformed `write!`");
+                    return err_expr(span);
+                };
+                let d = self.expr(&dst, None);
+                let d = match self.shallow(&d.ty) {
+                    Ty::Ref(true, _) => d,
+                    _ => self.autoref(d, true),
+                };
+                let d = self.coerce(d, &Ty::Ref(true, Box::new(Ty::String)));
+                let s = self.format_macro(&rest, Some((d, name == "writeln")), span);
+                let ok = mk(
+                    ExprKind::LangVariant {
+                        variant: 0,
+                        value: Some(Box::new(unit(span))),
+                    },
+                    Ty::Result(Box::new(Ty::Unit), Box::new(Ty::Unit)),
+                    span,
+                );
+                mk(
+                    ExprKind::Block(Block {
+                        stmts: vec![Stmt::Expr(s)],
+                        tail: Some(Box::new(ok)),
+                    }),
+                    Ty::Result(Box::new(Ty::Unit), Box::new(Ty::Unit)),
+                    span,
+                )
+            }
+            "println" | "print" | "eprintln" | "eprint" | "dbg" => {
+                self.error(
+                    codes::PRINT_MACRO,
+                    span,
+                    format!("`{name}!` is not available in dynamic modules"),
+                );
+                err_expr(span)
+            }
+            "concat" | "stringify" => {
+                let text = if name == "stringify" {
+                    mac.tokens.to_string()
+                } else {
+                    match parse_args(&mac.tokens) {
+                        Ok(args) => args
+                            .iter()
+                            .map(|a| match a {
+                                syn::Expr::Lit(l) => match &l.lit {
+                                    syn::Lit::Str(s) => s.value(),
+                                    syn::Lit::Int(i) => i.to_string(),
+                                    syn::Lit::Bool(b) => b.value.to_string(),
+                                    syn::Lit::Char(c) => c.value().to_string(),
+                                    _ => String::new(),
+                                },
+                                _ => String::new(),
+                            })
+                            .collect(),
+                        Err(_) => String::new(),
+                    }
+                };
+                mk(
+                    ExprKind::Lit(Lit::Str(text)),
+                    Ty::Ref(false, Box::new(Ty::Str)),
+                    span,
+                )
+            }
+            _ => {
+                if self.cx.macros.get(&name).is_some() {
+                    match self.cx.macros.expand(&name, &mac.tokens) {
+                        Ok(tokens) => {
+                            let block: syn::Result<syn::Block> =
+                                syn::parse2(quote::quote!({ #tokens }));
+                            match block {
+                                Ok(b) => return self.block(&b, expected),
+                                Err(e) => {
+                                    self.error(
+                                        codes::MACRO_EXPANSION,
+                                        span,
+                                        format!("expansion of `{name}!` is not an expression: {e}"),
+                                    );
+                                    return err_expr(span);
+                                }
+                            }
+                        }
+                        Err(msg) => {
+                            self.error(codes::MACRO_EXPANSION, span, msg);
+                            return err_expr(span);
+                        }
+                    }
+                }
+                self.error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    format!("macro `{name}!` is not supported in dynamic modules"),
+                );
+                err_expr(span)
+            }
+        }
+    }
+
+    fn vec_macro(&mut self, mac: &syn::Macro, expected: Option<&Ty>, span: Span) -> Expr {
+        let elem_exp = expected.map(|t| self.shallow(t)).and_then(|t| match t {
+            Ty::Vec(e) => Some(*e),
+            _ => None,
+        });
+        let elem = elem_exp.unwrap_or_else(|| self.vars.general());
+        // `vec![x; n]`.
+        let repeat = (|input: syn::parse::ParseStream| {
+            let e: syn::Expr = input.parse()?;
+            input.parse::<syn::Token![;]>()?;
+            let n: syn::Expr = input.parse()?;
+            Ok((e, n))
+        })
+        .parse2(mac.tokens.clone());
+        if let Ok((e, n)) = repeat {
+            let v = self.expr_coerce(&e, &elem);
+            let n = self.expr_coerce(&n, &Ty::usize());
+            return mk(
+                ExprKind::VecRepeat(Box::new(v), Box::new(n)),
+                Ty::Vec(Box::new(elem)),
+                span,
+            );
+        }
+        let items =
+            Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated.parse2(mac.tokens.clone());
+        let Ok(items) = items else {
+            self.error(codes::MACRO_EXPANSION, span, "malformed `vec!`");
+            return err_expr(span);
+        };
+        let vals = items.iter().map(|e| self.expr_coerce(e, &elem)).collect();
+        mk(ExprKind::VecLit(vals), Ty::Vec(Box::new(elem)), span)
+    }
+}

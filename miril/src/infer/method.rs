@@ -1,0 +1,482 @@
+//! Method calls: receiver auto-deref / auto-ref and static dispatch.
+
+use mirui_schema::api::{CallableRef, Receiver};
+
+use super::RecvKind;
+use super::expr::{FnCx, err_expr, mk};
+use crate::diag::{Diagnostic, Span, codes};
+use crate::hir::DefId;
+use crate::thir::*;
+
+impl FnCx<'_, '_> {
+    pub fn method_call(&mut self, m: &syn::ExprMethodCall, expected: Option<&Ty>) -> Expr {
+        let span = self.span(m);
+        if let Some(e) = self.try_iterator_chain(m, expected) {
+            return e;
+        }
+        let name = m.method.to_string();
+        let args: Vec<&syn::Expr> = m.args.iter().collect();
+        let recv = self.expr(&m.receiver, None);
+        let turbofish = m.turbofish.as_ref().map(|t| {
+            t.args
+                .iter()
+                .filter_map(|a| match a {
+                    syn::GenericArgument::Type(t) => Some(self.lower_ty(t)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        self.method_on(recv, &name, &args, turbofish, expected, span)
+    }
+
+    pub fn method_on(
+        &mut self,
+        recv: Expr,
+        name: &str,
+        args: &[&syn::Expr],
+        turbofish: Option<Vec<Ty>>,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Expr {
+        let mut cur = recv;
+        for _ in 0..8 {
+            let t = self.shallow(&cur.ty);
+            match &t {
+                Ty::Error => {
+                    for a in args {
+                        let _ = self.expr(a, None);
+                    }
+                    return err_expr(span);
+                }
+                Ty::Infer(_) => {
+                    if self.vars.is_numeric(&t) {
+                        self.error(
+                            codes::AMBIGUOUS_NUMERIC,
+                            span,
+                            format!(
+                                "can't call method `{name}` on ambiguous numeric type `{}`",
+                                self.show(&t)
+                            ),
+                        );
+                    } else {
+                        self.error(
+                            codes::TYPE_ANNOTATIONS_NEEDED,
+                            span,
+                            format!("type annotations needed before calling `{name}`"),
+                        );
+                    }
+                    return err_expr(span);
+                }
+                _ => {}
+            }
+            // `clone` / `to_owned` on Copy values copy them.
+            if matches!(name, "clone" | "to_owned") && args.is_empty() {
+                match &t {
+                    Ty::Ref(false, inner) if self.cx.is_copy(&self.shallow(inner)) => {
+                        let inner = self.shallow(inner);
+                        return mk(ExprKind::Deref(Box::new(cur)), inner, span);
+                    }
+                    other
+                        if !matches!(other, Ty::Ref(..))
+                            && self.cx.is_copy(other)
+                            && !matches!(other, Ty::Adt(_)) =>
+                    {
+                        return cur;
+                    }
+                    Ty::Adt(_)
+                        if self.cx.is_copy(&t) && self.cx.trait_item(&t, "clone").is_none() =>
+                    {
+                        return cur;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(e) = self.lang_method(
+                cur.clone(),
+                &t,
+                name,
+                args,
+                turbofish.as_deref(),
+                expected,
+                span,
+            ) {
+                return e;
+            }
+            if !matches!(t, Ty::Ref(..)) {
+                let found = self
+                    .cx
+                    .inherent_item(&t, name)
+                    .or_else(|| self.cx.trait_item(&t, name).map(|(i, _)| i));
+                if let Some(item) = found
+                    && self.cx.def(item).kind == crate::hir::DefKind::Fn
+                {
+                    return self.finish_method(cur, item, t.clone(), args, span);
+                }
+                if let Ty::Extern(x) = &t
+                    && let Some(entry) = self.cx.catalog.find_method(x.namespace, x.desc.name, name)
+                {
+                    return self.native_call(
+                        entry.namespace,
+                        entry.id.unwrap_or(0),
+                        entry.item,
+                        Some(cur),
+                        args,
+                        span,
+                    );
+                }
+            }
+            // Auto-deref.
+            match t {
+                Ty::Ref(_, inner) => {
+                    let s = cur.span;
+                    cur = mk(ExprKind::Deref(Box::new(cur)), *inner, s);
+                }
+                Ty::String => {
+                    let s = cur.span;
+                    let r = self.autoref(cur, false);
+                    let as_str = mk(
+                        ExprKind::Call {
+                            callee: Callee::Intrinsic("String::as_str".into()),
+                            args: vec![r],
+                        },
+                        Ty::Ref(false, Box::new(Ty::Str)),
+                        s,
+                    );
+                    cur = mk(ExprKind::Deref(Box::new(as_str)), Ty::Str, s);
+                }
+                other => {
+                    let shown = self.show(&other);
+                    for a in args {
+                        let _ = self.expr(a, None);
+                    }
+                    let mut d = Diagnostic::error(
+                        codes::NO_METHOD,
+                        span,
+                        format!("no method named `{name}` found for `{shown}`"),
+                    );
+                    if let Ty::Extern(x) = &other {
+                        d = d.note(format!(
+                            "`{}::{}` has no method `{name}` in the API catalog",
+                            x.namespace, x.desc.name
+                        ));
+                    }
+                    self.push_diag(d);
+                    return err_expr(span);
+                }
+            }
+        }
+        err_expr(span)
+    }
+
+    /// Strip `Ref(Deref(x))` to `x`.
+    fn reborrow(&mut self, e: Expr, mutable: bool) -> Expr {
+        if let ExprKind::Deref(inner) = &e.kind
+            && let Ty::Ref(m, _) = self.shallow(&inner.ty)
+            && (m || !mutable)
+        {
+            let mut inner = (**inner).clone();
+            if m && !mutable {
+                let t = self.shallow(&inner.ty);
+                if let Ty::Ref(_, i) = t {
+                    inner.ty = Ty::Ref(false, i);
+                }
+            }
+            return inner;
+        }
+        self.autoref(e, mutable)
+    }
+
+    fn finish_method(
+        &mut self,
+        recv: Expr,
+        item: DefId,
+        self_ty: Ty,
+        args: &[&syn::Expr],
+        span: Span,
+    ) -> Expr {
+        let sig = self.cx.fn_sig(item, Some(&self_ty));
+        let Some(kind) = sig.receiver else {
+            self.error(
+                codes::NO_METHOD,
+                span,
+                format!(
+                    "`{}` is an associated function, not a method; call it as `{}::{}(..)`",
+                    self.cx.def(item).name,
+                    self.cx.ty_name(&self_ty),
+                    self.cx.def(item).name
+                ),
+            );
+            return err_expr(span);
+        };
+        let recv = match kind {
+            RecvKind::Value => recv,
+            RecvKind::Ref => self.reborrow(recv, false),
+            RecvKind::RefMut => self.reborrow(recv, true),
+        };
+        self.call_fn(item, Some(self_ty), Some(recv), args, span)
+    }
+
+    /// Call a catalog callable; `recv` is the receiver value (auto-ref'd here).
+    pub fn native_call(
+        &mut self,
+        namespace: &'static str,
+        id: u16,
+        item: CallableRef,
+        recv: Option<Expr>,
+        args: &[&syn::Expr],
+        span: Span,
+    ) -> Expr {
+        let desc = match item {
+            CallableRef::Method { item, .. } | CallableRef::Fn(item) => item,
+            CallableRef::Const { item: c, .. } => {
+                let ty = self.cx.ty_from_ref(&c.ty, span);
+                return mk(
+                    ExprKind::Call {
+                        callee: Callee::Native {
+                            namespace,
+                            id,
+                            item,
+                        },
+                        args: Vec::new(),
+                    },
+                    ty,
+                    span,
+                );
+            }
+            _ => {
+                self.error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    "this catalog entry is not callable here",
+                );
+                return err_expr(span);
+            }
+        };
+        if self.in_const && !desc.is_const {
+            self.error(
+                codes::NOT_CONST,
+                span,
+                format!("cannot call non-const `{}` in a constant", desc.name),
+            );
+        }
+        let mut lowered = Vec::new();
+        match (desc.receiver, recv) {
+            (Receiver::None, None) => {}
+            (Receiver::None, Some(_)) => {
+                self.error(
+                    codes::NO_METHOD,
+                    span,
+                    format!("`{}` is an associated function, not a method", desc.name),
+                );
+                return err_expr(span);
+            }
+            (_, None) => {
+                // `Type::method(recv, ..)` form: the first argument is the receiver.
+                if args.is_empty() {
+                    self.error(codes::WRONG_ARG_COUNT, span, "missing receiver argument");
+                    return err_expr(span);
+                }
+                let r = self.expr(args[0], None);
+                let rest = args[1..].to_vec();
+                let r = self.place_auto_deref(r);
+                return self.native_call(namespace, id, item, Some(r), &rest, span);
+            }
+            (Receiver::Value, Some(r)) => lowered.push(r),
+            (Receiver::Ref, Some(r)) => lowered.push(self.reborrow(r, false)),
+            (Receiver::RefMut, Some(r)) => lowered.push(self.reborrow(r, true)),
+        }
+        if desc.params.len() != args.len() {
+            self.error(
+                codes::WRONG_ARG_COUNT,
+                span,
+                format!(
+                    "`{}` takes {} argument(s) but {} were supplied",
+                    desc.name,
+                    desc.params.len(),
+                    args.len()
+                ),
+            );
+            return err_expr(span);
+        }
+        for (a, p) in args.iter().zip(desc.params.iter()) {
+            let t = self.cx.ty_from_ref(&p.ty, span);
+            lowered.push(self.expr_coerce(a, &t));
+        }
+        let ret = self.cx.ty_from_ref(&desc.ret, span);
+        mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace,
+                    id,
+                    item,
+                },
+                args: lowered,
+            },
+            ret,
+            span,
+        )
+    }
+
+    /// `Clone::clone(&x)` and friends on built-in Copy types.
+    pub fn builtin_trait_call(
+        &mut self,
+        tr: DefId,
+        name: &str,
+        self_ty: &Ty,
+        receiver: Option<Expr>,
+        span: Span,
+    ) -> Option<Expr> {
+        let lang = self.cx.def(tr).attrs.lang.clone();
+        if lang.as_deref() == Some("Clone")
+            && name == "clone"
+            && self.cx.trait_item(self_ty, "clone").is_none()
+        {
+            let r = receiver?;
+            if self.cx.is_copy(self_ty) {
+                return Some(match self.shallow(&r.ty) {
+                    Ty::Ref(..) => mk(ExprKind::Deref(Box::new(r)), self_ty.clone(), span),
+                    _ => r,
+                });
+            }
+            if matches!(self_ty, Ty::String) {
+                return Some(mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("String::clone".into()),
+                        args: vec![r],
+                    },
+                    Ty::String,
+                    span,
+                ));
+            }
+            if let Ty::Vec(_) = self_ty {
+                return Some(mk(
+                    ExprKind::Call {
+                        callee: Callee::Intrinsic("Vec::clone".into()),
+                        args: vec![r],
+                    },
+                    self_ty.clone(),
+                    span,
+                ));
+            }
+        }
+        if lang.as_deref() == Some("Default")
+            && name == "default"
+            && self.cx.trait_item(self_ty, "default").is_none()
+        {
+            return self.default_value(self_ty, span);
+        }
+        None
+    }
+
+    /// `Default::default()` for language types without an impl.
+    pub fn default_value(&mut self, ty: &Ty, span: Span) -> Option<Expr> {
+        let t = self.shallow(ty);
+        Some(match &t {
+            Ty::Option(_) => mk(
+                ExprKind::LangVariant {
+                    variant: 0,
+                    value: None,
+                },
+                t.clone(),
+                span,
+            ),
+            Ty::Vec(_) => mk(ExprKind::VecLit(Vec::new()), t.clone(), span),
+            Ty::Unit => mk(ExprKind::Lit(Lit::Unit), Ty::Unit, span),
+            Ty::Tuple(ts) => {
+                let mut vals = Vec::new();
+                for x in ts.clone() {
+                    vals.push(self.default_of(&x, span)?);
+                }
+                mk(ExprKind::Tuple(vals), t.clone(), span)
+            }
+            Ty::Array(e, n) => {
+                let v = self.default_of(e, span)?;
+                mk(ExprKind::Repeat(Box::new(v), *n), t.clone(), span)
+            }
+            _ => return None,
+        })
+    }
+
+    pub fn default_of(&mut self, ty: &Ty, span: Span) -> Option<Expr> {
+        let t = self.shallow(ty);
+        if let Some((item, _)) = self.cx.trait_item(&t, "default") {
+            return Some(self.call_fn(item, Some(t), None, &[], span));
+        }
+        let r = self.default_value(&t, span);
+        if r.is_none() {
+            let shown = self.show(&t);
+            self.error(
+                codes::NO_METHOD,
+                span,
+                format!("`{shown}` does not implement `Default`"),
+            );
+        }
+        r
+    }
+
+    /// `Vec::new()`, `Vec::with_capacity(n)`, `String::new()`-style associated calls on language types.
+    pub fn lang_assoc_call(
+        &mut self,
+        owner: Ty,
+        name: &str,
+        args: &[&syn::Expr],
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Expr {
+        match (&owner, name) {
+            (Ty::Vec(_), "new") | (Ty::Vec(_), "with_capacity") => {
+                if name == "with_capacity" {
+                    if args.len() != 1 {
+                        self.error(codes::WRONG_ARG_COUNT, span, "expected 1 argument");
+                        return err_expr(span);
+                    }
+                    let _ = self.expr_coerce(args[0], &Ty::usize());
+                }
+                if let Some(e) = expected {
+                    self.vars.unify(&owner, e);
+                }
+                mk(ExprKind::VecLit(Vec::new()), owner, span)
+            }
+            (Ty::Vec(_), "from") if args.len() == 1 => {
+                let a = self.expr(args[0], None);
+                let elem = match self.shallow(&owner) {
+                    Ty::Vec(e) => *e,
+                    _ => unreachable!(),
+                };
+                match self.shallow(&a.ty) {
+                    Ty::Array(t, _) => {
+                        self.vars.unify(&t, &elem);
+                        let ExprKind::Array(items) = a.kind else {
+                            return mk(
+                                ExprKind::Call {
+                                    callee: Callee::Intrinsic("Vec::from_array".into()),
+                                    args: vec![a],
+                                },
+                                owner,
+                                span,
+                            );
+                        };
+                        mk(ExprKind::VecLit(items), owner, span)
+                    }
+                    _ => {
+                        self.error(
+                            codes::UNSUPPORTED_METHOD,
+                            span,
+                            "`Vec::from` takes an array",
+                        );
+                        err_expr(span)
+                    }
+                }
+            }
+            _ => {
+                let shown = self.show(&owner);
+                self.error(
+                    codes::UNSUPPORTED_METHOD,
+                    span,
+                    format!("`{shown}::{name}` is not supported in dynamic modules"),
+                );
+                err_expr(span)
+            }
+        }
+    }
+}

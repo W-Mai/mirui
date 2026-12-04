@@ -1,0 +1,1197 @@
+//! Type inference: one pass over every body producing typed THIR.
+//!
+//! * Unknown types are errors (no "any" type).
+//! * Literals take their type from the expected type (`let x: u8 = 255`).
+//! * Framework and extension types come only from the [`ApiCatalog`].
+//! * Bodies are normalized while they are lowered (see [`crate::thir`]).
+//!
+//! Errors are collected; an expression whose checking failed gets
+//! [`Ty::Error`], which unifies with everything so follow-on errors are not
+//! reported.
+
+// Desugarings build syntax trees with many token-stream pieces in flight.
+#![allow(
+    clippy::cloned_ref_to_slice_refs,
+    clippy::too_many_arguments,
+    clippy::type_complexity
+)]
+
+mod builtin;
+mod consteval;
+mod expr;
+mod format;
+mod iter;
+mod method;
+mod pat;
+mod unify;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+
+use mirui_schema::api::{ApiCatalog, TyRef, TypeDesc};
+
+pub use consteval::ConstEvalError;
+
+use crate::diag::{Diagnostics, FileId, Span, codes};
+use crate::hir::{Crate, DefId, DefKind, ItemNode};
+use crate::resolve_names::{ExternRes, Lang, Ns, Res, Resolver, path_segments};
+use crate::thir::ty::ExternTy;
+use crate::thir::{
+    AdtDef, AdtKind, ConstDef, ConstValue, FieldDef, FnDef, FnId, Program, Ty, VariantDef,
+};
+use unify::Vars;
+
+/// How a method takes `self`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecvKind {
+    Value,
+    Ref,
+    RefMut,
+}
+
+#[derive(Clone, Debug)]
+pub struct FnSig {
+    pub receiver: Option<RecvKind>,
+    /// All parameters including the receiver.
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+}
+
+#[derive(Clone, Debug)]
+struct ImplInfo {
+    def: DefId,
+    self_ty: Ty,
+    trait_def: Option<DefId>,
+}
+
+enum ConstState {
+    InProgress,
+    Done(Option<(Ty, ConstValue)>),
+}
+
+/// Result of running the front end over one module tree.
+pub struct FrontendOutput {
+    /// Typed IR; `None` when any error was reported.
+    pub program: Option<Program>,
+    pub diagnostics: Diagnostics,
+    pub sources: crate::diag::SourceMap,
+}
+
+/// Parse, resolve and type-check the module rooted at `root_path`.
+pub fn check_source(
+    root_path: &str,
+    root_text: &str,
+    loader: &mut dyn crate::hir::SourceLoader,
+    catalog: &dyn ApiCatalog,
+) -> FrontendOutput {
+    let mut diagnostics = Diagnostics::default();
+    let krate = Crate::build(root_path, root_text, loader, &mut diagnostics);
+    let program = check_crate(&krate, catalog, &mut diagnostics);
+    FrontendOutput {
+        program,
+        diagnostics,
+        sources: krate.sources,
+    }
+}
+
+/// Front-end entry: check a crate and produce THIR.
+///
+/// Returns `None` when any error was reported.
+pub fn check_crate(
+    krate: &Crate,
+    catalog: &dyn ApiCatalog,
+    diags: &mut Diagnostics,
+) -> Option<Program> {
+    let resolver = Resolver::new(krate, catalog, diags);
+    let mut cx = Cx {
+        krate,
+        res: resolver,
+        catalog,
+        diags: std::mem::take(diags),
+        impls: Vec::new(),
+        adts: BTreeMap::new(),
+        adts_in_progress: BTreeSet::new(),
+        instances: HashMap::new(),
+        instance_keys: Vec::new(),
+        fns: Vec::new(),
+        queue: VecDeque::new(),
+        consts: HashMap::new(),
+        const_defs: Vec::new(),
+        macros: krate.macro_table(),
+    };
+    cx.collect_impls();
+    cx.check_items();
+    while let Some(id) = cx.queue.pop_front() {
+        cx.lower_fn_instance(id);
+    }
+    *diags = std::mem::take(&mut cx.diags);
+    if diags.has_errors() {
+        return None;
+    }
+    let mut adts: Vec<AdtDef> = cx.adts.into_values().flatten().collect();
+    adts.sort_by_key(|a| a.def);
+    Some(Program {
+        adts,
+        fns: cx.fns.into_iter().map(|f| f.expect("lowered")).collect(),
+        consts: cx.const_defs,
+    })
+}
+
+pub(crate) struct Cx<'a> {
+    pub krate: &'a Crate,
+    pub res: Resolver<'a>,
+    pub catalog: &'a dyn ApiCatalog,
+    pub diags: Diagnostics,
+    impls: Vec<ImplInfo>,
+    adts: BTreeMap<DefId, Option<AdtDef>>,
+    adts_in_progress: BTreeSet<DefId>,
+    instances: HashMap<(DefId, Option<Ty>), FnId>,
+    fns: Vec<Option<FnDef>>,
+    queue: VecDeque<FnId>,
+    instance_keys: Vec<(DefId, Option<Ty>)>,
+    consts: HashMap<DefId, ConstState>,
+    const_defs: Vec<ConstDef>,
+    pub macros: crate::hir::macros::MacroTable,
+}
+
+impl<'a> Cx<'a> {
+    pub fn def(&self, id: DefId) -> &'a crate::hir::Def {
+        self.krate.def(id)
+    }
+
+    pub fn is_prelude(&self, id: DefId) -> bool {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            if c == self.krate.prelude {
+                return true;
+            }
+            cur = self.krate.def(c).parent;
+        }
+        false
+    }
+
+    pub fn error(&mut self, code: crate::diag::Code, span: Span, message: impl Into<String>) {
+        self.diags.error(code, span, message);
+    }
+
+    /// Readable type name for messages.
+    pub fn ty_name(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Adt(id) => self.krate.path_of(*id),
+            Ty::Tuple(ts) => {
+                let inner: Vec<String> = ts.iter().map(|t| self.ty_name(t)).collect();
+                if ts.len() == 1 {
+                    format!("({},)", inner[0])
+                } else {
+                    format!("({})", inner.join(", "))
+                }
+            }
+            Ty::Array(t, n) => format!("[{}; {n}]", self.ty_name(t)),
+            Ty::Slice(t) => format!("[{}]", self.ty_name(t)),
+            Ty::Ref(m, t) => format!("&{}{}", if *m { "mut " } else { "" }, self.ty_name(t)),
+            Ty::Option(t) => format!("Option<{}>", self.ty_name(t)),
+            Ty::Vec(t) => format!("Vec<{}>", self.ty_name(t)),
+            Ty::Result(a, b) => format!("Result<{}, {}>", self.ty_name(a), self.ty_name(b)),
+            other => other.to_string(),
+        }
+    }
+
+    // ---------------------------------------------------------------- impls
+
+    fn collect_impls(&mut self) {
+        for id in self.krate.ids() {
+            let def = self.krate.def(id);
+            let ItemNode::Impl {
+                self_ty,
+                trait_path,
+                ..
+            } = &def.node
+            else {
+                continue;
+            };
+            let ty = self.lower_ty(def.module, None, self_ty, def.file, None);
+            let trait_def = match trait_path {
+                Some(path) => {
+                    let segs = path_segments(path);
+                    match self.res.resolve_segments(def.module, &segs, Ns::Type) {
+                        Some(pr) if pr.consumed == segs.len() => match pr.res {
+                            Res::Def(t) if self.krate.def(t).kind == DefKind::Trait => Some(t),
+                            Res::Err => continue,
+                            _ => {
+                                self.error(
+                                    codes::NOT_A_TYPE,
+                                    Span::of_node(def.file, path),
+                                    format!("`{}` is not a trait", segs.join("::")),
+                                );
+                                continue;
+                            }
+                        },
+                        _ => {
+                            // Traits of the framework (`Display`, operator traits, ...)
+                            // are not implementable from dynamic modules.
+                            self.error(
+                                codes::UNRESOLVED_NAME,
+                                Span::of_node(def.file, path),
+                                format!("cannot find trait `{}` in this scope", segs.join("::")),
+                            );
+                            continue;
+                        }
+                    }
+                }
+                None => None,
+            };
+            if ty.is_error() {
+                continue;
+            }
+            self.impls.push(ImplInfo {
+                def: id,
+                self_ty: ty,
+                trait_def,
+            });
+        }
+    }
+
+    pub(crate) fn impl_items(&self, impl_def: DefId) -> &'a [DefId] {
+        match &self.krate.def(impl_def).node {
+            ItemNode::Impl { items, .. } | ItemNode::Trait { items } => items,
+            _ => &[],
+        }
+    }
+
+    pub(crate) fn impl_self_ty(&self, impl_def: DefId) -> Option<Ty> {
+        self.impls
+            .iter()
+            .find(|i| i.def == impl_def)
+            .map(|i| i.self_ty.clone())
+    }
+
+    /// Inherent associated item `name` of `ty`.
+    pub(crate) fn inherent_item(&self, ty: &Ty, name: &str) -> Option<DefId> {
+        self.impls
+            .iter()
+            .filter(|i| i.trait_def.is_none() && &i.self_ty == ty)
+            .flat_map(|i| self.impl_items(i.def).iter().copied())
+            .find(|&item| self.krate.def(item).name == name)
+    }
+
+    /// Trait-provided item `name` for `ty`: (item def, trait def). The item is
+    /// the impl's own item or the trait's default.
+    pub(crate) fn trait_item(&self, ty: &Ty, name: &str) -> Option<(DefId, DefId)> {
+        for info in self.impls.iter().filter(|i| &i.self_ty == ty) {
+            let Some(tr) = info.trait_def else { continue };
+            if let Some(&item) = self
+                .impl_items(info.def)
+                .iter()
+                .find(|&&item| self.krate.def(item).name == name)
+            {
+                return Some((item, tr));
+            }
+            if let Some(&item) = self
+                .impl_items(tr)
+                .iter()
+                .find(|&&item| self.krate.def(item).name == name)
+            {
+                return Some((item, tr));
+            }
+        }
+        None
+    }
+
+    /// `true` when `ty` implements trait `tr` (by impl or built in).
+    pub(crate) fn implements(&self, ty: &Ty, lang: &str) -> bool {
+        let Some(tr) = self.lang_trait(lang) else {
+            return false;
+        };
+        self.impls
+            .iter()
+            .any(|i| i.trait_def == Some(tr) && &i.self_ty == ty)
+    }
+
+    pub(crate) fn lang_trait(&self, lang: &str) -> Option<DefId> {
+        self.impl_items(self.krate.prelude)
+            .iter()
+            .copied()
+            .chain(self.prelude_items())
+            .find(|&d| {
+                let def = self.krate.def(d);
+                def.kind == DefKind::Trait && def.attrs.lang.as_deref() == Some(lang)
+            })
+    }
+
+    fn prelude_items(&self) -> Vec<DefId> {
+        match &self.krate.def(self.krate.prelude).node {
+            ItemNode::Mod { items, .. } => items.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Copy types: primitives, refs, fn pointers, extern types marked `Copy`,
+    /// and ADTs deriving `Copy`.
+    pub(crate) fn is_copy(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Unit
+            | Ty::Bool
+            | Ty::Char
+            | Ty::Int(_)
+            | Ty::Float(_)
+            | Ty::Never
+            | Ty::FnPtr(..)
+            | Ty::Error => true,
+            Ty::Ref(m, _) => !*m,
+            Ty::Tuple(ts) => ts.iter().all(|t| self.is_copy(t)),
+            Ty::Array(t, _) | Ty::Option(t) => self.is_copy(t),
+            Ty::Result(a, b) => self.is_copy(a) && self.is_copy(b),
+            Ty::Extern(e) => e.desc.derives.contains(mirui_schema::api::Derives::COPY),
+            Ty::Adt(_) => self.implements(ty, "Copy"),
+            _ => false,
+        }
+    }
+
+    // ---------------------------------------------------------------- types
+
+    /// Lower a syntactic type. `vars` enables `_` placeholders.
+    pub(crate) fn lower_ty(
+        &mut self,
+        module: DefId,
+        self_ty: Option<&Ty>,
+        ty: &syn::Type,
+        file: FileId,
+        mut vars: Option<&mut Vars>,
+    ) -> Ty {
+        let span = Span::of_node(file, ty);
+        match ty {
+            syn::Type::Paren(p) => self.lower_ty(module, self_ty, &p.elem, file, vars),
+            syn::Type::Group(g) => self.lower_ty(module, self_ty, &g.elem, file, vars),
+            syn::Type::Tuple(t) => Ty::Tuple(
+                t.elems
+                    .iter()
+                    .map(|e| self.lower_ty(module, self_ty, e, file, vars.as_deref_mut()))
+                    .collect::<Vec<_>>(),
+            )
+            .normalize_unit(),
+            syn::Type::Never(_) => Ty::Never,
+            syn::Type::Infer(_) => match vars {
+                Some(v) => v.general(),
+                None => {
+                    self.error(
+                        codes::TYPE_ANNOTATIONS_NEEDED,
+                        span,
+                        "the placeholder `_` is not allowed in item signatures",
+                    );
+                    Ty::Error
+                }
+            },
+            syn::Type::Reference(r) => {
+                if let Some(lt) = &r.lifetime
+                    && lt.ident != "static"
+                    && lt.ident != "_"
+                {
+                    self.error(
+                        codes::LIFETIMES,
+                        Span::of_node(file, lt),
+                        "named lifetimes are not supported in dynamic modules",
+                    );
+                }
+                let inner = self.lower_ty(module, self_ty, &r.elem, file, vars);
+                Ty::Ref(r.mutability.is_some(), Box::new(inner))
+            }
+            syn::Type::Slice(s) => Ty::Slice(Box::new(
+                self.lower_ty(module, self_ty, &s.elem, file, vars),
+            )),
+            syn::Type::Array(a) => {
+                let elem = self.lower_ty(module, self_ty, &a.elem, file, vars);
+                match self.eval_usize(module, self_ty, &a.len, file) {
+                    Some(n) => Ty::Array(Box::new(elem), n),
+                    None => Ty::Error,
+                }
+            }
+            syn::Type::BareFn(f) => {
+                let params = f
+                    .inputs
+                    .iter()
+                    .map(|a| self.lower_ty(module, self_ty, &a.ty, file, vars.as_deref_mut()))
+                    .collect();
+                let ret = match &f.output {
+                    syn::ReturnType::Default => Ty::Unit,
+                    syn::ReturnType::Type(_, t) => self.lower_ty(module, self_ty, t, file, vars),
+                };
+                Ty::FnPtr(params, Box::new(ret))
+            }
+            syn::Type::ImplTrait(_) => {
+                self.error(
+                    codes::IMPL_TRAIT,
+                    span,
+                    "`impl Trait` types are not supported in dynamic modules",
+                );
+                Ty::Error
+            }
+            syn::Type::TraitObject(_) => {
+                self.error(
+                    codes::DYN_TRAIT,
+                    span,
+                    "trait objects (`dyn Trait`) are not supported in dynamic modules",
+                );
+                Ty::Error
+            }
+            syn::Type::Ptr(_) => {
+                self.error(
+                    codes::RAW_POINTER,
+                    span,
+                    "raw pointers are not supported in dynamic modules",
+                );
+                Ty::Error
+            }
+            syn::Type::Path(p) => {
+                if p.qself.is_some() {
+                    self.error(
+                        codes::ASSOC_TYPE,
+                        span,
+                        "qualified paths in types are not supported",
+                    );
+                    return Ty::Error;
+                }
+                self.lower_path_ty(module, self_ty, &p.path, file, vars)
+            }
+            syn::Type::Macro(m) => {
+                self.error(
+                    codes::UNKNOWN_TYPE,
+                    span,
+                    format!(
+                        "type macro `{}!` is not supported here",
+                        m.mac
+                            .path
+                            .segments
+                            .last()
+                            .map(|s| s.ident.to_string())
+                            .unwrap_or_default()
+                    ),
+                );
+                Ty::Error
+            }
+            _ => {
+                self.error(codes::UNKNOWN_TYPE, span, "unsupported type");
+                Ty::Error
+            }
+        }
+    }
+
+    fn generic_args(
+        &mut self,
+        module: DefId,
+        self_ty: Option<&Ty>,
+        seg: &syn::PathSegment,
+        file: FileId,
+        mut vars: Option<&mut Vars>,
+    ) -> Vec<Ty> {
+        match &seg.arguments {
+            syn::PathArguments::AngleBracketed(a) => a
+                .args
+                .iter()
+                .filter_map(|arg| match arg {
+                    syn::GenericArgument::Type(t) => {
+                        Some(self.lower_ty(module, self_ty, t, file, vars.as_deref_mut()))
+                    }
+                    syn::GenericArgument::Lifetime(lt) => {
+                        if lt.ident != "static" && lt.ident != "_" {
+                            self.error(
+                                codes::LIFETIMES,
+                                Span::of_node(file, lt),
+                                "named lifetimes are not supported in dynamic modules",
+                            );
+                        }
+                        None
+                    }
+                    other => {
+                        self.error(
+                            codes::GENERICS,
+                            Span::of_node(file, other),
+                            "unsupported generic argument",
+                        );
+                        Some(Ty::Error)
+                    }
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn lower_path_ty(
+        &mut self,
+        module: DefId,
+        self_ty: Option<&Ty>,
+        path: &syn::Path,
+        file: FileId,
+        vars: Option<&mut Vars>,
+    ) -> Ty {
+        let span = Span::of_node(file, path);
+        let segs = path_segments(path);
+        if segs.len() == 1 && segs[0] == "Self" {
+            return match self_ty {
+                Some(t) => t.clone(),
+                None => {
+                    self.error(
+                        codes::UNRESOLVED_NAME,
+                        span,
+                        "`Self` is only available in impls and traits",
+                    );
+                    Ty::Error
+                }
+            };
+        }
+        let last = path.segments.last().expect("non-empty path");
+        let args = self.generic_args(module, self_ty, last, file, vars);
+        let Some(pr) = self.res.resolve_segments(module, &segs, Ns::Type) else {
+            self.res
+                .report_unresolved(&mut self.diags, span, &segs.join("::"), Ns::Type);
+            return Ty::Error;
+        };
+        if pr.consumed != segs.len() {
+            if pr.res != Res::Err {
+                self.error(
+                    codes::ASSOC_TYPE,
+                    span,
+                    format!("cannot find type `{}`", segs.join("::")),
+                );
+            }
+            return Ty::Error;
+        }
+        let want = |n: usize, cx: &mut Self, args: &[Ty]| -> bool {
+            if args.len() != n {
+                cx.error(
+                    codes::GENERICS,
+                    span,
+                    format!(
+                        "`{}` takes {n} generic argument{}",
+                        segs.last().unwrap(),
+                        if n == 1 { "" } else { "s" }
+                    ),
+                );
+                false
+            } else {
+                true
+            }
+        };
+        match pr.res {
+            Res::Err => Ty::Error,
+            Res::Lang(lang) => match lang {
+                Lang::Option => {
+                    if want(1, self, &args) {
+                        Ty::Option(Box::new(args[0].clone()))
+                    } else {
+                        Ty::Error
+                    }
+                }
+                Lang::Result => {
+                    if want(2, self, &args) {
+                        Ty::Result(Box::new(args[0].clone()), Box::new(args[1].clone()))
+                    } else {
+                        Ty::Error
+                    }
+                }
+                Lang::Vec => {
+                    if want(1, self, &args) {
+                        Ty::Vec(Box::new(args[0].clone()))
+                    } else {
+                        Ty::Error
+                    }
+                }
+                Lang::String => Ty::String,
+                Lang::Str => Ty::Str,
+                Lang::Bool => Ty::Bool,
+                Lang::Char => Ty::Char,
+                Lang::Int(i) => {
+                    if matches!(i, crate::thir::IntTy::I128 | crate::thir::IntTy::U128) {
+                        self.error(
+                            codes::I128,
+                            span,
+                            "128-bit integers are not supported in dynamic modules",
+                        );
+                        Ty::Error
+                    } else {
+                        Ty::Int(i)
+                    }
+                }
+                Lang::Float(f) => Ty::Float(f),
+                Lang::Indirection(name) => {
+                    self.error(
+                        codes::BOX_RC_CELL,
+                        span,
+                        format!("`{name}` is not supported in dynamic modules"),
+                    );
+                    Ty::Error
+                }
+                Lang::Collection(name) => {
+                    self.diags.push(
+                        crate::diag::Diagnostic::error(
+                            codes::UNKNOWN_TYPE,
+                            span,
+                            format!("`{name}` is not supported in dynamic modules"),
+                        )
+                        .help("use `Vec<(K, V)>` with a linear search, or a fixed-size array indexed by a key"),
+                    );
+                    Ty::Error
+                }
+                Lang::Some | Lang::None | Lang::Ok | Lang::Err => {
+                    self.error(codes::NOT_A_TYPE, span, "expected a type, found a value");
+                    Ty::Error
+                }
+            },
+            Res::Def(id) => {
+                let def = self.krate.def(id);
+                match def.kind {
+                    DefKind::Struct | DefKind::Enum => {
+                        if !args.is_empty() {
+                            self.error(codes::GENERICS, span, "unexpected generic arguments");
+                        }
+                        Ty::Adt(id)
+                    }
+                    DefKind::TypeAlias => {
+                        let ItemNode::TypeAlias(t) = &def.node else {
+                            return Ty::Error;
+                        };
+                        self.lower_ty(def.module, None, t, def.file, None)
+                    }
+                    DefKind::Trait => {
+                        self.error(
+                            codes::DYN_TRAIT,
+                            span,
+                            "trait objects are not supported in dynamic modules",
+                        );
+                        Ty::Error
+                    }
+                    _ => {
+                        self.error(
+                            codes::NOT_A_TYPE,
+                            span,
+                            format!("`{}` is not a type", segs.join("::")),
+                        );
+                        Ty::Error
+                    }
+                }
+            }
+            Res::Extern(ExternRes::Type(ns, desc)) => Ty::Extern(ExternTy {
+                namespace: ns,
+                desc,
+            }),
+            Res::Extern(_) => {
+                self.error(
+                    codes::NOT_A_TYPE,
+                    span,
+                    format!("`{}` is not a type", segs.join("::")),
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    /// Type of a catalog type reference.
+    pub(crate) fn ty_from_ref(&mut self, tr: &TyRef, span: Span) -> Ty {
+        use crate::thir::{FloatTy, IntTy};
+        match tr {
+            TyRef::Unit => Ty::Unit,
+            TyRef::Bool => Ty::Bool,
+            TyRef::Char => Ty::Char,
+            TyRef::I8 => Ty::Int(IntTy::I8),
+            TyRef::I16 => Ty::Int(IntTy::I16),
+            TyRef::I32 => Ty::Int(IntTy::I32),
+            TyRef::I64 => Ty::Int(IntTy::I64),
+            TyRef::Isize => Ty::Int(IntTy::Isize),
+            TyRef::U8 => Ty::Int(IntTy::U8),
+            TyRef::U16 => Ty::Int(IntTy::U16),
+            TyRef::U32 => Ty::Int(IntTy::U32),
+            TyRef::U64 => Ty::Int(IntTy::U64),
+            TyRef::Usize => Ty::Int(IntTy::Usize),
+            TyRef::F32 => Ty::Float(FloatTy::F32),
+            TyRef::F64 => Ty::Float(FloatTy::F64),
+            TyRef::Str => Ty::Ref(false, Box::new(Ty::Str)),
+            TyRef::String => Ty::String,
+            TyRef::Named(p) => match self.catalog.find_type(p.namespace, p.name) {
+                Some(desc) => Ty::Extern(ExternTy {
+                    namespace: p.namespace,
+                    desc,
+                }),
+                None => {
+                    self.error(
+                        codes::UNKNOWN_EXTERN,
+                        span,
+                        format!(
+                            "type `{}::{}` is missing from the API catalog",
+                            p.namespace, p.name
+                        ),
+                    );
+                    Ty::Error
+                }
+            },
+            TyRef::Option(t) => Ty::Option(Box::new(self.ty_from_ref(t, span))),
+            TyRef::Result(a, b) => Ty::Result(
+                Box::new(self.ty_from_ref(a, span)),
+                Box::new(self.ty_from_ref(b, span)),
+            ),
+            TyRef::Tuple(ts) => {
+                Ty::Tuple(ts.iter().map(|t| self.ty_from_ref(t, span)).collect()).normalize_unit()
+            }
+            TyRef::Array(t, n) => Ty::Array(Box::new(self.ty_from_ref(t, span)), *n),
+            TyRef::Slice(t) => Ty::Ref(
+                false,
+                Box::new(Ty::Slice(Box::new(self.ty_from_ref(t, span)))),
+            ),
+            TyRef::Ref(t) => Ty::Ref(false, Box::new(self.ty_from_ref(t, span))),
+            TyRef::RefMut(t) => Ty::Ref(true, Box::new(self.ty_from_ref(t, span))),
+            TyRef::Vec(t) | TyRef::BoundedVec(t, _) => Ty::Vec(Box::new(self.ty_from_ref(t, span))),
+            TyRef::FnPtr(ps, r) => Ty::FnPtr(
+                ps.iter().map(|t| self.ty_from_ref(t, span)).collect(),
+                Box::new(self.ty_from_ref(r, span)),
+            ),
+        }
+    }
+
+    pub(crate) fn extern_ty(&self, ns: &'static str, desc: &'static TypeDesc) -> Ty {
+        Ty::Extern(ExternTy {
+            namespace: ns,
+            desc,
+        })
+    }
+
+    // ---------------------------------------------------------------- ADTs
+
+    /// Definition of a struct or enum, built on first use.
+    pub(crate) fn adt(&mut self, id: DefId) -> Option<&AdtDef> {
+        if !self.adts.contains_key(&id) {
+            if !self.adts_in_progress.insert(id) {
+                return None;
+            }
+            let built = self.build_adt(id);
+            self.adts_in_progress.remove(&id);
+            self.adts.insert(id, built);
+        }
+        self.adts.get(&id).and_then(Option::as_ref)
+    }
+
+    /// An already built struct or enum definition.
+    pub(crate) fn adt_def(&self, id: DefId) -> Option<&AdtDef> {
+        self.adts.get(&id).and_then(Option::as_ref)
+    }
+
+    fn build_adt(&mut self, id: DefId) -> Option<AdtDef> {
+        let def = self.krate.def(id);
+        let self_ty = Ty::Adt(id);
+        let lower_fields = |cx: &mut Self, fields: &syn::Fields| -> Vec<FieldDef> {
+            fields
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let ty = cx.lower_ty(def.module, Some(&self_ty), &f.ty, def.file, None);
+                    cx.reject_refs_in_field(&ty, Span::of_node(def.file, &f.ty));
+                    FieldDef {
+                        name: f
+                            .ident
+                            .as_ref()
+                            .map(|i| i.to_string())
+                            .unwrap_or_else(|| i.to_string()),
+                        ty,
+                    }
+                })
+                .collect()
+        };
+        match &def.node {
+            ItemNode::Struct(s) => {
+                let fields = lower_fields(self, &s.fields);
+                Some(AdtDef {
+                    def: id,
+                    name: def.name.clone(),
+                    kind: AdtKind::Struct,
+                    variants: vec![VariantDef {
+                        name: def.name.clone(),
+                        fields,
+                        discriminant: 0,
+                    }],
+                    is_model: def.attrs.model,
+                    is_copy: false,
+                })
+            }
+            ItemNode::Enum { item, .. } => {
+                let mut variants = Vec::new();
+                let mut next: i128 = 0;
+                for v in &item.variants {
+                    let fields = lower_fields(self, &v.fields);
+                    let discriminant = match &v.discriminant {
+                        Some((_, expr)) => {
+                            match self.eval_const_expr(
+                                def.module,
+                                None,
+                                expr,
+                                def.file,
+                                Some(Ty::Int(crate::thir::IntTy::Isize)),
+                            ) {
+                                Some(ConstValue::Int(n)) => n,
+                                _ => next,
+                            }
+                        }
+                        None => next,
+                    };
+                    next = discriminant + 1;
+                    variants.push(VariantDef {
+                        name: v.ident.to_string(),
+                        fields,
+                        discriminant,
+                    });
+                }
+                Some(AdtDef {
+                    def: id,
+                    name: def.name.clone(),
+                    kind: AdtKind::Enum,
+                    variants,
+                    is_model: false,
+                    is_copy: false,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn reject_refs_in_field(&mut self, ty: &Ty, span: Span) {
+        // `&'static str` / `&'static [T]` fields are allowed: they point into
+        // constant data. Any other reference stored in a struct is rejected.
+        let bad = match ty {
+            Ty::Ref(false, inner) => !matches!(**inner, Ty::Str | Ty::Slice(_)),
+            Ty::Ref(true, _) => true,
+            _ => false,
+        };
+        if bad {
+            self.error(
+                codes::REF_IN_STRUCT,
+                span,
+                "references stored in structs are not supported in dynamic modules",
+            );
+        }
+    }
+
+    // ---------------------------------------------------------------- signatures
+
+    /// `Self` type of an associated item (impl self type, or `instance` for trait items).
+    pub(crate) fn self_ty_of(&self, item: DefId, instance: Option<&Ty>) -> Option<Ty> {
+        let parent = self.krate.def(item).parent?;
+        match self.krate.def(parent).kind {
+            DefKind::Impl => self.impl_self_ty(parent),
+            DefKind::Trait => instance.cloned(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn fn_sig(&mut self, item: DefId, instance: Option<&Ty>) -> FnSig {
+        let def = self.krate.def(item);
+        let ItemNode::Fn { sig, .. } = &def.node else {
+            return FnSig {
+                receiver: None,
+                params: Vec::new(),
+                ret: Ty::Error,
+            };
+        };
+        let self_ty = self.self_ty_of(item, instance);
+        let mut receiver = None;
+        let mut params = Vec::new();
+        for input in &sig.inputs {
+            match input {
+                syn::FnArg::Receiver(r) => {
+                    let Some(st) = self_ty.clone() else {
+                        self.error(
+                            codes::UNRESOLVED_NAME,
+                            Span::of_node(def.file, r),
+                            "`self` parameter outside an impl",
+                        );
+                        params.push(Ty::Error);
+                        continue;
+                    };
+                    let (kind, ty) = if r.colon_token.is_some() {
+                        let t = self.lower_ty(def.module, Some(&st), &r.ty, def.file, None);
+                        let kind = match &t {
+                            Ty::Ref(true, _) => RecvKind::RefMut,
+                            Ty::Ref(false, _) => RecvKind::Ref,
+                            _ => RecvKind::Value,
+                        };
+                        (kind, t)
+                    } else if r.reference.is_some() {
+                        if r.mutability.is_some() {
+                            (RecvKind::RefMut, Ty::Ref(true, Box::new(st)))
+                        } else {
+                            (RecvKind::Ref, Ty::Ref(false, Box::new(st)))
+                        }
+                    } else {
+                        (RecvKind::Value, st)
+                    };
+                    receiver = Some(kind);
+                    params.push(ty);
+                }
+                syn::FnArg::Typed(pt) => {
+                    let t = self.lower_ty(def.module, self_ty.as_ref(), &pt.ty, def.file, None);
+                    params.push(t);
+                }
+            }
+        }
+        let ret = match &sig.output {
+            syn::ReturnType::Default => Ty::Unit,
+            syn::ReturnType::Type(_, t) => {
+                let r = self.lower_ty(def.module, self_ty.as_ref(), t, def.file, None);
+                if let Ty::Ref(_, inner) = &r
+                    && !sig.inputs.iter().any(|i| match i {
+                        syn::FnArg::Receiver(r) => r.reference.is_some(),
+                        syn::FnArg::Typed(p) => matches!(*p.ty, syn::Type::Reference(_)),
+                    })
+                    && !matches!(t.as_ref(), syn::Type::Reference(r) if r.lifetime.as_ref().is_some_and(|l| l.ident == "static"))
+                {
+                    let _ = inner;
+                    self.error(
+                        codes::RETURN_LOCAL_REF,
+                        Span::of_node(def.file, t),
+                        "a function without reference parameters cannot return a reference",
+                    );
+                }
+                r
+            }
+        };
+        FnSig {
+            receiver,
+            params,
+            ret,
+        }
+    }
+
+    /// Function instance id, queued for lowering on first request.
+    pub(crate) fn instance(&mut self, item: DefId, self_ty: Option<Ty>) -> FnId {
+        // Only trait default methods are instantiated per `Self`.
+        let parent_is_trait = self
+            .krate
+            .def(item)
+            .parent
+            .is_some_and(|p| self.krate.def(p).kind == DefKind::Trait);
+        let key_ty = if parent_is_trait { self_ty } else { None };
+        let key = (item, key_ty);
+        if let Some(&id) = self.instances.get(&key) {
+            return id;
+        }
+        let id = FnId(self.fns.len() as u32);
+        self.fns.push(None);
+        self.instance_keys.push(key.clone());
+        self.instances.insert(key, id);
+        self.queue.push_back(id);
+        id
+    }
+
+    fn lower_fn_instance(&mut self, id: FnId) {
+        let (item, self_ty) = self.instance_keys[id.0 as usize].clone();
+        let sig = self.fn_sig(item, self_ty.as_ref());
+        let def = self.krate.def(item);
+        let resolved_self = self.self_ty_of(item, self_ty.as_ref());
+        let body = expr::lower_fn_body(self, item, resolved_self.clone(), &sig);
+        let model = resolved_self.as_ref().and_then(|t| match t {
+            Ty::Adt(a) if self.krate.def(*a).attrs.model => Some(*a),
+            _ => None,
+        });
+        let name = match &resolved_self {
+            Some(t) => format!("{}::{}", self.ty_name(t), def.name),
+            None => self.krate.path_of(item),
+        };
+        self.fns[id.0 as usize] = Some(FnDef {
+            def: item,
+            self_ty: resolved_self,
+            prelude: self.is_prelude(item),
+            name,
+            params: sig.params,
+            ret: sig.ret,
+            body,
+            is_const: def.attrs.is_const_fn,
+            model,
+            public: def.public,
+        });
+    }
+
+    /// The lowered function (only during const evaluation of already-lowered bodies).
+    pub(crate) fn lowered_fn(&mut self, id: FnId) -> Option<&FnDef> {
+        if self.fns[id.0 as usize].is_none() {
+            self.queue.retain(|q| *q != id);
+            self.lower_fn_instance(id);
+        }
+        self.fns[id.0 as usize].as_ref()
+    }
+
+    // ---------------------------------------------------------------- items
+
+    fn check_items(&mut self) {
+        for id in self.krate.ids() {
+            if self.is_prelude(id) {
+                continue;
+            }
+            let def = self.krate.def(id);
+            match def.kind {
+                DefKind::Struct | DefKind::Enum => {
+                    self.adt(id);
+                }
+                DefKind::Fn => {
+                    let parent_kind = def.parent.map(|p| self.krate.def(p).kind);
+                    if parent_kind == Some(DefKind::Trait) {
+                        continue;
+                    }
+                    if def.attrs.intrinsic {
+                        self.error(
+                            codes::UNSUPPORTED_ITEM,
+                            def.span,
+                            "`#[intrinsic]` is reserved for the language prelude",
+                        );
+                        continue;
+                    }
+                    self.instance(id, None);
+                }
+                DefKind::Const | DefKind::Static => {
+                    let parent_kind = def.parent.map(|p| self.krate.def(p).kind);
+                    if parent_kind == Some(DefKind::Trait) {
+                        continue;
+                    }
+                    self.const_value(id);
+                }
+                DefKind::Impl => self.check_trait_impl(id),
+                _ => {}
+            }
+        }
+    }
+
+    fn check_trait_impl(&mut self, impl_def: DefId) {
+        let Some(info) = self.impls.iter().find(|i| i.def == impl_def).cloned() else {
+            return;
+        };
+        let Some(tr) = info.trait_def else { return };
+        let items = self.impl_items(impl_def);
+        for &ti in self.impl_items(tr) {
+            let tdef = self.krate.def(ti);
+            let has_default = match &tdef.node {
+                ItemNode::Fn { body, .. } => body.is_some(),
+                ItemNode::Const { expr, .. } => expr.is_some(),
+                _ => true,
+            };
+            let provided = items.iter().any(|&i| self.krate.def(i).name == tdef.name);
+            if !provided && !has_default {
+                self.error(
+                    codes::TRAIT_ITEM_MISSING,
+                    self.krate.def(impl_def).span,
+                    format!(
+                        "missing `{}` in implementation of `{}`",
+                        tdef.name,
+                        self.krate.def(tr).name
+                    ),
+                );
+            }
+            if !provided && has_default && tdef.kind == DefKind::Fn {
+                // Instantiate default methods so their bodies are checked.
+                self.instance(ti, Some(info.self_ty.clone()));
+            }
+        }
+        for &item in items {
+            let name = &self.krate.def(item).name;
+            if !self
+                .impl_items(tr)
+                .iter()
+                .any(|&t| &self.krate.def(t).name == name)
+            {
+                self.error(
+                    codes::TRAIT_ITEM_MISSING,
+                    self.krate.def(item).span,
+                    format!(
+                        "`{name}` is not a member of trait `{}`",
+                        self.krate.def(tr).name
+                    ),
+                );
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- consts
+
+    /// Evaluated value of a `const` / `static` item.
+    pub(crate) fn const_value(&mut self, id: DefId) -> Option<(Ty, ConstValue)> {
+        match self.consts.get(&id) {
+            Some(ConstState::Done(v)) => return v.clone(),
+            Some(ConstState::InProgress) => {
+                self.error(
+                    codes::CONST_EVAL,
+                    self.krate.def(id).span,
+                    "cycle while evaluating constant",
+                );
+                return None;
+            }
+            None => {}
+        }
+        self.consts.insert(id, ConstState::InProgress);
+        let def = self.krate.def(id);
+        let self_ty = self.self_ty_of(id, None);
+        let (ty_syn, expr) = match &def.node {
+            ItemNode::Const { ty, expr } => (ty.as_ref(), expr.as_deref()),
+            ItemNode::Static { ty, expr } => (ty.as_ref(), Some(expr.as_ref())),
+            _ => return None,
+        };
+        let ty = self.lower_ty(def.module, self_ty.as_ref(), ty_syn, def.file, None);
+        let result = match expr {
+            Some(e) => self
+                .eval_const_expr(def.module, self_ty.as_ref(), e, def.file, Some(ty.clone()))
+                .map(|v| (ty.clone(), v)),
+            None => None,
+        };
+        if let Some((ty, value)) = &result {
+            self.const_defs.push(ConstDef {
+                def: id,
+                name: self.krate.path_of(id),
+                ty: ty.clone(),
+                value: value.clone(),
+                is_static: def.kind == DefKind::Static,
+            });
+        }
+        self.consts.insert(id, ConstState::Done(result.clone()));
+        result
+    }
+
+    /// Lower and evaluate a constant expression.
+    pub(crate) fn eval_const_expr(
+        &mut self,
+        module: DefId,
+        self_ty: Option<&Ty>,
+        expr: &syn::Expr,
+        file: FileId,
+        expected: Option<Ty>,
+    ) -> Option<ConstValue> {
+        let body = expr::lower_const_body(self, module, self_ty.cloned(), file, expr, expected)?;
+        match consteval::eval_body(self, &body, Vec::new()) {
+            Ok(v) => Some(v),
+            Err(err) => {
+                let span = err.span.unwrap_or_else(|| Span::of_node(file, expr));
+                self.diags.push(
+                    crate::diag::Diagnostic::error(codes::CONST_EVAL, span, err.message.clone())
+                        .help(codes::NOT_CONST.default_help().unwrap_or_default()),
+                );
+                None
+            }
+        }
+    }
+
+    fn eval_usize(
+        &mut self,
+        module: DefId,
+        self_ty: Option<&Ty>,
+        expr: &syn::Expr,
+        file: FileId,
+    ) -> Option<u32> {
+        match self.eval_const_expr(module, self_ty, expr, file, Some(Ty::usize()))? {
+            ConstValue::Int(n) if (0..=u32::MAX as i128).contains(&n) => Some(n as u32),
+            _ => None,
+        }
+    }
+}
+
+impl Ty {
+    /// `()` written as an empty tuple is the unit type.
+    fn normalize_unit(self) -> Ty {
+        match self {
+            Ty::Tuple(ts) if ts.is_empty() => Ty::Unit,
+            other => other,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

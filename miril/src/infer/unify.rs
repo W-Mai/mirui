@@ -1,0 +1,187 @@
+//! Inference variables and unification.
+
+use crate::thir::ty::{FloatTy, IntTy, Ty, TyVar};
+
+#[derive(Clone, Debug)]
+enum VarState {
+    /// Any type.
+    General,
+    /// An integer literal of not-yet-known width.
+    Int,
+    /// A float literal of not-yet-known width.
+    Float,
+    Bound(Ty),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Vars {
+    vars: Vec<VarState>,
+}
+
+impl Vars {
+    fn fresh(&mut self, state: VarState) -> Ty {
+        self.vars.push(state);
+        Ty::Infer(TyVar(self.vars.len() as u32 - 1))
+    }
+
+    pub fn general(&mut self) -> Ty {
+        self.fresh(VarState::General)
+    }
+
+    pub fn int(&mut self) -> Ty {
+        self.fresh(VarState::Int)
+    }
+
+    pub fn float(&mut self) -> Ty {
+        self.fresh(VarState::Float)
+    }
+
+    /// Resolve the outermost variable chain.
+    pub fn shallow(&self, ty: &Ty) -> Ty {
+        let mut cur = ty.clone();
+        while let Ty::Infer(v) = cur {
+            match &self.vars[v.0 as usize] {
+                VarState::Bound(b) => cur = b.clone(),
+                _ => return cur,
+            }
+        }
+        cur
+    }
+
+    pub fn is_int_var(&self, ty: &Ty) -> bool {
+        matches!(self.shallow(ty), Ty::Infer(v) if matches!(self.vars[v.0 as usize], VarState::Int))
+    }
+
+    pub fn is_float_var(&self, ty: &Ty) -> bool {
+        matches!(self.shallow(ty), Ty::Infer(v) if matches!(self.vars[v.0 as usize], VarState::Float))
+    }
+
+    pub fn is_integral(&self, ty: &Ty) -> bool {
+        matches!(self.shallow(ty), Ty::Int(_)) || self.is_int_var(ty)
+    }
+
+    pub fn is_floating(&self, ty: &Ty) -> bool {
+        matches!(self.shallow(ty), Ty::Float(_)) || self.is_float_var(ty)
+    }
+
+    pub fn is_numeric(&self, ty: &Ty) -> bool {
+        self.is_integral(ty) || self.is_floating(ty)
+    }
+
+    /// Fully resolve, defaulting numeric literals (`i32` / `f64`).
+    /// Unresolved general variables become [`Ty::Error`] and are reported by
+    /// the caller through `unresolved`.
+    pub fn resolve(&self, ty: &Ty, unresolved: &mut bool) -> Ty {
+        match ty {
+            Ty::Infer(v) => match &self.vars[v.0 as usize] {
+                VarState::Bound(b) => self.resolve(b, unresolved),
+                VarState::Int => Ty::Int(IntTy::I32),
+                VarState::Float => Ty::Float(FloatTy::F64),
+                VarState::General => {
+                    *unresolved = true;
+                    Ty::Error
+                }
+            },
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.resolve(t, unresolved)).collect()),
+            Ty::Array(t, n) => Ty::Array(Box::new(self.resolve(t, unresolved)), *n),
+            Ty::Slice(t) => Ty::Slice(Box::new(self.resolve(t, unresolved))),
+            Ty::Ref(m, t) => Ty::Ref(*m, Box::new(self.resolve(t, unresolved))),
+            Ty::Option(t) => Ty::Option(Box::new(self.resolve(t, unresolved))),
+            Ty::Vec(t) => Ty::Vec(Box::new(self.resolve(t, unresolved))),
+            Ty::Range(t, i) => Ty::Range(Box::new(self.resolve(t, unresolved)), *i),
+            Ty::Result(a, b) => Ty::Result(
+                Box::new(self.resolve(a, unresolved)),
+                Box::new(self.resolve(b, unresolved)),
+            ),
+            Ty::FnPtr(ps, r) => Ty::FnPtr(
+                ps.iter().map(|t| self.resolve(t, unresolved)).collect(),
+                Box::new(self.resolve(r, unresolved)),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    fn occurs(&self, v: TyVar, ty: &Ty) -> bool {
+        match self.shallow(ty) {
+            Ty::Infer(w) => v == w,
+            Ty::Tuple(ts) => ts.iter().any(|t| self.occurs(v, t)),
+            Ty::FnPtr(ps, r) => ps.iter().any(|t| self.occurs(v, t)) || self.occurs(v, &r),
+            Ty::Array(t, _)
+            | Ty::Slice(t)
+            | Ty::Ref(_, t)
+            | Ty::Option(t)
+            | Ty::Vec(t)
+            | Ty::Range(t, _) => self.occurs(v, &t),
+            Ty::Result(a, b) => self.occurs(v, &a) || self.occurs(v, &b),
+            _ => false,
+        }
+    }
+
+    fn bind(&mut self, v: TyVar, ty: Ty) -> bool {
+        let state = self.vars[v.0 as usize].clone();
+        let ok = match (&state, &ty) {
+            (VarState::General, _) => !self.occurs(v, &ty),
+            (VarState::Int, Ty::Int(_)) | (VarState::Float, Ty::Float(_)) => true,
+            (VarState::Int | VarState::Float, Ty::Error) => true,
+            (VarState::Int, Ty::Infer(w)) => match self.vars[w.0 as usize] {
+                VarState::General | VarState::Int => {
+                    self.vars[w.0 as usize] = VarState::Int;
+                    true
+                }
+                _ => false,
+            },
+            (VarState::Float, Ty::Infer(w)) => match self.vars[w.0 as usize] {
+                VarState::General | VarState::Float => {
+                    self.vars[w.0 as usize] = VarState::Float;
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        if ok {
+            self.vars[v.0 as usize] = VarState::Bound(ty);
+        }
+        ok
+    }
+
+    /// Make `a` and `b` equal. Returns `false` on mismatch (nothing reported).
+    pub fn unify(&mut self, a: &Ty, b: &Ty) -> bool {
+        let a = self.shallow(a);
+        let b = self.shallow(b);
+        match (&a, &b) {
+            // A variable meeting an error becomes the error, so later uses
+            // of it do not report follow-on errors.
+            (Ty::Infer(x), Ty::Error) | (Ty::Error, Ty::Infer(x)) => {
+                self.bind(*x, Ty::Error);
+                true
+            }
+            (Ty::Error, _) | (_, Ty::Error) => true,
+            (Ty::Infer(x), Ty::Infer(y)) if x == y => true,
+            (Ty::Infer(x), _) if matches!(self.vars[x.0 as usize], VarState::General) => {
+                self.bind(*x, b.clone())
+            }
+            (_, Ty::Infer(y)) if matches!(self.vars[y.0 as usize], VarState::General) => {
+                self.bind(*y, a.clone())
+            }
+            (Ty::Infer(x), _) => self.bind(*x, b.clone()),
+            (_, Ty::Infer(y)) => self.bind(*y, a.clone()),
+            (Ty::Tuple(x), Ty::Tuple(y)) => {
+                x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| self.unify(p, q))
+            }
+            (Ty::Array(x, n), Ty::Array(y, m)) => n == m && self.unify(x, y),
+            (Ty::Slice(x), Ty::Slice(y))
+            | (Ty::Option(x), Ty::Option(y))
+            | (Ty::Vec(x), Ty::Vec(y)) => self.unify(x, y),
+            (Ty::Range(x, i), Ty::Range(y, j)) => i == j && self.unify(x, y),
+            (Ty::Ref(m1, x), Ty::Ref(m2, y)) => m1 == m2 && self.unify(x, y),
+            (Ty::Result(a1, b1), Ty::Result(a2, b2)) => self.unify(a1, a2) && self.unify(b1, b2),
+            (Ty::FnPtr(p1, r1), Ty::FnPtr(p2, r2)) => {
+                p1.len() == p2.len()
+                    && p1.iter().zip(p2.iter()).all(|(p, q)| self.unify(p, q))
+                    && self.unify(r1, r2)
+            }
+            _ => a == b,
+        }
+    }
+}

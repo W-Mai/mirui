@@ -1,0 +1,1121 @@
+//! `for` loops and iterator chains, expanded into plain loops.
+//!
+//! A chain is `source.adapter(..)...terminal(..)` (or the iterable of a
+//! `for`). Closures are inlined; no iterator value ever exists at run time.
+//! The expansion is written as ordinary syntax and lowered by the type
+//! checker, so it follows exactly the same typing rules as user code.
+
+use proc_macro2::{Span as PSpan, TokenStream};
+use quote::{format_ident, quote, quote_spanned};
+use syn::spanned::Spanned;
+
+use super::builtin::inline_call;
+use super::expr::{FnCx, err_expr};
+use crate::diag::{Diagnostic, Span, codes};
+use crate::thir::*;
+
+const SOURCES: &[&str] = &[
+    "iter",
+    "iter_mut",
+    "into_iter",
+    "chars",
+    "bytes",
+    "char_indices",
+];
+const ADAPTERS: &[&str] = &[
+    "map",
+    "filter",
+    "filter_map",
+    "enumerate",
+    "zip",
+    "rev",
+    "take",
+    "skip",
+    "chain",
+    "copied",
+    "cloned",
+    "step_by",
+    "take_while",
+    "skip_while",
+    "inspect",
+    "map_while",
+];
+const TERMINALS: &[&str] = &[
+    "for_each",
+    "count",
+    "sum",
+    "product",
+    "min",
+    "max",
+    "min_by_key",
+    "max_by_key",
+    "min_by",
+    "max_by",
+    "fold",
+    "any",
+    "all",
+    "find",
+    "find_map",
+    "position",
+    "collect",
+    "last",
+    "nth",
+];
+
+struct Call<'e> {
+    name: String,
+    args: Vec<&'e syn::Expr>,
+    turbofish: Option<&'e syn::AngleBracketedGenericArguments>,
+    span: PSpan,
+}
+
+#[allow(clippy::large_enum_variant)]
+enum SourceKind {
+    /// `a..b` / `a..=b`.
+    Range {
+        start: syn::Expr,
+        end: syn::Expr,
+        inclusive: bool,
+    },
+    /// Elements by reference (`iter()`, `&arr`), `mutable` for `iter_mut()`.
+    SeqRef {
+        mutable: bool,
+    },
+    /// Elements by value (`into_iter()` on an owned array or `Vec`).
+    SeqVal,
+    Chars,
+    CharIndices,
+    Bytes,
+}
+
+struct Source<'e> {
+    kind: SourceKind,
+    base: Option<&'e syn::Expr>,
+    rev: bool,
+}
+
+/// One segment of a chain: a source and its own adapters (before `chain`).
+struct Segment<'e> {
+    source: Source<'e>,
+    stages: Vec<Call<'e>>,
+}
+
+struct Plan<'e> {
+    segments: Vec<Segment<'e>>,
+    /// Adapters after the last `chain`.
+    stages: Vec<Call<'e>>,
+}
+
+fn peel(e: &syn::Expr) -> &syn::Expr {
+    match e {
+        syn::Expr::Paren(p) => peel(&p.expr),
+        syn::Expr::Group(g) => peel(&g.expr),
+        other => other,
+    }
+}
+
+/// Split `e` into base and the method calls applied to it (innermost first),
+/// stopping at the first call that is not an iterator source or adapter.
+fn split_chain(e: &syn::Expr) -> (&syn::Expr, Vec<Call<'_>>) {
+    let mut calls = Vec::new();
+    let mut cur = peel(e);
+    while let syn::Expr::MethodCall(m) = cur {
+        let name = m.method.to_string();
+        if !SOURCES.contains(&name.as_str()) && !ADAPTERS.contains(&name.as_str()) {
+            break;
+        }
+        calls.push(Call {
+            name,
+            args: m.args.iter().collect(),
+            turbofish: m.turbofish.as_ref(),
+            span: m.method.span(),
+        });
+        cur = peel(&m.receiver);
+        if SOURCES.contains(&calls.last().expect("call").name.as_str()) {
+            break;
+        }
+    }
+    calls.reverse();
+    (cur, calls)
+}
+
+impl FnCx<'_, '_> {
+    /// Parse `e` as an iterable: a range, a source call chain, or (for `for`)
+    /// a plain array / slice / `Vec` value.
+    fn plan<'e>(
+        &mut self,
+        e: &'e syn::Expr,
+        allow_value: bool,
+        span: Span,
+    ) -> Option<Result<Plan<'e>, ()>> {
+        let (base, calls) = split_chain(e);
+        let mut calls = calls.into_iter().peekable();
+        let first_is_source = calls
+            .peek()
+            .is_some_and(|c| SOURCES.contains(&c.name.as_str()));
+        let source = if first_is_source {
+            let c = calls.next().expect("source");
+            let kind = match c.name.as_str() {
+                "iter" => SourceKind::SeqRef { mutable: false },
+                "iter_mut" => SourceKind::SeqRef { mutable: true },
+                "into_iter" => SourceKind::SeqVal,
+                "chars" => SourceKind::Chars,
+                "char_indices" => SourceKind::CharIndices,
+                _ => SourceKind::Bytes,
+            };
+            Source {
+                kind,
+                base: Some(base),
+                rev: false,
+            }
+        } else if let syn::Expr::Range(r) = base {
+            let (Some(start), Some(end)) = (&r.start, &r.end) else {
+                self.error(
+                    codes::UNSUPPORTED_ITER_ADAPTER,
+                    span,
+                    "open-ended ranges cannot be iterated",
+                );
+                return Some(Err(()));
+            };
+            Source {
+                kind: SourceKind::Range {
+                    start: (**start).clone(),
+                    end: (**end).clone(),
+                    inclusive: matches!(r.limits, syn::RangeLimits::Closed(_)),
+                },
+                base: None,
+                rev: false,
+            }
+        } else if allow_value && calls.peek().is_none() {
+            Source {
+                kind: SourceKind::SeqVal,
+                base: Some(base),
+                rev: false,
+            }
+        } else {
+            return None;
+        };
+        let mut segments = vec![Segment {
+            source,
+            stages: Vec::new(),
+        }];
+        let mut downstream: Vec<Call<'e>> = Vec::new();
+        let mut chained = false;
+        let mut first = true;
+        for c in calls {
+            if c.name == "rev" {
+                let seg = segments.last_mut().expect("segment");
+                if !first || chained || !seg.stages.is_empty() {
+                    self.push_diag(Diagnostic::error(
+                        codes::UNSUPPORTED_ITER_ADAPTER,
+                        span,
+                        "`.rev()` is only supported directly after the iterator source",
+                    ));
+                    return Some(Err(()));
+                }
+                seg.source.rev = true;
+                first = false;
+                continue;
+            }
+            first = false;
+            if c.name == "chain" {
+                let Some(other) = c.args.first().copied() else {
+                    return Some(Err(()));
+                };
+                match self.plan(other, true, span) {
+                    Some(Ok(p)) if p.stages.is_empty() || p.segments.len() == 1 => {
+                        // Segments of the other chain keep their own stages.
+                        for mut s in p.segments {
+                            if !p.stages.is_empty() {
+                                s.stages.extend(p.stages.iter().map(|c| Call {
+                                    name: c.name.clone(),
+                                    args: c.args.clone(),
+                                    turbofish: c.turbofish,
+                                    span: c.span,
+                                }));
+                            }
+                            segments.push(s);
+                        }
+                        // Stages seen so far belong to the first segment(s).
+                        let first_stages = std::mem::take(&mut downstream);
+                        if !chained {
+                            segments[0].stages = first_stages;
+                        } else {
+                            downstream = first_stages;
+                        }
+                        chained = true;
+                        continue;
+                    }
+                    Some(Err(())) => return Some(Err(())),
+                    _ => {
+                        self.error(codes::UNSUPPORTED_ITER_ADAPTER, span, "the argument of `.chain()` must be an iterator over a range, array, slice or `Vec`");
+                        return Some(Err(()));
+                    }
+                }
+            }
+            downstream.push(c);
+        }
+        if !chained {
+            segments[0].stages = std::mem::take(&mut downstream);
+        }
+        Some(Ok(Plan {
+            segments,
+            stages: downstream,
+        }))
+    }
+
+    /// `recv.adapters().terminal(..)` → loop. `None` when `m` is not an iterator chain.
+    pub fn try_iterator_chain(
+        &mut self,
+        m: &syn::ExprMethodCall,
+        expected: Option<&Ty>,
+    ) -> Option<Expr> {
+        let name = m.method.to_string();
+        if !TERMINALS.contains(&name.as_str()) {
+            // A bare adapter / source that is never consumed.
+            if ADAPTERS.contains(&name.as_str())
+                && matches!(split_chain(&syn::Expr::MethodCall(m.clone())).1.first(), Some(c) if SOURCES.contains(&c.name.as_str()))
+            {
+                let span = self.span(m);
+                self.error(
+                    codes::UNBOUNDED_ITERATOR,
+                    span,
+                    "iterator values are not supported in dynamic modules; consume the chain in the same expression",
+                );
+                return Some(err_expr(span));
+            }
+            return None;
+        }
+        let span = self.span(m);
+        let plan = match self.plan(&m.receiver, false, span)? {
+            Ok(p) => p,
+            Err(()) => return Some(err_expr(span)),
+        };
+        let terminal = Call {
+            name,
+            args: m.args.iter().collect(),
+            turbofish: m.turbofish.as_ref(),
+            span: m.method.span(),
+        };
+        Some(self.expand(plan, Sink::Terminal(terminal), expected, span, m.span()))
+    }
+
+    pub fn for_loop(&mut self, f: &syn::ExprForLoop) -> Expr {
+        let span = self.span(f);
+        let plan = match self.plan(&f.expr, true, span) {
+            Some(Ok(p)) => p,
+            Some(Err(())) => return err_expr(span),
+            None => {
+                self.error(
+                    codes::UNSUPPORTED_ITER_ADAPTER,
+                    self.span(&f.expr),
+                    "`for` iterates over ranges, arrays, slices, `Vec`, string `chars()` / `bytes()` and chains of supported adapters",
+                );
+                return err_expr(span);
+            }
+        };
+        let label = f.label.as_ref().map(|l| l.name.ident.to_string());
+        let sink = Sink::For {
+            pat: &f.pat,
+            body: &f.body,
+            label,
+        };
+        self.expand(plan, sink, Some(&Ty::Unit), span, f.span())
+    }
+
+    fn expand(
+        &mut self,
+        plan: Plan<'_>,
+        sink: Sink<'_>,
+        expected: Option<&Ty>,
+        span: Span,
+        sp: PSpan,
+    ) -> Expr {
+        self.tmp += 1;
+        let id = self.tmp;
+        let done = syn::Lifetime::new(&format!("'__mir_done{id}"), sp);
+        let mut bindings: Vec<(proc_macro2::Ident, Expr, bool)> = Vec::new();
+        let mut pre = TokenStream::new();
+
+        // Terminal state.
+        let res = format_ident!("__mir_res{}", id, span = sp);
+        let (init, result, sink_tokens): (
+            Option<TokenStream>,
+            TokenStream,
+            Box<dyn Fn(&TokenStream, &syn::Lifetime) -> Result<TokenStream, String>>,
+        ) = match self.terminal_parts(&sink, &res, &done, expected, sp, &mut bindings, &mut pre) {
+            Ok(x) => x,
+            Err(msg) => {
+                self.error(codes::UNSUPPORTED_ITER_ADAPTER, span, msg);
+                return err_expr(span);
+            }
+        };
+        if let Some(init) = init {
+            pre.extend(quote_spanned!(sp=> let mut #res = #init;));
+        }
+
+        // Downstream stage state (shared by all segments).
+        let mut global_pre = TokenStream::new();
+        let global = match self.stage_state(&plan.stages, id, 1000, sp, &mut global_pre) {
+            Ok(s) => s,
+            Err(msg) => {
+                self.error(codes::UNSUPPORTED_ITER_ADAPTER, span, msg);
+                return err_expr(span);
+            }
+        };
+        pre.extend(global_pre);
+
+        let mut loops = TokenStream::new();
+        for (si, seg) in plan.segments.iter().enumerate() {
+            let seg_label = syn::Lifetime::new(&format!("'__mir_seg{id}_{si}"), sp);
+            let mut seg_pre = TokenStream::new();
+            let (head, elem) = match self.source_tokens(
+                &seg.source,
+                id,
+                si,
+                sp,
+                &seg_label,
+                &mut seg_pre,
+                &mut bindings,
+            ) {
+                Ok(x) => x,
+                Err(msg) => {
+                    self.error(codes::UNSUPPORTED_ITER_ADAPTER, span, msg);
+                    return err_expr(span);
+                }
+            };
+            let local = match self.stage_state(&seg.stages, id, si * 100, sp, &mut seg_pre) {
+                Ok(s) => s,
+                Err(msg) => {
+                    self.error(codes::UNSUPPORTED_ITER_ADAPTER, span, msg);
+                    return err_expr(span);
+                }
+            };
+            pre.extend(seg_pre);
+            let mut checks = TokenStream::new();
+            let mut body = TokenStream::new();
+            let mut cur = elem;
+            for (stages, states, exit) in [
+                (&seg.stages, &local, &seg_label),
+                (&plan.stages, &global, &done),
+            ] {
+                for (k, (stage, state)) in stages.iter().zip(states.iter()).enumerate() {
+                    let next = format_ident!(
+                        "__mir_e{}_{}_{}",
+                        id,
+                        si,
+                        body.to_string().len() + k,
+                        span = sp
+                    );
+                    match self.stage_tokens(
+                        stage,
+                        state,
+                        &cur,
+                        &next,
+                        &seg_label,
+                        exit,
+                        sp,
+                        &mut checks,
+                    ) {
+                        Ok(t) => body.extend(t),
+                        Err(msg) => {
+                            self.error(codes::UNSUPPORTED_ITER_ADAPTER, span, msg);
+                            return err_expr(span);
+                        }
+                    }
+                    cur = quote!(#next);
+                }
+            }
+            let sink_body = match sink_tokens(&cur, &seg_label) {
+                Ok(t) => t,
+                Err(msg) => {
+                    self.error(codes::UNSUPPORTED_ITER_ADAPTER, span, msg);
+                    return err_expr(span);
+                }
+            };
+            loops.extend(quote_spanned!(sp=>
+                #seg_label: loop {
+                    #checks
+                    #head
+                    #body
+                    #sink_body
+                }
+            ));
+        }
+        let tokens = quote_spanned!(sp=> {
+            #pre
+            #done: loop {
+                #loops
+                break #done;
+            }
+            #result
+        });
+        let parsed: syn::Expr = match syn::parse2(tokens) {
+            Ok(e) => e,
+            Err(e) => {
+                self.error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    format!("internal iterator expansion error: {e}"),
+                );
+                return err_expr(span);
+            }
+        };
+        self.with_bindings(bindings, &parsed, expected, span)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn terminal_parts<'s>(
+        &mut self,
+        sink: &'s Sink<'s>,
+        res: &proc_macro2::Ident,
+        done: &syn::Lifetime,
+        expected: Option<&Ty>,
+        sp: PSpan,
+        bindings: &mut Vec<(proc_macro2::Ident, Expr, bool)>,
+        pre: &mut TokenStream,
+    ) -> Result<
+        (
+            Option<TokenStream>,
+            TokenStream,
+            Box<dyn Fn(&TokenStream, &syn::Lifetime) -> Result<TokenStream, String> + 's>,
+        ),
+        String,
+    > {
+        let done = done.clone();
+        let res = res.clone();
+        match sink {
+            Sink::For { pat, body, label } => {
+                let pat = (*pat).clone();
+                let body = (*body).clone();
+                let label = label.clone();
+                Ok((
+                    None,
+                    quote!(()),
+                    Box::new(move |e, seg| {
+                        let mut b = body.clone();
+                        redirect_jumps(&mut b, label.as_deref(), &done, seg);
+                        Ok(quote_spanned!(sp=> let #pat = #e; #b))
+                    }),
+                ))
+            }
+            Sink::Terminal(t) => {
+                let arg = |i: usize| t.args.get(i).copied();
+                let need = |n: usize| -> Result<(), String> {
+                    if t.args.len() == n {
+                        Ok(())
+                    } else {
+                        Err(format!("`{}` takes {n} argument(s)", t.name))
+                    }
+                };
+                let f0 = arg(0).cloned();
+                let f1 = arg(1).cloned();
+                let call = move |f: &Option<syn::Expr>,
+                                 inputs: &[TokenStream]|
+                      -> Result<syn::Expr, String> {
+                    let f = f
+                        .as_ref()
+                        .ok_or_else(|| "missing closure argument".to_string())?;
+                    inline_call(f, inputs, sp).map_err(str::to_string)
+                };
+                let target = self.collect_target(t, expected);
+                let done2 = done.clone();
+                let res2 = res.clone();
+                let r = &res2;
+                let d = &done2;
+                let (init, result, f): (
+                    TokenStream,
+                    TokenStream,
+                    Box<dyn Fn(&TokenStream, &syn::Lifetime) -> Result<TokenStream, String> + 's>,
+                ) = match t.name.as_str() {
+                    "for_each" => {
+                        need(1)?;
+                        (
+                            quote!(()),
+                            quote!(()),
+                            Box::new(move |e, _| {
+                                let c = call(&f0, &[e.clone()])?;
+                                Ok(quote_spanned!(sp=> #c;))
+                            }),
+                        )
+                    }
+                    "count" => {
+                        need(0)?;
+                        let r = r.clone();
+                        (
+                            quote!(0usize),
+                            quote!(#r),
+                            Box::new(move |_, _| Ok(quote_spanned!(sp=> #r += 1;))),
+                        )
+                    }
+                    "sum" | "product" => {
+                        need(0)?;
+                        let ty = self.sum_type(t, expected)?;
+                        let zero = if t.name == "sum" { 0 } else { 1 };
+                        let init_e = match &ty {
+                            Ty::Float(_) => mk_lit(Lit::Float(zero as f64), ty.clone()),
+                            _ => mk_lit(Lit::Int(zero), ty.clone()),
+                        };
+                        let init_id = format_ident!("{}_init", res, span = sp);
+                        bindings.push((init_id.clone(), init_e, false));
+                        let op = if t.name == "sum" {
+                            quote!(+)
+                        } else {
+                            quote!(*)
+                        };
+                        let r = r.clone();
+                        (
+                            quote!(#init_id),
+                            quote!(#r),
+                            Box::new(move |e, _| Ok(quote_spanned!(sp=> #r = #r #op #e;))),
+                        )
+                    }
+                    "min" | "max" => {
+                        need(0)?;
+                        let cmp = if t.name == "min" {
+                            quote!(<)
+                        } else {
+                            quote!(>=)
+                        };
+                        let r = r.clone();
+                        (
+                            quote!(None),
+                            quote!(#r),
+                            Box::new(move |e, _| {
+                                Ok(quote_spanned!(sp=>
+                                    #r = match #r { None => Some(#e), Some(__mir_m) => if #e #cmp __mir_m { Some(#e) } else { Some(__mir_m) } };
+                                ))
+                            }),
+                        )
+                    }
+                    "min_by_key" | "max_by_key" => {
+                        need(1)?;
+                        let cmp = if t.name == "min_by_key" {
+                            quote!(<)
+                        } else {
+                            quote!(>=)
+                        };
+                        let r = r.clone();
+                        let k2 = format_ident!("{}_key", r, span = sp);
+                        pre.extend(quote_spanned!(sp=> let mut #k2 = None;));
+                        (
+                            quote!(None),
+                            quote!(#r),
+                            Box::new(move |e, _| {
+                                let k = call(&f0, &[quote!(&#e)])?;
+                                Ok(quote_spanned!(sp=>
+                                    let __mir_k = #k;
+                                    let __mir_better = match #k2 { None => true, Some(__mir_bk) => __mir_k #cmp __mir_bk };
+                                    if __mir_better { #r = Some(#e); #k2 = Some(__mir_k); }
+                                ))
+                            }),
+                        )
+                    }
+                    "min_by" | "max_by" => {
+                        need(1)?;
+                        let max = t.name == "max_by";
+                        let r = r.clone();
+                        (
+                            quote!(None),
+                            quote!(#r),
+                            Box::new(move |e, _| {
+                                let c = if max {
+                                    call(&f0, &[quote!(&__mir_m), quote!(&#e)])?
+                                } else {
+                                    call(&f0, &[quote!(&#e), quote!(&__mir_m)])?
+                                };
+                                let cond = if max {
+                                    quote!((#c) != std::cmp::Ordering::Greater)
+                                } else {
+                                    quote!((#c) == std::cmp::Ordering::Less)
+                                };
+                                Ok(quote_spanned!(sp=>
+                                    #r = match #r { None => Some(#e), Some(__mir_m) => if #cond { Some(#e) } else { Some(__mir_m) } };
+                                ))
+                            }),
+                        )
+                    }
+                    "fold" => {
+                        need(2)?;
+                        let init = t.args[0];
+                        let r = r.clone();
+                        (
+                            quote!(#init),
+                            quote!(#r),
+                            Box::new(move |e, _| {
+                                let c = call(&f1, &[quote!(#r), e.clone()])?;
+                                Ok(quote_spanned!(sp=> #r = #c;))
+                            }),
+                        )
+                    }
+                    "any" | "all" => {
+                        need(1)?;
+                        let any = t.name == "any";
+                        let r = r.clone();
+                        let d = d.clone();
+                        (
+                            if any { quote!(false) } else { quote!(true) },
+                            quote!(#r),
+                            Box::new(move |e, _| {
+                                let c = call(&f0, &[e.clone()])?;
+                                Ok(if any {
+                                    quote_spanned!(sp=> if #c { #r = true; break #d; })
+                                } else {
+                                    quote_spanned!(sp=> if !(#c) { #r = false; break #d; })
+                                })
+                            }),
+                        )
+                    }
+                    "find" => {
+                        need(1)?;
+                        let r = r.clone();
+                        let d = d.clone();
+                        (
+                            quote!(None),
+                            quote!(#r),
+                            Box::new(move |e, _| {
+                                let c = call(&f0, &[quote!(&#e)])?;
+                                Ok(quote_spanned!(sp=> if #c { #r = Some(#e); break #d; }))
+                            }),
+                        )
+                    }
+                    "find_map" => {
+                        need(1)?;
+                        let r = r.clone();
+                        let d = d.clone();
+                        (
+                            quote!(None),
+                            quote!(#r),
+                            Box::new(move |e, _| {
+                                let c = call(&f0, &[e.clone()])?;
+                                Ok(
+                                    quote_spanned!(sp=> match #c { Some(__mir_v) => { #r = Some(__mir_v); break #d; } None => {} }),
+                                )
+                            }),
+                        )
+                    }
+                    "position" => {
+                        need(1)?;
+                        let r = r.clone();
+                        let d = d.clone();
+                        let p2 = format_ident!("{}_pos", r, span = sp);
+                        pre.extend(quote_spanned!(sp=> let mut #p2 = 0usize;));
+                        (
+                            quote!(None),
+                            quote!(#r),
+                            Box::new(move |e, _| {
+                                let c = call(&f0, &[e.clone()])?;
+                                Ok(
+                                    quote_spanned!(sp=> if #c { #r = Some(#p2); break #d; } #p2 += 1;),
+                                )
+                            }),
+                        )
+                    }
+                    "last" => {
+                        need(0)?;
+                        let r = r.clone();
+                        (
+                            quote!(None),
+                            quote!(#r),
+                            Box::new(move |e, _| Ok(quote_spanned!(sp=> #r = Some(#e);))),
+                        )
+                    }
+                    "nth" => {
+                        need(1)?;
+                        let n = t.args[0];
+                        let r = r.clone();
+                        let d = d.clone();
+                        let c2 = format_ident!("{}_cnt", r, span = sp);
+                        pre.extend(quote_spanned!(sp=> let mut #c2: usize = 0;));
+                        (
+                            quote!(None),
+                            quote!(#r),
+                            Box::new(move |e, _| {
+                                Ok(
+                                    quote_spanned!(sp=> if #c2 == #n { #r = Some(#e); break #d; } #c2 += 1;),
+                                )
+                            }),
+                        )
+                    }
+                    "collect" => {
+                        need(0)?;
+                        let r = r.clone();
+                        match target {
+                            Some(CollectTarget::Vec) => (quote!(Vec::new()), quote!(#r), Box::new(move |e, _| Ok(quote_spanned!(sp=> #r.push(#e);)))),
+                            Some(CollectTarget::String) => (quote!(String::new()), quote!(#r), Box::new(move |e, _| Ok(quote_spanned!(sp=> #r.push(#e);)))),
+                            None => return Err("`collect` needs a target type: annotate it as `Vec<_>` or `String`".into()),
+                        }
+                    }
+                    other => return Err(format!("`{other}` is not supported on iterators")),
+                };
+                Ok((Some(init), result, f))
+            }
+        }
+    }
+
+    fn sum_type(&mut self, t: &Call<'_>, expected: Option<&Ty>) -> Result<Ty, String> {
+        if let Some(tf) = t.turbofish
+            && let Some(syn::GenericArgument::Type(ty)) = tf.args.first()
+        {
+            return Ok(self.lower_ty(ty));
+        }
+        match expected.map(|e| self.shallow(e)) {
+            Some(t @ (Ty::Int(_) | Ty::Float(_))) => Ok(t),
+            _ => Err(format!(
+                "type annotations needed: write `.{}::<T>()` or annotate the result",
+                t.name
+            )),
+        }
+    }
+
+    fn collect_target(&mut self, t: &Call<'_>, expected: Option<&Ty>) -> Option<CollectTarget> {
+        let ty = if let Some(tf) = t.turbofish
+            && let Some(syn::GenericArgument::Type(ty)) = tf.args.first()
+        {
+            Some(self.lower_ty(ty))
+        } else {
+            expected.map(|e| self.shallow(e))
+        }?;
+        if let Some(e) = expected {
+            self.vars.unify(&ty, e);
+        }
+        match self.shallow(&ty) {
+            Ty::Vec(_) => Some(CollectTarget::Vec),
+            Ty::String => Some(CollectTarget::String),
+            _ => None,
+        }
+    }
+
+    /// Per-stage state declarations; returns one state ident per stage.
+    fn stage_state(
+        &mut self,
+        stages: &[Call<'_>],
+        id: u32,
+        base: usize,
+        sp: PSpan,
+        pre: &mut TokenStream,
+    ) -> Result<Vec<proc_macro2::Ident>, String> {
+        let mut out = Vec::new();
+        for (k, s) in stages.iter().enumerate() {
+            let st = format_ident!("__mir_st{}_{}", id, base + k, span = sp);
+            match s.name.as_str() {
+                "enumerate" | "skip" | "take" | "step_by" => {
+                    pre.extend(quote_spanned!(sp=> let mut #st = 0usize;))
+                }
+                "skip_while" => pre.extend(quote_spanned!(sp=> let mut #st = true;)),
+                "zip" => {}
+                _ => {}
+            }
+            if matches!(s.name.as_str(), "take" | "skip" | "step_by") {
+                let n = s
+                    .args
+                    .first()
+                    .ok_or_else(|| format!("`{}` takes 1 argument", s.name))?;
+                let lim = format_ident!("{}_n", st, span = sp);
+                pre.extend(quote_spanned!(sp=> let #lim: usize = #n;));
+            }
+            if s.name == "zip" {
+                let other = s.args.first().ok_or("`zip` takes 1 argument")?;
+                let plan = match self.plan(other, true, Span::default()) {
+                    Some(Ok(p)) if p.segments.len() == 1 && p.stages.is_empty() && p.segments[0].stages.is_empty() => p,
+                    _ => return Err("the argument of `.zip()` must be a range, array, slice or `Vec` iterator without adapters".into()),
+                };
+                let seg = &plan.segments[0];
+                let label = syn::Lifetime::new("'__mir_unused", sp);
+                let mut bindings = Vec::new();
+                let (head, elem) = self.source_tokens(
+                    &seg.source,
+                    id,
+                    500 + base + k,
+                    sp,
+                    &label,
+                    pre,
+                    &mut bindings,
+                )?;
+                if !bindings.is_empty() {
+                    return Err("the argument of `.zip()` must be a simple iterator".into());
+                }
+                let _ = (head, elem);
+                return Err("`.zip()` is not supported yet; iterate with an index".into());
+            }
+            out.push(st);
+        }
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_tokens(
+        &mut self,
+        s: &Call<'_>,
+        st: &proc_macro2::Ident,
+        cur: &TokenStream,
+        next: &proc_macro2::Ident,
+        seg: &syn::Lifetime,
+        exit: &syn::Lifetime,
+        sp: PSpan,
+        checks: &mut TokenStream,
+    ) -> Result<TokenStream, String> {
+        let f = s.args.first().copied();
+        let call = |inputs: &[TokenStream]| -> Result<syn::Expr, String> {
+            let f = f.ok_or_else(|| format!("`{}` takes a closure", s.name))?;
+            inline_call(f, inputs, sp).map_err(str::to_string)
+        };
+        let lim = format_ident!("{}_n", st, span = sp);
+        Ok(match s.name.as_str() {
+            "map" => {
+                let c = call(&[cur.clone()])?;
+                quote_spanned!(sp=> let #next = #c;)
+            }
+            "filter" => {
+                let c = call(&[quote!(&#cur)])?;
+                quote_spanned!(sp=> if !(#c) { continue #seg; } let #next = #cur;)
+            }
+            "filter_map" => {
+                let c = call(&[cur.clone()])?;
+                quote_spanned!(sp=> let #next = match #c { Some(__mir_v) => __mir_v, None => continue #seg };)
+            }
+            "map_while" => {
+                let c = call(&[cur.clone()])?;
+                quote_spanned!(sp=> let #next = match #c { Some(__mir_v) => __mir_v, None => break #exit };)
+            }
+            "take_while" => {
+                let c = call(&[quote!(&#cur)])?;
+                quote_spanned!(sp=> if !(#c) { break #exit; } let #next = #cur;)
+            }
+            "skip_while" => {
+                let c = call(&[quote!(&#cur)])?;
+                quote_spanned!(sp=> if #st { if #c { continue #seg; } #st = false; } let #next = #cur;)
+            }
+            "inspect" => {
+                let c = call(&[quote!(&#cur)])?;
+                quote_spanned!(sp=> #c; let #next = #cur;)
+            }
+            "enumerate" => quote_spanned!(sp=> let #next = (#st, #cur); #st += 1;),
+            "copied" | "cloned" => quote_spanned!(sp=> let #next = *#cur;),
+            "take" => {
+                checks.extend(quote_spanned!(sp=> if #st >= #lim { break #exit; }));
+                quote_spanned!(sp=> #st += 1; let #next = #cur;)
+            }
+            "skip" => {
+                quote_spanned!(sp=> if #st < #lim { #st += 1; continue #seg; } let #next = #cur;)
+            }
+            "step_by" => {
+                quote_spanned!(sp=> let __mir_keep = #st % #lim == 0; #st += 1; if !__mir_keep { continue #seg; } let #next = #cur;)
+            }
+            other => return Err(format!("`.{other}()` is not supported on iterators")),
+        })
+    }
+
+    /// Head of a segment loop and the element expression.
+    #[allow(clippy::too_many_arguments)]
+    fn source_tokens(
+        &mut self,
+        src: &Source<'_>,
+        id: u32,
+        si: usize,
+        sp: PSpan,
+        seg: &syn::Lifetime,
+        pre: &mut TokenStream,
+        bindings: &mut Vec<(proc_macro2::Ident, Expr, bool)>,
+    ) -> Result<(TokenStream, TokenStream), String> {
+        let i = format_ident!("__mir_i{}_{}", id, si, span = sp);
+        let e0 = format_ident!("__mir_x{}_{}", id, si, span = sp);
+        match &src.kind {
+            SourceKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let lo = format_ident!("__mir_lo{}_{}", id, si, span = sp);
+                let hi = format_ident!("__mir_hi{}_{}", id, si, span = sp);
+                let ex = format_ident!("__mir_ex{}_{}", id, si, span = sp);
+                pre.extend(quote_spanned!(sp=> let #lo = #start; let #hi = #end;));
+                let head = match (inclusive, src.rev) {
+                    (false, false) => {
+                        pre.extend(quote_spanned!(sp=> let mut #i = #lo;));
+                        quote_spanned!(sp=> if #i >= #hi { break #seg; } let #e0 = #i; #i += 1;)
+                    }
+                    (true, false) => {
+                        pre.extend(quote_spanned!(sp=> let mut #i = #lo; let mut #ex = #lo > #hi;));
+                        quote_spanned!(sp=> if #ex { break #seg; } let #e0 = #i; if #i == #hi { #ex = true; } else { #i += 1; })
+                    }
+                    (false, true) => {
+                        pre.extend(quote_spanned!(sp=> let mut #i = #hi;));
+                        quote_spanned!(sp=> if #i <= #lo { break #seg; } #i -= 1; let #e0 = #i;)
+                    }
+                    (true, true) => {
+                        pre.extend(quote_spanned!(sp=> let mut #i = #hi; let mut #ex = #lo > #hi;));
+                        quote_spanned!(sp=> if #ex { break #seg; } let #e0 = #i; if #i == #lo { #ex = true; } else { #i -= 1; })
+                    }
+                };
+                Ok((head, quote!(#e0)))
+            }
+            SourceKind::SeqRef { .. } | SourceKind::SeqVal => {
+                let base = src.base.expect("seq base");
+                let v = self.expr(base, None);
+                let vt = self.shallow(&v.ty);
+                let seq = format_ident!("__mir_seq{}_{}", id, si, span = sp);
+                let (by_ref, mutable) = match (&src.kind, &vt) {
+                    (SourceKind::SeqRef { mutable }, Ty::Ref(m, _)) => {
+                        if *mutable && !m {
+                            return Err("`iter_mut()` needs a mutable reference".into());
+                        }
+                        bindings.push((seq.clone(), v, false));
+                        (true, *mutable)
+                    }
+                    (SourceKind::SeqRef { mutable }, _) => {
+                        let r = self.autoref(v, *mutable);
+                        bindings.push((seq.clone(), r, false));
+                        (true, *mutable)
+                    }
+                    (SourceKind::SeqVal, Ty::Ref(m, _)) => {
+                        let m = *m;
+                        bindings.push((seq.clone(), v, false));
+                        (true, m)
+                    }
+                    (SourceKind::SeqVal, Ty::Array(..) | Ty::Vec(_)) => {
+                        bindings.push((seq.clone(), v, false));
+                        (false, false)
+                    }
+                    (_, Ty::Error) => return Err(String::new()),
+                    (_, other) => {
+                        let shown = self.show(other);
+                        return Err(format!("`{shown}` is not iterable here"));
+                    }
+                };
+                let elem = match (by_ref, mutable) {
+                    (true, true) => quote_spanned!(sp=> &mut (*#seq)[#i]),
+                    (true, false) => quote_spanned!(sp=> &(*#seq)[#i]),
+                    (false, _) => quote_spanned!(sp=> #seq[#i]),
+                };
+                let len = if by_ref {
+                    quote_spanned!(sp=> (*#seq).len())
+                } else {
+                    quote_spanned!(sp=> #seq.len())
+                };
+                let head = if src.rev {
+                    pre.extend(quote_spanned!(sp=> let mut #i: usize = #len;));
+                    quote_spanned!(sp=> if #i == 0 { break #seg; } #i -= 1; let #e0 = #elem;)
+                } else {
+                    pre.extend(quote_spanned!(sp=> let mut #i: usize = 0;));
+                    quote_spanned!(sp=> if #i >= #len { break #seg; } let #e0 = #elem; #i += 1;)
+                };
+                Ok((head, quote!(#e0)))
+            }
+            SourceKind::Chars | SourceKind::CharIndices | SourceKind::Bytes => {
+                let base = src.base.expect("str base");
+                let v = self.expr(base, None);
+                let v = self.as_str_ref(v);
+                let s = format_ident!("__mir_str{}_{}", id, si, span = sp);
+                bindings.push((s.clone(), v, false));
+                let head = match (&src.kind, src.rev) {
+                    (SourceKind::Bytes, false) => {
+                        pre.extend(quote_spanned!(sp=> let mut #i: usize = 0;));
+                        quote_spanned!(sp=> if #i >= #s.len() { break #seg; } let #e0 = #s.__byte_at(#i); #i += 1;)
+                    }
+                    (SourceKind::Bytes, true) => {
+                        pre.extend(quote_spanned!(sp=> let mut #i: usize = #s.len();));
+                        quote_spanned!(sp=> if #i == 0 { break #seg; } #i -= 1; let #e0 = #s.__byte_at(#i);)
+                    }
+                    (SourceKind::Chars, false) => {
+                        pre.extend(quote_spanned!(sp=> let mut #i: usize = 0;));
+                        quote_spanned!(sp=> let #e0 = match #s.__next_char(&mut #i) { Some(c) => c, None => break #seg };)
+                    }
+                    (SourceKind::Chars, true) => {
+                        pre.extend(quote_spanned!(sp=> let mut #i: usize = #s.len();));
+                        quote_spanned!(sp=> let #e0 = match #s.__prev_char(&mut #i) { Some(c) => c, None => break #seg };)
+                    }
+                    (SourceKind::CharIndices, false) => {
+                        pre.extend(quote_spanned!(sp=> let mut #i: usize = 0;));
+                        quote_spanned!(sp=> let __mir_at = #i; let #e0 = match #s.__next_char(&mut #i) { Some(c) => (__mir_at, c), None => break #seg };)
+                    }
+                    (SourceKind::CharIndices, true) => {
+                        pre.extend(quote_spanned!(sp=> let mut #i: usize = #s.len();));
+                        quote_spanned!(sp=> let #e0 = match #s.__prev_char(&mut #i) { Some(c) => (#i, c), None => break #seg };)
+                    }
+                    _ => unreachable!(),
+                };
+                Ok((head, quote!(#e0)))
+            }
+        }
+    }
+}
+
+enum CollectTarget {
+    Vec,
+    String,
+}
+
+enum Sink<'e> {
+    For {
+        pat: &'e syn::Pat,
+        body: &'e syn::Block,
+        label: Option<String>,
+    },
+    Terminal(Call<'e>),
+}
+
+fn mk_lit(l: Lit, ty: Ty) -> Expr {
+    Expr {
+        kind: ExprKind::Lit(l),
+        ty,
+        span: Span::default(),
+    }
+}
+
+/// Redirect `break` / `continue` in a `for` body: unlabeled `break` (and
+/// `break 'label` of this loop) exits the whole expansion; `continue` goes to
+/// the current segment loop. Nested loops and closures are left alone.
+fn redirect_jumps(
+    b: &mut syn::Block,
+    label: Option<&str>,
+    done: &syn::Lifetime,
+    seg: &syn::Lifetime,
+) {
+    struct V<'a> {
+        label: Option<&'a str>,
+        done: &'a syn::Lifetime,
+        seg: &'a syn::Lifetime,
+        depth: u32,
+    }
+    impl syn::visit_mut::VisitMut for V<'_> {
+        fn visit_expr_mut(&mut self, e: &mut syn::Expr) {
+            match e {
+                syn::Expr::Loop(_) | syn::Expr::While(_) | syn::Expr::ForLoop(_) => {
+                    self.depth += 1;
+                    syn::visit_mut::visit_expr_mut(self, e);
+                    self.depth -= 1;
+                    return;
+                }
+                syn::Expr::Closure(_) => return,
+                syn::Expr::Break(br) => {
+                    let ours = match &br.label {
+                        None => self.depth == 0,
+                        Some(l) => Some(l.ident.to_string().as_str()) == self.label,
+                    };
+                    if ours {
+                        br.label = Some(self.done.clone());
+                    }
+                }
+                syn::Expr::Continue(c) => {
+                    let ours = match &c.label {
+                        None => self.depth == 0,
+                        Some(l) => Some(l.ident.to_string().as_str()) == self.label,
+                    };
+                    if ours {
+                        c.label = Some(self.seg.clone());
+                    }
+                }
+                _ => {}
+            }
+            syn::visit_mut::visit_expr_mut(self, e);
+        }
+    }
+    let mut v = V {
+        label,
+        done,
+        seg,
+        depth: 0,
+    };
+    syn::visit_mut::VisitMut::visit_block_mut(&mut v, b);
+}

@@ -1,0 +1,305 @@
+use std::collections::BTreeMap;
+
+use mirui_schema::api::SliceCatalog;
+
+use super::*;
+use crate::diag::codes::Code;
+use crate::hir::VirtualLoader;
+
+fn run_files(root: &str, files: &[(&str, &str)]) -> FrontendOutput {
+    let map: BTreeMap<String, String> = files
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    let mut loader = VirtualLoader(&map);
+    check_source("lib.rs", root, &mut loader, &SliceCatalog(&[]))
+}
+
+fn run(src: &str) -> FrontendOutput {
+    run_files(src, &[])
+}
+
+#[track_caller]
+fn ok(src: &str) -> Program {
+    let out = run(src);
+    match out.program {
+        Some(p) => p,
+        None => panic!(
+            "unexpected errors:\n{}",
+            out.diagnostics.render(&out.sources)
+        ),
+    }
+}
+
+#[track_caller]
+fn errs(src: &str) -> (Vec<Code>, String) {
+    let out = run(src);
+    assert!(out.program.is_none(), "expected errors");
+    (
+        out.diagnostics.codes(),
+        out.diagnostics.render(&out.sources),
+    )
+}
+
+#[track_caller]
+fn has(src: &str, code: Code) -> String {
+    let (codes, text) = errs(src);
+    assert!(
+        codes.contains(&code),
+        "expected {} in:\n{text}",
+        code.as_str()
+    );
+    text
+}
+
+fn konst(p: &Program, name: &str) -> ConstValue {
+    p.consts
+        .iter()
+        .find(|c| c.name == name || c.name.ends_with(&format!("::{name}")))
+        .unwrap_or_else(|| panic!("no const {name}"))
+        .value
+        .clone()
+}
+
+// ------------------------------------------------------------ resolution
+
+#[test]
+fn resolves_modules_uses_and_globs() {
+    let out = run_files(
+        r#"
+        mod shapes;
+        use shapes::Shape::*;
+        use shapes::{area, Shape};
+        pub fn total() -> i32 { area(Square(2)) + area(Shape::Rect(2, 3)) + crate::shapes::UNIT }
+        "#,
+        &[(
+            "shapes.rs",
+            r#"
+            pub enum Shape { Square(i32), Rect(i32, i32) }
+            pub const UNIT: i32 = 1;
+            pub fn area(s: Shape) -> i32 { match s { Shape::Square(a) => a * a, Shape::Rect(w, h) => w * h } }
+            "#,
+        )],
+    );
+    assert!(
+        out.program.is_some(),
+        "{}",
+        out.diagnostics.render(&out.sources)
+    );
+}
+
+#[test]
+fn unresolved_names_report_each_once() {
+    let (codes, text) = errs("pub fn f() -> i32 { let a = missing_a; let b = missing_b; a + b }");
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|c| c.as_str() == codes::UNRESOLVED_NAME.as_str())
+            .count(),
+        2,
+        "{text}"
+    );
+    // No cascade from `a + b`.
+    assert_eq!(codes.len(), 2, "{text}");
+}
+
+#[test]
+fn associated_items_and_impls() {
+    ok(r#"
+        pub struct P { x: i32 }
+        impl P {
+            pub const ORIGIN: P = P { x: 0 };
+            pub fn new(x: i32) -> Self { Self { x } }
+            pub fn get(&self) -> i32 { self.x }
+            pub fn bump(&mut self) { self.x += 1; }
+        }
+        pub fn f() -> i32 { let mut p = P::new(3); p.bump(); p.get() + P::ORIGIN.x }
+    "#);
+}
+
+// ------------------------------------------------------------ inference
+
+#[test]
+fn literal_typing_follows_expected_type() {
+    let p = ok("pub const A: u8 = 255; pub const B: f32 = 1.5; pub const C: i64 = 1 << 40;");
+    assert_eq!(konst(&p, "A"), ConstValue::Int(255));
+    assert_eq!(konst(&p, "B"), ConstValue::Float(1.5));
+    assert_eq!(konst(&p, "C"), ConstValue::Int(1 << 40));
+}
+
+#[test]
+fn literal_out_of_range_is_an_error() {
+    has("pub fn f() -> u8 { 256 }", codes::LITERAL_OUT_OF_RANGE);
+}
+
+#[test]
+fn mismatch_reports_expected_and_found() {
+    let text = has("pub fn f() -> bool { 1 }", codes::TYPE_MISMATCH);
+    assert!(text.contains("bool"), "{text}");
+}
+
+#[test]
+fn multiple_errors_are_all_reported_with_location() {
+    let (codes, text) = errs(
+        "pub fn a() -> bool { 1 }\npub fn b() -> u8 { 300 }\npub fn c() { let x: i32 = \"s\"; }\n",
+    );
+    assert!(codes.len() >= 3, "{text}");
+    assert!(text.contains("lib.rs:1:"), "{text}");
+    assert!(text.contains("lib.rs:2:"), "{text}");
+    assert!(text.contains("lib.rs:3:"), "{text}");
+    assert!(text.contains("aborting due to"), "{text}");
+}
+
+// ------------------------------------------------------------ rejected constructs
+
+#[test]
+fn rejected_constructs_have_codes_and_help() {
+    let cases: &[(&str, Code)] = &[
+        ("pub fn f<T>(x: T) {}", codes::GENERICS),
+        ("pub struct S<'a> { x: &'a i32 }", codes::LIFETIMES),
+        ("pub fn f(x: &dyn Fn()) {}", codes::DYN_TRAIT),
+        ("pub fn f() -> impl Fn() { || {} }", codes::IMPL_TRAIT),
+        ("pub fn f() -> Box<i32> { Box::new(1) }", codes::BOX_RC_CELL),
+        ("static mut X: i32 = 0;", codes::STATIC_MUT),
+        ("pub struct S { x: &'static mut i32 }", codes::REF_IN_STRUCT),
+        ("pub fn f() -> &i32 { &1 }", codes::RETURN_LOCAL_REF),
+        (
+            "pub fn f() { let c = |x: i32| x + 1; }",
+            codes::ESCAPING_CLOSURE,
+        ),
+        ("pub fn f() { unsafe {} }", codes::UNSAFE),
+        ("pub fn f() { println!(\"x\"); }", codes::PRINT_MACRO),
+        (
+            "pub fn f() { let v = vec![1]; let it = v.iter().map(|x| x + 1); }",
+            codes::UNBOUNDED_ITERATOR,
+        ),
+        ("pub async fn f() {}", codes::ASYNC),
+        ("pub fn f() -> i128 { 0 }", codes::I128),
+        ("#[derive(Hash2)] pub struct S;", codes::UNSUPPORTED_DERIVE),
+        ("pub union U { a: i32 }", codes::UNION),
+        ("pub fn f(p: *const i32) {}", codes::RAW_POINTER),
+    ];
+    for (src, code) in cases {
+        let (got, text) = errs(src);
+        assert!(
+            got.contains(code),
+            "`{src}`: expected {} in:\n{text}",
+            code.as_str()
+        );
+        assert!(text.contains("help:"), "`{src}`: no help in:\n{text}");
+    }
+}
+
+// ------------------------------------------------------------ derives / traits
+
+#[test]
+fn derives_expand_to_impls() {
+    ok(r#"
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Debug)]
+        pub struct V { a: i32, b: u8 }
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+        pub enum E { #[default] A, B(i32), C { x: u8 } }
+        pub fn f() -> bool {
+            let v = V { a: 1, b: 2 };
+            let w = v;
+            let e = E::B(3);
+            let s = format!("{:?} {:?}", v, e);
+            v == w && v <= w && e > E::A && V::default().a == 0 && !s.is_empty() && v.max(w) == v
+        }
+    "#);
+}
+
+#[test]
+fn trait_static_dispatch_and_defaults() {
+    ok(r#"
+        pub trait Area { fn area(&self) -> i32; fn double(&self) -> i32 { self.area() * 2 } }
+        pub struct Sq(i32);
+        impl Area for Sq { fn area(&self) -> i32 { self.0 * self.0 } }
+        pub fn f() -> i32 { Sq(3).double() }
+    "#);
+}
+
+#[test]
+fn missing_trait_item_is_reported() {
+    has(
+        "pub trait T { fn a(&self); } pub struct S; impl T for S {}",
+        codes::TRAIT_ITEM_MISSING,
+    );
+}
+
+// ------------------------------------------------------------ normalization
+
+#[test]
+fn iterator_chains_and_for_loops_normalize() {
+    let p = ok(r#"
+        pub fn f(xs: &[i32]) -> i32 {
+            let mut t = 0;
+            for (i, x) in xs.iter().enumerate() { if i == 1 { continue; } t += *x; }
+            for i in (0..4).rev() { t += i; }
+            for i in 0..=3 { t += i; }
+            let evens: Vec<i32> = xs.iter().filter(|x| **x % 2 == 0).map(|x| x * 10).collect();
+            let s: i32 = xs.iter().sum();
+            let m = xs.iter().copied().max().unwrap_or(0);
+            let pos = xs.iter().position(|x| *x == 3);
+            let any = xs.iter().any(|x| *x > 2);
+            let c = xs.iter().skip(1).take(2).count();
+            let folded = xs.iter().fold(0, |a, x| a + x);
+            let k = xs.iter().max_by_key(|x| (**x - 2).abs());
+            t + evens.len() as i32 + s + m + pos.unwrap_or(0) as i32 + any as i32 + c as i32 + folded + *k.unwrap_or(&0)
+        }
+    "#);
+    // No iterator value survives: the function body only contains loops.
+    let f = p.fn_by_name("f").expect("f");
+    let text = format!("{:?}", p.func(f).body.value);
+    assert!(text.contains("Loop"));
+}
+
+#[test]
+fn question_mark_lowers_to_match() {
+    ok(r#"
+        pub fn half(x: i32) -> Option<i32> { if x % 2 == 0 { Some(x / 2) } else { None } }
+        pub fn quarter(x: i32) -> Option<i32> { let h = half(x)?; half(h) }
+        pub fn parse(x: i32) -> Result<i32, u8> { if x < 0 { Err(1) } else { Ok(x) } }
+        pub fn twice(x: i32) -> Result<i32, u8> { Ok(parse(x)? * 2) }
+    "#);
+}
+
+#[test]
+fn closures_inline_non_escaping() {
+    ok(r#"
+        pub fn f(o: Option<i32>) -> i32 {
+            let k = 3;
+            o.map(|v| v + k).unwrap_or_else(|| k) + o.map_or(0, |v| v * 2)
+        }
+    "#);
+}
+
+// ------------------------------------------------------------ const eval
+
+#[test]
+fn const_fn_evaluation() {
+    let p = ok(r#"
+        pub const fn fib(n: u32) -> u32 { let mut a = 0; let mut b = 1; let mut i = 0; while i < n { let t = a + b; a = b; b = t; i += 1; } a }
+        pub const F10: u32 = fib(10);
+        pub const WRAP: u8 = 200u8.wrapping_add(100);
+        pub const TABLE: [u16; 4] = [1, 2, 3, 4];
+        pub const LEN: usize = TABLE.len();
+        pub const ARR: [i32; LEN] = [0; LEN];
+        pub const NEG: i8 = -128;
+        pub const MAXF: f32 = f32::MAX;
+    "#);
+    assert_eq!(konst(&p, "F10"), ConstValue::Int(55));
+    assert_eq!(konst(&p, "WRAP"), ConstValue::Int(44));
+    assert_eq!(konst(&p, "LEN"), ConstValue::Int(4));
+    assert_eq!(konst(&p, "NEG"), ConstValue::Int(-128));
+    assert_eq!(konst(&p, "MAXF"), ConstValue::Float(f32::MAX as f64));
+}
+
+#[test]
+fn const_eval_errors_are_reported() {
+    has("pub const X: i32 = 1 / 0;", codes::CONST_EVAL);
+    has(
+        "pub fn g() -> i32 { 1 } pub const X: i32 = g();",
+        codes::NOT_CONST,
+    );
+}

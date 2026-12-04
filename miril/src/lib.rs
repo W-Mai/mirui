@@ -15,6 +15,7 @@ pub mod diag;
 pub mod event;
 pub mod expr_macro;
 pub mod hir;
+pub mod infer;
 pub mod install;
 pub mod layout;
 pub mod model;
