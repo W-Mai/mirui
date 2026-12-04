@@ -58,6 +58,20 @@ impl WidgetDescriptor {
         matches!(self.id, WidgetId::Text)
     }
 
+    /// Whether `ui!` builds the component from its content and paragraph
+    /// alone (`Text`), so it has no other property.
+    #[doc(hidden)]
+    pub const fn is_content_widget(&self) -> bool {
+        matches!(self.id, WidgetId::Text)
+    }
+
+    /// Whether the widget shows its text through a `Text` component inserted
+    /// beside its own (`Button`).
+    #[doc(hidden)]
+    pub const fn has_label(&self) -> bool {
+        matches!(self.id, WidgetId::Button)
+    }
+
     /// Whether this widget stores its text in a `TextEditing` document (`TextInput`).
     #[doc(hidden)]
     pub const fn is_text_editing_widget(&self) -> bool {

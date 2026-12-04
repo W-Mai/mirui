@@ -1,6 +1,7 @@
 use super::*;
 use crate::event_attr;
 use crate::layout_reactive::{DependencyCodegen as _, LayoutValueCodegen as _};
+use mirui_schema::widget::{WidgetDescriptor, widget_by_name};
 
 impl MiruiRune {
     fn emit_on_dispatch(
@@ -40,7 +41,8 @@ impl MiruiRune {
             };
             let selector = if handler.qualifier.is_none()
                 && !RESERVED_LAYOUT_NAMES.contains(&widget_name)
-                && !matches!(widget_name, "Text" | "TextInput")
+                && !widget_by_name(widget_name)
+                    .is_some_and(|desc| desc.uses_direct_event_selector())
             {
                 let kind = quote::format_ident!("{widget_var}_kind");
                 quote!(::mirui::__macro_support::component_event(#kind, #host::#event))
@@ -138,9 +140,12 @@ impl MiruiRune {
 
         // Must precede the reactive-bind injection: an effect's first run writes
         // into the component, so seeding it after would clobber that value.
+        let desc = widget_by_name(&cmd.name.to_string());
+        let holds_text = desc.is_some_and(|desc| desc.default_paragraph().is_some());
+        let has_label = desc.is_some_and(WidgetDescriptor::has_label);
         if cmd.kind == WidgetKind::Component {
             let comp_name = &cmd.name;
-            if cmd.name == "Text" {
+            if desc.is_some_and(WidgetDescriptor::is_content_widget) {
                 let init = if let Some(capacity) = &cmd.capacity {
                     let paragraph = cmd
                         .text_paragraph_value
@@ -169,7 +174,7 @@ impl MiruiRune {
                 tokens.extend(quote! {
                     (#world).insert(#var, #init);
                 });
-            } else if cmd.name == "TextInput" {
+            } else if desc.is_some_and(WidgetDescriptor::is_text_editing_widget) {
                 let setters = &cmd.component_fields;
                 let capacity = cmd.capacity.as_ref().map(|capacity| quote! {
                     .with_capacity(#capacity).expect("TextEditing capacity could not be reserved")
@@ -204,7 +209,7 @@ impl MiruiRune {
                         (__kind, #(#field_bindings,)*)
                     };
                 });
-                if cmd.name == "Button" {
+                if has_label {
                     let paragraph = cmd.text_paragraph_value.clone().unwrap_or_else(
                         || quote! { ::mirui::ui::widgets::ParagraphStyle::label() },
                     );
@@ -242,7 +247,7 @@ impl MiruiRune {
         }
 
         if let Some(capacity) = &cmd.capacity
-            && (cmd.name == "Text" || cmd.name == "Button")
+            && holds_text
             && !cmd
                 .reactive_binds
                 .iter()
@@ -277,7 +282,7 @@ impl MiruiRune {
             .map(|key| quote::format_ident!("{key}"));
         let explicit = quote! { (0u64 #(| ::mirui::ui::style::StyleField::#layout_fields.bit())*) };
         if cmd.kind == WidgetKind::Component
-            && !matches!(cmd.name.to_string().as_str(), "Text" | "TextInput")
+            && !desc.is_some_and(WidgetDescriptor::uses_direct_event_selector)
         {
             let kind_var = quote::format_ident!("{var}_kind");
             tokens.extend(quote! {
@@ -290,7 +295,7 @@ impl MiruiRune {
             });
         }
         let kind = &cmd.name;
-        let widget = if cmd.name == "Text" || cmd.name == "Button" {
+        let widget = if holds_text {
             quote!(#kind)
         } else {
             quote!(())
@@ -414,7 +419,7 @@ impl MiruiRune {
                     });
                 }
             } else if property == "TextContent"
-                && (cmd.name == "Text" || cmd.name == "Button")
+                && holds_text
                 && let Some(capacity) = &cmd.capacity
             {
                 direct_format_args_call(&binding.format_expr, &quote! { #var }, capacity)
@@ -441,9 +446,7 @@ impl MiruiRune {
             };
             let mount_state = if property == "Page"
                 || property == "PageTransition"
-                || (property == "TextContent"
-                    && (cmd.name == "Text" || cmd.name == "Button")
-                    && cmd.capacity.is_some())
+                || (property == "TextContent" && holds_text && cmd.capacity.is_some())
             {
                 quote!()
             } else {
@@ -464,14 +467,14 @@ impl MiruiRune {
                 (#world).insert(#var, #enchant);
             });
         }
-        if cmd.name == "Button" || cmd.classes.is_some() {
+        if has_label || cmd.classes.is_some() {
             tokens.extend(quote! {
                 let #fields = #applied;
             });
         } else if static_preset.is_some() {
             tokens.extend(quote! { #applied; });
         }
-        if cmd.name == "Button" {
+        if has_label {
             tokens.extend(quote! {
                 ::mirui::ui::style::mark_button_layout(#world, #var, #fields);
             });

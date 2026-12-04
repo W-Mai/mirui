@@ -69,42 +69,30 @@ const UNRELATED: Entries = &[
 /// `(file, function, names)` still decided by name in a backend. Entries leave
 /// this list as their rules move into the shared plan. An entry of either list
 /// that no longer matches is reported.
-const PENDING: Entries = &[
-    (
-        "mirui-macros/src/ui/attrs.rs",
-        "parse_attrs",
-        &[
-            "Button",
-            "Text",
-            "border",
-            "border_color",
-            "class",
-            "frame",
-            "line_height",
-            "max_lines",
-            "origin",
-            "overflow",
-            "padding",
-            "paragraph",
-            "path",
-            "scroll_offset",
-            "text",
-            "text_align",
-            "text_wrap",
-            "transform",
-        ],
-    ),
-    (
-        "mirui-macros/src/ui/widget.rs",
-        "emit_on_dispatch",
-        &["Text", "TextInput"],
-    ),
-    (
-        "mirui-macros/src/ui/widget.rs",
-        "emit_widget",
-        &["Button", "Text", "TextInput"],
-    ),
-];
+const PENDING: Entries = &[(
+    "mirui-macros/src/ui/attrs.rs",
+    "parse_attrs",
+    &[
+        "Button",
+        "Text",
+        "border",
+        "border_color",
+        "class",
+        "frame",
+        "line_height",
+        "max_lines",
+        "origin",
+        "overflow",
+        "padding",
+        "paragraph",
+        "path",
+        "scroll_offset",
+        "text",
+        "text_align",
+        "text_wrap",
+        "transform",
+    ],
+)];
 
 fn names() -> BTreeSet<&'static str> {
     BUILTIN_WIDGETS
