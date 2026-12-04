@@ -873,6 +873,16 @@ fn fragment_with(
 /// Generics without lifetimes, with `ApiValue + Clone + 'static` added to
 /// every type parameter.
 fn fragment_generics(generics: &syn::Generics) -> syn::Generics {
+    fragment_generics_with(generics, |_| true)
+}
+
+/// [`fragment_generics`] where a type parameter for which `crosses` is
+/// false (it only names `Self`'s type, like a widget marker) needs
+/// `ApiType + 'static` alone.
+fn fragment_generics_with(
+    generics: &syn::Generics,
+    crosses: impl Fn(&Ident) -> bool,
+) -> syn::Generics {
     let p = p();
     let mut g = generics.clone();
     g.params = g
@@ -881,8 +891,12 @@ fn fragment_generics(generics: &syn::Generics) -> syn::Generics {
         .filter(|param| !matches!(param, syn::GenericParam::Lifetime(_)))
         .collect();
     for param in g.type_params_mut() {
-        param.bounds.push(syn::parse_quote!(#p::ApiValue));
-        param.bounds.push(syn::parse_quote!(::core::clone::Clone));
+        if crosses(&param.ident) {
+            param.bounds.push(syn::parse_quote!(#p::ApiValue));
+            param.bounds.push(syn::parse_quote!(::core::clone::Clone));
+        } else {
+            param.bounds.push(syn::parse_quote!(#p::ApiType));
+        }
         param.bounds.push(syn::parse_quote!('static));
     }
     if let Some(w) = &mut g.where_clause {
@@ -894,6 +908,35 @@ fn fragment_generics(generics: &syn::Generics) -> syn::Generics {
             .collect();
     }
     g
+}
+
+/// Type parameters a signature uses outside the self type's arguments.
+struct ParamUse<'a> {
+    self_ident: &'a Ident,
+    params: Vec<Ident>,
+    used: Vec<Ident>,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for ParamUse<'_> {
+    fn visit_type_path(&mut self, tp: &'ast syn::TypePath) {
+        if tp.qself.is_none() {
+            if let Some(ident) = tp.path.get_ident()
+                && self.params.contains(ident)
+            {
+                self.used.push(ident.clone());
+                return;
+            }
+            if tp
+                .path
+                .segments
+                .last()
+                .is_some_and(|s| s.ident == *self.self_ident)
+            {
+                return;
+            }
+        }
+        syn::visit::visit_type_path(self, tp);
+    }
 }
 
 fn strip_native_attrs(attrs: &mut Vec<Attribute>) -> Result<Args> {
@@ -1084,7 +1127,30 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
     if let Some(e) = panic_errors {
         return Err(e);
     }
-    let generics = fragment_generics(&item.generics);
+    // A type parameter crosses the boundary when a described signature
+    // names it outside the arguments of the self type (`StylePreset<W>` is
+    // one opaque handle whatever `W` is).
+    let mut finder = ParamUse {
+        self_ident: &self_ident,
+        params: item
+            .generics
+            .type_params()
+            .map(|t| t.ident.clone())
+            .collect(),
+        used: Vec::new(),
+    };
+    for impl_item in &item.items {
+        match impl_item {
+            ImplItem::Fn(f) => syn::visit::Visit::visit_signature(&mut finder, &f.sig),
+            ImplItem::Const(c) => syn::visit::Visit::visit_type(&mut finder, &c.ty),
+            _ => {}
+        }
+    }
+    if let Some((_, tp, _)) = &item.trait_ {
+        syn::visit::Visit::visit_path(&mut finder, tp);
+    }
+    let used = finder.used;
+    let generics = fragment_generics_with(&item.generics, |ident| used.contains(ident));
     let trait_name = match &trait_path {
         Some(tp) => {
             let n = tp

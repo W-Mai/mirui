@@ -118,6 +118,9 @@ crate::native_manifest! {
         crate::ui::widgets::image::ImageSource,
         crate::ui::widgets::lazy_list::items::ListItems,
         crate::render::path::Path,
+        crate::ui::widgets::text::Text,
+        crate::ui::widgets::button::Button,
+        crate::ui::style::StylePreset,
     ];
     impls: [
         crate::types::fixed::Fixed,
@@ -173,6 +176,17 @@ crate::native_manifest! {
         crate::anim::property::presence::Presence,
         crate::types::transform::Transform,
         crate::types::transform::Default_for_Transform,
+        crate::ui::style::StylePreset,
+        crate::ui::style::StylePreset_presence<()>,
+        crate::ui::style::StylePreset_presence<crate::ui::widgets::text::Text>,
+        crate::ui::style::StylePreset_presence<crate::ui::widgets::button::Button>,
+        crate::ui::style::StyleMerge_any_for_StylePreset<()>,
+        crate::ui::style::StyleMerge_any_for_StylePreset<crate::ui::widgets::text::Text>,
+        crate::ui::style::StyleMerge_any_for_StylePreset<crate::ui::widgets::button::Button>,
+        crate::ui::style::StyleMerge_common_for_TextStylePreset,
+        crate::ui::style::StyleMerge_text_for_TextStylePreset,
+        crate::ui::style::StyleMerge_common_for_ButtonStylePreset,
+        crate::ui::style::StyleMerge_button_for_ButtonStylePreset,
     ];
     fns: [
         crate::core::i18n::locale,

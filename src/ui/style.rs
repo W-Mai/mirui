@@ -320,6 +320,7 @@ pub fn mark_button_layout(world: &mut World, entity: Entity, fields: u64) {
 ///
 /// Use [`crate::style!`] to construct a preset. The default type parameter
 /// allows the preset to be used on any widget.
+#[mirui::native(opaque)]
 pub struct StylePreset<W: StyleTarget = ()> {
     common: StyleFields,
     specific: W::Fields,
@@ -366,6 +367,7 @@ impl StyleTarget for Button {
     type Fields = ButtonStyleFields;
 }
 
+#[mirui::native]
 impl StylePreset {
     /// Fill both width and height (`width: Dimension::FULL, height: Dimension::FULL`).
     pub const FILL: Self = Self::from_common(StyleFields {
@@ -418,11 +420,13 @@ impl StylePreset {
     });
 
     #[doc(hidden)]
+    #[native(skip)]
     pub const fn from_common(common: StyleFields) -> Self {
         Self::from_common_parts(common, &[], &[])
     }
 
     #[doc(hidden)]
+    #[native(skip)]
     pub const fn from_common_parts(
         common: StyleFields,
         transitions: &'static [(AnimSlot, Transition)],
@@ -444,6 +448,7 @@ pub trait StyleMerge<Rhs> {
     fn merge_preset(self, other: Rhs) -> Self::Output;
 }
 
+#[mirui::native(name = "StyleMerge_any_for_StylePreset")]
 impl<W: StyleTarget> StyleMerge<StylePreset<W>> for StylePreset {
     type Output = StylePreset<W>;
 
@@ -457,6 +462,7 @@ impl<W: StyleTarget> StyleMerge<StylePreset<W>> for StylePreset {
     }
 }
 
+#[mirui::native(name = "StyleMerge_common_for_TextStylePreset")]
 impl StyleMerge<StylePreset> for StylePreset<Text> {
     type Output = StylePreset<Text>;
 
@@ -470,6 +476,7 @@ impl StyleMerge<StylePreset> for StylePreset<Text> {
     }
 }
 
+#[mirui::native(name = "StyleMerge_text_for_TextStylePreset")]
 impl StyleMerge<StylePreset<Text>> for StylePreset<Text> {
     type Output = StylePreset<Text>;
 
@@ -483,6 +490,7 @@ impl StyleMerge<StylePreset<Text>> for StylePreset<Text> {
     }
 }
 
+#[mirui::native(name = "StyleMerge_common_for_ButtonStylePreset")]
 impl StyleMerge<StylePreset> for StylePreset<Button> {
     type Output = StylePreset<Button>;
 
@@ -496,6 +504,7 @@ impl StyleMerge<StylePreset> for StylePreset<Button> {
     }
 }
 
+#[mirui::native(name = "StyleMerge_button_for_ButtonStylePreset")]
 impl StyleMerge<StylePreset<Button>> for StylePreset<Button> {
     type Output = StylePreset<Button>;
 
@@ -509,6 +518,7 @@ impl StyleMerge<StylePreset<Button>> for StylePreset<Button> {
     }
 }
 
+#[mirui::native(name = "StylePreset_presence")]
 impl<W: StyleTarget> StylePreset<W> {
     /// Set the pose used when a widget enters.
     pub fn with_enter(mut self, presence: Presence) -> Self {
@@ -523,6 +533,7 @@ impl<W: StyleTarget> StylePreset<W> {
     }
 
     /// Set one transition on a reusable preset.
+    #[native(skip)]
     pub fn with_transition(mut self, slot: AnimSlot, transition: Transition) -> Self {
         let transitions = self.transitions.to_mut();
         match transitions.binary_search_by_key(&slot, |&(id, _)| id) {
@@ -533,6 +544,7 @@ impl<W: StyleTarget> StylePreset<W> {
     }
 
     /// Overlay `other` on top of `self`. Fields set on `other` win; unset fields are preserved from `self`.
+    #[native(skip)]
     pub fn with<R>(self, other: R) -> <Self as StyleMerge<R>>::Output
     where
         Self: StyleMerge<R>,

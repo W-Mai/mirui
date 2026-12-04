@@ -1610,6 +1610,78 @@ fn builtin_opaque_prop_values_apply_like_native() {
 }
 
 #[test]
+fn style_presets_are_values_with_native_consts_and_merges() {
+    use mirui::api::TyRef;
+    use mirui::ui::StylePreset;
+    use mirui::ui::style::StyleInput;
+    use mirui::ui::widgets::Text;
+    use mirvm::native::NativeHandles;
+    let r = registry();
+    let desc = mirui::api::Mirui::description();
+    let preset = desc.find_type("StylePreset").unwrap();
+    assert_eq!(preset.generics, &["W"]);
+    let mut handles = HandleTable::new();
+    let get = |name: &str, handles: &mut HandleTable| {
+        let c = r.find_const("mirui", "StylePreset", name).unwrap();
+        let mut out = [Val::UNIT];
+        let mut cx = NativeCx::pure().with_handles(handles);
+        r.call(link(&r, "mirui", c.id.unwrap()), &mut cx, &[], &mut out)
+            .unwrap();
+        out[0]
+    };
+    let fill = get("FILL", &mut handles);
+    let center = get("CENTER", &mut handles);
+    // `<StylePreset as StyleMerge<StylePreset<W>>>::merge_preset`, the impl
+    // `with` calls, picked by the argument's type.
+    let merge = |other_arg: &str| {
+        let d = r
+            .descriptions()
+            .iter()
+            .find(|d| d.namespace == "mirui")
+            .unwrap();
+        d.callables()
+            .find_map(|(id, c)| match c {
+                CallableRef::Method { owner, item }
+                    if item.name == "merge_preset"
+                        && matches!(owner.self_ty, TyRef::Named(p) if p.name == "StylePreset" && p.args.first().is_some_and(|a| *a == TyRef::Unit))
+                        && matches!(item.params[0].ty, TyRef::Named(p) if p.args.first().is_some_and(|a| matches!(a, TyRef::Named(t) if t.name == other_arg) || (other_arg == "()" && *a == TyRef::Unit))) =>
+                {
+                    Some(link(&r, "mirui", id))
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    let mut out = [Val::UNIT];
+    let mut cx = NativeCx::pure().with_handles(&mut handles);
+    r.call(merge("()"), &mut cx, &[fill, center], &mut out)
+        .unwrap();
+    let merged = handles
+        .get(out[0])
+        .unwrap()
+        .downcast_ref::<StylePreset>()
+        .unwrap()
+        .clone();
+    let fields = |p: StylePreset| <StylePreset as StyleInput<Text>>::fields(p);
+    assert_eq!(
+        fields(merged),
+        fields(StylePreset::FILL.with(StylePreset::CENTER))
+    );
+    for name in [
+        "FILL", "FILL_W", "FILL_H", "EXPAND", "OVERLAY", "CENTER", "FIXED",
+    ] {
+        assert!(
+            r.find_const("mirui", "StylePreset", name).is_some(),
+            "{name}"
+        );
+    }
+    assert!(
+        r.find_method("mirui", "StylePreset", "with_enter")
+            .is_some()
+    );
+}
+
+#[test]
 fn same_local_ids_in_two_namespaces_do_not_collide() {
     let r = registry();
     let a = r.find_fn("ext_a", "ext_a::dot").unwrap();
