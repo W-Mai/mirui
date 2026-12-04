@@ -489,6 +489,121 @@ impl FnCx<'_, '_> {
     }
 
     /// `Vec::new()`, `Vec::with_capacity(n)`, `String::new()`-style associated calls on language types.
+    /// `T::from(x)` (lossless conversions only, as the standard library
+    /// implements `From`) and `T::try_from(x)` between integer types.
+    pub fn int_conversion(
+        &mut self,
+        to: IntTy,
+        fallible: bool,
+        a: Expr,
+        expected: Option<&Ty>,
+        span: Span,
+    ) -> Expr {
+        let at = self.shallow(&a.ty);
+        // An unsuffixed literal argument takes `i32`, as rustc's fallback.
+        let at = if self.vars.is_int_var(&at) {
+            self.vars.unify(&at, &Ty::Int(IntTy::I32));
+            Ty::Int(IntTy::I32)
+        } else {
+            at
+        };
+        let target = Ty::Int(to);
+        let from = match at {
+            Ty::Error => return err_expr(span),
+            Ty::Int(f) => f,
+            Ty::Bool if !fallible => {
+                return mk(ExprKind::Cast(Box::new(a)), target, span);
+            }
+            Ty::Char if !fallible && matches!(to, IntTy::U32 | IntTy::U64) => {
+                return mk(ExprKind::Cast(Box::new(a)), target, span);
+            }
+            other => {
+                let shown = self.show(&other);
+                self.error(
+                    codes::NO_METHOD,
+                    span,
+                    format!(
+                        "`{}::{}` is not implemented for `{shown}`",
+                        to.name(),
+                        if fallible { "try_from" } else { "from" }
+                    ),
+                );
+                return err_expr(span);
+            }
+        };
+        let (flo, fhi) = from.range();
+        let (tlo, thi) = to.range();
+        if !fallible {
+            // `From` is implemented only where every value fits, and never
+            // to or from the pointer-sized types beyond `u16` / `i16`.
+            let size = |i: IntTy| matches!(i, IntTy::Usize | IntTy::Isize);
+            let lossless = tlo <= flo && fhi <= thi;
+            let allowed = from == to
+                || lossless
+                    && match (size(from), size(to)) {
+                        (false, false) => true,
+                        (false, true) => matches!(
+                            (from, to),
+                            (IntTy::U8 | IntTy::U16, IntTy::Usize)
+                                | (IntTy::U8 | IntTy::I8 | IntTy::I16, IntTy::Isize)
+                        ),
+                        _ => false,
+                    };
+            if !allowed {
+                self.push_diag(
+                    Diagnostic::error(
+                        codes::NO_METHOD,
+                        span,
+                        format!(
+                            "the trait `From<{}>` is not implemented for `{}`",
+                            from.name(),
+                            to.name()
+                        ),
+                    )
+                    .help(format!("use `{}::try_from(x)` or an `as` cast", to.name())),
+                );
+                return err_expr(span);
+            }
+            return mk(ExprKind::Cast(Box::new(a)), target, span);
+        }
+        let lit = |v: i128| {
+            syn::LitInt::new(
+                &format!("{v}{}", from.name()),
+                proc_macro2::Span::call_site(),
+            )
+        };
+        let mut checks = Vec::new();
+        let v = self.fresh_ident("value");
+        if tlo > flo {
+            let l = lit(tlo);
+            checks.push(quote::quote!(#v >= #l));
+        }
+        if thi < fhi {
+            let h = lit(thi);
+            checks.push(quote::quote!(#v <= #h));
+        }
+        let to_ident = quote::format_ident!("{}", to.name());
+        let cond = if checks.is_empty() {
+            quote::quote!(true)
+        } else {
+            quote::quote!(#(#checks)&&*)
+        };
+        let body: syn::Expr = match syn::parse2(quote::quote!(
+            if #cond { Ok(#v as #to_ident) } else { Err(TryFromIntError(())) }
+        )) {
+            Ok(b) => b,
+            Err(e) => {
+                self.error(
+                    codes::UNSUPPORTED_EXPR,
+                    span,
+                    format!("internal expansion error: {e}"),
+                );
+                return err_expr(span);
+            }
+        };
+        self.with_bindings(vec![(v, a, false)], &body, expected, span)
+    }
+
     pub fn lang_assoc_call(
         &mut self,
         owner: Ty,
@@ -498,6 +613,15 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Expr {
         match (&owner, name) {
+            (Ty::Int(to), "from" | "try_from") => {
+                let to = *to;
+                if args.len() != 1 {
+                    self.error(codes::WRONG_ARG_COUNT, span, "expected 1 argument");
+                    return err_expr(span);
+                }
+                let a = self.expr(args[0], None);
+                self.int_conversion(to, name == "try_from", a, expected, span)
+            }
             (Ty::Vec(_), "new") | (Ty::Vec(_), "with_capacity") => {
                 if name == "with_capacity" {
                     if args.len() != 1 {

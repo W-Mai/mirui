@@ -271,8 +271,12 @@ pub fn __parse_float_error(s: &str) -> ParseFloatError {
     ParseFloatError { kind: if s.is_empty() { FloatErrorKind::Empty } else { FloatErrorKind::Invalid } }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct TryFromIntError(());
+
 pub mod std {
     pub mod num {
+        pub use super::super::TryFromIntError;
         pub use super::super::IntErrorKind;
         pub use super::super::ParseIntError;
         pub use super::super::ParseFloatError;
@@ -312,11 +316,18 @@ pub mod std {
         }
     }
     pub mod cmp {
+        pub fn min<T: Ord>(a: T, b: T) -> T { if a > b { b } else { a } }
+        pub fn max<T: Ord>(a: T, b: T) -> T { if a > b { a } else { b } }
         pub use super::super::Ordering;
         pub use super::super::PartialEq;
         pub use super::super::PartialOrd;
         pub use super::super::Ord;
         pub use super::super::Eq;
+    }
+    pub mod mem {
+        pub fn swap<T>(a: &mut T, b: &mut T) { let t = *a; *a = *b; *b = t; }
+        pub fn replace<T>(dest: &mut T, src: T) -> T { let old = *dest; *dest = src; old }
+        pub fn take<T: Default>(dest: &mut T) -> T { let old = *dest; *dest = T::default(); old }
     }
     pub mod clone { pub use super::super::Clone; }
     pub mod default { pub use super::super::Default; }

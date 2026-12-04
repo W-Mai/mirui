@@ -971,7 +971,10 @@ impl<'a> Cx<'a> {
             syn::ReturnType::Default => Ty::Unit,
             syn::ReturnType::Type(_, t) => {
                 let r = self.lower_ty(def.module, self_ty.as_ref(), t, def.file, None);
+                // Only a written reference: a generic `T` may stand for
+                // one borrowed from an argument.
                 if let Ty::Ref(_, inner) = &r
+                    && matches!(t.as_ref(), syn::Type::Reference(_))
                     && !sig.inputs.iter().any(|i| match i {
                         syn::FnArg::Receiver(r) => r.reference.is_some(),
                         syn::FnArg::Typed(p) => matches!(*p.ty, syn::Type::Reference(_)),
@@ -1040,6 +1043,11 @@ impl<'a> Cx<'a> {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    /// The type bound to a generic parameter name in the innermost scope.
+    pub(crate) fn generic_param(&self, name: &str) -> Option<Ty> {
+        self.generic_scopes.last()?.get(name).cloned()
     }
 
     /// Run `f` with the generic parameters of `item` bound to `args`.

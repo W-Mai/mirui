@@ -2785,6 +2785,12 @@ impl<'c, 'a> FnCx<'c, 'a> {
             }
             return self.assoc_target(st, &segs[1], path, span);
         }
+        // `T::item` on a generic parameter of the function being lowered.
+        if segs.len() == 2
+            && let Some(t) = self.cx.generic_param(&segs[0])
+        {
+            return self.assoc_target(t, &segs[1], path, span);
+        }
         let Some(pr) = self.cx.res.resolve_segments(self.module, &segs, Ns::Value) else {
             self.cx
                 .res
@@ -2959,7 +2965,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
         if let Some((item, _)) = self.cx.trait_item(&owner, name) {
             return Some(ValueTarget::Assoc(owner, item));
         }
-        if matches!(owner, Ty::Vec(_) | Ty::Option(_)) {
+        if matches!(owner, Ty::Vec(_) | Ty::Option(_))
+            || matches!(owner, Ty::Int(_)) && matches!(name, "from" | "try_from")
+        {
             return Some(ValueTarget::LangAssoc(owner, name.to_string()));
         }
         let shown = self.show(&owner);
