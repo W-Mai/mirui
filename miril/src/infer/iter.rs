@@ -22,6 +22,7 @@ const SOURCES: &[&str] = &[
     "bytes",
     "char_indices",
     "split",
+    "drain",
 ];
 const ADAPTERS: &[&str] = &[
     "map",
@@ -87,6 +88,8 @@ enum SourceKind {
     SeqVal,
     /// `str::split(pat)` with a `char` or `&str` pattern.
     Split(syn::Expr),
+    /// `Vec::drain(range)`, the whole call: the drained elements by value.
+    Drain(syn::Expr),
     Chars,
     CharIndices,
     Bytes,
@@ -175,6 +178,10 @@ impl FnCx<'_, '_> {
                         return Some(Err(()));
                     };
                     SourceKind::Split((*pat).clone())
+                }
+                "drain" => {
+                    let args = &c.args;
+                    SourceKind::Drain(syn::parse_quote!((#base).drain(#(#args),*)))
                 }
                 _ => SourceKind::Bytes,
             };
@@ -1033,6 +1040,14 @@ impl FnCx<'_, '_> {
                     }
                 };
                 Ok((head, quote!(#e0)))
+            }
+            SourceKind::Drain(call) => {
+                let drained = Source {
+                    kind: SourceKind::SeqVal,
+                    base: Some(call),
+                    rev: src.rev,
+                };
+                self.source_tokens(&drained, id, si, sp, seg, pre, bindings)
             }
             SourceKind::SeqRef { .. } | SourceKind::SeqVal => {
                 let base = src.base.expect("seq base");

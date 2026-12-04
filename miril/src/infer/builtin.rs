@@ -688,6 +688,41 @@ impl FnCx<'_, '_> {
                     &[Ty::Ref(false, Box::new(Ty::Slice(Box::new(elem))))],
                 ))
             }
+            // The drained elements, as a `Vec` the caller iterates.
+            "drain" if is_vec && args.len() == 1 => {
+                let syn::Expr::Range(range) = a(0)? else {
+                    self.error(
+                        codes::UNSUPPORTED_EXPR,
+                        span,
+                        "`drain` takes a range written in place, such as `a..b` or `..`",
+                    );
+                    return Some(err_expr(span));
+                };
+                let r = self.autoref(recv, true);
+                let lo = match &range.start {
+                    Some(e) => quote::quote!(#e),
+                    None => quote::quote!(0),
+                };
+                let hi = match (&range.end, &range.limits) {
+                    (Some(e), syn::RangeLimits::Closed(_)) => quote::quote!((#e) + 1),
+                    (Some(e), _) => quote::quote!(#e),
+                    (None, _) => quote::quote!((*#v).len()),
+                };
+                expand!(r, {
+                    let lo: usize = #lo;
+                    let hi: usize = #hi;
+                    if lo > hi || hi > (*#v).len() {
+                        panic!("range end index {} out of range for slice of length {}", hi, (*#v).len());
+                    }
+                    let mut out = Vec::with_capacity(hi - lo);
+                    let mut k = lo;
+                    while k < hi {
+                        out.push((*#v).remove(lo));
+                        k += 1;
+                    }
+                    out
+                })
+            }
             "capacity" if is_vec => {
                 let r = self.autoref(recv, false);
                 Some(intrinsic(self, "capacity", vec![r], Ty::usize(), args, &[]))
