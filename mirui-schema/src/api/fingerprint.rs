@@ -199,7 +199,9 @@ const fn event(h: u64, e: &EventDesc) -> u64 {
     let h = str_(h, e.name);
     let h = ty(h, &e.payload);
     let h = byte(h, e.route as u8);
-    params(h, e.options)
+    let h = ty(h, &e.result);
+    let h = params(h, e.options);
+    bool_(h, e.emittable)
 }
 
 const fn props(h: u64, list: &[PropDesc]) -> u64 {

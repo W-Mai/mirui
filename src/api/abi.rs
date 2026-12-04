@@ -106,6 +106,12 @@ pub trait NativeFragment {
     type Desc: Copy + 'static;
     const DESC: Self::Desc;
     fn thunks<A: NativeAbi>() -> &'static [Thunk<A>];
+
+    /// Append this fragment's thunks in callable order; a fragment that
+    /// interleaves another fragment's thunks overrides this.
+    fn push_thunks<A: NativeAbi>(out: &mut alloc::vec::Vec<Thunk<A>>) {
+        out.extend_from_slice(Self::thunks::<A>());
+    }
 }
 
 #[doc(hidden)]

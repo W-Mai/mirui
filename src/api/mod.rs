@@ -24,12 +24,14 @@
 mod abi;
 mod impls;
 mod manifest;
+mod route;
 
 #[doc(hidden)]
 pub use abi::check_slots as __check_slots;
 pub use abi::{ApiType, ApiValue, NativeAbi, NativeFragment, NativeTrap, Thunk};
 pub use manifest::Mirui;
 pub use mirui_schema::api::*;
+pub use route::{ApiEventOptions, ApiRoute};
 
 /// One crate's native API: its description and its thunk table in callable
 /// order. Implemented by [`native_manifest!`](crate::native_manifest).
@@ -56,12 +58,20 @@ pub fn write_description_file<N: NativeApi>(
 pub mod __private {
     pub use crate::__macro_support::DeferredCommands;
     pub use crate::ecs::{Entity, World};
+    pub use crate::input::event::contract::Event;
     pub use ::core::any::Any;
     pub use ::core::result::Result::{self, Err, Ok};
-    pub use mirui_schema::event::EventRouteKind;
     pub use mirui_schema::widget::DefaultDirection;
 
-    use super::{Caps, FnDesc, Receiver, TyRef};
+    use super::{Caps, FnDesc, ParamDesc, Receiver, TyRef};
+
+    /// Constructor parameters and builder methods of a component, from a
+    /// `#[native(builders)]` impl block.
+    #[derive(Clone, Copy)]
+    pub struct BuildersDesc {
+        pub ctor: &'static [ParamDesc],
+        pub builders: &'static [FnDesc],
+    }
     use crate::ui::layout::FlexDirection;
     use crate::ui::{Children, Parent, Style, Widget};
 

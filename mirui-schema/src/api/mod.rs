@@ -20,11 +20,10 @@ pub mod wire;
 pub use catalog::{ApiCatalog, CallableRef, CatalogEntry, SliceCatalog};
 pub use fingerprint::description_fingerprint;
 
-use crate::event::EventRouteKind;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 1;
+pub const API_FORMAT_VERSION: u16 = 2;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -250,9 +249,57 @@ pub struct EventDesc {
     pub name: &'static str,
     /// Payload type; its fields come from the payload's [`TypeDesc`].
     pub payload: TyRef,
-    pub route: EventRouteKind,
+    pub route: RouteKind,
+    /// What a handler returns on this route: `()` for notifications, `bool`
+    /// (stop propagation) for consumable routes, `Entity` for widget
+    /// construction, the declared result for requests.
+    pub result: TyRef,
     /// Event options, e.g. the tap count in `Tap(2)`.
     pub options: &'static [ParamDesc],
+    /// Modules may emit this event (`commands.emit`); the description then
+    /// has an emit callable after the payload reader.
+    pub emittable: bool,
+}
+
+/// How an event travels from its source to handlers.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RouteKind {
+    /// Direct, non-consumable notification on the emitting entity.
+    Notification = 0,
+    /// Consumable event that bubbles from the target through its ancestors.
+    Bubble = 1,
+    /// Direct layout notification emitted by the framework.
+    Layout = 2,
+    /// Non-consumable input fact delivered to its original node only.
+    Input = 3,
+    /// App-wide lifecycle notification.
+    App = 4,
+    /// Single-provider request that constructs a widget subtree.
+    WidgetConstruction = 5,
+    /// Single-provider request with a typed result.
+    Request = 6,
+    /// Input handled by focus and scroll before App listeners.
+    InputFallback = 7,
+    /// Widget initialization before first layout.
+    Initialization = 8,
+}
+
+impl RouteKind {
+    pub const fn from_u8(tag: u8) -> Option<Self> {
+        Some(match tag {
+            0 => Self::Notification,
+            1 => Self::Bubble,
+            2 => Self::Layout,
+            3 => Self::Input,
+            4 => Self::App,
+            5 => Self::WidgetConstruction,
+            6 => Self::Request,
+            7 => Self::InputFallback,
+            8 => Self::Initialization,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

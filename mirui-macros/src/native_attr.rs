@@ -44,6 +44,13 @@ struct Args {
     primary: Option<String>,
     greedy: bool,
     events: Vec<String>,
+    /// Event: host-emitted only, no emit callable.
+    no_emit: bool,
+    /// Component: constructor and builders come from a `#[native(builders)]` impl.
+    /// Impl: the builder methods of a component.
+    builders: bool,
+    id_ref: bool,
+    before_props: bool,
     /// Prechecks `(condition, NativeTrap variant)` run before the call.
     checks: Vec<(Expr, Expr)>,
     /// Reason a body with panic sites cannot panic on VM input.
@@ -82,6 +89,10 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
             "io" => args.io = true,
             "skip" => args.skip = true,
             "greedy" => args.greedy = true,
+            "no_emit" => args.no_emit = true,
+            "builders" => args.builders = true,
+            "id_ref" => args.id_ref = true,
+            "before_props" => args.before_props = true,
             "name" => args.name = Some(string(&meta)?),
             "namespace" => args.namespace = Some(string(&meta)?),
             "direction" => args.direction = Some(string(&meta)?),
@@ -632,6 +643,18 @@ fn fragment(
     desc: TokenStream,
     thunks: Vec<(Ident, TokenStream)>,
 ) -> TokenStream {
+    fragment_with(marker, generics, desc_ty, desc, thunks, TokenStream::new())
+}
+
+/// [`fragment`] with extra items in the `NativeFragment` impl.
+fn fragment_with(
+    marker: &Ident,
+    generics: &syn::Generics,
+    desc_ty: TokenStream,
+    desc: TokenStream,
+    thunks: Vec<(Ident, TokenStream)>,
+    extra: TokenStream,
+) -> TokenStream {
     let p = p();
     let type_params: Vec<_> = generics.type_params().map(|t| t.ident.clone()).collect();
     let phantom = if type_params.is_empty() {
@@ -662,6 +685,7 @@ fn fragment(
             fn thunks<__A: #p::NativeAbi>() -> &'static [#p::Thunk<__A>] {
                 const { &[#(#thunk_refs),*] }
             }
+            #extra
         }
     }
 }
@@ -747,6 +771,8 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
     });
     let section = if is_commands {
         "commands"
+    } else if args.builders {
+        "builders"
     } else if args.model {
         "model_methods"
     } else {
@@ -777,6 +803,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
     let mut fns = Vec::new();
     let mut thunks = Vec::new();
     let mut panic_errors: Option<Error> = None;
+    let mut ctor: Option<(TokenStream, (Ident, TokenStream))> = None;
     // Constants come first in callable order.
     for impl_item in &mut item.items {
         if let ImplItem::Const(c) = impl_item {
@@ -834,6 +861,27 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
                     _ => READ,
                 };
             }
+            if args.builders {
+                let ret = &c.ret;
+                let returns_self = quote!(#ret).to_string() == quote!(#self_ty).to_string();
+                if c.recv == Recv::None && returns_self && c.name == "new" {
+                    let params = c
+                        .params
+                        .iter()
+                        .map(|(n, t)| {
+                            let tr = ty_ref(t)?;
+                            Ok(quote!(#p::ParamDesc { name: #n, ty: #tr }))
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    let body = thunk_body(&c, &target, Some(&self_ty))?;
+                    ctor = Some((quote!(&[#(#params),*]), (format_ident!("__new"), body)));
+                    continue;
+                }
+                if c.recv != Recv::Value || !returns_self {
+                    // Only `new` and `self -> Self` builders belong here.
+                    continue;
+                }
+            }
             fns.push(fn_desc(&c)?);
             let body = thunk_body(&c, &target, Some(&self_ty))?;
             thunks.push((format_ident!("__fn_{}", f.sig.ident), body));
@@ -854,7 +902,25 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
         }
         None => quote!(None),
     };
-    let frag = if is_commands || args.model {
+    let frag = if args.builders {
+        let Some((ctor_params, ctor_thunk)) = ctor else {
+            return Err(Error::new(
+                self_ty.span(),
+                "a `#[native(builders)]` impl provides the component constructor `pub fn new(..) -> Self`",
+            ));
+        };
+        thunks.insert(0, ctor_thunk);
+        fragment(
+            &marker,
+            &generics,
+            quote!(#p::__private::BuildersDesc),
+            quote!(#p::__private::BuildersDesc {
+                ctor: #ctor_params,
+                builders: &[#(#fns),*],
+            }),
+            thunks,
+        )
+    } else if is_commands || args.model {
         fragment(
             &marker,
             &generics,
@@ -1295,7 +1361,7 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         out.extend(resource_fragment(ident, &args)?);
     }
     if args.event {
-        out.extend(event_fragment(ident, &name)?);
+        out.extend(event_fragment(ident, &name, &args)?);
     }
     if args.widget {
         out.extend(widget_fragment(ident, &name, &args, &fields)?);
@@ -1428,32 +1494,25 @@ fn resource_fragment(ident: &Ident, args: &Args) -> Result<TokenStream> {
     ))
 }
 
-fn event_fragment(ident: &Ident, name: &str) -> Result<TokenStream> {
+fn event_fragment(ident: &Ident, name: &str, args: &Args) -> Result<TokenStream> {
     let p = p();
     let marker = format_ident!("__native_event_{}", ident);
-    Ok(fragment(
-        &marker,
-        &syn::Generics::default(),
-        quote!(#p::EventDesc),
-        quote!(#p::EventDesc {
-            name: #name,
-            payload: <#ident as #p::ApiType>::TY,
-            route: #p::__private::EventRouteKind::Notification,
-            options: &[],
-        }),
-        vec![
-            (
-                format_ident!("__payload"),
-                quote! {
-                    #p::__check_slots::<__A>(0, __args.len())?;
-                    #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
-                    let __v: #ident = __A::event(__cx)?
-                        .downcast_ref::<#ident>()
-                        .cloned()
-                        .ok_or_else(|| __A::trap(#p::NativeTrap::InvalidHandle))?;
-                    <#ident as #p::ApiValue>::write::<__A>(__v, __cx, __out)
-                },
-            ),
+    let emittable = !args.no_emit;
+    let event = quote!(<#ident as #p::__private::Event>);
+    let mut thunks = vec![(
+        format_ident!("__payload"),
+        quote! {
+            #p::__check_slots::<__A>(0, __args.len())?;
+            #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
+            let __v: #ident = __A::event(__cx)?
+                .downcast_ref::<#ident>()
+                .cloned()
+                .ok_or_else(|| __A::trap(#p::NativeTrap::InvalidHandle))?;
+            <#ident as #p::ApiValue>::write::<__A>(__v, __cx, __out)
+        },
+    )];
+    if emittable {
+        thunks.push(
             (
                 format_ident!("__emit"),
                 quote! {
@@ -1465,7 +1524,21 @@ fn event_fragment(ident: &Ident, name: &str) -> Result<TokenStream> {
                     Ok(())
                 },
             ),
-        ],
+        );
+    }
+    Ok(fragment(
+        &marker,
+        &syn::Generics::default(),
+        quote!(#p::EventDesc),
+        quote!(#p::EventDesc {
+            name: #name,
+            payload: <#ident as #p::ApiType>::TY,
+            route: <#event::Route as #p::ApiRoute>::KIND,
+            result: <#event::Route as #p::ApiRoute>::RESULT,
+            options: <#event::Options as #p::ApiEventOptions>::PARAMS,
+            emittable: #emittable,
+        }),
+        thunks,
     ))
 }
 
@@ -1573,10 +1646,10 @@ fn component_fragment(
     fields: &[(String, Type, TokenStream, bool)],
 ) -> Result<TokenStream> {
     let p = p();
-    if fields.iter().any(|f| !f.3) {
+    if !args.builders && fields.iter().any(|f| !f.3) {
         return Err(Error::new(
             ident.span(),
-            "an exported component constructs from all of its fields, so every field must be `pub`",
+            "an exported component without `builders` constructs from all of its fields, so every field must be `pub`",
         ));
     }
     let kind = if args.enchant {
@@ -1584,24 +1657,41 @@ fn component_fragment(
     } else {
         quote!(Component)
     };
-    let mut params = Vec::new();
-    let mut decode = Vec::new();
-    let mut slots = vec![quote!(0usize)];
-    let mut inits = Vec::new();
-    for (fname, ty, access, _) in fields {
-        let tr = ty_ref(ty)?;
-        params.push(quote!(#p::ParamDesc { name: #fname, ty: #tr }));
-        slots.push(quote!(<#ty as #p::ApiType>::SLOTS));
-        let var = format_ident!("__f_{}", fname);
-        decode.push(quote! {
-            let #var: #ty = <#ty as #p::ApiValue>::read::<__A>(
-                __cx, &__args[__at..__at + <#ty as #p::ApiType>::SLOTS], __at)?;
-            __at += <#ty as #p::ApiType>::SLOTS;
-        });
-        inits.push(quote!(#access: #var));
-    }
-    let thunks = vec![
+    let id_ref = args.id_ref;
+    let before_props = args.before_props;
+    let mut thunks = Vec::new();
+    let (params, builders, extra) = if args.builders {
+        let b = format_ident!("__native_builders_{}", ident);
         (
+            quote!(<#b as #p::NativeFragment>::DESC.ctor),
+            quote!(<#b as #p::NativeFragment>::DESC.builders),
+            quote! {
+                fn push_thunks<__A: #p::NativeAbi>(
+                    out: &mut ::mirui::__alloc::vec::Vec<#p::Thunk<__A>>,
+                ) {
+                    <#b as #p::NativeFragment>::push_thunks::<__A>(out);
+                    out.extend_from_slice(Self::thunks::<__A>());
+                }
+            },
+        )
+    } else {
+        let mut params = Vec::new();
+        let mut decode = Vec::new();
+        let mut slots = vec![quote!(0usize)];
+        let mut inits = Vec::new();
+        for (fname, ty, access, _) in fields {
+            let tr = ty_ref(ty)?;
+            params.push(quote!(#p::ParamDesc { name: #fname, ty: #tr }));
+            slots.push(quote!(<#ty as #p::ApiType>::SLOTS));
+            let var = format_ident!("__f_{}", fname);
+            decode.push(quote! {
+                let #var: #ty = <#ty as #p::ApiValue>::read::<__A>(
+                    __cx, &__args[__at..__at + <#ty as #p::ApiType>::SLOTS], __at)?;
+                __at += <#ty as #p::ApiType>::SLOTS;
+            });
+            inits.push(quote!(#access: #var));
+        }
+        thunks.push((
             format_ident!("__new"),
             quote! {
                 #p::__check_slots::<__A>(#(#slots)+*, __args.len())?;
@@ -1611,43 +1701,45 @@ fn component_fragment(
                 #(#decode)*
                 <#ident as #p::ApiValue>::write::<__A>(#ident { #(#inits),* }, __cx, __out)
             },
-        ),
-        (
-            format_ident!("__insert"),
-            quote! {
-                #p::__check_slots::<__A>(1 + <#ident as #p::ApiType>::SLOTS, __args.len())?;
-                #p::__check_slots::<__A>(0, __out.len())?;
-                let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
-                let __v = <#ident as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
-                __A::commands(__cx)?.insert(__e, __v);
-                Ok(())
-            },
-        ),
-        (
-            format_ident!("__remove"),
-            quote! {
-                #p::__check_slots::<__A>(1, __args.len())?;
-                #p::__check_slots::<__A>(0, __out.len())?;
-                let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
-                __A::commands(__cx)?.remove::<#ident>(__e);
-                Ok(())
-            },
-        ),
-    ];
+        ));
+        (quote!(&[#(#params),*]), quote!(&[]), TokenStream::new())
+    };
+    thunks.push((
+        format_ident!("__insert"),
+        quote! {
+            #p::__check_slots::<__A>(1 + <#ident as #p::ApiType>::SLOTS, __args.len())?;
+            #p::__check_slots::<__A>(0, __out.len())?;
+            let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
+            let __v = <#ident as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
+            __A::commands(__cx)?.insert(__e, __v);
+            Ok(())
+        },
+    ));
+    thunks.push((
+        format_ident!("__remove"),
+        quote! {
+            #p::__check_slots::<__A>(1, __args.len())?;
+            #p::__check_slots::<__A>(0, __out.len())?;
+            let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
+            __A::commands(__cx)?.remove::<#ident>(__e);
+            Ok(())
+        },
+    ));
     let marker = format_ident!("__native_component_{}", ident);
-    Ok(fragment(
+    Ok(fragment_with(
         &marker,
         &syn::Generics::default(),
         quote!(#p::ComponentDesc),
         quote!(#p::ComponentDesc {
             name: #name,
             kind: #p::ComponentKind::#kind,
-            params: &[#(#params),*],
-            builders: &[],
-            supports_id_ref: false,
-            run_before_props: false,
+            params: #params,
+            builders: #builders,
+            supports_id_ref: #id_ref,
+            run_before_props: #before_props,
         }),
         thunks,
+        extra,
     ))
 }
 
@@ -1885,7 +1977,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                     }
                     fn thunks<__A: #p::NativeAbi>() -> ::mirui::__alloc::vec::Vec<#p::Thunk<__A>> {
                         let mut out = ::mirui::__alloc::vec::Vec::new();
-                        #(out.extend_from_slice(<#order as #p::NativeFragment>::thunks::<__A>());)*
+                        #(<#order as #p::NativeFragment>::push_thunks::<__A>(&mut out);)*
                         out
                     }
                 }

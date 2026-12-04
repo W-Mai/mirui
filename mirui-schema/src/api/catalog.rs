@@ -89,10 +89,10 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
             .chain(r.writable.then_some(CallableRef::ResourceSet(r)))
     });
     let commands = d.commands.iter().map(CallableRef::Command);
-    let events = d
-        .events
-        .iter()
-        .flat_map(|e| [CallableRef::EventPayload(e), CallableRef::EventEmit(e)]);
+    let events = d.events.iter().flat_map(|e| {
+        core::iter::once(CallableRef::EventPayload(e))
+            .chain(e.emittable.then_some(CallableRef::EventEmit(e)))
+    });
     let widgets = d.widgets.iter().flat_map(|widget| {
         core::iter::once(CallableRef::WidgetSpawn(widget)).chain(
             widget

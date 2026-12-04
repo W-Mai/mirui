@@ -1,5 +1,4 @@
 use mirui_schema::api::*;
-use mirui_schema::event::EventRouteKind;
 use mirui_schema::widget::DefaultDirection;
 
 const POINT: TyRef = TyRef::Named(TypePath::new("demo", "Point"));
@@ -49,8 +48,13 @@ const DESC: ApiDescription = ApiDescription {
     events: &[EventDesc {
         name: "Moved",
         payload: POINT,
-        route: EventRouteKind::Notification,
-        options: &[],
+        route: RouteKind::Bubble,
+        result: TyRef::Bool,
+        options: &[ParamDesc {
+            name: "count",
+            ty: TyRef::U32,
+        }],
+        emittable: false,
     }],
     widgets: &[WidgetDesc {
         name: "Dot",
@@ -76,7 +80,8 @@ fn callable_ids_follow_section_order() {
         .callables()
         .map(|(id, c)| (id, core::mem::discriminant(&c)))
         .collect();
-    assert_eq!(ids.len(), 8);
+    // The event is host-emitted, so it has a payload reader and no emit.
+    assert_eq!(ids.len(), 7);
     let catalog = SliceCatalog(&[&DESC]);
     assert_eq!(
         catalog.find_const("demo", "Point", "ORIGIN").unwrap().id,
@@ -88,9 +93,9 @@ fn callable_ids_follow_section_order() {
     );
     assert_eq!(catalog.find_resource("demo", "Point").unwrap().id, Some(2));
     assert_eq!(catalog.find_event("demo", "Moved").unwrap().id, Some(4));
-    assert_eq!(catalog.find_widget("demo", "Dot").unwrap().id, Some(6));
+    assert_eq!(catalog.find_widget("demo", "Dot").unwrap().id, Some(5));
     assert!(matches!(
-        catalog.callable("demo", 7),
+        catalog.callable("demo", 6),
         Some(CallableRef::PropApply { .. })
     ));
 }

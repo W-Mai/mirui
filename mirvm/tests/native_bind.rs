@@ -17,7 +17,9 @@ mod ext_a {
     use mirui::__macro_support::DeferredCommands;
     use mirui::ecs::{CommandCommitError, DeferredOperation};
     use mirui::ecs::{Component, Entity, World};
-    use mirui::input::event::contract::{EntityNotification, EntitySource, Event};
+    use mirui::input::event::contract::{
+        EntityBubble, EntityNotification, EntitySource, Event, EventOptions,
+    };
     use mirui::native;
     use mirui::types::{Color, Fixed};
 
@@ -133,6 +135,75 @@ mod ext_a {
         type Options = ();
     }
 
+    /// Consumable, host-emitted event with installation options.
+    #[native(namespace = "ext_a", event, no_emit)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Poked {
+        pub strength: i32,
+    }
+
+    #[derive(Clone, Copy)]
+    pub struct PokeOptions {
+        pub min: u32,
+    }
+
+    impl EventOptions for PokeOptions {
+        type Arguments = (u32,);
+        type Error = ();
+        const DEFAULT: Self = Self { min: 0 };
+        fn from_arguments((min,): (u32,)) -> Result<Self, ()> {
+            Ok(Self { min })
+        }
+    }
+
+    impl mirui::api::ApiEventOptions for PokeOptions {
+        const PARAMS: &'static [mirui::api::ParamDesc] = &[mirui::api::ParamDesc {
+            name: "min",
+            ty: mirui::api::TyRef::U32,
+        }];
+    }
+
+    impl Event for Poked {
+        type Route = EntityBubble;
+        type Source = EntitySource;
+        type Options = PokeOptions;
+    }
+
+    /// Component built through a constructor and builder methods.
+    #[native(
+        namespace = "ext_a",
+        component,
+        enchant,
+        builders,
+        id_ref,
+        before_props
+    )]
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Trail {
+        target: Entity,
+        fade: Fixed,
+    }
+
+    impl Component for Trail {}
+
+    #[native(builders)]
+    impl Trail {
+        pub fn new(target: Entity) -> Self {
+            Self {
+                target,
+                fade: Fixed::ONE,
+            }
+        }
+
+        pub fn with_fade(self, fade: Fixed) -> Self {
+            Self { fade, ..self }
+        }
+
+        pub fn fade(&self) -> Fixed {
+            self.fade
+        }
+    }
+
     #[native(namespace = "ext_a", widget, direction = "column", events(Pinged))]
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Gauge {
@@ -186,14 +257,14 @@ mod ext_a {
         pub ExtA;
         namespace = "ext_a";
         version = 1;
-        types: [Vec2, Shape, Score, Pinged, Gauge, Speed, Counter];
+        types: [Vec2, Shape, Score, Pinged, Poked, Gauge, Speed, Trail, Counter];
         impls: [Vec2, Add_for_Vec2, Shape, mirui::core::bounded_vec::BoundedVec<i32, 3>];
         fns: [dot, score_value, read_sensor, greet];
         resources: [Score];
         commands: [ScoreCommands_for_DeferredCommands];
-        events: [Pinged];
+        events: [Pinged, Poked];
         widgets: [Gauge];
-        components: [Speed];
+        components: [Speed, Trail];
         models: [Counter];
         composes: [badge];
     }
@@ -880,4 +951,66 @@ fn checked_preconditions_trap_instead_of_panicking() {
     assert_eq!(fail(find("swap_remove"), &at(5), 5), Trap::OutOfBounds);
     let insert = [two[0], two[1], two[2], two[3], Val::u32(3), Val::i32(9)];
     assert_eq!(fail(find("insert"), &insert, 6), Trap::OutOfBounds);
+}
+
+#[test]
+fn event_routes_options_and_component_builders() {
+    use mirui::api::{RouteKind, TyRef};
+    let r = registry();
+    let pinged = r.find_event("ext_a", "Pinged").unwrap();
+    assert_eq!(pinged.item.route, RouteKind::Notification);
+    assert_eq!(pinged.item.result, TyRef::Unit);
+    assert!(pinged.item.emittable);
+    let poked = r.find_event("ext_a", "Poked").unwrap();
+    assert_eq!(poked.item.route, RouteKind::Bubble);
+    assert_eq!(poked.item.result, TyRef::Bool);
+    assert!(!poked.item.emittable);
+    assert_eq!(poked.item.options.len(), 1);
+    assert_eq!(poked.item.options[0].name, "min");
+    let options: ext_a::PokeOptions =
+        mirui::input::event::contract::EventOptions::from_arguments((3,)).unwrap();
+    assert_eq!(options.min, 3);
+    // A host-emitted event has only its payload reader.
+    assert!(matches!(
+        r.callable("ext_a", poked.id.unwrap() + 1),
+        Some(CallableRef::WidgetSpawn(_))
+    ));
+
+    let trail = r.find_component("ext_a", "Trail").unwrap();
+    assert_eq!(trail.item.params.len(), 1);
+    assert_eq!(trail.item.params[0].name, "target");
+    assert_eq!(trail.item.builders.len(), 1);
+    assert_eq!(trail.item.builders[0].name, "with_fade");
+    assert!(trail.item.supports_id_ref && trail.item.run_before_props);
+    let id = trail.id.unwrap();
+    let mut world = World::new();
+    let target = world.spawn_empty();
+    let host = world.spawn_empty();
+    let mut built = [Val::UNIT; 2];
+    r.call(
+        link(&r, "ext_a", id),
+        &mut NativeCx::pure(),
+        &[Val::from_entity(target)],
+        &mut built,
+    )
+    .unwrap();
+    let mut faded = [Val::UNIT; 2];
+    r.call(
+        link(&r, "ext_a", id + 1),
+        &mut NativeCx::pure(),
+        &[built[0], built[1], Val::fixed(Fixed::HALF)],
+        &mut faded,
+    )
+    .unwrap();
+    let insert = link(&r, "ext_a", id + 2);
+    mirui::api::__private::run_with_commands(&mut world, |world, commands| {
+        let mut cx = NativeCx::new(world, Caps::ALL).with_commands(commands);
+        let args = [Val::from_entity(host), faded[0], faded[1]];
+        r.call(insert, &mut cx, &args, &mut []).unwrap();
+    })
+    .unwrap();
+    assert_eq!(
+        world.get::<ext_a::Trail>(host).map(ext_a::Trail::fade),
+        Some(Fixed::HALF)
+    );
 }

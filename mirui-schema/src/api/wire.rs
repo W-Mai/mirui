@@ -12,9 +12,8 @@ use alloc::vec::Vec;
 use super::{
     ApiDescription, Caps, ChildRule, ComponentDesc, ComponentKind, ComposeDesc, ConstDesc, Derives,
     EventDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ParamDesc, PropDesc, Receiver, ResourceDesc,
-    Shape, TyRef, TypeDesc, TypeKind, TypePath, VariantDesc, WidgetDesc,
+    RouteKind, Shape, TyRef, TypeDesc, TypeKind, TypePath, VariantDesc, WidgetDesc,
 };
-use crate::event::EventRouteKind;
 use crate::widget::DefaultDirection;
 
 const MAGIC: &[u8; 8] = b"MIRUIAPI";
@@ -236,7 +235,9 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
         w.str(e.name);
         w.ty(&e.payload);
         w.u8(e.route as u8);
+        w.ty(&e.result);
         w.params(e.options);
+        w.bool(e.emittable);
     });
     w.list(d.widgets, |w, x| {
         w.str(x.name);
@@ -536,12 +537,13 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
             Ok(EventDesc {
                 name: r.str()?,
                 payload: r.ty()?,
-                route: match r.u8()? {
-                    0 => EventRouteKind::Notification,
-                    1 => EventRouteKind::WidgetConstruction,
-                    tag => return Err(WireError::BadTag { what: "route", tag }),
+                route: {
+                    let tag = r.u8()?;
+                    RouteKind::from_u8(tag).ok_or(WireError::BadTag { what: "route", tag })?
                 },
+                result: r.ty()?,
                 options: r.params()?,
+                emittable: r.bool()?,
             })
         })?,
         widgets: r.list(|r| {
