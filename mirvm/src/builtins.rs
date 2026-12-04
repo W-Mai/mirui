@@ -833,30 +833,38 @@ fn bind_value_changed(
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
     mark_interactive(world, entity);
-    if !world.has::<Slider>(entity) {
-        return Err(VmError::TypeMismatch);
-    }
-    let cb = Slider::ValueChanged.__bind_world_commands::<NodeContext, _>(
-        "mirvm::Slider::ValueChanged",
-        event_command_capacity(bind),
-        move |world, event, target, commands| {
-            invoke_event_fn(
-                world,
-                target,
-                bind,
-                [
-                    Val::fixed(event.new),
-                    Val::fixed(event.old),
-                    Val::UNIT,
-                    Val::UNIT,
-                ],
-                None,
-                commands,
+    macro_rules! bind_source {
+        ($widget:ident, $name:literal) => {{
+            let cb = $widget::ValueChanged.__bind_world_commands::<NodeContext, _>(
+                $name,
+                event_command_capacity(bind),
+                move |world, event, target, commands| {
+                    invoke_event_fn(
+                        world,
+                        target,
+                        bind,
+                        [
+                            Val::fixed(event.new),
+                            Val::fixed(event.old),
+                            Val::UNIT,
+                            Val::UNIT,
+                        ],
+                        None,
+                        commands,
+                    );
+                },
             );
-        },
-    );
-    install_entity_event(world, entity, Slider::ValueChanged, cb);
-    Ok(())
+            install_entity_event(world, entity, $widget::ValueChanged, cb);
+            Ok(())
+        }};
+    }
+    if world.has::<Slider>(entity) {
+        bind_source!(Slider, "mirvm::Slider::ValueChanged")
+    } else if world.has::<ProgressBar>(entity) {
+        bind_source!(ProgressBar, "mirvm::ProgressBar::ValueChanged")
+    } else {
+        Err(VmError::TypeMismatch)
+    }
 }
 
 fn bind_toggled(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<(), VmError> {
