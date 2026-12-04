@@ -33,6 +33,7 @@
 //! result slots, followed by its return value.
 
 mod abi;
+mod fmt;
 mod impls;
 mod manifest;
 mod route;
@@ -71,6 +72,7 @@ pub fn write_description_file<N: NativeApi>(
 
 #[doc(hidden)]
 pub mod __private {
+    pub use super::fmt::{FmtValue, format_spec};
     pub use crate::__macro_support::DeferredCommands;
     pub use crate::ecs::{Entity, World};
     pub use crate::input::event::contract::Event;

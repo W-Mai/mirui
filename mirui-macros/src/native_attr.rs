@@ -1603,16 +1603,14 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
     })
 }
 
-/// `Debug` / `Display` as `fmt(&self, alternate: bool) -> String`: the
-/// native `fmt` impl renders `{:?}` / `{}` (`{:#?}` / `{:#}` when
-/// `alternate`), so formatting matches native output exactly.
+/// `Debug` / `Display` as `fmt(&self, fill: char, flags: u32, width: u32,
+/// precision: u32) -> String`, the placeholder options of the language
+/// `fmt::<ty>` intrinsics: the native impl renders the value with exactly
+/// those options (see `api::fmt`).
 fn fmt_impl(self_ty: &Type, trait_name: &str) -> Result<(TokenStream, (Ident, TokenStream))> {
     let p = p();
     let self_tr = ty_ref(self_ty)?;
-    let (plain, alt) = match trait_name {
-        "Debug" => ("{:?}", "{:#?}"),
-        _ => ("{}", "{:#}"),
-    };
+    let variant = format_ident!("{}", trait_name);
     let desc = quote!(#p::ImplDesc {
         self_ty: #self_tr,
         trait_name: Some(#trait_name),
@@ -1620,7 +1618,12 @@ fn fmt_impl(self_ty: &Type, trait_name: &str) -> Result<(TokenStream, (Ident, To
         fns: &[#p::FnDesc {
             name: "fmt",
             receiver: #p::Receiver::Ref,
-            params: &[#p::ParamDesc { name: "alternate", ty: <bool as #p::ApiType>::TY }],
+            params: &[
+                #p::ParamDesc { name: "fill", ty: <char as #p::ApiType>::TY },
+                #p::ParamDesc { name: "flags", ty: <u32 as #p::ApiType>::TY },
+                #p::ParamDesc { name: "width", ty: <u32 as #p::ApiType>::TY },
+                #p::ParamDesc { name: "precision", ty: <u32 as #p::ApiType>::TY },
+            ],
             ret: <::mirui::__alloc::string::String as #p::ApiType>::TY,
             caps: #p::Caps::PURE,
             is_const: false,
@@ -1628,15 +1631,21 @@ fn fmt_impl(self_ty: &Type, trait_name: &str) -> Result<(TokenStream, (Ident, To
     });
     let body = quote! {
         const __S: usize = <#self_ty as #p::ApiType>::SLOTS;
-        #p::__check_slots::<__A>(__S + 1, __args.len())?;
+        #p::__check_slots::<__A>(__S + 4, __args.len())?;
         #p::__check_slots::<__A>(1, __out.len())?;
         let __v = <#self_ty as #p::ApiValue>::read::<__A>(__cx, &__args[..__S], 0)?;
-        let __alt = <bool as #p::ApiValue>::read::<__A>(__cx, &__args[__S..__S + 1], __S)?;
-        let __s = if __alt {
-            ::mirui::__alloc::format!(#alt, __v)
-        } else {
-            ::mirui::__alloc::format!(#plain, __v)
-        };
+        let __fill = <char as #p::ApiValue>::read::<__A>(__cx, &__args[__S..], __S)?;
+        let __flags = <u32 as #p::ApiValue>::read::<__A>(__cx, &__args[__S + 1..], __S + 1)?;
+        let __width = <u32 as #p::ApiValue>::read::<__A>(__cx, &__args[__S + 2..], __S + 2)?;
+        let __prec = <u32 as #p::ApiValue>::read::<__A>(__cx, &__args[__S + 3..], __S + 3)?;
+        let __s = #p::__private::format_spec(
+            #p::__private::FmtValue::#variant(&__v),
+            __fill,
+            __flags,
+            __width,
+            __prec,
+        )
+        .ok_or_else(|| __A::trap(#p::NativeTrap::BadSlot(__S + 1)))?;
         <::mirui::__alloc::string::String as #p::ApiValue>::write::<__A>(__s, __cx, __out)
     };
     Ok((desc, (format_ident!("__{}_fmt", trait_name), body)))

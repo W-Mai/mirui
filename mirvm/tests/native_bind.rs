@@ -891,24 +891,62 @@ fn debug_and_display_format_through_the_native_impls() {
         r.call(index, &mut cx, args, &mut out).unwrap();
         out[0]
     };
+    // Placeholder options as the language `fmt::<ty>` intrinsics take them.
+    const NONE: u32 = u32::MAX;
+    const RIGHT: u32 = 3;
+    const CENTER: u32 = 2;
+    const ALT: u32 = 1 << 3;
+    const DEBUG: u32 = 1 << 5;
+    let spec = |fill: char, flags: u32, width: u32, precision: u32| {
+        [
+            Val::u32(fill as u32),
+            Val::u32(flags),
+            Val::u32(width),
+            Val::u32(precision),
+        ]
+    };
     let x = Fixed::from_ratio(5, 2);
-    let debug = fmt(
-        trait_method(&r, "mirui", "Fixed", "Debug", "fmt"),
-        &[Val::fixed(x), Val::bool(false)],
+    let debug = trait_method(&r, "mirui", "Fixed", "Debug", "fmt");
+    let display = trait_method(&r, "mirui", "Fixed", "Display", "fmt");
+    let d0 = fmt(
+        debug,
+        &[&[Val::fixed(x)][..], &spec(' ', DEBUG, NONE, NONE)].concat(),
     );
-    let display = fmt(
-        trait_method(&r, "mirui", "Fixed", "Display", "fmt"),
-        &[Val::fixed(x), Val::bool(false)],
+    let d1 = fmt(
+        display,
+        &[&[Val::fixed(x)][..], &spec(' ', 0, NONE, NONE)].concat(),
     );
-    // Derived `Debug` on an extension type, plain and alternate.
+    let d2 = fmt(
+        display,
+        &[&[Val::fixed(x)][..], &spec('*', RIGHT, 8, 2)].concat(),
+    );
+    // Derived `Debug` on an extension type: the options reach every field.
     let v = ext_a::Vec2::new(2, -5);
     let vec_debug = trait_method(&r, "ext_a", "Vec2", "Debug", "fmt");
-    let plain = fmt(vec_debug, &[Val::i32(2), Val::i32(-5), Val::bool(false)]);
-    let pretty = fmt(vec_debug, &[Val::i32(2), Val::i32(-5), Val::bool(true)]);
-    assert_eq!(strings.read(debug).unwrap(), format!("{x:?}"));
-    assert_eq!(strings.read(display).unwrap(), format!("{x}"));
+    let vs = [Val::i32(2), Val::i32(-5)];
+    let plain = fmt(
+        vec_debug,
+        &[&vs[..], &spec(' ', DEBUG, NONE, NONE)].concat(),
+    );
+    let pretty = fmt(
+        vec_debug,
+        &[&vs[..], &spec(' ', DEBUG | ALT, NONE, NONE)].concat(),
+    );
+    let padded = fmt(
+        vec_debug,
+        &[&vs[..], &spec('.', DEBUG | CENTER, 4, NONE)].concat(),
+    );
+    assert_eq!(strings.read(d0).unwrap(), format!("{x:?}"));
+    assert_eq!(strings.read(d1).unwrap(), format!("{x}"));
+    assert_eq!(strings.read(d2).unwrap(), format!("{x:*>8.2}"));
     assert_eq!(strings.read(plain).unwrap(), format!("{v:?}"));
     assert_eq!(strings.read(pretty).unwrap(), format!("{v:#?}"));
+    assert_eq!(strings.read(padded).unwrap(), format!("{v:.^4?}"));
+    // A Display kind on the Debug impl is not a native placeholder.
+    let mut out = [Val::UNIT];
+    let mut cx = NativeCx::pure().with_strings(&mut strings);
+    let args = [&vs[..], &spec(' ', 0, NONE, NONE)].concat();
+    assert!(r.call(vec_debug, &mut cx, &args, &mut out).is_err());
 }
 
 #[test]
