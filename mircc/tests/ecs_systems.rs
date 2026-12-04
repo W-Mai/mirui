@@ -63,7 +63,9 @@ fn tick(
     q: query!(Entity, mut Speed, mut TransformState, optional UserState; with Mark; with HitTarget; without Hidden;),
     c: commands!(), dt: res!(DeltaTimeMs), out: query!(mut Out)
 ) {
-    for (e, mut speed, tr, opt) in &mut q {
+    let mut matched = 0u32;
+    for (e, mut speed, tr, opt) in q {
+        matched += 1;
         if let Some(_user) = opt { c.insert(e, UserState::Errored); }
         speed.0 += Fixed::from_int(dt.0 as i32);
         tr.tx += Fixed::ONE;
@@ -72,7 +74,7 @@ fn tick(
         c.insert(e, Mark);
         c.insert(e, HitTarget);
     }
-    for o in out.iter_mut() { o.count = q.len(); }
+    for o in out { o.count = matched; }
 }
 
 #[compose(export)]
@@ -85,16 +87,16 @@ fn probe(target: prop!(Entity)) {
 
 #[system]
 fn style(q: query!(mut Style; with Mark; without Hidden;), rects: query!(ComputedRect), out: query!(mut Out)) {
-    for s in q.iter_mut() {
+    for s in q {
         s.layout.left = Dimension::Px(Fixed::from_int(2));
         s.layout.row_gap = 1;
         s.layout.direction = FlexDirection::Column;
         s.border_width += Fixed::ONE;
         s.bg_color = Some(Color::rgb(255, 0, 0));
     }
-    for rect in rects.iter() {
+    for rect in rects {
         if rect.0.w > Fixed::ZERO {
-            for o in out.iter_mut() { o.value = rect.0.w; }
+            for o in out { o.value = rect.0.w; }
             return;
         }
     }
@@ -104,23 +106,24 @@ fn style(q: query!(mut Style; with Mark; without Hidden;), rects: query!(Compute
 fn access(focus: res!(FocusState), q: query!(Entity, mut Speed; without Hidden;), out: query!(mut Out)) {
     let mut seen = Fixed::ZERO;
     if let Some(e) = focus.focused {
-        if let Some((_, speed)) = q.get_mut(e) {
+        if let Some((_, speed)) = q.get(e) {
             speed.0 += Fixed::ONE;
         }
         if let Some((_, speed)) = q.get(e) { seen = speed.0; }
     }
-    for o in out.iter_mut() { o.value = seen; }
+    for o in out { o.value = seen; }
 }
 
 #[system]
-fn cursor(q: query!(Entity, Speed), out: query!(mut Out)) {
+fn cursor(q: query!(Entity, Speed), all: query!(Speed), out: query!(mut Out)) {
     let mut count = 0u32;
-    for (_, &_) in q.iter() {
+    for (_, &_) in q {
         count += 1;
         if count == 1 { continue; }
         break;
     }
-    for o in out.iter_mut() { o.count = count + q.len(); }
+    for _ in all { count += 1; }
+    for o in out { o.count = count; }
 }
 
 #[event]
@@ -128,7 +131,7 @@ fn resources(e: entity!(), dt: res!(DeltaTimeMs), root: res!(WidgetRoot),
     motion: res!(MotionPolicy), focus: res!(FocusState), out: query!(mut Out)) {
     let mut seen = 0u32;
     if root.0 != e && focus.focused == e && motion == MotionPolicy::Reduced { seen = dt.0; }
-    for o in out.iter_mut() { o.count = seen; }
+    for o in out { o.count = seen; }
 }
 
 #[system]
@@ -138,24 +141,24 @@ fn builtins(
     interaction: query!(InteractionState),
     out: query!(mut Out),
 ) {
-    for fx in effects.iter_mut() { fx.opacity = 100; fx.scale += Fixed::ONE; }
-    for t in text.iter_mut() { t.set_content("updated"); }
+    for fx in effects { fx.opacity = 100; fx.scale += Fixed::ONE; }
+    for t in text { t.set_content("updated"); }
     let mut hovered = false;
     for state in interaction { if state == InteractionState::Hovered { hovered = true; } }
-    for o in out.iter_mut() { o.flag = hovered; }
+    for o in out { o.flag = hovered; }
 }
 
 #[system]
 fn optional(focus: res!(optional FocusState), out: query!(mut Out)) {
     let mut unfocused = false;
     if let Some(value) = focus { unfocused = value.focused.is_none(); }
-    for o in out.iter_mut() { o.flag = unfocused; }
+    for o in out { o.flag = unfocused; }
 }
 
 #[system]
 fn copy(focus: res!(FocusState), targets: query!(Entity; with Copied;), q: query!(Text), c: commands!()) {
     if let Some(src) = focus.focused {
-        for (e,) in targets.iter() {
+        for (e,) in targets {
             if let Some(t) = q.get(src) {
                 c.insert(e, Text::new(t.resolve(None).into_owned()));
             }
@@ -197,30 +200,35 @@ fn trap(focus: res!(FocusState), others: query!(Entity; with Doomed;), dt: res!(
     if let Some(e) = focus.focused {
         c.insert(e, Hidden);
         c.remove::<Spin>(e);
-        for (other,) in others.iter() { c.despawn(other); }
+        for (other,) in others { c.despawn(other); }
         let result = 1u32 / dt.0;
-        for o in out.iter_mut() { o.count = result; }
+        for o in out { o.count = result; }
     }
 }
 
 #[system]
 fn update_local(q: query!(mut Big, mut Spin), out: query!(mut Out)) {
-    for (big, spin) in q.iter_mut() {
+    for (big, spin) in q {
         big.4 += 1;
         spin.active = false;
-        for o in out.iter_mut() { o.number = big.4; }
+        for o in out { o.number = big.4; }
         return;
     }
 }
 
 #[system]
 fn count_style(q: query!(Style), out: query!(mut Out)) {
-    for o in out.iter_mut() { o.count = q.len(); }
+    for o in out {
+        o.count = 0;
+        for _ in q { o.count += 1; }
+    }
 }
 
 #[system]
 fn empty(q: query!(Speed; with Hidden; without HitTarget;), out: query!(mut Out)) {
-    for o in out.iter_mut() { o.flag = q.is_empty(); }
+    let mut none = true;
+    for _ in q { none = false; }
+    for o in out { o.flag = none; }
 }
 "#;
 
@@ -524,11 +532,11 @@ fn rejects_conflicting_and_read_only_access() {
             "conflicting query access",
         ),
         (
-            "#[system] fn bad(a: query!(Style)) { for s in a.iter() { s.border_width = Fixed::ONE; } }",
+            "#[system] fn bad(a: query!(Style)) { for s in a { s.border_width = Fixed::ONE; } }",
             "immutable",
         ),
         (
-            "#[system] fn bad(a: query!(mut ComputedRect)) { for r in a.iter_mut() { r.0.x = Fixed::ONE; } }",
+            "#[system] fn bad(a: query!(mut ComputedRect)) { for r in a { r.0.x = Fixed::ONE; } }",
             "immutable",
         ),
         (

@@ -171,6 +171,24 @@ fn dynamic_only_spellings_report_their_position() {
     ));
     sources.push(document(empty, "pub fn count(&self) { self.doc.chars(); }"));
 
+    let query = |body: &str| {
+        format!(
+            "#[system] fn bad(q: query!(Entity, mut Style), e: res!(FocusState)) {{ {body} }}\n{}",
+            panel("    ui! { View () }")
+        )
+    };
+    for body in [
+        "if let Some(entity) = e.focused { if let Some(_) = q.get_mut(entity) {} }",
+        "for _ in q.iter() {}",
+        "for _ in q.iter_mut() {}",
+        "for _ in &q {}",
+        "for _ in &mut q {}",
+        "let _n = q.len();",
+        "let _empty = q.is_empty();",
+    ] {
+        sources.push(query(body));
+    }
+
     let mut failures = Vec::new();
     for source in &sources {
         match mircc::Compiler::new().compile_str(source) {

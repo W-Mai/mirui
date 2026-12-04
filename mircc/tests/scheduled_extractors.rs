@@ -327,7 +327,7 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
         }
         #[system(export)]
         fn update(q: query!(Entity, mut Spin), c: commands!(), dt: res!(DeltaTimeMs)) {
-            for (e, mut row) in q.iter_mut() {
+            for (e, mut row) in q {
                 row.speed += Fixed::from_int(dt.0 as i32);
                 c.insert(e, Mark);
             }
@@ -340,7 +340,7 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
         }
         #[system(export)]
         fn bump(q: query!(Entity, mut Spin), c: commands!()) {
-            for (e, mut row) in q.iter_mut() {
+            for (e, mut row) in q {
                 row.speed += Fixed::ONE;
                 c.insert(e, Mark);
             }

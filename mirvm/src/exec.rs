@@ -362,24 +362,6 @@ fn exec_function_inner(
                 });
                 frame.push(Val::bool(matches))?;
             }
-            Op::QueryMeasure => {
-                let mut cursor = QueryCursor {
-                    descriptor: usize::from(inst.imm),
-                    next: 0,
-                };
-                let mut count = 0;
-                while cursor.next(world, module_id, code, fuel)?.is_some() {
-                    count += 1;
-                    if inst.aux == 1 {
-                        break;
-                    }
-                }
-                frame.push(if inst.aux == 1 {
-                    Val::bool(count == 0)
-                } else {
-                    Val::u32(count)
-                })?;
-            }
             Op::HasComponent => {
                 let value = frame.pop()?;
                 let has = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {

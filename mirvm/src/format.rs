@@ -228,8 +228,7 @@ pub enum Op {
     CmdInsertLocalComp = 106, // imm: local component ID, aux: field count
     CmdRemoveComp = 107,      // imm: ID, aux: local component or enchant
     CmdDespawn = 108,
-    QueryTest = 109,    // imm: descriptor's QueryOpen PC, replaces Entity with Bool
-    QueryMeasure = 110, // imm: descriptor's QueryOpen PC, aux: count or emptiness
+    QueryTest = 109, // imm: descriptor's QueryOpen PC, replaces Entity with Bool
     Swap = 111,
     ReadSelfEntity = 112,
     EcsMissing = 113,
@@ -364,7 +363,6 @@ impl Op {
             107 => Some(Self::CmdRemoveComp),
             108 => Some(Self::CmdDespawn),
             109 => Some(Self::QueryTest),
-            110 => Some(Self::QueryMeasure),
             111 => Some(Self::Swap),
             112 => Some(Self::ReadSelfEntity),
             113 => Some(Self::EcsMissing),
@@ -2192,7 +2190,7 @@ fn op_stack_effect(inst: Inst) -> (u16, u16) {
         Op::CmdRemoveComp => (1, 0),
         Op::CmdDespawn => (1, 0),
         Op::QueryTest => (1, 1),
-        Op::QueryMeasure | Op::ReadSelfEntity => (0, 1),
+        Op::ReadSelfEntity => (0, 1),
         Op::Swap | Op::MotionAdvance => (2, 2),
         Op::MotionFromTransition => (3, 1),
         Op::MotionSetMode => (1, 1),
@@ -2902,7 +2900,6 @@ pub fn verify_module<'a>(
                 }
                 Op::QueryNext | Op::QueryClose => inst.aux < MAX_QUERY_CURSORS && inst.imm == 0,
                 Op::QueryTest => inst.aux == 0 && valid_descriptor(),
-                Op::QueryMeasure => inst.aux <= 1 && valid_descriptor(),
                 Op::HasComponent => inst.aux == 0 && valid_comp(inst.imm),
                 Op::BuiltinCompLoadField | Op::BuiltinCompStoreField => {
                     BuiltinCompId::from_wire(inst.imm)
@@ -2965,7 +2962,6 @@ pub fn verify_module<'a>(
                     | Op::QueryWith
                     | Op::QueryWithout
                     | Op::QueryTest
-                    | Op::QueryMeasure
                     | Op::HasComponent
                     | Op::BuiltinCompLoadField
                     | Op::BuiltinCompStoreField
@@ -5360,7 +5356,7 @@ mod local_component_format_tests {
             (1, Inst::new(Op::QueryWithout, 1, style)),
             (2, Inst::new(Op::QueryNext, 1, 0)),
             (4, Inst::op(Op::Nop)),
-            (2, Inst::new(Op::QueryMeasure, 0, 100)),
+            (2, Inst::new(Op::QueryTest, 0, 100)),
             (2, Inst::new(Op::BuiltinCompLoadField, 100, style)),
             (
                 2,

@@ -14,6 +14,7 @@ use mirvm::format::{
     Inst, Op, SystemDesc, TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
 };
 use mirvm::val::{Val, ValTag};
+use syn::spanned::Spanned;
 use syn::{Expr, ExprField, ExprForLoop, ExprMethodCall, GenericArgument, Pat, Type};
 
 use super::enchant::{ComponentShape, enchant_path, normalize, wrapped_call};
@@ -360,16 +361,23 @@ impl FnCompiler<'_> {
         &mut self,
         loop_expr: &ExprForLoop,
     ) -> Result<Option<ExprTy>, CompileError> {
-        let (receiver, mutable) = match loop_expr.expr.as_ref() {
-            Expr::MethodCall(call)
-                if (call.method == "iter" || call.method == "iter_mut") && call.args.is_empty() =>
-            {
-                (call.receiver.as_ref(), call.method == "iter_mut")
-            }
-            Expr::Reference(reference) => (reference.expr.as_ref(), reference.mutability.is_some()),
-            expr => (expr, true),
-        };
-        let Some(query) = path_name(receiver).and_then(|name| self.ecs.queries.get(&name).cloned())
+        if let Expr::Reference(reference) = loop_expr.expr.as_ref()
+            && path_name(&reference.expr).is_some_and(|name| self.ecs.queries.contains_key(&name))
+        {
+            return Err(invalid("a query is iterated by value: `for row in query`")
+                .at(reference.span(), &self.module_path));
+        }
+        if let Expr::MethodCall(call) = loop_expr.expr.as_ref()
+            && path_name(&call.receiver).is_some_and(|name| self.ecs.queries.contains_key(&name))
+        {
+            return Err(invalid(format!(
+                "a query has no `{}` method; iterate it by value: `for row in query`",
+                call.method
+            ))
+            .at(call.method.span(), &self.module_path));
+        }
+        let Some(query) =
+            path_name(&loop_expr.expr).and_then(|name| self.ecs.queries.get(&name).cloned())
         else {
             return Ok(None);
         };
@@ -389,7 +397,7 @@ impl FnCompiler<'_> {
         self.emit(Inst::new(Op::LoadLocal, entity, 0));
         self.emit(Inst::op(Op::IsNone));
         let end = self.emit(Inst::new(Op::JumpIfTrue, 0, 0));
-        self.bind_row(&loop_expr.pat, &query.items, entity, mutable)?;
+        self.bind_row(&loop_expr.pat, &query.items, entity, true)?;
         self.loops.push(LoopTarget {
             continue_pc: Some(start),
             continue_jumps: Vec::new(),
@@ -795,7 +803,7 @@ impl FnCompiler<'_> {
                 return Err(invalid(
                     "`com!` reads in the `let` statements of a `#[compose]` function",
                 )
-                .at(syn::spanned::Spanned::span(mac), &self.module_path));
+                .at(Spanned::span(mac), &self.module_path));
             }
             let miril::expr_macro::ComponentRead {
                 entity,
@@ -825,7 +833,7 @@ impl FnCompiler<'_> {
         else {
             return Ok(None);
         };
-        if (call.method != "get" && call.method != "get_mut") || call.args.len() != 1 {
+        if call.method != "get" || call.args.len() != 1 {
             return Ok(None);
         }
         let desc = self.emit_descriptor(&query)?;
@@ -983,15 +991,12 @@ impl FnCompiler<'_> {
                     return Ok(Some(ExprTy::Unit));
                 }
             }
-            if let Some(query) = self.ecs.queries.get(&name).cloned()
-                && call.args.is_empty()
-                && (call.method == "len" || call.method == "is_empty")
-            {
-                let descriptor = self.emit_descriptor(&query)?;
-                self.emit(Inst::new(Op::QueryClose, self.ecs.cursor_depth, 0));
-                let is_empty = call.method == "is_empty";
-                self.emit(Inst::new(Op::QueryMeasure, u8::from(is_empty), descriptor));
-                return Ok(Some(if is_empty { ExprTy::Bool } else { ExprTy::U32 }));
+            if self.ecs.queries.contains_key(&name) && call.method != "get" {
+                return Err(invalid(format!(
+                    "a query has no `{}` method; use `get(entity)` or `for row in {name}`",
+                    call.method
+                ))
+                .at(call.method.span(), &self.module_path));
             }
         }
         if call.args.is_empty()
@@ -1025,7 +1030,7 @@ impl FnCompiler<'_> {
             self.query_option_test(&value, call.method == "is_some");
             return Ok(Some(ExprTy::Bool));
         }
-        if (call.method == "get" || call.method == "get_mut")
+        if call.method == "get"
             && let Some(value) = self.compile_query_value(&Expr::MethodCall(call.clone()))?
         {
             return Ok(Some(self.emit_query_option(&value)));
@@ -1921,17 +1926,7 @@ impl FnCompiler<'_> {
             let syn::Stmt::Expr(Expr::ForLoop(loop_expr), _) = stmt else {
                 return None;
             };
-            let receiver = match loop_expr.expr.as_ref() {
-                Expr::MethodCall(call)
-                    if (call.method == "iter" || call.method == "iter_mut")
-                        && call.args.is_empty() =>
-                {
-                    call.receiver.as_ref()
-                }
-                Expr::Reference(reference) => reference.expr.as_ref(),
-                expr => expr,
-            };
-            self.ecs.queries.get(&path_name(receiver)?)
+            self.ecs.queries.get(&path_name(&loop_expr.expr)?)
         };
         let Some(first) = stmts.next().and_then(query) else {
             return;
