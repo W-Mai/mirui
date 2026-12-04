@@ -18,7 +18,15 @@ pub struct ModelFieldIr {
 pub struct ModelStructIr {
     pub name: Ident,
     pub exported: bool,
+    /// `#[model(persistence)]` or `persistence(key = "..")`.
+    pub persistent: bool,
+    /// The storage key; a persistent Model without one is saved only inside
+    /// its owner's record.
     pub persistence_key: Option<String>,
+    /// `change = C`: the type whose masks `watch(..)` tests.
+    pub change: Option<Type>,
+    /// `watch(name = MASK, ..)` in declaration order.
+    pub watches: Vec<(Ident, syn::Expr)>,
     pub fields: Vec<ModelFieldIr>,
 }
 
@@ -79,8 +87,7 @@ fn parse_owned_child_type(ty: &Type) -> Option<Type> {
 
 pub fn parse_model_struct(
     item: &ItemStruct,
-    exported: bool,
-    persistence_key: Option<String>,
+    options: &crate::model_decl::ModelOptions,
 ) -> syn::Result<ModelStructIr> {
     let Fields::Named(named) = &item.fields else {
         return Err(syn::Error::new_spanned(
@@ -105,8 +112,15 @@ pub fn parse_model_struct(
     }
     Ok(ModelStructIr {
         name: item.ident.clone(),
-        exported,
-        persistence_key,
+        exported: options.export,
+        persistent: options.persistence.is_some(),
+        persistence_key: options
+            .persistence
+            .as_ref()
+            .and_then(|persistence| persistence.key.as_ref())
+            .map(syn::LitStr::value),
+        change: options.change.clone(),
+        watches: options.watches.clone(),
         fields,
     })
 }

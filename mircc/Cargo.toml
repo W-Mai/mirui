@@ -29,6 +29,8 @@ serde_json = { version = "1", optional = true }
 
 [dev-dependencies]
 mirx = { version = "0.59.0", path = "../mirx" }
+mirvm = { version = "0.59.0", path = "../mirvm", features = ["std", "persistence"] }
+mirui = { version = "0.59.0", path = "..", features = ["std", "persistence"] }
 
 [[bin]]
 name = "mircc"

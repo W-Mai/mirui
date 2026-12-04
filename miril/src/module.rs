@@ -3,8 +3,7 @@
 use mirui_schema::system::SystemSlot;
 use syn::parse::Parse;
 use syn::{
-    Attribute, Block, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse, LitStr,
-    Meta,
+    Attribute, Block, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse, Meta,
 };
 
 use crate::animate::{AnimateArgs, reject_motion_component_alias};
@@ -365,16 +364,9 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                              in `ui!` with `${ .. }`, or keep this model in native code",
                         ));
                     }
-                    let exported = options.export;
-                    let persistence_key = options.persistence.as_ref().map(|persistence| {
-                        persistence
-                            .key
-                            .as_ref()
-                            .map_or_else(|| item_struct.ident.to_string(), LitStr::value)
-                    });
                     module
                         .models
-                        .push(parse_model_struct(item_struct, exported, persistence_key)?);
+                        .push(parse_model_struct(item_struct, &options)?);
                 } else if let Some(attr) = item_struct.attrs.iter().find(|attr| {
                     attr.path().is_ident("component")
                         || attr.path().segments.len() == 2

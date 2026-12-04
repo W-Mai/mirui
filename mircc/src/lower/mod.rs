@@ -25,7 +25,8 @@ use mirui_schema::extension::{
 use mirui_schema::schema_abi_fingerprint;
 use mirvm::format::{
     BlueprintOp, CapabilityMask, ExportKind, FunctionFlags, ImportKind, Inst, ModelFieldSchema,
-    ModuleBuilder, Op, VerifyLimits, verify_module,
+    ModelPersistSchema, ModuleBuilder, Op, PersistFieldSchema, PersistForm, VerifyLimits,
+    persist_ty, verify_module,
 };
 use mirvm::val::Val;
 use syn::{FnArg, Pat, ReturnType};
@@ -408,7 +409,6 @@ impl Lowerer {
         for (slot_idx, model) in program.models.iter().enumerate() {
             self.capabilities = self.capabilities.union(CapabilityMask::MODELS);
             let mname = model.name.to_string();
-            reject_persistence(model)?;
             let defaults_override = new_defaults.get(&mname);
             let mut schema_fields: Vec<(String, u16, Val)> = Vec::new();
             let mut field_names_owned: Vec<String> = Vec::new();
@@ -598,6 +598,16 @@ impl Lowerer {
                     model_idx,
                     fnv1a64(mname.as_bytes()),
                 );
+            }
+            if model.persistent {
+                let typed: BTreeSet<&str> = field_names_owned
+                    .iter()
+                    .zip(&typed_only)
+                    .filter(|(_, slots)| slots.is_some())
+                    .map(|(name, _)| name.as_str())
+                    .collect();
+                let schema = self.persist_schema(program, model, model_idx, &field_map, &typed)?;
+                self.builder.add_model_persist(schema);
             }
             self.models.insert(
                 mname.clone(),
@@ -1274,33 +1284,163 @@ fn const_error(name: &syn::Ident, err: CompileError) -> CompileError {
     }
 }
 
-/// Dynamic modules do not save or restore model state, so a persistence
-/// request would be accepted and silently ignored.
-fn reject_persistence(model: &miril::model::ModelStructIr) -> Result<(), CompileError> {
-    const HELP: &str = "help: remove it (the state then lives as long as the module), \
-        or keep this model in native code, where persistence is supported";
-    if model.persistence_key.is_some() {
-        return Err(CompileError::Unsupported {
-            detail: format!(
-                "`#[model(persistence)]` on `{}` is not supported in dynamic modules; {HELP}",
-                model.name
-            ),
-        }
-        .at(model.name.span(), ""));
-    }
-    if let Some(field) = model.fields.iter().find(|field| field.persisted) {
-        return Err(CompileError::Unsupported {
-            detail: format!(
-                "`#[persist]` on `{}.{}` is not supported in dynamic modules; {HELP}",
-                model.name, field.name
-            ),
-        }
-        .at(field.name.span(), ""));
-    }
-    Ok(())
-}
-
 impl Lowerer {
+    /// The archive record of a `#[model(persistence)]` struct: its key,
+    /// whether it is a root, and its `#[persist]` fields by stored name.
+    fn persist_schema(
+        &mut self,
+        program: &ProgramIr,
+        model: &miril::model::ModelStructIr,
+        model_idx: u16,
+        field_map: &BTreeMap<String, (u16, ExprTy)>,
+        typed: &BTreeSet<&str>,
+    ) -> Result<ModelPersistSchema, CompileError> {
+        let owned = program.models.iter().any(|owner| {
+            owner.fields.iter().any(|field| {
+                field
+                    .owned_child_ty
+                    .as_ref()
+                    .is_some_and(|child| model.name == type_short_name(child))
+            })
+        });
+        let mut fields = Vec::new();
+        for field in model.fields.iter().filter(|field| field.persisted) {
+            let fname = field.name.to_string();
+            let stored = syn::ext::IdentExt::unraw(&field.name).to_string();
+            let reject = |ty: String| {
+                CompileError::Unsupported {
+                    detail: format!(
+                        "`#[persist]` on `{}.{fname}`: the trait bound `{ty}: PersistValue` is not satisfied",
+                        model.name
+                    ),
+                }
+                .at(field.name.span(), "")
+            };
+            let (slot, form, ty) = if let Some(child) = &field.owned_child_ty {
+                let name = type_short_name(child);
+                let index = program
+                    .models
+                    .iter()
+                    .position(|m| m.name == name)
+                    .filter(|&i| program.models[i].persistent)
+                    .ok_or_else(|| reject(format!("{name}Owned")))?;
+                let mut ty = vec![persist_ty::RECORD];
+                ty.extend_from_slice(&(index as u16).to_le_bytes());
+                (0, PersistForm::Value, ty)
+            } else {
+                let mut ty = Vec::new();
+                self.persist_type_code(&field.ty, &mut ty).map_err(reject)?;
+                let form = if typed.contains(fname.as_str()) {
+                    PersistForm::Slots
+                } else {
+                    PersistForm::Value
+                };
+                (field_map[&fname].0, form, ty)
+            };
+            fields.push((stored, slot, form, ty));
+        }
+        fields.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        let key_str_idx = match &model.persistence_key {
+            Some(key) => self.builder.add_str(key),
+            None => ModelPersistSchema::NO_KEY,
+        };
+        Ok(ModelPersistSchema {
+            model: model_idx,
+            key_str_idx,
+            root: !owned,
+            fields: fields
+                .into_iter()
+                .map(|(name, slot, form, ty)| PersistFieldSchema {
+                    name_str_idx: self.builder.add_str(&name),
+                    slot,
+                    form,
+                    ty,
+                })
+                .collect(),
+        })
+    }
+
+    /// Append the [`persist_ty`] code of `ty`, or name the type that has no
+    /// archive codec.
+    fn persist_type_code(&self, ty: &syn::Type, out: &mut Vec<u8>) -> Result<(), String> {
+        let name = || {
+            quote::ToTokens::to_token_stream(ty)
+                .to_string()
+                .replace(' ', "")
+        };
+        match ty {
+            syn::Type::Paren(inner) => self.persist_type_code(&inner.elem, out),
+            syn::Type::Group(inner) => self.persist_type_code(&inner.elem, out),
+            syn::Type::Tuple(tuple) if tuple.elems.is_empty() => {
+                out.push(0);
+                Ok(())
+            }
+            syn::Type::Array(array) => {
+                let len = match &array.len {
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Int(int),
+                        ..
+                    }) => int.base10_parse::<u32>().ok(),
+                    syn::Expr::Path(path) => path
+                        .path
+                        .get_ident()
+                        .and_then(|ident| self.consts.get(&ident.to_string()))
+                        .and_then(|value| match value {
+                            ConstValue::Scalar(val, _) => Some(val.data),
+                            _ => None,
+                        }),
+                    _ => None,
+                }
+                .ok_or_else(name)?;
+                out.push(persist_ty::ARRAY);
+                out.extend_from_slice(&len.to_le_bytes());
+                self.persist_type_code(&array.elem, out)
+            }
+            syn::Type::Path(path) if path.qself.is_none() => {
+                let segment = path.path.segments.last().ok_or_else(name)?;
+                let argument = || match &segment.arguments {
+                    syn::PathArguments::AngleBracketed(args) if args.args.len() == 1 => {
+                        match &args.args[0] {
+                            syn::GenericArgument::Type(ty) => Some(ty),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                let code = match segment.ident.to_string().as_str() {
+                    "bool" => persist_ty::BOOL,
+                    "u8" => persist_ty::U8,
+                    "u16" => persist_ty::U16,
+                    "u32" => persist_ty::U32,
+                    "u64" => persist_ty::U64,
+                    "usize" => persist_ty::USIZE,
+                    "i8" => persist_ty::I8,
+                    "i16" => persist_ty::I16,
+                    "i32" => persist_ty::I32,
+                    "i64" => persist_ty::I64,
+                    "isize" => persist_ty::ISIZE,
+                    "f32" => persist_ty::F32,
+                    "f64" => persist_ty::F64,
+                    "char" => persist_ty::CHAR,
+                    "String" => persist_ty::STRING,
+                    "Option" | "Vec" => {
+                        let item = argument().ok_or_else(name)?;
+                        out.push(if segment.ident == "Option" {
+                            persist_ty::OPTION
+                        } else {
+                            persist_ty::SEQUENCE
+                        });
+                        return self.persist_type_code(item, out);
+                    }
+                    _ => return Err(name()),
+                };
+                out.push(code);
+                Ok(())
+            }
+            _ => Err(name()),
+        }
+    }
+
     /// Generate the typed program with this module's model layouts and
     /// place its functions at `base`.
     fn emit_typed(&mut self, program: &ProgramIr, base: u16) -> Result<(), CompileError> {

@@ -158,15 +158,30 @@ fn impl_blocks_without_model_are_rejected() {
 }
 
 #[test]
-fn model_persistence_and_watch_options_are_rejected() {
-    for source in [
-        "#[model(persistence)]\npub struct S { #[observe] pub n: i32 }\n#[model]\nimpl S { pub fn new() -> Self { Self { n: 0 } } }",
-        "#[model(persistence(key = \"s\"))]\npub struct S { #[observe] pub n: i32 }\n#[model]\nimpl S { pub fn new() -> Self { Self { n: 0 } } }",
-        "pub enum C { A }\n#[model(change = C)]\npub struct S { #[observe] pub n: i32 }\n#[model]\nimpl S { pub fn new() -> Self { Self { n: 0 } } }",
+fn model_watch_options_are_rejected() {
+    let source = "pub enum C { A }\n#[model(change = C)]\npub struct S { #[observe] pub n: i32 }\n#[model]\nimpl S { pub fn new() -> Self { Self { n: 0 } } }";
+    let message = rejection(source);
+    assert!(message.contains("help:"), "{source}\n{message}");
+}
+
+#[test]
+fn persisted_fields_without_an_archive_codec_are_rejected() {
+    for (field, ty) in [
+        ("pub f: Fixed", "Fixed"),
+        ("pub c: Mode", "Mode"),
+        ("pub o: Option<Mode>", "Mode"),
     ] {
-        let message = rejection(source);
-        assert!(message.contains("help:"), "{source}\n{message}");
+        let source = format!(
+            "#[derive(Clone, Copy, PartialEq)]\npub enum Mode {{ A, B }}\n#[model(persistence(key = \"s\"))]\npub struct S {{ #[persist] {field} }}"
+        );
+        let message = rejection(&source);
+        assert!(
+            message.contains(&format!("`{ty}: PersistValue` is not satisfied")),
+            "{source}\n{message}"
+        );
     }
+    compile("#[model(persistence(key = \"s\"))]\npub struct S { #[persist] pub n: i32 }\n#[model]\nimpl S { pub fn new() -> Self { Self { n: 0 } } }")
+        .expect("a persisted i32");
 }
 
 #[test]
