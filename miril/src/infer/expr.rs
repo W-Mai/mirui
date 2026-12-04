@@ -490,6 +490,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 "type annotations needed",
             ));
         }
+        self.cx.note_adts(&r);
         *ty = r;
     }
 
@@ -3872,7 +3873,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         if let Some(e) = self.builtin_trait_call(tr, name, &self_ty, receiver.clone(), span) {
             return e;
         }
-        let Some((found, _)) = self.cx.trait_item(&self_ty, name) else {
+        let Some((found, _)) = self.cx.trait_item_in(&self_ty, Some(tr), name) else {
             let shown = self.show(&self_ty);
             self.error(
                 codes::NO_METHOD,

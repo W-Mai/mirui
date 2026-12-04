@@ -1097,6 +1097,21 @@ impl FnCx<'_, '_> {
                     return err_expr(span);
                 };
                 let d = self.expr(&dst, None);
+                // Into a `Formatter`: its buffer, and `fmt::Result`.
+                if self.is_formatter(&d.ty) {
+                    let f = self.fresh_ident("fmtdst");
+                    let mac = quote::format_ident!("{name}");
+                    let body: syn::Expr = syn::parse_quote_spanned!(PSpan::call_site()=> {
+                        let _ = #mac!(&mut (*#f).buf, #rest);
+                        let r: __FmtResult = Ok(());
+                        r
+                    });
+                    let d = match self.shallow(&d.ty) {
+                        Ty::Ref(true, _) => d,
+                        _ => self.autoref(d, true),
+                    };
+                    return self.with_bindings(vec![(f, d, false)], &body, expected, span);
+                }
                 let d = match self.shallow(&d.ty) {
                     Ty::Ref(true, _) => d,
                     _ => self.autoref(d, true),
@@ -1187,6 +1202,17 @@ impl FnCx<'_, '_> {
                 err_expr(span)
             }
         }
+    }
+
+    /// Whether `ty` is the prelude's `Formatter` or a reference to it.
+    pub(crate) fn is_formatter(&mut self, ty: &Ty) -> bool {
+        let t = match self.shallow(ty) {
+            Ty::Ref(_, inner) => self.shallow(&inner),
+            t => t,
+        };
+        matches!(t, Ty::Adt(id)
+            if self.cx.def(id).name == "Formatter"
+                && self.cx.def(id).parent == Some(self.cx.krate.prelude))
     }
 
     fn vec_macro(&mut self, mac: &syn::Macro, expected: Option<&Ty>, span: Span) -> Expr {

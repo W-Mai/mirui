@@ -302,12 +302,26 @@ impl<'a> Cx<'a> {
     /// Trait-provided item `name` for `ty`: (item def, trait def). The item is
     /// the impl's own item or the trait's default.
     pub(crate) fn trait_item(&self, ty: &Ty, name: &str) -> Option<(DefId, DefId)> {
+        self.trait_item_in(ty, None, name)
+    }
+
+    /// [`Self::trait_item`] among the impls of trait `only`, when given
+    /// (`Debug::fmt` and `Display::fmt` share a name).
+    pub(crate) fn trait_item_in(
+        &self,
+        ty: &Ty,
+        only: Option<DefId>,
+        name: &str,
+    ) -> Option<(DefId, DefId)> {
         for info in self
             .impls
             .iter()
             .filter(|i| mono::impl_matches(&i.self_ty, ty))
         {
             let Some(tr) = info.trait_def else { continue };
+            if only.is_some_and(|o| o != tr) {
+                continue;
+            }
             if let Some(&item) = self
                 .impl_items(info.def)
                 .iter()
@@ -839,6 +853,47 @@ impl<'a> Cx<'a> {
     }
 
     // ---------------------------------------------------------------- ADTs
+
+    /// Build the definition of every struct or enum `ty` mentions, and of
+    /// those their fields mention, so that code generation can lay them out
+    /// (a prelude type may appear only in a signature).
+    pub(crate) fn note_adts(&mut self, ty: &Ty) {
+        match ty {
+            Ty::Adt(id) => {
+                if self.adts.contains_key(id) || self.adts_in_progress.contains(id) {
+                    return;
+                }
+                let fields: Vec<Ty> = self
+                    .adt(*id)
+                    .map(|a| {
+                        a.variants
+                            .iter()
+                            .flat_map(|v| v.fields.iter().map(|f| f.ty.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for f in &fields {
+                    self.note_adts(f);
+                }
+            }
+            Ty::Tuple(ts) => ts.iter().for_each(|t| self.note_adts(t)),
+            Ty::FnPtr(ps, r) => {
+                ps.iter().for_each(|t| self.note_adts(t));
+                self.note_adts(r);
+            }
+            Ty::Array(t, _)
+            | Ty::Slice(t)
+            | Ty::Ref(_, t)
+            | Ty::Option(t)
+            | Ty::Vec(t)
+            | Ty::Range(t, _) => self.note_adts(t),
+            Ty::Result(a, b) => {
+                self.note_adts(a);
+                self.note_adts(b);
+            }
+            _ => {}
+        }
+    }
 
     /// Definition of a struct or enum, built on first use.
     pub(crate) fn adt(&mut self, id: DefId) -> Option<&AdtDef> {

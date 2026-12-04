@@ -155,6 +155,17 @@ impl FnCx<'_, '_> {
             {
                 return self.numeric_into(cur, &to, span);
             }
+            // `ToString` through a module type's `Display` impl.
+            if name == "to_string"
+                && args.is_empty()
+                && matches!(t, Ty::Adt(_))
+                && self.cx.implements(&t, "Display")
+                && self.cx.inherent_item(&t, name).is_none()
+            {
+                let v = self.fresh_ident("shown");
+                let body: syn::Expr = syn::parse_quote!(format!("{}", #v));
+                return self.with_bindings(vec![(v, cur, false)], &body, expected, span);
+            }
             // `From<T> for T`: `x.into()` where the target is `x`'s own type.
             if name == "into"
                 && args.is_empty()

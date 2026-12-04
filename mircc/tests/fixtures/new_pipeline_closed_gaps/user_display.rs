@@ -1,7 +1,8 @@
 // A user `impl Display` / `impl Debug` for a module type, through
 // `Formatter`, `fmt::Result` and `write!(f, ..)`, used by `format!` and
-// `to_string`. Native: "P(1, 2)" len 7, "<1;2>" len 5, "  P(1, 2)" len 9.
-// expect: 21
+// `to_string`. Native: "P(1, 2)" len 7, "<1;2>" len 5, and `{:>9}` pads
+// nothing, as `write!` ignores the width: 7. Total 19.
+// expect: 19
 use core::fmt;
 
 struct P {

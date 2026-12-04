@@ -484,12 +484,39 @@ impl FnCx<'_, '_> {
         {
             return call;
         }
+        // A module type's `Debug` / `Display` impl writes into a
+        // `Formatter` carrying the placeholder's options; as in Rust, the
+        // impl itself decides whether to pad.
+        if let Ty::Adt(_) = &t {
+            let lang = if spec.debug { "Debug" } else { "Display" };
+            if self.cx.implements(&t, lang) {
+                let sp = PSpan::call_site();
+                let o = self.fresh_ident("fmtout");
+                let v = self.fresh_ident("fmtval");
+                let tr = quote::format_ident!("{lang}");
+                let fill = proc_macro2::Literal::character(spec.fill);
+                let flags = spec.flags;
+                let width = spec.width.unwrap_or(u32::MAX);
+                let precision = spec.precision.unwrap_or(u32::MAX);
+                let body: syn::Expr = syn::parse_quote_spanned!(sp=> {
+                    let mut f = Formatter::__new(#fill, #flags, #width, #precision);
+                    let _ = #tr::fmt(&#v, &mut f);
+                    #o.push_str(&f.__take());
+                });
+                return self.with_bindings(
+                    vec![(o, out, false), (v, value, false)],
+                    &body,
+                    Some(&Ty::Unit),
+                    span,
+                );
+            }
+        }
         if !spec.debug {
             let shown = self.show(&t);
             self.error(
                 codes::BAD_OPERANDS,
                 span,
-                format!("`{shown}` cannot be formatted with `{{}}`; use `{{:?}}` with `#[derive(Debug)]`"),
+                format!("`{shown}` cannot be formatted with `{{}}`; implement `Display`, or use `{{:?}}` with `#[derive(Debug)]`"),
             );
             return err_expr(span);
         }

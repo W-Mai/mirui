@@ -79,7 +79,56 @@ pub trait Ord {
     }
 }
 #[lang = "Default"] pub trait Default { fn default() -> Self; }
-#[lang = "Debug"] pub trait Debug { fn fmt_debug(&self, out: &mut String); }
+#[lang = "Debug"]
+pub trait Debug {
+    fn fmt_debug(&self, out: &mut String) {
+        let mut f = Formatter::__new(' ', 1 << 5, 4294967295, 4294967295);
+        let _ = Debug::fmt(self, &mut f);
+        out.push_str(&f.buf);
+    }
+    fn fmt(&self, f: &mut Formatter) -> Result<(), FmtError> {
+        self.fmt_debug(&mut f.buf);
+        Ok(())
+    }
+}
+#[lang = "Display"]
+pub trait Display { fn fmt(&self, f: &mut Formatter) -> Result<(), FmtError>; }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FmtError;
+pub type __FmtResult = Result<(), FmtError>;
+/// What a `Debug` / `Display` impl writes into, with the placeholder's
+/// options (`flags` as the formatting intrinsics take them).
+pub struct Formatter { buf: String, fill: char, flags: u32, width: u32, precision: u32 }
+impl Formatter {
+    pub fn __new(fill: char, flags: u32, width: u32, precision: u32) -> Formatter {
+        Formatter { buf: String::new(), fill: fill, flags: flags, width: width, precision: precision }
+    }
+    pub fn __take(&mut self) -> String { let s = self.buf.clone(); self.buf.clear(); s }
+    pub fn width(&self) -> Option<usize> { if self.width == 4294967295 { None } else { Some(self.width as usize) } }
+    pub fn precision(&self) -> Option<usize> { if self.precision == 4294967295 { None } else { Some(self.precision as usize) } }
+    pub fn fill(&self) -> char { self.fill }
+    pub fn alternate(&self) -> bool { self.flags & 8 != 0 }
+    pub fn sign_plus(&self) -> bool { self.flags & 4 != 0 }
+    pub fn sign_minus(&self) -> bool { false }
+    pub fn sign_aware_zero_pad(&self) -> bool { self.flags & 16 != 0 }
+    pub fn write_str(&mut self, s: &str) -> Result<(), FmtError> { self.buf.push_str(s); Ok(()) }
+    pub fn write_char(&mut self, c: char) -> Result<(), FmtError> { self.buf.push(c); Ok(()) }
+    /// `s` truncated to the precision and padded to the width.
+    pub fn pad(&mut self, s: &str) -> Result<(), FmtError> {
+        let n = s.chars().count();
+        let take = if self.precision != 4294967295 && (self.precision as usize) < n { self.precision as usize } else { n };
+        let width = if self.width == 4294967295 { 0 } else { self.width as usize };
+        let pad = if width > take { width - take } else { 0 };
+        let align = self.flags & 3;
+        let left = if align == 3 { pad } else if align == 2 { pad / 2 } else { 0 };
+        let mut k = 0;
+        while k < left { self.buf.push(self.fill); k += 1; }
+        let mut i = 0;
+        for c in s.chars() { if i >= take { break; } self.buf.push(c); i += 1; }
+        while k < pad { self.buf.push(self.fill); k += 1; }
+        Ok(())
+    }
+}
 
 impl Default for bool { fn default() -> bool { false } }
 impl Default for char { fn default() -> char { '\0' } }
@@ -331,7 +380,13 @@ pub mod std {
     }
     pub mod clone { pub use super::super::Clone; }
     pub mod default { pub use super::super::Default; }
-    pub mod fmt { pub use super::super::Debug; }
+    pub mod fmt {
+        pub use super::super::Debug;
+        pub use super::super::Display;
+        pub use super::super::Formatter;
+        pub use super::super::FmtError as Error;
+        pub type Result = super::super::__FmtResult;
+    }
     pub mod marker { pub use super::super::Copy; }
     pub mod string { pub use String; }
     pub mod option { pub use Option; }
