@@ -220,7 +220,7 @@ const fn props(h: u64, list: &[PropDesc]) -> u64 {
     while i < list.len() {
         let p = &list[i];
         h = ty(str_(h, p.name), &p.ty);
-        h = bool_(bool_(h, p.reactive), p.responsive);
+        h = bool_(bool_(bool_(h, p.reactive), p.responsive), p.apply_first);
         i += 1;
     }
     h
@@ -287,6 +287,7 @@ pub const fn description_fingerprint(d: &ApiDescription) -> u64 {
     h = fn_list(h, d.commands);
     each!(h, d.events, event);
     each!(h, d.widgets, widget);
+    h = props(h, d.common_props);
     each!(h, d.components, component);
     each!(h, d.models, model);
     each!(h, d.composes, compose);

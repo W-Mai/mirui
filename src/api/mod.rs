@@ -78,7 +78,7 @@ pub mod __private {
     pub use ::core::result::Result::{self, Err, Ok};
     pub use mirui_schema::widget::DefaultDirection;
 
-    use super::{Caps, FnDesc, ImplDesc, ParamDesc, Receiver, TyRef};
+    use super::{Caps, FnDesc, ImplDesc, ParamDesc, PropDesc, Receiver, TyRef};
 
     /// Methods, framework constructors and prepared-local methods of an
     /// exported model, from its `#[model]` impl.
@@ -107,6 +107,15 @@ pub mod __private {
         ret: TyRef::Unit,
         caps: Caps::PURE,
         is_const: false,
+    };
+
+    /// Filler for `const` array assembly in `native_manifest!`.
+    pub const PLACEHOLDER_PROP: PropDesc = PropDesc {
+        name: "",
+        ty: TyRef::Unit,
+        reactive: false,
+        responsive: false,
+        apply_first: false,
     };
 
     /// Filler for `const` array assembly in `native_manifest!`.

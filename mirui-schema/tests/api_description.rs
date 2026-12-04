@@ -94,8 +94,16 @@ const DESC: ApiDescription = ApiDescription {
             ty: POINT,
             reactive: true,
             responsive: false,
+            apply_first: false,
         }],
         events: &["Moved"],
+    }],
+    common_props: &[PropDesc {
+        name: "tint",
+        ty: TyRef::U32,
+        reactive: true,
+        responsive: true,
+        apply_first: false,
     }],
     ..ApiDescription::EMPTY
 }
@@ -108,7 +116,7 @@ fn callable_ids_follow_section_order() {
         .map(|(id, c)| (id, core::mem::discriminant(&c)))
         .collect();
     // The event is host-emitted, so it has a payload reader and no emit.
-    assert_eq!(ids.len(), 9);
+    assert_eq!(ids.len(), 10);
     let catalog = SliceCatalog(&[&DESC]);
     assert_eq!(
         catalog.find_const("demo", "Point", "ORIGIN").unwrap().id,
@@ -148,6 +156,10 @@ fn callable_ids_follow_section_order() {
         catalog.callable("demo", 8),
         Some(CallableRef::PropApply { .. })
     ));
+    // Widget props first, then the namespace's common props.
+    assert_eq!(catalog.find_prop("demo", "Dot", "at").unwrap().id, Some(8));
+    assert_eq!(catalog.find_prop("demo", "Dot", "tint").unwrap().id, Some(9));
+    assert!(catalog.find_prop("demo", "Nope", "tint").is_none());
 }
 
 #[test]

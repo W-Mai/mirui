@@ -211,6 +211,60 @@ mod ext_a {
         pub tint: Option<Color>,
     }
 
+    /// A widget whose props go through `Property` markers.
+    #[native(
+        namespace = "ext_a",
+        widget,
+        spawn = spawn_dial,
+        props(level = DialLevel, opacity = mirui::ui::property::prop::Opacity),
+        apply_first(level)
+    )]
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Dial {
+        pub level: i32,
+        pub bound: Option<(i32, bool)>,
+    }
+
+    pub fn spawn_dial(world: &mut World, parent: Entity) -> Entity {
+        let e = mirui::api::__private::spawn_widget::<Dial>(
+            world,
+            parent,
+            mirui::api::__private::DefaultDirection::Row,
+            false,
+        );
+        world.get_mut::<Dial>(e).unwrap().level = 7;
+        e
+    }
+
+    pub struct DialLevel;
+
+    impl mirui::ui::property::Property for DialLevel {
+        type Value = i32;
+
+        fn apply(
+            world: &mut World,
+            entity: Entity,
+            value: i32,
+        ) -> mirui::ui::property::PropertyChange {
+            world.get_mut::<Dial>(entity).unwrap().level = value;
+            mirui::ui::property::PropertyChange::Visual
+        }
+
+        fn apply_binding(world: &mut World, entity: Entity, value: i32, initial: bool) {
+            world.get_mut::<Dial>(entity).unwrap().bound = Some((value, initial));
+        }
+    }
+
+    /// Props every `ext_a` widget accepts.
+    #[native(
+        namespace = "ext_a",
+        common_props,
+        props(rotate_deg = mirui::ui::property::prop::RotateDeg),
+        responsive(rotate_deg)
+    )]
+    #[derive(Clone, Copy, Debug)]
+    pub struct ExtCommon;
+
     #[native(namespace = "ext_a", component)]
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Speed {
@@ -224,13 +278,14 @@ mod ext_a {
         pub ExtA;
         namespace = "ext_a";
         version = 1;
-        types: [Vec2, Shape, Score, Pinged, Poked, Gauge, Speed, Trail];
+        types: [Vec2, Shape, Score, Pinged, Poked, Gauge, Dial, ExtCommon, Speed, Trail];
         impls: [Vec2, Add_for_Vec2, Shape, mirui::core::bounded_vec::BoundedVec<i32, 3>];
         fns: [dot, score_value, read_sensor, greet];
         resources: [Score];
         commands: [ScoreCommands_for_DeferredCommands];
         events: [Pinged, Poked];
-        widgets: [Gauge];
+        widgets: [Gauge, Dial];
+        common_props: [ExtCommon];
         components: [Speed, Trail];
     }
 }
@@ -1197,7 +1252,12 @@ fn resources_commands_events_components_widgets() {
     r.call(
         link(&r, "ext_a", spawn.id.unwrap() + 2),
         &mut NativeCx::new(&mut world, all),
-        &[Val::from_entity(gauge), Val::u32(1), Val::color(tint)],
+        &[
+            Val::from_entity(gauge),
+            Val::u32(1),
+            Val::color(tint),
+            Val::u32(0),
+        ],
         &mut [],
     )
     .unwrap();
@@ -1226,6 +1286,117 @@ fn resources_commands_events_components_widgets() {
             v: Fixed::ONE,
             shape: ext_a::Shape::Circle(2)
         })
+    );
+}
+
+#[test]
+fn marker_props_apply_like_native_property_writes() {
+    use mirui::api::PropMode;
+    use mirui::ui::property::{apply_to_world, prop};
+    let r = registry();
+    let all = Caps::ALL;
+    let mut world = World::new();
+    let parent = world.spawn_empty();
+    let spawn = r.find_widget("ext_a", "Dial").unwrap();
+    let mut out = [Val::UNIT];
+    r.call(
+        link(&r, "ext_a", spawn.id.unwrap()),
+        &mut NativeCx::new(&mut world, all),
+        &[Val::from_entity(parent)],
+        &mut out,
+    )
+    .unwrap();
+    let dial = out[0].as_entity().unwrap();
+    // The custom spawn function ran.
+    assert_eq!(world.get::<ext_a::Dial>(dial).unwrap().level, 7);
+
+    let apply = |world: &mut World, widget: &str, name: &str, e, value: Val, mode: PropMode| {
+        let entry = r.find_prop("ext_a", widget, name).unwrap();
+        r.call(
+            link(&r, "ext_a", entry.id.unwrap()),
+            &mut NativeCx::new(world, all),
+            &[Val::from_entity(e), value, Val::u32(mode as u32)],
+            &mut [],
+        )
+        .unwrap();
+        entry.item
+    };
+    let level = apply(
+        &mut world,
+        "Dial",
+        "level",
+        dial,
+        Val::i32(3),
+        PropMode::Set,
+    );
+    assert!(level.apply_first && level.reactive && !level.responsive);
+    assert_eq!(world.get::<ext_a::Dial>(dial).unwrap().level, 3);
+    apply(
+        &mut world,
+        "Dial",
+        "level",
+        dial,
+        Val::i32(4),
+        PropMode::BindInitial,
+    );
+    assert_eq!(
+        world.get::<ext_a::Dial>(dial).unwrap().bound,
+        Some((4, true))
+    );
+    apply(
+        &mut world,
+        "Dial",
+        "level",
+        dial,
+        Val::i32(5),
+        PropMode::BindUpdate,
+    );
+    assert_eq!(
+        world.get::<ext_a::Dial>(dial).unwrap().bound,
+        Some((5, false))
+    );
+
+    // A mirui marker, own and common: the same state as the native write.
+    let twin = mirui::api::__private::spawn_widget::<ext_a::Dial>(
+        &mut world,
+        parent,
+        mirui::api::__private::DefaultDirection::Row,
+        false,
+    );
+    apply(
+        &mut world,
+        "Dial",
+        "opacity",
+        dial,
+        Val::u32(128),
+        PropMode::Set,
+    );
+    apply_to_world::<prop::Opacity>(&mut world, twin, 128);
+    let rot = Fixed::from_int(30);
+    // `rotate_deg` is common: found for every widget of the namespace.
+    let common = apply(
+        &mut world,
+        "Gauge",
+        "rotate_deg",
+        dial,
+        Val::fixed(rot),
+        PropMode::Set,
+    );
+    assert!(common.responsive);
+    apply_to_world::<prop::RotateDeg>(&mut world, twin, rot);
+    let style = |e| format!("{:?}", world.get::<mirui::ui::Style>(e).unwrap());
+    assert_eq!(style(dial), style(twin));
+    assert!(r.find_prop("ext_a", "Nope", "rotate_deg").is_none());
+    // A bad mode traps instead of guessing.
+    let entry = r.find_prop("ext_a", "Dial", "level").unwrap();
+    assert!(
+        r.call(
+            link(&r, "ext_a", entry.id.unwrap()),
+            &mut NativeCx::new(&mut world, all),
+            &[Val::from_entity(dial), Val::i32(1), Val::u32(9)],
+            &mut [],
+        )
+        .is_err()
     );
 }
 

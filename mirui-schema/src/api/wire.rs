@@ -162,6 +162,16 @@ impl W {
         });
     }
 
+    fn props(&mut self, list: &[PropDesc]) {
+        self.list(list, |w, p| {
+            w.str(p.name);
+            w.ty(&p.ty);
+            w.bool(p.reactive);
+            w.bool(p.responsive);
+            w.bool(p.apply_first);
+        });
+    }
+
     fn fn_desc(&mut self, f: &FnDesc) {
         self.str(f.name);
         self.u8(f.receiver as u8);
@@ -259,14 +269,10 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
         w.u8(x.default_direction as u8);
         w.bool(x.greedy_viewport);
         w.u8(x.children as u8);
-        w.list(x.props, |w, p| {
-            w.str(p.name);
-            w.ty(&p.ty);
-            w.bool(p.reactive);
-            w.bool(p.responsive);
-        });
+        w.props(x.props);
         w.list(x.events, |w, e| w.str(e));
     });
+    w.props(d.common_props);
     w.list(d.components, |w, c| {
         w.str(c.name);
         w.u8(c.kind as u8);
@@ -433,6 +439,18 @@ impl R<'_> {
             Ok(ParamDesc {
                 name: r.str()?,
                 ty: r.ty()?,
+            })
+        })
+    }
+
+    fn props(&mut self) -> Res<&'static [PropDesc]> {
+        self.list(|r| {
+            Ok(PropDesc {
+                name: r.str()?,
+                ty: r.ty()?,
+                reactive: r.bool()?,
+                responsive: r.bool()?,
+                apply_first: r.bool()?,
             })
         })
     }
@@ -606,17 +624,11 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
                         });
                     }
                 },
-                props: r.list(|r| {
-                    Ok(PropDesc {
-                        name: r.str()?,
-                        ty: r.ty()?,
-                        reactive: r.bool()?,
-                        responsive: r.bool()?,
-                    })
-                })?,
+                props: r.props()?,
                 events: r.list(|r| r.str())?,
             })
         })?,
+        common_props: r.props()?,
         components: r.list(|r| {
             Ok(ComponentDesc {
                 name: r.str()?,

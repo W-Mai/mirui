@@ -388,3 +388,25 @@ impl ApiValue for &'static crate::anim::Easing {
         Ok(())
     }
 }
+
+impl ApiType for mirui_schema::api::PropMode {
+    const TY: TyRef = TyRef::U8;
+    const SLOTS: usize = 1;
+}
+
+impl ApiValue for mirui_schema::api::PropMode {
+    fn read<A: NativeAbi>(
+        _cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        A::get_u32(slots[0])
+            .and_then(|raw| u8::try_from(raw).ok())
+            .and_then(Self::from_u8)
+            .ok_or_else(|| bad::<A>(base))
+    }
+    fn write<A: NativeAbi>(self, _cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        out[0] = A::put_u32(u32::from(self as u8));
+        Ok(())
+    }
+}

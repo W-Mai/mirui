@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 4;
+pub const API_FORMAT_VERSION: u16 = 5;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -337,6 +337,34 @@ pub struct PropDesc {
     pub ty: TyRef,
     pub reactive: bool,
     pub responsive: bool,
+    /// Applied before the widget's other props (e.g. a slider's range
+    /// before its value).
+    pub apply_first: bool,
+}
+
+/// Trailing `u8` argument of every prop apply callable.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PropMode {
+    /// A plain write (`apply_to_world`): initial attribute values.
+    Set = 0,
+    /// First evaluation of a reactive binding (`Property::apply_binding`
+    /// with `initial`), which snaps instead of animating.
+    BindInitial = 1,
+    /// Later evaluations of a reactive binding, which run the widget's
+    /// transitions.
+    BindUpdate = 2,
+}
+
+impl PropMode {
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        Some(match raw {
+            0 => Self::Set,
+            1 => Self::BindInitial,
+            2 => Self::BindUpdate,
+            _ => return None,
+        })
+    }
 }
 
 #[repr(u8)]
@@ -424,6 +452,9 @@ pub struct ApiDescription {
     pub commands: &'static [FnDesc],
     pub events: &'static [EventDesc],
     pub widgets: &'static [WidgetDesc],
+    /// Props every widget accepts (layout, colors, transforms), looked up
+    /// after the widget's own props.
+    pub common_props: &'static [PropDesc],
     pub components: &'static [ComponentDesc],
     pub models: &'static [ModelDesc],
     pub composes: &'static [ComposeDesc],
@@ -442,6 +473,7 @@ impl ApiDescription {
         commands: &[],
         events: &[],
         widgets: &[],
+        common_props: &[],
         components: &[],
         models: &[],
         composes: &[],

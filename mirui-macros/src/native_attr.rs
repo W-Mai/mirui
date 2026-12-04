@@ -58,6 +58,20 @@ pub(crate) struct Args {
     checks: Vec<(Expr, Expr)>,
     /// Reason a body with panic sites cannot panic on VM input.
     no_panic: Option<String>,
+    /// Widget: `spawn = path`, a `fn(&mut World, Entity) -> Entity` that
+    /// builds the widget entity under the parent.
+    spawn: Option<Path>,
+    /// Widget / common props: `props(name = Marker, ..)`, applied through
+    /// the `Property` marker.
+    props: Vec<(String, Type)>,
+    /// The unit type lists the props every widget accepts.
+    common_props: bool,
+    /// Props applied before the others.
+    apply_first: Vec<String>,
+    /// Props accepting responsive values.
+    responsive: Vec<String>,
+    /// Props that take a value once, without reactive bindings.
+    static_props: Vec<String>,
 }
 
 fn parse_args(tokens: TokenStream) -> Result<Args> {
@@ -112,6 +126,36 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
                 check = Some(lit.parse::<Expr>()?);
             }
             "trap" => trap = Some(meta.value()?.parse::<Expr>()?),
+            "common_props" => args.common_props = true,
+            "spawn" => args.spawn = Some(meta.value()?.parse::<Path>()?),
+            "props" => {
+                meta.parse_nested_meta(|inner| {
+                    let ident = inner
+                        .path
+                        .get_ident()
+                        .ok_or_else(|| inner.error("expected a prop name"))?
+                        .to_string();
+                    let marker = inner.value()?.parse::<Type>()?;
+                    args.props.push((ident, marker));
+                    Ok(())
+                })?;
+            }
+            "apply_first" | "responsive" | "static_props" => {
+                let mut names = Vec::new();
+                meta.parse_nested_meta(|inner| {
+                    let ident = inner
+                        .path
+                        .get_ident()
+                        .ok_or_else(|| inner.error("expected a prop name"))?;
+                    names.push(ident.to_string());
+                    Ok(())
+                })?;
+                match key.as_str() {
+                    "apply_first" => args.apply_first.extend(names),
+                    "responsive" => args.responsive.extend(names),
+                    _ => args.static_props.extend(names),
+                }
+            }
             "events" => {
                 meta.parse_nested_meta(|inner| {
                     let ident = inner
@@ -1544,6 +1588,9 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
     if args.widget {
         out.extend(widget_fragment(ident, &name, &args, &fields)?);
     }
+    if args.common_props {
+        out.extend(common_props_fragment(ident, &args)?);
+    }
     if args.component || args.enchant {
         out.extend(component_fragment(ident, &name, &args, &fields)?);
     }
@@ -1857,6 +1904,85 @@ fn prop_fields(
     fields.iter().filter(|f| f.3)
 }
 
+/// `PropDesc`s and apply thunks of `props(name = Marker, ..)`: each thunk
+/// decodes the entity and `<Marker as Property>::Value` and calls
+/// `apply_to_world::<Marker>`, the path native property writes take.
+/// Named thunk bodies of one fragment.
+type Thunks = Vec<(Ident, TokenStream)>;
+
+fn marker_props(args: &Args) -> Result<(Vec<TokenStream>, Thunks)> {
+    let p = p();
+    let names: Vec<&str> = args.props.iter().map(|(n, _)| n.as_str()).collect();
+    for n in args
+        .apply_first
+        .iter()
+        .chain(&args.responsive)
+        .chain(&args.static_props)
+    {
+        if !names.contains(&n.as_str()) {
+            return Err(Error::new(
+                Span::call_site(),
+                format!("`{n}` is not one of the listed `props(..)`"),
+            ));
+        }
+    }
+    let mut descs = Vec::new();
+    let mut thunks = Vec::new();
+    for (name, marker) in &args.props {
+        let value = quote!(<#marker as ::mirui::ui::property::Property>::Value);
+        let reactive = !args.static_props.contains(name);
+        let responsive = args.responsive.contains(name);
+        let first = args.apply_first.contains(name);
+        descs.push(quote!(#p::PropDesc {
+            name: #name,
+            ty: <#value as #p::ApiType>::TY,
+            reactive: #reactive,
+            responsive: #responsive,
+            apply_first: #first,
+        }));
+        thunks.push((
+            format_ident!("__prop_{}", name),
+            quote! {
+                const __S: usize = <#value as #p::ApiType>::SLOTS;
+                #p::__check_slots::<__A>(2 + __S, __args.len())?;
+                #p::__check_slots::<__A>(0, __out.len())?;
+                let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
+                let __v: #value = <#value as #p::ApiValue>::read::<__A>(__cx, &__args[1..1 + __S], 1)?;
+                let __mode = <#p::PropMode as #p::ApiValue>::read::<__A>(__cx, &__args[1 + __S..], 1 + __S)?;
+                let __world = __A::world_mut(__cx)?;
+                match __mode {
+                    #p::PropMode::Set => {
+                        ::mirui::ui::property::apply_to_world::<#marker>(__world, __e, __v);
+                    }
+                    #p::PropMode::BindInitial | #p::PropMode::BindUpdate => {
+                        <#marker as ::mirui::ui::property::Property>::apply_binding(
+                            __world,
+                            __e,
+                            __v,
+                            __mode == #p::PropMode::BindInitial,
+                        );
+                    }
+                }
+                Ok(())
+            },
+        ));
+    }
+    Ok((descs, thunks))
+}
+
+fn common_props_fragment(ident: &Ident, args: &Args) -> Result<TokenStream> {
+    let p = p();
+    let (descs, thunks) = marker_props(args)?;
+    let marker = format_ident!("__native_common_props_{}", ident);
+    Ok(fragment(
+        &marker,
+        &syn::Generics::default(),
+        quote!(&'static [#p::PropDesc]),
+        quote!(&[#(#descs),*]),
+        thunks,
+    ))
+}
+
 fn widget_fragment(
     ident: &Ident,
     name: &str,
@@ -1893,30 +2019,49 @@ fn widget_fragment(
     };
     let events = &args.events;
     let mut props = Vec::new();
+    let spawn = match &args.spawn {
+        Some(path) => quote!(#path(__A::world_mut(__cx)?, __parent)),
+        None => quote! {
+            #p::__private::spawn_widget::<#ident>(
+                __A::world_mut(__cx)?,
+                __parent,
+                #p::__private::DefaultDirection::#direction,
+                #greedy,
+            )
+        },
+    };
     let mut thunks = vec![(
         format_ident!("__spawn"),
         quote! {
             #p::__check_slots::<__A>(1, __args.len())?;
             #p::__check_slots::<__A>(1, __out.len())?;
             let __parent = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
-            let __e = #p::__private::spawn_widget::<#ident>(
-                __A::world_mut(__cx)?,
-                __parent,
-                #p::__private::DefaultDirection::#direction,
-                #greedy,
-            );
+            let __e = #spawn;
             <#p::__private::Entity as #p::ApiValue>::write::<__A>(__e, __cx, __out)
         },
     )];
-    for (fname, ty, access, _) in prop_fields(fields) {
+    let field_props: Vec<_> = if args.props.is_empty() {
+        prop_fields(fields).collect()
+    } else {
+        let (descs, marker_thunks) = marker_props(args)?;
+        props.extend(descs);
+        thunks.extend(marker_thunks);
+        Vec::new()
+    };
+    for (fname, ty, access, _) in field_props {
         let tr = ty_ref(ty)?;
-        props.push(
-            quote!(#p::PropDesc { name: #fname, ty: #tr, reactive: true, responsive: false }),
-        );
+        props.push(quote!(#p::PropDesc {
+            name: #fname,
+            ty: #tr,
+            reactive: true,
+            responsive: false,
+            apply_first: false,
+        }));
         thunks.push((
             format_ident!("__prop_{}", fname),
             quote! {
-                #p::__check_slots::<__A>(1 + <#ty as #p::ApiType>::SLOTS, __args.len())?;
+                // The trailing `PropMode` slot does not change a field write.
+                #p::__check_slots::<__A>(2 + <#ty as #p::ApiType>::SLOTS, __args.len())?;
                 #p::__check_slots::<__A>(0, __out.len())?;
                 let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
                 let __v: #ty = <#ty as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
@@ -2102,7 +2247,7 @@ impl Parse for Manifest {
                     }
                 }
                 "types" | "impls" | "fns" | "consts" | "resources" | "commands" | "events"
-                | "widgets" | "components" | "models" | "composes" => {
+                | "widgets" | "common_props" | "components" | "models" | "composes" => {
                     input.parse::<Token![:]>()?;
                     let content;
                     syn::bracketed!(content in input);
@@ -2172,6 +2317,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         let commands = markers("commands", "commands")?;
         let events = markers("events", "event")?;
         let widgets = markers("widgets", "widget")?;
+        let common_props = markers("common_props", "common_props")?;
         let components = markers("components", "component")?;
         let models = markers("models", "model")?;
         let model_methods = markers("models", "model_methods")?;
@@ -2179,6 +2325,17 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
 
         let desc = |list: &[Type]| quote!(&[#(<#list as #p::NativeFragment>::DESC),*]);
         let types_d = desc(&types);
+        let common_copy = common_props.iter().map(|c| {
+            quote! {
+                let src = <#c as #p::NativeFragment>::DESC;
+                let mut i = 0;
+                while i < src.len() {
+                    out[at] = src[i];
+                    at += 1;
+                    i += 1;
+                }
+            }
+        });
         let impls_len = impls.len();
         let impls_copy = derived.iter().map(|d| {
             quote! {
@@ -2228,6 +2385,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         order.extend(commands.iter().cloned());
         order.extend(events.iter().cloned());
         order.extend(widgets.iter().cloned());
+        order.extend(common_props.iter().cloned());
         order.extend(components.iter().cloned());
         for (f, mm) in models.iter().zip(&model_methods) {
             order.push(f.clone());
@@ -2275,6 +2433,15 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                     #(#cmd_copy)*
                     out
                 };
+                const COMMON_PROPS_LEN: usize =
+                    0usize #(+ <#common_props as #p::NativeFragment>::DESC.len())*;
+                const COMMON_PROPS: [#p::PropDesc; COMMON_PROPS_LEN] = {
+                    let mut out = [#p::__private::PLACEHOLDER_PROP; COMMON_PROPS_LEN];
+                    #[allow(unused_mut, unused_variables, unused_assignments)]
+                    let mut at = 0usize;
+                    #(#common_copy)*
+                    out
+                };
                 const IMPLS_LEN: usize = #impls_len_d;
                 const IMPLS: [#p::ImplDesc; IMPLS_LEN] = {
                     let mut out = [#p::__private::PLACEHOLDER_IMPL; IMPLS_LEN];
@@ -2301,6 +2468,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                     commands: &COMMANDS,
                     events: #events_d,
                     widgets: #widgets_d,
+                    common_props: &COMMON_PROPS,
                     components: #components_d,
                     models: &[#(#models_d),*],
                     composes: #composes_d,

@@ -49,6 +49,9 @@ pub enum CallableRef {
         widget: &'static WidgetDesc,
         prop: &'static PropDesc,
     },
+    /// Applies a prop every widget accepts; arguments are the entity and
+    /// the value.
+    CommonPropApply(&'static PropDesc),
     /// Builds the component value from its constructor parameters.
     ComponentNew(&'static ComponentDesc),
     /// Builder method on a component value.
@@ -131,6 +134,7 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
                 .map(move |prop| CallableRef::PropApply { widget, prop }),
         )
     });
+    let common_props = d.common_props.iter().map(CallableRef::CommonPropApply);
     let components = d.components.iter().flat_map(|component| {
         core::iter::once(CallableRef::ComponentNew(component))
             .chain(
@@ -176,6 +180,7 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
         .chain(commands)
         .chain(events)
         .chain(widgets)
+        .chain(common_props)
         .chain(components)
         .chain(models)
         .chain(composes)
@@ -439,6 +444,38 @@ pub trait ApiCatalog {
                 item: w,
             }),
             _ => None,
+        })
+    }
+
+    /// The callable applying prop `name` on `widget`: the widget's own prop,
+    /// else a common prop of the widget's namespace.
+    fn find_prop(
+        &self,
+        namespace: &str,
+        widget: &str,
+        name: &str,
+    ) -> Option<CatalogEntry<&'static PropDesc>> {
+        let d = self.description(namespace)?;
+        let own = d.callables().find_map(|(id, c)| match c {
+            CallableRef::PropApply { widget: w, prop } if w.name == widget && prop.name == name => {
+                Some(CatalogEntry {
+                    namespace: d.namespace,
+                    id: Some(id),
+                    item: prop,
+                })
+            }
+            _ => None,
+        });
+        own.or_else(|| {
+            d.widgets.iter().find(|w| w.name == widget)?;
+            d.callables().find_map(|(id, c)| match c {
+                CallableRef::CommonPropApply(prop) if prop.name == name => Some(CatalogEntry {
+                    namespace: d.namespace,
+                    id: Some(id),
+                    item: prop,
+                }),
+                _ => None,
+            })
         })
     }
 
