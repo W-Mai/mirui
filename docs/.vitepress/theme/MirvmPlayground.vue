@@ -87,8 +87,8 @@ const PRESETS = [
     theme: 'minimal',
     en: 'Glass & 3D Theme',
     zh: '毛玻璃与 3D 主题',
-    tipEn: 'Drag the 3D and Blur sliders to mutate WidgetTransform3D and BackgroundBlur via ECS queries, or toggle live dark/light themes with Theme::set.',
-    tipZh: '拖动 3D 与 Blur 滑块通过 ECS query 实时修改 WidgetTransform3D 和 BackgroundBlur，或点击按钮调用 Theme::set 热切明暗主题。',
+    tipEn: 'Drag the 3D and Blur sliders to mutate WidgetTransform3D and BackgroundBlur via ECS queries, or toggle live dark/light themes with commands.set_theme.',
+    tipZh: '拖动 3D 与 Blur 滑块通过 ECS query 实时修改 WidgetTransform3D 和 BackgroundBlur，或点击按钮调用 commands.set_theme 热切明暗主题。',
     code: sourceByName.GLASS_THEME,
   },
   {

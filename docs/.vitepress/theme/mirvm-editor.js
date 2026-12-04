@@ -146,13 +146,13 @@ const SCOPED_MEMBERS = {
     'Primary', 'OnPrimary', 'Secondary', 'OnSecondary',
     'Tertiary', 'OnTertiary', 'Success', 'Error', 'Outline',
   ].map(name => ({ label: name, insert: name, kind: 'token', detail: 'ColorToken' })),
-  AlignItems: ['Start', 'Center', 'End', 'FlexStart', 'FlexEnd', 'Stretch']
+  AlignItems: ['FlexStart', 'Center', 'FlexEnd', 'Stretch']
     .map(name => ({ label: name, insert: name, kind: 'enum', detail: 'AlignItems' })),
-  JustifyContent: ['Start', 'Center', 'End', 'FlexStart', 'FlexEnd', 'SpaceBetween', 'SpaceAround', 'SpaceEvenly']
+  JustifyContent: ['FlexStart', 'Center', 'FlexEnd', 'SpaceBetween', 'SpaceAround', 'SpaceEvenly']
     .map(name => ({ label: name, insert: name, kind: 'enum', detail: 'JustifyContent' })),
   FontToken: [
     { label: 'custom("hud_mono")', insert: 'custom("hud_mono")', kind: 'token', detail: 'Bundled font' },
-    { label: 'Body', insert: 'Body', kind: 'token', detail: 'FontToken' },
+    { label: 'Default', insert: 'Default', kind: 'token', detail: 'FontToken' },
     { label: 'Heading', insert: 'Heading', kind: 'token', detail: 'FontToken' },
     { label: 'Mono', insert: 'Mono', kind: 'token', detail: 'FontToken' },
   ],
@@ -164,7 +164,9 @@ const SCOPED_MEMBERS = {
   ],
   Dimension: [
     { label: 'FULL', insert: 'FULL', kind: 'const', detail: '100%' },
-    { label: 'AUTO', insert: 'AUTO', kind: 'const', detail: 'Auto size' },
+    { label: 'HALF', insert: 'HALF', kind: 'const', detail: '50%' },
+    { label: 'Auto', insert: 'Auto', kind: 'enum', detail: 'Auto size' },
+    { label: 'Content', insert: 'Content', kind: 'enum', detail: 'Size of the content' },
     { label: 'ZERO', insert: 'ZERO', kind: 'const', detail: '0 px' },
   ],
   Fixed: [
@@ -177,10 +179,8 @@ const SCOPED_MEMBERS = {
     { label: 'ONE', insert: 'ONE', kind: 'const', detail: '1.0' },
   ],
   Theme: [
-    { label: 'set("dark")', insert: 'set("dark")', kind: 'fn', detail: 'Switch active theme' },
-    { label: 'apply_palette(...)', insert: 'apply_palette("custom", surface, surface_variant, primary, secondary, on_surface, on_surface_variant, outline, error)', kind: 'fn', detail: 'Install custom palette' },
-    { label: 'resolve(ColorToken::Primary)', insert: 'resolve(ColorToken::Primary)', kind: 'fn', detail: 'Resolve color token' },
-    { label: 'id()', insert: 'id()', kind: 'fn', detail: 'Active theme id' },
+    { label: 'dark()', insert: 'dark()', kind: 'fn', detail: 'Built-in dark palette' },
+    { label: 'light()', insert: 'light()', kind: 'fn', detail: 'Built-in light palette' },
   ],
   PhysicalKey: [
     'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
@@ -209,10 +209,10 @@ const GENERAL_COMPLETIONS = [
   { label: 'Icon', insert: 'Icon (path: ICON_STAR, color: ColorToken::Primary, width: 16, height: 16)', kind: 'widget', detail: 'Built-in vector icon' },
   { label: 'Canvas', insert: 'Canvas (width: Dimension::FULL, height: 120)', kind: 'widget', detail: '2D retained drawing surface' },
   { label: 'TabBar', insert: 'TabBar (id: "tabs", count: 2, height: 32) {\n    Text ("One")\n    Text ("Two")\n} on SelectionChanged {\n    \n}', kind: 'widget', detail: 'Horizontal tab strip' },
-  { label: 'PageView', insert: 'PageView (page: ${ 0 }) on CreatePage {\n    \n}', kind: 'widget', detail: 'Animated page container' },
-  { label: 'ProgressBar', insert: 'ProgressBar (value: ${ 50 })', kind: 'widget', detail: 'Progress indicator' },
+  { label: 'PageView', insert: 'PageView (page: ${ 0 }) on CreatePage {\n    ui! { View () }\n}', kind: 'widget', detail: 'Animated page container' },
+  { label: 'ProgressBar', insert: 'ProgressBar (value: ${ 0.5 })', kind: 'widget', detail: 'Progress indicator' },
   { label: 'Slider', insert: 'Slider (min: 0, max: 100, value: ${ 50 })', kind: 'widget', detail: 'Range slider' },
-  { label: 'Switch', insert: 'Switch (checked: ${ true })', kind: 'widget', detail: 'Boolean switch' },
+  { label: 'Switch', insert: 'Switch (on: ${ true })', kind: 'widget', detail: 'Boolean switch' },
   { label: 'Checkbox', insert: 'Checkbox (checked: ${ true })', kind: 'widget', detail: 'Checkbox' },
   { label: 'Scroll', insert: 'Scroll (gap: 6) {\n    \n}', kind: 'widget', detail: 'Scroll container' },
   { label: 'View', insert: 'View (frame: (48, 48))', kind: 'widget', detail: 'Primitive view' },
@@ -236,7 +236,8 @@ const GENERAL_COMPLETIONS = [
   { label: '#[animate(component = Pulse, export)]', insert: '#[animate(component = Pulse, export)]', kind: 'attr', detail: 'Exported scalar motion system' },
   { label: 'query!', insert: 'query!(Entity, )', kind: 'macro', detail: 'Query role' },
   { label: 'commands!', insert: 'commands!()', kind: 'macro', detail: 'Deferred commands role' },
-  { label: 'res!', insert: 'res!(DeltaTimeMs)', kind: 'macro', detail: 'Resource role' },
+  { label: 'res!', insert: 'res!(DeltaTimeMs)', kind: 'macro', detail: 'Resource parameter role' },
+  { label: 'commands.set_theme', insert: 'commands.set_theme("light")', kind: 'method', detail: 'Switch theme after the current delivery' },
   { label: 'entity!', insert: 'entity!()', kind: 'macro', detail: 'Current entity role' },
   { label: 'com!', insert: 'com!(entity, )', kind: 'macro', detail: 'Entity component access' },
   { label: 'motion!', insert: 'motion!()', kind: 'macro', detail: 'Current motion value' },
