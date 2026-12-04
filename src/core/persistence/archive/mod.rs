@@ -136,5 +136,38 @@ pub fn encode(
     result
 }
 
+/// [`encode`] with a schema given in its archive encoding, for Models whose
+/// fields are known only at run time. An invalid schema is an encoding error.
+pub fn encode_with_schema(
+    schema: &[u8],
+    output: &mut Vec<u8>,
+    value: impl FnOnce(&mut Writer<'_>) -> Result<()>,
+) -> Result<()> {
+    output.clear();
+    let result = (|| {
+        read::validate_schema(schema, 1).map_err(|_| PersistenceError::Encoding)?;
+        let mut writer = Writer { output };
+        writer.bytes(MAGIC)?;
+        writer.sized(|writer| writer.bytes(schema))?;
+        writer.sized(value)?;
+        Archive::parse(writer.output).map_err(|_| PersistenceError::Encoding)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        output.clear();
+    }
+    result
+}
+
+/// The archive encoding of `schema`, as [`encode`] writes it into a record.
+pub fn schema_bytes(schema: &Schema) -> Result<Vec<u8>> {
+    let mut output = Vec::new();
+    Writer {
+        output: &mut output,
+    }
+    .schema(schema, 1)?;
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests;

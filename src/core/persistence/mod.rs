@@ -8,6 +8,7 @@ pub mod archive;
 mod autosave;
 mod codec_registry;
 pub(crate) mod commands;
+mod dynamic;
 mod error;
 mod model_codec;
 mod models;
@@ -20,6 +21,8 @@ pub use access::Persistence;
 use autosave::Autosave;
 pub use autosave::IntoDuration;
 pub use commands::PersistenceCommands;
+#[doc(hidden)]
+pub use dynamic::{DynamicModel, register_dynamic_model};
 pub use error::PersistenceError;
 #[doc(hidden)]
 pub use model_codec::FieldCodec;

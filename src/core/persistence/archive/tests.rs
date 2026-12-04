@@ -269,3 +269,36 @@ fn failed_encoding_clears_partial_record_but_retains_capacity() {
     settings(&mut bytes);
     assert!(Archive::parse(&bytes).is_ok());
 }
+
+#[test]
+fn encoded_schemas_write_and_match_as_static_schemas_do() {
+    let mut expected = Vec::new();
+    settings(&mut expected);
+    let schema = schema_bytes(&SETTINGS).unwrap();
+    let mut output = Vec::new();
+    encode_with_schema(&schema, &mut output, |writer| {
+        writer.sized(|writer| writer.bytes(&[1]))?;
+        writer.sized(|writer| writer.bytes(&[80]))
+    })
+    .unwrap();
+    assert_eq!(output, expected);
+
+    let root = Archive::parse(&output).unwrap().root();
+    assert!(root.matches_encoded(&schema));
+    let volume = root.field("volume").unwrap().unwrap();
+    assert!(volume.matches_encoded(&schema_bytes(&BYTE).unwrap()));
+    assert!(!volume.matches_encoded(&schema_bytes(&BOOL).unwrap()));
+    let list = schema_bytes(&Schema::Array {
+        len: 2,
+        item: &BYTE,
+    })
+    .unwrap();
+    assert!(!volume.matches_encoded(&list));
+
+    output.push(9);
+    assert_eq!(
+        encode_with_schema(&[200], &mut output, |_| Ok(())),
+        Err(PersistenceError::Encoding)
+    );
+    assert!(output.is_empty());
+}

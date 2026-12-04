@@ -47,6 +47,11 @@ impl<'a> Value<'a> {
         compatible(self.schema, expected, 1)
     }
 
+    /// [`Value::matches`] with the expected schema in its archive encoding.
+    pub fn matches_encoded(self, expected: &[u8]) -> bool {
+        compatible_encoded(self.schema, expected, 1)
+    }
+
     pub fn field(self, name: &str) -> Result<Option<Self>> {
         let Shape::Record { count, fields } = shape(self.schema)? else {
             return Err(PersistenceError::InvalidArchive);
@@ -261,7 +266,7 @@ fn shape(schema: &[u8]) -> Result<Shape<'_>> {
     Ok(shape)
 }
 
-fn validate_schema(schema: &[u8], depth: usize) -> Result<()> {
+pub(super) fn validate_schema(schema: &[u8], depth: usize) -> Result<()> {
     if depth > MAX_DEPTH {
         return Err(PersistenceError::InvalidArchive);
     }
@@ -362,6 +367,42 @@ fn compatible(schema: &[u8], expected: &Schema, depth: usize) -> bool {
             }),
             Schema::Map { key, value },
         ) => compatible(actual_key, key, depth + 1) && compatible(actual_value, value, depth + 1),
+        _ => false,
+    }
+}
+
+fn compatible_encoded(schema: &[u8], expected: &[u8], depth: usize) -> bool {
+    if depth > MAX_DEPTH {
+        return false;
+    }
+    let (Ok(actual), Ok(expected)) = (shape(schema), shape(expected)) else {
+        return false;
+    };
+    match (actual, expected) {
+        (Shape::Scalar(actual), Shape::Scalar(expected)) => actual == expected,
+        (Shape::Record { .. }, Shape::Record { .. }) => true,
+        (Shape::Option(actual), Shape::Option(expected))
+        | (Shape::Sequence(actual), Shape::Sequence(expected))
+        | (Shape::Set(actual), Shape::Set(expected)) => {
+            compatible_encoded(actual, expected, depth + 1)
+        }
+        (
+            Shape::Array {
+                len: actual_len,
+                item: actual,
+            },
+            Shape::Array { len, item },
+        ) => actual_len == len && compatible_encoded(actual, item, depth + 1),
+        (
+            Shape::Map {
+                key: actual_key,
+                value: actual_value,
+            },
+            Shape::Map { key, value },
+        ) => {
+            compatible_encoded(actual_key, key, depth + 1)
+                && compatible_encoded(actual_value, value, depth + 1)
+        }
         _ => false,
     }
 }

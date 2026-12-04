@@ -80,6 +80,19 @@ pub(super) struct ModelEntry {
 }
 
 impl ModelEntry {
+    pub fn new(
+        key: Cow<'static, str>,
+        endpoint: Box<dyn ModelEndpoint>,
+        protected: Option<PersistenceError>,
+    ) -> Self {
+        Self {
+            key,
+            endpoint,
+            protected,
+            last_error: protected,
+        }
+    }
+
     pub fn status(&self, world: &World) -> PersistenceStatus {
         let pending = self.endpoint.pending(world);
         let error = pending.err().or(self.last_error).or(self.protected);
@@ -220,12 +233,8 @@ impl PersistenceRegistry {
         let (registration, handle) = model::register(world, value);
         let endpoint = registration.save_endpoint(codec, restored == Ok(true));
         self.models.retain(|item| item.endpoint.is_alive());
-        self.models.push(ModelEntry {
-            key,
-            endpoint: Box::new(endpoint),
-            protected,
-            last_error: protected,
-        });
+        self.models
+            .push(ModelEntry::new(key, Box::new(endpoint), protected));
         let entity = world.spawn_empty();
         world.insert(entity, registration);
         handle
