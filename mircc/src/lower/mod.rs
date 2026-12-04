@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use miril::compose::{ComposeFnIr, ComposeParamKind};
 use mirui::ui::widgets::TextDocument;
+use mirui_schema::api::{ApiCatalog, Caps};
 use mirui_schema::extension::{
     EXTENSION_ID_BASE, ExtensionEnchantDesc, ExtensionEventDesc, ExtensionPropDesc,
     ExtensionSchema, ExtensionWidgetDesc,
@@ -375,7 +376,13 @@ impl Lowerer {
             }
         }
         let mut new_defaults: BTreeMap<String, BTreeMap<String, Val>> = BTreeMap::new();
-        for imp in &program.model_impls {
+        // Typed code runs `new()` as each model's init function instead.
+        let typed_fields = self.typed_model_fields();
+        for imp in program
+            .model_impls
+            .iter()
+            .filter(|_| typed_fields.is_none())
+        {
             let model_name = type_short_name(&imp.self_ty);
             let skip = owned_fields_by_model.get(&model_name);
             let documents: Vec<String> = program
@@ -403,15 +410,49 @@ impl Lowerer {
             let mname = model.name.to_string();
             reject_persistence(model)?;
             let defaults_override = new_defaults.get(&mname);
-            let mut schema_fields: Vec<(&str, u16, Val)> = Vec::new();
+            let mut schema_fields: Vec<(String, u16, Val)> = Vec::new();
             let mut field_names_owned: Vec<String> = Vec::new();
             let mut scalar_fields: Vec<&miril::model::ModelFieldIr> = Vec::new();
+            // Per scalar field, the slots of a field only typed code reads.
+            let mut typed_only: Vec<Option<u16>> = Vec::new();
+            let mut next_schema: u16 = 0;
             let mut field_map = BTreeMap::new();
             let mut owned_children = BTreeMap::new();
             let mut field_infos = Vec::new();
 
             for field in &model.fields {
                 let fname = field.name.to_string();
+                // In typed code an owned document is a framework model handle,
+                // and a field may have any type with a slot layout.
+                if let Some(typed) = &typed_fields
+                    && (is_document_field(program, field)
+                        || field.owned_child_ty.is_none()
+                            && self.resolve_syn_ty(&field.ty) == ExprTy::Unknown)
+                {
+                    let Some(&slots) = typed.get(&(mname.clone(), fname.clone())) else {
+                        return Err(CompileError::Unsupported {
+                            detail: format!("model field `{mname}.{fname}` has no slot layout"),
+                        }
+                        .at(field.name.span(), ""));
+                    };
+                    field_map.insert(fname.clone(), (next_schema, ExprTy::Unknown));
+                    next_schema = next_schema
+                        .checked_add(slots)
+                        .ok_or("model has too many field slots")
+                        .map_err(|detail| CompileError::Unsupported {
+                            detail: detail.into(),
+                        })?;
+                    scalar_fields.push(field);
+                    typed_only.push(Some(slots));
+                    field_infos.push(CompiledModelFieldInfo {
+                        name: fname.clone(),
+                        ty_name: type_short_name(&field.ty),
+                        observed: field.observed,
+                        export_skipped: true,
+                    });
+                    field_names_owned.push(fname);
+                    continue;
+                }
                 if is_document_field(program, field) {
                     if field.observed || field.persisted {
                         return Err(CompileError::Unsupported {
@@ -421,9 +462,10 @@ impl Lowerer {
                         }
                         .at(field.name.span(), ""));
                     }
-                    let fidx = scalar_fields.len();
                     scalar_fields.push(field);
-                    field_map.insert(fname.clone(), (fidx as u16, ExprTy::Document));
+                    typed_only.push(None);
+                    field_map.insert(fname.clone(), (next_schema, ExprTy::Document));
+                    next_schema += 1;
                     field_infos.push(CompiledModelFieldInfo {
                         name: fname.clone(),
                         ty_name: "TextDocument".into(),
@@ -462,9 +504,15 @@ impl Lowerer {
                         ),
                     });
                 }
-                let fidx = scalar_fields.len();
                 scalar_fields.push(field);
-                field_map.insert(fname.clone(), (fidx as u16, expr_ty));
+                typed_only.push(None);
+                field_map.insert(fname.clone(), (next_schema, expr_ty));
+                next_schema =
+                    next_schema
+                        .checked_add(1)
+                        .ok_or_else(|| CompileError::Unsupported {
+                            detail: "model has too many field slots".into(),
+                        })?;
                 field_infos.push(CompiledModelFieldInfo {
                     name: fname.clone(),
                     ty_name,
@@ -482,6 +530,19 @@ impl Lowerer {
                     flags |= ModelFieldSchema::FLAG_EXPORT_SKIPPED;
                 }
                 let fname = &field_names_owned[i];
+                if let Some(slots) = typed_only[i] {
+                    // Written by the init function; one schema field per slot.
+                    let flags = flags | ModelFieldSchema::FLAG_EXPORT_SKIPPED;
+                    for j in 0..slots {
+                        let name = if j == 0 {
+                            fname.clone()
+                        } else {
+                            format!("{fname}#{j}")
+                        };
+                        schema_fields.push((name, flags, Val::UNIT));
+                    }
+                    continue;
+                }
                 let expr_ty = field_map[fname].1;
                 if expr_ty == ExprTy::Document {
                     let flags = ModelFieldSchema::with_type_meta(
@@ -497,7 +558,7 @@ impl Lowerer {
                             empty.data = TextDocument::new().capacity() as u32;
                             empty
                         });
-                    schema_fields.push((fname.as_str(), flags, default_val));
+                    schema_fields.push((fname.clone(), flags, default_val));
                     continue;
                 }
                 let (optional, inner_ty) = self.model_field_inner_ty(&field.ty, expr_ty);
@@ -520,11 +581,16 @@ impl Lowerer {
                             default_val_for_ty(expr_ty)
                         }
                     });
-                schema_fields.push((fname.as_str(), flags, default_val));
+                schema_fields.push((fname.clone(), flags, default_val));
             }
-            let model_idx = self
-                .builder
-                .add_model(&mname, model.exported, &schema_fields);
+            let model_idx = self.builder.add_model(
+                &mname,
+                model.exported,
+                &schema_fields
+                    .iter()
+                    .map(|(name, flags, val)| (name.as_str(), *flags, *val))
+                    .collect::<Vec<_>>(),
+            );
             if model.exported {
                 self.builder.add_export(
                     ExportKind::Model,
@@ -1242,6 +1308,7 @@ impl Lowerer {
             return Ok(());
         };
         let mut models = crate::codegen::Models {
+            init_fns: true,
             enum_ids: self
                 .enums
                 .iter()
@@ -1297,6 +1364,25 @@ impl Lowerer {
         let emitted = module
             .emit_into(&mut self.builder, base)
             .map_err(|detail| CompileError::Unsupported { detail })?;
+        // Native callees get World access within the module's capabilities.
+        let catalog = mirui_schema::api::SliceCatalog(apis);
+        for import in &module.native_imports {
+            let caps = catalog
+                .callable(&import.namespace, import.local_id)
+                .map_or(Caps::PURE, |c| callable_caps(&c));
+            if caps.contains(Caps::READ_WORLD) {
+                self.capabilities = self.capabilities.union(CapabilityMask::HOST_READ);
+            }
+            if caps.contains(Caps::WRITE_WORLD) || caps.contains(Caps::COMMANDS) {
+                self.capabilities = self.capabilities.union(CapabilityMask::HOST_WRITE);
+            }
+        }
+        for (name, &index) in &module.model_inits {
+            if let Some(meta) = self.models.get(name) {
+                self.builder
+                    .set_model_init(u16::from(meta.slot_index), base + index);
+            }
+        }
         for (n, f) in emitted.into_iter().enumerate() {
             self.fn_count += 1;
             self.record_function(
@@ -1316,6 +1402,23 @@ impl Lowerer {
         Ok(())
     }
 
+    /// With the typed pipeline, the schema slots of every field of every
+    /// model, by `(model, field)`.
+    fn typed_model_fields(&self) -> Option<BTreeMap<(String, String), u16>> {
+        let (tp, apis) = self.typed.as_ref()?;
+        let catalog = mirui_schema::api::SliceCatalog(apis);
+        let layout = crate::layout::Layout::new(tp).with_catalog(&catalog);
+        let mut out = BTreeMap::new();
+        for adt in tp.adts.iter().filter(|a| a.is_model) {
+            for f in adt.variants.iter().flat_map(|v| &v.fields) {
+                if let Ok(slots) = layout.slots(&f.ty) {
+                    out.insert((adt.name.clone(), f.name.clone()), slots);
+                }
+            }
+        }
+        Some(out)
+    }
+
     /// The index role code calls for the typed function `name` (a model
     /// method when `method`): `None` when the typed pipeline is not in use,
     /// `Some(None)` when role code cannot call it.
@@ -1329,6 +1432,31 @@ impl Lowerer {
             .position(|f| !f.prelude && f.model.is_some() == method && f.name == name)
             .and_then(|i| module.role_entry(miril::thir::FnId(i as u32)));
         Some(index.map(|i| base + i))
+    }
+}
+
+/// The World access a native callable needs.
+fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
+    use mirui_schema::api::CallableRef as C;
+    match c {
+        C::Method { item, .. }
+        | C::Fn { item, .. }
+        | C::Command(item)
+        | C::ComponentBuilder { item, .. }
+        | C::ModelMethod { item, .. }
+        | C::ModelNew { item, .. }
+        | C::ModelPrepared { item, .. } => item.caps,
+        C::Const { .. } | C::ModuleConst { .. } | C::ComponentNew(_) => Caps::PURE,
+        C::ResourceGet(_) | C::EventPayload(_) | C::ModelGet { .. } => Caps::READ_WORLD,
+        C::ResourceSet(_)
+        | C::EventEmit(_)
+        | C::WidgetSpawn(_)
+        | C::PropApply { .. }
+        | C::CommonPropApply(_)
+        | C::ComponentInsert(_)
+        | C::ComponentRemove(_)
+        | C::ModelAdopt(_)
+        | C::ComposeMount(_) => Caps::READ_WORLD.union(Caps::WRITE_WORLD),
     }
 }
 

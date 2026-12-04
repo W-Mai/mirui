@@ -255,3 +255,88 @@ mod generics {
         assert_eq!(dual.same_text("out"), "723");
     }
 }
+
+mod model_init {
+    use super::{Compiler, Dual};
+
+    crate::dual_module!(module {
+        use mirui::ui::widgets::TextDocument;
+
+        fn seed(n: i32) -> i64 {
+            (n as i64) << 33
+        }
+
+        #[model(export)]
+        pub struct P {
+            #[observe]
+            pub v: i32,
+            pub big: i64,
+            pub tags: (u8, i16),
+            pub name: String,
+            pub notes: model!(owned TextDocument),
+        }
+
+        #[model]
+        impl P {
+            pub fn new() -> Self {
+                let mut d = TextDocument::new();
+                d.set_capacity(64).unwrap();
+                d.set_text("Draft").unwrap();
+                let mut v = 0;
+                for i in 0..4 {
+                    v += i;
+                }
+                Self {
+                    v,
+                    big: seed(3),
+                    tags: (7, -2),
+                    name: String::from("ab"),
+                    notes: d.into(),
+                }
+            }
+            pub fn run(&mut self) {
+                self.v = (self.big >> 33) as i32 * 100
+                    + self.tags.0 as i32 * 10
+                    + self.tags.1 as i32
+                    + self.name.len() as i32 * 1000
+                    + self.notes.len() as i32 * 10000;
+            }
+            pub fn edit(&mut self) {
+                if self.notes.set_text(&self.name).is_ok() {
+                    self.v = self.notes.len() as i32 + self.notes.revision() as i32 * 10;
+                }
+            }
+        }
+
+        #[compose(export)]
+        pub fn panel(m: model!(P)) -> Entity {
+            ui! {
+                Column {
+                    Text (id: "out", capacity: 32, "{}", m.v())
+                    Button (id: "go", "go") on Tap { m.run(); }
+                    Button (id: "edit", "edit") on Tap { m.edit(); }
+                }
+            }
+        }
+    });
+
+    #[test]
+    fn new_runs_as_the_model_init() {
+        let compiler = Compiler::new().with_new_pipeline();
+        let mut dual = Dual::with_compiler(
+            &compiler,
+            module::SOURCE,
+            "panel",
+            (160, 80),
+            |app, root| {
+                let model = app.add_model(module::P::new()).finish();
+                app.compose(root, module::panel(model));
+            },
+        );
+        assert_eq!(dual.same_text("out"), "6");
+        dual.tap("go");
+        assert_eq!(dual.same_text("out"), "52368");
+        dual.tap("edit");
+        assert_eq!(dual.same_text("out"), "22");
+    }
+}
