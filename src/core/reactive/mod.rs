@@ -1212,6 +1212,7 @@ impl<T: 'static> Signal<T> {
         self.inner.borrow().id
     }
 
+    #[native(no_panic = "registration fails only when a graph capacity counter overflows usize")]
     pub fn new(initial: T) -> Self {
         let (id, graph_source) = with_reactive(|r| {
             let id = SourceId(r.source_slots.allocate());

@@ -31,6 +31,7 @@ impl Dimension {
     /// - Percent: parent_size * percent / 100
     /// - Auto/Content: returns None (caller must handle)
     #[inline(always)]
+    #[native(no_panic = "the divisor is the constant 100")]
     pub fn resolve(self, parent_size: Fixed) -> Option<Fixed> {
         match self {
             Self::Px(v) => Some(v),

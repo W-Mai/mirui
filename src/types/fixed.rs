@@ -58,12 +58,30 @@ impl Fixed {
         Self(v << FRAC_BITS)
     }
 
+    /// `numerator / denominator` with Q24.8 truncation toward zero, or `None`
+    /// when `denominator` is zero or the result exceeds Q24.8.
+    #[inline]
+    #[native(no_panic = "the denominator is checked non-zero first")]
+    pub const fn checked_ratio(numerator: i32, denominator: i32) -> Option<Self> {
+        if denominator == 0 {
+            return None;
+        }
+        let raw = (numerator as i64 * SCALE as i64) / denominator as i64;
+        if raw >= i32::MIN as i64 && raw <= i32::MAX as i64 {
+            Some(Self(raw as i32))
+        } else {
+            None
+        }
+    }
+
     /// Constructs `numerator / denominator` with Q24.8 truncation toward zero.
     ///
     /// # Panics
     ///
     /// Panics when `denominator` is zero or the scaled result exceeds Q24.8.
     #[inline]
+    #[native(check = "denominator != 0", trap = DivideByZero)]
+    #[native(check = "Fixed::checked_ratio(numerator, denominator).is_some()", trap = OutOfBounds)]
     pub const fn from_ratio(numerator: i32, denominator: i32) -> Self {
         assert!(denominator != 0, "fixed-point denominator must not be zero");
         let raw = (numerator as i64 * SCALE as i64) / denominator as i64;
@@ -128,6 +146,7 @@ impl Fixed {
     }
 
     #[inline]
+    #[native(no_panic = "float division")]
     pub const fn to_f32(self) -> f32 {
         self.0 as f32 / SCALE as f32
     }
@@ -147,6 +166,7 @@ impl Fixed {
         Self(self.0 & (SCALE - 1))
     }
 
+    #[native(check = "from.0 != from.1", trap = DivideByZero)]
     pub fn map_range(
         self,
         from: (impl Into<Self>, impl Into<Self>),
@@ -177,6 +197,7 @@ impl Fixed {
     /// Fast inverse square root: `1 / sqrt(self)`.
     /// Uses `sqrt()` then division. For animation tick (~1 call/frame)
     /// this is fast enough; avoids tuning magic numbers.
+    #[native(no_panic = "the divisor is checked non-zero first")]
     pub fn rsqrt(self) -> Self {
         if self.0 <= 0 {
             return Self::MAX;
@@ -188,6 +209,7 @@ impl Fixed {
         Self::ONE / s
     }
 
+    #[native(no_panic = "constant divisors")]
     pub fn sin_deg(angle_deg: Self) -> Self {
         let turn = Self::from_int(360);
         let reduced = Self(angle_deg.0.rem_euclid(turn.0));
@@ -195,6 +217,7 @@ impl Fixed {
         sin_rad(rad)
     }
 
+    #[native(no_panic = "constant divisors")]
     pub fn cos_deg(angle_deg: Self) -> Self {
         let turn = Self::from_int(360);
         let reduced = angle_deg.0.rem_euclid(turn.0);
@@ -205,12 +228,14 @@ impl Fixed {
         sin_rad(angle_rad)
     }
 
+    #[native(no_panic = "constant divisors")]
     pub fn cos_rad(angle_rad: Self) -> Self {
         let two_pi = Self::PI * 2;
         let reduced = angle_rad.0.rem_euclid(two_pi.0);
         sin_rad(Self((Self::PI / Self::from_int(2)).0.wrapping_sub(reduced)))
     }
 
+    #[native(no_panic = "constant divisor")]
     pub fn golden_ratio_conjugate() -> Self {
         Self::from_int(2) / (Self::ONE + Self::from_int(5).sqrt())
     }
@@ -362,6 +387,7 @@ impl Mul for Fixed {
 impl Div for Fixed {
     type Output = Self;
     #[inline]
+    #[native(check = "rhs.0 != 0", trap = DivideByZero)]
     fn div(self, rhs: Self) -> Self {
         // Native 32-bit CPUs otherwise need a software i64 quotient.
         #[cfg(all(target_pointer_width = "32", not(target_family = "wasm")))]

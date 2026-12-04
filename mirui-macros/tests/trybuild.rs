@@ -19,6 +19,12 @@ fn ui() {
 }
 
 #[test]
+fn native_panic_contracts() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/ui/native_panic_sites.rs");
+}
+
+#[test]
 fn model_contracts() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/ui/model_async_method.rs");

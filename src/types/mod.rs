@@ -95,6 +95,7 @@ impl Rect {
         }
     }
 
+    #[native(no_panic = "constant indices into a four-point array")]
     pub fn bounding_quad(q: &[Point; 4]) -> Rect {
         let mut min_x = q[0].x;
         let mut max_x = q[0].x;

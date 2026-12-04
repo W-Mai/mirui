@@ -1,0 +1,35 @@
+error: `pick` is exported to dynamic modules and can panic on their input (indexing); declare `#[native(check = "..", trap = Kind)]`, justify it with `#[native(no_panic = "..")]`, or mark it `#[native(skip)]` and export a checked counterpart
+  --> tests/ui/native_panic_sites.rs:13:9
+   |
+13 |         items[index as usize]
+   |         ^^^^^
+
+error: `ratio` is exported to dynamic modules and can panic on their input (division by a value); declare `#[native(check = "..", trap = Kind)]`, justify it with `#[native(no_panic = "..")]`, or mark it `#[native(skip)]` and export a checked counterpart
+  --> tests/ui/native_panic_sites.rs:17:16
+   |
+17 |         self.a / self.b
+   |                ^
+
+error: `first` is exported to dynamic modules and can panic on their input (`.unwrap()`); declare `#[native(check = "..", trap = Kind)]`, justify it with `#[native(no_panic = "..")]`, or mark it `#[native(skip)]` and export a checked counterpart
+  --> tests/ui/native_panic_sites.rs:21:15
+   |
+21 |         items.unwrap()
+   |               ^^^^^^
+
+error: `named` is exported to dynamic modules and can panic on their input (`.expect()`); declare `#[native(check = "..", trap = Kind)]`, justify it with `#[native(no_panic = "..")]`, or mark it `#[native(skip)]` and export a checked counterpart
+  --> tests/ui/native_panic_sites.rs:25:15
+   |
+25 |         items.expect("present")
+   |               ^^^^^^
+
+error: `ensure` is exported to dynamic modules and can panic on their input (`assert!`); declare `#[native(check = "..", trap = Kind)]`, justify it with `#[native(no_panic = "..")]`, or mark it `#[native(skip)]` and export a checked counterpart
+  --> tests/ui/native_panic_sites.rs:29:9
+   |
+29 |         assert!(self.b != 0);
+   |         ^^^^^^
+
+error: `take` is exported to dynamic modules and can panic on their input (indexing); declare `#[native(check = "..", trap = Kind)]`, justify it with `#[native(no_panic = "..")]`, or mark it `#[native(skip)]` and export a checked counterpart
+  --> tests/ui/native_panic_sites.rs:48:5
+   |
+48 |     items[index as usize]
+   |     ^^^^^

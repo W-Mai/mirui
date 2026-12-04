@@ -41,14 +41,15 @@ impl<T, const N: usize> BoundedVec<T, N> {
 
     /// Append `value`, or hand it back when the vector is full.
     pub fn push(&mut self, value: T) -> Result<(), T> {
-        if self.len == N {
+        let Some(slot) = self.items.get_mut(self.len) else {
             return Err(value);
-        }
-        self.items[self.len].write(value);
+        };
+        slot.write(value);
         self.len += 1;
         Ok(())
     }
 
+    #[native(no_panic = "the slot index is the lowered length, below N")]
     pub fn pop(&mut self) -> Option<T> {
         if self.len == 0 {
             return None;
@@ -65,6 +66,7 @@ impl<T, const N: usize> BoundedVec<T, N> {
     /// # Panics
     ///
     /// When `index > len`.
+    #[native(check = "index <= self.len()", trap = OutOfBounds)]
     pub fn insert(&mut self, index: usize, value: T) -> Result<(), T> {
         assert!(index <= self.len, "insertion index out of bounds");
         if self.len == N {
@@ -81,6 +83,7 @@ impl<T, const N: usize> BoundedVec<T, N> {
     /// # Panics
     ///
     /// When `index >= len`.
+    #[native(check = "index < self.len()", trap = OutOfBounds)]
     pub fn remove(&mut self, index: usize) -> T {
         assert!(index < self.len, "removal index out of bounds");
         // SAFETY: `index < len`, so the slot is initialized; it is moved out
@@ -96,6 +99,7 @@ impl<T, const N: usize> BoundedVec<T, N> {
     /// # Panics
     ///
     /// When `index >= len`.
+    #[native(check = "index < self.len()", trap = OutOfBounds)]
     pub fn swap_remove(&mut self, index: usize) -> T {
         assert!(index < self.len, "removal index out of bounds");
         self.items.swap(index, self.len - 1);

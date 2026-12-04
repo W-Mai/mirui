@@ -176,7 +176,9 @@ mod ext_a {
             mirui::api::__private::DefaultDirection::Row,
             false,
         );
-        world.get_mut::<Gauge>(entity).unwrap().level = level;
+        if let Some(gauge) = world.get_mut::<Gauge>(entity) {
+            gauge.level = level;
+        }
         entity
     }
 
@@ -817,4 +819,65 @@ fn bounded_vec_methods_through_thunks() {
     assert_eq!(removed[0].as_u32().unwrap(), 2);
     assert_eq!(removed[1].as_i32().unwrap(), 2);
     assert_eq!(removed[4].as_i32().unwrap(), 1);
+}
+
+#[test]
+fn checked_preconditions_trap_instead_of_panicking() {
+    let r = registry();
+    let fail = |index: u32, args: &[Val], out_len: usize| {
+        let mut out = vec![Val::UNIT; out_len];
+        r.call(index, &mut NativeCx::pure(), args, &mut out)
+            .unwrap_err()
+    };
+    let zero = Val::fixed(Fixed::ZERO);
+    assert_eq!(
+        fail(
+            method(&r, "mirui", "Fixed", "div"),
+            &[Val::fixed(Fixed::ONE), zero],
+            1
+        ),
+        Trap::DivideByZero
+    );
+    assert_eq!(
+        fail(
+            method(&r, "mirui", "Fixed", "from_ratio"),
+            &[Val::i32(1), Val::i32(0)],
+            1
+        ),
+        Trap::DivideByZero
+    );
+    assert_eq!(
+        fail(
+            method(&r, "mirui", "Fixed", "from_ratio"),
+            &[Val::i32(i32::MAX), Val::i32(1)],
+            1
+        ),
+        Trap::OutOfBounds
+    );
+    let unit = Val::fixed(Fixed::ONE);
+    assert_eq!(
+        fail(
+            method(&r, "mirui", "Fixed", "map_range"),
+            &[unit, unit, unit, zero, unit],
+            1
+        ),
+        Trap::DivideByZero
+    );
+
+    let find = |name: &str| {
+        let entry = r
+            .find_callable("ext_a", &mut |c| {
+                matches!(c, CallableRef::Method { owner, item }
+                    if item.name == name
+                        && matches!(owner.self_ty, mirui::api::TyRef::BoundedVec(_, 3)))
+            })
+            .unwrap();
+        link(&r, "ext_a", entry.id.unwrap())
+    };
+    let two = [Val::u32(2), Val::i32(1), Val::i32(2), Val::i32(0)];
+    let at = |i: u32| [two[0], two[1], two[2], two[3], Val::u32(i)];
+    assert_eq!(fail(find("remove"), &at(2), 5), Trap::OutOfBounds);
+    assert_eq!(fail(find("swap_remove"), &at(5), 5), Trap::OutOfBounds);
+    let insert = [two[0], two[1], two[2], two[3], Val::u32(3), Val::i32(9)];
+    assert_eq!(fail(find("insert"), &insert, 6), Trap::OutOfBounds);
 }

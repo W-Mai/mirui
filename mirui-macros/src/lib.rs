@@ -38,6 +38,7 @@ use syn::parse_macro_input;
 mod model_attr;
 mod module_attr;
 mod native_attr;
+mod native_panic;
 mod system_attr;
 mod timer_attr;
 

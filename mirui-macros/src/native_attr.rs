@@ -44,6 +44,10 @@ struct Args {
     primary: Option<String>,
     greedy: bool,
     events: Vec<String>,
+    /// Prechecks `(condition, NativeTrap variant)` run before the call.
+    checks: Vec<(Expr, Expr)>,
+    /// Reason a body with panic sites cannot panic on VM input.
+    no_panic: Option<String>,
 }
 
 fn parse_args(tokens: TokenStream) -> Result<Args> {
@@ -51,6 +55,8 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
     if tokens.is_empty() {
         return Ok(args);
     }
+    let mut check: Option<Expr> = None;
+    let mut trap: Option<Expr> = None;
     let parser = syn::meta::parser(|meta| {
         let key = meta
             .path
@@ -81,6 +87,12 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
             "direction" => args.direction = Some(string(&meta)?),
             "children" => args.children = Some(string(&meta)?),
             "primary" => args.primary = Some(string(&meta)?),
+            "no_panic" => args.no_panic = Some(string(&meta)?),
+            "check" => {
+                let lit = meta.value()?.parse::<LitStr>()?;
+                check = Some(lit.parse::<Expr>()?);
+            }
+            "trap" => trap = Some(meta.value()?.parse::<Expr>()?),
             "events" => {
                 meta.parse_nested_meta(|inner| {
                     let ident = inner
@@ -95,7 +107,17 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
         }
         Ok(())
     });
-    syn::parse::Parser::parse2(parser, tokens)?;
+    syn::parse::Parser::parse2(parser, tokens.clone())?;
+    match (check, trap) {
+        (Some(c), Some(t)) => args.checks.push((c, t)),
+        (None, None) => {}
+        _ => {
+            return Err(Error::new(
+                tokens.span(),
+                "`check` and `trap` are declared together",
+            ));
+        }
+    }
     Ok(args)
 }
 
@@ -306,6 +328,10 @@ struct Callable {
     params: Vec<(String, Type)>,
     /// Every param in call order.
     call_params: Vec<Param>,
+    /// Source name of every param in call order.
+    call_names: Vec<String>,
+    /// Prechecks evaluated on the decoded arguments.
+    checks: Vec<(Expr, Expr)>,
     ret: Type,
     caps: u8,
     is_const: bool,
@@ -329,6 +355,7 @@ fn analyze_sig(
     let mut recv = Recv::None;
     let mut params = Vec::new();
     let mut call_params = Vec::new();
+    let mut call_names = Vec::new();
     let mut caps = extra_caps;
     for (i, arg) in sig.inputs.iter().enumerate() {
         match arg {
@@ -348,9 +375,10 @@ fn analyze_sig(
                 match &param {
                     Param::Ctx(Ctx::World) => caps |= READ,
                     Param::Ctx(Ctx::WorldMut) => caps |= READ | WRITE,
-                    _ => params.push((name, (*pt.ty).clone())),
+                    _ => params.push((name.clone(), (*pt.ty).clone())),
                 }
                 call_params.push(param);
+                call_names.push(name);
             }
         }
     }
@@ -369,6 +397,8 @@ fn analyze_sig(
         recv,
         params,
         call_params,
+        call_names,
+        checks: Vec::new(),
         ret,
         caps,
         is_const: sig.constness.is_some(),
@@ -457,6 +487,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             }
         }
     }
+    let checks = precheck_tokens(c, target)?;
     let name = format_ident!("{}", c.name);
     let ret = &c.ret;
     let call = match target {
@@ -502,6 +533,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         #[allow(unused_mut, unused_variables, unused_assignments)]
         let mut __at = 0usize;
         #(#decode)*
+        #checks
         let __r: #ret = #call;
         #[allow(unused_mut, unused_assignments)]
         let mut __o = 0usize;
@@ -509,6 +541,73 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         <#ret as #p::ApiValue>::write::<__A>(__r, __cx, &mut __out[__o..])?;
         Ok(())
     })
+}
+
+/// Rewrites a check expression over the decoded thunk variables.
+struct CheckVars<'a> {
+    names: &'a [String],
+    recv: Option<TokenStream>,
+    error: Option<Error>,
+}
+
+impl VisitMut for CheckVars<'_> {
+    fn visit_expr_mut(&mut self, expr: &mut Expr) {
+        if let Expr::Path(ep) = expr
+            && ep.qself.is_none()
+            && let Some(ident) = ep.path.get_ident()
+        {
+            if ident == "self" {
+                match &self.recv {
+                    Some(r) => *expr = syn::parse_quote!((#r)),
+                    None => {
+                        self.error = Some(Error::new(
+                            ident.span(),
+                            "this check has no receiver to refer to",
+                        ));
+                    }
+                }
+                return;
+            }
+            if let Some(i) = self.names.iter().position(|n| ident == n) {
+                let var = format_ident!("__p{}", i);
+                *expr = syn::parse_quote!(#var);
+                return;
+            }
+        }
+        syn::visit_mut::visit_expr_mut(self, expr);
+    }
+}
+
+fn precheck_tokens(c: &Callable, target: &Target) -> Result<TokenStream> {
+    let p = p();
+    let recv = match target {
+        Target::Path(_) if c.recv != Recv::None => Some(quote!(__recv)),
+        Target::Model(m) => Some(quote! {
+            *__A::world(__cx)?
+                .resource::<#m>()
+                .ok_or_else(|| __A::trap(#p::NativeTrap::MissingResource))?
+        }),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    for (cond, trap) in &c.checks {
+        let mut cond = cond.clone();
+        let mut vars = CheckVars {
+            names: &c.call_names,
+            recv: recv.clone(),
+            error: None,
+        };
+        vars.visit_expr_mut(&mut cond);
+        if let Some(e) = vars.error {
+            return Err(e);
+        }
+        out.push(quote! {
+            if !(#cond) {
+                return Err(__A::trap(#p::NativeTrap::#trap));
+            }
+        });
+    }
+    Ok(quote!(#(#out)*))
 }
 
 fn thunk_fn(ident: &Ident, body: TokenStream) -> TokenStream {
@@ -609,6 +708,8 @@ fn strip_native_attrs(attrs: &mut Vec<Attribute>) -> Result<Args> {
             args.skip |= parsed.skip;
             args.io |= parsed.io;
             args.name = parsed.name.or(args.name);
+            args.no_panic = parsed.no_panic.or(args.no_panic);
+            args.checks.extend(parsed.checks);
         } else {
             keep.push(attr);
         }
@@ -675,6 +776,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
     let mut consts = Vec::new();
     let mut fns = Vec::new();
     let mut thunks = Vec::new();
+    let mut panic_errors: Option<Error> = None;
     // Constants come first in callable order.
     for impl_item in &mut item.items {
         if let ImplItem::Const(c) = impl_item {
@@ -710,6 +812,18 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
                 extra |= COMMANDS;
             }
             let mut c = analyze_sig(&f.sig, Some(&self_ty), &assoc, extra)?;
+            if let Err(e) = crate::native_panic::require_panic_free(
+                &f.sig.ident,
+                &f.block,
+                !a.checks.is_empty(),
+                a.no_panic.is_some(),
+            ) {
+                match &mut panic_errors {
+                    Some(all) => all.combine(e),
+                    None => panic_errors = Some(e),
+                }
+            }
+            c.checks = a.checks;
             if is_commands {
                 c.recv = Recv::None;
             }
@@ -724,6 +838,9 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
             let body = thunk_body(&c, &target, Some(&self_ty))?;
             thunks.push((format_ident!("__fn_{}", f.sig.ident), body));
         }
+    }
+    if let Some(e) = panic_errors {
+        return Err(e);
     }
     let generics = fragment_generics(&item.generics);
     let trait_name = match &trait_path {
@@ -774,9 +891,16 @@ fn expand_fn(args: Args, item: ItemFn) -> Result<TokenStream> {
     let p = p();
     let ident = &item.sig.ident;
     let extra = if args.io { IO } else { 0 };
+    crate::native_panic::require_panic_free(
+        ident,
+        &item.block,
+        !args.checks.is_empty(),
+        args.no_panic.is_some(),
+    )?;
     if args.compose {
         // fn name(world: &mut World, parent: Entity, params..) -> Entity
-        let c = analyze_sig(&item.sig, None, &[], extra)?;
+        let mut c = analyze_sig(&item.sig, None, &[], extra)?;
+        c.checks = args.checks.clone();
         if !matches!(c.call_params.first(), Some(Param::Ctx(Ctx::WorldMut))) || c.params.is_empty()
         {
             return Err(Error::new(
@@ -803,7 +927,8 @@ fn expand_fn(args: Args, item: ItemFn) -> Result<TokenStream> {
         );
         return Ok(quote! { #item #frag });
     }
-    let c = analyze_sig(&item.sig, None, &[], extra)?;
+    let mut c = analyze_sig(&item.sig, None, &[], extra)?;
+    c.checks = args.checks.clone();
     let mut desc_c = Callable {
         name: args.name.clone().unwrap_or_else(|| ident.to_string()),
         ..c
