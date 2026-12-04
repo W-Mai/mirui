@@ -6,13 +6,14 @@ use mircc::Compiler;
 use mirui::app::plugins::StdInstantClockPlugin;
 use mirui::core::cache::MaxSize;
 use mirui::core::i18n::{I18n, Locale};
+use mirui::core::resource::ResourceManager;
 use mirui::prelude::*;
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::Path as VectorPath;
 use mirui::ui::layout::{AlignItems, JustifyContent};
 use mirvm::{
-    CapabilityMask, MirvmAppExt, Module, ModuleId, ModulePackage, ModuleResourcesPlugin, VmRuntime,
-    mount,
+    BundleFont, CapabilityMask, MirvmAppExt, Module, ModuleId, ModulePackage,
+    ModuleResourcesPlugin, VmRuntime, mount,
 };
 
 use mirvm::format::{ExportKind, INIT_MODEL_SLOT, ModuleView};
@@ -36,6 +37,7 @@ static APEX_CREST_PATH: VectorPath = path!(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BundleTheme {
+    Minimal,
     Telemetry,
     TrackHud,
     MotionLab,
@@ -46,27 +48,23 @@ pub enum BundleTheme {
 impl BundleTheme {
     pub fn parse(raw: &str) -> Self {
         match raw {
+            "telemetry" => Self::Telemetry,
             "track" => Self::TrackHud,
             "motion" => Self::MotionLab,
             "ecs" => Self::EcsLab,
             "nearby" => Self::Nearby,
-            _ => Self::Telemetry,
+            "minimal" => Self::Minimal,
+            _ => Self::Minimal,
         }
     }
 }
 
-fn build_emblem_rgba(theme: BundleTheme) -> Vec<u8> {
+fn build_emblem_rgba(accent: (u8, u8, u8)) -> Vec<u8> {
     const N: usize = 24;
     let mut pixels = vec![0u8; N * N * 4];
     let cx = 11.5f32;
     let cy = 11.5f32;
-    let (ar, ag, ab) = match theme {
-        BundleTheme::Telemetry
-        | BundleTheme::MotionLab
-        | BundleTheme::EcsLab
-        | BundleTheme::Nearby => (92u8, 114u8, 255u8),
-        BundleTheme::TrackHud => (52u8, 178u8, 84u8),
-    };
+    let (ar, ag, ab) = accent;
     for y in 0..N {
         for x in 0..N {
             let dx = x as f32 - cx;
@@ -95,10 +93,9 @@ fn build_emblem_rgba(theme: BundleTheme) -> Vec<u8> {
     pixels
 }
 
-fn pulse_frames() -> Result<Vec<u8>, mirx::frames::FramesEncodeError> {
-    use mirx::coding::CodingRecord;
-    use mirx::frames::{FrameSequence, FramesAsset};
-    use mirx::image::{ColorDescription, SampleLayout, SurfaceDescriptor, UnitGroup};
+fn pulse_frames() -> Result<mirx::frames::EncodedFrames, mirx::frames::FrameWriteError> {
+    use mirx::frames::{FrameSequence, FramesEncoder};
+    use mirx::image::{ColorDescription, SampleLayout, SurfaceDescriptor};
 
     const SIDE: usize = 8;
     const RADII: [usize; 4] = [1, 2, 3, 2];
@@ -112,8 +109,9 @@ fn pulse_frames() -> Result<Vec<u8>, mirx::frames::FramesEncodeError> {
     let sequence = FrameSequence::new(RADII.len() as u32, 1000, 120)
         .expect("valid pulse sprite timing")
         .with_play_count(0);
-    let frames = RADII.map(|radius| {
-        let mut rgba = [0; SIDE * SIDE * 4];
+    let mut encoder = FramesEncoder::new(sequence, surface)?.without_tiles()?;
+    for radius in RADII {
+        let mut rgba = [0u8; SIDE * SIDE * 4];
         for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
             let x = (index % SIDE).abs_diff(3);
             let y = (index / SIDE).abs_diff(3);
@@ -122,55 +120,39 @@ fn pulse_frames() -> Result<Vec<u8>, mirx::frames::FramesEncodeError> {
                 pixel.copy_from_slice(&[59, 206, 174, 255]);
             }
         }
-        rgba
-    });
-    let groups = frames.each_ref().map(|rgba| {
-        UnitGroup::builder(surface, CodingRecord::RAW, rgba)
-            .build()
-            .expect("one complete raw sprite frame")
-    });
-    FramesAsset::new(sequence, surface, &groups, &[1; RADII.len()])?.encode()
+        encoder.push(&rgba)?;
+    }
+    encoder.finish()
 }
 
 fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, String> {
-    let font = mirx::font::Font::from_mirx(BUNDLE_MONO_MIRX)
-        .map_err(|err| format!("decode bundled font mirx: {err}"))?;
-    let icon_path = match theme {
-        BundleTheme::Telemetry
-        | BundleTheme::MotionLab
-        | BundleTheme::EcsLab
-        | BundleTheme::Nearby => &BOLT_PATH,
-        BundleTheme::TrackHud => &APEX_CREST_PATH,
-    };
-    let pulse_bytes;
-    let mut pkg = ModulePackage::new(mrvm_bytes)
-        .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
-        .with_i18n(Locale::ZhCn, "hud.banner", "遥测面板")
-        .with_font("hud_mono", 8, font)
-        .with_image_rgba(
-            "emblem_img",
-            24,
-            24,
-            build_emblem_rgba(BundleTheme::Telemetry),
-        )
-        .with_path("bolt_vec", icon_path);
-
-    pkg = match theme {
-        BundleTheme::Telemetry => pkg
-            .with_i18n(Locale::EnUs, "bundle.tag", "I18N Telemetry EN")
-            .with_i18n(Locale::ZhCn, "bundle.tag", "I18N 遥测 中文"),
-        BundleTheme::TrackHud => pkg
-            .with_i18n(Locale::EnUs, "track.banner", "Track Attack")
-            .with_i18n(Locale::ZhCn, "track.banner", "高速模式")
-            .with_i18n(Locale::EnUs, "bundle.tag", "I18N Track EN")
-            .with_i18n(Locale::ZhCn, "bundle.tag", "I18N 高速 中文")
-            .with_image_rgba(
-                "track_emblem",
-                24,
-                24,
-                build_emblem_rgba(BundleTheme::TrackHud),
-            ),
-        BundleTheme::EcsLab => pkg
+    let pkg = match theme {
+        BundleTheme::Minimal => ModulePackage::new(mrvm_bytes),
+        BundleTheme::Telemetry => {
+            let font = BundleFont::from_mirx(BUNDLE_MONO_MIRX)
+                .map_err(|err| format!("open bundled font mirx: {err}"))?;
+            ModulePackage::new(mrvm_bytes)
+                .with_i18n(Locale::EnUs, "hud.banner", "Telemetry Unit")
+                .with_i18n(Locale::ZhCn, "hud.banner", "遥测面板")
+                .with_i18n(Locale::EnUs, "bundle.tag", "I18N Telemetry EN")
+                .with_i18n(Locale::ZhCn, "bundle.tag", "I18N 遥测 中文")
+                .with_font("hud_mono", 8, font)
+                .with_image_rgba("emblem_img", 24, 24, build_emblem_rgba((92, 114, 255)))
+                .with_path("bolt_vec", &BOLT_PATH)
+        }
+        BundleTheme::TrackHud => {
+            let font = BundleFont::from_mirx(BUNDLE_MONO_MIRX)
+                .map_err(|err| format!("open bundled font mirx: {err}"))?;
+            ModulePackage::new(mrvm_bytes)
+                .with_i18n(Locale::EnUs, "track.banner", "Track Attack")
+                .with_i18n(Locale::ZhCn, "track.banner", "高速模式")
+                .with_i18n(Locale::EnUs, "bundle.tag", "I18N Track EN")
+                .with_i18n(Locale::ZhCn, "bundle.tag", "I18N 高速 中文")
+                .with_font("hud_mono", 8, font)
+                .with_image_rgba("track_emblem", 24, 24, build_emblem_rgba((52, 178, 84)))
+                .with_path("bolt_vec", &APEX_CREST_PATH)
+        }
+        BundleTheme::EcsLab => ModulePackage::new(mrvm_bytes)
             .with_i18n(Locale::EnUs, "ecs.title", "Signal Beacon")
             .with_i18n(Locale::ZhCn, "ecs.title", "信号灯")
             .with_i18n(Locale::EnUs, "ecs.beat", "Clock")
@@ -180,18 +162,14 @@ fn package_bundle(mrvm_bytes: Vec<u8>, theme: BundleTheme) -> Result<Vec<u8>, St
             .with_i18n(Locale::EnUs, "ecs.pulse", "Send pulse")
             .with_i18n(Locale::ZhCn, "ecs.pulse", "发送脉冲"),
         BundleTheme::Nearby => {
-            let nearby_font = mirx::font::Font::from_mirx(NEARBY_PIXEL_MIRX)
-                .map_err(|err| format!("decode nearby pixel font mirx: {err}"))?;
-            pkg.with_font("nearby_pixel", 12, nearby_font)
+            let nearby_font = BundleFont::from_mirx(NEARBY_PIXEL_MIRX)
+                .map_err(|err| format!("open nearby pixel font mirx: {err}"))?;
+            ModulePackage::new(mrvm_bytes).with_font("nearby_pixel", 12, nearby_font)
         }
         BundleTheme::MotionLab => {
-            pulse_bytes = pulse_frames().map_err(|err| format!("encode pulse frames: {err:?}"))?;
-            let frames = mirx::frames::FramesView::open(
-                &pulse_bytes,
-                &mirx::reader::PayloadLimits::EMBEDDED,
-            )
-            .map_err(|err| format!("open pulse frames: {err:?}"))?;
-            pkg.with_i18n(Locale::EnUs, "motion.title", "Motion Lab")
+            let frames = pulse_frames().map_err(|err| format!("encode pulse frames: {err:?}"))?;
+            ModulePackage::new(mrvm_bytes)
+                .with_i18n(Locale::EnUs, "motion.title", "Motion Lab")
                 .with_i18n(Locale::ZhCn, "motion.title", "动效实验室")
                 .with_i18n(Locale::EnUs, "motion.toggle", "Toggle alert")
                 .with_i18n(Locale::ZhCn, "motion.toggle", "切换提示")
@@ -350,7 +328,7 @@ fn push_json_str(out: &mut String, s: &str) {
 }
 
 struct PendingCompile {
-    mirx: Rc<RefCell<Option<Vec<u8>>>>,
+    mirx: Rc<RefCell<Option<Rc<[u8]>>>>,
     sync: Rc<RefCell<Option<Result<ModuleId, String>>>>,
 }
 
@@ -401,33 +379,11 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             .compile_str(presets::TELEMETRY_HUD)
             .map_err(|err| err.to_string())?;
         let mrvm_len = initial_out.mrvm_bytes.len();
-        let initial_mirx = package_bundle(initial_out.mrvm_bytes, BundleTheme::Telemetry)?;
-        let initial_report = CompileReport {
-            ok: true,
-            error: None,
-            mirx_bytes: initial_mirx.len(),
-            mrvm_bytes: mrvm_len,
-            fn_count: initial_out.summary.function_count,
-            blueprint_count: initial_out.summary.blueprint_count,
-            capabilities: format_capabilities(initial_out.summary.capabilities),
-            schedule: ScheduleCounts::default(),
-            models: initial_out
-                .summary
-                .models
-                .iter()
-                .map(|m| m.name.clone())
-                .collect(),
-            composes: initial_out
-                .summary
-                .composes
-                .iter()
-                .map(|c| c.name.clone())
-                .collect(),
-            bind_rs: initial_out.bind_rs,
-            is_reload: false,
-            elapsed_ms: 0.0,
-        };
-
+        let initial_mirx: Rc<[u8]> = Rc::from(package_bundle(
+            initial_out.mrvm_bytes,
+            BundleTheme::Telemetry,
+        )?);
+        let initial_mirx_len = initial_mirx.len();
         let pending = PendingCompile {
             mirx: Rc::new(RefCell::new(Some(initial_mirx))),
             sync: Rc::new(RefCell::new(None)),
@@ -441,8 +397,8 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
                     if token != "playground" {
                         return None;
                     }
-                    let bytes = loader_buf.borrow().clone()?;
-                    Some(Ok::<Vec<u8>, String>(bytes))
+                    let bytes = Rc::clone(loader_buf.borrow().as_ref()?);
+                    Some(Ok::<Rc<[u8]>, String>(bytes))
                 })
                 .on_sync(move |event| {
                     if event.token == "playground" {
@@ -460,15 +416,46 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         let root = app.spawn_root().id();
         app.compose(root, stage_shell(String::from("playground::panel")));
         app.step();
+        pending.mirx.borrow_mut().take();
 
-        Ok(Self {
+        let initial_outcome = pending.sync.borrow_mut().take();
+        let mut host = Self {
             app,
             root,
             pending,
-            last_report: initial_report,
+            last_report: CompileReport {
+                ok: true,
+                error: None,
+                mirx_bytes: initial_mirx_len,
+                mrvm_bytes: mrvm_len,
+                fn_count: initial_out.summary.function_count,
+                blueprint_count: initial_out.summary.blueprint_count,
+                capabilities: format_capabilities(initial_out.summary.capabilities),
+                schedule: ScheduleCounts::default(),
+                models: initial_out
+                    .summary
+                    .models
+                    .iter()
+                    .map(|m| m.name.clone())
+                    .collect(),
+                composes: initial_out
+                    .summary
+                    .composes
+                    .iter()
+                    .map(|c| c.name.clone())
+                    .collect(),
+                bind_rs: initial_out.bind_rs,
+                is_reload: false,
+                elapsed_ms: 0.0,
+            },
             showing_fault: false,
             reloads: 0,
-        })
+        };
+        if let Some(Ok(id)) = initial_outcome {
+            host.last_report.schedule = host.sync_loaded_schedule(id)?;
+        }
+
+        Ok(host)
     }
 
     pub fn initial_report(&self) -> &CompileReport {
@@ -536,34 +523,12 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         }
 
         let mrvm_len = compiled.mrvm_bytes.len();
-        let mirx_bytes = match package_bundle(compiled.mrvm_bytes, theme) {
-            Ok(bytes) => bytes,
+        let mirx_bytes: Rc<[u8]> = match package_bundle(compiled.mrvm_bytes, theme) {
+            Ok(bytes) => Rc::from(bytes),
             Err(err) => {
                 return CompileReport {
                     ok: false,
                     error: Some(err),
-                    mirx_bytes: self.last_report.mirx_bytes,
-                    mrvm_bytes: self.last_report.mrvm_bytes,
-                    fn_count: self.last_report.fn_count,
-                    blueprint_count: self.last_report.blueprint_count,
-                    capabilities: self.last_report.capabilities.clone(),
-                    schedule: self.last_report.schedule,
-                    models: self.last_report.models.clone(),
-                    composes: self.last_report.composes.clone(),
-                    bind_rs: compiled.bind_rs,
-                    is_reload: false,
-                    elapsed_ms,
-                };
-            }
-        };
-
-        // Pre-verify the complete MIRX module before committing the hot reload.
-        let module = match Module::from_mirx(mirx_bytes.clone()) {
-            Ok(module) => module,
-            Err(err) => {
-                return CompileReport {
-                    ok: false,
-                    error: Some(err.to_string()),
                     mirx_bytes: self.last_report.mirx_bytes,
                     mrvm_bytes: self.last_report.mrvm_bytes,
                     fn_count: self.last_report.fn_count,
@@ -588,6 +553,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         self.pending.sync.borrow_mut().take();
         *self.pending.mirx.borrow_mut() = Some(mirx_bytes);
         if let Err(err) = self.app.reload_module_token("playground") {
+            self.pending.mirx.borrow_mut().take();
             return CompileReport {
                 ok: false,
                 error: Some(format!("schedule reload failed: {err:?}")),
@@ -605,15 +571,18 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             };
         }
         self.app.step();
+        self.pending.mirx.borrow_mut().take();
         let outcome = self
             .pending
             .sync
             .borrow_mut()
             .take()
             .unwrap_or_else(|| Err("Preview reload did not complete".to_owned()));
-        let view = module.view().expect("verified module");
         let is_reload = outcome.is_ok();
-        let error = outcome.and_then(|id| self.activate_exports(id, view)).err();
+        let (schedule, error) = match outcome.and_then(|id| self.sync_loaded_schedule(id)) {
+            Ok(schedule) => (schedule, None),
+            Err(err) => (self.last_report.schedule, Some(err)),
+        };
         if error.is_none() {
             // Re-run layout/paint so StyleSheet updates installed by `setup()` appear
             // immediately without running user systems/timers a second time.
@@ -629,7 +598,7 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
             fn_count: compiled.summary.function_count,
             blueprint_count: compiled.summary.blueprint_count,
             capabilities: format_capabilities(compiled.summary.capabilities),
-            schedule: ScheduleCounts::from_view(view),
+            schedule,
             models: compiled
                 .summary
                 .models
@@ -650,16 +619,32 @@ impl<B: Surface, F: RendererFactory<B>> PlaygroundHost<B, F> {
         report
     }
 
-    fn activate_exports(&mut self, id: ModuleId, view: ModuleView<'_>) -> Result<(), String> {
-        for (kind, name, can_autobind) in scheduled_exports(view) {
-            if kind == ExportKind::Install && can_autobind {
-                self.app
-                    .install_module((id, name.to_owned()))
-                    .map_err(|err| format!("install {name}: {err}"))?;
-            }
+    fn sync_loaded_schedule(&mut self, id: ModuleId) -> Result<ScheduleCounts, String> {
+        let Some(module) = self
+            .app
+            .world
+            .resource::<ResourceManager<Module>>()
+            .map(|rm| rm.resolve("playground"))
+        else {
+            return Ok(ScheduleCounts::default());
+        };
+        let Some(view) = module.view() else {
+            return Ok(ScheduleCounts::default());
+        };
+        let schedule = ScheduleCounts::from_view(view);
+        let installs: Vec<String> = scheduled_exports(view)
+            .filter(|&(kind, _, can_autobind)| kind == ExportKind::Install && can_autobind)
+            .map(|(_, name, _)| name.to_owned())
+            .collect();
+        drop(module);
+        for name in installs {
+            self.app
+                .install_module((id, name.clone()))
+                .map_err(|err| format!("install {name}: {err}"))?;
         }
         VmRuntime::install_scheduler_exports(&mut self.app, id)
-            .map_err(|err| format!("register scheduler exports: {err}"))
+            .map_err(|err| format!("register scheduler exports: {err}"))?;
+        Ok(schedule)
     }
 
     pub fn show_fault_demo(&mut self, missing_target: &str) {
@@ -758,8 +743,9 @@ mod tests {
         app.with_default_systems();
         app.add_resource(MonoClock::manual(0));
         let root = app.spawn_root().id();
-        let id = app.load_module(&module).unwrap().id();
-        VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+        let handle = app.load_module(&module).unwrap();
+        let id = handle.id();
+        app.compose(root, handle.mount("panel"));
         let entity = app.world.resource::<IdMap>().unwrap().get("pulse").unwrap();
         app.step();
         assert!(
@@ -925,7 +911,7 @@ mod tests {
         use mirui::ui::OffscreenRender;
 
         let mut host = PlaygroundHost::new(App::headless(380, 280), true).unwrap();
-        host.app.world.insert_resource(MonoClock::manual(0));
+        host.app.add_resource(MonoClock::manual(0));
         let report = host.compile_and_reload(presets::MOTION_LAB, BundleTheme::MotionLab, 0.0);
         assert!(report.ok, "{:?}", report.error);
         let module = host.app.module("playground").unwrap().id();
@@ -1181,15 +1167,15 @@ mod tests {
             (
                 "orbit_console",
                 presets::ORBIT_CONSOLE,
-                BundleTheme::Telemetry,
+                BundleTheme::Minimal,
             ),
             (
                 "tabbar_widgets",
                 presets::TABBAR_WIDGETS,
-                BundleTheme::Telemetry,
+                BundleTheme::Minimal,
             ),
-            ("glass_theme", presets::GLASS_THEME, BundleTheme::Telemetry),
-            ("three_body", presets::THREE_BODY, BundleTheme::Telemetry),
+            ("glass_theme", presets::GLASS_THEME, BundleTheme::Minimal),
+            ("three_body", presets::THREE_BODY, BundleTheme::Minimal),
         ] {
             let report = host.compile_and_reload(source, theme, 0.0);
             assert!(report.ok, "{name}: {:?}", report.error);
@@ -1364,15 +1350,15 @@ mod tests {
             (
                 "orbit_console",
                 presets::ORBIT_CONSOLE,
-                BundleTheme::Telemetry,
+                BundleTheme::Minimal,
             ),
             (
                 "tabbar_widgets",
                 presets::TABBAR_WIDGETS,
-                BundleTheme::Telemetry,
+                BundleTheme::Minimal,
             ),
-            ("glass_theme", presets::GLASS_THEME, BundleTheme::Telemetry),
-            ("three_body", presets::THREE_BODY, BundleTheme::Telemetry),
+            ("glass_theme", presets::GLASS_THEME, BundleTheme::Minimal),
+            ("three_body", presets::THREE_BODY, BundleTheme::Minimal),
         ] {
             let report = host.compile_and_reload(source, theme, 0.0);
             assert!(report.ok, "preset `{name}` failed: {:?}", report.error);

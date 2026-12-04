@@ -66,7 +66,7 @@ const PRESETS = [
   },
   {
     id: 'orbit',
-    theme: 'telemetry',
+    theme: 'minimal',
     en: 'Orbit Console',
     zh: '轨道控制台',
     tipEn: 'Real-time orbital scene painted via retained Canvas 2D and Fixed::sin_deg/cos_deg. Drag the speed slider or edit orbit radii and hot-reload live.',
@@ -75,7 +75,7 @@ const PRESETS = [
   },
   {
     id: 'widgets',
-    theme: 'telemetry',
+    theme: 'minimal',
     en: 'TabBar & Widgets',
     zh: 'TabBar 与控件',
     tipEn: 'Interactive TabBar + TabContent, built-in 24×24 vector Icons (ICON_*), Slider, ProgressBar, Switch, and Checkbox all running in mirvm.',
@@ -84,7 +84,7 @@ const PRESETS = [
   },
   {
     id: 'glass',
-    theme: 'telemetry',
+    theme: 'minimal',
     en: 'Glass & 3D Theme',
     zh: '毛玻璃与 3D 主题',
     tipEn: 'Drag the 3D and Blur sliders to mutate WidgetTransform3D and BackgroundBlur via ECS queries, or toggle live dark/light themes with Theme::set.',
@@ -93,7 +93,7 @@ const PRESETS = [
   },
   {
     id: 'wave',
-    theme: 'telemetry',
+    theme: 'minimal',
     en: 'Signal Scope',
     zh: '信号示波器',
     tipEn: 'Animated dual-harmonic wave field drawn on Canvas at 30fps. Tap Nodes +2 or edit the wave equation in paint_wave and press Cmd/Ctrl+Enter.',
@@ -102,7 +102,7 @@ const PRESETS = [
   },
   {
     id: 'counter',
-    theme: 'telemetry',
+    theme: 'minimal',
     en: 'Minimal Counter',
     zh: '极简计数器',
     tipEn: 'Compact starter module — edit the button steps (-1 / +5), clamp range, or colors (try typing ColorToken::), then press Cmd/Ctrl+Enter.',
