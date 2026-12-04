@@ -350,6 +350,65 @@ impl FnCx<'_, '_> {
         mk(ExprKind::Block(Block { stmts, tail }), ty, span)
     }
 
+    /// A described type's own `Debug` / `Display`: its `fmt(&self, fill,
+    /// flags, width, precision) -> String` formats with the placeholder's
+    /// spec (padding included) and the result is appended.
+    fn described_fmt(
+        &mut self,
+        x: &crate::thir::ty::ExternTy,
+        out: Expr,
+        value: Expr,
+        spec: &Spec,
+        span: Span,
+    ) -> Option<Expr> {
+        use mirui_schema::api::{CallableRef, TyRef};
+        let trait_name = if spec.debug { "Debug" } else { "Display" };
+        let entry = self
+            .cx
+            .catalog
+            .find_callable(x.namespace, &mut |c| match c {
+                CallableRef::Method { owner, item } => {
+                    owner.trait_name == Some(trait_name)
+                        && item.name == "fmt"
+                        && matches!(&owner.self_ty, TyRef::Named(p) if p.name == x.desc.name)
+                }
+                _ => false,
+            })?;
+        let u32t = Ty::Int(IntTy::U32);
+        let lit = |v: i128| mk(ExprKind::Lit(Lit::Int(v)), u32t.clone(), span);
+        let recv_ty = Ty::Ref(false, Box::new(value.ty.clone()));
+        let text = mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace: entry.namespace,
+                    id: entry.id.unwrap_or(0),
+                    item: entry.item,
+                },
+                args: vec![
+                    mk(ExprKind::Ref(false, Box::new(value)), recv_ty, span),
+                    mk(ExprKind::Lit(Lit::Char(spec.fill)), Ty::Char, span),
+                    lit(spec.flags as i128),
+                    lit(spec.width.map(|w| w as i128).unwrap_or(u32::MAX as i128)),
+                    lit(spec
+                        .precision
+                        .map(|w| w as i128)
+                        .unwrap_or(u32::MAX as i128)),
+                ],
+            },
+            Ty::String,
+            span,
+        );
+        let text = self.as_str_ref(text);
+        Some(mk(
+            ExprKind::Call {
+                callee: Callee::Intrinsic("String::push_str".into()),
+                args: vec![out, text],
+            },
+            Ty::Unit,
+            span,
+        ))
+    }
+
     fn fmt_value(&mut self, out: Expr, value: Expr, spec: &Spec, span: Span) -> Expr {
         let value = self.place_auto_deref(value);
         let t = self.shallow(&value.ty);
@@ -419,6 +478,11 @@ impl FnCx<'_, '_> {
                 Ty::Unit,
                 span,
             );
+        }
+        if let Ty::Extern(x) = &t
+            && let Some(call) = self.described_fmt(x, out.clone(), value.clone(), spec, span)
+        {
+            return call;
         }
         if !spec.debug {
             let shown = self.show(&t);
