@@ -1,9 +1,9 @@
 //! Deterministic `const` fingerprint over an [`ApiDescription`].
 
 use super::{
-    API_FORMAT_VERSION, ApiDescription, ComponentDesc, ComposeDesc, ConstDesc, EventDesc,
-    FieldDesc, FnDesc, ImplDesc, ModelDesc, ParamDesc, PropDesc, ResourceDesc, TyRef, TypeDesc,
-    TypeKind, TypePath, VariantDesc, WidgetDesc,
+    API_FORMAT_VERSION, AliasDesc, ApiDescription, ComponentDesc, ComposeDesc, ConstDesc,
+    EventDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ModuleDesc, ParamDesc, PropDesc,
+    ResourceDesc, TyRef, TypeDesc, TypeKind, TypePath, VariantDesc, WidgetDesc,
 };
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -178,7 +178,7 @@ const fn consts(h: u64, list: &[ConstDesc]) -> u64 {
     let mut h = u32_(h, list.len() as u32);
     let mut i = 0;
     while i < list.len() {
-        h = ty(str_(h, list[i].name), &list[i].ty);
+        h = bool_(ty(str_(h, list[i].name), &list[i].ty), list[i].is_static);
         i += 1;
     }
     h
@@ -189,6 +189,16 @@ const fn impl_desc(h: u64, d: &ImplDesc) -> u64 {
     let h = opt_str(h, d.trait_name);
     let h = consts(h, d.consts);
     fn_list(h, d.fns)
+}
+
+const fn module(h: u64, d: &ModuleDesc) -> u64 {
+    let h = str_(h, d.path);
+    let h = consts(h, d.consts);
+    fn_list(h, d.fns)
+}
+
+const fn alias(h: u64, a: &AliasDesc) -> u64 {
+    str_(str_(h, a.path), a.target)
 }
 
 const fn resource(h: u64, r: &ResourceDesc) -> u64 {
@@ -270,7 +280,8 @@ pub const fn description_fingerprint(d: &ApiDescription) -> u64 {
     h = u32_(h, d.version);
     each!(h, d.types, type_desc);
     each!(h, d.impls, impl_desc);
-    h = fn_list(h, d.fns);
+    each!(h, d.modules, module);
+    each!(h, d.aliases, alias);
     each!(h, d.resources, resource);
     h = fn_list(h, d.commands);
     each!(h, d.events, event);

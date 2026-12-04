@@ -371,7 +371,7 @@ impl<T: ApiValue, const N: usize> ApiValue for crate::core::BoundedVec<T, N> {
 
 /// A `'static` easing curve crosses as an opaque handle to the descriptor.
 impl ApiType for &'static crate::anim::Easing {
-    const TY: TyRef = <crate::anim::Easing as ApiType>::TY;
+    const TY: TyRef = TyRef::Ref(&<crate::anim::Easing as ApiType>::TY);
     const SLOTS: usize = 1;
 }
 

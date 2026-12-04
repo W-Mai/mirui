@@ -142,14 +142,36 @@ crate::native_manifest! {
         crate::core::i18n::Locale,
         crate::types::fixed::Mul_i32_for_Fixed,
         crate::types::fixed::Div_i32_for_Fixed,
-        crate::anim::ease::Easing_presets,
-        crate::anim::Transition_presets,
         crate::anim::property::presence::Transition_presence,
         crate::anim::property::presence::Presence,
         crate::types::transform::Transform,
     ];
     fns: [
         crate::core::i18n::locale,
+    ];
+    consts: [
+        crate::anim::ease::LINEAR,
+        crate::anim::ease::IN_QUAD,
+        crate::anim::ease::OUT_QUAD,
+        crate::anim::ease::IN_OUT_QUAD,
+        crate::anim::ease::IN_CUBIC,
+        crate::anim::ease::OUT_CUBIC,
+        crate::anim::ease::IN_OUT_CUBIC,
+        crate::anim::ease::IN,
+        crate::anim::ease::OUT,
+        crate::anim::ease::IN_OUT,
+        crate::anim::ease::OUT_BACK,
+        crate::anim::ease::OUT_BOUNCE,
+        crate::anim::SMOOTH,
+        crate::anim::SNAPPY,
+        crate::anim::BOUNCY,
+        crate::anim::INTERACTIVE,
+    ];
+    aliases: [
+        prelude::SMOOTH = anim::SMOOTH,
+        prelude::SNAPPY = anim::SNAPPY,
+        prelude::BOUNCY = anim::BOUNCY,
+        prelude::INTERACTIVE = anim::INTERACTIVE,
     ];
     resources: [
         crate::ecs::time::DeltaTimeMs,

@@ -10,9 +10,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{
-    ApiDescription, Caps, ChildRule, ComponentDesc, ComponentKind, ComposeDesc, ConstDesc, Derives,
-    EventDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ParamDesc, PropDesc, Receiver, ResourceDesc,
-    RouteKind, Shape, TyRef, TypeDesc, TypeKind, TypePath, VariantDesc, WidgetDesc,
+    AliasDesc, ApiDescription, Caps, ChildRule, ComponentDesc, ComponentKind, ComposeDesc,
+    ConstDesc, Derives, EventDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ModuleDesc, ParamDesc,
+    PropDesc, Receiver, ResourceDesc, RouteKind, Shape, TyRef, TypeDesc, TypeKind, TypePath,
+    VariantDesc, WidgetDesc,
 };
 use crate::widget::DefaultDirection;
 
@@ -174,6 +175,14 @@ impl W {
         self.list(list, |w, f| w.fn_desc(f));
     }
 
+    fn consts(&mut self, list: &[ConstDesc]) {
+        self.list(list, |w, c| {
+            w.str(c.name);
+            w.ty(&c.ty);
+            w.bool(c.is_static);
+        });
+    }
+
     fn type_desc(&mut self, t: &TypeDesc) {
         self.str(t.name);
         self.list(t.generics, |w, g| w.str(g));
@@ -218,13 +227,18 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
     w.list(d.impls, |w, i| {
         w.ty(&i.self_ty);
         w.opt_str(i.trait_name);
-        w.list(i.consts, |w, c| {
-            w.str(c.name);
-            w.ty(&c.ty);
-        });
+        w.consts(i.consts);
         w.fns(i.fns);
     });
-    w.fns(d.fns);
+    w.list(d.modules, |w, m| {
+        w.str(m.path);
+        w.consts(m.consts);
+        w.fns(m.fns);
+    });
+    w.list(d.aliases, |w, a| {
+        w.str(a.path);
+        w.str(a.target);
+    });
     w.list(d.resources, |w, r| {
         w.ty(&r.ty);
         w.bool(r.writable);
@@ -452,6 +466,16 @@ impl R<'_> {
         })
     }
 
+    fn consts(&mut self) -> Res<&'static [ConstDesc]> {
+        self.list(|r| {
+            Ok(ConstDesc {
+                name: r.str()?,
+                ty: r.ty()?,
+                is_static: r.bool()?,
+            })
+        })
+    }
+
     fn fns(&mut self) -> Res<&'static [FnDesc]> {
         self.list(|r| r.fn_desc())
     }
@@ -515,16 +539,23 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
             Ok(ImplDesc {
                 self_ty: r.ty()?,
                 trait_name: r.opt_str()?,
-                consts: r.list(|r| {
-                    Ok(ConstDesc {
-                        name: r.str()?,
-                        ty: r.ty()?,
-                    })
-                })?,
+                consts: r.consts()?,
                 fns: r.fns()?,
             })
         })?,
-        fns: r.fns()?,
+        modules: r.list(|r| {
+            Ok(ModuleDesc {
+                path: r.str()?,
+                consts: r.consts()?,
+                fns: r.fns()?,
+            })
+        })?,
+        aliases: r.list(|r| {
+            Ok(AliasDesc {
+                path: r.str()?,
+                target: r.str()?,
+            })
+        })?,
         resources: r.list(|r| {
             Ok(ResourceDesc {
                 ty: r.ty()?,

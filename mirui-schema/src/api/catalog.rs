@@ -2,7 +2,7 @@
 
 use super::{
     ApiDescription, ComponentDesc, ComposeDesc, ConstDesc, EventDesc, FieldDesc, FnDesc, ImplDesc,
-    ModelDesc, PropDesc, ResourceDesc, TyRef, TypeDesc, WidgetDesc,
+    ModelDesc, ModuleDesc, PropDesc, ResourceDesc, TyRef, TypeDesc, WidgetDesc,
 };
 
 /// One callable entry of a description. Its position in
@@ -20,8 +20,17 @@ pub enum CallableRef {
         owner: &'static ImplDesc,
         item: &'static FnDesc,
     },
-    /// Free function.
-    Fn(&'static FnDesc),
+    /// Reads a module-level `const` or the address of a `static`; no
+    /// arguments.
+    ModuleConst {
+        module: &'static ModuleDesc,
+        item: &'static ConstDesc,
+    },
+    /// Free function of a module.
+    Fn {
+        module: &'static ModuleDesc,
+        item: &'static FnDesc,
+    },
     /// Returns the resource value.
     ResourceGet(&'static ResourceDesc),
     /// Replaces the resource value; argument is the new value.
@@ -80,7 +89,18 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
                     .map(move |item| CallableRef::Method { owner, item }),
             )
     });
-    let fns = d.fns.iter().map(CallableRef::Fn);
+    let modules = d.modules.iter().flat_map(|module| {
+        module
+            .consts
+            .iter()
+            .map(move |item| CallableRef::ModuleConst { module, item })
+            .chain(
+                module
+                    .fns
+                    .iter()
+                    .map(move |item| CallableRef::Fn { module, item }),
+            )
+    });
     let resources = d.resources.iter().flat_map(|r| {
         core::iter::once(CallableRef::ResourceGet(r))
             .chain(r.writable.then_some(CallableRef::ResourceSet(r)))
@@ -125,7 +145,7 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
     });
     let composes = d.composes.iter().map(CallableRef::ComposeMount);
     impls
-        .chain(fns)
+        .chain(modules)
         .chain(resources)
         .chain(commands)
         .chain(events)
@@ -246,11 +266,62 @@ pub trait ApiCatalog {
             .map(|(_, c)| c)
     }
 
-    fn find_fn(&self, namespace: &str, name: &str) -> Option<CatalogEntry<CallableRef>> {
-        self.find_callable(
-            namespace,
-            &mut |c| matches!(c, CallableRef::Fn(f) if f.name == name),
-        )
+    /// Free function at `path` inside `namespace`: `"locale"` at the crate
+    /// root, `"core::i18n::locale"` in a module.
+    fn find_fn(&self, namespace: &str, path: &str) -> Option<CatalogEntry<CallableRef>> {
+        let (module_path, name) = self.resolve_alias(namespace, path).split();
+        self.find_callable(namespace, &mut |c| {
+            matches!(c, CallableRef::Fn { module, item }
+                if item.name == name && module_path.is(module.path))
+        })
+    }
+
+    /// Module-level `const` or `static` at `path`, e.g. `"anim::ease::OUT"`.
+    fn find_module_const(&self, namespace: &str, path: &str) -> Option<CatalogEntry<CallableRef>> {
+        let (module_path, name) = self.resolve_alias(namespace, path).split();
+        self.find_callable(namespace, &mut |c| {
+            matches!(c, CallableRef::ModuleConst { module, item }
+                if item.name == name && module_path.is(module.path))
+        })
+    }
+
+    /// `path` with a re-export prefix replaced by its defining path:
+    /// `"prelude::SNAPPY"` → `"anim::SNAPPY"`. Other paths are kept.
+    fn resolve_alias<'p>(&self, namespace: &str, path: &'p str) -> ApiPath<'p> {
+        if let Some(d) = self.description(namespace) {
+            for a in d.aliases {
+                if path == a.path {
+                    return ApiPath {
+                        head: a.target,
+                        tail: "",
+                    };
+                }
+                if let Some(rest) = path.strip_prefix(a.path)
+                    && rest.starts_with("::")
+                {
+                    return ApiPath {
+                        head: a.target,
+                        tail: rest,
+                    };
+                }
+            }
+        }
+        ApiPath {
+            head: path,
+            tail: "",
+        }
+    }
+
+    /// Whether `path` names a module with described items (or an ancestor of
+    /// one), so the front end can resolve `mirui::anim::ease` as a module.
+    fn has_module(&self, namespace: &str, path: &str) -> bool {
+        let path = self.resolve_alias(namespace, path);
+        self.description(namespace).is_some_and(|d| {
+            d.modules
+                .iter()
+                .any(|m| path.is_empty() || path.is(m.path) || path.is_prefix_of(m.path))
+                || d.aliases.iter().any(|a| path.is_prefix_of(a.path))
+        })
     }
 
     fn find_command(&self, namespace: &str, name: &str) -> Option<CatalogEntry<CallableRef>> {
@@ -343,6 +414,66 @@ pub trait ApiCatalog {
             }),
             _ => None,
         })
+    }
+}
+
+/// A path inside a crate as `head` followed by `tail` (empty, or starting
+/// with `::`), so a re-export can be rewritten without allocating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApiPath<'a> {
+    head: &'a str,
+    tail: &'a str,
+}
+
+impl<'a> ApiPath<'a> {
+    pub fn is_empty(&self) -> bool {
+        self.head.is_empty() && self.tail.is_empty()
+    }
+
+    /// Whether this path spells `other`.
+    pub fn is(&self, other: &str) -> bool {
+        other
+            .strip_prefix(self.head)
+            .is_some_and(|rest| rest == self.tail)
+    }
+
+    /// Whether `other` lies inside the module this path names.
+    pub fn is_prefix_of(&self, other: &str) -> bool {
+        other
+            .strip_prefix(self.head)
+            .and_then(|rest| rest.strip_prefix(self.tail))
+            .is_some_and(|rest| rest.starts_with("::"))
+    }
+
+    /// The module part and the last segment.
+    pub fn split(self) -> (ApiPath<'a>, &'a str) {
+        match self.tail.rfind("::") {
+            Some(at) => (
+                ApiPath {
+                    head: self.head,
+                    tail: &self.tail[..at],
+                },
+                &self.tail[at + 2..],
+            ),
+            None => {
+                let (module, name) = split_path(self.head);
+                (
+                    ApiPath {
+                        head: module,
+                        tail: "",
+                    },
+                    name,
+                )
+            }
+        }
+    }
+}
+
+/// `"a::b::name"` → `("a::b", "name")`; `"name"` → `("", "name")`.
+pub fn split_path(path: &str) -> (&str, &str) {
+    match path.rfind("::") {
+        Some(at) => (&path[..at], &path[at + 2..]),
+        None => ("", path),
     }
 }
 

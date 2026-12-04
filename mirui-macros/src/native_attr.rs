@@ -36,6 +36,9 @@ pub(crate) struct Args {
     io: bool,
     skip: bool,
     name: Option<String>,
+    /// Module path override for a free fn or module constant (re-exported
+    /// items keep their defining path; this replaces it).
+    path: Option<String>,
     /// `commands.<accessor>()` wrapper whose methods are `commands` methods.
     commands: Option<String>,
     namespace: Option<String>,
@@ -98,6 +101,7 @@ fn parse_args(tokens: TokenStream) -> Result<Args> {
             "before_props" => args.before_props = true,
             "name" => args.name = Some(string(&meta)?),
             "commands" => args.commands = Some(string(&meta)?),
+            "path" => args.path = Some(string(&meta)?),
             "namespace" => args.namespace = Some(string(&meta)?),
             "direction" => args.direction = Some(string(&meta)?),
             "children" => args.children = Some(string(&meta)?),
@@ -151,9 +155,28 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
             Item::Enum(e) => expand_type(args, e.into()),
             Item::Impl(i) => expand_impl(args, i),
             Item::Fn(f) => expand_fn(args, f),
+            Item::Const(c) => expand_module_const(
+                args,
+                c.ident.clone(),
+                (*c.ty).clone(),
+                false,
+                Item::Const(c),
+            ),
+            Item::Static(s) => {
+                if !matches!(s.mutability, syn::StaticMutability::None) {
+                    return Err(Error::new(s.span(), "a `static mut` cannot be exported"));
+                }
+                expand_module_const(
+                    args,
+                    s.ident.clone(),
+                    (*s.ty).clone(),
+                    true,
+                    Item::Static(s),
+                )
+            }
             other => Err(Error::new(
                 other.span(),
-                "`#[native]` applies to a struct, enum, impl block or function",
+                "`#[native]` applies to a struct, enum, impl block, function, const or static",
             )),
         }
     });
@@ -889,7 +912,7 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
             let mut ty = c.ty.clone();
             ReplaceSelf(&self_ty, &assoc).visit_type_mut(&mut ty);
             let tr = ty_ref(&ty)?;
-            consts.push(quote!(#p::ConstDesc { name: #name, ty: #tr }));
+            consts.push(quote!(#p::ConstDesc { name: #name, ty: #tr, is_static: false }));
             let ident = &c.ident;
             let thunk = format_ident!("__const_{}", ident);
             thunks.push((
@@ -1045,12 +1068,62 @@ fn expand_fn(args: Args, item: ItemFn) -> Result<TokenStream> {
     desc_c.name = ident.to_string();
     let body = thunk_body(&desc_c, &Target::Free, None)?;
     let marker = format_ident!("__native_fn_{}", ident);
+    let path = module_path_tokens(&args);
     let frag = fragment(
         &marker,
         &syn::Generics::default(),
-        quote!(#p::FnDesc),
-        desc,
+        quote!(#p::ModuleDesc),
+        quote!(#p::ModuleDesc { path: #path, consts: &[], fns: &[#desc] }),
         vec![(format_ident!("__call"), body)],
+    );
+    Ok(quote! { #item #frag })
+}
+
+/// The defining module's path inside its crate, or the `path = ".."` override.
+fn module_path_tokens(args: &Args) -> TokenStream {
+    let p = p();
+    match &args.path {
+        Some(path) => quote!(#path),
+        None => quote!(#p::__private::module_in_crate(::core::module_path!())),
+    }
+}
+
+/// A module-level `const` (its value) or `static` (its address, `&'static T`).
+fn expand_module_const(
+    args: Args,
+    ident: Ident,
+    ty: Type,
+    is_static: bool,
+    item: Item,
+) -> Result<TokenStream> {
+    let p = p();
+    let name = args.name.clone().unwrap_or_else(|| ident.to_string());
+    let (value_ty, value) = if is_static {
+        (quote!(&'static #ty), quote!(&#ident))
+    } else {
+        (quote!(#ty), quote!(#ident))
+    };
+    let path = module_path_tokens(&args);
+    let marker = format_ident!("__native_const_{}", ident);
+    let body = quote! {
+        #p::__check_slots::<__A>(0, __args.len())?;
+        #p::__check_slots::<__A>(<#value_ty as #p::ApiType>::SLOTS, __out.len())?;
+        <#value_ty as #p::ApiValue>::write::<__A>(#value, __cx, __out)
+    };
+    let frag = fragment(
+        &marker,
+        &syn::Generics::default(),
+        quote!(#p::ModuleDesc),
+        quote!(#p::ModuleDesc {
+            path: #path,
+            consts: &[#p::ConstDesc {
+                name: #name,
+                ty: <#value_ty as #p::ApiType>::TY,
+                is_static: #is_static,
+            }],
+            fns: &[],
+        }),
+        vec![(format_ident!("__read"), body)],
     );
     Ok(quote! { #item #frag })
 }
@@ -1792,6 +1865,9 @@ struct Manifest {
     namespace: Option<LitStr>,
     version: Expr,
     sections: Vec<(Ident, Vec<Type>)>,
+    /// `alias = target`: a public re-export path and the defining path, both
+    /// inside the crate.
+    aliases: Vec<(Path, Path)>,
 }
 
 impl Parse for Manifest {
@@ -1802,6 +1878,7 @@ impl Parse for Manifest {
         let mut namespace = None;
         let mut version: Expr = syn::parse_quote!(0);
         let mut sections = Vec::new();
+        let mut aliases = Vec::new();
         while !input.is_empty() {
             let key: Ident = input.parse()?;
             match key.to_string().as_str() {
@@ -1813,8 +1890,22 @@ impl Parse for Manifest {
                     input.parse::<Token![=]>()?;
                     version = input.parse()?;
                 }
-                "types" | "impls" | "fns" | "resources" | "commands" | "events" | "widgets"
-                | "components" | "models" | "composes" => {
+                "aliases" => {
+                    input.parse::<Token![:]>()?;
+                    let content;
+                    syn::bracketed!(content in input);
+                    while !content.is_empty() {
+                        let alias: Path = content.parse()?;
+                        content.parse::<Token![=]>()?;
+                        let target: Path = content.parse()?;
+                        aliases.push((alias, target));
+                        if !content.is_empty() {
+                            content.parse::<Token![,]>()?;
+                        }
+                    }
+                }
+                "types" | "impls" | "fns" | "consts" | "resources" | "commands" | "events"
+                | "widgets" | "components" | "models" | "composes" => {
                     input.parse::<Token![:]>()?;
                     let content;
                     syn::bracketed!(content in input);
@@ -1833,6 +1924,7 @@ impl Parse for Manifest {
             namespace,
             version,
             sections,
+            aliases,
         })
     }
 }
@@ -1876,7 +1968,8 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         };
         let types = markers("types", "type")?;
         let impls = markers("impls", "impl")?;
-        let fns = markers("fns", "fn")?;
+        let mut modules = markers("fns", "fn")?;
+        modules.extend(markers("consts", "const")?);
         let resources = markers("resources", "resource")?;
         let commands = markers("commands", "commands")?;
         let events = markers("events", "event")?;
@@ -1889,7 +1982,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         let desc = |list: &[Type]| quote!(&[#(<#list as #p::NativeFragment>::DESC),*]);
         let types_d = desc(&types);
         let impls_d = desc(&impls);
-        let fns_d = desc(&fns);
+        let modules_d = desc(&modules);
         let resources_d = desc(&resources);
         let events_d = desc(&events);
         let widgets_d = desc(&widgets);
@@ -1917,7 +2010,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         // widgets, components, models (fields then methods), composes.
         let mut order = Vec::new();
         order.extend(impls.iter().cloned());
-        order.extend(fns.iter().cloned());
+        order.extend(modules.iter().cloned());
         order.extend(resources.iter().cloned());
         order.extend(commands.iter().cloned());
         order.extend(events.iter().cloned());
@@ -1928,6 +2021,30 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
             order.push(mm.clone());
         }
         order.extend(composes.iter().cloned());
+        let path_str = |path: &Path| {
+            path.segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect::<Vec<_>>()
+                .join("::")
+        };
+        let alias_d: Vec<_> = m
+            .aliases
+            .iter()
+            .map(|(alias, target)| {
+                let (a, t) = (path_str(alias), path_str(target));
+                quote!(#p::AliasDesc { path: #a, target: #t })
+            })
+            .collect();
+        // Both paths must name a real item of this crate.
+        let alias_checks = m.aliases.iter().map(|(alias, target)| {
+            quote! {
+                #[allow(unused_imports)]
+                use crate::#alias as _;
+                #[allow(unused_imports)]
+                use crate::#target as _;
+            }
+        });
         let vis = &m.vis;
         let name = &m.name;
         Ok(quote! {
@@ -1936,6 +2053,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
             #vis struct #name;
 
             const _: () = {
+                #(#alias_checks)*
                 const COMMANDS_LEN: usize = #cmd_len;
                 const COMMANDS: [#p::FnDesc; COMMANDS_LEN] = {
                     let mut out = [#p::__private::PLACEHOLDER_FN; COMMANDS_LEN];
@@ -1950,7 +2068,8 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                     fingerprint: 0,
                     types: #types_d,
                     impls: #impls_d,
-                    fns: #fns_d,
+                    modules: #modules_d,
+                    aliases: &[#(#alias_d),*],
                     resources: #resources_d,
                     commands: &COMMANDS,
                     events: #events_d,

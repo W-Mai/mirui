@@ -30,6 +30,7 @@ const DESC: ApiDescription = ApiDescription {
         consts: &[ConstDesc {
             name: "ORIGIN",
             ty: POINT,
+            is_static: false,
         }],
         fns: &[FnDesc {
             name: "len",
@@ -40,6 +41,32 @@ const DESC: ApiDescription = ApiDescription {
             is_const: false,
         }],
     }],
+    modules: &[ModuleDesc {
+        path: "geo",
+        consts: &[ConstDesc {
+            name: "UNIT",
+            ty: TyRef::I32,
+            is_static: false,
+        }],
+        fns: &[FnDesc {
+            name: "dist",
+            receiver: Receiver::None,
+            params: &[],
+            ret: TyRef::I32,
+            caps: Caps::PURE,
+            is_const: false,
+        }],
+    }],
+    aliases: &[
+        AliasDesc {
+            path: "prelude::dist",
+            target: "geo::dist",
+        },
+        AliasDesc {
+            path: "shapes",
+            target: "geo",
+        },
+    ],
     resources: &[ResourceDesc {
         ty: POINT,
         writable: true,
@@ -81,7 +108,7 @@ fn callable_ids_follow_section_order() {
         .map(|(id, c)| (id, core::mem::discriminant(&c)))
         .collect();
     // The event is host-emitted, so it has a payload reader and no emit.
-    assert_eq!(ids.len(), 7);
+    assert_eq!(ids.len(), 9);
     let catalog = SliceCatalog(&[&DESC]);
     assert_eq!(
         catalog.find_const("demo", "Point", "ORIGIN").unwrap().id,
@@ -91,11 +118,34 @@ fn callable_ids_follow_section_order() {
         catalog.find_method("demo", "Point", "len").unwrap().id,
         Some(1)
     );
-    assert_eq!(catalog.find_resource("demo", "Point").unwrap().id, Some(2));
-    assert_eq!(catalog.find_event("demo", "Moved").unwrap().id, Some(4));
-    assert_eq!(catalog.find_widget("demo", "Dot").unwrap().id, Some(5));
+    assert_eq!(
+        catalog.find_module_const("demo", "geo::UNIT").unwrap().id,
+        Some(2)
+    );
+    assert_eq!(catalog.find_fn("demo", "geo::dist").unwrap().id, Some(3));
+    assert!(catalog.find_fn("demo", "dist").is_none());
+    assert!(catalog.has_module("demo", "geo"));
+    assert!(!catalog.has_module("demo", "ge"));
+    // Re-export paths resolve to the defining path.
+    assert_eq!(
+        catalog.find_fn("demo", "prelude::dist").unwrap().id,
+        Some(3)
+    );
+    assert_eq!(catalog.find_fn("demo", "shapes::dist").unwrap().id, Some(3));
+    assert_eq!(
+        catalog
+            .find_module_const("demo", "shapes::UNIT")
+            .unwrap()
+            .id,
+        Some(2)
+    );
+    assert!(catalog.has_module("demo", "shapes"));
+    assert!(catalog.find_fn("demo", "prelude::UNIT").is_none());
+    assert_eq!(catalog.find_resource("demo", "Point").unwrap().id, Some(4));
+    assert_eq!(catalog.find_event("demo", "Moved").unwrap().id, Some(6));
+    assert_eq!(catalog.find_widget("demo", "Dot").unwrap().id, Some(7));
     assert!(matches!(
-        catalog.callable("demo", 6),
+        catalog.callable("demo", 8),
         Some(CallableRef::PropApply { .. })
     ));
 }

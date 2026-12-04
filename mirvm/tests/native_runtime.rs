@@ -109,7 +109,7 @@ fn local_id(name: &str) -> u16 {
     VmRt::description()
         .callables()
         .find(|(_, callable)| match callable {
-            CallableRef::Fn(f) | CallableRef::Command(f) => f.name == name,
+            CallableRef::Fn { item: f, .. } | CallableRef::Command(f) => f.name == name,
             CallableRef::Method { item, .. } => item.name == name,
             _ => false,
         })

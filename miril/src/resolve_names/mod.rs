@@ -535,7 +535,7 @@ impl<'a> Resolver<'a> {
                 .find_type(ns_name, name)
                 .map(|t| Res::Extern(ExternRes::Type(ns_name, t))),
             Ns::Value => self.catalog.find_fn(ns_name, name).map(|e| match e.item {
-                mirui_schema::api::CallableRef::Fn(f) => {
+                mirui_schema::api::CallableRef::Fn { item: f, .. } => {
                     Res::Extern(ExternRes::Fn(ns_name, f.name))
                 }
                 _ => Res::Err,

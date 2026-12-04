@@ -215,6 +215,24 @@ pub mod __private {
         }
     }
 
+    /// `module_path!()` without the crate name: `"mirui::anim::ease"` →
+    /// `"anim::ease"`, `"mirui"` → `""`.
+    pub const fn module_in_crate(path: &'static str) -> &'static str {
+        let bytes = path.as_bytes();
+        let mut i = 0;
+        while i + 1 < bytes.len() {
+            if bytes[i] == b':' && bytes[i + 1] == b':' {
+                let (_, rest) = bytes.split_at(i + 2);
+                return match core::str::from_utf8(rest) {
+                    Ok(rest) => rest,
+                    Err(_) => "",
+                };
+            }
+            i += 1;
+        }
+        ""
+    }
+
     /// Largest of `values`, for enum payload widths in `const` context.
     pub const fn max_slots(values: &[usize]) -> usize {
         let mut max = 0;

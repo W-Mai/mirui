@@ -35,12 +35,19 @@ impl PartialEq for Easing {
 
 impl Eq for Easing {}
 
+#[mirui::native]
 pub static LINEAR: Easing = Easing::new(linear);
+#[mirui::native]
 pub static IN_QUAD: Easing = Easing::new(ease_in_quad);
+#[mirui::native]
 pub static OUT_QUAD: Easing = Easing::new(ease_out_quad);
+#[mirui::native]
 pub static IN_OUT_QUAD: Easing = Easing::new(ease_in_out_quad);
+#[mirui::native]
 pub static IN_CUBIC: Easing = Easing::new(ease_in_cubic);
+#[mirui::native]
 pub static OUT_CUBIC: Easing = Easing::new(ease_out_cubic);
+#[mirui::native]
 pub static IN_OUT_CUBIC: Easing = Easing::new(ease_in_out_cubic);
 
 pub fn linear(t: Fixed) -> Fixed {
@@ -83,10 +90,15 @@ pub fn ease_in_out_cubic(t: Fixed) -> Fixed {
     }
 }
 
+#[mirui::native]
 pub static IN: Easing = Easing::new(ease_in_quad);
+#[mirui::native]
 pub static OUT: Easing = Easing::new(ease_out_quad);
+#[mirui::native]
 pub static IN_OUT: Easing = Easing::new(ease_in_out_quad);
+#[mirui::native]
 pub static OUT_BACK: Easing = Easing::new(ease_out_back);
+#[mirui::native]
 pub static OUT_BOUNCE: Easing = Easing::new(ease_out_bounce);
 
 fn ease_out_back(t: Fixed) -> Fixed {
@@ -140,22 +152,4 @@ mod tests {
             }
         }
     }
-}
-
-/// The named curves of this module, as associated constants of [`Easing`]
-/// so the API description can list them (`ease::OUT` is `Easing::OUT`).
-#[mirui::native(name = "Easing_presets")]
-impl Easing {
-    pub const LINEAR: &'static Easing = &LINEAR;
-    pub const IN_QUAD: &'static Easing = &IN_QUAD;
-    pub const OUT_QUAD: &'static Easing = &OUT_QUAD;
-    pub const IN_OUT_QUAD: &'static Easing = &IN_OUT_QUAD;
-    pub const IN_CUBIC: &'static Easing = &IN_CUBIC;
-    pub const OUT_CUBIC: &'static Easing = &OUT_CUBIC;
-    pub const IN_OUT_CUBIC: &'static Easing = &IN_OUT_CUBIC;
-    pub const IN: &'static Easing = &IN;
-    pub const OUT: &'static Easing = &OUT;
-    pub const IN_OUT: &'static Easing = &IN_OUT;
-    pub const OUT_BACK: &'static Easing = &OUT_BACK;
-    pub const OUT_BOUNCE: &'static Easing = &OUT_BOUNCE;
 }

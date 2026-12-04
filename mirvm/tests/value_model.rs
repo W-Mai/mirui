@@ -500,7 +500,7 @@ fn native_calls_link_against_registered_apis() {
     let mut app = App::headless(64, 64);
     let rt = VmRuntime::new().with_native_api::<ext::VmTest>().unwrap();
     let catalog = rt.registry.natives();
-    assert_eq!(catalog.find_fn("vmtest", "shout").unwrap().id, Some(1));
+    assert_eq!(catalog.find_fn("vmtest", "ext::shout").unwrap().id, Some(1));
     assert!(catalog.description("mirui").is_some());
     app.world.insert_resource(rt);
     let module = VmRuntime::load_mrvm(&mut app.world, bytes).expect("load");

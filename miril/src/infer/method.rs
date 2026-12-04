@@ -227,8 +227,8 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Expr {
         let desc = match item {
-            CallableRef::Method { item, .. } | CallableRef::Fn(item) => item,
-            CallableRef::Const { item: c, .. } => {
+            CallableRef::Method { item, .. } | CallableRef::Fn { item, .. } => item,
+            CallableRef::Const { item: c, .. } | CallableRef::ModuleConst { item: c, .. } => {
                 let ty = self.cx.ty_from_ref(&c.ty, span);
                 return mk(
                     ExprKind::Call {

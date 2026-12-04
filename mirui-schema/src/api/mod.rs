@@ -17,13 +17,13 @@ mod fingerprint;
 #[cfg(feature = "alloc")]
 pub mod wire;
 
-pub use catalog::{ApiCatalog, CallableRef, CatalogEntry, SliceCatalog};
+pub use catalog::{ApiCatalog, ApiPath, CallableRef, CatalogEntry, SliceCatalog, split_path};
 pub use fingerprint::description_fingerprint;
 
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 2;
+pub const API_FORMAT_VERSION: u16 = 3;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -219,11 +219,36 @@ pub struct FnDesc {
     pub is_const: bool,
 }
 
-/// Associated constant; its value is read through a zero-argument callable.
+/// Associated or module-level constant; its value is read through a
+/// zero-argument callable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ConstDesc {
     pub name: &'static str,
+    /// For a `const`, the value's type. For a `static`, `Ref(T)`: the
+    /// callable yields the static's address, the value of `&STATIC`.
     pub ty: TyRef,
+    pub is_static: bool,
+}
+
+/// A public re-export: `path` (e.g. `"prelude::SNAPPY"`) names the item or
+/// module described at `target` (e.g. `"anim::SNAPPY"`). Both are paths
+/// inside the crate, without the crate name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AliasDesc {
+    pub path: &'static str,
+    pub target: &'static str,
+}
+
+/// Free functions and module-level constants of one module.
+///
+/// `path` is the module's path inside the crate, without the crate name:
+/// `"anim::ease"` for `mirui::anim::ease`, `""` for the crate root. Several
+/// entries may share a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ModuleDesc {
+    pub path: &'static str,
+    pub consts: &'static [ConstDesc],
+    pub fns: &'static [FnDesc],
 }
 
 /// One annotated `impl` block (inherent or trait impl).
@@ -371,7 +396,9 @@ pub struct ApiDescription {
     pub fingerprint: u64,
     pub types: &'static [TypeDesc],
     pub impls: &'static [ImplDesc],
-    pub fns: &'static [FnDesc],
+    pub modules: &'static [ModuleDesc],
+    /// Re-export paths of module items and modules.
+    pub aliases: &'static [AliasDesc],
     pub resources: &'static [ResourceDesc],
     pub commands: &'static [FnDesc],
     pub events: &'static [EventDesc],
@@ -388,7 +415,8 @@ impl ApiDescription {
         fingerprint: 0,
         types: &[],
         impls: &[],
-        fns: &[],
+        modules: &[],
+        aliases: &[],
         resources: &[],
         commands: &[],
         events: &[],

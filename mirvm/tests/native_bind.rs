@@ -499,7 +499,7 @@ fn animation_and_theme_values_through_thunks() {
         assert!(desc.find_type(name).is_some(), "{name}");
     }
     assert!(r.find_resource("mirui", "ThemeCatalog").is_some());
-    assert!(r.find_fn("mirui", "locale").is_some());
+    assert!(r.find_fn("mirui", "core::i18n::locale").is_some());
     assert!(r.find_method("mirui", "Theme", "with").is_some());
 }
 
@@ -558,15 +558,13 @@ fn typed_pipeline_priority_descriptions() {
         Trap::DivideByZero
     );
 
-    for (ty, name) in [
-        ("Easing", "LINEAR"),
-        ("Easing", "OUT"),
-        ("Easing", "OUT_BOUNCE"),
-        ("Transition", "SNAPPY"),
-        ("Transition", "SMOOTH"),
-        ("Transform", "IDENTITY"),
+    assert!(r.find_const("mirui", "Transform", "IDENTITY").is_some());
+    for path in [
+        "anim::ease::LINEAR",
+        "anim::ease::OUT_BOUNCE",
+        "anim::SMOOTH",
     ] {
-        assert!(r.find_const("mirui", ty, name).is_some(), "{ty}::{name}");
+        assert!(r.find_module_const("mirui", path).is_some(), "{path}");
     }
     for (ty, name) in [
         ("Transition", "tween"),
@@ -584,6 +582,47 @@ fn typed_pipeline_priority_descriptions() {
     for name in ["set_capacity", "set_text", "replace", "len", "revision"] {
         assert!(methods.contains(&name), "TextDocument::{name}");
     }
+}
+
+#[test]
+fn module_items_resolve_at_their_real_and_reexported_paths() {
+    use mirui::anim::{SNAPPY, ease};
+    let r = registry();
+    let read = |path: &str, handles: &mut HandleTable, out_len: usize| {
+        let entry = r
+            .find_module_const("mirui", path)
+            .unwrap_or_else(|| panic!("{path}"));
+        let mut out = vec![Val::UNIT; out_len];
+        let mut cx = NativeCx::pure().with_handles(handles);
+        r.call(link(&r, "mirui", entry.id.unwrap()), &mut cx, &[], &mut out)
+            .unwrap();
+        (entry.item, out)
+    };
+    let mut handles = HandleTable::new();
+
+    // A `static` reads as its address: the handle holds `&ease::OUT` itself.
+    let (item, out) = read("anim::ease::OUT", &mut handles, 1);
+    let CallableRef::ModuleConst { module, item } = item else {
+        panic!()
+    };
+    assert_eq!(module.path, "anim::ease");
+    assert!(item.is_static);
+    let held = mirvm::native::NativeHandles::get(&handles, out[0]).unwrap();
+    let curve = *held.downcast_ref::<&'static mirui::anim::Easing>().unwrap();
+    assert!(core::ptr::eq(curve, &ease::OUT));
+
+    // A `const` reads as its value, by its defining path or the prelude's.
+    let native = mirui::api::ApiValue::write::<mirvm::native::VmAbi>;
+    let mut expected = vec![Val::UNIT; 3];
+    native(SNAPPY, &mut NativeCx::pure(), &mut expected).unwrap();
+    for path in ["anim::SNAPPY", "prelude::SNAPPY"] {
+        let (_, out) = read(path, &mut handles, 3);
+        assert_eq!(out, expected, "{path}");
+    }
+    assert!(r.find_module_const("mirui", "SNAPPY").is_none());
+    assert!(r.has_module("mirui", "anim::ease"));
+    assert!(r.has_module("mirui", "prelude"));
+    assert!(r.find_fn("mirui", "core::i18n::locale").is_some());
 }
 
 #[test]
@@ -787,7 +826,7 @@ fn extension_value_types_methods_and_functions() {
     );
     assert_eq!(none[0].as_u32().unwrap(), 0);
 
-    let f = r.find_fn("ext_a", "dot").unwrap();
+    let f = r.find_fn("ext_a", "ext_a::dot").unwrap();
     assert_eq!(f.id.map(|_| ()), Some(()));
     let dot = call(
         &r,
@@ -802,7 +841,7 @@ fn extension_value_types_methods_and_functions() {
     let greet = link(
         &r,
         "ext_a",
-        r.find_fn("ext_a", "greet").unwrap().id.unwrap(),
+        r.find_fn("ext_a", "ext_a::greet").unwrap().id.unwrap(),
     );
     let mut out = [Val::UNIT];
     let mut cx = NativeCx::pure().with_strings(&mut strings);
@@ -813,13 +852,13 @@ fn extension_value_types_methods_and_functions() {
 #[test]
 fn capability_bits_gate_world_and_io() {
     let r = registry();
-    let count = r.find_fn("ext_a", "score_value").unwrap();
-    let CallableRef::Fn(desc) = count.item else {
+    let count = r.find_fn("ext_a", "ext_a::score_value").unwrap();
+    let CallableRef::Fn { item: desc, .. } = count.item else {
         panic!()
     };
     assert_eq!(desc.caps, Caps::READ_WORLD);
-    let sensor = r.find_fn("ext_a", "read_sensor").unwrap();
-    let CallableRef::Fn(desc) = sensor.item else {
+    let sensor = r.find_fn("ext_a", "ext_a::read_sensor").unwrap();
+    let CallableRef::Fn { item: desc, .. } = sensor.item else {
         panic!()
     };
     assert_eq!(desc.caps, Caps::IO);
@@ -962,8 +1001,8 @@ fn resources_commands_events_components_widgets() {
 #[test]
 fn same_local_ids_in_two_namespaces_do_not_collide() {
     let r = registry();
-    let a = r.find_fn("ext_a", "dot").unwrap();
-    let b = r.find_fn("ext_b", "dot").unwrap();
+    let a = r.find_fn("ext_a", "ext_a::dot").unwrap();
+    let b = r.find_fn("ext_b", "ext_b::dot").unwrap();
     let deps = [
         r.dependency("ext_a").unwrap(),
         r.dependency("ext_b").unwrap(),

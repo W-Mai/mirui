@@ -18,16 +18,20 @@ static DESC: ApiDescription = ApiDescription {
         },
         derives: Derives::COPY,
     }],
-    fns: &[FnDesc {
-        name: "spin",
-        receiver: Receiver::None,
-        params: &[ParamDesc {
-            name: "knob",
-            ty: TyRef::Named(TypePath::new("demo_ext", "Knob")),
+    modules: &[ModuleDesc {
+        path: "",
+        consts: &[],
+        fns: &[FnDesc {
+            name: "spin",
+            receiver: Receiver::None,
+            params: &[ParamDesc {
+                name: "knob",
+                ty: TyRef::Named(TypePath::new("demo_ext", "Knob")),
+            }],
+            ret: TyRef::Tuple(&[TyRef::I64, TyRef::Bool]),
+            caps: Caps::WRITE_WORLD,
+            is_const: false,
         }],
-        ret: TyRef::Tuple(&[TyRef::I64, TyRef::Bool]),
-        caps: Caps::WRITE_WORLD,
-        is_const: false,
     }],
     ..ApiDescription::EMPTY
 }
