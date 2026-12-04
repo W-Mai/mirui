@@ -148,6 +148,7 @@ fn invalidate_children(world: &mut World, root: Entity, fields: u8) {
 }
 
 /// How a widget declares its font size.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FontSize {
     /// Use the closest ancestor's declaration.

@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 use crate::ecs::Entity;
 use crate::types::{Dimension, Fixed, Rect};
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FlexDirection {
     #[default]
@@ -116,6 +117,7 @@ impl LayoutStyle {
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Padding {
     pub top: Dimension,

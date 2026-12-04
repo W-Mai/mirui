@@ -1451,6 +1451,132 @@ fn marker_props_apply_like_native_property_writes() {
 }
 
 #[test]
+fn builtin_widgets_spawn_and_apply_props_like_native() {
+    use mirui::api::PropMode;
+    use mirui::ui::property::{apply_to_world, prop};
+    use mirui::ui::widgets::Slider;
+    use mirui_schema::prop::BUILTIN_PROPS;
+    use mirui_schema::widget::BUILTIN_WIDGETS;
+    let r = registry();
+    let desc = mirui::api::Mirui::description();
+    let mut old = mirvm::linker::ModuleRegistry::default();
+    mirvm::builtins::register_default_widgets(&mut old);
+
+    // Every built-in widget: same layout defaults as the schema table, and
+    // the spawned entity matches the one the existing spawner builds.
+    assert_eq!(desc.widgets.len(), BUILTIN_WIDGETS.len());
+    for schema in BUILTIN_WIDGETS {
+        let w = r.find_widget("mirui", schema.name).unwrap();
+        assert_eq!(w.item.primary_prop, schema.primary_attr, "{}", schema.name);
+        assert_eq!(w.item.default_direction, schema.default_direction);
+        assert_eq!(w.item.greedy_viewport, schema.greedy_viewport);
+        let mut world = World::new();
+        let parent = world.spawn_empty();
+        let mut out = [Val::UNIT];
+        r.call(
+            link(&r, "mirui", w.id.unwrap()),
+            &mut NativeCx::new(&mut world, Caps::ALL),
+            &[Val::from_entity(parent)],
+            &mut out,
+        )
+        .unwrap();
+        let dynamic = out[0].as_entity().unwrap();
+        let native =
+            old.find_widget_spawner(schema.id as u16).unwrap()(&mut world, parent).unwrap();
+        let style = |e| format!("{:?}", world.get::<mirui::ui::Style>(e).unwrap());
+        assert_eq!(style(dynamic), style(native), "{}", schema.name);
+        assert_eq!(
+            world.has::<mirui::ui::HitTarget>(dynamic),
+            world.has::<mirui::ui::HitTarget>(native),
+            "{}",
+            schema.name
+        );
+    }
+
+    // Described props carry the schema table's flags.
+    for p in BUILTIN_PROPS {
+        let found: Vec<_> = if p.widgets.is_empty() {
+            desc.common_props
+                .iter()
+                .filter(|d| d.name == p.attr_name)
+                .collect()
+        } else {
+            p.widgets
+                .iter()
+                .filter_map(|w| r.find_prop("mirui", w, p.attr_name))
+                .map(|e| e.item)
+                .collect()
+        };
+        for d in found {
+            assert_eq!(d.apply_first, p.id.apply_first(), "{}", p.attr_name);
+            assert_eq!(d.responsive, p.supports_responsive, "{}", p.attr_name);
+        }
+    }
+
+    // Slider range, value and a common prop: the thunk writes leave the
+    // same state as native `apply_to_world`.
+    let mut world = World::new();
+    let parent = world.spawn_empty();
+    let spawn = r.find_widget("mirui", "Slider").unwrap();
+    let mut out = [Val::UNIT];
+    r.call(
+        link(&r, "mirui", spawn.id.unwrap()),
+        &mut NativeCx::new(&mut world, Caps::ALL),
+        &[Val::from_entity(parent)],
+        &mut out,
+    )
+    .unwrap();
+    let dynamic = out[0].as_entity().unwrap();
+    let native = mirui::ui::widgets::builtin::spawn_slider(&mut world, parent);
+    let mut set = |name: &str, value: Val| {
+        let p = r.find_prop("mirui", "Slider", name).unwrap();
+        r.call(
+            link(&r, "mirui", p.id.unwrap()),
+            &mut NativeCx::new(&mut world, Caps::ALL),
+            &[
+                Val::from_entity(dynamic),
+                value,
+                Val::u32(PropMode::Set as u32),
+            ],
+            &mut [],
+        )
+        .unwrap();
+    };
+    let (lo, hi, v) = (
+        Fixed::from_int(10),
+        Fixed::from_int(20),
+        Fixed::from_int(15),
+    );
+    set("min", Val::fixed(lo));
+    set("max", Val::fixed(hi));
+    set("value", Val::fixed(v));
+    set("opacity", Val::u32(100));
+    set("rotate_deg", Val::fixed(Fixed::from_int(45)));
+    apply_to_world::<prop::SliderMin>(&mut world, native, lo);
+    apply_to_world::<prop::SliderMax>(&mut world, native, hi);
+    apply_to_world::<prop::SliderValue>(&mut world, native, v);
+    apply_to_world::<prop::Opacity>(&mut world, native, 100);
+    apply_to_world::<prop::RotateDeg>(&mut world, native, Fixed::from_int(45));
+    let slider = |e| {
+        let s = world.get::<Slider>(e).unwrap();
+        (s.min, s.max, s.value)
+    };
+    assert_eq!(slider(dynamic), slider(native));
+    assert_eq!(slider(dynamic), (lo, hi, v));
+    let style = |e| format!("{:?}", world.get::<mirui::ui::Style>(e).unwrap());
+    assert_eq!(style(dynamic), style(native));
+    assert_eq!(
+        r.find_widget("mirui", "Slider").unwrap().item.events,
+        &[
+            "SliderValueChanged",
+            "SliderDragStarted",
+            "SliderDragEnded",
+            "SliderDragCancelled"
+        ]
+    );
+}
+
+#[test]
 fn same_local_ids_in_two_namespaces_do_not_collide() {
     let r = registry();
     let a = r.find_fn("ext_a", "ext_a::dot").unwrap();

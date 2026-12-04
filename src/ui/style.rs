@@ -6,7 +6,7 @@ use crate::render::font::FontStack;
 use crate::types::{Dimension, Fixed};
 use crate::ui::Style;
 
-mod typography;
+pub(crate) mod typography;
 use crate::ui::layout::{AlignItems, FlexDirection, FlexWrap, JustifyContent, Padding, Position};
 use crate::ui::theme::ThemedColor;
 use crate::ui::widgets::{Button, ParagraphStyle, Text};

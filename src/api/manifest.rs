@@ -107,6 +107,11 @@ crate::native_manifest! {
         crate::ui::widgets::text_editing::Changed,
         crate::ui::widgets::text_editing::SelectionChanged,
         crate::ui::widgets::text_editing::Submitted,
+        crate::ui::layout::node::FlexDirection,
+        crate::ui::layout::node::Padding,
+        crate::ui::style::typography::FontSize,
+        crate::ui::widgets::transform_3d::TransformOrigin,
+        crate::render::command::CompositeMode,
     ];
     impls: [
         crate::types::fixed::Fixed,
@@ -249,6 +254,32 @@ crate::native_manifest! {
         crate::ui::widgets::text_editing::Changed,
         crate::ui::widgets::text_editing::SelectionChanged,
         crate::ui::widgets::text_editing::Submitted,
+    ];
+    widgets: [
+        crate::ui::widgets::builtin::View,
+        crate::ui::widgets::builtin::Row,
+        crate::ui::widgets::builtin::Column,
+        crate::ui::widgets::builtin::Scroll,
+        crate::ui::widgets::builtin::Stack,
+        crate::ui::widgets::builtin::Spacer,
+        crate::ui::widgets::builtin::Text,
+        crate::ui::widgets::builtin::Button,
+        crate::ui::widgets::builtin::Image,
+        crate::ui::widgets::builtin::Icon,
+        crate::ui::widgets::builtin::ProgressBar,
+        crate::ui::widgets::builtin::Slider,
+        crate::ui::widgets::builtin::Switch,
+        crate::ui::widgets::builtin::Checkbox,
+        crate::ui::widgets::builtin::TextInput,
+        crate::ui::widgets::builtin::LazyList,
+        crate::ui::widgets::builtin::PageView,
+        crate::ui::widgets::builtin::NavigationStack,
+        crate::ui::widgets::builtin::MirrorOf,
+        crate::ui::widgets::builtin::TabBar,
+        crate::ui::widgets::builtin::Canvas,
+    ];
+    common_props: [
+        crate::ui::widgets::builtin::CommonProps,
     ];
     models: [
         crate::ui::widgets::text_document::TextDocument,

@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod background_blur;
+pub mod builtin;
 pub mod button;
 pub mod canvas;
 pub mod checkbox;

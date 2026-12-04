@@ -20,6 +20,7 @@ pub use mirx::scene::{LineCap, LineJoin, Paint};
 /// Unsupported native image semantics are resolved by the backend before draw
 /// submission. Backends with target readback use a clipped exact fallback when
 /// caller-provided workspace is available and otherwise return a typed error.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum CompositeMode {
     /// `out = src*src.a + dst*(1 - src.a)`. Default; matches v0.36.0.
