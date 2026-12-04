@@ -52,7 +52,7 @@ pub enum UiNodeIr {
     Compose(ComposeCallIr),
     If(IfNodeIr),
     Match(MatchNodeIr),
-    Walk(WalkNodeIr),
+    Walk(Box<WalkNodeIr>),
     Niche(NicheNodeIr),
     CodeBlock(TokenStream),
 }
@@ -565,6 +565,12 @@ impl DsRune for UiLowerer {
                 }
                 args.push(attr.value.clone());
             }
+            if !enchants.is_empty() || !on_handlers.is_empty() {
+                self.record_error(syn::Error::new(
+                    name.span(),
+                    "compose function calls accept no handlers or attachments",
+                ));
+            }
             let call_children = self.collect_children(children);
             self.stack
                 .last_mut()
@@ -720,13 +726,13 @@ impl DsRune for UiLowerer {
         self.stack
             .last_mut()
             .unwrap()
-            .push(UiNodeIr::Walk(WalkNodeIr {
+            .push(UiNodeIr::Walk(Box::new(WalkNodeIr {
                 iterable: iterable.clone(),
                 variable: variable.clone(),
                 key: key.cloned(),
                 reactive,
                 body,
-            }));
+            })));
     }
 
     fn inscribe_niche(&mut self, name: &Ident, is_declaration: bool, children: &[DsTreeRef]) {

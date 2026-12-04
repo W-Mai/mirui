@@ -52,6 +52,29 @@ impl fmt::Display for CompileError {
     }
 }
 
+impl CompileError {
+    /// Append the source position of `span` to a diagnostic that has none yet.
+    pub(crate) fn at(mut self, span: proc_macro2::Span, module: &str) -> Self {
+        let start = span.start();
+        if let Self::Unsupported { detail }
+        | Self::TypeMismatch { detail }
+        | Self::Parse {
+            message: detail, ..
+        } = &mut self
+            && start.line != 0
+            && !detail.contains(" (line ")
+        {
+            use fmt::Write;
+            let _ = write!(detail, " (line {}, column {}", start.line, start.column + 1);
+            if !module.is_empty() {
+                let _ = write!(detail, " in module `{module}`");
+            }
+            detail.push(')');
+        }
+        self
+    }
+}
+
 impl std::error::Error for CompileError {}
 
 impl From<VerifyError> for CompileError {

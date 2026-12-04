@@ -2848,8 +2848,36 @@ impl VmRuntime {
                         self.apply_enchant(world, view, pending, call, fuel, depth + 1)?;
                     }
                 }
-                BlueprintOp::StyleClass { .. } | BlueprintOp::SetClassField { .. } => {
+                BlueprintOp::StyleClass { .. } => {
                     return Err(VmError::TypeMismatch);
+                }
+                BlueprintOp::SetClassField { field, const_idx } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
+                    let val = view.get_const(const_idx).ok_or(VmError::TypeMismatch)?;
+                    crate::style_class::apply_widget_field(world, current, field, val, view)?;
+                }
+                BlueprintOp::SetTextEditingCapacity {
+                    capacity,
+                    preedit_capacity,
+                } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
+                    use mirui::ui::widgets::text_editing::TextEditing;
+                    let mut editing = TextEditing::default();
+                    if capacity != u16::MAX {
+                        editing = editing
+                            .with_capacity(usize::from(capacity))
+                            .map_err(|_| VmError::ScratchBufferOverflow)?;
+                    }
+                    if preedit_capacity != u16::MAX {
+                        editing = editing
+                            .with_preedit_capacity(usize::from(preedit_capacity))
+                            .map_err(|_| VmError::ScratchBufferOverflow)?;
+                    }
+                    world.insert(current, editing);
                 }
                 BlueprintOp::SetPresence {
                     spec,

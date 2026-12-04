@@ -10,9 +10,11 @@ use mirui_schema::prop::{PropId, PropValueKind};
 use mirui_schema::widget::WidgetId;
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, Inst, Op};
 use mirvm::val::Val;
+use syn::spanned::Spanned;
 use syn::{Block, Expr, ExprClosure, Pat, Stmt};
 
 use super::Lowerer;
+use super::attrs;
 use super::expr::FnCompiler;
 use super::types::{
     ComposeEnv, ConstValue, ExprTy, ModelBinding, coerce_const_for_prop,
@@ -49,10 +51,34 @@ impl Lowerer {
                             .insert(pname, ModelBinding::Host(mname, imp_idx));
                     }
                 }
+                ComposeParamKind::Plain(syn::Type::Macro(role)) => {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "unknown binding role `{}!` in `#[compose]`; expected `model!`, `prop!`",
+                            path_to_string(&role.mac.path)
+                        ),
+                    }
+                    .at(param.name.span(), &env.module_path));
+                }
                 ComposeParamKind::Plain(ty) | ComposeParamKind::Prop(ty) => {
                     env.plain_params.push((pname, self.resolve_syn_ty(ty)));
                 }
-                _ => {}
+                ComposeParamKind::ModelOptional(_) => {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "`model!(optional T)` is not supported in dynamic modules (parameter `{pname}`)"
+                        ),
+                    }
+                    .at(param.name.span(), &env.module_path));
+                }
+                _ => {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "parameter `{pname}` uses a binding role that is not available in `#[compose]`; expected `model!`, `prop!`"
+                        ),
+                    }
+                    .at(param.name.span(), &env.module_path));
+                }
             }
         }
 
@@ -235,7 +261,8 @@ impl Lowerer {
                             &call.children,
                             env,
                             ops,
-                        )?;
+                        )
+                        .map_err(|error| error.at(call.function.span(), &env.module_path))?;
                     } else {
                         if !call.children.is_empty() {
                             return Err(CompileError::Unsupported {
@@ -582,6 +609,15 @@ impl Lowerer {
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
+        if args.len() != compose.params.len() {
+            return Err(CompileError::Unsupported {
+                detail: format!(
+                    "compose `{name}` takes {} arguments, got {}",
+                    compose.params.len(),
+                    args.len()
+                ),
+            });
+        }
         let has_prologue = compose
             .body
             .stmts
@@ -680,6 +716,24 @@ impl Lowerer {
         if node.widget_id.is_none()
             && let Some(target_compose) = self.composes_by_name.get(&node_name).cloned()
         {
+            if node.id.is_some()
+                || node.style_preset.is_some()
+                || node.classes.is_some()
+                || node.is_container
+                || node.enter.is_some()
+                || node.exit.is_some()
+                || !node.transitions.is_empty()
+                || !node.attrs.is_empty()
+                || !node.events.is_empty()
+                || !node.enchants.is_empty()
+            {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "compose `{node_name}` accepts no attributes, handlers, or attachments"
+                    ),
+                }
+                .at(node.name.span(), &env.module_path));
+            }
             return self.lower_local_compose(
                 &node_name,
                 &target_compose,
@@ -698,6 +752,7 @@ impl Lowerer {
                 detail: format!("unknown widget `{}` in ui! blueprint", node.name),
             });
         };
+        self.check_widget_attrs(node, builtin_wid, &env.module_path)?;
         ops.push(BlueprintOp::SpawnWidget {
             widget_id: widget_id_raw,
         });
@@ -732,23 +787,28 @@ impl Lowerer {
             }
         }
 
+        let has_attr = |wanted: &[&str]| {
+            node.attrs
+                .iter()
+                .any(|attr| wanted.contains(&attrs::attr_name(attr)))
+        };
+        // A static `border_color` without any width implies a 1px border that a
+        // preset width replaces.
+        if node.attrs.iter().any(|attr| {
+            matches!(attr, WidgetAttrIr::StyleField { attr_name, .. } if attr_name == "border_color")
+        }) && !has_attr(&["border_width", "border"])
+        {
+            let const_idx = self.builder.add_const(Val::fixed(Fixed::ONE));
+            ops.push(BlueprintOp::SetConstProp {
+                prop_id: PropId::BorderWidth as u16,
+                const_idx,
+            });
+        }
+
         // 2. Style preset expansion (`style: CARD`)
         if let Some(preset_attr) = &node.style_preset {
-            let resolved = self.eval_const_with_env(&preset_attr.expr, env).ok();
-            match resolved {
-                Some(ConstValue::StylePreset(style_ir)) => {
-                    self.lower_style_ir(&style_ir, ops)?;
-                }
-                _ => {
-                    let expr = &preset_attr.expr;
-                    return Err(CompileError::Unsupported {
-                        detail: format!(
-                            "unresolved or non-preset `style:` expression `{}`",
-                            quote::quote!(#expr)
-                        ),
-                    });
-                }
-            }
+            self.lower_widget_preset(builtin_wid, &preset_attr.expr, env, ops)
+                .map_err(|error| error.at(preset_attr.expr.span(), &env.module_path))?;
         }
 
         self.lower_transitions(&node.transitions, Some(env), ops)?;
@@ -763,7 +823,17 @@ impl Lowerer {
                     prop_id: PropId::Class as u16,
                     fn_idx,
                 });
-            } else if let Some(raw) = self.eval_class_list_str(&classes_attr.expr, env) {
+            } else {
+                let raw = self
+                    .eval_class_list_str(&classes_attr.expr, env)
+                    .ok_or_else(|| {
+                        CompileError::Unsupported {
+                            detail:
+                                "`class:` requires constant names; use `${...}` for a runtime value"
+                                    .into(),
+                        }
+                        .at(classes_attr.expr.span(), &env.module_path)
+                    })?;
                 let sidx = self.builder.add_str(&raw);
                 let c = self.builder.add_const(Val::const_str(sidx));
                 ops.push(BlueprintOp::SetConstProp {
@@ -773,14 +843,32 @@ impl Lowerer {
             }
         }
 
-        // 3. Scan explicit `capacity: N` first for bounded text
-        let mut text_capacity: u16 = 0;
-        for attr in &node.attrs {
-            if let WidgetAttrIr::Capacity(cap_expr) = attr
-                && let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(cap_expr)
-            {
-                text_capacity = v.as_i32().unwrap_or(0).clamp(0, u16::MAX as i32) as u16;
-            }
+        // 3. Scan explicit capacities first for bounded text
+        let capacity = self.widget_capacity(node, env, false)?;
+        let preedit_capacity = self.widget_capacity(node, env, true)?;
+        let is_text_input = builtin_wid == Some(WidgetId::TextInput);
+        if is_text_input && (capacity.is_some() || preedit_capacity.is_some()) {
+            ops.push(BlueprintOp::SetTextEditingCapacity {
+                capacity: capacity.unwrap_or(u16::MAX),
+                preedit_capacity: preedit_capacity.unwrap_or(u16::MAX),
+            });
+        }
+        let text_capacity = if is_text_input {
+            0
+        } else {
+            capacity.unwrap_or(0)
+        };
+        if text_capacity > 0
+            && !node
+                .attrs
+                .iter()
+                .any(|attr| attrs::attr_name(attr) == "text")
+        {
+            let str_idx = self.builder.add_str("");
+            ops.push(BlueprintOp::SetStaticText {
+                str_idx,
+                capacity: text_capacity,
+            });
         }
 
         // 4. Widget attributes (ensure Slider `min`/`max` and TabBar `count`
@@ -799,372 +887,377 @@ impl Lowerer {
             _ => 1u8,
         });
         for attr in attr_order.into_iter().map(|idx| &node.attrs[idx]) {
-            match attr {
-                WidgetAttrIr::Capacity(_) | WidgetAttrIr::PreeditCapacity(_) => {}
-                WidgetAttrIr::PrimaryText { expr, reactive } => {
-                    if !*reactive && let Some(i18n_key) = extract_localized_key(expr) {
-                        let str_idx = self.builder.add_str(&i18n_key);
-                        ops.push(BlueprintOp::SetLocalizedText { str_idx });
-                    } else if !*reactive && let Some(s) = self.try_eval_str(expr, env) {
-                        let str_idx = self.builder.add_str(&s);
-                        ops.push(BlueprintOp::SetStaticText {
-                            str_idx,
-                            capacity: text_capacity,
-                        });
-                    } else {
-                        let fn_idx = self.compile_expr_fn("text", expr, env, ExprTy::Str, None)?;
-                        let cap = if text_capacity > 0 { text_capacity } else { 64 };
-                        ops.push(BlueprintOp::BindReactiveText {
-                            fn_idx,
-                            capacity: cap,
-                        });
-                    }
-                }
-                WidgetAttrIr::Gap(expr) => {
-                    if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(expr) {
-                        let px = v
-                            .as_i32()
-                            .unwrap_or(0)
-                            .clamp(i16::MIN as i32, i16::MAX as i32)
-                            as i16;
-                        ops.push(BlueprintOp::SetGapPx { gap_px: px });
-                    }
-                }
-                WidgetAttrIr::FrameSingle(expr) => {
-                    let val = self.eval_dimension_val(expr)?;
-                    let c = self.builder.add_const(val);
-                    ops.push(BlueprintOp::SetConstProp {
-                        prop_id: PropId::Width as u16,
-                        const_idx: c,
-                    });
-                    ops.push(BlueprintOp::SetConstProp {
-                        prop_id: PropId::Height as u16,
-                        const_idx: c,
-                    });
-                }
-                WidgetAttrIr::FramePair(w_expr, h_expr) => {
-                    let w = self.eval_dimension_val(w_expr)?;
-                    let h = self.eval_dimension_val(h_expr)?;
-                    let cw = self.builder.add_const(w);
-                    let ch = self.builder.add_const(h);
-                    ops.push(BlueprintOp::SetConstProp {
-                        prop_id: PropId::Width as u16,
-                        const_idx: cw,
-                    });
-                    ops.push(BlueprintOp::SetConstProp {
-                        prop_id: PropId::Height as u16,
-                        const_idx: ch,
-                    });
-                }
-                WidgetAttrIr::Border(color_expr, width_expr) => {
-                    if let Ok(ConstValue::Scalar(cval, _)) = self.eval_const_expr(color_expr) {
-                        let cc = self.builder.add_const(cval);
-                        ops.push(BlueprintOp::SetConstProp {
-                            prop_id: PropId::BorderColor as u16,
-                            const_idx: cc,
-                        });
-                    }
-                    if let Ok(ConstValue::Scalar(wval, _)) = self.eval_const_expr(width_expr) {
-                        let fixed = match wval.as_fixed() {
-                            Ok(f) => f,
-                            Err(_) => Fixed::from_int(wval.as_i32().unwrap_or(1)),
-                        };
-                        let wc = self.builder.add_const(Val::fixed(fixed));
-                        ops.push(BlueprintOp::SetConstProp {
-                            prop_id: PropId::BorderWidth as u16,
-                            const_idx: wc,
-                        });
-                    }
-                }
-                WidgetAttrIr::StyleField {
-                    attr_name, expr, ..
-                } => {
-                    if let Expr::Path(path) = unwrap_expr_wrappers(expr)
-                        && let Some(prop) = mirui_schema::prop::reactive_prop(&node_name, attr_name)
-                        && env
-                            .plain_params
-                            .iter()
-                            .any(|(name, _)| path.path.is_ident(name))
-                    {
-                        let fn_idx = self.compile_expr_fn(
-                            attr_name,
-                            expr,
-                            env,
-                            expected_ty_for_prop(prop.id),
-                            None,
-                        )?;
-                        ops.push(BlueprintOp::BindReactiveProp {
-                            prop_id: prop.id as u16,
-                            fn_idx,
-                        });
-                    } else {
-                        self.lower_static_style_attr(attr_name, expr, env, ops)?;
-                    }
-                }
-                WidgetAttrIr::ComponentField {
-                    name,
-                    expr,
-                    reactive,
-                } => {
-                    if !miril::anim::transform_fields(name).is_empty()
-                        && !ext_widget.is_some_and(|ext| Self::find_ext_prop(ext, name).is_some())
-                    {
-                        self.lower_transform_attr(name, expr, *reactive, env, ops)?;
-                        continue;
-                    }
-                    let prop_id = match (builtin_wid, name.as_str()) {
-                        (Some(WidgetId::Image | WidgetId::Icon), "src") => {
-                            Some(PropId::ImageSource)
-                        }
-                        (Some(WidgetId::Icon), "path") => Some(PropId::IconPath),
-                        (Some(WidgetId::Image), "composite" | "composite_mode") => {
-                            Some(PropId::ImageCompositeMode)
-                        }
-                        (Some(WidgetId::Image | WidgetId::Icon), "color") => {
-                            Some(PropId::TextColor)
-                        }
-                        (Some(WidgetId::Slider), "value") => Some(PropId::SliderValue),
-                        (Some(WidgetId::Slider), "min") => Some(PropId::SliderMin),
-                        (Some(WidgetId::Slider), "max") => Some(PropId::SliderMax),
-                        (Some(WidgetId::Slider), "track_color") => Some(PropId::SliderTrackColor),
-                        (Some(WidgetId::Slider), "fill_color") => Some(PropId::SliderFillColor),
-                        (Some(WidgetId::Slider), "thumb_color") => Some(PropId::SliderThumbColor),
-                        (Some(WidgetId::ProgressBar), "value") => Some(PropId::ProgressValue),
-                        (Some(WidgetId::Switch), "checked" | "on") => Some(PropId::SwitchOn),
-                        (Some(WidgetId::Switch), "off_color") => Some(PropId::SwitchOffColor),
-                        (Some(WidgetId::Switch), "on_color") => Some(PropId::SwitchOnColor),
-                        (Some(WidgetId::Checkbox), "checked") => Some(PropId::CheckboxChecked),
-                        (Some(WidgetId::Checkbox), "unchecked_color") => {
-                            Some(PropId::CheckboxUncheckedColor)
-                        }
-                        (Some(WidgetId::Checkbox), "checked_color") => {
-                            Some(PropId::CheckboxCheckedColor)
-                        }
-                        (Some(WidgetId::TabBar), "count") => Some(PropId::TabBarCount),
-                        (Some(WidgetId::TabBar), "selected") => Some(PropId::TabBarSelected),
-                        (Some(WidgetId::TabBar), "indicator_color") => {
-                            Some(PropId::TabBarIndicatorColor)
-                        }
-                        (Some(WidgetId::TabBar), "indicator_height") => {
-                            Some(PropId::TabBarIndicatorHeight)
-                        }
-                        (Some(WidgetId::LazyList), "items") => Some(PropId::LazyListItems),
-                        (Some(WidgetId::LazyList), "item_extent" | "extent") => {
-                            Some(PropId::LazyListExtent)
-                        }
-                        (Some(WidgetId::PageView), "page") => Some(PropId::Page),
-                        (Some(WidgetId::PageView | WidgetId::NavigationStack), "transition") => {
-                            Some(PropId::PageTransition)
-                        }
-                        (Some(WidgetId::Text | WidgetId::Button), "paragraph") => {
-                            Some(PropId::Paragraph)
-                        }
-                        (Some(WidgetId::MirrorOf), "source" | "target") => {
-                            Some(PropId::MirrorSource)
-                        }
-                        (Some(WidgetId::MirrorOf), "fade") => Some(PropId::MirrorFade),
-                        (Some(WidgetId::TextInput), "text" | "value") => Some(PropId::TextContent),
-                        _ => None,
-                    };
-                    if let Some(pid) = prop_id {
-                        if *reactive {
-                            let expected = expected_ty_for_prop(pid);
-                            let fn_idx = self.compile_expr_fn(name, expr, env, expected, None)?;
-                            ops.push(BlueprintOp::BindReactiveProp {
-                                prop_id: pid as u16,
-                                fn_idx,
-                            });
-                        } else if pid == PropId::Paragraph {
-                            let token = if let Some(s) = self.try_eval_str(expr, env) {
-                                s
-                            } else if let Some(spec) = self.extract_paragraph_style_spec(expr)? {
-                                spec
-                            } else {
-                                return Err(CompileError::Unsupported {
-                                    detail: "unsupported `paragraph` expression in dynamic module"
-                                        .into(),
-                                });
-                            };
-                            let sidx = self.builder.add_str(&token);
-                            let c = self.builder.add_const(Val::const_str(sidx));
-                            ops.push(BlueprintOp::SetConstProp {
-                                prop_id: pid as u16,
-                                const_idx: c,
-                            });
-                        } else if pid == PropId::PageTransition {
-                            let token = if let Some(s) = self.try_eval_str(expr, env) {
-                                s
-                            } else if let Some(spec) = self.extract_page_transition_spec(expr)? {
-                                spec
-                            } else {
-                                return Err(CompileError::Unsupported {
-                                    detail: "unsupported `transition` expression in dynamic module"
-                                        .into(),
-                                });
-                            };
-                            let sidx = self.builder.add_str(&token);
-                            let c = self.builder.add_const(Val::const_str(sidx));
-                            ops.push(BlueprintOp::SetConstProp {
-                                prop_id: pid as u16,
-                                const_idx: c,
-                            });
-                        } else if (pid == PropId::ImageSource
-                            || pid == PropId::MirrorSource
-                            || pid == PropId::TextContent)
-                            && let Some(token) = self.try_eval_str(expr, env)
-                        {
-                            let sidx = self.builder.add_str(&token);
-                            let c = self.builder.add_const(Val::const_str(sidx));
-                            ops.push(BlueprintOp::SetConstProp {
-                                prop_id: pid as u16,
-                                const_idx: c,
-                            });
-                        } else if let Ok(ConstValue::Scalar(val, _)) = self.eval_const_expr(expr) {
-                            let val = coerce_const_for_prop(pid, val);
-                            let c = self.builder.add_const(val);
-                            ops.push(BlueprintOp::SetConstProp {
-                                prop_id: pid as u16,
-                                const_idx: c,
+            let span = attrs::attr_span(attr);
+            let mut lower_attr = || -> Result<(), CompileError> {
+                match attr {
+                    WidgetAttrIr::Capacity(_) | WidgetAttrIr::PreeditCapacity(_) => {}
+                    WidgetAttrIr::PrimaryText { expr, reactive } => {
+                        if !*reactive && let Some(i18n_key) = extract_localized_key(expr) {
+                            let str_idx = self.builder.add_str(&i18n_key);
+                            ops.push(BlueprintOp::SetLocalizedText { str_idx });
+                        } else if !*reactive && let Some(s) = self.try_eval_str(expr, env) {
+                            let str_idx = self.builder.add_str(&s);
+                            ops.push(BlueprintOp::SetStaticText {
+                                str_idx,
+                                capacity: text_capacity,
                             });
                         } else {
-                            let expected = expected_ty_for_prop(pid);
-                            let fn_idx = self.compile_expr_fn(name, expr, env, expected, None)?;
-                            ops.push(BlueprintOp::BindReactiveProp {
-                                prop_id: pid as u16,
+                            let fn_idx =
+                                self.compile_expr_fn("text", expr, env, ExprTy::Str, None)?;
+                            let cap = if text_capacity > 0 { text_capacity } else { 64 };
+                            ops.push(BlueprintOp::BindReactiveText {
                                 fn_idx,
+                                capacity: cap,
                             });
                         }
-                    } else if let Some(ext) = ext_widget
-                        && let Some((ext_prop_id, pdesc)) = Self::find_ext_prop(ext, name)
-                    {
-                        if *reactive {
-                            let expected = expected_ty_for_value_kind(pdesc.value_kind);
-                            let fn_idx = self.compile_expr_fn(name, expr, env, expected, None)?;
-                            ops.push(BlueprintOp::BindReactiveProp {
-                                prop_id: ext_prop_id,
-                                fn_idx,
-                            });
-                        } else if pdesc.value_kind == PropValueKind::Str
-                            && let Some(s) = self.try_eval_str(expr, env)
-                        {
-                            let sidx = self.builder.add_str(&s);
-                            let c = self.builder.add_const(Val::const_str(sidx));
-                            ops.push(BlueprintOp::SetConstProp {
-                                prop_id: ext_prop_id,
-                                const_idx: c,
-                            });
-                        } else if let Ok(ConstValue::Scalar(val, _)) =
+                    }
+                    WidgetAttrIr::Gap(expr) => {
+                        if let Ok(ConstValue::Scalar(v, ExprTy::I32)) =
                             self.eval_const_with_env(expr, env)
+                            && let Ok(gap_px) = i16::try_from(v.as_i32().unwrap_or(0))
                         {
-                            let val = coerce_const_for_value_kind(pdesc.value_kind, val);
-                            let c = self.builder.add_const(val);
-                            ops.push(BlueprintOp::SetConstProp {
-                                prop_id: ext_prop_id,
-                                const_idx: c,
+                            ops.push(BlueprintOp::SetGapPx { gap_px });
+                        } else {
+                            for name in ["row_gap", "column_gap"] {
+                                self.lower_widget_style_value(&node_name, name, expr, env, ops)?;
+                            }
+                        }
+                    }
+                    WidgetAttrIr::FrameSingle(expr) => {
+                        for name in ["width", "height"] {
+                            self.lower_widget_style_value(&node_name, name, expr, env, ops)?;
+                        }
+                    }
+                    WidgetAttrIr::FramePair(w_expr, h_expr) => {
+                        self.lower_widget_style_value(&node_name, "width", w_expr, env, ops)?;
+                        self.lower_widget_style_value(&node_name, "height", h_expr, env, ops)?;
+                    }
+                    WidgetAttrIr::Border(color_expr, width_expr) => {
+                        self.lower_widget_style_value(
+                            &node_name,
+                            "border_color",
+                            color_expr,
+                            env,
+                            ops,
+                        )?;
+                        self.lower_widget_style_value(
+                            &node_name,
+                            "border_width",
+                            width_expr,
+                            env,
+                            ops,
+                        )?;
+                    }
+                    WidgetAttrIr::StyleField {
+                        attr_name, expr, ..
+                    } => {
+                        // Paragraph overrides are merged into one value after this loop.
+                        if !attrs::is_paragraph_attr(attr_name)
+                            || !attrs::has_paragraph_override(node)
+                        {
+                            self.lower_widget_style_value(&node_name, attr_name, expr, env, ops)?;
+                        }
+                    }
+                    WidgetAttrIr::ComponentField {
+                        name,
+                        expr,
+                        reactive,
+                    } => {
+                        if !miril::anim::transform_fields(name).is_empty()
+                            && !ext_widget
+                                .is_some_and(|ext| Self::find_ext_prop(ext, name).is_some())
+                        {
+                            self.lower_transform_attr(name, expr, *reactive, env, ops)?;
+                            return Ok(());
+                        }
+                        let prop_id = match (builtin_wid, name.as_str()) {
+                            (Some(WidgetId::Image | WidgetId::Icon), "src") => {
+                                Some(PropId::ImageSource)
+                            }
+                            (Some(WidgetId::Icon), "path") => Some(PropId::IconPath),
+                            (Some(WidgetId::Image), "composite" | "composite_mode") => {
+                                Some(PropId::ImageCompositeMode)
+                            }
+                            (Some(WidgetId::Image | WidgetId::Icon), "color") => {
+                                Some(PropId::TextColor)
+                            }
+                            (Some(WidgetId::Slider), "value") => Some(PropId::SliderValue),
+                            (Some(WidgetId::Slider), "min") => Some(PropId::SliderMin),
+                            (Some(WidgetId::Slider), "max") => Some(PropId::SliderMax),
+                            (Some(WidgetId::Slider), "track_color") => {
+                                Some(PropId::SliderTrackColor)
+                            }
+                            (Some(WidgetId::Slider), "fill_color") => Some(PropId::SliderFillColor),
+                            (Some(WidgetId::Slider), "thumb_color") => {
+                                Some(PropId::SliderThumbColor)
+                            }
+                            (Some(WidgetId::ProgressBar), "value") => Some(PropId::ProgressValue),
+                            (Some(WidgetId::Switch), "checked" | "on") => Some(PropId::SwitchOn),
+                            (Some(WidgetId::Switch), "off_color") => Some(PropId::SwitchOffColor),
+                            (Some(WidgetId::Switch), "on_color") => Some(PropId::SwitchOnColor),
+                            (Some(WidgetId::Checkbox), "checked") => Some(PropId::CheckboxChecked),
+                            (Some(WidgetId::Checkbox), "unchecked_color") => {
+                                Some(PropId::CheckboxUncheckedColor)
+                            }
+                            (Some(WidgetId::Checkbox), "checked_color") => {
+                                Some(PropId::CheckboxCheckedColor)
+                            }
+                            (Some(WidgetId::TabBar), "count") => Some(PropId::TabBarCount),
+                            (Some(WidgetId::TabBar), "selected") => Some(PropId::TabBarSelected),
+                            (Some(WidgetId::TabBar), "indicator_color") => {
+                                Some(PropId::TabBarIndicatorColor)
+                            }
+                            (Some(WidgetId::TabBar), "indicator_height") => {
+                                Some(PropId::TabBarIndicatorHeight)
+                            }
+                            (Some(WidgetId::LazyList), "items") => Some(PropId::LazyListItems),
+                            (Some(WidgetId::LazyList), "item_extent" | "extent") => {
+                                Some(PropId::LazyListExtent)
+                            }
+                            (Some(WidgetId::PageView), "page") => Some(PropId::Page),
+                            (
+                                Some(WidgetId::PageView | WidgetId::NavigationStack),
+                                "transition",
+                            ) => Some(PropId::PageTransition),
+                            (Some(WidgetId::Text | WidgetId::Button), "paragraph") => {
+                                Some(PropId::Paragraph)
+                            }
+                            (Some(WidgetId::MirrorOf), "source" | "target") => {
+                                Some(PropId::MirrorSource)
+                            }
+                            (Some(WidgetId::MirrorOf), "fade") => Some(PropId::MirrorFade),
+                            (Some(WidgetId::TextInput), "text" | "value") => {
+                                Some(PropId::TextContent)
+                            }
+                            _ => None,
+                        };
+                        if let Some(pid) = prop_id {
+                            if *reactive {
+                                let expected = expected_ty_for_prop(pid);
+                                let fn_idx =
+                                    self.compile_expr_fn(name, expr, env, expected, None)?;
+                                ops.push(BlueprintOp::BindReactiveProp {
+                                    prop_id: pid as u16,
+                                    fn_idx,
+                                });
+                            } else if pid == PropId::Paragraph {
+                                let token = if let Some(s) = self.try_eval_str(expr, env) {
+                                    s
+                                } else if let Some(spec) =
+                                    self.extract_paragraph_style_spec(expr)?
+                                {
+                                    spec
+                                } else {
+                                    return Err(CompileError::Unsupported {
+                                        detail:
+                                            "unsupported `paragraph` expression in dynamic module"
+                                                .into(),
+                                    });
+                                };
+                                let sidx = self.builder.add_str(&token);
+                                let c = self.builder.add_const(Val::const_str(sidx));
+                                ops.push(BlueprintOp::SetConstProp {
+                                    prop_id: pid as u16,
+                                    const_idx: c,
+                                });
+                            } else if pid == PropId::PageTransition {
+                                let token = if let Some(s) = self.try_eval_str(expr, env) {
+                                    s
+                                } else if let Some(spec) =
+                                    self.extract_page_transition_spec(expr)?
+                                {
+                                    spec
+                                } else {
+                                    return Err(CompileError::Unsupported {
+                                        detail:
+                                            "unsupported `transition` expression in dynamic module"
+                                                .into(),
+                                    });
+                                };
+                                let sidx = self.builder.add_str(&token);
+                                let c = self.builder.add_const(Val::const_str(sidx));
+                                ops.push(BlueprintOp::SetConstProp {
+                                    prop_id: pid as u16,
+                                    const_idx: c,
+                                });
+                            } else if (pid == PropId::ImageSource
+                                || pid == PropId::MirrorSource
+                                || pid == PropId::TextContent)
+                                && let Some(token) = self.try_eval_str(expr, env)
+                            {
+                                let sidx = self.builder.add_str(&token);
+                                let c = self.builder.add_const(Val::const_str(sidx));
+                                ops.push(BlueprintOp::SetConstProp {
+                                    prop_id: pid as u16,
+                                    const_idx: c,
+                                });
+                            } else if let Ok(ConstValue::Scalar(val, _)) =
+                                self.eval_const_expr(expr)
+                            {
+                                let val = coerce_const_for_prop(pid, val);
+                                let c = self.builder.add_const(val);
+                                ops.push(BlueprintOp::SetConstProp {
+                                    prop_id: pid as u16,
+                                    const_idx: c,
+                                });
+                            } else {
+                                let expected = expected_ty_for_prop(pid);
+                                let fn_idx =
+                                    self.compile_expr_fn(name, expr, env, expected, None)?;
+                                ops.push(BlueprintOp::BindReactiveProp {
+                                    prop_id: pid as u16,
+                                    fn_idx,
+                                });
+                            }
+                        } else if let Some(ext) = ext_widget
+                            && let Some((ext_prop_id, pdesc)) = Self::find_ext_prop(ext, name)
+                        {
+                            if *reactive {
+                                let expected = expected_ty_for_value_kind(pdesc.value_kind);
+                                let fn_idx =
+                                    self.compile_expr_fn(name, expr, env, expected, None)?;
+                                ops.push(BlueprintOp::BindReactiveProp {
+                                    prop_id: ext_prop_id,
+                                    fn_idx,
+                                });
+                            } else if pdesc.value_kind == PropValueKind::Str
+                                && let Some(s) = self.try_eval_str(expr, env)
+                            {
+                                let sidx = self.builder.add_str(&s);
+                                let c = self.builder.add_const(Val::const_str(sidx));
+                                ops.push(BlueprintOp::SetConstProp {
+                                    prop_id: ext_prop_id,
+                                    const_idx: c,
+                                });
+                            } else if let Ok(ConstValue::Scalar(val, _)) =
+                                self.eval_const_with_env(expr, env)
+                            {
+                                let val = coerce_const_for_value_kind(pdesc.value_kind, val);
+                                let c = self.builder.add_const(val);
+                                ops.push(BlueprintOp::SetConstProp {
+                                    prop_id: ext_prop_id,
+                                    const_idx: c,
+                                });
+                            } else {
+                                let expected = expected_ty_for_value_kind(pdesc.value_kind);
+                                let fn_idx =
+                                    self.compile_expr_fn(name, expr, env, expected, None)?;
+                                ops.push(BlueprintOp::BindReactiveProp {
+                                    prop_id: ext_prop_id,
+                                    fn_idx,
+                                });
+                            }
+                        } else {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "unsupported widget attribute `{name}` on `{}`",
+                                    node.name
+                                ),
+                            });
+                        }
+                    }
+                    WidgetAttrIr::ReactiveProp {
+                        attr_name,
+                        prop_id,
+                        expr,
+                        ..
+                    } => {
+                        let Some(pid) = prop_id else {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "unsupported reactive attribute `{attr_name}` on `{}`",
+                                    node.name
+                                ),
+                            });
+                        };
+                        if *pid == PropId::TextContent {
+                            let fn_idx =
+                                self.compile_expr_fn(attr_name, expr, env, ExprTy::Str, None)?;
+                            let cap = if text_capacity > 0 { text_capacity } else { 64 };
+                            ops.push(BlueprintOp::BindReactiveText {
+                                fn_idx,
+                                capacity: cap,
                             });
                         } else {
-                            let expected = expected_ty_for_value_kind(pdesc.value_kind);
-                            let fn_idx = self.compile_expr_fn(name, expr, env, expected, None)?;
+                            let expected = expected_ty_for_prop(*pid);
+                            let fn_idx =
+                                self.compile_expr_fn(attr_name, expr, env, expected, None)?;
                             ops.push(BlueprintOp::BindReactiveProp {
-                                prop_id: ext_prop_id,
+                                prop_id: *pid as u16,
                                 fn_idx,
                             });
                         }
-                    } else {
-                        return Err(CompileError::Unsupported {
-                            detail: format!(
-                                "unsupported widget attribute `{name}` on `{}`",
-                                node.name
-                            ),
-                        });
                     }
-                }
-                WidgetAttrIr::ReactiveProp {
-                    attr_name,
-                    prop_id,
-                    expr,
-                    ..
-                } => {
-                    let Some(pid) = prop_id else {
-                        return Err(CompileError::Unsupported {
-                            detail: format!(
-                                "unsupported reactive attribute `{attr_name}` on `{}`",
-                                node.name
-                            ),
-                        });
-                    };
-                    if *pid == PropId::TextContent {
-                        let fn_idx =
-                            self.compile_expr_fn(attr_name, expr, env, ExprTy::Str, None)?;
-                        let cap = if text_capacity > 0 { text_capacity } else { 64 };
-                        ops.push(BlueprintOp::BindReactiveText {
-                            fn_idx,
-                            capacity: cap,
-                        });
-                    } else {
+                    WidgetAttrIr::ResponsiveProp {
+                        attr_name,
+                        prop_id,
+                        value,
+                        ..
+                    } => {
+                        let Some(pid) = prop_id else {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "unsupported responsive attribute `{attr_name}` on `{}`",
+                                    node.name
+                                ),
+                            });
+                        };
+                        if value.dependencies.is_empty() {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "responsive attribute `{attr_name}` must reference at least one layout dependency"
+                                ),
+                            });
+                        }
+                        if value.dependencies.len() > 4 {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "responsive attribute `{attr_name}` has {} layout dependencies (maximum is 4)",
+                                    value.dependencies.len()
+                                ),
+                            });
+                        }
+                        let dep_count = value.dependencies.len();
+                        let mut dep_axes = [0u8; 4];
+                        let mut dep_named_strs = [u16::MAX; 4];
+                        for (i, dep) in value.dependencies.iter().enumerate() {
+                            let (axis, named_str) = encode_layout_dep(&mut self.builder, dep);
+                            dep_axes[i] = axis;
+                            dep_named_strs[i] = named_str;
+                        }
                         let expected = expected_ty_for_prop(*pid);
-                        let fn_idx = self.compile_expr_fn(attr_name, expr, env, expected, None)?;
-                        ops.push(BlueprintOp::BindReactiveProp {
+                        let fn_idx = self.compile_responsive_fn(attr_name, value, env, expected)?;
+                        ops.push(BlueprintOp::BindResponsiveProp {
                             prop_id: *pid as u16,
                             fn_idx,
+                            dep_count: dep_count as u8,
+                            dep_axes,
+                            dep_named_strs,
                         });
                     }
                 }
-                WidgetAttrIr::ResponsiveProp {
-                    attr_name,
-                    prop_id,
-                    value,
-                    ..
-                } => {
-                    let Some(pid) = prop_id else {
-                        return Err(CompileError::Unsupported {
-                            detail: format!(
-                                "unsupported responsive attribute `{attr_name}` on `{}`",
-                                node.name
-                            ),
-                        });
-                    };
-                    if value.dependencies.is_empty() {
-                        return Err(CompileError::Unsupported {
-                            detail: format!(
-                                "responsive attribute `{attr_name}` must reference at least one layout dependency"
-                            ),
-                        });
-                    }
-                    if value.dependencies.len() > 4 {
-                        return Err(CompileError::Unsupported {
-                            detail: format!(
-                                "responsive attribute `{attr_name}` has {} layout dependencies (maximum is 4)",
-                                value.dependencies.len()
-                            ),
-                        });
-                    }
-                    let dep_count = value.dependencies.len();
-                    let mut dep_axes = [0u8; 4];
-                    let mut dep_named_strs = [u16::MAX; 4];
-                    for (i, dep) in value.dependencies.iter().enumerate() {
-                        let (axis, named_str) = encode_layout_dep(&mut self.builder, dep);
-                        dep_axes[i] = axis;
-                        dep_named_strs[i] = named_str;
-                    }
-                    let expected = expected_ty_for_prop(*pid);
-                    let fn_idx = self.compile_responsive_fn(attr_name, value, env, expected)?;
-                    ops.push(BlueprintOp::BindResponsiveProp {
-                        prop_id: *pid as u16,
-                        fn_idx,
-                        dep_count: dep_count as u8,
-                        dep_axes,
-                        dep_named_strs,
-                    });
-                }
-            }
+                Ok(())
+            };
+            lower_attr().map_err(|error| error.at(span, &env.module_path))?;
+        }
+
+        self.lower_paragraph_overrides(node, builtin_wid, env, ops)?;
+        // `left` / `top` without `position` places the widget absolutely.
+        if has_attr(&["left", "top"]) && !has_attr(&["position"]) {
+            self.lower_class_field(
+                mirui_schema::style::StyleFieldId::Position,
+                &syn::parse_quote!(Position::Absolute),
+                &ComposeEnv::default(),
+                ops,
+            )?;
         }
 
         ops.extend(late_enchants);
 
         // 6. Events (`on Tap`, `on DoubleTap`, `on Pinch`, `on Submitted`, `on ScrollChanged`, etc.)
         for ev in &node.events {
-            self.lower_event_handler(ev, ext_widget, env, ops)?;
+            self.lower_event_handler(ev, ext_widget, env, ops)
+                .map_err(|error| error.at(ev.name.span(), &env.module_path))?;
         }
 
         // 7. Children
@@ -1188,6 +1281,12 @@ impl Lowerer {
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
         self.lower_style_ir_impl(style_ir, ops, true)
+            .map_err(|error| match error {
+                CompileError::Unsupported { detail } => CompileError::Unsupported {
+                    detail: format!("unsupported or non-constant style class field: {detail}"),
+                },
+                other => other,
+            })
     }
 
     fn lower_style_ir_impl(
@@ -1198,30 +1297,25 @@ impl Lowerer {
     ) -> Result<(), CompileError> {
         let empty_env = ComposeEnv::default();
         for entry in &style_ir.common {
-            let start = ops.len();
             match entry {
                 StyleEntryIr::Field {
                     spec,
                     attr_name,
                     value,
                 } => {
-                    if !class || !self.lower_class_field(spec.id, value, ops)? {
-                        self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
-                    }
-                }
-                StyleEntryIr::Gap { value } if class => {
-                    for name in ["row_gap", "column_gap"] {
-                        self.lower_static_style_attr(name, value, &empty_env, ops)?;
-                    }
+                    let _ = spec;
+                    self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
                 }
                 StyleEntryIr::Gap { value } => {
-                    if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(value) {
-                        let px = v
-                            .as_i32()
-                            .unwrap_or(0)
-                            .clamp(i16::MIN as i32, i16::MAX as i32)
-                            as i16;
-                        ops.push(BlueprintOp::SetGapPx { gap_px: px });
+                    if !class
+                        && let Ok(ConstValue::Scalar(v, ExprTy::I32)) = self.eval_const_expr(value)
+                        && let Ok(gap_px) = i16::try_from(v.as_i32().unwrap_or(0))
+                    {
+                        ops.push(BlueprintOp::SetGapPx { gap_px });
+                    } else {
+                        for name in ["row_gap", "column_gap"] {
+                            self.lower_static_style_attr(name, value, &empty_env, ops)?;
+                        }
                     }
                 }
                 StyleEntryIr::FrameSingle { value } => {
@@ -1248,80 +1342,41 @@ impl Lowerer {
                         const_idx: ch,
                     });
                 }
-                StyleEntryIr::Border { color, width } if class => {
+                StyleEntryIr::Border { color, width } => {
                     self.lower_static_style_attr("border_color", color, &empty_env, ops)?;
                     self.lower_static_style_attr("border_width", width, &empty_env, ops)?;
-                    if ops.len() != start + 2 {
-                        return Err(nonconstant_class_field("border"));
-                    }
-                }
-                StyleEntryIr::Border { color, width } => {
-                    if let Ok(ConstValue::Scalar(cval, _)) = self.eval_const_expr(color) {
-                        let cc = self.builder.add_const(cval);
-                        ops.push(BlueprintOp::SetConstProp {
-                            prop_id: PropId::BorderColor as u16,
-                            const_idx: cc,
-                        });
-                    }
-                    if let Ok(ConstValue::Scalar(wval, _)) = self.eval_const_expr(width) {
-                        let fixed = wval
-                            .as_fixed()
-                            .unwrap_or_else(|_| Fixed::from_int(wval.as_i32().unwrap_or(1)));
-                        let wc = self.builder.add_const(Val::fixed(fixed));
-                        ops.push(BlueprintOp::SetConstProp {
-                            prop_id: PropId::BorderWidth as u16,
-                            const_idx: wc,
-                        });
-                    }
                 }
             }
-            if class && ops.len() == start {
-                let name = match entry {
-                    StyleEntryIr::Field { attr_name, .. } => attr_name.as_str(),
-                    _ => "style",
-                };
-                return Err(nonconstant_class_field(name));
-            }
         }
-        for (spec, attr_name, value) in &style_ir.button {
-            let start = ops.len();
-            if !class || !self.lower_class_field(spec.id, value, ops)? {
-                self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
-            }
-            if class && ops.len() == start {
-                return Err(nonconstant_class_field(attr_name));
-            }
+        for (_, attr_name, value) in &style_ir.button {
+            self.lower_static_style_attr(attr_name, value, &empty_env, ops)?;
         }
-        if class && style_ir.implies_absolute_position {
+        if style_ir.implies_absolute_position {
             self.lower_class_field(
                 mirui_schema::style::StyleFieldId::Position,
                 &syn::parse_quote!(Position::Absolute),
+                &empty_env,
                 ops,
             )?;
         }
-        if class && style_ir.paragraph.is_present() {
+        if style_ir.paragraph.is_present() {
             let paragraph = &style_ir.paragraph;
-            let mut base = paragraph
+            let base = paragraph
                 .base
                 .clone()
                 .unwrap_or_else(|| syn::parse_quote!(ParagraphStyle::new()));
-            for (method, value) in [
-                ("with_align", &paragraph.text_align),
-                ("with_wrap", &paragraph.text_wrap),
-                ("with_overflow", &paragraph.overflow),
-                ("with_max_lines", &paragraph.max_lines),
-                ("with_line_height", &paragraph.line_height),
-            ] {
-                if let Some(value) = value {
-                    let method = syn::Ident::new(method, proc_macro2::Span::call_site());
-                    base = syn::parse_quote!((#base).#method(#value));
-                }
-            }
-            let start = ops.len();
-            self.lower_static_style_attr("paragraph", &base, &empty_env, ops)?;
-            if ops.len() == start {
-                return Err(nonconstant_class_field("paragraph"));
-            }
+            let merged = attrs::merge_paragraph(
+                base,
+                [
+                    &paragraph.text_align,
+                    &paragraph.text_wrap,
+                    &paragraph.overflow,
+                    &paragraph.max_lines,
+                    &paragraph.line_height,
+                ]
+                .map(Option::as_ref),
+            );
+            self.lower_static_style_attr("paragraph", &merged, &empty_env, ops)?;
         }
         for transform in &style_ir.transforms {
             let (name, expr) = match transform {
@@ -1342,8 +1397,9 @@ impl Lowerer {
         &mut self,
         field: mirui_schema::style::StyleFieldId,
         expr: &Expr,
+        env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
-    ) -> Result<bool, CompileError> {
+    ) -> Result<(), CompileError> {
         use mirui_schema::style::StyleFieldId;
         let value = match field {
             StyleFieldId::Position | StyleFieldId::Wrap => {
@@ -1358,7 +1414,7 @@ impl Lowerer {
                 Val::u32(code)
             }
             StyleFieldId::PressedTextColor | StyleFieldId::ClipChildren | StyleFieldId::Shrink => {
-                let ConstValue::Scalar(value, ty) = self.eval_const_expr(expr)? else {
+                let Ok(ConstValue::Scalar(value, ty)) = self.eval_const_with_env(expr, env) else {
                     return Err(nonconstant_class_field(
                         "pressed_text_color, clip_children, or shrink",
                     ));
@@ -1369,11 +1425,11 @@ impl Lowerer {
                     value
                 }
             }
-            _ => return Ok(false),
+            _ => return Err(nonconstant_class_field("style")),
         };
         let const_idx = self.builder.add_const(value);
         ops.push(BlueprintOp::SetClassField { field, const_idx });
-        Ok(true)
+        Ok(())
     }
 
     fn lower_presence(
@@ -1496,55 +1552,48 @@ impl Lowerer {
     ) -> Result<(), CompileError> {
         match attr_name {
             "padding" | "pad" => {
-                if let Ok(ConstValue::Scalar(v, _)) = self.eval_const_expr(expr) {
-                    let px =
-                        v.as_i32()
-                            .unwrap_or(0)
-                            .clamp(i16::MIN as i32, i16::MAX as i32) as i16;
-                    ops.push(BlueprintOp::SetPaddingPx { all_px: px });
-                } else if let Expr::Call(call) = expr
-                    && let Expr::Path(p) = call.func.as_ref()
-                {
-                    let name = path_to_string(&p.path);
-                    if (name.ends_with("Padding::hv") || name.ends_with("Padding::hv_px"))
-                        && call.args.len() == 2
-                    {
-                        let h = self.eval_i16(&call.args[0])?;
-                        let v = self.eval_i16(&call.args[1])?;
-                        ops.push(BlueprintOp::SetPaddingHvPx { h_px: h, v_px: v });
-                    } else if (name.ends_with("Padding::all") || name.ends_with("Padding::px"))
-                        && call.args.len() == 1
-                    {
-                        let px = self.eval_i16(&call.args[0])?;
-                        ops.push(BlueprintOp::SetPaddingPx { all_px: px });
-                    }
-                }
+                let op = self
+                    .padding_op(expr, env)
+                    .ok_or_else(|| unsupported_style_value(attr_name, expr))?;
+                ops.push(op);
                 return Ok(());
             }
             "grow" => {
-                if let Ok(ConstValue::Scalar(v, ty)) = self.eval_const_expr(expr) {
-                    let fixed = match ty {
-                        ExprTy::Fixed => v.as_fixed().unwrap_or(Fixed::ZERO),
-                        _ => Fixed::from_int(v.as_i32().unwrap_or(0)),
-                    };
-                    ops.push(BlueprintOp::SetGrow {
-                        fixed_raw: fixed.to_bits(),
-                    });
+                let fixed = match self.eval_const_with_env(expr, env) {
+                    Ok(ConstValue::Scalar(v, ExprTy::Fixed)) => v.as_fixed().ok(),
+                    Ok(ConstValue::Scalar(v, ExprTy::I32)) => v.as_i32().ok().map(Fixed::from_int),
+                    _ => None,
                 }
+                .ok_or_else(|| unsupported_style_value(attr_name, expr))?;
+                ops.push(BlueprintOp::SetGrow {
+                    fixed_raw: fixed.to_bits(),
+                });
                 return Ok(());
             }
-            "font" | "font_family" => {
-                if let Some(token) = self
+            "wrap" | "position" | "clip_children" | "shrink" | "pressed_text_color" => {
+                use mirui_schema::style::StyleFieldId;
+                let field = match attr_name {
+                    "wrap" => StyleFieldId::Wrap,
+                    "position" => StyleFieldId::Position,
+                    "clip_children" => StyleFieldId::ClipChildren,
+                    "shrink" => StyleFieldId::Shrink,
+                    _ => StyleFieldId::PressedTextColor,
+                };
+                return self
+                    .lower_class_field(field, expr, env, ops)
+                    .map_err(|_| unsupported_style_value(attr_name, expr));
+            }
+            "font" | "font_stack" | "font_family" => {
+                let token = self
                     .try_eval_str(expr, env)
                     .or_else(|| extract_font_token_name(expr))
-                {
-                    let sidx = self.builder.add_str(&token);
-                    let c = self.builder.add_const(Val::const_str(sidx));
-                    ops.push(BlueprintOp::SetConstProp {
-                        prop_id: PropId::FontFamily as u16,
-                        const_idx: c,
-                    });
-                }
+                    .ok_or_else(|| unsupported_style_value(attr_name, expr))?;
+                let sidx = self.builder.add_str(&token);
+                let c = self.builder.add_const(Val::const_str(sidx));
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: PropId::FontFamily as u16,
+                    const_idx: c,
+                });
                 return Ok(());
             }
             "paragraph" => {
@@ -1591,13 +1640,12 @@ impl Lowerer {
                     Some("Stretch") => Some(3u32),
                     _ => None,
                 };
-                if let Some(code) = code {
-                    let c = self.builder.add_const(Val::u32(code));
-                    ops.push(BlueprintOp::SetConstProp {
-                        prop_id: PropId::AlignItems as u16,
-                        const_idx: c,
-                    });
-                }
+                let code = code.ok_or_else(|| unsupported_style_value(attr_name, expr))?;
+                let c = self.builder.add_const(Val::u32(code));
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: PropId::AlignItems as u16,
+                    const_idx: c,
+                });
                 return Ok(());
             }
             "justify" => {
@@ -1610,13 +1658,12 @@ impl Lowerer {
                     Some("SpaceEvenly") => Some(5u32),
                     _ => None,
                 };
-                if let Some(code) = code {
-                    let c = self.builder.add_const(Val::u32(code));
-                    ops.push(BlueprintOp::SetConstProp {
-                        prop_id: PropId::JustifyContent as u16,
-                        const_idx: c,
-                    });
-                }
+                let code = code.ok_or_else(|| unsupported_style_value(attr_name, expr))?;
+                let c = self.builder.add_const(Val::u32(code));
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: PropId::JustifyContent as u16,
+                    const_idx: c,
+                });
                 return Ok(());
             }
             _ => {}
@@ -1644,29 +1691,40 @@ impl Lowerer {
             "column_gap" => Some(PropId::ColumnGap),
             _ => None,
         };
-        if let Some(pid) = prop_id {
-            let val = match pid {
-                PropId::Width
-                | PropId::Height
-                | PropId::MinWidth
-                | PropId::MinHeight
-                | PropId::MaxWidth
-                | PropId::MaxHeight
-                | PropId::Left
-                | PropId::Top
-                | PropId::RowGap
-                | PropId::ColumnGap => self.eval_dimension_val(expr)?,
-                _ => match self.eval_const_with_env(expr, env) {
-                    Ok(ConstValue::Scalar(v, _)) => coerce_const_for_prop(pid, v),
-                    _ => return Ok(()),
-                },
-            };
-            let c = self.builder.add_const(val);
-            ops.push(BlueprintOp::SetConstProp {
-                prop_id: pid as u16,
-                const_idx: c,
-            });
+        let pid = prop_id.ok_or_else(|| CompileError::Unsupported {
+            detail: format!("style attribute `{attr_name}` is not supported in dynamic modules"),
+        })?;
+        let value = match self.eval_const_with_env(expr, env) {
+            Ok(ConstValue::Scalar(value, ty)) => Some((value, ty)),
+            _ => None,
+        };
+        let val = match pid {
+            PropId::Width
+            | PropId::Height
+            | PropId::MinWidth
+            | PropId::MinHeight
+            | PropId::MaxWidth
+            | PropId::MaxHeight
+            | PropId::Left
+            | PropId::Top
+            | PropId::RowGap
+            | PropId::ColumnGap => value.and_then(|(value, ty)| match ty {
+                ExprTy::Dimension => Some(value),
+                ExprTy::Fixed => value.as_fixed().ok().map(Val::dimension_px_fixed),
+                ExprTy::I32 => value
+                    .as_i32()
+                    .ok()
+                    .map(|px| Val::dimension_px_fixed(Fixed::from_int(px))),
+                _ => None,
+            }),
+            _ => value.map(|(value, _)| coerce_const_for_prop(pid, value)),
         }
+        .ok_or_else(|| unsupported_style_value(attr_name, expr))?;
+        let c = self.builder.add_const(val);
+        ops.push(BlueprintOp::SetConstProp {
+            prop_id: pid as u16,
+            const_idx: c,
+        });
         Ok(())
     }
 
@@ -2007,10 +2065,7 @@ pub(super) fn find_ui_macro_in_block(block: &Block) -> Result<Option<UiTreeIr>, 
     for stmt in &block.stmts {
         match stmt {
             Stmt::Macro(m) if m.mac.path.is_ident("ui") => {
-                let tree = parse_ui(m.mac.tokens.clone()).map_err(|e| CompileError::Parse {
-                    file: "ui!".into(),
-                    message: e.to_string(),
-                })?;
+                let tree = parse_ui(m.mac.tokens.clone()).map_err(ui_parse_error)?;
                 return Ok(Some(tree));
             }
             Stmt::Expr(expr, _) => {
@@ -2027,15 +2082,20 @@ pub(super) fn find_ui_macro_in_block(block: &Block) -> Result<Option<UiTreeIr>, 
 pub(super) fn find_ui_macro_in_expr(expr: &Expr) -> Result<Option<UiTreeIr>, CompileError> {
     match expr {
         Expr::Macro(m) if m.mac.path.is_ident("ui") => {
-            let tree = parse_ui(m.mac.tokens.clone()).map_err(|e| CompileError::Parse {
-                file: "ui!".into(),
-                message: e.to_string(),
-            })?;
+            let tree = parse_ui(m.mac.tokens.clone()).map_err(ui_parse_error)?;
             Ok(Some(tree))
         }
         Expr::Block(b) => find_ui_macro_in_block(&b.block),
         _ => Ok(None),
     }
+}
+
+fn ui_parse_error(error: syn::Error) -> CompileError {
+    CompileError::Parse {
+        file: "ui!".into(),
+        message: error.to_string(),
+    }
+    .at(error.span(), "")
 }
 
 fn transform_channel(expr: &Expr, axis: usize, uniform: bool) -> Result<Expr, CompileError> {
@@ -2080,6 +2140,15 @@ fn transform_block_tail(
     };
     *expr = transform(expr)?;
     Ok(())
+}
+
+fn unsupported_style_value(name: &str, expr: &Expr) -> CompileError {
+    CompileError::Unsupported {
+        detail: format!(
+            "unsupported or non-constant value `{}` for `{name}`",
+            quote::quote!(#expr)
+        ),
+    }
 }
 
 fn nonconstant_class_field(name: &str) -> CompileError {

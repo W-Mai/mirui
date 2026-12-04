@@ -1,6 +1,7 @@
 //! Lowering pass from `miril` [`ProgramIr`] to verified `MRVM` bytecode and
 //! `BlueprintOp` streams via [`mirvm::format::ModuleBuilder`].
 
+mod attrs;
 mod blueprint;
 mod const_eval;
 mod ecs;

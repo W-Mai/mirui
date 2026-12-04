@@ -807,6 +807,12 @@ pub enum BlueprintOp {
     SetGrow {
         fixed_raw: i32,
     },
+    /// Reserve the document and preedit buffers of a `TextInput`; `u16::MAX`
+    /// keeps the default.
+    SetTextEditingCapacity {
+        capacity: u16,
+        preedit_capacity: u16,
+    },
     /// Bind a reactive property (`PropId`) driven by function `fn_idx` (0 args -> Val).
     BindReactiveProp {
         prop_id: u16,
@@ -912,6 +918,7 @@ const BP_TAG_ATTACH_LOCAL_COMPONENT: u8 = 26;
 const BP_TAG_BIND_NAMED_EVENT: u8 = 27;
 const BP_TAG_STYLE_CLASS: u8 = 28;
 const BP_TAG_SET_CLASS_FIELD: u8 = 29;
+const BP_TAG_SET_TEXT_EDITING_CAPACITY: u8 = 30;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -1574,6 +1581,19 @@ impl Iterator for BlueprintIter<'_> {
                 self.pos += 4;
                 BlueprintOp::SetGrow { fixed_raw }
             }
+            BP_TAG_SET_TEXT_EDITING_CAPACITY => {
+                let (Some(capacity), Some(preedit_capacity)) = (
+                    read_u16(self.bytes, self.pos),
+                    read_u16(self.bytes, self.pos + 2),
+                ) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 4;
+                BlueprintOp::SetTextEditingCapacity {
+                    capacity,
+                    preedit_capacity,
+                }
+            }
             BP_TAG_BIND_REACTIVE_PROP => {
                 let (Some(prop_id), Some(fn_idx)) = (
                     read_u16(self.bytes, self.pos),
@@ -1882,13 +1902,24 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     }
 }
 
+fn is_class_field(field: mirui_schema::style::StyleFieldId) -> bool {
+    use mirui_schema::style::StyleFieldId;
+    matches!(
+        field,
+        StyleFieldId::PressedTextColor
+            | StyleFieldId::ClipChildren
+            | StyleFieldId::Wrap
+            | StyleFieldId::Position
+            | StyleFieldId::Shrink
+    )
+}
+
 fn verify_style_class(
     view: ModuleView<'_>,
     mut stream: BlueprintIter<'_>,
     limit: u16,
 ) -> Result<(), VerifyError> {
     use mirui_schema::prop::PropId;
-    use mirui_schema::style::StyleFieldId;
     let invalid = VerifyError::InvalidBlueprint;
     let Some(Ok(BlueprintOp::StyleClass { name_idx })) = stream.next() else {
         return Err(invalid);
@@ -1937,15 +1968,7 @@ fn verify_style_class(
                     )
             }
             BlueprintOp::SetClassField { field, const_idx } => {
-                view.get_const(const_idx).is_some()
-                    && matches!(
-                        field,
-                        StyleFieldId::PressedTextColor
-                            | StyleFieldId::ClipChildren
-                            | StyleFieldId::Wrap
-                            | StyleFieldId::Position
-                            | StyleFieldId::Shrink
-                    )
+                view.get_const(const_idx).is_some() && is_class_field(field)
             }
             BlueprintOp::SetGapPx { .. }
             | BlueprintOp::SetGrow { .. }
@@ -3340,8 +3363,27 @@ pub fn verify_module<'a>(
                 return Err(VerifyError::LimitExceeded("blueprint ops"));
             }
             match op {
-                BlueprintOp::StyleClass { .. } | BlueprintOp::SetClassField { .. } => {
+                BlueprintOp::StyleClass { .. } => {
                     return Err(VerifyError::InvalidBlueprint);
+                }
+                BlueprintOp::SetClassField { field, const_idx } => {
+                    if depth == 0 || !is_class_field(field) || const_idx >= const_count {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
+                BlueprintOp::SetTextEditingCapacity {
+                    capacity,
+                    preedit_capacity,
+                } => {
+                    if depth == 0 {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    if [capacity, preedit_capacity]
+                        .iter()
+                        .any(|value| *value != u16::MAX && *value > limits.max_text_capacity)
+                    {
+                        return Err(VerifyError::LimitExceeded("text capacity"));
+                    }
                 }
                 BlueprintOp::SpawnWidget { .. } => {
                     depth = depth.saturating_add(1);
@@ -4214,6 +4256,14 @@ impl ModuleBuilder {
                     BlueprintOp::SetGrow { fixed_raw } => {
                         data.push(BP_TAG_SET_GROW);
                         data.extend_from_slice(&fixed_raw.to_le_bytes());
+                    }
+                    BlueprintOp::SetTextEditingCapacity {
+                        capacity,
+                        preedit_capacity,
+                    } => {
+                        data.push(BP_TAG_SET_TEXT_EDITING_CAPACITY);
+                        data.extend_from_slice(&capacity.to_le_bytes());
+                        data.extend_from_slice(&preedit_capacity.to_le_bytes());
                     }
                     BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
                         data.push(BP_TAG_BIND_REACTIVE_PROP);

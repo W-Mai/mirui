@@ -1,11 +1,14 @@
 use alloc::{borrow::Cow, vec::Vec};
 
 use mirui::anim::{AnimSlot, PresencePhase};
+use mirui::ecs::{Entity, World};
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::FontSize;
+use mirui::ui::Style;
 use mirui::ui::layout::{AlignItems, FlexDirection, FlexWrap, JustifyContent, Padding, Position};
 use mirui::ui::property::schema_dispatch::{decode_font_family, decode_paragraph_style};
 use mirui::ui::style::{ButtonStyleFields, ClassRule, StyleFields};
+use mirui::ui::widgets::Button;
 use mirui_schema::anim::AnimTransitionSpec;
 use mirui_schema::prop::PropId;
 use mirui_schema::style::StyleFieldId;
@@ -188,6 +191,39 @@ pub(crate) fn decode(view: ModuleView<'_>, index: u16) -> Result<(&str, ClassRul
         }
     }
     Err(VmError::TypeMismatch)
+}
+
+/// Set a field that has no property opcode on a mounted widget.
+pub(crate) fn apply_widget_field(
+    world: &mut World,
+    entity: Entity,
+    field: StyleFieldId,
+    val: Val,
+    view: ModuleView<'_>,
+) -> Result<(), VmError> {
+    if field == StyleFieldId::PressedTextColor {
+        let color = optional(val, || val.as_themed_color_with(|idx| view.get_str(idx)))?;
+        world
+            .get_mut::<Button>(entity)
+            .ok_or(VmError::TypeMismatch)?
+            .pressed_text_color = color;
+        return Ok(());
+    }
+    let style = world
+        .get_mut::<Style>(entity)
+        .ok_or(VmError::InvalidEntity)?;
+    match field {
+        StyleFieldId::ClipChildren => style.clip_children = val.as_bool()?,
+        StyleFieldId::Wrap => {
+            style.layout.wrap = variant(val, &[FlexWrap::NoWrap, FlexWrap::Wrap])?
+        }
+        StyleFieldId::Position => {
+            style.layout.position = variant(val, &[Position::Flex, Position::Absolute])?
+        }
+        StyleFieldId::Shrink => style.layout.shrink = val.as_fixed()?,
+        _ => return Err(VmError::TypeMismatch),
+    }
+    Ok(())
 }
 
 fn optional<T>(

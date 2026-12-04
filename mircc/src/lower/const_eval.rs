@@ -188,9 +188,12 @@ impl Lowerer {
             }
             Expr::Macro(ExprMacro { mac, .. }) => {
                 if mac.path.is_ident("style") {
-                    let ir = parse_style(mac.tokens.clone()).map_err(|e| CompileError::Parse {
-                        file: "style!".into(),
-                        message: e.to_string(),
+                    let ir = parse_style(mac.tokens.clone()).map_err(|e| {
+                        CompileError::Parse {
+                            file: "style!".into(),
+                            message: e.to_string(),
+                        }
+                        .at(e.span(), "")
                     })?;
                     Ok(ConstValue::StylePreset(Box::new(ir)))
                 } else {
@@ -563,6 +566,12 @@ impl Lowerer {
             }
         };
 
+        if (name.ends_with("FontSize::pixels") || name.ends_with("FontSize::Pixels"))
+            && args.len() == 1
+        {
+            let px = as_i32(&args[0])?.clamp(1, i32::from(u16::MAX));
+            return Ok(ConstValue::Scalar(Val::u32(px as u32), ExprTy::U32));
+        }
         if name.ends_with("Fixed::from_int") && args.len() == 1 {
             return Ok(ConstValue::Scalar(
                 Val::fixed(Fixed::from_int(as_i32(&args[0])?)),
@@ -712,25 +721,6 @@ impl Lowerer {
         }
     }
 
-    pub(super) fn eval_i16(&self, expr: &Expr) -> Result<i16, CompileError> {
-        match self.eval_const_expr(expr)? {
-            ConstValue::Scalar(v, ExprTy::I32) => {
-                Ok(v.as_i32()
-                    .unwrap_or(0)
-                    .clamp(i16::MIN as i32, i16::MAX as i32) as i16)
-            }
-            ConstValue::Scalar(v, ExprTy::Fixed) => {
-                Ok(v.as_fixed()
-                    .unwrap_or(Fixed::ZERO)
-                    .to_int()
-                    .clamp(i16::MIN as i32, i16::MAX as i32) as i16)
-            }
-            _ => Err(CompileError::TypeMismatch {
-                detail: "expected integer".into(),
-            }),
-        }
-    }
-
     pub(super) fn try_eval_str(&self, expr: &Expr, env: &ComposeEnv) -> Option<String> {
         match self.eval_const_with_env(expr, env) {
             Ok(ConstValue::Str(s)) => Some(s),
@@ -743,15 +733,12 @@ impl Lowerer {
             return Some(s);
         }
         if let Expr::Array(arr) = expr {
-            let mut parts = Vec::with_capacity(arr.elems.len());
-            for elem in &arr.elems {
-                if let Some(s) = self.try_eval_str(elem, env) {
-                    parts.push(s);
-                }
-            }
-            if !parts.is_empty() {
-                return Some(parts.join(" "));
-            }
+            return arr
+                .elems
+                .iter()
+                .map(|elem| self.try_eval_str(elem, env))
+                .collect::<Option<Vec<_>>>()
+                .map(|parts| parts.join(" "));
         }
         None
     }
