@@ -9,7 +9,8 @@ use mirui::types::Fixed;
 use mirui_schema::event::EventId;
 use mirui_schema::extension::ExtensionWidgetDesc;
 use mirui_schema::layout::{AlignItems, FlexWrap, JustifyContent, Position};
-use mirui_schema::prop::{PropId, PropValueKind};
+use mirui_schema::prop::{PropId, PropValueKind, style_prop};
+use mirui_schema::style::field_by_key;
 use mirui_schema::widget::{RESERVED_LAYOUT_NAMES, WidgetId};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, Inst, Op};
 use mirvm::val::Val;
@@ -1152,7 +1153,9 @@ impl Lowerer {
                         expr,
                         reactive,
                     } => {
-                        if !miril::anim::transform_fields(name).is_empty()
+                        // On an extension widget these are ordinary property names.
+                        if builtin_wid.is_some()
+                            && !miril::anim::transform_fields(name).is_empty()
                             && !ext_widget
                                 .is_some_and(|ext| Self::find_ext_prop(ext, name).is_some())
                         {
@@ -1172,70 +1175,16 @@ impl Lowerer {
                         {
                             return Err(float_field_error(name));
                         }
-                        let prop_id = match (builtin_wid, name.as_str()) {
-                            (Some(WidgetId::Image), "src") => Some(PropId::ImageSource),
-                            (Some(WidgetId::Icon), "path") => Some(PropId::IconPath),
-                            (Some(WidgetId::Image), "composite") => {
-                                Some(PropId::ImageCompositeMode)
-                            }
-                            (Some(WidgetId::Image | WidgetId::Icon), "color") => {
-                                Some(PropId::TextColor)
-                            }
-                            (Some(WidgetId::Slider), "value") => Some(PropId::SliderValue),
-                            (Some(WidgetId::Slider), "min") => Some(PropId::SliderMin),
-                            (Some(WidgetId::Slider), "max") => Some(PropId::SliderMax),
-                            (Some(WidgetId::Slider), "track_color") => {
-                                Some(PropId::SliderTrackColor)
-                            }
-                            (Some(WidgetId::Slider), "fill_color") => Some(PropId::SliderFillColor),
-                            (Some(WidgetId::Slider), "thumb_color") => {
-                                Some(PropId::SliderThumbColor)
-                            }
-                            (Some(WidgetId::ProgressBar), "value") => Some(PropId::ProgressValue),
-                            (Some(WidgetId::Switch), "on") => Some(PropId::SwitchOn),
-                            (Some(WidgetId::Switch), "off_color") => Some(PropId::SwitchOffColor),
-                            (Some(WidgetId::Switch), "on_color") => Some(PropId::SwitchOnColor),
-                            (Some(WidgetId::Checkbox), "checked") => Some(PropId::CheckboxChecked),
-                            (Some(WidgetId::Checkbox), "unchecked_color") => {
-                                Some(PropId::CheckboxUncheckedColor)
-                            }
-                            (Some(WidgetId::Checkbox), "checked_color") => {
-                                Some(PropId::CheckboxCheckedColor)
-                            }
-                            (Some(WidgetId::TabBar), "count") => Some(PropId::TabBarCount),
-                            (Some(WidgetId::TabBar), "selected") => Some(PropId::TabBarSelected),
-                            (Some(WidgetId::TabBar), "indicator_color") => {
-                                Some(PropId::TabBarIndicatorColor)
-                            }
-                            (Some(WidgetId::TabBar), "indicator_height") => {
-                                Some(PropId::TabBarIndicatorHeight)
-                            }
-                            (Some(WidgetId::LazyList), "items") => Some(PropId::LazyListItems),
-                            (Some(WidgetId::LazyList), "item_extent") => {
-                                Some(PropId::LazyListExtent)
-                            }
-                            (Some(WidgetId::PageView), "page") => Some(PropId::Page),
-                            (
-                                Some(WidgetId::PageView | WidgetId::NavigationStack),
-                                "transition",
-                            ) => Some(PropId::PageTransition),
-                            (Some(WidgetId::Text | WidgetId::Button), "paragraph") => {
-                                Some(PropId::Paragraph)
-                            }
-                            (Some(WidgetId::MirrorOf), "source") => Some(PropId::MirrorSource),
-                            (Some(WidgetId::MirrorOf), "fade") => Some(PropId::MirrorFade),
-                            _ => None,
-                        };
-                        if *reactive
-                            && name == "color"
-                            && matches!(builtin_wid, Some(WidgetId::Image | WidgetId::Icon))
-                        {
+                        let declared = builtin_wid
+                            .and_then(|_| mirui_schema::prop::widget_prop(&node_name, name));
+                        if *reactive && declared.is_some_and(|prop| !prop.bindable) {
                             return Err(CompileError::Unsupported {
                                 detail: format!(
-                                    "`{node_name}` has no reactive `color`; select the widget with `if`"
+                                    "`{node_name}` has no reactive `{name}`; select the widget with `if`"
                                 ),
                             });
                         }
+                        let prop_id = declared.map(|prop| prop.id);
                         if let Some(pid) = prop_id {
                             if *reactive {
                                 let expected = expected_ty_for_prop(pid);
@@ -1725,16 +1674,7 @@ impl Lowerer {
             } else {
                 expr.clone()
             };
-            let prop = match field {
-                "translate_x" => PropId::TranslateX,
-                "translate_y" => PropId::TranslateY,
-                "scale_x" => PropId::ScaleX,
-                "scale_y" => PropId::ScaleY,
-                "rotate_deg" => PropId::RotateDeg,
-                "opacity" => PropId::Opacity,
-                "origin" => PropId::Origin,
-                _ => unreachable!(),
-            };
+            let prop = style_prop(field).expect("every transform channel has a property");
             if reactive || prop == PropId::Origin {
                 let fn_idx =
                     self.compile_expr_fn(field, &expr, env, expected_ty_for_prop(prop), None)?;
@@ -1786,14 +1726,7 @@ impl Lowerer {
                 return Ok(());
             }
             "wrap" | "position" | "clip_children" | "shrink" | "pressed_text_color" => {
-                use mirui_schema::style::StyleFieldId;
-                let field = match attr_name {
-                    "wrap" => StyleFieldId::Wrap,
-                    "position" => StyleFieldId::Position,
-                    "clip_children" => StyleFieldId::ClipChildren,
-                    "shrink" => StyleFieldId::Shrink,
-                    _ => StyleFieldId::PressedTextColor,
-                };
+                let field = field_by_key(attr_name).expect("a style field").id;
                 return self
                     .lower_class_field(field, expr, env, ops)
                     .map_err(|_| unsupported_style_value(attr_name, expr));
@@ -1874,28 +1807,7 @@ impl Lowerer {
             _ => {}
         }
 
-        let prop_id = match attr_name {
-            "direction" => Some(PropId::Direction),
-            "bg_color" => Some(PropId::BackgroundColor),
-            "text_color" => Some(PropId::TextColor),
-            "border_color" => Some(PropId::BorderColor),
-            "border_width" => Some(PropId::BorderWidth),
-            "border_radius" => Some(PropId::BorderRadius),
-            "normal_color" => Some(PropId::ButtonNormalColor),
-            "pressed_color" => Some(PropId::ButtonPressedColor),
-            "font_size" => Some(PropId::FontSize),
-            "width" => Some(PropId::Width),
-            "height" => Some(PropId::Height),
-            "min_width" => Some(PropId::MinWidth),
-            "min_height" => Some(PropId::MinHeight),
-            "max_width" => Some(PropId::MaxWidth),
-            "max_height" => Some(PropId::MaxHeight),
-            "left" => Some(PropId::Left),
-            "top" => Some(PropId::Top),
-            "row_gap" => Some(PropId::RowGap),
-            "column_gap" => Some(PropId::ColumnGap),
-            _ => None,
-        };
+        let prop_id = field_by_key(attr_name).and_then(|_| style_prop(attr_name));
         let pid = prop_id.ok_or_else(|| CompileError::Unsupported {
             detail: format!("style attribute `{attr_name}` is not supported in dynamic modules"),
         })?;

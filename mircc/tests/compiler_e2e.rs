@@ -1041,6 +1041,13 @@ fn extension_schema_widget_prop_and_event_compile_via_mircc() {
         }
     "#;
 
+    // Transform names are ordinary property names on a component.
+    let error = Compiler::new()
+        .with_extension(&COMPASS_EXT)
+        .compile_str("#[compose(export)] pub fn panel() { ui! { CompassDial (rotate: 3) } }")
+        .expect_err("an extension widget declares no `rotate`");
+    assert!(error.to_string().contains("`rotate`"), "{error}");
+
     let out = Compiler::new()
         .with_extension(&COMPASS_EXT)
         .compile_str(src)

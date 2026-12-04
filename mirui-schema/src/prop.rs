@@ -631,6 +631,52 @@ pub fn responsive_prop(widget: &str, attr: &str) -> Option<&'static PropDescript
         .find(|desc| desc.supports_responsive && desc.attr_name == attr && desc.applies_to(widget))
 }
 
+/// A property written under a second name on some widgets, without a binding of
+/// its own.
+const WIDGET_ATTR_ALIASES: &[(&[&str], &str, PropId)] =
+    &[(&["Image", "Icon"], "color", PropId::TextColor)];
+
+/// The property a widget keeps under `attr` besides the ones every widget has.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WidgetProp {
+    pub id: PropId,
+    /// Whether `$` may bind it.
+    pub bindable: bool,
+}
+
+/// Looks up a property declared for `widget` itself. Values only native code can
+/// build ([`PropValueKind::Opaque`]) are not listed.
+#[doc(hidden)]
+pub fn widget_prop(widget: &str, attr: &str) -> Option<WidgetProp> {
+    if let Some(desc) = BUILTIN_PROPS.iter().find(|desc| {
+        desc.attr_name == attr
+            && desc.widgets.contains(&widget)
+            && desc.value_kind != PropValueKind::Opaque
+    }) {
+        return Some(WidgetProp {
+            id: desc.id,
+            bindable: true,
+        });
+    }
+    WIDGET_ATTR_ALIASES
+        .iter()
+        .find(|(widgets, alias, _)| *alias == attr && widgets.contains(&widget))
+        .map(|&(_, _, id)| WidgetProp {
+            id,
+            bindable: false,
+        })
+}
+
+/// The property behind a style or transform attribute, whose names are unique.
+#[doc(hidden)]
+pub fn style_prop(attr: &str) -> Option<PropId> {
+    BUILTIN_PROPS
+        .iter()
+        .find(|desc| desc.attr_name == attr)
+        .map(|desc| desc.id)
+}
+
 pub fn effect_role_for_property(rust_name: &str) -> PropertyEffectRole {
     prop_by_rust_name(rust_name).map_or(Ordinary, |desc| desc.effect_role)
 }
