@@ -412,7 +412,6 @@ struct DynamicSignalSlot {
     owner_module: ModuleId,
 }
 
-pub(crate) const MAX_STRING_SLOT_BYTES: usize = 256;
 const DEFAULT_STRING_SLOT_CAP: usize = 64;
 
 pub(crate) struct DynamicStringSlot {
@@ -542,6 +541,55 @@ pub struct VmRuntime {
     next_module_id: u32,
     next_mount_id: u32,
     next_asset_revision: u64,
+    pub(crate) vm_limits: VmLimits,
+    /// Frames of every running call, as windows `[locals][operands]`.
+    pub(crate) vstack: Vec<Val>,
+    pub(crate) vstack_top: usize,
+    /// String slots owned by running scoped frames, innermost last;
+    /// `u32::MAX` marks a string that was moved out.
+    pub(crate) string_scope: Vec<u32>,
+    pub(crate) last_trap: Option<crate::error::TrapInfo>,
+    /// Reusable buffer for copying a string between slots.
+    pub(crate) string_tmp: String,
+    natives: Vec<NativeEntry>,
+    native_links: Vec<(ModuleId, Vec<Option<u16>>)>,
+}
+
+/// Host-configurable execution limits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VmLimits {
+    /// Instructions one callback, system or evaluation may run.
+    pub fuel_per_callback: u32,
+    /// Nested calls, including calls the runtime makes on behalf of bytecode.
+    pub max_call_depth: u16,
+    /// Slots of the shared value stack holding every frame.
+    pub value_stack_slots: u32,
+    /// Bytes all string slots of one module may hold together.
+    pub string_bytes: u32,
+    /// Bytes of module heap objects (reserved for growable collections).
+    pub heap_bytes: u32,
+}
+
+impl Default for VmLimits {
+    fn default() -> Self {
+        Self {
+            fuel_per_callback: DEFAULT_FUEL,
+            max_call_depth: MAX_CALL_DEPTH as u16,
+            // 16 frames of the former fixed 64 operand + 32 local slots.
+            value_stack_slots: (MAX_CALL_DEPTH * 96) as u32,
+            // 128 string slots of the former 256-byte cap.
+            string_bytes: 128 * 256,
+            heap_bytes: 16 * 1024,
+        }
+    }
+}
+
+struct NativeEntry {
+    namespace: String,
+    local_id: u16,
+    param_slots: u16,
+    ret_slots: u16,
+    thunk: crate::native::NativeThunk,
 }
 
 #[derive(Default)]
@@ -1062,17 +1110,21 @@ impl VmRuntime {
                     for (i, field) in fields.fields.as_mut_slice().iter_mut().enumerate() {
                         let mut value = self.staged_values[start + i];
                         if value.tag_enum() == Some(ValTag::ScratchStr) {
-                            let text = self
+                            let mut text = core::mem::take(&mut self.string_tmp);
+                            text.clear();
+                            let source = self
                                 .staged_strings
                                 .as_ref()
-                                .and_then(|scratch| scratch.slice(value.data as u16, value.flags))
-                                .ok_or(VmError::TypeMismatch)?;
-                            let mut bytes = [0; MAX_STRING_SLOT_BYTES];
-                            let len = clamp_utf8_len(text, bytes.len());
-                            bytes[..len].copy_from_slice(&text.as_bytes()[..len]);
-                            let text = core::str::from_utf8(&bytes[..len])
-                                .map_err(|_| VmError::TypeMismatch)?;
-                            value = Val::string_slot(self.alloc_string_slot(module, text)?);
+                                .and_then(|scratch| scratch.slice(value.data as u16, value.flags));
+                            let slot = match source {
+                                Some(source) => {
+                                    text.push_str(source);
+                                    self.alloc_string_slot(module, &text)
+                                }
+                                None => Err(VmError::TypeMismatch),
+                            };
+                            self.string_tmp = text;
+                            value = Val::string_slot(slot?);
                         }
                         if value.motion_slot().is_some() {
                             self.motions.claim(module, value)?;
@@ -1157,6 +1209,14 @@ impl VmRuntime {
             staged_values: Vec::new(),
             staged_strings: None,
             staged_arena: None,
+            vm_limits: VmLimits::default(),
+            vstack: Vec::new(),
+            vstack_top: 0,
+            string_scope: Vec::new(),
+            last_trap: None,
+            string_tmp: String::new(),
+            natives: Vec::new(),
+            native_links: Vec::new(),
             next_module_id: 1,
             next_mount_id: 1,
             next_asset_revision: 1,
@@ -1281,12 +1341,9 @@ impl VmRuntime {
         if owned_count >= usize::from(self.limits.max_string_slots_per_module) {
             return Err(VmError::ResourceLimitExceeded);
         }
-        let cap = initial
-            .len()
-            .clamp(DEFAULT_STRING_SLOT_CAP, MAX_STRING_SLOT_BYTES);
-        let mut buf = String::with_capacity(cap);
-        let take = clamp_utf8_len(initial, MAX_STRING_SLOT_BYTES);
-        buf.push_str(&initial[..take]);
+        self.check_string_budget(owner_module, 0, initial.len())?;
+        let mut buf = String::with_capacity(initial.len().max(DEFAULT_STRING_SLOT_CAP));
+        buf.push_str(initial);
         let entry = DynamicStringSlot { buf, owner_module };
         if let Some(id) = self.free_string_slots.pop() {
             self.string_slots[id as usize] = Some(entry);
@@ -1296,6 +1353,27 @@ impl VmRuntime {
             self.string_slots.push(Some(entry));
             Ok(id)
         }
+    }
+
+    /// Fail with [`VmError::ResourceLimitExceeded`] when replacing `removed`
+    /// bytes by `added` bytes would exceed the module's string budget.
+    fn check_string_budget(
+        &self,
+        owner_module: ModuleId,
+        removed: usize,
+        added: usize,
+    ) -> Result<(), VmError> {
+        let used: usize = self
+            .string_slots
+            .iter()
+            .flatten()
+            .filter(|slot| slot.owner_module == owner_module)
+            .map(|slot| slot.buf.len())
+            .sum();
+        if used.saturating_sub(removed) + added > self.vm_limits.string_bytes as usize {
+            return Err(VmError::ResourceLimitExceeded);
+        }
+        Ok(())
     }
 
     pub(crate) fn string_get(&self, owner_module: ModuleId, slot_id: u32) -> Result<&str, VmError> {
@@ -1313,19 +1391,16 @@ impl VmRuntime {
         slot_id: u32,
         src: &str,
     ) -> Result<bool, VmError> {
-        let slot = self
-            .string_slots
-            .get_mut(slot_id as usize)
-            .and_then(|s| s.as_mut())
-            .filter(|s| s.owner_module == owner_module)
-            .ok_or(VmError::TypeMismatch)?;
-        let take = clamp_utf8_len(src, MAX_STRING_SLOT_BYTES);
-        let slice = &src[..take];
-        if slot.buf.as_str() == slice {
+        let current = self.string_get(owner_module, slot_id)?;
+        if current == src {
             return Ok(false);
         }
+        self.check_string_budget(owner_module, current.len(), src.len())?;
+        let slot = self.string_slots[slot_id as usize]
+            .as_mut()
+            .ok_or(VmError::TypeMismatch)?;
         slot.buf.clear();
-        slot.buf.push_str(slice);
+        slot.buf.push_str(src);
         Ok(true)
     }
 
@@ -1335,18 +1410,15 @@ impl VmRuntime {
         slot_id: u32,
         suffix: &str,
     ) -> Result<bool, VmError> {
-        let slot = self
-            .string_slots
-            .get_mut(slot_id as usize)
-            .and_then(|s| s.as_mut())
-            .filter(|s| s.owner_module == owner_module)
-            .ok_or(VmError::TypeMismatch)?;
-        let remaining = MAX_STRING_SLOT_BYTES.saturating_sub(slot.buf.len());
-        let take = clamp_utf8_len(suffix, remaining);
-        if take == 0 {
+        self.string_get(owner_module, slot_id)?;
+        if suffix.is_empty() {
             return Ok(false);
         }
-        slot.buf.push_str(&suffix[..take]);
+        self.check_string_budget(owner_module, 0, suffix.len())?;
+        let slot = self.string_slots[slot_id as usize]
+            .as_mut()
+            .ok_or(VmError::TypeMismatch)?;
+        slot.buf.push_str(suffix);
         Ok(true)
     }
 
@@ -1590,6 +1662,161 @@ impl VmRuntime {
     pub fn with_verify_limits(mut self, limits: VerifyLimits) -> Self {
         self.limits = limits;
         self
+    }
+
+    /// Set execution limits; `fuel_per_callback` replaces [`Self::fuel_budget`].
+    pub fn with_vm_limits(mut self, limits: VmLimits) -> Self {
+        self.set_vm_limits(limits);
+        self
+    }
+
+    pub fn set_vm_limits(&mut self, limits: VmLimits) {
+        self.fuel_budget = limits.fuel_per_callback;
+        self.vm_limits = limits;
+        if self.vstack_top == 0 {
+            self.vstack = Vec::new();
+        }
+    }
+
+    pub fn vm_limits(&self) -> VmLimits {
+        VmLimits {
+            fuel_per_callback: self.fuel_budget,
+            ..self.vm_limits
+        }
+    }
+
+    /// The most recent trap raised by bytecode, if any.
+    pub fn last_trap(&self) -> Option<crate::error::TrapInfo> {
+        self.last_trap
+    }
+
+    /// Allocate the value stack once; steady-state calls reuse it.
+    pub(crate) fn ensure_value_stack(&mut self) {
+        let slots = self.vm_limits.value_stack_slots as usize;
+        if self.vstack.len() != slots && self.vstack_top == 0 {
+            self.vstack = alloc::vec![Val::UNIT; slots];
+            self.string_scope =
+                Vec::with_capacity(usize::from(self.limits.max_string_slots_per_module));
+        }
+    }
+
+    /// Register a native thunk under `(namespace, local_id)`. Modules loaded
+    /// afterwards link their `NativeCall` imports against it.
+    #[doc(hidden)]
+    pub fn register_native(
+        &mut self,
+        namespace: &str,
+        local_id: u16,
+        param_slots: u16,
+        ret_slots: u16,
+        thunk: crate::native::NativeThunk,
+    ) {
+        self.natives
+            .retain(|entry| !(entry.namespace == namespace && entry.local_id == local_id));
+        self.natives.push(NativeEntry {
+            namespace: String::from(namespace),
+            local_id,
+            param_slots,
+            ret_slots,
+            thunk,
+        });
+    }
+
+    /// Resolve the native imports of a module; an import with no thunk or a
+    /// different slot shape fails the load.
+    pub(crate) fn resolve_natives(
+        &self,
+        view: ModuleView<'_>,
+    ) -> Result<Vec<Option<u16>>, VmError> {
+        let mut links = Vec::with_capacity(usize::from(view.native_import_count()));
+        for index in 0..view.native_import_count() {
+            let import = view
+                .get_native_import(index)
+                .ok_or(VmError::ImportNotLinked { index })?;
+            let namespace = view
+                .get_str(import.namespace_str_idx)
+                .ok_or(VmError::ImportNotLinked { index })?;
+            let position = self.natives.iter().position(|entry| {
+                entry.namespace == namespace
+                    && entry.local_id == import.local_id
+                    && entry.param_slots == import.param_slots
+                    && entry.ret_slots == import.ret_slots
+            });
+            let position = position.ok_or(VmError::ImportNotLinked { index })?;
+            links.push(Some(position as u16));
+        }
+        Ok(links)
+    }
+
+    /// Install the native links of a module; returns the links it replaces.
+    pub(crate) fn replace_native_links(
+        &mut self,
+        module_id: ModuleId,
+        links: Vec<Option<u16>>,
+    ) -> Vec<Option<u16>> {
+        let old = self
+            .native_links
+            .iter()
+            .position(|(id, _)| *id == module_id)
+            .map(|pos| self.native_links.swap_remove(pos).1)
+            .unwrap_or_default();
+        if !links.is_empty() {
+            self.native_links.push((module_id, links));
+        }
+        old
+    }
+
+    pub(crate) fn native_thunk(
+        &self,
+        module_id: ModuleId,
+        index: u16,
+    ) -> Option<crate::native::NativeThunk> {
+        let (_, links) = self.native_links.iter().find(|(id, _)| *id == module_id)?;
+        let position = (*links.get(usize::from(index))?)?;
+        Some(self.natives.get(usize::from(position))?.thunk)
+    }
+
+    /// A string moved out of its creating frame stops being released with it.
+    pub(crate) fn release_string_ownership(&mut self, slot: u32) {
+        if let Some(entry) = self.string_scope.iter_mut().rev().find(|id| **id == slot) {
+            *entry = u32::MAX;
+        }
+    }
+
+    /// Release the strings a scoped frame created and did not move out.
+    /// Strings returned in `results` pass to a scoped caller, or become
+    /// persistent when the caller is not scoped.
+    pub(crate) fn close_string_scope(
+        &mut self,
+        start: usize,
+        parent_scoped: bool,
+        results: &core::ops::Range<usize>,
+    ) {
+        if self.string_scope.len() <= start {
+            return;
+        }
+        let mut kept = start;
+        for index in start..self.string_scope.len() {
+            let id = self.string_scope[index];
+            if id == u32::MAX {
+                continue;
+            }
+            let returned = self.vstack[results.clone()]
+                .iter()
+                .any(|val| val.as_string_slot() == Ok(id));
+            if returned {
+                if parent_scoped {
+                    self.string_scope[kept] = id;
+                    kept += 1;
+                }
+            } else if let Some(slot) = self.string_slots.get_mut(id as usize)
+                && slot.is_some()
+            {
+                *slot = None;
+                self.free_string_slots.push(id);
+            }
+        }
+        self.string_scope.truncate(kept);
     }
 
     pub(crate) fn module_position(&self, id: ModuleId) -> Option<usize> {
@@ -1845,6 +2072,49 @@ impl VmRuntime {
         res
     }
 
+    /// Invoke a function and copy its result slots into `out`; returns how
+    /// many slots the function returned (only the first `out.len()` are
+    /// copied). Staged commands are applied on success and discarded when the
+    /// call traps.
+    pub fn call_slots(
+        world: &mut World,
+        module_id: ModuleId,
+        fn_id: FnId,
+        args: &[Val],
+        out: &mut [Val],
+    ) -> Result<usize, VmError> {
+        let res = Self::with_runtime_checked(world, false, |rt, world| {
+            let default_model_slot = rt
+                .get_module(module_id)
+                .and_then(|m| m.model_slots.first().copied());
+            let ctx = ExecContext {
+                default_model_slot,
+                ..ExecContext::default()
+            };
+            rt.scratch.clear();
+            rt.arena.reset();
+            let mut fuel = rt.fuel_budget;
+            rt.discard_staged_commands();
+            rt.ecs_call_active = true;
+            let result = crate::exec::exec_function_slots(
+                rt, world, module_id, fn_id.0, args, out, ctx, &mut fuel, 0,
+            );
+            rt.ecs_call_active = false;
+            match result {
+                Ok(count) => {
+                    rt.flush_staged_commands_direct(world)?;
+                    Ok(count)
+                }
+                Err(error) => {
+                    rt.discard_staged_commands();
+                    Err(error)
+                }
+            }
+        });
+        install_pending_effects(world);
+        res
+    }
+
     /// Invoke a function inside a loaded module by name (hot-reload stable).
     pub fn call_named(
         world: &mut World,
@@ -2012,8 +2282,10 @@ impl VmRuntime {
             Vec::new()
         };
 
+        let native_links = self.resolve_natives(view)?;
         let id = ModuleId(self.next_module_id);
         self.next_module_id = self.next_module_id.saturating_add(1);
+        self.replace_native_links(id, native_links);
         let namespace = String::from(
             namespace_override
                 .filter(|s| !s.is_empty())
@@ -2078,6 +2350,7 @@ impl VmRuntime {
     ) -> Result<(), VmError> {
         // 1. Atomic pre-verification BEFORE touching any live state or UI.
         let new_view = verify_module(new_module.mrvm_slice(), &self.limits)?;
+        let new_native_links = self.resolve_natives(new_view)?;
 
         let mod_pos = self
             .modules
@@ -2286,6 +2559,7 @@ impl VmRuntime {
         self.modules[mod_pos].namespace = new_namespace;
         self.modules[mod_pos].live.replace(Some(new_module.clone()));
         self.modules[mod_pos].module = new_module;
+        let old_native_links = self.replace_native_links(module_id, new_native_links);
         self.modules[mod_pos].revision = self.modules[mod_pos].revision.wrapping_add(1);
         self.modules[mod_pos].model_slots = updated_slots;
         self.resync_module_timers(world, mod_pos);
@@ -2419,6 +2693,7 @@ impl VmRuntime {
             self.modules[mod_pos].namespace = old_namespace.clone();
             self.modules[mod_pos].live.replace(Some(old_module.clone()));
             self.modules[mod_pos].module = old_module;
+            self.replace_native_links(module_id, old_native_links);
             self.modules[mod_pos].revision = old_revision;
             self.modules[mod_pos].model_slots = existing_slots;
             self.registry.unregister_module_exports(module_id);
@@ -2754,6 +3029,7 @@ impl VmRuntime {
         let Some(pos) = self.modules.iter().position(|m| m.id == module_id) else {
             return false;
         };
+        self.replace_native_links(module_id, Vec::new());
         let mount_ids: Vec<MountId> = self
             .mounts
             .iter()
@@ -2829,7 +3105,7 @@ impl VmRuntime {
         fuel: &mut u32,
         depth: usize,
     ) -> Result<Entity, VmError> {
-        if depth >= MAX_CALL_DEPTH {
+        if depth >= usize::from(self.vm_limits.max_call_depth) {
             return Err(VmError::CallDepthExceeded);
         }
         let module = self
@@ -4777,17 +5053,6 @@ impl<B: Surface, F: RendererFactory<B>> MirvmAppExt for App<B, F> {
     fn read_model_field(&self, slot_id: ModelSlotId, field_name: &str) -> Result<Val, VmError> {
         VmRuntime::read_model_field_named(&self.world, slot_id, field_name)
     }
-}
-
-fn clamp_utf8_len(s: &str, max_bytes: usize) -> usize {
-    if s.len() <= max_bytes {
-        return s.len();
-    }
-    let mut end = max_bytes;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    end
 }
 
 #[cfg(test)]

@@ -2416,7 +2416,7 @@ fn verify_slot_op(cx: SlotOpCtx<'_, '_>) -> Result<(), VerifyError> {
     if ok { Ok(()) } else { Err(invalid) }
 }
 
-fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHeader) -> (u16, u16) {
+pub(crate) fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHeader) -> (u16, u16) {
     use crate::num::{ArithOp, NumKind};
     let count = u16::from(inst.aux);
     let kind = NumKind::from_u8(inst.aux & 0x0f).map_or(0, NumKind::slots);

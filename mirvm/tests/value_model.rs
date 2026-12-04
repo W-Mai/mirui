@@ -1,0 +1,734 @@
+#![cfg(feature = "std")]
+//! Slot-based value model: multi-slot calls, typed numeric instructions,
+//! references, constant data, indexing, switch tables, native calls, traps
+//! and scoped strings.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use mirui::app::App;
+use mirui::ecs::World;
+use mirvm::error::{TrapCode, VerifyError, VmError};
+use mirvm::format::{
+    FunctionFlags, FunctionSlots, Inst, ModuleBuilder, Op, VerifyLimits, verify_module,
+};
+use mirvm::native::{NativeCx, Trap};
+use mirvm::num::{ArithOp, CmpOp, NumKind};
+use mirvm::runtime::{FnId, VmLimits, VmRuntime};
+use mirvm::val::Val;
+
+struct CountingAlloc;
+
+thread_local! {
+    static TRACK_ALLOCS: Cell<bool> = const { Cell::new(false) };
+    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
+}
+
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = TRACK_ALLOCS.try_with(|tracking| {
+            if tracking.get() {
+                let _ = ALLOC_COUNT.try_with(|count| count.set(count.get() + 1));
+            }
+        });
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL_ALLOC: CountingAlloc = CountingAlloc;
+
+fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
+    ALLOC_COUNT.with(|c| c.set(0));
+    TRACK_ALLOCS.with(|t| t.set(true));
+    let result = f();
+    TRACK_ALLOCS.with(|t| t.set(false));
+    (result, ALLOC_COUNT.with(Cell::get))
+}
+
+const fn arith(op: ArithOp, kind: NumKind) -> Inst {
+    Inst::new(Op::Arith, (op as u8) << 4 | kind as u8, 0)
+}
+
+const fn cmp(op: CmpOp, kind: NumKind) -> Inst {
+    Inst::new(Op::Cmp, (op as u8) << 4 | kind as u8, 0)
+}
+
+const fn cast(from: NumKind, to: NumKind) -> Inst {
+    Inst::new(Op::Cast, (from as u8) << 4 | to as u8, 0)
+}
+
+const fn slots(
+    param_slots: u16,
+    ret_slots: u16,
+    local_slots: u16,
+    max_stack: u16,
+) -> FunctionSlots {
+    FunctionSlots {
+        param_slots,
+        ret_slots,
+        local_slots,
+        max_stack,
+    }
+}
+
+fn word_pair(value: u64) -> [Val; 2] {
+    [Val::word(value as u32), Val::word((value >> 32) as u32)]
+}
+
+fn read_u64(out: &[Val]) -> u64 {
+    u64::from(out[0].data) | (u64::from(out[1].data) << 32)
+}
+
+macro_rules! load {
+    ($builder:expr) => {{
+        let mut app = App::headless(64, 64);
+        app.world.insert_resource(VmRuntime::new());
+        let id = VmRuntime::load_mrvm(&mut app.world, Rc::from($builder.encode())).expect("load");
+        (app, id)
+    }};
+}
+
+fn call(
+    world: &mut World,
+    module: mirvm::ModuleId,
+    f: u16,
+    args: &[Val],
+    out: &mut [Val],
+) -> Result<usize, VmError> {
+    VmRuntime::call_slots(world, module, FnId(f), args, out)
+}
+
+fn trap_code(error: VmError) -> TrapCode {
+    match error {
+        VmError::Trap(info) => info.code,
+        other => panic!("expected a trap, got {other:?}"),
+    }
+}
+
+#[test]
+fn sixty_four_bit_values_cross_calls_as_two_slots() {
+    let mut b = ModuleBuilder::new();
+    let one = b.add_const_data(&word_pair(1));
+    // fn bump(x: u64) -> u64 { x.wrapping_add(1) }
+    let bump = b.add_function_slots(
+        "bump",
+        FunctionFlags::NONE,
+        slots(2, 2, 2, 4),
+        vec![
+            Inst::new(Op::LoadSlots, 2, 0),
+            Inst::new(Op::ConstLoad, 2, one),
+            arith(ArithOp::Add, NumKind::U64),
+            Inst::op(Op::Ret),
+        ],
+    );
+    // fn twice(x: u64) -> u64 { bump(bump(x)) }
+    let twice = b.add_function_slots(
+        "twice",
+        FunctionFlags::NONE,
+        slots(2, 2, 2, 2),
+        vec![
+            Inst::new(Op::LoadSlots, 2, 0),
+            Inst::new(Op::CallN, 0, bump),
+            Inst::new(Op::CallN, 0, bump),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let mut out = [Val::UNIT; 2];
+    for value in [
+        0u64,
+        u64::MAX,
+        u64::MAX - 1,
+        0xffff_ffff,
+        0x1234_5678_ffff_ffff,
+    ] {
+        assert_eq!(
+            call(&mut app.world, module, twice, &word_pair(value), &mut out),
+            Ok(2)
+        );
+        assert_eq!(read_u64(&out), value.wrapping_add(2), "{value:#x}");
+    }
+}
+
+#[test]
+fn typed_arithmetic_and_casts_match_native() {
+    let mut b = ModuleBuilder::new();
+    let big = b.add_const_data(&[Val::f32(300.5)]);
+    let nan = b.add_const_data(&[Val::f32(f32::NAN)]);
+    // fn wrap_i8() -> i8 { 127i8.wrapping_add(1) }
+    let wrap_i8 = b.add_function_slots(
+        "wrap_i8",
+        FunctionFlags::NONE,
+        slots(0, 1, 0, 2),
+        vec![
+            Inst::new(Op::PushSmallI32, 0, 127),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            arith(ArithOp::Add, NumKind::I8),
+            Inst::op(Op::Ret),
+        ],
+    );
+    // fn saturate() -> (u8, i32, u32) { (300.5f32 as u8, f32::NAN as i32, -1i8 as u32) }
+    let saturate = b.add_function_slots(
+        "saturate",
+        FunctionFlags::NONE,
+        slots(0, 3, 0, 3),
+        vec![
+            Inst::new(Op::ConstLoad, 1, big),
+            cast(NumKind::F32, NumKind::U8),
+            Inst::new(Op::ConstLoad, 1, nan),
+            cast(NumKind::F32, NumKind::I32),
+            Inst::new(Op::PushSmallI32, 0, (-1i16) as u16),
+            cast(NumKind::I8, NumKind::U32),
+            Inst::op(Op::Ret),
+        ],
+    );
+    // fn less(a: i64, b: i64) -> bool
+    let less = b.add_function_slots(
+        "less",
+        FunctionFlags::NONE,
+        slots(4, 1, 4, 4),
+        vec![
+            Inst::new(Op::LoadSlots, 4, 0),
+            cmp(CmpOp::Lt, NumKind::I64),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let mut out = [Val::UNIT; 3];
+    call(&mut app.world, module, wrap_i8, &[], &mut out).unwrap();
+    assert_eq!(out[0], Val::i32(i32::from(127i8.wrapping_add(1))));
+    call(&mut app.world, module, saturate, &[], &mut out).unwrap();
+    assert_eq!(out, [Val::u32(255), Val::i32(0), Val::u32(u32::MAX)]);
+    let args = |a: i64, b: i64| {
+        let [a0, a1] = word_pair(a as u64);
+        let [b0, b1] = word_pair(b as u64);
+        [a0, a1, b0, b1]
+    };
+    call(&mut app.world, module, less, &args(-1, 0), &mut out).unwrap();
+    assert_eq!(out[0], Val::bool(true));
+    call(
+        &mut app.world,
+        module,
+        less,
+        &args(i64::MAX, i64::MIN),
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out[0], Val::bool(false));
+}
+
+#[test]
+fn division_by_zero_traps_with_location() {
+    let mut b = ModuleBuilder::new();
+    let f = b.add_function_slots(
+        "div",
+        FunctionFlags::NONE,
+        slots(2, 1, 2, 2),
+        vec![
+            Inst::new(Op::LoadSlots, 2, 0),
+            arith(ArithOp::Div, NumKind::I32),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let mut out = [Val::UNIT; 1];
+    call(
+        &mut app.world,
+        module,
+        f,
+        &[Val::i32(-9), Val::i32(2)],
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(out[0], Val::i32(-4));
+    let error = call(
+        &mut app.world,
+        module,
+        f,
+        &[Val::i32(1), Val::i32(0)],
+        &mut out,
+    )
+    .unwrap_err();
+    let VmError::Trap(info) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(info.code, TrapCode::DivideByZero);
+    assert_eq!((info.module, info.function, info.pc), (module.0, f, 1));
+    let rt = app.world.resource::<VmRuntime>().unwrap();
+    assert_eq!(rt.last_trap(), Some(info));
+    let error = call(
+        &mut app.world,
+        module,
+        f,
+        &[Val::i32(i32::MIN), Val::i32(-1)],
+        &mut out,
+    );
+    assert_eq!(trap_code(error.unwrap_err()), TrapCode::Overflow);
+}
+
+#[test]
+fn references_reach_caller_locals_and_constant_tables() {
+    let mut b = ModuleBuilder::new();
+    let table = b.add_const_data(&[Val::i32(10), Val::i32(20), Val::i32(30)]);
+    // fn inc(r: &mut i32) { *r += 1 }
+    let inc = b.add_function_slots(
+        "inc",
+        FunctionFlags::NONE,
+        slots(1, 0, 1, 3),
+        vec![
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::RefLoad, 1, 0),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            arith(ArithOp::Add, NumKind::I32),
+            Inst::new(Op::RefStore, 1, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    // fn run(i: usize) -> i32 { let mut x = TABLE[i]; inc(&mut x); x }
+    let run = b.add_function_slots(
+        "run",
+        FunctionFlags::NONE,
+        slots(1, 1, 2, 3),
+        vec![
+            Inst::new(Op::ConstRef, 0, table),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::IndexRef, 1, 3),
+            Inst::new(Op::RefLoad, 1, 0),
+            Inst::new(Op::StoreSlots, 1, 1),
+            Inst::new(Op::LocalRef, 0, 1),
+            Inst::new(Op::CallN, 0, inc),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let mut out = [Val::UNIT; 1];
+    for (index, expected) in [(0, 11), (1, 21), (2, 31)] {
+        call(&mut app.world, module, run, &[Val::u32(index)], &mut out).unwrap();
+        assert_eq!(out[0], Val::i32(expected));
+    }
+    let error = call(&mut app.world, module, run, &[Val::u32(3)], &mut out).unwrap_err();
+    assert_eq!(trap_code(error), TrapCode::OutOfBounds { index: 3, len: 3 });
+}
+
+#[test]
+fn constant_data_is_read_only_through_references() {
+    let mut b = ModuleBuilder::new();
+    let table = b.add_const_data(&[Val::i32(1)]);
+    let f = b.add_function_slots(
+        "poke",
+        FunctionFlags::NONE,
+        slots(0, 0, 0, 2),
+        vec![
+            Inst::new(Op::ConstRef, 0, table),
+            Inst::new(Op::PushSmallI32, 0, 5),
+            Inst::new(Op::RefStore, 1, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let error = call(&mut app.world, module, f, &[], &mut []).unwrap_err();
+    assert_eq!(trap_code(error), TrapCode::BadReference);
+}
+
+#[test]
+fn switch_tables_and_function_pointers() {
+    let mut b = ModuleBuilder::new();
+    let double = b.add_function_slots(
+        "double",
+        FunctionFlags::NONE,
+        slots(1, 1, 1, 2),
+        vec![
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::LoadSlots, 1, 0),
+            arith(ArithOp::Add, NumKind::I32),
+            Inst::op(Op::Ret),
+        ],
+    );
+    // fn pick(tag: u32) -> i32 { match tag { 0 => 100, 1 => double(21), _ => -1 } }
+    let pick = b.add_function_slots(
+        "pick",
+        FunctionFlags::NONE,
+        slots(1, 1, 1, 2),
+        vec![
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::Switch, 0, 2),
+            Inst::new(Op::CaseTarget, 0, 5),
+            Inst::new(Op::CaseTarget, 0, 7),
+            Inst::new(Op::CaseTarget, 0, 11),
+            Inst::new(Op::PushSmallI32, 0, 100),
+            Inst::op(Op::Ret),
+            Inst::new(Op::PushFn, 0, double),
+            Inst::new(Op::PushSmallI32, 0, 21),
+            Inst::new(Op::CallIndirect, 1, 1),
+            Inst::op(Op::Ret),
+            Inst::new(Op::PushSmallI32, 0, (-1i16) as u16),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let mut out = [Val::UNIT; 1];
+    for (tag, expected) in [(0, 100), (1, 42), (2, -1), (99, -1)] {
+        call(&mut app.world, module, pick, &[Val::u32(tag)], &mut out).unwrap();
+        assert_eq!(out[0], Val::i32(expected), "tag {tag}");
+    }
+}
+
+#[test]
+fn indirect_call_checks_the_signature() {
+    let mut b = ModuleBuilder::new();
+    let unit = b.add_function_slots(
+        "unit",
+        FunctionFlags::NONE,
+        slots(0, 0, 0, 0),
+        vec![Inst::op(Op::Ret)],
+    );
+    let f = b.add_function_slots(
+        "wrong",
+        FunctionFlags::NONE,
+        slots(0, 1, 0, 2),
+        vec![
+            Inst::new(Op::PushFn, 0, unit),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            Inst::new(Op::CallIndirect, 1, 1),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let error = call(&mut app.world, module, f, &[], &mut [Val::UNIT]).unwrap_err();
+    assert_eq!(trap_code(error), TrapCode::BadOperand);
+}
+
+fn sum3(_cx: &mut NativeCx<'_>, args: &[Val], out: &mut [Val]) -> Result<(), Trap> {
+    let mut total = 0i32;
+    for (index, arg) in args.iter().enumerate() {
+        total = total.wrapping_add(arg.as_i32().map_err(|_| Trap::BadSlot {
+            index: index as u16,
+        })?);
+    }
+    out[0] = Val::i32(total);
+    out[1] = Val::bool(total > 0);
+    Ok(())
+}
+
+fn refuse(_cx: &mut NativeCx<'_>, _args: &[Val], _out: &mut [Val]) -> Result<(), Trap> {
+    Err(Trap::Native(7))
+}
+
+#[test]
+fn native_calls_link_at_load_and_trap_on_error() {
+    let mut b = ModuleBuilder::new();
+    let sum = b.add_native_import("test", 1, 3, 2);
+    let fail = b.add_native_import("test", 2, 0, 0);
+    let f = b.add_function_slots(
+        "sum",
+        FunctionFlags::NONE,
+        slots(0, 2, 0, 3),
+        vec![
+            Inst::new(Op::PushSmallI32, 0, 4),
+            Inst::new(Op::PushSmallI32, 0, 5),
+            Inst::new(Op::PushSmallI32, 0, (-2i16) as u16),
+            Inst::new(Op::NativeCall, 0, sum),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let g = b.add_function_slots(
+        "fail",
+        FunctionFlags::NONE,
+        slots(0, 0, 0, 0),
+        vec![Inst::new(Op::NativeCall, 0, fail), Inst::op(Op::Ret)],
+    );
+    let bytes: Rc<[u8]> = Rc::from(b.encode());
+
+    let mut app = App::headless(64, 64);
+    app.world.insert_resource(VmRuntime::new());
+    assert_eq!(
+        VmRuntime::load_mrvm(&mut app.world, bytes.clone()),
+        Err(VmError::ImportNotLinked { index: 0 })
+    );
+    {
+        let rt = app.world.resource_mut::<VmRuntime>().unwrap();
+        rt.register_native("test", 1, 3, 2, sum3);
+        rt.register_native("test", 2, 0, 0, refuse);
+    }
+    let module = VmRuntime::load_mrvm(&mut app.world, bytes).expect("load");
+    let mut out = [Val::UNIT; 2];
+    call(&mut app.world, module, f, &[], &mut out).unwrap();
+    assert_eq!(out, [Val::i32(7), Val::bool(true)]);
+    let error = call(&mut app.world, module, g, &[], &mut []).unwrap_err();
+    assert_eq!(trap_code(error), TrapCode::Native(Trap::Native(7)));
+}
+
+#[test]
+fn trap_instruction_reports_its_code() {
+    let mut b = ModuleBuilder::new();
+    let f = b.add_function_slots(
+        "boom",
+        FunctionFlags::NONE,
+        slots(0, 0, 0, 0),
+        vec![Inst::op(Op::Nop), Inst::new(Op::Trap, 0, 4)],
+    );
+    let (mut app, module) = load!(b);
+    let error = call(&mut app.world, module, f, &[], &mut []).unwrap_err();
+    let VmError::Trap(info) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!((info.code, info.pc), (TrapCode::User(4), 1));
+}
+
+#[test]
+fn value_stack_and_call_depth_are_host_limits() {
+    let mut b = ModuleBuilder::new();
+    let f = b.add_function_slots(
+        "recurse",
+        FunctionFlags::NONE,
+        slots(0, 0, 8, 0),
+        vec![Inst::new(Op::CallN, 0, 0), Inst::op(Op::Ret)],
+    );
+    let mut app = App::headless(64, 64);
+    app.world
+        .insert_resource(VmRuntime::new().with_vm_limits(VmLimits {
+            value_stack_slots: 40,
+            max_call_depth: 100,
+            ..VmLimits::default()
+        }));
+    let module = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode())).unwrap();
+    let error = call(&mut app.world, module, f, &[], &mut []).unwrap_err();
+    assert_eq!(trap_code(error), TrapCode::StackExhausted);
+
+    app.world
+        .resource_mut::<VmRuntime>()
+        .unwrap()
+        .set_vm_limits(VmLimits {
+            max_call_depth: 3,
+            ..VmLimits::default()
+        });
+    let error = call(&mut app.world, module, f, &[], &mut []).unwrap_err();
+    assert_eq!(error, VmError::CallDepthExceeded);
+}
+
+#[test]
+fn scoped_strings_are_released_on_return_unless_moved_out() {
+    let mut b = ModuleBuilder::new();
+    let text = {
+        let s = b.add_str("scratch text");
+        b.add_const(Val::const_str(s))
+    };
+    // fn temp() { let _s = String::from("scratch text"); }
+    let temp = b.add_function_slots(
+        "temp",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 0, 1, 1),
+        vec![
+            Inst::new(Op::PushConst, 0, text),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::StoreSlots, 1, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    // fn make() -> String { String::from("scratch text") }
+    let make = b.add_function_slots(
+        "make",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 0, 1),
+        vec![
+            Inst::new(Op::PushConst, 0, text),
+            Inst::op(Op::StrNew),
+            Inst::op(Op::Ret),
+        ],
+    );
+    // fn outer() -> u32 { make().len() } — the callee's string passes to the
+    // caller and is released when the caller returns.
+    let outer = b.add_function_slots(
+        "outer",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 0, 1),
+        vec![
+            Inst::new(Op::CallN, 0, make),
+            Inst::op(Op::StrLen),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    // More calls than the per-module slot limit (128): only works if each
+    // call releases its string.
+    for _ in 0..300 {
+        call(&mut app.world, module, temp, &[], &mut []).unwrap();
+        let mut out = [Val::UNIT];
+        call(&mut app.world, module, outer, &[], &mut out).unwrap();
+        assert_eq!(out[0], Val::u32(12));
+    }
+    // A string returned to the host is not released.
+    let mut out = [Val::UNIT];
+    call(&mut app.world, module, make, &[], &mut out).unwrap();
+    let rt = app.world.resource::<VmRuntime>().unwrap();
+    let slot = out[0].as_string_slot().unwrap();
+    assert_eq!(rt.read_string_slot(slot), Some("scratch text"));
+}
+
+#[test]
+fn strings_grow_past_256_bytes_until_the_budget() {
+    let mut b = ModuleBuilder::new();
+    let chunk = "0123456789".repeat(10);
+    let chunk = {
+        let s = b.add_str(&chunk);
+        b.add_const(Val::const_str(s))
+    };
+    let empty = {
+        let s = b.add_str("");
+        b.add_const(Val::const_str(s))
+    };
+    // fn grow(n) -> usize { let mut s = String::new(); for _ in 0..n { s.push_str(CHUNK) } s.len() }
+    let grow = b.add_function_slots(
+        "grow",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(1, 1, 2, 3),
+        vec![
+            Inst::new(Op::PushConst, 0, empty),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::StoreSlots, 1, 1),
+            // loop: if n == 0 break
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::PushSmallI32, 0, 0),
+            cmp(CmpOp::Eq, NumKind::I32),
+            Inst::new(Op::JumpIfTrue, 0, 15),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::new(Op::PushConst, 0, chunk),
+            Inst::op(Op::StrPush),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            arith(ArithOp::Sub, NumKind::I32),
+            Inst::new(Op::StoreSlots, 1, 0),
+            Inst::new(Op::Jump, 0, 3),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::op(Op::StrLen),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let mut app = App::headless(64, 64);
+    app.world
+        .insert_resource(VmRuntime::new().with_vm_limits(VmLimits {
+            string_bytes: 1000,
+            ..VmLimits::default()
+        }));
+    let module = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode())).unwrap();
+    let mut out = [Val::UNIT];
+    call(&mut app.world, module, grow, &[Val::i32(7)], &mut out).unwrap();
+    assert_eq!(out[0], Val::u32(700));
+    let error = call(&mut app.world, module, grow, &[Val::i32(11)], &mut out).unwrap_err();
+    assert_eq!(trap_code(error), TrapCode::StringBudget);
+    // The aborted call released its string; the budget is free again.
+    call(&mut app.world, module, grow, &[Val::i32(10)], &mut out).unwrap();
+    assert_eq!(out[0], Val::u32(1000));
+}
+
+#[test]
+fn steady_state_calls_do_not_allocate() {
+    let mut b = ModuleBuilder::new();
+    let one = b.add_const_data(&word_pair(1));
+    let bump = b.add_function_slots(
+        "bump",
+        FunctionFlags::NONE,
+        slots(2, 2, 2, 4),
+        vec![
+            Inst::new(Op::LoadSlots, 2, 0),
+            Inst::new(Op::ConstLoad, 2, one),
+            arith(ArithOp::Add, NumKind::I64),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let mut out = [Val::UNIT; 2];
+    call(&mut app.world, module, bump, &word_pair(5), &mut out).unwrap();
+    let (_, allocs) = count_allocs(|| {
+        for value in 0..100u64 {
+            call(&mut app.world, module, bump, &word_pair(value), &mut out).unwrap();
+        }
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(read_u64(&out), 100);
+}
+
+#[test]
+fn verifier_checks_slot_instructions() {
+    let reject = |code: Vec<Inst>, shape: FunctionSlots| {
+        let mut b = ModuleBuilder::new();
+        b.add_function_slots("f", FunctionFlags::NONE, shape, code);
+        verify_module(&b.encode(), &VerifyLimits::default()).unwrap_err()
+    };
+    // A case target outside a switch table.
+    assert!(matches!(
+        reject(vec![Inst::new(Op::CaseTarget, 0, 0)], slots(0, 0, 0, 0)),
+        VerifyError::InvalidOpcode { .. }
+    ));
+    // Shifting a float.
+    assert!(matches!(
+        reject(
+            vec![
+                Inst::new(Op::PushSmallI32, 0, 1),
+                Inst::new(Op::PushSmallI32, 0, 1),
+                arith(ArithOp::Shl, NumKind::F32),
+                Inst::op(Op::Ret),
+            ],
+            slots(0, 1, 0, 2)
+        ),
+        VerifyError::InvalidOpcode { .. }
+    ));
+    // A local window past the declared locals.
+    assert!(matches!(
+        reject(
+            vec![Inst::new(Op::LoadSlots, 2, 1), Inst::op(Op::Ret)],
+            slots(0, 0, 2, 2)
+        ),
+        VerifyError::LocalOutOfBounds { .. }
+    ));
+    // Returning one slot from a two-slot function.
+    assert!(matches!(
+        reject(
+            vec![Inst::new(Op::PushSmallI32, 0, 1), Inst::op(Op::ReturnVal)],
+            slots(0, 2, 0, 1)
+        ),
+        VerifyError::InvalidOpcode { .. }
+    ));
+    // `Ret` needs `ret_slots` operands.
+    assert!(matches!(
+        reject(
+            vec![Inst::new(Op::PushSmallI32, 0, 1), Inst::op(Op::Ret)],
+            slots(0, 2, 0, 1)
+        ),
+        VerifyError::StackUnderflow { .. }
+    ));
+    // Constant data out of range.
+    assert!(matches!(
+        reject(
+            vec![Inst::new(Op::ConstLoad, 1, 0), Inst::op(Op::Ret)],
+            slots(0, 1, 0, 1)
+        ),
+        VerifyError::ConstOutOfBounds { .. }
+    ));
+}
+
+#[test]
+fn other_format_revisions_are_rejected() {
+    let mut b = ModuleBuilder::new();
+    b.add_function_slots(
+        "f",
+        FunctionFlags::NONE,
+        slots(0, 0, 0, 0),
+        vec![Inst::op(Op::Ret)],
+    );
+    let mut bytes = b.encode();
+    assert!(verify_module(&bytes, &VerifyLimits::default()).is_ok());
+    bytes[6..8].copy_from_slice(&0u16.to_le_bytes());
+    assert!(matches!(
+        verify_module(&bytes, &VerifyLimits::default()),
+        Err(VerifyError::UnsupportedVersion { minor: 0, .. })
+    ));
+}
