@@ -145,7 +145,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
 参数角色与原生声明一致：`#[system]` 接受 `model!`、`res!`、`query!` 和 `commands!`；`#[timer]` 接受 `model!`、`entity!` 和 `commands!`。`res!` 是参数角色，不能作表达式使用。系统和定时器没有普通值参数，状态放在模型里。
 
-通过 `res!(Theme)` 读取当前调色板，用 `commands.set_theme(...)` 切换：参数可以是 `"light"` 这样的主题 id，或 `Theme::dark().with(token, color).with_info(ThemeInfo::new(id, name, description))` 构造的调色板。变更在本次派发结束后生效。调色板值只作用于运行中的 App，不写入其 `ThemeCatalog`，其 id 读作 `"dynamic"`。
+通过 `res!(Theme)` 读取当前调色板，用 `commands.set_theme(...)` 切换：参数可以是 `"light"` 这样的主题 id，或 `Theme::dark().with(token, color).with_info(ThemeInfo::new(id, name, description))` 构造的调色板。变更在本次派发结束后生效。调色板值只作用于运行中的 App，不写入其 `ThemeCatalog`。它生效期间，模块内 `theme.id()` 读到 `with_info` 给出的 id（没有 `with_info` 时读到基础 id）；带 `with_info` 的调色板在宿主应用侧的 id 是 `"dynamic"`。
 
 字节码验证器要求系统和命令操作具备 `CapabilityMask::ECS_SYSTEMS` 权限。运行时用 `VmEntityOwner` 标记挂载实体所属的模块。ECS 写入和命令仅能作用于执行模块拥有的实体。
 

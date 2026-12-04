@@ -145,7 +145,7 @@ Declare module-local unit, tuple, or named-field components with `#[component]`.
 
 Parameter roles follow the native declarations: `#[system]` takes `model!`, `res!`, `query!`, and `commands!`; `#[timer]` takes `model!`, `entity!`, and `commands!`. `res!` is a parameter role, not an expression. Systems and timers take no plain value parameters; their state lives in models.
 
-Read the active palette through `res!(Theme)` and change it with `commands.set_theme(...)`, passing a theme id such as `"light"` or a palette built as `Theme::dark().with(token, color).with_info(ThemeInfo::new(id, name, description))`. The change applies after the current delivery. A palette value applies to the running App without being added to its `ThemeCatalog`, and reports the id `"dynamic"`.
+Read the active palette through `res!(Theme)` and change it with `commands.set_theme(...)`, passing a theme id such as `"light"` or a palette built as `Theme::dark().with(token, color).with_info(ThemeInfo::new(id, name, description))`. The change applies after the current delivery. A palette value applies to the running App without being added to its `ThemeCatalog`. While it is active, `theme.id()` in a module reads the `with_info` id (without `with_info`, the base id), and a palette with `with_info` reports the id `"dynamic"` to the host application.
 
 The bytecode verifier requires `CapabilityMask::ECS_SYSTEMS` for system and command operations. The runtime uses `VmEntityOwner` to identify the module responsible for each mounted entity. ECS writes and commands are limited to entities owned by the executing module.
 
