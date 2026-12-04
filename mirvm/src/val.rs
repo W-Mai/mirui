@@ -41,6 +41,8 @@ pub enum ValTag {
     Ref = 22,
     /// Function pointer: `data` = function index in the owning module.
     FnRef = 23,
+    /// Module heap vector (D1): `flags` = generation, `data` = object index.
+    Vec = 24,
 }
 
 impl ValTag {
@@ -70,6 +72,7 @@ impl ValTag {
             21 => Some(Self::Word),
             22 => Some(Self::Ref),
             23 => Some(Self::FnRef),
+            24 => Some(Self::Vec),
             _ => None,
         }
     }
@@ -86,7 +89,7 @@ pub enum RefRegion {
     Const = 1,
     /// Field index of a model slot; `flags` holds the module-local model index.
     Model = 2,
-    /// Reserved for module heap objects.
+    /// Element slots of a module heap vector; `flags` holds the object index.
     Heap = 3,
 }
 
@@ -445,6 +448,25 @@ impl Val {
             aux: 0,
             flags: 0,
             data: fn_idx as u32,
+        }
+    }
+
+    /// Handle of a module heap vector.
+    pub const fn vec_handle(index: u16, generation: u16) -> Self {
+        Self {
+            tag: ValTag::Vec as u8,
+            aux: 0,
+            flags: generation,
+            data: index as u32,
+        }
+    }
+
+    /// Decode a heap vector handle into `(index, generation)`.
+    pub const fn as_vec_handle(self) -> Option<(u16, u16)> {
+        if self.tag == ValTag::Vec as u8 && self.data <= u16::MAX as u32 {
+            Some((self.data as u16, self.flags))
+        } else {
+            None
         }
     }
 

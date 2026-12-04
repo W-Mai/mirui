@@ -11,7 +11,8 @@ use mirui::app::App;
 use mirui::ecs::World;
 use mirvm::error::{TrapCode, VerifyError, VmError};
 use mirvm::format::{
-    FunctionFlags, FunctionSlots, Inst, ModuleBuilder, Op, VerifyLimits, verify_module,
+    FunctionFlags, FunctionSlots, Inst, ModelFieldSchema, ModuleBuilder, Op, VerifyLimits,
+    verify_module,
 };
 use mirvm::native::{NativeCx, Trap};
 use mirvm::num::{ArithOp, CmpOp, NumKind};
@@ -731,4 +732,275 @@ fn other_format_revisions_are_rejected() {
         verify_module(&bytes, &VerifyLimits::default()),
         Err(VerifyError::UnsupportedVersion { minor: 0, .. })
     ));
+}
+
+#[test]
+fn multi_slot_model_fields_through_references() {
+    let mut b = ModuleBuilder::new();
+    let observed = ModelFieldSchema::FLAG_OBSERVED;
+    // struct Stats { total: u64, count: u32 } — `total` takes two field slots.
+    b.add_model(
+        "Stats",
+        false,
+        &[
+            ("total", observed, Val::word(u32::MAX)),
+            ("total#1", observed, Val::word(0)),
+            ("count", observed, Val::u32(0)),
+        ],
+    );
+    let one = b.add_const_data(&word_pair(1));
+    // fn bump() -> u64 { STATS.total += 1; STATS.total }
+    let bump = b.add_function_slots(
+        "bump",
+        FunctionFlags::NONE,
+        slots(0, 2, 0, 5),
+        vec![
+            Inst::new(Op::ModelRef, 0, 0),
+            Inst::new(Op::DupSlots, 1, 0),
+            Inst::new(Op::RefLoad, 2, 0),
+            Inst::new(Op::ConstLoad, 2, one),
+            arith(ArithOp::Add, NumKind::U64),
+            Inst::new(Op::RefStore, 2, 0),
+            Inst::new(Op::ModelRef, 0, 0),
+            Inst::new(Op::RefLoad, 2, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let mut out = [Val::UNIT; 2];
+    call(&mut app.world, module, bump, &[], &mut out).unwrap();
+    assert_eq!(read_u64(&out), 0x1_0000_0000);
+    let rt = app.world.resource::<VmRuntime>().unwrap();
+    let slot = rt.find_model_slot(module, "Stats").unwrap();
+    let fields = &rt.get_model_slot(slot).unwrap().fields;
+    assert_eq!(
+        [fields[0].value, fields[1].value, fields[2].value],
+        [Val::word(0), Val::word(1), Val::u32(0)]
+    );
+}
+
+#[test]
+fn vectors_push_insert_remove_index_and_pop() {
+    let mut b = ModuleBuilder::new();
+    let push = |v: u16, x: i16| {
+        [
+            Inst::new(Op::LoadSlots, 1, v),
+            Inst::new(Op::PushSmallI32, 0, x as u16),
+            Inst::new(Op::VecPush, 0, 1),
+        ]
+    };
+    let mut code = vec![Inst::new(Op::VecNew, 0, 1), Inst::new(Op::StoreSlots, 1, 0)];
+    code.extend(push(0, 10));
+    code.extend(push(0, 20));
+    code.extend(push(0, 30));
+    code.extend([
+        // v.insert(1, 15) -> [10, 15, 20, 30]
+        Inst::new(Op::LoadSlots, 1, 0),
+        Inst::new(Op::PushSmallI32, 0, 1),
+        Inst::new(Op::PushSmallI32, 0, 15),
+        Inst::new(Op::VecInsert, 0, 1),
+        // v[3] = 31 through a heap reference
+        Inst::new(Op::LoadSlots, 1, 0),
+        Inst::new(Op::PushSmallI32, 0, 3),
+        Inst::new(Op::VecIndexRef, 0, 0),
+        Inst::new(Op::PushSmallI32, 0, 31),
+        Inst::new(Op::RefStore, 1, 0),
+        // v.remove(0) -> 10, v = [15, 20, 31]
+        Inst::new(Op::LoadSlots, 1, 0),
+        Inst::new(Op::PushSmallI32, 0, 0),
+        Inst::new(Op::VecRemove, 0, 1),
+        // v.len()
+        Inst::new(Op::LoadSlots, 1, 0),
+        Inst::new(Op::VecLen, 0, 0),
+        // v.as_slice()[1]
+        Inst::new(Op::LoadSlots, 1, 0),
+        Inst::new(Op::VecData, 0, 0),
+        Inst::new(Op::PushSmallI32, 0, 1),
+        Inst::new(Op::IndexRefDyn, 1, 0),
+        Inst::new(Op::RefLoad, 1, 0),
+        // v.pop() -> Some(31)
+        Inst::new(Op::LoadSlots, 1, 0),
+        Inst::new(Op::VecPop, 0, 1),
+        Inst::op(Op::Ret),
+    ]);
+    let f = b.add_function_slots(
+        "ops",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 5, 1, 8),
+        code,
+    );
+    // fn get(i) -> i32 { let v = vec![7]; v[i] }
+    let get = b.add_function_slots(
+        "get",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(1, 1, 2, 3),
+        vec![
+            Inst::new(Op::VecNew, 0, 1),
+            Inst::new(Op::StoreSlots, 1, 1),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::new(Op::PushSmallI32, 0, 7),
+            Inst::new(Op::VecPush, 0, 1),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::VecIndexRef, 0, 0),
+            Inst::new(Op::RefLoad, 1, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let mut out = [Val::UNIT; 5];
+    call(&mut app.world, module, f, &[], &mut out).unwrap();
+    assert_eq!(
+        out,
+        [
+            Val::i32(10),
+            Val::u32(3),
+            Val::i32(20),
+            Val::u32(1),
+            Val::i32(31)
+        ]
+    );
+    call(&mut app.world, module, get, &[Val::u32(0)], &mut out).unwrap();
+    assert_eq!(out[0], Val::i32(7));
+    let error = call(&mut app.world, module, get, &[Val::u32(1)], &mut out).unwrap_err();
+    assert_eq!(trap_code(error), TrapCode::OutOfBounds { index: 1, len: 1 });
+}
+
+/// `fn fill(n: i32) -> u32 { let mut v = Vec::new(); while n != 0 { v.push(n); n -= 1 } v.len() }`
+fn fill_function(b: &mut ModuleBuilder) -> u16 {
+    b.add_function_slots(
+        "fill",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(1, 1, 2, 3),
+        vec![
+            Inst::new(Op::VecNew, 0, 1),
+            Inst::new(Op::StoreSlots, 1, 1),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::PushSmallI32, 0, 0),
+            cmp(CmpOp::Eq, NumKind::I32),
+            Inst::new(Op::JumpIfTrue, 0, 14),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::VecPush, 0, 1),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            arith(ArithOp::Sub, NumKind::I32),
+            Inst::new(Op::StoreSlots, 1, 0),
+            Inst::new(Op::Jump, 0, 2),
+            Inst::new(Op::LoadSlots, 1, 1),
+            Inst::new(Op::VecLen, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    )
+}
+
+#[test]
+fn heap_budget_traps_and_scoped_vectors_are_released() {
+    let mut b = ModuleBuilder::new();
+    let fill = fill_function(&mut b);
+    let mut app = App::headless(64, 64);
+    // One object header plus eight element slots.
+    app.world
+        .insert_resource(VmRuntime::new().with_vm_limits(VmLimits {
+            heap_bytes: (mirvm::heap::HEAP_OBJECT_BYTES + 8 * 8) as u32,
+            ..VmLimits::default()
+        }));
+    let module = VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode())).unwrap();
+    let mut out = [Val::UNIT];
+    // Each call's vector is released on return, so the budget holds forever.
+    for _ in 0..300 {
+        call(&mut app.world, module, fill, &[Val::i32(8)], &mut out).unwrap();
+        assert_eq!(out[0], Val::u32(8));
+    }
+    let error = call(&mut app.world, module, fill, &[Val::i32(9)], &mut out).unwrap_err();
+    assert_eq!(trap_code(error), TrapCode::HeapBudget);
+    call(&mut app.world, module, fill, &[Val::i32(8)], &mut out).unwrap();
+    // Warm buffers are reused: no allocation per call.
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..50 {
+            call(&mut app.world, module, fill, &[Val::i32(8)], &mut out).unwrap();
+        }
+    });
+    assert_eq!(allocs, 0);
+}
+
+#[test]
+fn vectors_own_their_strings() {
+    let mut b = ModuleBuilder::new();
+    let text = {
+        let s = b.add_str("abc");
+        b.add_const(Val::const_str(s))
+    };
+    let body = |ret: Inst| {
+        vec![
+            Inst::new(Op::VecNew, 1, 1),
+            Inst::new(Op::StoreSlots, 1, 0),
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::PushConst, 0, text),
+            Inst::op(Op::StrNew),
+            Inst::new(Op::VecPush, 0, 1),
+            Inst::new(Op::LoadSlots, 1, 0),
+            ret,
+            Inst::op(Op::Ret),
+        ]
+    };
+    // fn make() -> Vec<String> { vec![String::from("abc")] }
+    let make = b.add_function_slots(
+        "make",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 1, 3),
+        body(Inst::op(Op::Nop)),
+    );
+    // fn temp() -> u32 { vec![String::from("abc")].len() }
+    let temp = b.add_function_slots(
+        "temp",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 1, 3),
+        body(Inst::new(Op::VecLen, 0, 0)),
+    );
+    // fn discard(v: Vec<String>) { drop(v) }
+    let discard = b.add_function_slots(
+        "discard",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(1, 0, 1, 1),
+        vec![
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::Drop, 1, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let len = b.add_function_slots(
+        "len",
+        FunctionFlags::NONE,
+        slots(1, 1, 1, 1),
+        vec![
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::VecLen, 0, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    let (mut app, module) = load!(b);
+    let mut out = [Val::UNIT];
+    // More calls than the per-module string slot limit: the vector and the
+    // string inside it are both released each time.
+    for _ in 0..300 {
+        call(&mut app.world, module, temp, &[], &mut out).unwrap();
+        assert_eq!(out[0], Val::u32(1));
+    }
+    call(&mut app.world, module, make, &[], &mut out).unwrap();
+    let handle = out[0];
+    let rt = app.world.resource::<VmRuntime>().unwrap();
+    let string = rt.vec_slots(module, handle).unwrap()[0]
+        .as_string_slot()
+        .unwrap();
+    assert_eq!(rt.read_string_slot(string), Some("abc"));
+
+    call(&mut app.world, module, discard, &[handle], &mut []).unwrap();
+    let rt = app.world.resource::<VmRuntime>().unwrap();
+    assert_eq!(rt.read_string_slot(string), None);
+    assert!(rt.vec_slots(module, handle).is_none());
+    // The old handle is stale even once its object is reused.
+    call(&mut app.world, module, temp, &[], &mut out).unwrap();
+    let error = call(&mut app.world, module, len, &[handle], &mut out).unwrap_err();
+    assert_eq!(trap_code(error), TrapCode::BadReference);
 }

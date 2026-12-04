@@ -287,6 +287,16 @@ pub enum Op {
     DupSlots = 149,   // aux: count; duplicates the top count slots
     PopSlots = 150,   // aux: count; discards the top count slots
     ModelRef = 151,   // aux: model selector (as ModelLoadField), imm: field -> Ref(Model)
+    VecNew = 152,     // aux: 1 = elements own strings / Vecs, imm: element slots -> Vec handle
+    VecLen = 153,     // pops Vec -> u32 length
+    VecPush = 154,    // imm: element slots; pops element, then Vec
+    VecPop = 155,     // imm: element slots; pops Vec -> Option<element> (tag + slots)
+    VecIndexRef = 156, // pops index, Vec -> Ref(Heap) to the element (traps)
+    VecData = 157,    // pops Vec -> Ref(Heap) to element 0, u32 length
+    VecInsert = 158,  // imm: element slots; pops element, index, Vec (traps)
+    VecRemove = 159,  // imm: element slots; pops index, Vec -> element (traps)
+    VecClear = 160,   // pops Vec; drops every element
+    Drop = 161,       // aux: count; pops count slots and releases owned strings / Vecs
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
     MakeTransition = 86, // aux: kind, pops duration and spring bounce
     BitNot = 83,      // pops i32 or u32 -> !a
@@ -445,6 +455,16 @@ impl Op {
             149 => Some(Self::DupSlots),
             150 => Some(Self::PopSlots),
             151 => Some(Self::ModelRef),
+            152 => Some(Self::VecNew),
+            153 => Some(Self::VecLen),
+            154 => Some(Self::VecPush),
+            155 => Some(Self::VecPop),
+            156 => Some(Self::VecIndexRef),
+            157 => Some(Self::VecData),
+            158 => Some(Self::VecInsert),
+            159 => Some(Self::VecRemove),
+            160 => Some(Self::VecClear),
+            161 => Some(Self::Drop),
             95 => Some(Self::LocalCompLoadField),
             _ => None,
         }
@@ -2268,7 +2288,8 @@ fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
             | ValTag::TempArena
             | ValTag::Handle
             | ValTag::EventRef
-            | ValTag::Entity,
+            | ValTag::Entity
+            | ValTag::Vec,
         )
         | None => false,
     }
@@ -2286,6 +2307,9 @@ fn validate_document_default(view: ModuleView<'_>, val: Val, limits: &VerifyLimi
 fn inst_count_of(hdr: FunctionHeader) -> usize {
     usize::try_from(hdr.code_len / 4).unwrap_or(0)
 }
+
+/// Largest element of a heap vector, in slots.
+pub const MAX_VEC_ELEMENT_SLOTS: u16 = 256;
 
 struct SlotOpCtx<'v, 'a> {
     view: ModuleView<'a>,
@@ -2400,6 +2424,14 @@ fn verify_slot_op(cx: SlotOpCtx<'_, '_>) -> Result<(), VerifyError> {
             }
             inst.aux == 0
         }
+        Op::VecNew => {
+            inst.aux & !crate::heap::VEC_OWNS_ELEMENTS == 0 && inst.imm <= MAX_VEC_ELEMENT_SLOTS
+        }
+        Op::VecPush | Op::VecPop | Op::VecInsert | Op::VecRemove => {
+            inst.aux == 0 && inst.imm <= MAX_VEC_ELEMENT_SLOTS
+        }
+        Op::VecLen | Op::VecIndexRef | Op::VecData | Op::VecClear => inst.aux == 0 && inst.imm == 0,
+        Op::Drop => inst.imm == 0,
         Op::ModelRef => {
             if inst.aux != 0xff && inst.aux >= 0x80 {
                 local_range(u16::from(inst.aux & 0x7f), 1)?;
@@ -2455,6 +2487,16 @@ pub(crate) fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHea
         Op::NativeCall => view
             .get_native_import(inst.imm)
             .map_or((0, 0), |import| (import.param_slots, import.ret_slots)),
+        Op::VecNew => (0, 1),
+        Op::VecLen => (1, 1),
+        Op::VecPush => (1 + inst.imm, 0),
+        Op::VecPop => (1, 1 + inst.imm),
+        Op::VecIndexRef => (2, 1),
+        Op::VecData => (1, 2),
+        Op::VecInsert => (2 + inst.imm, 0),
+        Op::VecRemove => (2, inst.imm),
+        Op::VecClear => (1, 0),
+        Op::Drop => (count, 0),
         _ => legacy_stack_effect(inst),
     }
 }
@@ -2625,7 +2667,17 @@ fn legacy_stack_effect(inst: Inst) -> (u16, u16) {
         | Op::Trap
         | Op::DupSlots
         | Op::PopSlots
-        | Op::ModelRef => (0, 0),
+        | Op::ModelRef
+        | Op::VecNew
+        | Op::VecLen
+        | Op::VecPush
+        | Op::VecPop
+        | Op::VecIndexRef
+        | Op::VecData
+        | Op::VecInsert
+        | Op::VecRemove
+        | Op::VecClear
+        | Op::Drop => (0, 0),
     }
 }
 

@@ -252,6 +252,8 @@ pub enum TrapCode {
     BadReference,
     /// The module's string byte budget is exhausted.
     StringBudget,
+    /// The module's heap byte budget is exhausted.
+    HeapBudget,
     /// The value stack cannot hold the next frame.
     StackExhausted,
     /// A native call stopped.
@@ -270,6 +272,7 @@ impl fmt::Display for TrapCode {
             Self::BadOperand => f.write_str("operand slot has the wrong kind"),
             Self::BadReference => f.write_str("reference out of range"),
             Self::StringBudget => f.write_str("string byte budget exhausted"),
+            Self::HeapBudget => f.write_str("heap byte budget exhausted"),
             Self::StackExhausted => f.write_str("value stack exhausted"),
             Self::Native(trap) => write!(f, "native call failed: {trap:?}"),
         }

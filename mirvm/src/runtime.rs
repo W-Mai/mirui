@@ -41,7 +41,7 @@ use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
 
 use crate::document::DocumentSlots;
-use crate::error::VmError;
+use crate::error::{TrapCode, VmError};
 use crate::exec::{
     DEFAULT_FUEL, ExecContext, MAX_CALL_DEPTH, apply_val_to_prop, exec_function, resolve_str_val,
 };
@@ -414,6 +414,9 @@ struct DynamicSignalSlot {
 
 const DEFAULT_STRING_SLOT_CAP: usize = 64;
 
+/// Marks a heap object index in [`VmRuntime::string_scope`].
+pub(crate) const HEAP_SCOPE_BIT: u32 = 1 << 31;
+
 pub(crate) struct DynamicStringSlot {
     pub(crate) buf: String,
     pub(crate) owner_module: ModuleId,
@@ -545,9 +548,12 @@ pub struct VmRuntime {
     /// Frames of every running call, as windows `[locals][operands]`.
     pub(crate) vstack: Vec<Val>,
     pub(crate) vstack_top: usize,
-    /// String slots owned by running scoped frames, innermost last;
-    /// `u32::MAX` marks a string that was moved out.
+    /// Strings and heap vectors owned by running scoped frames, innermost
+    /// last: a string slot id, or [`HEAP_SCOPE_BIT`] | heap object index;
+    /// `u32::MAX` marks a value that was moved out.
     pub(crate) string_scope: Vec<u32>,
+    /// Module heap for `Vec<T>`.
+    pub(crate) heap: crate::heap::Heap,
     pub(crate) last_trap: Option<crate::error::TrapInfo>,
     /// Reusable buffer for copying a string between slots.
     pub(crate) string_tmp: String,
@@ -1213,6 +1219,7 @@ impl VmRuntime {
             vstack: Vec::new(),
             vstack_top: 0,
             string_scope: Vec::new(),
+            heap: crate::heap::Heap::default(),
             last_trap: None,
             string_tmp: String::new(),
             natives: Vec::new(),
@@ -1441,9 +1448,13 @@ impl VmRuntime {
     }
 
     fn release_module_strings(&mut self, module_id: ModuleId, keep_ids: &[u32]) {
+        // Live heap vectors survive a reload; so do the strings they hold.
+        let mut held = Vec::new();
+        self.heap.strings_of(module_id, &mut held);
         for (idx, slot) in self.string_slots.iter_mut().enumerate() {
             if slot.as_ref().is_some_and(|s| s.owner_module == module_id)
                 && !keep_ids.contains(&(idx as u32))
+                && !held.contains(&(idx as u32))
             {
                 *slot = None;
                 self.free_string_slots.push(idx as u32);
@@ -1776,11 +1787,93 @@ impl VmRuntime {
         Some(self.natives.get(usize::from(position))?.thunk)
     }
 
-    /// A string moved out of its creating frame stops being released with it.
-    pub(crate) fn release_string_ownership(&mut self, slot: u32) {
-        if let Some(entry) = self.string_scope.iter_mut().rev().find(|id| **id == slot) {
-            *entry = u32::MAX;
+    /// A value moved out of its creating frame stops being released with it.
+    pub(crate) fn release_string_ownership(&mut self, entry: u32) {
+        if let Some(found) = self.string_scope.iter_mut().rev().find(|id| **id == entry) {
+            *found = u32::MAX;
         }
+    }
+
+    /// The scope entry naming an owned string or heap vector.
+    pub(crate) fn scope_entry(value: Val) -> Option<u32> {
+        if let Ok(slot) = value.as_string_slot() {
+            Some(slot)
+        } else {
+            value
+                .as_vec_handle()
+                .map(|(idx, _)| HEAP_SCOPE_BIT | u32::from(idx))
+        }
+    }
+
+    fn free_string_slot(&mut self, owner: ModuleId, slot: u32) {
+        if let Some(entry) = self.string_slots.get_mut(slot as usize)
+            && entry.as_ref().is_some_and(|s| s.owner_module == owner)
+        {
+            *entry = None;
+            self.free_string_slots.push(slot);
+        }
+    }
+
+    /// Drop an owned value: release a string, or free a vector together with
+    /// the strings and vectors its elements own.
+    pub(crate) fn drop_value(&mut self, owner: ModuleId, value: Val) {
+        if let Some(entry) = Self::scope_entry(value) {
+            self.release_string_ownership(entry);
+        }
+        let mut work = core::mem::take(&mut self.heap.worklist);
+        work.clear();
+        self.release_slots(owner, core::slice::from_ref(&value), &mut work);
+        self.drain_heap_worklist(owner, &mut work);
+        self.heap.worklist = work;
+    }
+
+    /// Empty a vector, dropping the values its elements own.
+    pub(crate) fn vec_clear(&mut self, owner: ModuleId, handle: Val) -> Result<(), TrapCode> {
+        let (idx, owns, data) = self.heap.take_for_clear(owner, handle)?;
+        let mut work = core::mem::take(&mut self.heap.worklist);
+        work.clear();
+        if owns {
+            self.release_slots(owner, &data, &mut work);
+        }
+        self.heap.restore(idx, data);
+        self.drain_heap_worklist(owner, &mut work);
+        self.heap.worklist = work;
+        Ok(())
+    }
+
+    /// Release the strings and vectors named in `values`. A vector is freed at
+    /// once, so a second handle to it is stale; when it owns its elements they
+    /// are released later from `work`.
+    fn release_slots(&mut self, owner: ModuleId, values: &[Val], work: &mut Vec<u16>) {
+        for &value in values {
+            if let Ok(slot) = value.as_string_slot() {
+                self.free_string_slot(owner, slot);
+            } else if value.as_vec_handle().is_some()
+                && let Some(idx) = self.heap.free(owner, value)
+            {
+                work.push(idx);
+            }
+        }
+    }
+
+    fn drain_heap_worklist(&mut self, owner: ModuleId, work: &mut Vec<u16>) {
+        while let Some(idx) = work.pop() {
+            let (owns, data) = self.heap.take_freed(idx);
+            if owns {
+                self.release_slots(owner, &data, work);
+            }
+            self.heap.restore(idx, data);
+        }
+    }
+
+    /// Elements of a heap vector owned by `module`, as raw slots.
+    pub fn vec_slots(&self, module: ModuleId, handle: Val) -> Option<&[Val]> {
+        self.heap.elements(module, handle)
+    }
+
+    /// Heap bytes charged to `module` against `VmLimits::heap_bytes`.
+    pub fn heap_bytes_used(&self, module: ModuleId) -> usize {
+        self.heap.used_bytes(module)
     }
 
     /// Release the strings a scoped frame created and did not move out.
@@ -1803,11 +1896,19 @@ impl VmRuntime {
             }
             let returned = self.vstack[results.clone()]
                 .iter()
-                .any(|val| val.as_string_slot() == Ok(id));
+                .any(|&val| Self::scope_entry(val) == Some(id));
             if returned {
                 if parent_scoped {
                     self.string_scope[kept] = id;
                     kept += 1;
+                }
+            } else if id & HEAP_SCOPE_BIT != 0 {
+                if let Some((owner, handle)) = self.heap.live_handle((id & 0xffff) as u16) {
+                    let mut work = core::mem::take(&mut self.heap.worklist);
+                    work.clear();
+                    self.release_slots(owner, &[handle], &mut work);
+                    self.drain_heap_worklist(owner, &mut work);
+                    self.heap.worklist = work;
                 }
             } else if let Some(slot) = self.string_slots.get_mut(id as usize)
                 && slot.is_some()
@@ -3050,6 +3151,7 @@ impl VmRuntime {
         }
         remove_module_local_components(world, module_id);
         self.release_module_signals(module_id, &[]);
+        self.heap.release_module(module_id);
         self.release_module_strings(module_id, &[]);
         self.release_documents(module_id, &[]);
         self.motions.release_module(module_id, &[]);

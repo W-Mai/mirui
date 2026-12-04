@@ -379,6 +379,14 @@ fn exec_function_inner(
         };
     }
     // A string operation that ran over the module's string budget traps.
+    macro_rules! heap {
+        ($result:expr) => {
+            match $result {
+                Ok(value) => value,
+                Err(code) => trap!(code),
+            }
+        };
+    }
     macro_rules! budget {
         ($result:expr) => {
             match $result {
@@ -1141,6 +1149,7 @@ fn exec_function_inner(
                     if !ref_write(
                         rt,
                         module_id,
+                        base,
                         frame.stack_base,
                         reference,
                         u32::from(inst.imm) + i as u32,
@@ -1188,6 +1197,107 @@ fn exec_function_inner(
             }
             Op::PopSlots => {
                 frame.take(usize::from(inst.aux))?;
+            }
+            Op::VecNew => {
+                let owns = inst.aux & crate::heap::VEC_OWNS_ELEMENTS != 0;
+                let handle =
+                    heap!(
+                        rt.heap
+                            .alloc(module_id, inst.imm, owns, rt.vm_limits.heap_bytes)
+                    );
+                if scoped && let Some(entry) = VmRuntime::scope_entry(handle) {
+                    rt.string_scope.push(entry);
+                }
+                push!(handle)?;
+            }
+            Op::VecLen => {
+                let handle = pop!()?;
+                let (len, _, _) = heap!(rt.heap.shape(module_id, handle));
+                push!(Val::u32(len))?;
+            }
+            Op::VecPush | Op::VecInsert => {
+                let count = usize::from(inst.imm);
+                let start = frame.take(count)?;
+                let index = if inst.op == Op::VecInsert {
+                    let index = pop!()?;
+                    match index.tag_enum() {
+                        Some(ValTag::I32 | ValTag::U32) => Some(index.data),
+                        _ => trap!(TrapCode::BadOperand),
+                    }
+                } else {
+                    None
+                };
+                let handle = pop!()?;
+                let elem = &rt.vstack[start..start + count];
+                let budget = rt.vm_limits.heap_bytes;
+                match index {
+                    Some(index) => heap!(rt.heap.insert(module_id, handle, index, elem, budget)),
+                    None => heap!(rt.heap.push(module_id, handle, elem, budget)),
+                }
+                if !rt.string_scope.is_empty() && rt.heap.owns_elements(module_id, handle) {
+                    for idx in start..start + count {
+                        note_string_moved(rt, rt.vstack[idx]);
+                    }
+                }
+            }
+            Op::VecPop => {
+                let count = usize::from(inst.imm);
+                let handle = pop!()?;
+                let dest = frame.reserve(1 + count)?;
+                heap!(
+                    rt.heap
+                        .pop(module_id, handle, &mut rt.vstack[dest..dest + 1 + count])
+                );
+                if scoped && rt.heap.owns_elements(module_id, handle) {
+                    adopt_owned(rt, dest + 1..dest + 1 + count);
+                }
+            }
+            Op::VecRemove => {
+                let count = usize::from(inst.imm);
+                let index = pop!()?;
+                let index = match index.tag_enum() {
+                    Some(ValTag::I32 | ValTag::U32) => index.data,
+                    _ => trap!(TrapCode::BadOperand),
+                };
+                let handle = pop!()?;
+                let dest = frame.reserve(count)?;
+                heap!(
+                    rt.heap
+                        .remove(module_id, handle, index, &mut rt.vstack[dest..dest + count])
+                );
+                if scoped && rt.heap.owns_elements(module_id, handle) {
+                    adopt_owned(rt, dest..dest + count);
+                }
+            }
+            Op::VecIndexRef => {
+                let index = pop!()?;
+                let index = match index.tag_enum() {
+                    Some(ValTag::I32 | ValTag::U32) => index.data,
+                    _ => trap!(TrapCode::BadOperand),
+                };
+                let handle = pop!()?;
+                push!(heap!(rt.heap.element_ref(module_id, handle, index)))?;
+            }
+            Op::VecData => {
+                let handle = pop!()?;
+                let (len, _, _) = heap!(rt.heap.shape(module_id, handle));
+                let Some((idx, _)) = handle.as_vec_handle() else {
+                    trap!(TrapCode::BadOperand);
+                };
+                push!(Val::reference(RefRegion::Heap, idx, 0))?;
+                push!(Val::u32(len))?;
+            }
+            Op::VecClear => {
+                let handle = pop!()?;
+                heap!(rt.vec_clear(module_id, handle));
+            }
+            Op::Drop => {
+                let count = usize::from(inst.aux);
+                let start = frame.take(count)?;
+                for idx in start..start + count {
+                    let value = rt.vstack[idx];
+                    rt.drop_value(module_id, value);
+                }
             }
             Op::Arith | Op::Cmp | Op::Unary | Op::Cast => {
                 if let Err(fault) = exec_numeric(&mut rt.vstack, &mut frame, inst) {
@@ -2058,7 +2168,7 @@ fn ref_read(
             }
             slot.load_observed(u16::try_from(at).ok()?).ok()
         }
-        RefRegion::Heap => None,
+        RefRegion::Heap => rt.heap.read(module_id, key, at),
     }
 }
 
@@ -2067,6 +2177,7 @@ fn ref_read(
 fn ref_write(
     rt: &mut VmRuntime,
     module_id: ModuleId,
+    frame_base: usize,
     live_end: usize,
     reference: Val,
     extra: u32,
@@ -2083,8 +2194,18 @@ fn ref_write(
             let Some(at) = usize::try_from(at).ok().filter(|&at| at < live_end) else {
                 return false;
             };
+            if at < frame_base {
+                // A caller's local now holds it; this frame must not release it.
+                note_string_moved(rt, value);
+            }
             rt.vstack[at] = value;
             true
+        }
+        RefRegion::Heap => {
+            if rt.heap.owns_key(key) {
+                note_string_moved(rt, value);
+            }
+            rt.heap.write(module_id, key, at, value).is_some()
         }
         RefRegion::Model => {
             let Ok(field) = u16::try_from(at) else {
@@ -2095,7 +2216,7 @@ fn ref_write(
                 .filter(|slot| slot.owner_module == Some(module_id))
                 .is_some_and(|slot| slot.store(field, value).is_ok())
         }
-        RefRegion::Const | RefRegion::Heap => false,
+        RefRegion::Const => false,
     }
 }
 
@@ -2115,8 +2236,18 @@ fn native_caps(mask: crate::format::CapabilityMask) -> Caps {
 /// A string handle stored outside the value stack no longer belongs to the
 /// scoped frame that created it.
 pub(crate) fn note_string_moved(rt: &mut VmRuntime, value: Val) {
-    if let Ok(slot) = value.as_string_slot() {
-        rt.release_string_ownership(slot);
+    if let Some(entry) = VmRuntime::scope_entry(value) {
+        rt.release_string_ownership(entry);
+    }
+}
+
+/// An owned value taken out of a vector belongs to the scoped frame that
+/// took it until it is moved on.
+fn adopt_owned(rt: &mut VmRuntime, values: core::ops::Range<usize>) {
+    for idx in values {
+        if let Some(entry) = VmRuntime::scope_entry(rt.vstack[idx]) {
+            rt.string_scope.push(entry);
+        }
     }
 }
 
