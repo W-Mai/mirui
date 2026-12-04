@@ -352,7 +352,51 @@ pub fn source() -> String {
     for ty in ["f32", "f64"] {
         float_impl(&mut out, ty);
     }
-    out
+    let ints = SIGNED
+        .iter()
+        .map(|t| (t.0, true))
+        .chain(UNSIGNED.iter().map(|t| (t.0, false)));
+    let mut uses = String::new();
+    for (ty, signed) in ints {
+        let name = non_zero(&mut out, ty, signed);
+        let _ = writeln!(uses, "        pub use super::super::{name};");
+    }
+    out.replace(
+        "    pub mod num {\n",
+        &format!("    pub mod num {{\n{uses}"),
+    )
+}
+
+/// `core::num::NonZero*` for one integer type; returns its name.
+fn non_zero(out: &mut String, ty: &str, signed: bool) -> String {
+    let name = format!("NonZero{}{}", ty[..1].to_uppercase(), &ty[1..]);
+    let min = if signed {
+        format!("{ty}::MIN")
+    } else {
+        "1".to_string()
+    };
+    let _ = write!(
+        out,
+        r#"
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct {name}({ty});
+impl {name} {{
+    pub const MIN: {name} = {name}({min});
+    pub const MAX: {name} = {name}({ty}::MAX);
+    pub const BITS: u32 = {ty}::BITS;
+    pub const fn new(n: {ty}) -> Option<{name}> {{ if n == 0 {{ None }} else {{ Some({name}(n)) }} }}
+    pub const fn get(self) -> {ty} {{ self.0 }}
+}}
+impl Debug for {name} {{ fn fmt_debug(&self, out: &mut String) {{ let _ = write!(out, "{{:?}}", self.0); }} }}
+impl PartialOrd for {name} {{
+    fn partial_cmp(&self, other: &{name}) -> Option<Ordering> {{ Some(self.cmp(other)) }}
+}}
+impl Ord for {name} {{
+    fn cmp(&self, other: &{name}) -> Ordering {{ self.0.cmp(&other.0) }}
+}}
+"#
+    );
+    name
 }
 
 fn int_impl(out: &mut String, ty: &str, bits: u32, min: &str, max: &str, signed: bool) {
