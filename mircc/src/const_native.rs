@@ -116,9 +116,9 @@ impl NativeAbi for ConstAbi {
     fn world_mut(_cx: &mut ConstCx) -> Result<&mut World, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }
-    fn commands<'w>(
+    fn commands(
         _cx: &mut ConstCx,
-    ) -> Result<&mut mirui::__macro_support::DeferredCommands<'w>, ConstTrap> {
+    ) -> Result<mirui::__macro_support::DeferredCommands<'_>, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }
     fn entity(_cx: &ConstCx) -> Result<Entity, ConstTrap> {
