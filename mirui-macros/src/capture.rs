@@ -353,7 +353,7 @@ impl<'ast> syn::visit::Visit<'ast> for FreeCaptureUse<'_> {
             .segments
             .last()
             .is_some_and(|segment| segment.ident == "matches")
-            && let Ok(input) = syn::parse2::<MatchesMacroInput>(macro_call.tokens.clone())
+            && let Ok(input) = syn::parse2::<miril::expr_macro::Matches>(macro_call.tokens.clone())
         {
             self.visit_expr(&input.value);
             if let Some(guard) = &input.guard {
@@ -414,34 +414,6 @@ fn format_literal_uses_ident(literal: &str, name: &str) -> bool {
         index = end + 1;
     }
     false
-}
-
-struct MatchesMacroInput {
-    value: syn::Expr,
-    pattern: syn::Pat,
-    guard: Option<syn::Expr>,
-}
-
-impl syn::parse::Parse for MatchesMacroInput {
-    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
-        let value = input.parse()?;
-        input.parse::<syn::Token![,]>()?;
-        let pattern = syn::Pat::parse_multi_with_leading_vert(input)?;
-        let guard = if input.peek(syn::Token![if]) {
-            input.parse::<syn::Token![if]>()?;
-            Some(input.parse()?)
-        } else {
-            None
-        };
-        if input.peek(syn::Token![,]) {
-            input.parse::<syn::Token![,]>()?;
-        }
-        Ok(Self {
-            value,
-            pattern,
-            guard,
-        })
-    }
 }
 
 fn token_stream_uses_ident(stream: proc_macro2::TokenStream, name: &syn::Ident) -> bool {

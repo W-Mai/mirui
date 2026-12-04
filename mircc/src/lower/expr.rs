@@ -2604,38 +2604,18 @@ impl<'a> FnCompiler<'a> {
         match mname.as_str() {
             "format" | "format_args" => self.compile_format_macro(&m.mac.tokens),
             "matches" => {
-                struct MatchesInput {
-                    expr: Expr,
-                    pat: Pat,
-                    guard: Option<Expr>,
-                }
-                impl syn::parse::Parse for MatchesInput {
-                    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
-                        let expr: Expr = input.parse()?;
-                        let _comma: Token![,] = input.parse()?;
-                        let pat = Pat::parse_multi_with_leading_vert(input)?;
-                        let guard = if input.peek(Token![if]) {
-                            let _if: Token![if] = input.parse()?;
-                            Some(input.parse()?)
-                        } else {
-                            None
-                        };
-                        let _ = input.parse::<Option<Token![,]>>()?;
-                        Ok(Self { expr, pat, guard })
-                    }
-                }
-                let parsed: MatchesInput =
-                    syn::parse2(m.mac.tokens.clone()).map_err(|e| CompileError::Parse {
+                let parsed: miril::expr_macro::Matches = syn::parse2(m.mac.tokens.clone())
+                    .map_err(|e| CompileError::Parse {
                         file: "matches!".into(),
                         message: e.to_string(),
                     })?;
                 let saved_locals = self.locals.clone();
-                let scrut_ty = self.compile_expr_as_val(&parsed.expr)?;
+                let scrut_ty = self.compile_expr_as_val(&parsed.value)?;
                 let scrut_slot =
                     self.alloc_local(format!("__matches_{}", self.next_local), scrut_ty)?;
                 self.emit(Inst::new(Op::StoreLocal, scrut_slot, 0));
                 let mut fail_jumps = Vec::new();
-                self.emit_pat_check(scrut_slot, scrut_ty, &parsed.pat, &mut fail_jumps)?;
+                self.emit_pat_check(scrut_slot, scrut_ty, &parsed.pattern, &mut fail_jumps)?;
                 if let Some(guard_expr) = &parsed.guard {
                     self.compile_expr(guard_expr)?;
                     fail_jumps.push(self.emit(Inst::new(Op::JumpIfFalse, 0, 0)));

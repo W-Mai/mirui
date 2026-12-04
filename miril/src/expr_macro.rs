@@ -2,7 +2,7 @@
 
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
-use syn::{Expr, Macro, Token, Type};
+use syn::{Expr, Macro, Pat, Token, Type};
 
 /// `com!(entity, Component)`.
 pub struct ComponentRead {
@@ -34,5 +34,34 @@ pub fn parse_animated(call: &Macro) -> syn::Result<Animated> {
             call,
             "expected `animated!(transition, expr)`",
         )),
+    }
+}
+
+/// `matches!(value, pattern if guard)`.
+pub struct Matches {
+    pub value: Expr,
+    pub pattern: Pat,
+    pub guard: Option<Expr>,
+}
+
+impl Parse for Matches {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let value = input.parse()?;
+        input.parse::<Token![,]>()?;
+        let pattern = Pat::parse_multi_with_leading_vert(input)?;
+        let guard = if input.peek(Token![if]) {
+            input.parse::<Token![if]>()?;
+            Some(input.parse()?)
+        } else {
+            None
+        };
+        if input.peek(Token![,]) {
+            input.parse::<Token![,]>()?;
+        }
+        Ok(Self {
+            value,
+            pattern,
+            guard,
+        })
     }
 }
