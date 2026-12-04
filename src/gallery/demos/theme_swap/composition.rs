@@ -16,7 +16,7 @@ column_gap: 10
 #[event]
 fn choose_theme(event: event!(Tap), choices: query!(ThemeChoice), commands: commands!()) {
     if let Some(theme) = choices.get(event.target) {
-        commands.set_theme(theme.0);
+        commands.set_theme(&theme.0);
     }
 }
 

@@ -1,9 +1,9 @@
-//! Resident copies of the strings a module hands to `ThemeInfo::new`.
+//! Bounded copies of the strings a module hands to `ThemeInfo::new`.
 //!
-//! `mirui::ui::theme::ThemeCatalog` keeps `&'static str` identity, so each
-//! distinct string is leaked once per runtime and the pools are bounded.
+//! `mirui::ui::theme::ThemeInfo` stores `Cow<'static, str>`, so each distinct
+//! string is owned by this pool and cloned into `ThemeInfo` without leaking.
 
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 
 use crate::VmError;
 
@@ -15,7 +15,7 @@ const MAX_THEME_DESCRIPTION_BYTES: usize = 192;
 const MAX_THEME_STRINGS: usize = 32;
 
 #[derive(Default)]
-struct Pool(Vec<&'static str>);
+struct Pool(Vec<String>);
 
 impl Pool {
     const fn new() -> Self {
@@ -23,7 +23,7 @@ impl Pool {
     }
 
     fn find(&self, text: &str) -> Option<usize> {
-        self.0.iter().position(|&kept| kept == text)
+        self.0.iter().position(|kept| kept == text)
     }
 
     fn check(&self, text: &str, max_bytes: usize) -> Result<(), VmError> {
@@ -35,7 +35,7 @@ impl Pool {
     /// Index of `text`; [`Self::check`] must have accepted it.
     fn keep(&mut self, text: &str) -> usize {
         self.find(text).unwrap_or_else(|| {
-            self.0.push(Box::leak(String::from(text).into_boxed_str()));
+            self.0.push(String::from(text));
             self.0.len() - 1
         })
     }
@@ -71,10 +71,10 @@ impl ThemeStrings {
     }
 
     pub(crate) fn info(&self, indices: [usize; 3]) -> Option<mirui::ui::theme::ThemeInfo> {
-        Some(mirui::ui::theme::ThemeInfo::new(
-            self.ids.0.get(indices[0])?,
-            self.names.0.get(indices[1])?,
-            self.descriptions.0.get(indices[2])?,
+        Some(mirui::ui::theme::ThemeInfo::from_owned(
+            self.ids.0.get(indices[0])?.clone(),
+            self.names.0.get(indices[1])?.clone(),
+            self.descriptions.0.get(indices[2])?.clone(),
         ))
     }
 }

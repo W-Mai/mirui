@@ -6,7 +6,7 @@ Built-in and custom widgets separate semantic color roles (`ColorToken`) from in
 
 <template #exercise>
 
-Click `Switch theme` to cycle `Light`, `Dark`, and `Warm` palettes via `commands.set_theme(...)`, and click the primary button to cycle `en-US`, `fr-FR`, and `de-DE` translations resolved through `t!(...)`.
+Click `Switch theme` to cycle `Light`, `Dark`, and `Warm` palettes via `commands.set_theme(...)`, and click the primary button to cycle `en-US`, `fr-FR`, and `de-DE` translations resolved through `t!(...)`. A theme built at run time takes owned metadata through `ThemeInfo::from_owned(id, name, description)`, and `set_theme` and `ThemeCatalog::get` accept an owned or borrowed string id.
 
 </template>
 

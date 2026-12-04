@@ -962,8 +962,8 @@ impl VmRuntime {
             let name = text(values[0])?;
             let id = world
                 .resource::<mirui::ui::theme::ThemeCatalog>()
-                .and_then(|catalog| catalog.iter().find(|t| t.id().as_str() == name))
-                .map(mirui::ui::Theme::id);
+                .and_then(|catalog| catalog.get(name))
+                .map(|theme| theme.id().clone());
             if let Some(id) = id {
                 let _ = mirui::ui::theme::apply_theme(world, id);
             }

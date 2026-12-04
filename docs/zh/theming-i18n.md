@@ -6,7 +6,7 @@
 
 <template #exercise>
 
-点击 `Switch theme` 通过 `commands.set_theme(...)` 在 `Light`、`Dark` 与 `Warm` 色板间切换；点击右侧主按钮通过 `t!(...)` 在 `en-US`、`fr-FR` 与 `de-DE` 间实时切换文本。
+点击 `Switch theme` 通过 `commands.set_theme(...)` 在 `Light`、`Dark` 与 `Warm` 色板间切换；点击右侧主按钮通过 `t!(...)` 在 `en-US`、`fr-FR` 与 `de-DE` 间实时切换文本。运行期构造的主题通过 `ThemeInfo::from_owned(id, name, description)` 传入自有字符串,`set_theme` 与 `ThemeCatalog::get` 接受自有或借用的字符串 id。
 
 </template>
 

@@ -9,9 +9,9 @@ use mirui::ui::theme::{ColorToken, ThemeError, ThemeId, ThemeInfo};
 
 #[mirui::event]
 fn select_light(theme: res!(Theme), commands: commands!()) {
-    assert_eq!(theme.id(), ThemeId::new("dark"));
+    assert_eq!(theme.id(), &ThemeId::new("dark"));
     commands.set_theme("light");
-    assert_eq!(theme.id(), ThemeId::new("dark"));
+    assert_eq!(theme.id(), &ThemeId::new("dark"));
 }
 
 #[test]
@@ -23,8 +23,8 @@ fn typed_theme_change_commits_after_resource_borrows_end() {
     let other = App::headless(16, 16);
     app.on_event(Started::EVENT, select_light::callback());
     app.tick();
-    assert_eq!(app.theme().id(), ThemeId::new("light"));
-    assert_eq!(other.theme().id(), ThemeId::new("dark"));
+    assert_eq!(app.theme().id(), &ThemeId::new("light"));
+    assert_eq!(other.theme().id(), &ThemeId::new("dark"));
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn app_exposes_identity_and_scoped_theme_edits() {
         "High-contrast studio palette",
     )));
 
-    assert_eq!(app.theme().id(), ThemeId::new("studio"));
+    assert_eq!(app.theme().id(), &ThemeId::new("studio"));
     assert_eq!(app.theme().name(), "Studio");
     app.edit_theme(|theme| {
         theme.set(BRAND, Color::rgb(12, 34, 56));
@@ -128,7 +128,7 @@ fn registered_themes_switch_by_id_and_keep_catalog_edits() {
         app.set_theme("missing"),
         Err(ThemeError::NotFound(ThemeId::new("missing")))
     );
-    assert_eq!(app.theme().id(), ThemeId::new("ocean"));
+    assert_eq!(app.theme().id(), &ThemeId::new("ocean"));
 }
 
 #[test]
@@ -207,5 +207,28 @@ fn set_theme_without_root_only_swaps_resource() {
             .unwrap()
             .resolve(ColorToken::Surface),
         Theme::light().resolve(ColorToken::Surface),
+    );
+}
+
+#[test]
+fn owned_theme_info_and_dynamic_lookup_round_trip() {
+    let mut app = App::headless(16, 16);
+    let runtime_id = String::from("runtime-forest");
+    let info = ThemeInfo::from_owned(
+        runtime_id.clone(),
+        String::from("Runtime Forest"),
+        String::from("Owned Cow metadata without leaking"),
+    );
+    app.register_theme(Theme::dark().with_info(info));
+    assert_eq!(
+        app.themes().get(runtime_id.as_str()).map(Theme::name),
+        Some("Runtime Forest")
+    );
+    app.set_theme(runtime_id.clone()).unwrap();
+    assert_eq!(app.theme().id(), &ThemeId::new("runtime-forest"));
+    assert_eq!(app.theme().id().as_str(), "runtime-forest");
+    assert_eq!(
+        app.theme().description(),
+        "Owned Cow metadata without leaking"
     );
 }

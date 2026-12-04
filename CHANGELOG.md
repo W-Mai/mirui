@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Text` implements `Default`, `NavigationStack::new` constructs a stack from a path handle, and builders gain `SliderBuilder::value`, `SwitchBuilder::on`, `TabBarBuilder::selected` and `ImageBuilder::{color, viewbox, scale}`.
 - `mirui-schema` defines the tables for icons, system slots, composite modes, built-in font tokens, physical keys, play modes, easing names, layout, state and input enums, and the string forms of paragraph, page transition and presence properties. `AnimTransitionSpec` and `PresenceSpec` implement `Display` and `FromStr`.
 - `$` arguments to local compositions stay live in dynamic modules, static style values can be computed from runtime composition parameters, and `Motion::from` is available.
+- `ThemeId` and `ThemeInfo` accept strings owned at run time through `from_owned`.
 
 ### Changed
 
@@ -41,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** a dynamic module imports a host model with `use`; an undeclared `model!` name is rejected.
 - **Breaking:** dynamic modules reject type errors that were previously compiled, including `i32 * Fixed` and assigning `&str` to a `String`.
 - **Breaking:** dynamic modules reject transform attributes on extension widgets that do not declare them.
+- **Breaking:** `ThemeId`, `ThemeInfo` and `ThemeError` are no longer `Copy`; `ThemeInfo::name` / `description` are `Cow<'static, str>`, `Theme::info` and `Theme::id` return references, and `ThemeCatalog::get` takes `impl AsRef<str>`.
 
 ### Fixed
 
@@ -63,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A widget leaving with a transition that only hides it keeps its position among its siblings.
 - `mircc` reports expressions with type errors, with their line and column.
 - In dynamic modules, a widget placed by `left` / `top` stays absolute when one of its classes sets `position`.
+- Theme strings supplied by a dynamic module are released with its runtime instead of being leaked.
 
 ## [0.59.0] - 2026-12-02
 

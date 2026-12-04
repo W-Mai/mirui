@@ -2,7 +2,9 @@
 //!
 //! Read and edit themes through [`crate::app::App::theme`], [`crate::app::App::edit_theme`], and [`crate::app::App::edit_theme_id`]. Typed callbacks read `res!(Theme)` or `res!(ThemeCatalog)` and apply changes with `commands.set_theme(...)` after their resource borrows end.
 
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::ecs::World;
@@ -177,16 +179,38 @@ impl From<ColorToken> for Option<ThemedColor> {
 /// palette so an unbound token shows up immediately.
 const MISSING_TOKEN_FALLBACK: Color = Color::rgb(255, 0, 255);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ThemeId(&'static str);
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ThemeId(Cow<'static, str>);
 
 impl ThemeId {
     pub const fn new(value: &'static str) -> Self {
-        Self(value)
+        Self(Cow::Borrowed(value))
     }
 
-    pub const fn as_str(self) -> &'static str {
-        self.0
+    pub fn from_owned(value: impl Into<String>) -> Self {
+        Self(Cow::Owned(value.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+impl AsRef<str> for ThemeId {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<str> for ThemeId {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for ThemeId {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
     }
 }
 
@@ -196,19 +220,49 @@ impl From<&'static str> for ThemeId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl From<String> for ThemeId {
+    fn from(value: String) -> Self {
+        Self(Cow::Owned(value))
+    }
+}
+
+impl From<Cow<'static, str>> for ThemeId {
+    fn from(value: Cow<'static, str>) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&ThemeId> for ThemeId {
+    fn from(value: &ThemeId) -> Self {
+        value.clone()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThemeInfo {
     pub id: ThemeId,
-    pub name: &'static str,
-    pub description: &'static str,
+    pub name: Cow<'static, str>,
+    pub description: Cow<'static, str>,
 }
 
 impl ThemeInfo {
     pub const fn new(id: &'static str, name: &'static str, description: &'static str) -> Self {
         Self {
             id: ThemeId::new(id),
-            name,
-            description,
+            name: Cow::Borrowed(name),
+            description: Cow::Borrowed(description),
+        }
+    }
+
+    pub fn from_owned(
+        id: impl Into<ThemeId>,
+        name: impl Into<Cow<'static, str>>,
+        description: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            description: description.into(),
         }
     }
 }
@@ -312,20 +366,20 @@ impl Theme {
         }
     }
 
-    pub const fn info(&self) -> ThemeInfo {
-        self.info
+    pub fn info(&self) -> &ThemeInfo {
+        &self.info
     }
 
-    pub const fn id(&self) -> ThemeId {
-        self.info.id
+    pub fn id(&self) -> &ThemeId {
+        &self.info.id
     }
 
-    pub const fn name(&self) -> &'static str {
-        self.info.name
+    pub fn name(&self) -> &str {
+        self.info.name.as_ref()
     }
 
-    pub const fn description(&self) -> &'static str {
-        self.info.description
+    pub fn description(&self) -> &str {
+        self.info.description.as_ref()
     }
 
     pub fn resolve_in(&self, token: ColorToken, state: WidgetState) -> Color {
@@ -450,9 +504,9 @@ impl ThemeCatalog {
         Self { themes }
     }
 
-    pub fn get(&self, id: impl Into<ThemeId>) -> Option<&Theme> {
-        let id = id.into();
-        self.themes.iter().find(|theme| theme.id() == id)
+    pub fn get(&self, id: impl AsRef<str>) -> Option<&Theme> {
+        let id = id.as_ref();
+        self.themes.iter().find(|theme| theme.id().as_str() == id)
     }
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Theme> {
@@ -486,7 +540,7 @@ impl Default for ThemeCatalog {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThemeError {
     NotFound(ThemeId),
 }
@@ -509,8 +563,26 @@ impl From<ThemeId> for ThemeSource {
     }
 }
 
+impl From<&ThemeId> for ThemeSource {
+    fn from(id: &ThemeId) -> Self {
+        Self::Id(id.clone())
+    }
+}
+
 impl From<&'static str> for ThemeSource {
     fn from(id: &'static str) -> Self {
+        Self::Id(id.into())
+    }
+}
+
+impl From<String> for ThemeSource {
+    fn from(id: String) -> Self {
+        Self::Id(id.into())
+    }
+}
+
+impl From<Cow<'static, str>> for ThemeSource {
+    fn from(id: Cow<'static, str>) -> Self {
         Self::Id(id.into())
     }
 }
@@ -526,7 +598,7 @@ pub(crate) fn set_theme(
         }
         ThemeSource::Id(id) => world
             .resource::<ThemeCatalog>()
-            .and_then(|catalog| catalog.get(id))
+            .and_then(|catalog| catalog.get(&id))
             .cloned()
             .ok_or(ThemeError::NotFound(id))?,
     };
@@ -590,20 +662,18 @@ pub(crate) fn edit_registered(
 ) -> Result<(), ThemeError> {
     let id = id.into();
     let snapshot = {
-        let catalog = world
-            .resource_mut::<ThemeCatalog>()
-            .ok_or(ThemeError::NotFound(id))?;
-        let theme = catalog
-            .themes
-            .iter_mut()
-            .find(|theme| theme.id() == id)
-            .ok_or(ThemeError::NotFound(id))?;
+        let Some(catalog) = world.resource_mut::<ThemeCatalog>() else {
+            return Err(ThemeError::NotFound(id));
+        };
+        let Some(theme) = catalog.themes.iter_mut().find(|theme| theme.id() == &id) else {
+            return Err(ThemeError::NotFound(id));
+        };
         update(theme);
         theme.clone()
     };
     if world
         .resource::<Theme>()
-        .is_some_and(|theme| theme.id() == id)
+        .is_some_and(|theme| theme.id() == &id)
     {
         world.insert_resource(snapshot);
         if let Some(super::WidgetRoot(root)) = world.resource::<super::WidgetRoot>().copied() {
