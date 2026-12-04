@@ -763,13 +763,14 @@ impl ShrinkCursor {
             return min;
         }
 
-        let reduction = if weight >= self.remaining_weight {
-            self.remaining_reduction
-        } else {
-            let numerator = Fixed64::from(self.remaining_reduction) * Fixed64::from(weight);
-            Fixed::from(numerator / Fixed64::from(self.remaining_weight))
-        }
-        .min(base - min);
+        let reduction =
+            if self.remaining_weight <= Fixed::ZERO || weight >= self.remaining_weight {
+                self.remaining_reduction
+            } else {
+                let numerator = Fixed64::from(self.remaining_reduction) * Fixed64::from(weight);
+                Fixed::from(numerator / Fixed64::from(self.remaining_weight))
+            }
+            .min(base - min);
         self.remaining_weight -= weight;
         self.remaining_reduction -= reduction;
         constrain_main(

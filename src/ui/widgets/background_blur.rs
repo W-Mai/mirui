@@ -31,7 +31,9 @@ fn background_blur_render(bg: component!(), paint: paint!()) {
     let base_rect = paint.transform().apply_rect_bbox(paint.rect());
     let alpha = alpha_for_radius(bg.radius);
 
-    let padding = bg.radius + bg.spread;
+    let radius = bg.radius.clamp(Fixed::ZERO, Fixed::from_int(256));
+    let spread = bg.spread.clamp(Fixed::ZERO, Fixed::from_int(256));
+    let padding = radius + spread;
     let sample_rect = if padding > Fixed::ZERO {
         base_rect.inflate(padding)
     } else {

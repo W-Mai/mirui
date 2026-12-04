@@ -89,14 +89,16 @@ pub(crate) fn create<E: Event<Route = WidgetConstruction>>(
     request: &E,
 ) -> Option<Entity> {
     let page = provider.invoke(world, request, parent)?;
+    if page == parent || !world.is_alive(parent) || !world.is_alive(page) {
+        return None;
+    }
     let host = host(world, parent);
-    world
-        .get_mut::<Children>(parent)
-        .unwrap()
-        .0
-        .retain(|&child| child != page);
+    let children = world.get_mut::<Children>(parent)?;
+    children.0.retain(|&child| child != page);
     world.insert(page, Parent(host));
-    world.get_mut::<Children>(host).unwrap().0.push(page);
+    if let Some(host_children) = world.get_mut::<Children>(host) {
+        host_children.0.push(page);
+    }
     Some(host)
 }
 

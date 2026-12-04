@@ -187,12 +187,16 @@ impl Fixed {
     }
 
     pub fn sin_deg(angle_deg: Self) -> Self {
-        let rad = angle_deg * Self::PI / Self::from_int(180);
+        let turn = Self::from_int(360);
+        let reduced = Self(angle_deg.0.rem_euclid(turn.0));
+        let rad = reduced * Self::PI / Self::from_int(180);
         sin_rad(rad)
     }
 
     pub fn cos_deg(angle_deg: Self) -> Self {
-        Self::sin_deg(Self::from_int(90) - angle_deg)
+        let turn = Self::from_int(360);
+        let reduced = angle_deg.0.rem_euclid(turn.0);
+        Self::sin_deg(Self(Self::from_int(90).0.wrapping_sub(reduced)))
     }
 
     pub fn sin_rad(angle_rad: Self) -> Self {
@@ -200,7 +204,9 @@ impl Fixed {
     }
 
     pub fn cos_rad(angle_rad: Self) -> Self {
-        sin_rad(Self::PI / Self::from_int(2) - angle_rad)
+        let two_pi = Self::PI * 2;
+        let reduced = angle_rad.0.rem_euclid(two_pi.0);
+        sin_rad(Self((Self::PI / Self::from_int(2)).0.wrapping_sub(reduced)))
     }
 
     pub fn golden_ratio_conjugate() -> Self {
@@ -216,13 +222,7 @@ impl Fixed {
 
 fn sin_rad(x: Fixed) -> Fixed {
     let two_pi = Fixed::PI * 2;
-    let mut a = x;
-    while a < Fixed::ZERO {
-        a += two_pi;
-    }
-    while a >= two_pi {
-        a -= two_pi;
-    }
+    let a = Fixed(x.0.rem_euclid(two_pi.0));
 
     let half_pi = Fixed::PI / 2;
     let (mut a, sign) = if a < half_pi {
