@@ -122,7 +122,7 @@ fn builtins(
     interaction: query!(InteractionState),
 ) -> bool {
     for fx in effects.iter_mut() { fx.opacity = 100; fx.scale += Fixed::ONE; }
-    for t in text.iter_mut() { t.content = "updated"; }
+    for t in text.iter_mut() { t.set_content("updated"); }
     for state in interaction { if state == InteractionState::Hovered { return true; } }
     false
 }
@@ -134,7 +134,7 @@ fn optional(focus: res!(optional FocusState)) -> bool {
 
 fn copy(e: Entity, src: Entity, amount: i32, q: query!(Text), c: commands!()) {
     if let Some(t) = q.get(src) {
-        c.insert(e, Text::new(t.content));
+        c.insert(e, Text::new(t.resolve(None).into_owned()));
     }
     c.insert(e, ScrollOffset { x: Fixed::from_int(amount), y: Fixed::ZERO });
     c.insert(e, WidgetTransform(Transform::translate(Fixed::from_int(amount), Fixed::ZERO)));

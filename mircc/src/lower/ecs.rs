@@ -139,6 +139,10 @@ fn is_style_sheet_constructor(expr: &Expr) -> bool {
         && segments.next() == Some("StyleSheet")
 }
 
+fn private_text_field() -> CompileError {
+    invalid("`Text` fields are private; use `resolve(None)`, `content()` or `set_content`")
+}
+
 fn path_name(expr: &Expr) -> Option<String> {
     let Expr::Path(path) = expr else {
         return None;
@@ -523,7 +527,14 @@ impl FnCompiler<'_> {
                 "unwrap the optional component before reading its fields",
             ));
         }
+        if binding.item.comp.0 == BuiltinCompId::Text.wire() {
+            return Err(private_text_field());
+        }
         let (index, ty, _) = self.query_field(binding.item.comp, path)?;
+        Ok(self.emit_load_field(binding, index, ty))
+    }
+
+    fn emit_load_field(&mut self, binding: QueryRowBinding, index: u8, ty: ExprTy) -> ExprTy {
         let id = binding.item.comp.0;
         let op = if BuiltinCompId::from_wire(id).is_some() {
             Op::BuiltinCompLoadField
@@ -533,7 +544,55 @@ impl FnCompiler<'_> {
         };
         self.emit(Inst::new(Op::LoadLocal, binding.entity_local, 0));
         self.emit(Inst::new(op, index, id));
-        Ok(ty)
+        ty
+    }
+
+    /// `Text::resolve(None)`, `Text::content` and `Text::set_content`.
+    fn compile_text_method(
+        &mut self,
+        call: &ExprMethodCall,
+    ) -> Result<Option<ExprTy>, CompileError> {
+        let method = call.method.to_string();
+        let reads = match (method.as_str(), call.args.len()) {
+            ("content", 0) => true,
+            ("resolve", 1) if path_name(&call.args[0]).as_deref() == Some("None") => true,
+            ("set_content", 1) => false,
+            _ => return Ok(None),
+        };
+        let text = BuiltinCompId::Text.wire();
+        let binding = if let Some(name) = path_name(&call.receiver) {
+            self.ecs.rows.get(&name).copied()
+        } else if let Some(value) = self.compile_query_unwrap(&call.receiver)? {
+            match value.items.as_slice() {
+                [Some(item)] => Some(QueryRowBinding {
+                    entity_local: value.entity_local,
+                    item: *item,
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let Some(binding) = binding.filter(|binding| binding.item.comp.0 == text) else {
+            return Ok(None);
+        };
+        if binding.item.optional {
+            return Err(invalid("unwrap the optional component before using it"));
+        }
+        if reads {
+            return Ok(Some(self.emit_load_field(binding, 0, ExprTy::Str)));
+        }
+        if !binding.item.mutable {
+            return Err(invalid(
+                "cannot call `set_content` through an immutable query binding",
+            ));
+        }
+        let ty = self.compile_expr(&call.args[0])?;
+        self.coerce_top_to(ty, ExprTy::Str);
+        self.emit(Inst::new(Op::LoadLocal, binding.entity_local, 0));
+        self.emit(Inst::op(Op::Swap));
+        self.emit(Inst::new(Op::BuiltinCompStoreField, 0, text));
+        Ok(Some(ExprTy::Unit))
     }
 
     pub(super) fn compile_ecs_field(
@@ -612,6 +671,9 @@ impl FnCompiler<'_> {
         let Some(binding) = binding else {
             return Ok(false);
         };
+        if binding.item.comp.0 == BuiltinCompId::Text.wire() {
+            return Err(private_text_field());
+        }
         let (index, ty, writable) = self.query_field(binding.item.comp, &path)?;
         if binding.item.optional || !binding.item.mutable || !writable {
             return Err(invalid(format!(
@@ -819,6 +881,9 @@ impl FnCompiler<'_> {
         &mut self,
         call: &ExprMethodCall,
     ) -> Result<Option<ExprTy>, CompileError> {
+        if let Some(ty) = self.compile_text_method(call)? {
+            return Ok(Some(ty));
+        }
         if let Some(name) = path_name(&call.receiver) {
             if self.ecs.commands.contains(&name) {
                 return self.compile_command(call).map(Some);

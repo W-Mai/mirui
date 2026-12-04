@@ -163,12 +163,11 @@ pub(crate) fn load_field(
     }
     Ok(match id {
         BuiltinCompId::Text => {
-            if !matches!(field, "content" | "0") {
+            if field != "content" {
                 return Err(VmError::TypeMismatch);
             }
-            let mirui::ui::widgets::TextContent::Plain(value) = component!(Text).content() else {
-                return Err(VmError::TypeMismatch);
-            };
+            let value = component!(Text).resolve(None);
+            let value: &str = &value;
             let offset =
                 u16::try_from(rt.scratch.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
             let length = u16::try_from(value.len()).map_err(|_| VmError::ScratchBufferOverflow)?;
@@ -374,7 +373,7 @@ pub(crate) fn store_field(
     }
     let change = match id {
         BuiltinCompId::Text => {
-            if !matches!(field, "content" | "0") {
+            if field != "content" {
                 return Err(VmError::TypeMismatch);
             }
             let text = if let Ok(slot) = value.as_string_slot() {

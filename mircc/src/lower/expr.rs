@@ -1730,7 +1730,9 @@ impl<'a> FnCompiler<'a> {
                 Ok(ExprTy::Motion)
             }
             "as_str" if rty == ExprTy::Str && mc.args.is_empty() => Ok(ExprTy::Str),
-            "to_string" | "to_owned" | "into" if rty == ExprTy::Str && mc.args.is_empty() => {
+            "to_string" | "to_owned" | "into_owned" | "clone" | "into"
+                if rty == ExprTy::Str && mc.args.is_empty() =>
+            {
                 Ok(ExprTy::Str)
             }
             "len" if rty == ExprTy::Str && mc.args.is_empty() => {

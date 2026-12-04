@@ -43,7 +43,7 @@ fn source_and_schema_are_in_sync() {
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x6457_98d2_7a6e_38bd
+        0x96b7_6c4f_03c2_28e0
     );
 }
 
@@ -109,7 +109,7 @@ fn ecs_component_ids_map_to_core_types_and_fields() {
             BuiltinCompId::TransformState => (TypeId::of::<TransformState>(), 5),
             BuiltinCompId::OffscreenRender => (TypeId::of::<ui::OffscreenRender>(), 2),
             BuiltinCompId::ComputedRect => (TypeId::of::<ui::ComputedRect>(), 4),
-            BuiltinCompId::Text => (TypeId::of::<Text>(), 2),
+            BuiltinCompId::Text => (TypeId::of::<Text>(), 1),
             BuiltinCompId::InteractionState => (TypeId::of::<ui::InteractionState>(), 1),
             BuiltinCompId::UserState => (TypeId::of::<ui::UserState>(), 1),
             BuiltinCompId::Hidden => (TypeId::of::<ui::Hidden>(), 0),

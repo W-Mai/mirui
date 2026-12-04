@@ -129,7 +129,7 @@ ecs_comp_table! {
         "0.w": Fixed: false,
         "0.h": Fixed: false,
     ],
-    Text => ["content": Str: true, "0": Str: true],
+    Text => ["content": Str: true],
     InteractionState => ["": Enum: false],
     UserState => ["": Enum: true],
     Hidden => [],
