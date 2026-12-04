@@ -484,19 +484,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_ecs_roles_and_both_query_filter_forms() {
+    fn parses_ecs_roles_and_canonical_query_filters() {
         use crate::compose::{ComposeParamKind, QueryItemIr};
 
         let source = r#"
             #[compose]
             fn sample(
-                rows: query!(Entity, Spin, mut TransformState, Option<&UserState>,
-                    with = (HitTarget, Focusable), without = Hidden),
+                rows: query!(Entity, Spin, mut TransformState, optional UserState;
+                    with HitTarget; with Focusable; without Hidden;),
                 commands: commands!(), entity: entity!(), event: event!(Tap),
                 dt: res!(DeltaTimeMs), root: res!(optional WidgetRoot),
                 resource: res!(mut Cache), model: model!(Model), prop: prop!(i32),
-                canonical: query!(optional Text, &mut Style; with Active; without Hidden;),
-                optional_mut: query!(Entity, Option<&mut Text>; with Active;),
+                canonical: query!(optional Text, mut Style; with Active; without Hidden;),
             ) {}
         "#;
         let module = parse_module_str(source).unwrap();
@@ -505,10 +504,14 @@ mod tests {
             panic!("missing query")
         };
         assert_eq!(
-            (query.items.len(), query.with.len(), query.without.len()),
+            (
+                query.items.len(),
+                query.with_types().count(),
+                query.without_types().count(),
+            ),
             (4, 2, 1)
         );
-        assert!(matches!(query.items[0], QueryItemIr::Entity));
+        assert!(matches!(query.items[0], QueryItemIr::Entity(_)));
         assert!(matches!(
             query.items[1],
             QueryItemIr::Component {
@@ -549,19 +552,18 @@ mod tests {
         assert!(matches!(params[7].kind, ComposeParamKind::ModelRead(_)));
         assert!(matches!(params[8].kind, ComposeParamKind::Prop(_)));
         assert!(
-            matches!(&params[9].kind, ComposeParamKind::Query(query) if query.with.len() == 1 && query.without.len() == 1)
-        );
-        assert!(
-            matches!(&params[10].kind, ComposeParamKind::Query(query) if matches!(query.items[1], QueryItemIr::Component { mutable: true, optional: true, .. }))
+            matches!(&params[9].kind, ComposeParamKind::Query(query) if query.with_types().count() == 1 && query.without_types().count() == 1)
         );
     }
 
     #[test]
-    fn rejects_queries_without_drivers_and_conflicting_filters() {
+    fn rejects_queries_without_drivers_conflicting_filters_and_non_canonical_dialects() {
         for params in [
-            "q: query!(Entity, Option<&Text>)",
+            "q: query!(Entity, optional Text)",
             "q: query!(Style; with Active; without Active;)",
             "q: query!(Entity, Entity, Style)",
+            "q: query!(Style, with = Active)",
+            "q: query!(Entity, optional mut Text; with Active;)",
             "c: commands!(Text)",
             "e: entity!(Entity)",
         ] {

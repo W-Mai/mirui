@@ -13,11 +13,9 @@ use syn::{ExprMacro, FnArg, Ident, Macro, Member, Pat, Type};
 
 mod keyword {
     syn::custom_keyword!(optional);
-    syn::custom_keyword!(with);
-    syn::custom_keyword!(without);
 }
 
-const MAX_QUERY_ARITY: usize = 8;
+const MAX_QUERY_ARITY: usize = miril::compose::MAX_QUERY_ARITY;
 pub(crate) const MAX_FETCH_ARITY: usize = 8;
 const MAX_ANIMATE_COMPONENTS: usize = MAX_QUERY_ARITY - 2;
 
@@ -1074,198 +1072,52 @@ impl Parse for ResourceRole {
 
 impl Parse for QuerySpec {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let mut items = Vec::new();
-        let mut entity_seen = false;
-        while !input.is_empty() && !input.peek(syn::Token![;]) {
-            let item = parse_query_item(input)?;
-            if items.len() == MAX_QUERY_ARITY {
-                return Err(syn::Error::new(
-                    query_item_span(&item),
-                    format!("`query!` supports at most {MAX_QUERY_ARITY} returned items"),
-                ));
-            }
-            if let QueryItemSpec::Entity(entity) = &item {
-                if entity_seen {
-                    return Err(syn::Error::new(
-                        entity.span(),
-                        "`Entity` may appear at most once in a query",
-                    ));
-                }
-                entity_seen = true;
-            }
-            items.push(item);
-
-            if input.is_empty() || input.peek(syn::Token![;]) {
-                break;
-            }
-            input.parse::<syn::Token![,]>()?;
-        }
-
-        if items.is_empty() {
-            return Err(input.error("`query!` requires at least one returned item"));
-        }
-
-        let mut filters = Vec::new();
-        if input.peek(syn::Token![;]) {
-            input.parse::<syn::Token![;]>()?;
-        }
-        while !input.is_empty() {
-            let (kind, keyword_span) = if input.peek(keyword::with) {
-                let keyword = input.parse::<keyword::with>()?;
-                (QueryFilterKind::With, keyword.span)
-            } else if input.peek(keyword::without) {
-                let keyword = input.parse::<keyword::without>()?;
-                (QueryFilterKind::Without, keyword.span)
-            } else {
-                return Err(syn::Error::new(
-                    input.span(),
-                    "unknown query filter; expected `with T;` or `without T;`",
-                ));
-            };
-            let ty = input.parse::<Type>().map_err(|error| {
-                syn::Error::new(
-                    error.span(),
-                    "query filters require a component type after `with` or `without`",
-                )
-            })?;
-            if filters.len() == MAX_QUERY_ARITY {
-                return Err(syn::Error::new(
-                    keyword_span,
-                    format!("`query!` supports at most {MAX_QUERY_ARITY} filters"),
-                ));
-            }
-            reject_duplicate_filter(&filters, kind, &ty)?;
-            filters.push(QueryFilterSpec { kind, ty });
-            if !input.peek(syn::Token![;]) {
-                return Err(input.error("query filters must end with `;`"));
-            }
-            input.parse::<syn::Token![;]>()?;
-        }
-
-        let driver = items
-            .iter()
-            .enumerate()
-            .find_map(|(index, item)| match item {
-                QueryItemSpec::Component {
-                    cardinality: BindingCardinality::Required,
-                    ..
-                } => Some(QueryDriver::Item(index)),
-                _ => None,
+        let ir = input.parse::<miril::compose::QueryIr>()?;
+        let items = ir
+            .items
+            .into_iter()
+            .map(|item| match item {
+                miril::compose::QueryItemIr::Entity(entity) => QueryItemSpec::Entity(entity),
+                miril::compose::QueryItemIr::Component {
+                    ty,
+                    mutable,
+                    optional,
+                } => QueryItemSpec::Component {
+                    ty,
+                    access: if mutable {
+                        BindingAccess::Write
+                    } else {
+                        BindingAccess::Read
+                    },
+                    cardinality: if optional {
+                        BindingCardinality::Optional
+                    } else {
+                        BindingCardinality::Required
+                    },
+                },
             })
-            .or_else(|| {
-                filters
-                    .iter()
-                    .enumerate()
-                    .find_map(|(index, filter)| {
-                        (filter.kind == QueryFilterKind::With)
-                            .then_some(QueryDriver::WithFilter(index))
-                    })
+            .collect();
+        let filters = ir
+            .filters
+            .into_iter()
+            .map(|filter| QueryFilterSpec {
+                kind: match filter.kind {
+                    miril::compose::QueryFilterKind::With => QueryFilterKind::With,
+                    miril::compose::QueryFilterKind::Without => QueryFilterKind::Without,
+                },
+                ty: filter.ty,
             })
-            .ok_or_else(|| {
-                syn::Error::new(
-                    query_items_span(&items),
-                    "`query!` needs a required component item or `with` filter to drive iteration; `Entity`, optional items, and `without` filters cannot drive a query",
-                )
-            })?;
+            .collect();
+        let driver = match ir.driver {
+            miril::compose::QueryDriver::Item(index) => QueryDriver::Item(index),
+            miril::compose::QueryDriver::WithFilter(index) => QueryDriver::WithFilter(index),
+        };
         Ok(Self {
             items,
             filters,
             driver,
         })
     }
-}
-
-fn parse_query_item(input: ParseStream<'_>) -> syn::Result<QueryItemSpec> {
-    let (access, cardinality) = if input.peek(keyword::optional) {
-        input.parse::<keyword::optional>()?;
-        if input.peek(syn::Token![mut]) {
-            let mutable = input.parse::<syn::Token![mut]>()?;
-            return Err(syn::Error::new(
-                mutable.span,
-                "optional mutable query items are not supported; use `optional T` or `mut T`",
-            ));
-        }
-        (BindingAccess::Read, BindingCardinality::Optional)
-    } else if input.peek(syn::Token![mut]) {
-        let mutable = input.parse::<syn::Token![mut]>()?;
-        if input.peek(keyword::optional) {
-            return Err(syn::Error::new(
-                mutable.span,
-                "optional mutable query items are not supported; use `optional T` or `mut T`",
-            ));
-        }
-        (BindingAccess::Write, BindingCardinality::Required)
-    } else {
-        (BindingAccess::Read, BindingCardinality::Required)
-    };
-    let ty = input.parse::<Type>()?;
-    if let Some(entity) = entity_ident(&ty) {
-        if access != BindingAccess::Read || cardinality != BindingCardinality::Required {
-            return Err(syn::Error::new_spanned(
-                ty,
-                "`Entity` cannot be `mut` or `optional` in a query",
-            ));
-        }
-        Ok(QueryItemSpec::Entity(entity.clone()))
-    } else {
-        Ok(QueryItemSpec::Component {
-            ty: Box::new(ty),
-            access,
-            cardinality,
-        })
-    }
-}
-
-fn entity_ident(ty: &Type) -> Option<&Ident> {
-    let Type::Path(path) = ty else {
-        return None;
-    };
-    if path.qself.is_some() || path.path.leading_colon.is_some() || path.path.segments.len() != 1 {
-        return None;
-    }
-    let segment = path.path.segments.first()?;
-    matches!(segment.arguments, syn::PathArguments::None)
-        .then_some(&segment.ident)
-        .filter(|ident| *ident == "Entity")
-}
-
-fn reject_duplicate_filter(
-    filters: &[QueryFilterSpec],
-    kind: QueryFilterKind,
-    ty: &Type,
-) -> syn::Result<()> {
-    let key = ty.to_token_stream().to_string();
-    let Some(previous) = filters
-        .iter()
-        .find(|filter| filter.ty.to_token_stream().to_string() == key)
-    else {
-        return Ok(());
-    };
-
-    let message = if previous.kind == kind {
-        let keyword = match kind {
-            QueryFilterKind::With => "with",
-            QueryFilterKind::Without => "without",
-        };
-        format!("duplicate `{keyword}` filter for `{key}`")
-    } else {
-        format!("query component `{key}` cannot appear in both `with` and `without` filters")
-    };
-    Err(syn::Error::new_spanned(ty, message))
-}
-
-fn query_item_span(item: &QueryItemSpec) -> Span {
-    match item {
-        QueryItemSpec::Entity(entity) => entity.span(),
-        QueryItemSpec::Component { ty, .. } => ty.span(),
-    }
-}
-
-fn query_items_span(items: &[QueryItemSpec]) -> Span {
-    items
-        .first()
-        .map(query_item_span)
-        .unwrap_or_else(Span::call_site)
 }
 
 #[cfg(test)]

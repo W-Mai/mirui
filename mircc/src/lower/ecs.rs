@@ -236,7 +236,7 @@ impl FnCompiler<'_> {
                 };
                 for item in &query.items {
                     match item {
-                        QueryItemIr::Entity => meta.items.push(None),
+                        QueryItemIr::Entity(_) => meta.items.push(None),
                         QueryItemIr::Component {
                             ty,
                             mutable,
@@ -263,13 +263,13 @@ impl FnCompiler<'_> {
                         }
                     }
                 }
-                for ty in &query.with {
+                for ty in query.with_types() {
                     let comp = self.component_ref(ty)?;
                     if !meta.required.contains(&comp) {
                         meta.required.push(comp);
                     }
                 }
-                for ty in &query.without {
+                for ty in query.without_types() {
                     let comp = self.component_ref(ty)?;
                     if meta.required.contains(&comp) {
                         return Err(invalid("query excludes a required component"));

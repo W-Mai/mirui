@@ -1,6 +1,9 @@
 //! Normalized IR for `#[compose]` / `#[compose(export)]` functions and role parameters.
 
+use proc_macro2::Span;
+use quote::ToTokens;
 use syn::parse::{Parse, ParseStream};
+use syn::spanned::Spanned;
 use syn::{Block, FnArg, Ident, ItemFn, Pat, ReturnType, Token, Type};
 
 mod keyword {
@@ -13,7 +16,7 @@ pub const MAX_QUERY_ARITY: usize = 8;
 
 #[derive(Clone)]
 pub enum QueryItemIr {
-    Entity,
+    Entity(Ident),
     Component {
         ty: Box<Type>,
         mutable: bool,
@@ -21,145 +24,242 @@ pub enum QueryItemIr {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryFilterKind {
+    With,
+    Without,
+}
+
+#[derive(Clone)]
+pub struct QueryFilterIr {
+    pub kind: QueryFilterKind,
+    pub ty: Type,
+}
+
+/// Index into the matching query item or filter vector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryDriver {
+    Item(usize),
+    WithFilter(usize),
+}
+
 #[derive(Clone)]
 pub struct QueryIr {
     pub items: Vec<QueryItemIr>,
-    pub with: Vec<Type>,
-    pub without: Vec<Type>,
+    pub filters: Vec<QueryFilterIr>,
+    /// The first required component item, otherwise the first `with` filter.
+    pub driver: QueryDriver,
+}
+
+impl QueryIr {
+    pub fn with_types(&self) -> impl Iterator<Item = &Type> {
+        self.filters
+            .iter()
+            .filter(|f| f.kind == QueryFilterKind::With)
+            .map(|f| &f.ty)
+    }
+
+    pub fn without_types(&self) -> impl Iterator<Item = &Type> {
+        self.filters
+            .iter()
+            .filter(|f| f.kind == QueryFilterKind::Without)
+            .map(|f| &f.ty)
+    }
 }
 
 impl Parse for QueryIr {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        use quote::ToTokens;
-
         let mut items = Vec::new();
-        while !input.is_empty()
-            && !input.peek(Token![;])
-            && !input.peek(keyword::with)
-            && !input.peek(keyword::without)
-        {
-            let mut optional = input.parse::<Option<keyword::optional>>()?.is_some();
-            let mut mutable = input.parse::<Option<Token![mut]>>()?.is_some();
-            if optional && mutable {
-                return Err(input.error("use Option<&mut T> for optional mutable query items"));
+        let mut entity_seen = false;
+        while !input.is_empty() && !input.peek(Token![;]) {
+            let item = parse_query_item(input)?;
+            if items.len() == MAX_QUERY_ARITY {
+                return Err(syn::Error::new(
+                    query_item_span(&item),
+                    format!("`query!` supports at most {MAX_QUERY_ARITY} returned items"),
+                ));
             }
-            let mut ty: Type = input.parse()?;
-            if let Type::Path(path) = &ty
-                && let Some(segment) = path.path.segments.last()
-                && segment.ident == "Option"
-                && let syn::PathArguments::AngleBracketed(args) = &segment.arguments
-                && args.args.len() == 1
-                && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
-            {
-                if optional || mutable {
-                    return Err(input.error("put the access mode inside Option"));
+            if let QueryItemIr::Entity(entity) = &item {
+                if entity_seen {
+                    return Err(syn::Error::new(
+                        entity.span(),
+                        "`Entity` may appear at most once in a query",
+                    ));
                 }
-                optional = true;
-                ty = inner.clone();
+                entity_seen = true;
             }
-            let referenced = matches!(ty, Type::Reference(_));
-            if let Type::Reference(reference) = ty {
-                if mutable || reference.lifetime.is_some() {
-                    return Err(input.error("invalid query reference"));
-                }
-                mutable = reference.mutability.is_some();
-                ty = *reference.elem;
-            }
-            if matches!(&ty, Type::Path(path) if path.path.is_ident("Entity")) {
-                if mutable
-                    || optional
-                    || referenced
-                    || items.iter().any(|item| matches!(item, QueryItemIr::Entity))
-                {
-                    return Err(input.error("Entity must appear at most once as a bare query item"));
-                }
-                items.push(QueryItemIr::Entity);
-            } else {
-                items.push(QueryItemIr::Component {
-                    ty: Box::new(ty),
-                    mutable,
-                    optional,
-                });
-            }
-            if items.len() > MAX_QUERY_ARITY {
-                return Err(input.error("query has too many returned items"));
-            }
+            items.push(item);
+
             if input.is_empty() || input.peek(Token![;]) {
                 break;
             }
             input.parse::<Token![,]>()?;
         }
+
         if items.is_empty() {
-            return Err(input.error("query requires at least one returned item"));
+            return Err(input.error("`query!` requires at least one returned item"));
         }
-        input.parse::<Option<Token![;]>>()?;
-        let mut with = Vec::<Type>::new();
-        let mut without = Vec::<Type>::new();
+
+        let mut filters = Vec::new();
+        if input.peek(Token![;]) {
+            input.parse::<Token![;]>()?;
+        }
         while !input.is_empty() {
-            let required = if input.peek(keyword::with) {
-                input.parse::<keyword::with>()?;
-                true
+            let (kind, keyword_span) = if input.peek(keyword::with) {
+                let keyword = input.parse::<keyword::with>()?;
+                (QueryFilterKind::With, keyword.span)
+            } else if input.peek(keyword::without) {
+                let keyword = input.parse::<keyword::without>()?;
+                (QueryFilterKind::Without, keyword.span)
             } else {
-                input.parse::<keyword::without>()?;
-                false
+                return Err(syn::Error::new(
+                    input.span(),
+                    "unknown query filter; expected `with T;` or `without T;`",
+                ));
             };
-            let equals = input.parse::<Option<Token![=]>>()?.is_some();
-            let types = match input.parse::<Type>()? {
-                Type::Tuple(tuple) if equals => tuple.elems.into_iter().collect(),
-                Type::Paren(paren) if equals => vec![*paren.elem],
-                ty => vec![ty],
-            };
-            if types.is_empty() {
-                return Err(input.error("query filter requires at least one component"));
-            }
-            for ty in types {
-                if with.len() + without.len() == MAX_QUERY_ARITY {
-                    return Err(input.error("query has too many filters"));
-                }
-                let key = ty.to_token_stream().to_string();
-                if with
-                    .iter()
-                    .chain(&without)
-                    .any(|previous| previous.to_token_stream().to_string() == key)
-                {
-                    return Err(syn::Error::new_spanned(
-                        ty,
-                        "duplicate or conflicting query filter",
-                    ));
-                }
-                if required {
-                    with.push(ty);
-                } else {
-                    without.push(ty);
-                }
-            }
-            if equals {
-                if !input.is_empty() {
-                    input.parse::<Token![,]>()?;
-                }
-            } else {
-                input.parse::<Token![;]>()?;
-            }
-        }
-        if with.is_empty()
-            && !items.iter().any(|item| {
-                matches!(
-                    item,
-                    QueryItemIr::Component {
-                        optional: false,
-                        ..
-                    }
+            let ty = input.parse::<Type>().map_err(|error| {
+                syn::Error::new(
+                    error.span(),
+                    "query filters require a component type after `with` or `without`",
                 )
-            })
-        {
-            return Err(input.error("query needs a required component item or with filter"));
+            })?;
+            if filters.len() == MAX_QUERY_ARITY {
+                return Err(syn::Error::new(
+                    keyword_span,
+                    format!("`query!` supports at most {MAX_QUERY_ARITY} filters"),
+                ));
+            }
+            reject_duplicate_filter(&filters, kind, &ty)?;
+            filters.push(QueryFilterIr { kind, ty });
+            if !input.peek(Token![;]) {
+                return Err(input.error("query filters must end with `;`"));
+            }
+            input.parse::<Token![;]>()?;
         }
+
+        let driver = items
+            .iter()
+            .enumerate()
+            .find_map(|(index, item)| match item {
+                QueryItemIr::Component {
+                    optional: false, ..
+                } => Some(QueryDriver::Item(index)),
+                _ => None,
+            })
+            .or_else(|| {
+                filters
+                    .iter()
+                    .enumerate()
+                    .find_map(|(index, filter)| {
+                        (filter.kind == QueryFilterKind::With)
+                            .then_some(QueryDriver::WithFilter(index))
+                    })
+            })
+            .ok_or_else(|| {
+                syn::Error::new(
+                    query_items_span(&items),
+                    "`query!` needs a required component item or `with` filter to drive iteration; `Entity`, optional items, and `without` filters cannot drive a query",
+                )
+            })?;
         Ok(Self {
             items,
-            with,
-            without,
+            filters,
+            driver,
         })
     }
+}
+
+fn parse_query_item(input: ParseStream<'_>) -> syn::Result<QueryItemIr> {
+    let (mutable, optional) = if input.peek(keyword::optional) {
+        input.parse::<keyword::optional>()?;
+        if input.peek(Token![mut]) {
+            let mutable = input.parse::<Token![mut]>()?;
+            return Err(syn::Error::new(
+                mutable.span,
+                "optional mutable query items are not supported; use `optional T` or `mut T`",
+            ));
+        }
+        (false, true)
+    } else if input.peek(Token![mut]) {
+        let mutable = input.parse::<Token![mut]>()?;
+        if input.peek(keyword::optional) {
+            return Err(syn::Error::new(
+                mutable.span,
+                "optional mutable query items are not supported; use `optional T` or `mut T`",
+            ));
+        }
+        (true, false)
+    } else {
+        (false, false)
+    };
+    let ty = input.parse::<Type>()?;
+    if let Some(entity) = entity_ident(&ty) {
+        if mutable || optional {
+            return Err(syn::Error::new_spanned(
+                ty,
+                "`Entity` cannot be `mut` or `optional` in a query",
+            ));
+        }
+        Ok(QueryItemIr::Entity(entity.clone()))
+    } else {
+        Ok(QueryItemIr::Component {
+            ty: Box::new(ty),
+            mutable,
+            optional,
+        })
+    }
+}
+
+fn entity_ident(ty: &Type) -> Option<&Ident> {
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    if path.qself.is_some() || path.path.leading_colon.is_some() || path.path.segments.len() != 1 {
+        return None;
+    }
+    let segment = path.path.segments.first()?;
+    matches!(segment.arguments, syn::PathArguments::None)
+        .then_some(&segment.ident)
+        .filter(|ident| *ident == "Entity")
+}
+
+fn reject_duplicate_filter(
+    filters: &[QueryFilterIr],
+    kind: QueryFilterKind,
+    ty: &Type,
+) -> syn::Result<()> {
+    let key = ty.to_token_stream().to_string();
+    let Some(previous) = filters
+        .iter()
+        .find(|filter| filter.ty.to_token_stream().to_string() == key)
+    else {
+        return Ok(());
+    };
+
+    let message = if previous.kind == kind {
+        let keyword = match kind {
+            QueryFilterKind::With => "with",
+            QueryFilterKind::Without => "without",
+        };
+        format!("duplicate `{keyword}` filter for `{key}`")
+    } else {
+        format!("query component `{key}` cannot appear in both `with` and `without` filters")
+    };
+    Err(syn::Error::new_spanned(ty, message))
+}
+
+fn query_item_span(item: &QueryItemIr) -> Span {
+    match item {
+        QueryItemIr::Entity(entity) => entity.span(),
+        QueryItemIr::Component { ty, .. } => ty.span(),
+    }
+}
+
+fn query_items_span(items: &[QueryItemIr]) -> Span {
+    items
+        .first()
+        .map(query_item_span)
+        .unwrap_or_else(Span::call_site)
 }
 
 #[derive(Clone)]

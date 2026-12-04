@@ -49,11 +49,11 @@ fn panel() {
 }
 
 fn tick(
-    q: query!(Entity, mut Speed, &mut TransformState, Option<&mut UserState>, with = (Mark, HitTarget), without = Hidden),
+    q: query!(Entity, mut Speed, mut TransformState, optional UserState; with Mark; with HitTarget; without Hidden;),
     c: commands!(), dt: res!(DeltaTimeMs)
 ) -> u32 {
     for (e, mut speed, tr, opt) in &mut q {
-        if let Some(user) = opt { *user = UserState::Errored; }
+        if let Some(_user) = opt { c.insert(e, UserState::Errored); }
         speed.0 += Fixed::from_int(dt.0 as i32);
         tr.tx += Fixed::ONE;
         c.insert(e, Spin { speed: speed.0, active: true });
@@ -132,7 +132,7 @@ fn optional(focus: res!(optional FocusState)) -> bool {
     false
 }
 
-fn copy(e: Entity, src: Entity, amount: i32, q: query!(&Text), c: commands!()) {
+fn copy(e: Entity, src: Entity, amount: i32, q: query!(Text), c: commands!()) {
     if let Some(t) = q.get(src) {
         c.insert(e, Text::new(t.content));
     }
@@ -463,11 +463,11 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
 fn rejects_conflicting_and_read_only_access() {
     for (source, error) in [
         (
-            "fn bad(a: query!(mut Style), b: query!(&Style)) {}",
+            "fn bad(a: query!(mut Style), b: query!(Style)) {}",
             "conflicting query access",
         ),
         (
-            "fn bad(a: query!(&Style)) { for s in a.iter() { s.border_width = Fixed::ONE; } }",
+            "fn bad(a: query!(Style)) { for s in a.iter() { s.border_width = Fixed::ONE; } }",
             "immutable",
         ),
         (

@@ -815,7 +815,7 @@ fn heartbeat(state: model!(NearbyState)) {
 fn paint_nearby(
     state: model!(NearbyState),
     theme: res!(Theme),
-    rows: query!(mut Canvas, ComputedRect, with = SceneTag),
+    rows: query!(mut Canvas, ComputedRect; with SceneTag;),
 ) {
     let want = match state.launcher().palette() {
         PaletteKind::Forest => "forest",
@@ -1084,7 +1084,7 @@ fn orbit_tick(state: model!(OrbitState)) {
 fn paint_orbit(
     state: model!(OrbitState),
     theme: res!(Theme),
-    rows: query!(mut Canvas, ComputedRect, with = OrbitScope),
+    rows: query!(mut Canvas, ComputedRect; with OrbitScope;),
 ) {
     let a = Fixed::from_int(state.angle());
     let b = Fixed::from_int((state.angle() * 2 + 120) % 360);
@@ -1362,8 +1362,8 @@ struct FrostedPill;
 fn sync_glass(
     state: model!(GlassState),
     theme: res!(Theme),
-    cards: query!(mut WidgetTransform3D, with = TiltCard),
-    pills: query!(mut BackgroundBlur, with = FrostedPill),
+    cards: query!(mut WidgetTransform3D; with TiltCard;),
+    pills: query!(mut BackgroundBlur; with FrostedPill;),
 ) {
     let is_dark = theme.id() == "dark";
     if state.dark() != is_dark {
@@ -1542,7 +1542,7 @@ fn wave_tick(state: model!(WaveState)) {
 fn paint_wave(
     state: model!(WaveState),
     theme: res!(Theme),
-    rows: query!(mut Canvas, ComputedRect, with = WaveField),
+    rows: query!(mut Canvas, ComputedRect; with WaveField;),
 ) {
     let phase = state.phase();
     let count = state.count();
