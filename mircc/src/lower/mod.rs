@@ -587,24 +587,15 @@ impl Lowerer {
         }
         for (prefix, func) in &program.helper_fns {
             let short = func.sig.ident.to_string();
-            if let (Some((tp, _)), Some(module)) = (&self.typed, &self.typed_module) {
-                let full = if prefix.is_empty() {
-                    short.clone()
-                } else {
-                    format!("{prefix}::{short}")
-                };
-                let index = tp
-                    .fns
-                    .iter()
-                    .position(|f| !f.prelude && f.self_ty.is_none() && f.name == full)
-                    .and_then(|i| module.function_index(miril::thir::FnId(i as u32)));
-                let Some(index) = index else {
-                    return Err(CompileError::Unsupported {
-                        detail: format!("typed pipeline did not compile `{full}`"),
-                    });
-                };
+            let full = if prefix.is_empty() {
+                short.clone()
+            } else {
+                format!("{prefix}::{short}")
+            };
+            if let Some(entry) = self.typed_fn(&full, false, typed_base) {
+                // Without an entry role code cannot call it; typed code still can.
+                let Some(fn_idx) = entry else { continue };
                 let ret_ty = self.resolve_return_ty(&func.sig.output);
-                let fn_idx = typed_base + index;
                 let params = func
                     .sig
                     .inputs
@@ -619,11 +610,6 @@ impl Lowerer {
                 self.fns.entry(short).or_insert(FnMeta { fn_idx, ret_ty });
                 continue;
             }
-            let full = if prefix.is_empty() {
-                short.clone()
-            } else {
-                format!("{prefix}::{short}")
-            };
             let ret_ty = self.resolve_return_ty(&func.sig.output);
             let fn_idx = next_reserved_fn;
             next_reserved_fn =
@@ -673,7 +659,8 @@ impl Lowerer {
                 let ret_ty_name = return_type_short_name(&method.return_ty);
                 let ret_ty = self.resolve_expr_ty(&ret_ty_name);
                 let full_name = format!("{mname}::{method_name}");
-                if let Some(fn_idx) = self.typed_fn(&full_name, true, typed_base)? {
+                if let Some(entry) = self.typed_fn(&full_name, true, typed_base) {
+                    let Some(fn_idx) = entry else { continue };
                     let params = method
                         .params
                         .iter()
@@ -1254,7 +1241,14 @@ impl Lowerer {
         let Some((tp, apis)) = &self.typed else {
             return Ok(());
         };
-        let mut models = crate::codegen::Models::new();
+        let mut models = crate::codegen::Models {
+            enum_ids: self
+                .enums
+                .iter()
+                .map(|(name, meta)| (name.clone(), meta.type_id))
+                .collect(),
+            ..Default::default()
+        };
         for adt in tp.adts.iter().filter(|a| a.is_model) {
             let Some(meta) = self.models.get(&adt.name) else {
                 continue;
@@ -1269,7 +1263,7 @@ impl Lowerer {
                         .collect()
                 })
                 .unwrap_or_default();
-            models.insert(
+            models.models.insert(
                 adt.name.clone(),
                 crate::codegen::ModelSlots {
                     selector: meta.slot_index,
@@ -1290,7 +1284,8 @@ impl Lowerer {
             })
             .collect();
         for f in &mut module.functions {
-            if tp.func(f.source).model.is_some() && effects.contains(&f.name) {
+            let name = f.name.strip_suffix("#slots").unwrap_or(&f.name);
+            if tp.func(f.source).model.is_some() && effects.contains(name) {
                 f.flags |= FunctionFlags::EFFECT.0;
             }
         }
@@ -1316,23 +1311,19 @@ impl Lowerer {
         Ok(())
     }
 
-    /// Index of the typed function `name` (a model method when `method`),
-    /// `None` when the typed pipeline is not in use.
-    fn typed_fn(&self, name: &str, method: bool, base: u16) -> Result<Option<u16>, CompileError> {
+    /// The index role code calls for the typed function `name` (a model
+    /// method when `method`): `None` when the typed pipeline is not in use,
+    /// `Some(None)` when role code cannot call it.
+    fn typed_fn(&self, name: &str, method: bool, base: u16) -> Option<Option<u16>> {
         let (Some((tp, _)), Some(module)) = (&self.typed, &self.typed_module) else {
-            return Ok(None);
+            return None;
         };
         let index = tp
             .fns
             .iter()
             .position(|f| !f.prelude && f.model.is_some() == method && f.name == name)
-            .and_then(|i| module.function_index(miril::thir::FnId(i as u32)));
-        match index {
-            Some(index) => Ok(Some(base + index)),
-            None => Err(CompileError::Unsupported {
-                detail: format!("typed pipeline did not compile `{name}`"),
-            }),
-        }
+            .and_then(|i| module.role_entry(miril::thir::FnId(i as u32)));
+        Some(index.map(|i| base + i))
     }
 }
 

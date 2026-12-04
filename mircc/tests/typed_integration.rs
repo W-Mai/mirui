@@ -101,3 +101,91 @@ mod helpers {
         assert_eq!(dual.same_text("out"), "61");
     }
 }
+
+mod boxed_fields {
+    use super::{Compiler, Dual};
+
+    crate::dual_module!(module {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        pub enum Mode {
+            Off,
+            Level(i32),
+            Max,
+        }
+
+        fn next(mode: Mode) -> Mode {
+            match mode {
+                Mode::Off => Mode::Level(1),
+                Mode::Level(n) if n < 3 => Mode::Level(n + 1),
+                Mode::Level(_) => Mode::Max,
+                Mode::Max => Mode::Off,
+            }
+        }
+
+        #[model(export)]
+        pub struct P {
+            #[observe]
+            pub mode: Mode,
+            #[observe]
+            pub last: Option<i32>,
+            #[observe]
+            pub score: i32,
+        }
+
+        #[model]
+        impl P {
+            pub fn new() -> Self {
+                Self { mode: Mode::Off, last: None, score: 0 }
+            }
+            pub fn level(&self) -> Option<i32> {
+                match self.mode {
+                    Mode::Level(n) => Some(n),
+                    _ => None,
+                }
+            }
+            pub fn run(&mut self) {
+                self.mode = next(self.mode);
+                if let Some(n) = self.level() {
+                    self.last = Some(n * 10);
+                }
+                self.score = match (self.mode, self.last) {
+                    (Mode::Max, Some(v)) => v + 100,
+                    (_, Some(v)) => v,
+                    (_, None) => -1,
+                };
+            }
+        }
+
+        #[compose(export)]
+        pub fn panel(m: model!(P)) -> Entity {
+            ui! {
+                Column {
+                    Text (id: "out", capacity: 32, "{}", m.score())
+                    Text (id: "max", capacity: 32, "{}", m.mode() == Mode::Max)
+                    Button (id: "go", "go") on Tap { m.run(); }
+                }
+            }
+        }
+    });
+
+    #[test]
+    fn enum_and_option_fields_cross_into_role_code() {
+        let compiler = Compiler::new().with_new_pipeline();
+        let mut dual = Dual::with_compiler(
+            &compiler,
+            module::SOURCE,
+            "panel",
+            (160, 80),
+            |app, root| {
+                let model = app.add_model(module::P::new()).finish();
+                app.compose(root, module::panel(model));
+            },
+        );
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            dual.tap("go");
+            seen.push((dual.same_text("out"), dual.same_text("max")));
+        }
+        assert_eq!(seen[3], ("130".to_string(), "true".to_string()), "{seen:?}");
+    }
+}

@@ -59,6 +59,7 @@ impl FnCx<'_, '_> {
                 Loc::Ref { local: t, extra }
             }
             Place::Model { selector, field } => Loc::Model { selector, field },
+            p @ Place::Boxed { .. } => Loc::Local(self.unbox_field(p)?),
         })
     }
 

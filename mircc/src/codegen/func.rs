@@ -24,6 +24,14 @@ pub(super) enum Place {
     /// Field slots of a module model: `selector` as in `ModelLoadField`,
     /// `field` the schema index (one schema field per slot).
     Model { selector: u8, field: u16 },
+    /// A model field held in one role-lowering value
+    /// ([`super::boundary::Repr`] at index `repr`), `off` slots into it.
+    Boxed {
+        selector: u8,
+        field: u16,
+        repr: u16,
+        off: u16,
+    },
 }
 
 impl Place {
@@ -39,6 +47,17 @@ impl Place {
             Place::Model { selector, field } => Place::Model {
                 selector,
                 field: add(field)?,
+            },
+            Place::Boxed {
+                selector,
+                field,
+                repr,
+                off,
+            } => Place::Boxed {
+                selector,
+                field,
+                repr,
+                off: add(off)?,
             },
         })
     }
@@ -142,6 +161,63 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         flags: SCOPED_STRINGS,
         param_slots: u16::try_from(param_slots).map_err(|_| "too many parameter slots")?,
         ret_slots,
+        local_slots,
+        max_stack,
+        code: cx.code,
+    })
+}
+
+/// A function the role lowering calls with one `Val` per argument and
+/// result: it unpacks the arguments, calls `id`, and packs the result.
+pub(super) fn compile_role_entry(
+    m: &mut ModCx<'_>,
+    id: FnId,
+    params: &[super::boundary::Repr],
+    ret: &super::boundary::Repr,
+) -> R<CodegenFn> {
+    let def = m.program().func(id);
+    let name = def.name.clone();
+    let inner_ret = m.slots(&def.ret)?;
+    let outer_ret = u16::from(inner_ret > 0);
+    let arity = u16::try_from(params.len()).map_err(|_| "too many parameters")?;
+    let target = m.fn_index(id)?;
+    let mut cx = FnCx {
+        m,
+        code: Vec::new(),
+        depth: 0,
+        max_depth: 0,
+        local_off: Vec::new(),
+        next_local: u32::from(arity),
+        loops: Vec::new(),
+        reachable: true,
+        ret_slots: outer_ret,
+        locals_ty: Vec::new(),
+        model_self: None,
+    };
+    for (i, r) in params.iter().enumerate() {
+        cx.load_local(i as u16, 1)?;
+        cx.unbox(r)?;
+    }
+    let pushed = cx.depth;
+    cx.emit(
+        Inst::new(Op::CallN, 0, target),
+        pushed,
+        u32::from(inner_ret),
+    )?;
+    if inner_ret > 0 {
+        cx.boxed(ret)?;
+    }
+    cx.emit(Inst::op(Op::Ret), u32::from(outer_ret), 0)?;
+    let local_slots =
+        u16::try_from(cx.next_local).map_err(|_| "more than 65535 local slots".to_string())?;
+    let max_stack =
+        u16::try_from(cx.max_depth).map_err(|_| "operand stack too deep".to_string())?;
+    Ok(CodegenFn {
+        name,
+        source: id,
+        flags: SCOPED_STRINGS,
+        param_slots: arity,
+        ret_slots: outer_ret,
         local_slots,
         max_stack,
         code: cx.code,
@@ -323,6 +399,41 @@ impl FnCx<'_, '_> {
             Place::Model { selector, field } => {
                 self.emit(Inst::new(Op::ModelRef, selector, field), 0, 1)
             }
+            Place::Boxed { .. } => {
+                // Shared borrows read an unpacked copy.
+                let o = self.unbox_field(p)?;
+                self.emit(Inst::new(Op::LocalRef, 0, o), 0, 1)
+            }
+        }
+    }
+
+    /// Unpack a boxed model field into a temporary; the local offset of the
+    /// place inside it.
+    pub(super) fn unbox_field(&mut self, p: Place) -> R<u16> {
+        let Place::Boxed {
+            selector,
+            field,
+            repr,
+            off,
+        } = p
+        else {
+            return Err("not a boxed field".into());
+        };
+        let r = self.m.reprs[usize::from(repr)].clone();
+        self.emit(Inst::new(self.model_load_op(), selector, field), 0, 1)?;
+        let before = self.depth;
+        self.unbox(&r)?;
+        let n = u16::try_from(self.depth + 1 - before).map_err(|_| "field too large")?;
+        let t = self.alloc_temp(n)?;
+        self.store_local(t, n)?;
+        Ok(t + off)
+    }
+
+    fn model_load_op(&self) -> Op {
+        if self.model_self.is_some_and(|ms| ms.mutable) {
+            Op::ModelLoadFieldUntracked
+        } else {
+            Op::ModelLoadField
         }
     }
 
@@ -367,15 +478,15 @@ impl FnCx<'_, '_> {
                 self.emit(Inst::new(Op::RefLoad, n as u8, x), 1, u32::from(n))
             }
             Place::Model { selector, field } => {
-                let op = if self.model_self.is_some_and(|ms| ms.mutable) {
-                    Op::ModelLoadFieldUntracked
-                } else {
-                    Op::ModelLoadField
-                };
+                let op = self.model_load_op();
                 for j in 0..n {
                     self.emit(Inst::new(op, selector, field + j), 0, 1)?;
                 }
                 Ok(())
+            }
+            Place::Boxed { .. } => {
+                let o = self.unbox_field(p)?;
+                self.load_local(o, n)
             }
             Place::Ref(x) => {
                 let t = self.alloc_temp(1)?;
@@ -404,6 +515,21 @@ impl FnCx<'_, '_> {
                 }
                 Ok(())
             }
+            Place::Boxed {
+                selector,
+                field,
+                repr,
+                off,
+            } => {
+                if off != 0 {
+                    return Err(
+                        "a model field of this type is assigned as a whole, not in part".into(),
+                    );
+                }
+                let r = self.m.reprs[usize::from(repr)].clone();
+                self.boxed(&r)?;
+                self.emit(Inst::new(Op::ModelStoreField, selector, field), 1, 0)
+            }
             Place::Ref(x) => {
                 let c = u8_count(n)?;
                 self.emit(Inst::new(Op::RefStore, c, x), 1 + u32::from(n), 0)
@@ -420,7 +546,22 @@ impl FnCx<'_, '_> {
             let slots = self.m.model_slots(adt).ok_or("model without a schema")?;
             let selector = slots.selector;
             return match slots.fields.get(*i as usize).copied().flatten() {
-                Some(field) => Ok(Place::Model { selector, field }),
+                Some(field) => match self.m.repr(&e.ty) {
+                    Ok(super::boundary::Repr::Direct) | Err(_) => {
+                        Ok(Place::Model { selector, field })
+                    }
+                    Ok(r) => {
+                        let repr = u16::try_from(self.m.reprs.len())
+                            .map_err(|_| "too many boxed fields")?;
+                        self.m.reprs.push(r);
+                        Ok(Place::Boxed {
+                            selector,
+                            field,
+                            repr,
+                            off: 0,
+                        })
+                    }
+                },
                 None => Err(format!(
                     "field #{i} of model `{}` is an owned model, not a value",
                     self.m.adt_name(adt)

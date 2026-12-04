@@ -12,6 +12,7 @@
 //! slots (reference, length); `&str` is one slot holding a string handle;
 //! `Vec<T>` is one handle slot and its operations are `lang` intrinsics.
 
+mod boundary;
 mod func;
 pub mod intrinsics;
 pub mod ops;
@@ -50,6 +51,11 @@ pub enum ConstSlot {
     ConstRef(u16),
     /// Raw bits of a `mirui::Fixed`.
     Fixed(i32),
+    /// A unit enum value as the role lowering holds it.
+    Enum {
+        type_id: u16,
+        discriminant: u32,
+    },
 }
 
 /// A native callable the module imports; `NativeCall` operands index
@@ -93,6 +99,9 @@ pub struct CodegenModule {
     pub native_imports: Vec<NativeImport>,
     /// Function index per [`FnId`] (`None` = not reachable, not emitted).
     pub fn_index: Vec<Option<u16>>,
+    /// Function index role code calls per [`FnId`], with one `Val` per
+    /// argument and result (see [`generate_with_models`]).
+    pub role_entry: Vec<Option<u16>>,
 }
 
 pub const SCOPED_STRINGS: u16 = 1 << 8;
@@ -109,7 +118,7 @@ pub struct EmittedFn {
 
 /// Generate code for every function reachable from a non-prelude function.
 pub fn generate(program: &Program) -> Result<CodegenModule, Vec<String>> {
-    generate_with(Layout::new(program), &Models::new())
+    generate_with(Layout::new(program), &Models::default())
 }
 
 /// Where the role lowering keeps one `#[model]` struct.
@@ -122,16 +131,25 @@ pub struct ModelSlots {
     pub fields: Vec<Option<u16>>,
 }
 
-/// Model layouts by struct name. A method of a listed model takes no
-/// receiver slot and reads and writes the module model's fields.
-pub type Models = std::collections::BTreeMap<String, ModelSlots>;
+/// What the role lowering declares for the module the generated code joins.
+#[derive(Clone, Debug, Default)]
+pub struct Models {
+    /// Model layouts by struct name. A method of a listed model takes no
+    /// receiver slot and reads and writes the module model's fields.
+    pub models: std::collections::BTreeMap<String, ModelSlots>,
+    /// Enum type ids by enum name, for values held in role-lowering form.
+    pub enum_ids: std::collections::BTreeMap<String, u16>,
+}
 
 /// [`generate`] resolving named native types through `catalog`.
 pub fn generate_with_catalog(
     program: &Program,
     catalog: &dyn ApiCatalog,
 ) -> Result<CodegenModule, Vec<String>> {
-    generate_with(Layout::new(program).with_catalog(catalog), &Models::new())
+    generate_with(
+        Layout::new(program).with_catalog(catalog),
+        &Models::default(),
+    )
 }
 
 /// [`generate_with_catalog`] for a module whose `#[model]` structs the role
@@ -146,11 +164,13 @@ pub fn generate_with_models(
 
 fn generate_with(layout: Layout<'_>, models: &Models) -> Result<CodegenModule, Vec<String>> {
     let program = layout.program();
+    let enum_ids = models.enum_ids.clone();
+    let role_abi = !models.models.is_empty() || !enum_ids.is_empty();
     let models: HashMap<DefId, ModelSlots> = program
         .adts
         .iter()
         .filter(|a| a.is_model)
-        .filter_map(|a| Some((a.def, models.get(&a.name)?.clone())))
+        .filter_map(|a| Some((a.def, models.models.get(&a.name)?.clone())))
         .collect();
     let order = reachable_fns(program, &models);
     let mut fn_index = vec![None; program.fns.len()];
@@ -167,17 +187,27 @@ fn generate_with(layout: Layout<'_>, models: &Models) -> Result<CodegenModule, V
             ..CodegenModule::default()
         },
         models,
+        enum_ids,
+        reprs: Vec::new(),
         const_cache: HashMap::new(),
         data_cache: HashMap::new(),
         pool_cache: HashMap::new(),
         import_cache: HashMap::new(),
     };
     let mut errors = Vec::new();
-    for id in order {
+    for &id in &order {
         let def = program.func(id);
         match func::compile_fn(&mut cx, id) {
             Ok(f) => cx.module.functions.push(f),
             Err(e) => errors.push(format!("{}: {e}", def.name)),
+        }
+    }
+    if role_abi && errors.is_empty() {
+        cx.module.role_entry = cx.module.fn_index.clone();
+        for &id in &order {
+            if let Err(e) = add_role_entry(&mut cx, id) {
+                errors.push(format!("{}: {e}", program.func(id).name));
+            }
         }
     }
     if errors.is_empty() {
@@ -187,11 +217,51 @@ fn generate_with(layout: Layout<'_>, models: &Models) -> Result<CodegenModule, V
     }
 }
 
+/// Give `id` an entry with one `Val` per argument and result when role
+/// code can call it (a plain function or a model method) and its signature
+/// is not already in that form. Signatures role code cannot express keep
+/// no entry.
+fn add_role_entry(cx: &mut ModCx<'_>, id: FnId) -> Result<(), String> {
+    let def = cx.program().func(id);
+    let method = cx.model_receiver(def).is_some();
+    if def.prelude || !(method || def.model.is_none() && def.self_ty.is_none()) {
+        return Ok(());
+    }
+    let skip = usize::from(method);
+    let reprs: Result<Vec<boundary::Repr>, String> =
+        def.params[skip..].iter().map(|t| cx.repr(t)).collect();
+    let ret = if def.ret == Ty::Unit {
+        Ok(boundary::Repr::Direct)
+    } else {
+        cx.repr(&def.ret)
+    };
+    let (Ok(reprs), Ok(ret)) = (reprs, ret) else {
+        cx.module.role_entry[id.0 as usize] = None;
+        return Ok(());
+    };
+    if reprs.iter().all(|r| *r == boundary::Repr::Direct) && ret == boundary::Repr::Direct {
+        return Ok(());
+    }
+    let entry = func::compile_role_entry(cx, id, &reprs, &ret)?;
+    let inner = cx.fn_index(id)?;
+    let f = &mut cx.module.functions[usize::from(inner)];
+    f.name = format!("{}#slots", f.name);
+    let index =
+        u16::try_from(cx.module.functions.len()).map_err(|_| "more than 65535 functions")?;
+    cx.module.functions.push(entry);
+    cx.module.role_entry[id.0 as usize] = Some(index);
+    Ok(())
+}
+
 /// Module-wide state shared by all functions.
 pub(crate) struct ModCx<'p> {
     pub layout: Layout<'p>,
     pub module: CodegenModule,
     models: HashMap<DefId, ModelSlots>,
+    enum_ids: std::collections::BTreeMap<String, u16>,
+    /// Role-lowering representations of boxed model fields, by
+    /// [`func::Place::Boxed`] index.
+    pub(crate) reprs: Vec<boundary::Repr>,
     /// Const data offset of a `const` / `static` item.
     const_cache: HashMap<DefId, u16>,
     data_cache: HashMap<Vec<ConstSlot>, u16>,
@@ -206,6 +276,15 @@ impl<'p> ModCx<'p> {
 
     pub fn slots(&self, ty: &Ty) -> Result<u16, String> {
         self.layout.slots(ty)
+    }
+
+    pub(crate) fn enum_type_id(&self, name: &str) -> Option<u16> {
+        self.enum_ids.get(name).copied().or_else(|| {
+            self.enum_ids
+                .iter()
+                .find(|(k, _)| k.rsplit("::").next() == Some(name))
+                .map(|(_, v)| *v)
+        })
     }
 
     pub fn model_slots(&self, adt: DefId) -> Option<&ModelSlots> {
@@ -595,6 +674,12 @@ impl CodegenModule {
         self.fn_index.get(id.0 as usize).copied().flatten()
     }
 
+    /// The function role code calls for `id`; `None` when its signature has
+    /// no one-value form.
+    pub fn role_entry(&self, id: FnId) -> Option<u16> {
+        self.role_entry.get(id.0 as usize).copied().flatten()
+    }
+
     pub fn function(&self, name: &str) -> Option<&CodegenFn> {
         self.functions.iter().find(|f| f.name == name)
     }
@@ -614,6 +699,10 @@ impl CodegenModule {
             ConstSlot::FnRef(i) => format!("fn {i}"),
             ConstSlot::ConstRef(o) => format!("constref @{o}"),
             ConstSlot::Fixed(b) => format!("fixed {}", mirui::types::Fixed::from_bits(b).to_f32()),
+            ConstSlot::Enum {
+                type_id,
+                discriminant,
+            } => format!("enum {type_id}:{discriminant}"),
         }
     }
 
@@ -762,6 +851,10 @@ impl CodegenModule {
             ConstSlot::F32(b) => Val::f32(f32::from_bits(b)),
             ConstSlot::Word(w) => Val::word(w),
             ConstSlot::Fixed(b) => Val::fixed(mirui::types::Fixed::from_bits(b)),
+            ConstSlot::Enum {
+                type_id,
+                discriminant,
+            } => Val::enum_val(type_id, discriminant),
             ConstSlot::Str(i) => Val::const_str(strings[usize::from(i)]),
             ConstSlot::FnRef(i) => {
                 Val::fn_ref(fn_base.checked_add(i).ok_or("function index overflow")?)
