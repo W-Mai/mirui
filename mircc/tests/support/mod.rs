@@ -1,0 +1,64 @@
+//! Compile-and-mount helpers shared by the native-parity integration tests.
+
+#![allow(dead_code)]
+
+use std::rc::Rc;
+
+use mircc::Compiler;
+use mirui::app::App;
+use mirui::core::reactive::flush_signal_dirty;
+use mirui::ecs::{Entity, World};
+use mirui::input::event::gesture::GestureEvent;
+use mirui::surface::framebuf::FramebufSurface;
+use mirui::types::{Fixed, PhysicalRect};
+use mirui::ui::IdMap;
+use mirui::ui::widgets::Text;
+use mirvm::ModulePackage;
+use mirvm::runtime::{MirvmAppExt, VmRuntime};
+
+pub type Headless = App<FramebufSurface<fn(&[u8], PhysicalRect)>>;
+
+/// Compile `source`, mount its exported `panel` compose, and step once.
+pub fn mount(source: &str) -> Headless {
+    let out = Compiler::new().compile_str(source).expect("compile module");
+    let bytes: Rc<[u8]> = Rc::from(
+        ModulePackage::new(out.mrvm_bytes)
+            .encode_mirx()
+            .expect("package module"),
+    );
+    let module = mirvm::Module::from_mirx(bytes).expect("valid module");
+    let mut app = App::headless(240, 160);
+    let root = app.spawn_root().id();
+    let id = app.load_module(&module).expect("load module").id();
+    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).expect("mount panel");
+    app.step();
+    app
+}
+
+pub fn entity(world: &World, name: &str) -> Entity {
+    world.resource::<IdMap>().unwrap().get(name).unwrap()
+}
+
+pub fn text(world: &World, name: &str) -> String {
+    world
+        .get::<Text>(entity(world, name))
+        .expect("text widget")
+        .resolve(None)
+        .into_owned()
+}
+
+pub fn tap(app: &mut Headless, name: &str) {
+    let target = entity(&app.world, name);
+    mirui::__macro_support::dispatch_entity_gesture(
+        &mut app.world,
+        &GestureEvent::Tap {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+            target,
+        },
+        10,
+    )
+    .expect("dispatch tap");
+    mirui::__macro_support::flush_entity_events(&mut app.world).expect("flush events");
+    flush_signal_dirty(&mut app.world);
+}

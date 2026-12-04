@@ -447,7 +447,14 @@ fn spawn_stack(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
 
 fn spawn_scroll(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
     spawn_with_schema(world, parent, WidgetId::Scroll, |world, e| {
-        world.insert(e, ScrollConfig::default());
+        // The `ui!` default for `Scroll`; an explicit `ScrollConfig` attachment replaces it.
+        world.insert(
+            e,
+            ScrollConfig {
+                elastic: false,
+                ..Default::default()
+            },
+        );
         world.insert(e, ScrollOffset::default());
     })
 }
