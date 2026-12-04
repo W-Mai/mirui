@@ -64,6 +64,10 @@ struct ImplInfo {
     trait_def: Option<DefId>,
 }
 
+/// A function instance: the item, `Self` for trait default methods, and
+/// the types of its generic parameters.
+type InstanceKey = (DefId, Option<Ty>, Vec<Ty>);
+
 enum ConstState {
     InProgress,
     Done(Option<(Ty, ConstValue)>),
@@ -116,6 +120,7 @@ pub fn check_crate(
         adts_in_progress: BTreeSet::new(),
         instances: HashMap::new(),
         instance_keys: Vec::new(),
+        generic_scopes: Vec::new(),
         fns: Vec::new(),
         queue: VecDeque::new(),
         consts: HashMap::new(),
@@ -148,10 +153,15 @@ pub(crate) struct Cx<'a> {
     impls: Vec<ImplInfo>,
     adts: BTreeMap<DefId, Option<AdtDef>>,
     adts_in_progress: BTreeSet<DefId>,
-    instances: HashMap<(DefId, Option<Ty>), FnId>,
+    instances: HashMap<InstanceKey, FnId>,
     fns: Vec<Option<FnDef>>,
     queue: VecDeque<FnId>,
-    instance_keys: Vec<(DefId, Option<Ty>)>,
+    instance_keys: Vec<InstanceKey>,
+    /// Generic parameters in scope while lowering a signature or a body:
+    /// each name maps to its concrete type (a monomorphized instance) or to
+    /// an inference variable (a call site). Only the innermost scope is
+    /// visible.
+    generic_scopes: Vec<HashMap<String, Ty>>,
     consts: HashMap<DefId, ConstState>,
     const_defs: Vec<ConstDef>,
     pub macros: crate::hir::macros::MacroTable,
@@ -384,17 +394,8 @@ impl<'a> Cx<'a> {
                     Ty::Error
                 }
             },
+            // Lifetimes are annotations: borrows never outlive the callback.
             syn::Type::Reference(r) => {
-                if let Some(lt) = &r.lifetime
-                    && lt.ident != "static"
-                    && lt.ident != "_"
-                {
-                    self.error(
-                        codes::LIFETIMES,
-                        Span::of_node(file, lt),
-                        "named lifetimes are not supported in dynamic modules",
-                    );
-                }
                 let inner = self.lower_ty(module, self_ty, &r.elem, file, vars);
                 Ty::Ref(r.mutability.is_some(), Box::new(inner))
             }
@@ -524,16 +525,7 @@ impl<'a> Cx<'a> {
                     syn::GenericArgument::Type(t) => {
                         Some(self.lower_ty(module, self_ty, t, file, vars.as_deref_mut()))
                     }
-                    syn::GenericArgument::Lifetime(lt) => {
-                        if lt.ident != "static" && lt.ident != "_" {
-                            self.error(
-                                codes::LIFETIMES,
-                                Span::of_node(file, lt),
-                                "named lifetimes are not supported in dynamic modules",
-                            );
-                        }
-                        None
-                    }
+                    syn::GenericArgument::Lifetime(_) => None,
                     other => {
                         self.error(
                             codes::GENERICS,
@@ -570,6 +562,14 @@ impl<'a> Cx<'a> {
                     Ty::Error
                 }
             };
+        }
+        if segs.len() == 1
+            && let Some(t) = self
+                .generic_scopes
+                .last()
+                .and_then(|scope| scope.get(&segs[0]))
+        {
+            return t.clone();
         }
         let last = path.segments.last().expect("non-empty path");
         let args = self.generic_args(module, self_ty, last, file, vars);
@@ -911,7 +911,13 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// The signature of a non-generic function (generic parameters stay
+    /// unbound and are reported).
     pub(crate) fn fn_sig(&mut self, item: DefId, instance: Option<&Ty>) -> FnSig {
+        self.fn_sig_with(item, instance, &[])
+    }
+
+    fn fn_sig_inner(&mut self, item: DefId, instance: Option<&Ty>) -> FnSig {
         let def = self.krate.def(item);
         let ItemNode::Fn { sig, .. } = &def.node else {
             return FnSig {
@@ -991,6 +997,16 @@ impl<'a> Cx<'a> {
 
     /// Function instance id, queued for lowering on first request.
     pub(crate) fn instance(&mut self, item: DefId, self_ty: Option<Ty>) -> FnId {
+        self.instance_with(item, self_ty, Vec::new())
+    }
+
+    /// [`Self::instance`] of a generic function at concrete `args`.
+    pub(crate) fn instance_with(
+        &mut self,
+        item: DefId,
+        self_ty: Option<Ty>,
+        args: Vec<Ty>,
+    ) -> FnId {
         // Only trait default methods are instantiated per `Self`.
         let parent_is_trait = self
             .krate
@@ -998,7 +1014,7 @@ impl<'a> Cx<'a> {
             .parent
             .is_some_and(|p| self.krate.def(p).kind == DefKind::Trait);
         let key_ty = if parent_is_trait { self_ty } else { None };
-        let key = (item, key_ty);
+        let key = (item, key_ty, args);
         if let Some(&id) = self.instances.get(&key) {
             return id;
         }
@@ -1010,9 +1026,54 @@ impl<'a> Cx<'a> {
         id
     }
 
+    /// Names of the type parameters of a function.
+    pub(crate) fn generic_params(&self, item: DefId) -> Vec<String> {
+        match &self.krate.def(item).node {
+            ItemNode::Fn { sig, .. } => sig
+                .generics
+                .params
+                .iter()
+                .filter_map(|p| match p {
+                    syn::GenericParam::Type(t) => Some(t.ident.to_string()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Run `f` with the generic parameters of `item` bound to `args`.
+    pub(crate) fn with_generics<R>(
+        &mut self,
+        item: DefId,
+        args: &[Ty],
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let scope = self
+            .generic_params(item)
+            .into_iter()
+            .zip(args.iter().cloned())
+            .collect();
+        self.generic_scopes.push(scope);
+        let r = f(self);
+        self.generic_scopes.pop();
+        r
+    }
+
+    /// The signature of `item` with its generic parameters bound to `args`.
+    pub(crate) fn fn_sig_with(&mut self, item: DefId, instance: Option<&Ty>, args: &[Ty]) -> FnSig {
+        self.with_generics(item, args, |cx| cx.fn_sig_inner(item, instance))
+    }
+
     fn lower_fn_instance(&mut self, id: FnId) {
-        let (item, self_ty) = self.instance_keys[id.0 as usize].clone();
-        let sig = self.fn_sig(item, self_ty.as_ref());
+        let (item, self_ty, args) = self.instance_keys[id.0 as usize].clone();
+        self.with_generics(item, &args.clone(), |cx| {
+            cx.lower_fn_instance_inner(id, item, self_ty, &args)
+        });
+    }
+
+    fn lower_fn_instance_inner(&mut self, id: FnId, item: DefId, self_ty: Option<Ty>, args: &[Ty]) {
+        let sig = self.fn_sig_inner(item, self_ty.as_ref());
         let def = self.krate.def(item);
         let resolved_self = self.self_ty_of(item, self_ty.as_ref());
         let body = expr::lower_fn_body(self, item, resolved_self.clone(), &sig);
@@ -1020,10 +1081,14 @@ impl<'a> Cx<'a> {
             Ty::Adt(a) if self.krate.def(*a).attrs.model => Some(*a),
             _ => None,
         });
-        let name = match &resolved_self {
+        let mut name = match &resolved_self {
             Some(t) => format!("{}::{}", self.ty_name(t), def.name),
             None => self.krate.path_of(item),
         };
+        if !args.is_empty() {
+            let shown: Vec<String> = args.iter().map(|t| self.ty_name(t)).collect();
+            name = format!("{name}::<{}>", shown.join(", "));
+        }
         self.fns[id.0 as usize] = Some(FnDef {
             def: item,
             self_ty: resolved_self,
@@ -1072,7 +1137,10 @@ impl<'a> Cx<'a> {
                         );
                         continue;
                     }
-                    self.instance(id, None);
+                    // Generic functions are instantiated where they are used.
+                    if self.generic_params(id).is_empty() {
+                        self.instance(id, None);
+                    }
                 }
                 DefKind::Const | DefKind::Static => {
                     let parent_kind = def.parent.map(|p| self.krate.def(p).kind);
@@ -1112,7 +1180,11 @@ impl<'a> Cx<'a> {
                     ),
                 );
             }
-            if !provided && has_default && tdef.kind == DefKind::Fn {
+            if !provided
+                && has_default
+                && tdef.kind == DefKind::Fn
+                && self.generic_params(ti).is_empty()
+            {
                 // Instantiate default methods so their bodies are checked.
                 self.instance(ti, Some(info.self_ty.clone()));
             }

@@ -209,7 +209,20 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
             );
             return;
         }
-        visit::visit_signature(self, sig);
+        // Functions may be generic over types and lifetimes: the typed
+        // front end monomorphizes them.
+        if let Some(c) = sig.generics.const_params().next() {
+            self.deny(
+                c.span(),
+                "const generic parameter",
+                "const generic parameters are outside the dynamic subset",
+            );
+            return;
+        }
+        for input in &sig.inputs {
+            self.visit_fn_arg(input);
+        }
+        self.visit_return_type(&sig.output);
     }
 
     fn visit_expr_closure(&mut self, node: &'ast ExprClosure) {

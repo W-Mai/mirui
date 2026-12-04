@@ -161,7 +161,7 @@ impl FnCx<'_, '_> {
                 if let Some(item) = found
                     && self.cx.def(item).kind == crate::hir::DefKind::Fn
                 {
-                    return self.finish_method(cur, item, t.clone(), args, span);
+                    return self.finish_method(cur, item, t.clone(), args, turbofish, span);
                 }
                 // A model handle or owned child reads a field through its getter.
                 if let Ty::Adt(id) = &t
@@ -252,9 +252,16 @@ impl FnCx<'_, '_> {
         item: DefId,
         self_ty: Ty,
         args: &[&syn::Expr],
+        turbofish: Option<Vec<Ty>>,
         span: Span,
     ) -> Expr {
-        let sig = self.cx.fn_sig(item, Some(&self_ty));
+        let gargs: Vec<Ty> = self
+            .cx
+            .generic_params(item)
+            .iter()
+            .map(|_| self.vars.general())
+            .collect();
+        let sig = self.cx.fn_sig_with(item, Some(&self_ty), &gargs);
         let Some(kind) = sig.receiver else {
             self.error(
                 codes::NO_METHOD,
@@ -273,7 +280,7 @@ impl FnCx<'_, '_> {
             RecvKind::Ref => self.reborrow(recv, false),
             RecvKind::RefMut => self.reborrow(recv, true),
         };
-        self.call_fn(item, Some(self_ty), Some(recv), args, span)
+        self.call_fn_with(item, Some(self_ty), Some(recv), args, turbofish, span)
     }
 
     /// Call a catalog callable; `recv` is the receiver value (auto-ref'd here).

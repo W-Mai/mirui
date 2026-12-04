@@ -189,3 +189,69 @@ mod boxed_fields {
         assert_eq!(seen[3], ("130".to_string(), "true".to_string()), "{seen:?}");
     }
 }
+
+mod generics {
+    use super::{Compiler, Dual};
+
+    crate::dual_module!(module {
+        fn largest<T: PartialOrd + Copy>(xs: &[T]) -> T {
+            let mut best = xs[0];
+            for &x in xs {
+                if x > best {
+                    best = x;
+                }
+            }
+            best
+        }
+
+        fn label<'a>(on: bool, a: &'a str, b: &'a str) -> &'a str {
+            if on { a } else { b }
+        }
+
+        #[model(export)]
+        pub struct P {
+            #[observe]
+            pub v: i32,
+        }
+
+        #[model]
+        impl P {
+            pub fn new() -> Self {
+                Self { v: 0 }
+            }
+            pub fn run(&mut self) {
+                let w = largest(&[2u8, 7, 5]) as i32;
+                let s = label(self.v > 0, "yes", "no").len() as i32;
+                self.v = largest(&[self.v, w]) * 10 + s;
+            }
+        }
+
+        #[compose(export)]
+        pub fn panel(m: model!(P)) -> Entity {
+            ui! {
+                Column {
+                    Text (id: "out", capacity: 32, "{}", m.v())
+                    Button (id: "go", "go") on Tap { m.run(); }
+                }
+            }
+        }
+    });
+
+    #[test]
+    fn generic_helpers_are_monomorphized() {
+        let compiler = Compiler::new().with_new_pipeline();
+        let mut dual = Dual::with_compiler(
+            &compiler,
+            module::SOURCE,
+            "panel",
+            (160, 80),
+            |app, root| {
+                let model = app.add_model(module::P::new()).finish();
+                app.compose(root, module::panel(model));
+            },
+        );
+        dual.tap("go");
+        dual.tap("go");
+        assert_eq!(dual.same_text("out"), "723");
+    }
+}

@@ -354,36 +354,35 @@ impl Builder<'_> {
         id
     }
 
-    fn check_generics(&mut self, file: FileId, generics: &syn::Generics) -> bool {
+    /// Lifetime parameters are annotations and accepted everywhere; type
+    /// parameters are monomorphized on functions (`types`); the rest is
+    /// rejected.
+    fn check_generics(&mut self, file: FileId, generics: &syn::Generics, types: bool) -> bool {
         let mut ok = true;
         for param in &generics.params {
             let span = Span::of_node(file, param);
             match param {
-                syn::GenericParam::Lifetime(_) => {
-                    self.diags.error(
-                        codes::LIFETIMES,
-                        span,
-                        "lifetime parameters are not supported in dynamic modules",
-                    );
-                }
+                syn::GenericParam::Lifetime(_) => {}
+                syn::GenericParam::Type(_) if types => {}
                 syn::GenericParam::Type(t) => {
                     self.rejected_generics.insert(t.ident.to_string());
                     self.diags.error(
                         codes::GENERICS,
                         span,
-                        "generic parameters are not supported in dynamic modules",
+                        "generic types are not supported in dynamic modules yet",
                     );
+                    ok = false;
                 }
                 syn::GenericParam::Const(c) => {
                     self.rejected_generics.insert(c.ident.to_string());
                     self.diags.error(
                         codes::GENERICS,
                         span,
-                        "generic parameters are not supported in dynamic modules",
+                        "const generic parameters are not supported in dynamic modules yet",
                     );
+                    ok = false;
                 }
             }
-            ok = false;
         }
         ok
     }
@@ -480,7 +479,7 @@ impl Builder<'_> {
             }
             Item::Struct(s) => {
                 let model = has_attr(&s.attrs, "model");
-                let ok = self.check_generics(file, &s.generics);
+                let ok = self.check_generics(file, &s.generics, false);
                 derived.extend(derive::expand(
                     &s.attrs,
                     derive::Target::Struct(&s),
@@ -505,7 +504,7 @@ impl Builder<'_> {
                 let _ = (id, ok);
             }
             Item::Enum(e) => {
-                self.check_generics(file, &e.generics);
+                self.check_generics(file, &e.generics, false);
                 derived.extend(derive::expand(
                     &e.attrs,
                     derive::Target::Enum(&e),
@@ -636,7 +635,7 @@ impl Builder<'_> {
                 );
             }
             Item::Type(t) => {
-                self.check_generics(file, &t.generics);
+                self.check_generics(file, &t.generics, false);
                 self.add(
                     module,
                     module,
@@ -650,7 +649,7 @@ impl Builder<'_> {
                 );
             }
             Item::Trait(t) => {
-                self.check_generics(file, &t.generics);
+                self.check_generics(file, &t.generics, false);
                 if t.unsafety.is_some() {
                     self.diags
                         .error(codes::UNSAFE, span, "`unsafe trait` is not supported");
@@ -720,7 +719,7 @@ impl Builder<'_> {
                 }
             }
             Item::Impl(i) => {
-                self.check_generics(file, &i.generics);
+                self.check_generics(file, &i.generics, false);
                 if i.unsafety.is_some() {
                     self.diags
                         .error(codes::UNSAFE, span, "`unsafe impl` is not supported");
@@ -882,7 +881,7 @@ impl Builder<'_> {
 
     fn check_fn_sig(&mut self, file: FileId, sig: &syn::Signature) {
         let span = Span::of_node(file, &sig.ident);
-        self.check_generics(file, &sig.generics);
+        self.check_generics(file, &sig.generics, true);
         if sig.asyncness.is_some() {
             self.diags
                 .error(codes::ASYNC, span, "`async fn` is not supported");

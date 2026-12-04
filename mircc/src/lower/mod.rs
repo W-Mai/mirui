@@ -1332,14 +1332,38 @@ fn module_of(qualified: &str) -> &str {
 }
 
 pub fn lower_program(program: &ProgramIr) -> Result<LowerResult, CompileError> {
-    Lowerer::new(&[]).lower_program(program)
+    lower_program_with_extensions(program, &[])
 }
 
 pub fn lower_program_with_extensions(
     program: &ProgramIr,
     extensions: &[&'static ExtensionSchema],
 ) -> Result<LowerResult, CompileError> {
+    reject_generic_helpers(program)?;
     Lowerer::new(extensions).lower_program(program)
+}
+
+/// Generic functions and lifetime parameters need the typed pipeline,
+/// which monomorphizes them.
+fn reject_generic_helpers(program: &ProgramIr) -> Result<(), CompileError> {
+    use syn::spanned::Spanned;
+    for (prefix, f) in &program.helper_fns {
+        if f.sig.generics.params.is_empty() {
+            continue;
+        }
+        let start = f.sig.generics.params.span().start();
+        let file = if prefix.is_empty() {
+            program.files.first().cloned().unwrap_or_default()
+        } else {
+            format!("{}.rs", prefix.replace("::", "/"))
+        };
+        return Err(CompileError::Denylist {
+            file: format!("{file}:{}:{}", start.line, start.column + 1),
+            feature: "generic type parameter",
+            guidance: "generic functions are compiled by the typed pipeline (`--new-pipeline`)",
+        });
+    }
+    Ok(())
 }
 
 /// [`lower_program_with_extensions`] with plain functions and constants

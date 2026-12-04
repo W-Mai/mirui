@@ -42,9 +42,15 @@ pub(crate) struct FnCx<'c, 'a> {
     /// Immutable locals declared without an initialiser (`let a;`) and the
     /// loop depth of their declaration: assigned there, not in a loop.
     pub deferred: Vec<(LocalId, usize)>,
+    /// Calls of generic functions, instantiated once their type arguments
+    /// are inferred: callee `FnId(PENDING + i)` stands for entry `i`.
+    pub generic_calls: Vec<(DefId, Option<Ty>, Vec<Ty>)>,
     /// Integer literals to range-check after inference: (span, value, type).
     pub int_lits: Vec<(Span, i128, Ty)>,
 }
+
+/// First placeholder id of a generic call (see [`FnCx::generic_calls`]).
+const PENDING: u32 = 0xF000_0000;
 
 pub(crate) fn mk(kind: ExprKind, ty: Ty, span: Span) -> Expr {
     Expr { kind, ty, span }
@@ -184,6 +190,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             in_const: false,
             or_binds: Vec::new(),
             deferred: Vec::new(),
+            generic_calls: Vec::new(),
             int_lits: Vec::new(),
         }
     }
@@ -428,6 +435,45 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
     }
 
+    /// A placeholder for a generic call (see [`Self::generic_calls`]).
+    pub fn pending_instance(&mut self, item: DefId, self_ty: Option<Ty>, args: Vec<Ty>) -> FnId {
+        self.generic_calls.push((item, self_ty, args));
+        FnId(PENDING + self.generic_calls.len() as u32 - 1)
+    }
+
+    /// The instance a placeholder stands for, now that its type arguments
+    /// are known.
+    fn instantiate(
+        &mut self,
+        id: FnId,
+        span: Span,
+        reported: &mut std::collections::BTreeSet<Span>,
+    ) -> FnId {
+        if id.0 < PENDING {
+            return id;
+        }
+        let (item, self_ty, args) = self.generic_calls[(id.0 - PENDING) as usize].clone();
+        let mut unresolved = false;
+        let args: Vec<Ty> = args
+            .iter()
+            .map(|t| self.vars.resolve(t, &mut unresolved))
+            .collect();
+        if unresolved || args.iter().any(Ty::contains_error) {
+            if unresolved && reported.insert(span) {
+                self.cx.diags.push(Diagnostic::error(
+                    codes::TYPE_ANNOTATIONS_NEEDED,
+                    span,
+                    format!(
+                        "type annotations needed for the generic parameters of `{}`",
+                        self.cx.def(item).name
+                    ),
+                ));
+            }
+            return FnId(0);
+        }
+        self.cx.instance_with(item, self_ty, args)
+    }
+
     fn zonk_ty(
         &mut self,
         ty: &mut Ty,
@@ -506,6 +552,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 if let Callee::Indirect(f) = callee {
                     self.zonk_expr(f, reported);
                 }
+                if let Callee::Fn(id) = callee {
+                    *id = self.instantiate(*id, span, reported);
+                }
                 for a in args {
                     self.zonk_expr(a, reported);
                 }
@@ -561,11 +610,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     self.zonk_expr(&mut arm.body, reported);
                 }
             }
+            ExprKind::FnPtr(id) => *id = self.instantiate(*id, span, reported),
             ExprKind::Lit(_)
             | ExprKind::Local(_)
             | ExprKind::Const(_)
             | ExprKind::Static(_)
-            | ExprKind::FnPtr(_)
             | ExprKind::Continue(_)
             | ExprKind::Trap(_, None)
             | ExprKind::Error => {}
@@ -2960,11 +3009,18 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         None => err_expr(span),
                     },
                     DefKind::Fn => {
-                        let sig = self.cx.fn_sig(id, None);
-                        if self.in_const {
-                            // fn pointers in constants are supported as values.
-                        }
-                        let fid = self.cx.instance(id, None);
+                        let gargs: Vec<Ty> = self
+                            .cx
+                            .generic_params(id)
+                            .iter()
+                            .map(|_| self.vars.general())
+                            .collect();
+                        let sig = self.cx.fn_sig_with(id, None, &gargs);
+                        let fid = if gargs.is_empty() {
+                            self.cx.instance(id, None)
+                        } else {
+                            self.pending_instance(id, None, gargs)
+                        };
                         mk(
                             ExprKind::FnPtr(fid),
                             Ty::FnPtr(sig.params, Box::new(sig.ret)),
@@ -3455,7 +3511,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
             ValueTarget::Res(Res::Def(id)) => {
                 let def = self.cx.def(id);
                 match def.kind {
-                    DefKind::Fn => self.call_fn(id, None, None, args, span),
+                    DefKind::Fn => {
+                        let turbofish = self.turbofish(path);
+                        self.call_fn_with(id, None, None, args, turbofish, span)
+                    }
                     DefKind::Struct => self.tuple_ctor(Ty::Adt(id), 0, args, span),
                     DefKind::Variant => {
                         let ItemNode::Variant { index } = def.node else {
@@ -3589,6 +3648,22 @@ impl<'c, 'a> FnCx<'c, 'a> {
         )
     }
 
+    /// Explicit type arguments on the last segment of a path (`f::<T>`).
+    pub fn turbofish(&mut self, path: &syn::Path) -> Option<Vec<Ty>> {
+        let syn::PathArguments::AngleBracketed(a) = &path.segments.last()?.arguments else {
+            return None;
+        };
+        Some(
+            a.args
+                .iter()
+                .filter_map(|g| match g {
+                    syn::GenericArgument::Type(t) => Some(self.lower_ty(t)),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
     /// Call a module / prelude function with already-lowered receiver (if any).
     pub fn call_fn(
         &mut self,
@@ -3598,7 +3673,40 @@ impl<'c, 'a> FnCx<'c, 'a> {
         args: &[&syn::Expr],
         span: Span,
     ) -> Expr {
-        let sig = self.cx.fn_sig(item, self_ty.as_ref());
+        self.call_fn_with(item, self_ty, receiver, args, None, span)
+    }
+
+    /// [`Self::call_fn`] with explicit type arguments for a generic function.
+    pub fn call_fn_with(
+        &mut self,
+        item: DefId,
+        self_ty: Option<Ty>,
+        receiver: Option<Expr>,
+        args: &[&syn::Expr],
+        turbofish: Option<Vec<Ty>>,
+        span: Span,
+    ) -> Expr {
+        let generics = self.cx.generic_params(item);
+        let gargs: Vec<Ty> = match turbofish {
+            Some(given) if !generics.is_empty() => {
+                if given.len() != generics.len() {
+                    self.error(
+                        codes::GENERICS,
+                        span,
+                        format!(
+                            "`{}` takes {} type argument(s) but {} were supplied",
+                            self.cx.def(item).name,
+                            generics.len(),
+                            given.len()
+                        ),
+                    );
+                    return err_expr(span);
+                }
+                given
+            }
+            _ => generics.iter().map(|_| self.vars.general()).collect(),
+        };
+        let sig = self.cx.fn_sig_with(item, self_ty.as_ref(), &gargs);
         let given = args.len() + receiver.is_some() as usize;
         if sig.params.len() != given {
             self.error(
@@ -3646,6 +3754,8 @@ impl<'c, 'a> FnCx<'c, 'a> {
             } else {
                 format!("{owner}::{}", def.name)
             })
+        } else if !gargs.is_empty() {
+            Callee::Fn(self.pending_instance(item, self_ty, gargs))
         } else {
             Callee::Fn(self.cx.instance(item, self_ty))
         };
