@@ -215,7 +215,6 @@ impl Lowerer {
             |detail: String, span| Err(CompileError::Unsupported { detail }.at(span, module));
         let desc = widget.and_then(widget_by_id);
         let mut layout_keys = BTreeSet::new();
-        let mut single = BTreeSet::new();
         for (authored, _) in plan.authored() {
             reject_float_attr(authored, module)?;
             let name = authored.name.as_str();
@@ -229,11 +228,6 @@ impl Lowerer {
                 _ => &[],
             };
             if keys.iter().any(|key| !layout_keys.insert(*key)) {
-                return fail(format!("duplicate `{name}` attribute"), span);
-            }
-            if matches!(authored.class, Class::Paragraph | Class::ParagraphPart(_))
-                && !single.insert(name)
-            {
                 return fail(format!("duplicate `{name}` attribute"), span);
             }
             // A built-in widget without the storage or target declares no such

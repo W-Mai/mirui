@@ -1,0 +1,17 @@
+error: duplicate `id` attribute
+ --> tests/ui/duplicate_widget_attributes.rs:8:32
+  |
+8 |             View (id: "first", id: "second")
+  |                                ^^
+
+error: duplicate `paragraph` attribute
+ --> tests/ui/duplicate_widget_attributes.rs:9:58
+  |
+9 |             Text ("a", paragraph: ParagraphStyle::new(), paragraph: ParagraphStyle::label())
+  |                                                          ^^^^^^^^^
+
+error: duplicate `paragraph` attribute
+  --> tests/ui/duplicate_widget_attributes.rs:10:60
+   |
+10 |             Button ("a", paragraph: ParagraphStyle::new(), paragraph: ParagraphStyle::label())
+   |                                                            ^^^^^^^^^

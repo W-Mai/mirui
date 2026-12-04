@@ -360,6 +360,8 @@ fn authored<'a>(
     let mut entries = Vec::new();
     let mut properties = BTreeSet::new();
     let mut overrides = BTreeSet::new();
+    let mut single = BTreeSet::new();
+    let shows_text = desc.is_some_and(|desc| desc.default_paragraph().is_some());
     for attr in attrs {
         if attr.name.as_ref().is_some_and(|name| {
             name == "animate" || name == "enter" || name == "exit" || name == "container"
@@ -392,6 +394,13 @@ fn authored<'a>(
                 continue;
             }
         };
+        // `id` and a widget's paragraph are written once, in any binding form.
+        if (matches!(class, Class::Id) || (shows_text && name == "paragraph"))
+            && !single.insert(name.clone())
+        {
+            errors.push(duplicate_attribute(&name, span));
+            continue;
+        }
         match class {
             // These all become fields of the component value.
             Class::Field | Class::BoundField => {
@@ -410,10 +419,7 @@ fn authored<'a>(
             }
             Class::ParagraphPart(key) => {
                 if !overrides.insert(key.name()) {
-                    errors.push(syn::Error::new(
-                        span,
-                        format!("duplicate `{name}` attribute"),
-                    ));
+                    errors.push(duplicate_attribute(&name, span));
                     continue;
                 }
             }
@@ -458,6 +464,10 @@ fn authored<'a>(
         }));
     }
     entries
+}
+
+fn duplicate_attribute(name: &str, span: Span) -> syn::Error {
+    syn::Error::new(span, format!("duplicate `{name}` attribute"))
 }
 
 fn duplicate_property(name: &str, span: Span) -> syn::Error {
@@ -713,6 +723,17 @@ mod tests {
     fn rejected_attributes_have_no_entry() {
         for (widget, attrs, message) in [
             ("Custom", quote!(a: 1, a: 2), "duplicate component property"),
+            ("View", quote!(id: "a", id: "b"), "duplicate `id` attribute"),
+            (
+                "Text",
+                quote!(paragraph: a, paragraph: b),
+                "duplicate `paragraph` attribute",
+            ),
+            (
+                "Button",
+                quote!(paragraph: a, paragraph: ${ b }),
+                "duplicate `paragraph` attribute",
+            ),
             (
                 "Button",
                 quote!(overflow: a, overflow: b),

@@ -346,20 +346,13 @@ impl UiLowerer {
     /// module cannot name a widget with.
     fn check_widget_attrs(&mut self, widget: &str, attrs: &[DsAttr], has_handlers: bool) {
         let plan = crate::resolve::resolve(widget, attrs, has_handlers);
-        let mut seen_id = false;
         for (authored, span) in plan.authored() {
-            if authored.name != "id" {
-                continue;
-            }
-            if seen_id {
-                self.record_error(syn::Error::new(span, "duplicate `id` attribute"));
-            } else if authored.binding != Binding::Static {
+            if authored.name == "id" && authored.binding != Binding::Static {
                 self.record_error(syn::Error::new(
                     span,
                     "`id` does not support reactive `$` or responsive `@` binding",
                 ));
             }
-            seen_id = true;
         }
         if let Some(error) = plan.errors.into_iter().next() {
             self.record_error(error);

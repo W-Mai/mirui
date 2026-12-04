@@ -282,3 +282,20 @@ fn extension_widgets_keep_properties_named_like_widget_style_fields() {
         .compile_str(&module("Gauge (normal_color: 1, line_height: 2)"))
         .unwrap();
 }
+
+#[test]
+fn id_and_paragraph_are_written_once() {
+    for (body, diagnostic) in [
+        (r#"View (id: "a", id: "b")"#, "duplicate `id` attribute"),
+        (
+            r#"Text ("a", paragraph: ParagraphStyle::new(), paragraph: ParagraphStyle::label())"#,
+            "duplicate `paragraph` attribute",
+        ),
+        (
+            r#"Button ("a", paragraph: ParagraphStyle::new(), paragraph: ParagraphStyle::label())"#,
+            "duplicate `paragraph` attribute",
+        ),
+    ] {
+        rejected(&module(body), diagnostic);
+    }
+}
