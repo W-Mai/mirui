@@ -82,6 +82,7 @@ fn run_compile(args: &[String]) -> ExitCode {
     let mut no_bind = false;
     let mut module_name: Option<String> = None;
     let mut extensions: Vec<PathBuf> = Vec::new();
+    let mut new_pipeline = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -110,6 +111,9 @@ fn run_compile(args: &[String]) -> ExitCode {
             },
             "--no-bind" => {
                 no_bind = true;
+            }
+            "--new-pipeline" => {
+                new_pipeline = true;
             }
             "--name" => match take_flag_value(args, &mut i, flag) {
                 Ok(v) => module_name = Some(v.to_string()),
@@ -162,6 +166,9 @@ fn run_compile(args: &[String]) -> ExitCode {
     };
 
     let mut compiler = Compiler::new();
+    if new_pipeline {
+        compiler = compiler.with_new_pipeline();
+    }
     if let Some(name) = module_name {
         compiler = compiler.with_module_name(name);
     }
@@ -437,9 +444,18 @@ fn run_pack(args: &[String]) -> ExitCode {
 }
 
 fn run_check(args: &[String]) -> ExitCode {
+    let new_pipeline = args.iter().any(|a| a == "--new-pipeline");
+    let args: Vec<String> = args
+        .iter()
+        .filter(|a| *a != "--new-pipeline")
+        .cloned()
+        .collect();
     if args.len() != 1 || args[0].starts_with('-') {
         eprintln!("mircc check requires exactly one <input.rs>");
         return ExitCode::FAILURE;
+    }
+    if new_pipeline {
+        return run_check_new_pipeline(&args[0]);
     }
     match Compiler::new().check_file(&args[0]) {
         Ok(summary) => {
@@ -453,6 +469,29 @@ fn run_check(args: &[String]) -> ExitCode {
                 summary.mrvm_bytes_len,
             );
             ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `mircc check --new-pipeline`: every front-end diagnostic, then a summary.
+fn run_check_new_pipeline(path: &str) -> ExitCode {
+    match Compiler::new().check_new_pipeline_file(path) {
+        Ok(out) => {
+            if !out.diagnostics.is_empty() {
+                eprint!("{}", out.diagnostics.render(&out.sources));
+            }
+            match out.program {
+                Some(program) if !out.diagnostics.has_errors() => {
+                    let fns = program.fns.iter().filter(|f| !f.prelude).count();
+                    println!("ok: {path} ({fns} fns, {} consts)", program.consts.len());
+                    ExitCode::SUCCESS
+                }
+                _ => ExitCode::FAILURE,
+            }
         }
         Err(err) => {
             eprintln!("error: {err}");

@@ -1,0 +1,689 @@
+//! Code generation from the typed IR ([`miril::thir::Program`]) to slot-model
+//! MRVM functions.
+//!
+//! Stack-machine code: every expression pushes `slots(ty)` value slots (see
+//! [`crate::layout`]). Locals live at fixed slot offsets of the frame
+//! (parameters first, then the body's other locals in declaration order, then
+//! compiler temporaries). The output is structured ([`CodegenModule`]) so it
+//! can be inspected in tests ([`CodegenModule::disassemble`]) and registered in
+//! a [`ModuleBuilder`] ([`CodegenModule::emit_into`]).
+//!
+//! Value representation beyond contracts §1: `&[T]` / `&mut [T]` are two
+//! slots (reference, length); `&str` is one slot holding a string handle;
+//! `Vec<T>` is one handle slot and its operations are `lang` intrinsics.
+
+mod func;
+pub mod intrinsics;
+pub mod ops;
+mod pat;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use miril::hir::DefId;
+use miril::thir::{Callee, ConstValue, Expr, ExprKind, FnId, Program, Stmt, Ty};
+use mirui_schema::api::ApiCatalog;
+use mirvm::format::{FunctionFlags, FunctionSlots, ModuleBuilder};
+use mirvm::val::{RefRegion, Val};
+
+use crate::layout::Layout;
+use ops::{Inst, Op};
+
+/// One value slot of the constant pool or the constant data section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ConstSlot {
+    Unit,
+    Bool(bool),
+    I32(i32),
+    U32(u32),
+    /// IEEE bits of an `f32`.
+    F32(u32),
+    /// One 32-bit word of an `i64` / `u64` / `f64` (low word first).
+    Word(u32),
+    /// Constant string, index into [`CodegenModule::strings`].
+    Str(u16),
+    /// Function index in [`CodegenModule::functions`].
+    FnRef(u16),
+    /// Reference into the constant data section at this slot offset.
+    ConstRef(u16),
+    /// Raw bits of a `mirui::Fixed`.
+    Fixed(i32),
+}
+
+/// A native callable the module imports; `NativeCall` operands index
+/// [`CodegenModule::native_imports`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NativeImport {
+    pub namespace: String,
+    /// Description version and fingerprint the import was compiled against
+    /// (`0` for the code generator's own `lang` namespace).
+    pub version: u32,
+    pub fingerprint: u64,
+    pub local_id: u16,
+    pub param_slots: u16,
+    pub ret_slots: u16,
+}
+
+#[derive(Clone, Debug)]
+pub struct CodegenFn {
+    pub name: String,
+    /// The THIR function this was generated from.
+    pub source: FnId,
+    pub flags: u16,
+    pub param_slots: u16,
+    pub ret_slots: u16,
+    pub local_slots: u16,
+    pub max_stack: u16,
+    pub code: Vec<Inst>,
+}
+
+/// Generated functions and the tables their code refers to.
+///
+/// Operand spaces: `PushConst` indexes [`Self::consts`]; `ConstLoad` /
+/// `ConstRef` are offsets into [`Self::const_data`]; `CallN` / `PushFn` index
+/// [`Self::functions`]; `NativeCall` indexes [`Self::native_imports`].
+#[derive(Clone, Debug, Default)]
+pub struct CodegenModule {
+    pub functions: Vec<CodegenFn>,
+    pub consts: Vec<ConstSlot>,
+    pub strings: Vec<String>,
+    pub const_data: Vec<ConstSlot>,
+    pub native_imports: Vec<NativeImport>,
+    /// Function index per [`FnId`] (`None` = not reachable, not emitted).
+    pub fn_index: Vec<Option<u16>>,
+}
+
+pub const SCOPED_STRINGS: u16 = 1 << 8;
+
+/// Generate code for every function reachable from a non-prelude function.
+pub fn generate(program: &Program) -> Result<CodegenModule, Vec<String>> {
+    generate_with(Layout::new(program))
+}
+
+/// [`generate`] resolving named native types through `catalog`.
+pub fn generate_with_catalog(
+    program: &Program,
+    catalog: &dyn ApiCatalog,
+) -> Result<CodegenModule, Vec<String>> {
+    generate_with(Layout::new(program).with_catalog(catalog))
+}
+
+fn generate_with(layout: Layout<'_>) -> Result<CodegenModule, Vec<String>> {
+    let program = layout.program();
+    let order = reachable_fns(program);
+    let mut fn_index = vec![None; program.fns.len()];
+    for (i, id) in order.iter().enumerate() {
+        match u16::try_from(i) {
+            Ok(i) => fn_index[id.0 as usize] = Some(i),
+            Err(_) => return Err(vec!["more than 65535 functions".into()]),
+        }
+    }
+    let mut cx = ModCx {
+        layout,
+        module: CodegenModule {
+            fn_index,
+            ..CodegenModule::default()
+        },
+        const_cache: HashMap::new(),
+        data_cache: HashMap::new(),
+        pool_cache: HashMap::new(),
+        import_cache: HashMap::new(),
+    };
+    let mut errors = Vec::new();
+    for id in order {
+        let def = program.func(id);
+        match func::compile_fn(&mut cx, id) {
+            Ok(f) => cx.module.functions.push(f),
+            Err(e) => errors.push(format!("{}: {e}", def.name)),
+        }
+    }
+    if errors.is_empty() {
+        Ok(cx.module)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Module-wide state shared by all functions.
+pub(crate) struct ModCx<'p> {
+    pub layout: Layout<'p>,
+    pub module: CodegenModule,
+    /// Const data offset of a `const` / `static` item.
+    const_cache: HashMap<DefId, u16>,
+    data_cache: HashMap<Vec<ConstSlot>, u16>,
+    pool_cache: HashMap<ConstSlot, u16>,
+    import_cache: HashMap<NativeImport, u16>,
+}
+
+impl<'p> ModCx<'p> {
+    pub fn program(&self) -> &'p Program {
+        self.layout.program()
+    }
+
+    pub fn slots(&self, ty: &Ty) -> Result<u16, String> {
+        self.layout.slots(ty)
+    }
+
+    pub fn fn_index(&self, id: FnId) -> Result<u16, String> {
+        self.module
+            .fn_index
+            .get(id.0 as usize)
+            .copied()
+            .flatten()
+            .ok_or_else(|| format!("function #{} was not emitted", id.0))
+    }
+
+    pub fn intern_str(&mut self, s: &str) -> Result<u16, String> {
+        if let Some(i) = self.module.strings.iter().position(|x| x == s) {
+            return Ok(i as u16);
+        }
+        let i = u16::try_from(self.module.strings.len()).map_err(|_| "too many strings")?;
+        self.module.strings.push(s.to_string());
+        Ok(i)
+    }
+
+    pub fn pool(&mut self, slot: ConstSlot) -> Result<u16, String> {
+        if let Some(&i) = self.pool_cache.get(&slot) {
+            return Ok(i);
+        }
+        let i = u16::try_from(self.module.consts.len()).map_err(|_| "constant pool full")?;
+        self.module.consts.push(slot);
+        self.pool_cache.insert(slot, i);
+        Ok(i)
+    }
+
+    /// Append (or reuse) a run of constant data; returns its offset.
+    pub fn data(&mut self, slots: Vec<ConstSlot>) -> Result<u16, String> {
+        if let Some(&o) = self.data_cache.get(&slots) {
+            return Ok(o);
+        }
+        let o = u16::try_from(self.module.const_data.len())
+            .ok()
+            .filter(|o| usize::from(*o) + slots.len() <= usize::from(u16::MAX))
+            .ok_or("constant data section full")?;
+        self.module.const_data.extend_from_slice(&slots);
+        self.data_cache.insert(slots, o);
+        Ok(o)
+    }
+
+    pub fn import(
+        &mut self,
+        namespace: &str,
+        local_id: u16,
+        param_slots: u16,
+        ret_slots: u16,
+    ) -> Result<u16, String> {
+        let (version, fingerprint) = self
+            .layout
+            .catalog()
+            .and_then(|c| c.description(namespace))
+            .map_or((0, 0), |d| (d.version, d.fingerprint));
+        let key = NativeImport {
+            namespace: namespace.to_string(),
+            version,
+            fingerprint,
+            local_id,
+            param_slots,
+            ret_slots,
+        };
+        if let Some(&i) = self.import_cache.get(&key) {
+            return Ok(i);
+        }
+        let i = u16::try_from(self.module.native_imports.len()).map_err(|_| "too many imports")?;
+        self.module.native_imports.push(key.clone());
+        self.import_cache.insert(key, i);
+        Ok(i)
+    }
+
+    /// Const data offset of a `const` or `static` item's value.
+    pub fn item_data(&mut self, def: DefId) -> Result<u16, String> {
+        if let Some(&o) = self.const_cache.get(&def) {
+            return Ok(o);
+        }
+        let c = self
+            .program()
+            .konst(def)
+            .ok_or_else(|| format!("unknown constant #{}", def.0))?;
+        let slots = self.const_slots(&c.value, &c.ty)?;
+        let o = self.data(slots)?;
+        self.const_cache.insert(def, o);
+        Ok(o)
+    }
+
+    /// Slots of a constant value laid out as `ty`.
+    pub fn const_slots(&mut self, v: &ConstValue, ty: &Ty) -> Result<Vec<ConstSlot>, String> {
+        let mut out = Vec::new();
+        self.const_into(v, ty, &mut out)?;
+        Ok(out)
+    }
+
+    fn const_into(
+        &mut self,
+        v: &ConstValue,
+        ty: &Ty,
+        out: &mut Vec<ConstSlot>,
+    ) -> Result<(), String> {
+        let mismatch = || format!("constant {v:?} does not fit type `{ty}`");
+        match (v, ty) {
+            (ConstValue::Unit, _) if self.slots(ty)? == 0 => {}
+            (ConstValue::Bool(b), Ty::Bool) => out.push(ConstSlot::Bool(*b)),
+            (ConstValue::Char(c), Ty::Char) => out.push(ConstSlot::U32(*c as u32)),
+            (ConstValue::Int(i), Ty::Int(_)) => {
+                let kind = ops::num_kind(ty).ok_or_else(mismatch)?;
+                use ops::NumKind as K;
+                match kind {
+                    K::I64 | K::U64 => {
+                        let bits = *i as u64;
+                        out.push(ConstSlot::Word(bits as u32));
+                        out.push(ConstSlot::Word((bits >> 32) as u32));
+                    }
+                    K::I8 | K::I16 | K::I32 => out.push(ConstSlot::I32(*i as i32)),
+                    _ => out.push(ConstSlot::U32(*i as u32)),
+                }
+            }
+            (ConstValue::Float(f), Ty::Float(miril::thir::FloatTy::F32)) => {
+                out.push(ConstSlot::F32((*f as f32).to_bits()))
+            }
+            (ConstValue::Float(f), Ty::Float(miril::thir::FloatTy::F64)) => {
+                let bits = f.to_bits();
+                out.push(ConstSlot::Word(bits as u32));
+                out.push(ConstSlot::Word((bits >> 32) as u32));
+            }
+            (ConstValue::Int(i), Ty::Extern(_))
+                if ops::num_kind(ty) == Some(ops::NumKind::Fixed) =>
+            {
+                let v = i32::try_from(*i).map_err(|_| mismatch())?;
+                out.push(ConstSlot::Fixed(mirui::types::Fixed::from_int(v).to_bits()))
+            }
+            (ConstValue::Float(f), Ty::Extern(_))
+                if ops::num_kind(ty) == Some(ops::NumKind::Fixed) =>
+            {
+                out.push(ConstSlot::Fixed(
+                    mirui::types::Fixed::from_f32(*f as f32).to_bits(),
+                ))
+            }
+            (ConstValue::Str(s), Ty::String | Ty::Str) => {
+                out.push(ConstSlot::Str(self.intern_str(s)?))
+            }
+            (ConstValue::Str(s), Ty::Ref(_, inner)) if **inner == Ty::Str => {
+                out.push(ConstSlot::Str(self.intern_str(s)?))
+            }
+            (ConstValue::Tuple(vs), Ty::Tuple(ts)) if vs.len() == ts.len() => {
+                for (v, t) in vs.iter().zip(ts) {
+                    self.const_into(v, t, out)?;
+                }
+            }
+            (ConstValue::Array(vs), Ty::Array(t, n)) if vs.len() == *n as usize => {
+                for v in vs {
+                    self.const_into(v, t, out)?;
+                }
+            }
+            (ConstValue::Adt { variant, fields }, Ty::Adt(_)) => {
+                self.const_variant(ty, *variant, fields.iter().collect(), out)?
+            }
+            (ConstValue::Lang { variant, value }, Ty::Option(_) | Ty::Result(..)) => {
+                self.const_variant(ty, *variant, value.iter().map(|b| &**b).collect(), out)?
+            }
+            (ConstValue::Ref(inner), Ty::Ref(_, target)) => match (&**inner, &**target) {
+                (ConstValue::Str(s), Ty::Str) => out.push(ConstSlot::Str(self.intern_str(s)?)),
+                (ConstValue::Array(vs), Ty::Slice(elem)) => {
+                    let arr = Ty::Array(elem.clone(), vs.len() as u32);
+                    let slots = self.const_slots(inner, &arr)?;
+                    let o = self.data(slots)?;
+                    out.push(ConstSlot::ConstRef(o));
+                    out.push(ConstSlot::U32(vs.len() as u32));
+                }
+                (_, target) => {
+                    let slots = self.const_slots(inner, target)?;
+                    let o = self.data(slots)?;
+                    out.push(ConstSlot::ConstRef(o));
+                }
+            },
+            (ConstValue::FnPtr(id), Ty::FnPtr(..)) => {
+                out.push(ConstSlot::FnRef(self.fn_index(*id)?))
+            }
+            _ => return Err(mismatch()),
+        }
+        Ok(())
+    }
+
+    fn const_variant(
+        &mut self,
+        ty: &Ty,
+        variant: u32,
+        fields: Vec<&ConstValue>,
+        out: &mut Vec<ConstSlot>,
+    ) -> Result<(), String> {
+        let variants = self.layout.variants(ty)?;
+        let ftys = variants
+            .get(variant as usize)
+            .ok_or_else(|| format!("type `{ty}` has no variant {variant}"))?;
+        if ftys.len() != fields.len() {
+            return Err(format!("constant of `{ty}` has wrong field count"));
+        }
+        let start = out.len();
+        let is_enum = self.layout.is_enum(ty)?;
+        if is_enum {
+            out.push(ConstSlot::U32(variant));
+        }
+        for (v, t) in fields.into_iter().zip(ftys) {
+            self.const_into(v, t, out)?;
+        }
+        let total = usize::from(self.slots(ty)?);
+        while out.len() - start < total {
+            out.push(ConstSlot::Unit);
+        }
+        Ok(())
+    }
+}
+
+/// Functions reachable from the non-prelude functions, in `FnId` order.
+fn reachable_fns(program: &Program) -> Vec<FnId> {
+    let mut seen = vec![false; program.fns.len()];
+    let mut work: Vec<FnId> = program
+        .fn_ids()
+        .filter(|id| !program.func(*id).prelude)
+        .collect();
+    for id in &work {
+        seen[id.0 as usize] = true;
+    }
+    while let Some(id) = work.pop() {
+        let mut found = Vec::new();
+        walk_expr(&program.func(id).body.value, &mut |e| match &e.kind {
+            ExprKind::Call {
+                callee: Callee::Fn(f),
+                ..
+            }
+            | ExprKind::FnPtr(f) => found.push(*f),
+            ExprKind::Const(def) | ExprKind::Static(def) => {
+                if let Some(c) = program.konst(*def) {
+                    const_fn_ptrs(&c.value, &mut found);
+                }
+            }
+            _ => {}
+        });
+        for f in found {
+            if let Some(s) = seen.get_mut(f.0 as usize)
+                && !*s
+            {
+                *s = true;
+                work.push(f);
+            }
+        }
+    }
+    program.fn_ids().filter(|id| seen[id.0 as usize]).collect()
+}
+
+fn const_fn_ptrs(v: &ConstValue, out: &mut Vec<FnId>) {
+    match v {
+        ConstValue::FnPtr(f) => out.push(*f),
+        ConstValue::Tuple(vs) | ConstValue::Array(vs) => {
+            vs.iter().for_each(|v| const_fn_ptrs(v, out))
+        }
+        ConstValue::Adt { fields, .. } => fields.iter().for_each(|v| const_fn_ptrs(v, out)),
+        ConstValue::Lang { value: Some(v), .. } | ConstValue::Ref(v) => const_fn_ptrs(v, out),
+        _ => {}
+    }
+}
+
+/// Visit `e` and every expression nested in it (pre-order).
+pub(crate) fn walk_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+    f(e);
+    let mut go = |x: &Expr| walk_expr(x, f);
+    match &e.kind {
+        ExprKind::Lit(_)
+        | ExprKind::Local(_)
+        | ExprKind::Const(_)
+        | ExprKind::Static(_)
+        | ExprKind::FnPtr(_)
+        | ExprKind::Continue(_)
+        | ExprKind::Trap(..)
+        | ExprKind::Error => {}
+        ExprKind::Unary(_, a)
+        | ExprKind::Cast(a)
+        | ExprKind::Field(a, _)
+        | ExprKind::Deref(a)
+        | ExprKind::Ref(_, a)
+        | ExprKind::Unsize(a)
+        | ExprKind::Repeat(a, _)
+        | ExprKind::VariantIndex(a)
+        | ExprKind::Len(a) => go(a),
+        ExprKind::Binary(_, a, b)
+        | ExprKind::Logic(_, a, b)
+        | ExprKind::Assign(a, b)
+        | ExprKind::AssignOp(_, a, b)
+        | ExprKind::Index(a, b)
+        | ExprKind::VecRepeat(a, b) => {
+            go(a);
+            go(b);
+        }
+        ExprKind::Call { callee, args } => {
+            if let Callee::Indirect(c) = callee {
+                go(c);
+            }
+            args.iter().for_each(go);
+        }
+        ExprKind::SubSlice {
+            base, start, end, ..
+        } => {
+            go(base);
+            start.iter().for_each(|x| go(x));
+            end.iter().for_each(|x| go(x));
+        }
+        ExprKind::Adt { fields: xs, .. }
+        | ExprKind::Tuple(xs)
+        | ExprKind::Array(xs)
+        | ExprKind::VecLit(xs) => xs.iter().for_each(go),
+        ExprKind::LangVariant { value, .. } => value.iter().for_each(|x| go(x)),
+        ExprKind::Block(b) => {
+            for s in &b.stmts {
+                match s {
+                    Stmt::Let {
+                        init, otherwise, ..
+                    } => {
+                        init.iter().for_each(&mut go);
+                        otherwise.iter().for_each(|x| go(x));
+                    }
+                    Stmt::Expr(x) => go(x),
+                }
+            }
+            b.tail.iter().for_each(|x| go(x));
+        }
+        ExprKind::If {
+            cond,
+            then,
+            otherwise,
+        } => {
+            go(cond);
+            go(then);
+            otherwise.iter().for_each(|x| go(x));
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            go(scrutinee);
+            for a in arms {
+                a.guard.iter().for_each(&mut go);
+                go(&a.body);
+            }
+        }
+        ExprKind::Loop { body, .. } => go(body),
+        ExprKind::Break { value, .. } | ExprKind::Return(value) => value.iter().for_each(|x| go(x)),
+    }
+}
+
+impl CodegenModule {
+    /// Function index of a THIR function, if it was emitted.
+    pub fn function_index(&self, id: FnId) -> Option<u16> {
+        self.fn_index.get(id.0 as usize).copied().flatten()
+    }
+
+    pub fn function(&self, name: &str) -> Option<&CodegenFn> {
+        self.functions.iter().find(|f| f.name == name)
+    }
+
+    fn slot_text(&self, s: ConstSlot) -> String {
+        match s {
+            ConstSlot::Unit => "unit".into(),
+            ConstSlot::Bool(b) => format!("bool {b}"),
+            ConstSlot::I32(v) => format!("i32 {v}"),
+            ConstSlot::U32(v) => format!("u32 {v}"),
+            ConstSlot::F32(b) => format!("f32 {}", f32::from_bits(b)),
+            ConstSlot::Word(w) => format!("word {w:#x}"),
+            ConstSlot::Str(i) => format!(
+                "str {:?}",
+                self.strings.get(usize::from(i)).map_or("?", |s| s)
+            ),
+            ConstSlot::FnRef(i) => format!("fn {i}"),
+            ConstSlot::ConstRef(o) => format!("constref @{o}"),
+            ConstSlot::Fixed(b) => format!("fixed {}", mirui::types::Fixed::from_bits(b).to_f32()),
+        }
+    }
+
+    /// Readable listing of one function's code.
+    pub fn disassemble_fn(&self, f: &CodegenFn) -> String {
+        let mut s = String::new();
+        let _ = writeln!(
+            s,
+            "fn {} params={} rets={} locals={} stack={}",
+            f.name, f.param_slots, f.ret_slots, f.local_slots, f.max_stack
+        );
+        for (pc, inst) in f.code.iter().enumerate() {
+            let text = match inst.op {
+                Op::PushConst => format!(
+                    "PushConst {}",
+                    self.consts
+                        .get(usize::from(inst.imm))
+                        .map_or("?".into(), |c| self.slot_text(*c))
+                ),
+                Op::NativeCall => match self.native_imports.get(usize::from(inst.imm)) {
+                    Some(i) => format!(
+                        "NativeCall {}#{} ({} -> {})",
+                        i.namespace, i.local_id, i.param_slots, i.ret_slots
+                    ),
+                    None => ops::inst_text(*inst),
+                },
+                _ => ops::inst_text(*inst),
+            };
+            let _ = writeln!(s, "  {pc:04} {text}");
+        }
+        s
+    }
+
+    /// Readable listing of the whole module.
+    pub fn disassemble(&self) -> String {
+        let mut s = String::new();
+        for f in &self.functions {
+            s.push_str(&self.disassemble_fn(f));
+        }
+        if !self.const_data.is_empty() {
+            s.push_str("const_data:\n");
+            for (i, c) in self.const_data.iter().enumerate() {
+                let _ = writeln!(s, "  @{i} {}", self.slot_text(*c));
+            }
+        }
+        s
+    }
+
+    /// Register everything in `builder`. `fn_base` must be the number of
+    /// functions the builder already holds (function operands are shifted by
+    /// it); constant data, constant pool, string and import operands are
+    /// remapped to the builder's own tables.
+    pub fn emit_into(&self, builder: &mut ModuleBuilder, fn_base: u16) -> Result<(), String> {
+        let strings: Vec<u16> = self.strings.iter().map(|s| builder.add_str(s)).collect();
+        let fn_of = |i: u16| {
+            fn_base
+                .checked_add(i)
+                .ok_or_else(|| "function index overflow".to_string())
+        };
+        let data_base = if self.const_data.is_empty() {
+            0
+        } else {
+            // Offsets inside the section are relative; resolve after the base is known.
+            let probe = builder.add_const_data(&[]);
+            let vals = self
+                .const_data
+                .iter()
+                .map(|s| self.slot_val(*s, &strings, probe, fn_base))
+                .collect::<Result<Vec<_>, _>>()?;
+            let base = builder.add_const_data(&vals);
+            if base != probe {
+                return Err("constant data base moved".into());
+            }
+            base
+        };
+        let pool: Vec<u16> = self
+            .consts
+            .iter()
+            .map(|s| Ok(builder.add_const(self.slot_val(*s, &strings, data_base, fn_base)?)))
+            .collect::<Result<_, String>>()?;
+        let imports: Vec<u16> = self
+            .native_imports
+            .iter()
+            .map(|i| {
+                let dep = builder.add_native_dependency(&i.namespace, i.version, i.fingerprint);
+                builder.add_native_import(dep, i.local_id, i.param_slots, i.ret_slots)
+            })
+            .collect();
+        for (n, f) in self.functions.iter().enumerate() {
+            let mut code = f.code.clone();
+            for inst in &mut code {
+                match inst.op {
+                    Op::PushConst => inst.imm = pool[usize::from(inst.imm)],
+                    Op::ConstLoad | Op::ConstRef => {
+                        inst.imm = inst
+                            .imm
+                            .checked_add(data_base)
+                            .ok_or("constant data offset overflow")?
+                    }
+                    Op::CallN | Op::PushFn => inst.imm = fn_of(inst.imm)?,
+                    Op::NativeCall => inst.imm = imports[usize::from(inst.imm)],
+                    _ => {}
+                }
+            }
+            let idx = builder.add_function_slots(
+                &f.name,
+                FunctionFlags(f.flags),
+                FunctionSlots {
+                    param_slots: f.param_slots,
+                    ret_slots: f.ret_slots,
+                    local_slots: f.local_slots,
+                    max_stack: f.max_stack,
+                },
+                code,
+            );
+            if usize::from(idx) != usize::from(fn_base) + n {
+                return Err(format!(
+                    "builder assigned function index {idx}, expected {}",
+                    usize::from(fn_base) + n
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn slot_val(
+        &self,
+        s: ConstSlot,
+        strings: &[u16],
+        data_base: u16,
+        fn_base: u16,
+    ) -> Result<Val, String> {
+        Ok(match s {
+            ConstSlot::Unit => Val::UNIT,
+            ConstSlot::Bool(b) => Val::bool(b),
+            ConstSlot::I32(v) => Val::i32(v),
+            ConstSlot::U32(v) => Val::u32(v),
+            ConstSlot::F32(b) => Val::f32(f32::from_bits(b)),
+            ConstSlot::Word(w) => Val::word(w),
+            ConstSlot::Fixed(b) => Val::fixed(mirui::types::Fixed::from_bits(b)),
+            ConstSlot::Str(i) => Val::const_str(strings[usize::from(i)]),
+            ConstSlot::FnRef(i) => {
+                Val::fn_ref(fn_base.checked_add(i).ok_or("function index overflow")?)
+            }
+            ConstSlot::ConstRef(o) => {
+                Val::reference(RefRegion::Const, 0, u32::from(o) + u32::from(data_base))
+            }
+        })
+    }
+}

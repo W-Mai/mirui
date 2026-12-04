@@ -29,6 +29,11 @@ pub enum CompileError {
         detail: String,
     },
     Verify(VerifyError),
+    /// Front-end diagnostics, already rendered with file:line:col.
+    Diagnostics {
+        count: usize,
+        rendered: String,
+    },
 }
 
 impl fmt::Display for CompileError {
@@ -48,6 +53,7 @@ impl fmt::Display for CompileError {
             Self::UndefinedSymbol { name } => write!(f, "undefined symbol `{name}`"),
             Self::TypeMismatch { detail } => write!(f, "type mismatch: {detail}"),
             Self::Verify(err) => write!(f, "bytecode self-verification failed: {err:?}"),
+            Self::Diagnostics { rendered, .. } => f.write_str(rendered.trim_end()),
         }
     }
 }

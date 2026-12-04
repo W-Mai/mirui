@@ -1,0 +1,1266 @@
+//! Expression code generation for one function.
+
+use miril::thir::{
+    AdtKind, BinOp, Block, Callee, ConstValue, Expr, ExprKind, FnId, LabelId, Lit, LocalId,
+    LogicOp, Stmt, TrapKind, Ty, UnOp,
+};
+
+use super::intrinsics::{LANG_NAMESPACE, intrinsic_id};
+use super::ops::{self, ArithOp, CmpOp, Inst, NumKind, Op, UnaryOp, trap};
+use super::{CodegenFn, ConstSlot, ModCx, SCOPED_STRINGS};
+
+pub(super) type R<T = ()> = Result<T, String>;
+
+/// Where a place lives once its address computation has been emitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Place {
+    /// Frame local at this slot offset.
+    Local(u16),
+    /// Constant data at this slot offset (read-only).
+    Const(u16),
+    /// A reference value is on top of the stack; the place is at this extra
+    /// slot offset from it.
+    Ref(u16),
+}
+
+impl Place {
+    pub fn shift(self, k: u16) -> R<Place> {
+        let add = |o: u16| {
+            o.checked_add(k)
+                .ok_or_else(|| "slot offset overflow".to_string())
+        };
+        Ok(match self {
+            Place::Local(o) => Place::Local(add(o)?),
+            Place::Const(o) => Place::Const(add(o)?),
+            Place::Ref(o) => Place::Ref(add(o)?),
+        })
+    }
+}
+
+struct LoopCx {
+    label: LabelId,
+    start: u16,
+    depth: u32,
+    result: Option<(u16, u16)>,
+    breaks: Vec<usize>,
+}
+
+pub(super) struct FnCx<'m, 'p> {
+    pub m: &'m mut ModCx<'p>,
+    pub code: Vec<Inst>,
+    pub depth: u32,
+    max_depth: u32,
+    local_off: Vec<u16>,
+    next_local: u32,
+    loops: Vec<LoopCx>,
+    /// Whether the next emitted instruction can execute.
+    pub reachable: bool,
+    ret_slots: u16,
+    locals_ty: Vec<Ty>,
+}
+
+pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
+    let def = m.program().func(id);
+    let body = &def.body;
+    let mut local_off = vec![u16::MAX; body.locals.len()];
+    let mut next: u32 = 0;
+    let mut order: Vec<LocalId> = body.params.clone();
+    for i in 0..body.locals.len() as u32 {
+        if !body.params.contains(&LocalId(i)) {
+            order.push(LocalId(i));
+        }
+    }
+    let mut param_slots = 0u32;
+    for (n, l) in order.iter().enumerate() {
+        let decl = body
+            .locals
+            .get(l.0 as usize)
+            .ok_or_else(|| format!("unknown local #{}", l.0))?;
+        let s = u32::from(m.slots(&decl.ty)?);
+        local_off[l.0 as usize] =
+            u16::try_from(next).map_err(|_| "more than 65535 local slots".to_string())?;
+        next += s;
+        if n < body.params.len() {
+            param_slots += s;
+        }
+    }
+    let ret_slots = m.slots(&def.ret)?;
+    let mut cx = FnCx {
+        m,
+        code: Vec::new(),
+        depth: 0,
+        max_depth: 0,
+        local_off,
+        next_local: next,
+        loops: Vec::new(),
+        reachable: true,
+        ret_slots,
+        locals_ty: body.locals.iter().map(|l| l.ty.clone()).collect(),
+    };
+    cx.expr_n(&body.value, ret_slots)?;
+    if cx.reachable {
+        cx.emit(Inst::op(Op::Ret), u32::from(ret_slots), 0)?;
+    }
+    let local_slots =
+        u16::try_from(cx.next_local).map_err(|_| "more than 65535 local slots".to_string())?;
+    let max_stack =
+        u16::try_from(cx.max_depth).map_err(|_| "operand stack too deep".to_string())?;
+    Ok(CodegenFn {
+        name: def.name.clone(),
+        source: id,
+        flags: SCOPED_STRINGS,
+        param_slots: u16::try_from(param_slots).map_err(|_| "too many parameter slots")?,
+        ret_slots,
+        local_slots,
+        max_stack,
+        code: cx.code,
+    })
+}
+
+fn u8_count(n: u16) -> R<u8> {
+    u8::try_from(n).map_err(|_| format!("{n} slots exceed one instruction (255)"))
+}
+
+impl FnCx<'_, '_> {
+    // ---- emission primitives -------------------------------------------------
+
+    pub fn pc(&self) -> R<u16> {
+        u16::try_from(self.code.len()).map_err(|_| "function longer than 65535 instructions".into())
+    }
+
+    pub fn emit(&mut self, inst: Inst, pops: u32, pushes: u32) -> R {
+        if self.depth < pops {
+            if self.reachable {
+                return Err(format!(
+                    "operand stack underflow at {:?} (depth {}, pops {pops})",
+                    inst.op, self.depth
+                ));
+            }
+            self.depth = pops;
+        }
+        self.depth = self.depth - pops + pushes;
+        self.max_depth = self.max_depth.max(self.depth);
+        self.pc()?;
+        self.code.push(inst);
+        if matches!(inst.op, Op::Jump | Op::Ret | Op::Trap) {
+            self.reachable = false;
+        }
+        Ok(())
+    }
+
+    /// Emit a forward jump; returns its position for [`Self::patch_here`].
+    pub fn jump(&mut self, op: Op) -> R<usize> {
+        let at = self.code.len();
+        let pops = u32::from(op == Op::JumpIfFalse || op == Op::JumpIfTrue);
+        self.emit(Inst::new(op, 0, 0), pops, 0)?;
+        Ok(at)
+    }
+
+    /// Point the given jumps at the next instruction; it becomes reachable
+    /// when any of them was.
+    pub fn patch_here(&mut self, jumps: &[usize]) -> R {
+        let pc = self.pc()?;
+        for &j in jumps {
+            self.code[j].imm = pc;
+        }
+        if !jumps.is_empty() {
+            self.reachable = true;
+        }
+        Ok(())
+    }
+
+    pub fn alloc_temp(&mut self, slots: u16) -> R<u16> {
+        let o = u16::try_from(self.next_local).map_err(|_| "more than 65535 local slots")?;
+        self.next_local += u32::from(slots);
+        Ok(o)
+    }
+
+    pub fn local(&self, id: LocalId) -> R<(u16, &Ty)> {
+        match (
+            self.local_off.get(id.0 as usize),
+            self.locals_ty.get(id.0 as usize),
+        ) {
+            (Some(&o), Some(t)) => Ok((o, t)),
+            _ => Err(format!("unknown local #{}", id.0)),
+        }
+    }
+
+    pub fn slots(&self, ty: &Ty) -> R<u16> {
+        self.m.slots(ty)
+    }
+
+    pub fn push_small(&mut self, v: i16) -> R {
+        self.emit(Inst::new(Op::PushSmallI32, 0, v as u16), 0, 1)
+    }
+
+    pub fn push_u32(&mut self, v: u32) -> R {
+        self.push_slot(ConstSlot::U32(v))
+    }
+
+    pub fn push_slot(&mut self, s: ConstSlot) -> R {
+        match s {
+            ConstSlot::Unit => self.emit(Inst::op(Op::PushUnit), 0, 1),
+            ConstSlot::Bool(true) => self.emit(Inst::op(Op::PushTrue), 0, 1),
+            ConstSlot::Bool(false) => self.emit(Inst::op(Op::PushFalse), 0, 1),
+            ConstSlot::I32(v) if i16::try_from(v).is_ok() => self.push_small(v as i16),
+            ConstSlot::FnRef(i) => self.emit(Inst::new(Op::PushFn, 0, i), 0, 1),
+            ConstSlot::ConstRef(o) => self.emit(Inst::new(Op::ConstRef, 0, o), 0, 1),
+            other => {
+                let i = self.m.pool(other)?;
+                self.emit(Inst::new(Op::PushConst, 0, i), 0, 1)
+            }
+        }
+    }
+
+    /// Push constant slots: one slot inline, more through constant data.
+    pub fn push_slots(&mut self, slots: Vec<ConstSlot>) -> R {
+        match slots.len() {
+            0 => Ok(()),
+            1 => self.push_slot(slots[0]),
+            n => {
+                let n = u16::try_from(n).map_err(|_| "constant too large")?;
+                let o = self.m.data(slots)?;
+                self.const_load(o, n)
+            }
+        }
+    }
+
+    fn const_load(&mut self, mut o: u16, mut n: u16) -> R {
+        while n > 0 {
+            let c = n.min(255);
+            self.emit(Inst::new(Op::ConstLoad, c as u8, o), 0, u32::from(c))?;
+            o += c;
+            n -= c;
+        }
+        Ok(())
+    }
+
+    pub fn pop_slots(&mut self, mut n: u32) -> R {
+        while n > 0 {
+            let c = n.min(255);
+            self.emit(Inst::new(Op::PopSlots, c as u8, 0), c, 0)?;
+            n -= c;
+        }
+        Ok(())
+    }
+
+    pub fn load_local(&mut self, mut o: u16, mut n: u16) -> R {
+        while n > 0 {
+            let c = n.min(255);
+            self.emit(Inst::new(Op::LoadSlots, c as u8, o), 0, u32::from(c))?;
+            o += c;
+            n -= c;
+        }
+        Ok(())
+    }
+
+    pub fn store_local(&mut self, o: u16, n: u16) -> R {
+        // The highest slots are on top: store the last chunk first.
+        let mut rest = n;
+        while rest > 0 {
+            let c = if rest % 255 == 0 { 255 } else { rest % 255 };
+            rest -= c;
+            self.emit(
+                Inst::new(Op::StoreSlots, c as u8, o + rest),
+                u32::from(c),
+                0,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn trap(&mut self, code: u16) -> R {
+        self.emit(Inst::new(Op::Trap, 0, code), 0, 0)
+    }
+
+    // ---- places ----------------------------------------------------------------
+
+    /// Add `k` slots to the reference on top of the stack.
+    pub fn ref_add(&mut self, mut k: u16) -> R {
+        while k > 0 {
+            let step = k.min(255);
+            self.push_small(1)?;
+            self.emit(Inst::new(Op::IndexRef, step as u8, 2), 2, 1)?;
+            k -= step;
+        }
+        Ok(())
+    }
+
+    /// Turn a place into a reference value on the stack.
+    pub fn place_ref(&mut self, p: Place) -> R {
+        match p {
+            Place::Local(o) => self.emit(Inst::new(Op::LocalRef, 0, o), 0, 1),
+            Place::Const(o) => self.emit(Inst::new(Op::ConstRef, 0, o), 0, 1),
+            Place::Ref(k) => self.ref_add(k),
+        }
+    }
+
+    /// Load `n` slots at offset `k` of a place (consumes a `Place::Ref`).
+    pub fn load(&mut self, p: Place, n: u16, k: u16) -> R {
+        let p = p.shift(k)?;
+        match p {
+            Place::Local(o) => self.load_local(o, n),
+            Place::Const(o) => self.const_load(o, n),
+            Place::Ref(x) if n <= 255 => {
+                self.emit(Inst::new(Op::RefLoad, n as u8, x), 1, u32::from(n))
+            }
+            Place::Ref(x) => {
+                let t = self.alloc_temp(1)?;
+                self.store_local(t, 1)?;
+                let mut done = 0;
+                while done < n {
+                    let c = (n - done).min(255);
+                    self.load_local(t, 1)?;
+                    self.emit(Inst::new(Op::RefLoad, c as u8, x + done), 1, u32::from(c))?;
+                    done += c;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Store `n` slots from the top of the stack into a place (for a
+    /// `Place::Ref` the reference is below the value).
+    pub fn store(&mut self, p: Place, n: u16) -> R {
+        match p {
+            Place::Local(o) => self.store_local(o, n),
+            Place::Const(_) => Err("assignment to a constant or static place".into()),
+            Place::Ref(x) => {
+                let c = u8_count(n)?;
+                self.emit(Inst::new(Op::RefStore, c, x), 1 + u32::from(n), 0)
+            }
+        }
+    }
+
+    /// Emit the address computation of `e`. A non-place operand is evaluated
+    /// into a temporary.
+    pub fn place(&mut self, e: &Expr) -> R<Place> {
+        match &e.kind {
+            ExprKind::Local(id) => Ok(Place::Local(self.local(*id)?.0)),
+            ExprKind::Static(def) => Ok(Place::Const(self.m.item_data(*def)?)),
+            ExprKind::Field(base, i) => {
+                let (p, ty) = match &base.ty {
+                    Ty::Ref(_, inner) => {
+                        self.expr(base)?;
+                        (Place::Ref(0), (**inner).clone())
+                    }
+                    t => (self.place(base)?, t.clone()),
+                };
+                let off = self.m.layout.field_offset(&ty, 0, *i)?;
+                p.shift(off)
+            }
+            ExprKind::Index(base, idx) => self.index_place(base, idx),
+            ExprKind::Deref(inner) => match &inner.ty {
+                Ty::Ref(_, t) if !matches!(**t, Ty::Str | Ty::Slice(_)) => {
+                    self.expr(inner)?;
+                    Ok(Place::Ref(0))
+                }
+                t => Err(format!("dereference of `{t}` is not a sized place")),
+            },
+            _ => {
+                let n = self.slots(&e.ty)?;
+                self.expr_n(e, n)?;
+                let t = self.alloc_temp(n)?;
+                self.store_local(t, n)?;
+                Ok(Place::Local(t))
+            }
+        }
+    }
+
+    /// Push the (reference, length) pair of a slice operand: `base` of type
+    /// `[T]` (through `Deref`) or `&[T]`.
+    fn slice_parts(&mut self, base: &Expr) -> R<Option<Ty>> {
+        match (&base.kind, &base.ty) {
+            (ExprKind::Deref(inner), Ty::Slice(t)) => {
+                self.expr_n(inner, 2)?;
+                Ok(Some((**t).clone()))
+            }
+            (_, Ty::Ref(_, s)) => match &**s {
+                Ty::Slice(t) => {
+                    self.expr_n(base, 2)?;
+                    Ok(Some((**t).clone()))
+                }
+                _ => Ok(None),
+            },
+            _ => Ok(None),
+        }
+    }
+
+    fn elem_slots(&self, t: &Ty) -> R<u8> {
+        let e = self.slots(t)?;
+        if e == 0 {
+            return Err("indexing a sequence of zero-sized elements".into());
+        }
+        u8_count(e)
+    }
+
+    fn index_place(&mut self, base: &Expr, idx: &Expr) -> R<Place> {
+        let arr = match &base.ty {
+            Ty::Array(t, n) => Some((false, (**t).clone(), *n)),
+            Ty::Ref(_, inner) => match &**inner {
+                Ty::Array(t, n) => Some((true, (**t).clone(), *n)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((through_ref, t, n)) = arr {
+            let e = self.elem_slots(&t)?;
+            let base_place = if through_ref {
+                self.expr(base)?;
+                Place::Ref(0)
+            } else {
+                self.place(base)?
+            };
+            if let ExprKind::Lit(Lit::Int(i)) = idx.kind
+                && i >= 0
+                && i < i128::from(n)
+            {
+                return base_place.shift(u16::from(e) * i as u16);
+            }
+            self.place_ref(base_place)?;
+            self.expr_n(idx, 1)?;
+            let len = u16::try_from(n).map_err(|_| "array longer than 65535")?;
+            self.emit(Inst::new(Op::IndexRef, e, len), 2, 1)?;
+            return Ok(Place::Ref(0));
+        }
+        if let Some(t) = self.slice_parts(base)? {
+            let e = self.elem_slots(&t)?;
+            self.expr_n(idx, 1)?;
+            self.emit(Inst::new(Op::IndexRefDyn, e, 0), 3, 1)?;
+            return Ok(Place::Ref(0));
+        }
+        if matches!(base.ty.peel_refs(), Ty::Vec(_)) {
+            self.handle(base)?;
+            self.expr_n(idx, 1)?;
+            self.intrinsic("Vec::index_ref", 2, 1)?;
+            return Ok(Place::Ref(0));
+        }
+        Err(format!("cannot index a value of type `{}`", base.ty))
+    }
+
+    /// Push the one-slot handle of a `String` / `&str` / `Vec` operand,
+    /// loading through references.
+    pub fn handle(&mut self, e: &Expr) -> R {
+        if let (ExprKind::Deref(inner), Ty::Str) = (&e.kind, &e.ty) {
+            return self.expr_n(inner, 1);
+        }
+        self.expr(e)?;
+        let mut ty = &e.ty;
+        while let Ty::Ref(_, inner) = ty {
+            if **inner == Ty::Str {
+                break;
+            }
+            self.emit(Inst::new(Op::RefLoad, 1, 0), 1, 1)?;
+            ty = inner;
+        }
+        Ok(())
+    }
+
+    fn intrinsic(&mut self, name: &str, params: u16, rets: u16) -> R {
+        let id = intrinsic_id(name).ok_or_else(|| format!("unknown intrinsic `{name}`"))?;
+        let i = self.m.import(LANG_NAMESPACE, id, params, rets)?;
+        self.emit(
+            Inst::new(Op::NativeCall, 0, i),
+            u32::from(params),
+            u32::from(rets),
+        )
+    }
+
+    // ---- expressions -------------------------------------------------------
+
+    /// Evaluate `e` straight into the local slots starting at `off`.
+    /// Aggregate literals are written field by field so that large values
+    /// never sit on the operand stack as a whole. `e` must not read the
+    /// destination (used for fresh `let` bindings).
+    pub fn expr_into(&mut self, e: &Expr, off: u16) -> R {
+        let at = |base: u16, k: u16| {
+            base.checked_add(k)
+                .ok_or_else(|| "slot offset overflow".to_string())
+        };
+        match &e.kind {
+            ExprKind::Adt {
+                ty,
+                variant,
+                fields,
+            } => self.variant_into(ty, *variant, &fields.iter().collect::<Vec<_>>(), off),
+            ExprKind::LangVariant { variant, value } => {
+                let fields: Vec<&Expr> = value.iter().map(|b| &**b).collect();
+                self.variant_into(&e.ty, *variant, &fields, off)
+            }
+            ExprKind::Tuple(xs) | ExprKind::Array(xs) => {
+                let mut k = 0u16;
+                for x in xs {
+                    self.expr_into(x, at(off, k)?)?;
+                    k = at(k, self.slots(&x.ty)?)?;
+                }
+                Ok(())
+            }
+            ExprKind::Repeat(x, count) if *count > 0 => {
+                let n = self.slots(&x.ty)?;
+                self.expr_into(x, off)?;
+                for i in 1..*count {
+                    let i = u16::try_from(i).map_err(|_| "array too long")?;
+                    self.load_local(off, n)?;
+                    self.store_local(at(off, i.checked_mul(n).ok_or("array too long")?)?, n)?;
+                }
+                Ok(())
+            }
+            _ => {
+                let n = self.slots(&e.ty)?;
+                self.expr_n(e, n)?;
+                self.store_local(off, n)
+            }
+        }
+    }
+
+    fn variant_into(&mut self, ty: &Ty, variant: u32, fields: &[&Expr], off: u16) -> R {
+        if self.m.layout.is_enum(ty)? {
+            self.push_u32(variant)?;
+            self.store_local(off, 1)?;
+        }
+        for (i, f) in fields.iter().enumerate() {
+            let fo = self.m.layout.field_offset(ty, variant, i as u32)?;
+            let at = off
+                .checked_add(fo)
+                .ok_or_else(|| "slot offset overflow".to_string())?;
+            self.expr_into(f, at)?;
+        }
+        Ok(())
+    }
+
+    /// Compile `e`, which must leave `want` slots (diverging code is allowed
+    /// to leave anything).
+    pub fn expr_n(&mut self, e: &Expr, want: u16) -> R {
+        let d0 = self.depth;
+        self.expr(e)?;
+        let target = d0 + u32::from(want);
+        if self.depth != target {
+            if self.reachable {
+                return Err(format!(
+                    "expression of type `{}` left {} slots, expected {want}",
+                    e.ty,
+                    i64::from(self.depth) - i64::from(d0)
+                ));
+            }
+            self.depth = target;
+        }
+        Ok(())
+    }
+
+    /// Compile `e`, pushing `slots(e.ty)` slots.
+    pub fn expr(&mut self, e: &Expr) -> R {
+        self.expr_kind(e)?;
+        if e.ty == Ty::Never && self.reachable {
+            self.trap(trap::UNREACHABLE)?;
+        }
+        Ok(())
+    }
+
+    fn expr_kind(&mut self, e: &Expr) -> R {
+        match &e.kind {
+            ExprKind::Lit(l) => self.lit(l, &e.ty),
+            ExprKind::Local(_)
+            | ExprKind::Static(_)
+            | ExprKind::Field(..)
+            | ExprKind::Index(..) => {
+                let n = self.slots(&e.ty)?;
+                let p = self.place(e)?;
+                self.load(p, n, 0)
+            }
+            ExprKind::Deref(_) => {
+                let n = self.slots(&e.ty)?;
+                let p = self.place(e)?;
+                self.load(p, n, 0)
+            }
+            ExprKind::Const(def) => {
+                let c = self
+                    .m
+                    .program()
+                    .konst(*def)
+                    .ok_or_else(|| format!("unknown constant #{}", def.0))?;
+                let slots = self.m.const_slots(&c.value, &c.ty)?;
+                if slots.len() <= 1 {
+                    self.push_slots(slots)
+                } else {
+                    let n = u16::try_from(slots.len()).map_err(|_| "constant too large")?;
+                    let o = self.m.item_data(*def)?;
+                    self.const_load(o, n)
+                }
+            }
+            ExprKind::FnPtr(id) => {
+                let i = self.m.fn_index(*id)?;
+                self.emit(Inst::new(Op::PushFn, 0, i), 0, 1)
+            }
+            ExprKind::Unary(op, a) => self.unary(*op, a, &e.ty),
+            ExprKind::Binary(op, a, b) => self.binary(*op, a, b, &e.ty),
+            ExprKind::Logic(op, a, b) => self.logic(*op, a, b),
+            ExprKind::Assign(lhs, rhs) => {
+                let n = self.slots(&lhs.ty)?;
+                let p = self.place(lhs)?;
+                self.expr_n(rhs, n)?;
+                self.store(p, n)
+            }
+            ExprKind::AssignOp(op, lhs, rhs) => self.assign_op(*op, lhs, rhs),
+            ExprKind::Cast(a) => self.cast(a, &e.ty),
+            ExprKind::Call { callee, args } => self.call(callee, args, &e.ty),
+            ExprKind::SubSlice {
+                base,
+                start,
+                end,
+                inclusive,
+            } => self.sub_slice(base, start.as_deref(), end.as_deref(), *inclusive, &e.ty),
+            ExprKind::Ref(_, x) => self.reference(x),
+            ExprKind::Unsize(x) => match &x.ty {
+                Ty::Ref(_, inner) => match &**inner {
+                    Ty::Array(_, n) => {
+                        self.expr_n(x, 1)?;
+                        self.push_u32(*n)
+                    }
+                    t => Err(format!("unsizing `&{t}` is not supported")),
+                },
+                t => Err(format!("unsizing `{t}` is not supported")),
+            },
+            ExprKind::Adt {
+                ty,
+                variant,
+                fields,
+            } => {
+                let fields: Vec<&Expr> = fields.iter().collect();
+                self.variant(ty, *variant, &fields)
+            }
+            ExprKind::LangVariant { variant, value } => {
+                let fields: Vec<&Expr> = value.iter().map(|b| &**b).collect();
+                self.variant(&e.ty, *variant, &fields)
+            }
+            ExprKind::Tuple(xs) | ExprKind::Array(xs) => {
+                for x in xs {
+                    let n = self.slots(&x.ty)?;
+                    self.expr_n(x, n)?;
+                }
+                Ok(())
+            }
+            ExprKind::Repeat(x, count) => {
+                let n = self.slots(&x.ty)?;
+                self.expr_n(x, n)?;
+                if *count == 0 {
+                    return self.pop_slots(u32::from(n));
+                }
+                if n > 0 {
+                    let c = u8_count(n)?;
+                    for _ in 1..*count {
+                        self.emit(
+                            Inst::new(Op::DupSlots, c, 0),
+                            u32::from(n),
+                            2 * u32::from(n),
+                        )?;
+                    }
+                }
+                Ok(())
+            }
+            ExprKind::VecLit(xs) => {
+                self.intrinsic("Vec::new", 0, 1)?;
+                for x in xs {
+                    let n = self.slots(&x.ty)?;
+                    self.emit(Inst::new(Op::DupSlots, 1, 0), 1, 2)?;
+                    self.expr_n(x, n)?;
+                    self.intrinsic("vec::push_handle", 1 + n, 0)?;
+                }
+                Ok(())
+            }
+            ExprKind::VecRepeat(x, count) => {
+                let n = self.slots(&x.ty)?;
+                self.expr_n(x, n)?;
+                self.expr_n(count, 1)?;
+                self.intrinsic("vec::from_elem", n + 1, 1)
+            }
+            ExprKind::VariantIndex(x) => {
+                let p = self.place(x)?;
+                if self.m.layout.is_enum(&x.ty)? {
+                    self.load(p, 1, 0)
+                } else {
+                    if let Place::Ref(_) = p {
+                        self.pop_slots(1)?;
+                    }
+                    self.push_u32(0)
+                }
+            }
+            ExprKind::Len(x) => self.len(x),
+            ExprKind::Block(b) => self.block(b, &e.ty),
+            ExprKind::If {
+                cond,
+                then,
+                otherwise,
+            } => self.if_expr(cond, then, otherwise.as_deref(), &e.ty),
+            ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, &e.ty),
+            ExprKind::Loop { label, body } => self.loop_expr(*label, body, &e.ty),
+            ExprKind::Break { label, value } => {
+                let i = self.loop_index(*label)?;
+                if let Some(v) = value {
+                    let n = self.slots(&v.ty)?;
+                    self.expr_n(v, n)?;
+                    if let Some((t, rn)) = self.loops[i].result {
+                        self.store_local(t, rn)?;
+                    } else {
+                        self.pop_slots(u32::from(n))?;
+                    }
+                }
+                let extra = self.depth.saturating_sub(self.loops[i].depth);
+                self.pop_slots(extra)?;
+                let j = self.jump(Op::Jump)?;
+                self.loops[i].breaks.push(j);
+                Ok(())
+            }
+            ExprKind::Continue(label) => {
+                let i = self.loop_index(*label)?;
+                let extra = self.depth.saturating_sub(self.loops[i].depth);
+                self.pop_slots(extra)?;
+                let start = self.loops[i].start;
+                self.emit(Inst::new(Op::Jump, 0, start), 0, 0)
+            }
+            ExprKind::Return(v) => {
+                if let Some(v) = v {
+                    self.expr_n(v, self.ret_slots)?;
+                } else if self.ret_slots != 0 {
+                    return Err("`return` without value in a function returning a value".into());
+                }
+                self.emit(Inst::op(Op::Ret), u32::from(self.ret_slots), 0)
+            }
+            ExprKind::Trap(kind, _) => self.trap(match kind {
+                TrapKind::Panic | TrapKind::Expect => trap::PANIC,
+                TrapKind::UnwrapNone => trap::UNWRAP_NONE,
+                TrapKind::UnwrapErr => trap::UNWRAP_ERR,
+                TrapKind::AssertFailed => trap::ASSERT,
+                TrapKind::Unreachable => trap::UNREACHABLE,
+                TrapKind::Todo => trap::TODO,
+            }),
+            ExprKind::Error => Err("error expression reached code generation".into()),
+        }
+    }
+
+    fn lit(&mut self, l: &Lit, ty: &Ty) -> R {
+        let v = match l {
+            Lit::Bool(b) => ConstValue::Bool(*b),
+            Lit::Int(i) => ConstValue::Int(*i),
+            Lit::Float(f) => ConstValue::Float(*f),
+            Lit::Char(c) => ConstValue::Char(*c),
+            Lit::Str(s) => ConstValue::Str(s.clone()),
+            Lit::Unit => ConstValue::Unit,
+        };
+        if let (Lit::Int(i), Some(NumKind::I8 | NumKind::I16 | NumKind::I32)) =
+            (l, ops::num_kind(ty))
+            && let Ok(small) = i16::try_from(*i)
+        {
+            return self.push_small(small);
+        }
+        let slots = self.m.const_slots(&v, ty)?;
+        self.push_slots(slots)
+    }
+
+    fn kind_of(&self, ty: &Ty) -> R<NumKind> {
+        ops::num_kind(ty).ok_or_else(|| format!("`{ty}` is not a numeric type"))
+    }
+
+    fn unary(&mut self, op: UnOp, a: &Expr, ty: &Ty) -> R {
+        let n = self.slots(ty)?;
+        self.expr_n(a, n)?;
+        let n = u32::from(n);
+        match (op, ty) {
+            (UnOp::Not, Ty::Bool) => self.emit(Inst::op(Op::Not), 1, 1),
+            (UnOp::Not, _) => {
+                let k = self.kind_of(ty)?;
+                self.emit(ops::unary(UnaryOp::Not, k), n, n)
+            }
+            (UnOp::Neg, _) => {
+                let k = self.kind_of(ty)?;
+                self.emit(ops::unary(UnaryOp::Neg, k), n, n)
+            }
+        }
+    }
+
+    fn binary(&mut self, op: BinOp, a: &Expr, b: &Expr, ty: &Ty) -> R {
+        if op.is_comparison() {
+            return self.compare(op, a, b);
+        }
+        let k = self.kind_of(&a.ty)?;
+        let n = u32::from(k.slots());
+        self.expr_n(a, k.slots())?;
+        let aop = match op {
+            BinOp::Add => ArithOp::Add,
+            BinOp::Sub => ArithOp::Sub,
+            BinOp::Mul => ArithOp::Mul,
+            BinOp::Div => ArithOp::Div,
+            BinOp::Rem => ArithOp::Rem,
+            BinOp::BitAnd => ArithOp::And,
+            BinOp::BitOr => ArithOp::Or,
+            BinOp::BitXor => ArithOp::Xor,
+            BinOp::Shl => ArithOp::Shl,
+            BinOp::Shr => ArithOp::Shr,
+            _ => unreachable!("comparisons handled above"),
+        };
+        let rhs = if matches!(aop, ArithOp::Shl | ArithOp::Shr) {
+            let bk = self.kind_of(&b.ty)?;
+            self.expr_n(b, bk.slots())?;
+            if bk.slots() == 2 {
+                self.emit(ops::cast(bk, NumKind::U32), 2, 1)?;
+            }
+            1
+        } else {
+            self.expr_n(b, k.slots())?;
+            n
+        };
+        self.emit(ops::arith(aop, k), n + rhs, n)?;
+        if *ty == Ty::Bool {
+            // Bitwise ops on bools produce an integer; turn it back into a Bool.
+            self.push_small(0)?;
+            self.emit(ops::cmp(CmpOp::Ne, NumKind::U32), 2, 1)?;
+        }
+        Ok(())
+    }
+
+    fn compare(&mut self, op: BinOp, a: &Expr, b: &Expr) -> R {
+        let cop = match op {
+            BinOp::Eq => CmpOp::Eq,
+            BinOp::Ne => CmpOp::Ne,
+            BinOp::Lt => CmpOp::Lt,
+            BinOp::Le => CmpOp::Le,
+            BinOp::Gt => CmpOp::Gt,
+            _ => CmpOp::Ge,
+        };
+        if let Some(k) = ops::num_kind(&a.ty) {
+            self.expr_n(a, k.slots())?;
+            self.expr_n(b, k.slots())?;
+            return self.emit(ops::cmp(cop, k), 2 * u32::from(k.slots()), 1);
+        }
+        if is_string_like(&a.ty) && matches!(cop, CmpOp::Eq | CmpOp::Ne) {
+            self.handle(a)?;
+            self.handle(b)?;
+            self.emit(Inst::op(Op::StrEq), 2, 1)?;
+            if cop == CmpOp::Ne {
+                self.emit(Inst::op(Op::Not), 1, 1)?;
+            }
+            return Ok(());
+        }
+        if self.slots(&a.ty)? == 0 {
+            self.expr_n(a, 0)?;
+            self.expr_n(b, 0)?;
+            let eq = matches!(cop, CmpOp::Eq | CmpOp::Le | CmpOp::Ge);
+            return self.push_slot(ConstSlot::Bool(eq));
+        }
+        Err(format!(
+            "comparison `{}` on `{}` must be a trait call",
+            op.symbol(),
+            a.ty
+        ))
+    }
+
+    fn logic(&mut self, op: LogicOp, a: &Expr, b: &Expr) -> R {
+        self.expr_n(a, 1)?;
+        let short = self.jump(match op {
+            LogicOp::And => Op::JumpIfFalse,
+            LogicOp::Or => Op::JumpIfTrue,
+        })?;
+        self.expr_n(b, 1)?;
+        let end = self.jump(Op::Jump)?;
+        let d = self.depth;
+        self.patch_here(&[short])?;
+        self.depth = d - 1;
+        self.push_slot(ConstSlot::Bool(op == LogicOp::Or))?;
+        self.patch_here(&[end])
+    }
+
+    fn assign_op(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> R {
+        let k = self.kind_of(&lhs.ty)?;
+        let n = k.slots();
+        let p = self.place(lhs)?;
+        if let Place::Ref(_) = p {
+            self.emit(Inst::new(Op::DupSlots, 1, 0), 1, 2)?;
+        }
+        self.load(p, n, 0)?;
+        let aop = match op {
+            BinOp::Add => ArithOp::Add,
+            BinOp::Sub => ArithOp::Sub,
+            BinOp::Mul => ArithOp::Mul,
+            BinOp::Div => ArithOp::Div,
+            BinOp::Rem => ArithOp::Rem,
+            BinOp::BitAnd => ArithOp::And,
+            BinOp::BitOr => ArithOp::Or,
+            BinOp::BitXor => ArithOp::Xor,
+            BinOp::Shl => ArithOp::Shl,
+            BinOp::Shr => ArithOp::Shr,
+            other => return Err(format!("`{}=` is not an operator", other.symbol())),
+        };
+        let rhs_slots = if matches!(aop, ArithOp::Shl | ArithOp::Shr) {
+            let bk = self.kind_of(&rhs.ty)?;
+            self.expr_n(rhs, bk.slots())?;
+            if bk.slots() == 2 {
+                self.emit(ops::cast(bk, NumKind::U32), 2, 1)?;
+            }
+            1
+        } else {
+            self.expr_n(rhs, n)?;
+            u32::from(n)
+        };
+        self.emit(ops::arith(aop, k), u32::from(n) + rhs_slots, u32::from(n))?;
+        if lhs.ty == Ty::Bool {
+            self.push_small(0)?;
+            self.emit(ops::cmp(CmpOp::Ne, NumKind::U32), 2, 1)?;
+        }
+        self.store(p, n)
+    }
+
+    fn cast(&mut self, a: &Expr, to_ty: &Ty) -> R {
+        let to = self.kind_of(to_ty)?;
+        if let Ty::Adt(def) = &a.ty {
+            let adt = self
+                .m
+                .program()
+                .adt(*def)
+                .ok_or_else(|| format!("unknown ADT #{}", def.0))?;
+            if adt.kind != AdtKind::Enum {
+                return Err(format!("cannot cast struct `{}`", adt.name));
+            }
+            let discs: Vec<i128> = adt.variants.iter().map(|v| v.discriminant).collect();
+            let p = self.place(a)?;
+            self.load(p, 1, 0)?;
+            if discs.iter().enumerate().all(|(i, d)| *d == i as i128) {
+                if to != NumKind::U32 {
+                    self.emit(ops::cast(NumKind::U32, to), 1, u32::from(to.slots()))?;
+                }
+                return Ok(());
+            }
+            let wide = discs.iter().any(|d| i32::try_from(*d).is_err());
+            let (kind, table): (NumKind, Vec<ConstSlot>) = if wide {
+                (
+                    NumKind::I64,
+                    discs
+                        .iter()
+                        .flat_map(|d| {
+                            let b = *d as u64;
+                            [ConstSlot::Word(b as u32), ConstSlot::Word((b >> 32) as u32)]
+                        })
+                        .collect(),
+                )
+            } else {
+                (
+                    NumKind::I32,
+                    discs.iter().map(|d| ConstSlot::I32(*d as i32)).collect(),
+                )
+            };
+            let o = self.m.data(table)?;
+            let tag = self.alloc_temp(1)?;
+            self.store_local(tag, 1)?;
+            self.emit(Inst::new(Op::ConstRef, 0, o), 0, 1)?;
+            self.load_local(tag, 1)?;
+            let len = u16::try_from(discs.len()).map_err(|_| "too many variants")?;
+            self.emit(Inst::new(Op::IndexRef, kind.slots() as u8, len), 2, 1)?;
+            let ks = kind.slots();
+            self.emit(Inst::new(Op::RefLoad, ks as u8, 0), 1, u32::from(ks))?;
+            if kind != to {
+                self.emit(ops::cast(kind, to), u32::from(ks), u32::from(to.slots()))?;
+            }
+            return Ok(());
+        }
+        let from = self.kind_of(&a.ty)?;
+        self.expr_n(a, from.slots())?;
+        if from != to {
+            self.emit(
+                ops::cast(from, to),
+                u32::from(from.slots()),
+                u32::from(to.slots()),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn call(&mut self, callee: &Callee, args: &[Expr], ret: &Ty) -> R {
+        let rets = self.slots(ret)?;
+        if let Callee::Indirect(f) = callee {
+            self.expr_n(f, 1)?;
+        }
+        let mut params = 0u32;
+        for a in args {
+            let n = self.slots(&a.ty)?;
+            self.expr_n(a, n)?;
+            params += u32::from(n);
+        }
+        let p16 = u16::try_from(params).map_err(|_| "too many argument slots")?;
+        match callee {
+            Callee::Fn(id) => {
+                let i = self.m.fn_index(*id)?;
+                let def = self.m.program().func(*id);
+                let mut want = 0u32;
+                for t in &def.params {
+                    want += u32::from(self.slots(t)?);
+                }
+                if want != params {
+                    return Err(format!(
+                        "call to `{}` passes {params} slots, expected {want}",
+                        def.name
+                    ));
+                }
+                self.emit(Inst::new(Op::CallN, 0, i), params, u32::from(rets))
+            }
+            Callee::Native { namespace, id, .. } => {
+                let i = self.m.import(namespace, *id, p16, rets)?;
+                self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(rets))
+            }
+            Callee::Intrinsic(name) => self.intrinsic(name, p16, rets),
+            Callee::Indirect(_) => {
+                let p = u8_count(p16)?;
+                self.emit(
+                    Inst::new(Op::CallIndirect, p, rets),
+                    params + 1,
+                    u32::from(rets),
+                )
+            }
+        }
+    }
+
+    fn reference(&mut self, x: &Expr) -> R {
+        match (&x.kind, &x.ty) {
+            (ExprKind::Deref(inner), Ty::Str) => self.expr_n(inner, 1),
+            (ExprKind::Deref(inner), Ty::Slice(_)) => self.expr_n(inner, 2),
+            (_, Ty::Str | Ty::Slice(_)) => Err(format!("reference to unsized `{}`", x.ty)),
+            _ => {
+                let p = self.place(x)?;
+                self.place_ref(p)
+            }
+        }
+    }
+
+    fn len(&mut self, x: &Expr) -> R {
+        match &x.ty {
+            Ty::Array(_, n) => return self.push_u32(*n),
+            Ty::Ref(_, inner) => {
+                if let Ty::Array(_, n) = &**inner {
+                    return self.push_u32(*n);
+                }
+            }
+            _ => {}
+        }
+        if self.slice_parts(x)?.is_some() {
+            let t = self.alloc_temp(2)?;
+            self.store_local(t, 2)?;
+            return self.load_local(t + 1, 1);
+        }
+        match x.ty.peel_refs() {
+            Ty::Str | Ty::String => {
+                self.handle(x)?;
+                self.emit(Inst::op(Op::StrLen), 1, 1)
+            }
+            Ty::Vec(_) => {
+                self.handle(x)?;
+                self.intrinsic("Vec::len", 1, 1)
+            }
+            t => Err(format!("`len` of `{t}`")),
+        }
+    }
+
+    fn sub_slice(
+        &mut self,
+        base: &Expr,
+        start: Option<&Expr>,
+        end: Option<&Expr>,
+        inclusive: bool,
+        ty: &Ty,
+    ) -> R {
+        if matches!(base.ty.peel_refs(), Ty::Str | Ty::String) {
+            let h = self.alloc_temp(1)?;
+            self.handle(base)?;
+            self.store_local(h, 1)?;
+            self.load_local(h, 1)?;
+            match start {
+                Some(s) => self.expr_n(s, 1)?,
+                None => self.push_u32(0)?,
+            }
+            match end {
+                Some(e) => {
+                    self.expr_n(e, 1)?;
+                    if inclusive {
+                        self.push_u32(1)?;
+                        self.emit(ops::arith(ArithOp::Add, NumKind::U32), 2, 1)?;
+                    }
+                }
+                None => {
+                    self.load_local(h, 1)?;
+                    self.emit(Inst::op(Op::StrLen), 1, 1)?;
+                }
+            }
+            return self.intrinsic("str::slice", 3, 1);
+        }
+        // (ref, len) of the source in temps R, L.
+        let rl = self.alloc_temp(2)?;
+        let elem = match &base.ty {
+            Ty::Array(t, n) => {
+                let p = self.place(base)?;
+                self.place_ref(p)?;
+                self.push_u32(*n)?;
+                (**t).clone()
+            }
+            Ty::Ref(_, inner) if matches!(**inner, Ty::Array(..)) => {
+                let Ty::Array(t, n) = &**inner else {
+                    unreachable!()
+                };
+                self.expr_n(base, 1)?;
+                self.push_u32(*n)?;
+                (**t).clone()
+            }
+            _ => self
+                .slice_parts(base)?
+                .ok_or_else(|| format!("cannot slice `{}` (result `{ty}`)", base.ty))?,
+        };
+        let e = self.elem_slots(&elem)?;
+        self.store_local(rl, 2)?;
+        let (r, l) = (rl, rl + 1);
+        let se = self.alloc_temp(2)?;
+        let (s, en) = (se, se + 1);
+        match start {
+            Some(x) => self.expr_n(x, 1)?,
+            None => self.push_u32(0)?,
+        }
+        self.store_local(s, 1)?;
+        match end {
+            Some(x) => {
+                self.expr_n(x, 1)?;
+                if inclusive {
+                    self.push_u32(1)?;
+                    self.emit(ops::arith(ArithOp::Add, NumKind::U32), 2, 1)?;
+                }
+            }
+            None => self.load_local(l, 1)?,
+        }
+        self.store_local(en, 1)?;
+        // Check end <= len.
+        self.load_local(r, 1)?;
+        self.load_local(l, 1)?;
+        self.push_u32(1)?;
+        self.emit(ops::arith(ArithOp::Add, NumKind::U32), 2, 1)?;
+        self.load_local(en, 1)?;
+        self.emit(Inst::new(Op::IndexRefDyn, 1, 0), 3, 1)?;
+        self.pop_slots(1)?;
+        // ref + start * elem, checking start <= end.
+        self.load_local(r, 1)?;
+        self.load_local(en, 1)?;
+        self.push_u32(1)?;
+        self.emit(ops::arith(ArithOp::Add, NumKind::U32), 2, 1)?;
+        self.load_local(s, 1)?;
+        self.emit(Inst::new(Op::IndexRefDyn, e, 0), 3, 1)?;
+        // len = end - start
+        self.load_local(en, 1)?;
+        self.load_local(s, 1)?;
+        self.emit(ops::arith(ArithOp::Sub, NumKind::U32), 2, 1)
+    }
+
+    fn variant(&mut self, ty: &Ty, variant: u32, fields: &[&Expr]) -> R {
+        let total = self.slots(ty)?;
+        let d0 = self.depth;
+        if self.m.layout.is_enum(ty)? {
+            self.push_u32(variant)?;
+        }
+        for f in fields {
+            let n = self.slots(&f.ty)?;
+            self.expr_n(f, n)?;
+        }
+        let used = self.depth - d0;
+        for _ in used..u32::from(total) {
+            self.emit(Inst::op(Op::PushUnit), 0, 1)?;
+        }
+        Ok(())
+    }
+
+    pub fn block(&mut self, b: &Block, ty: &Ty) -> R {
+        let want = self.slots(ty)?;
+        for s in &b.stmts {
+            match s {
+                Stmt::Expr(x) => {
+                    let n = self.slots(&x.ty)?;
+                    self.expr_n(x, n)?;
+                    self.pop_slots(u32::from(n))?;
+                }
+                Stmt::Let {
+                    pat,
+                    init,
+                    otherwise,
+                    ..
+                } => self.let_stmt(pat, init.as_ref(), otherwise.as_deref())?,
+            }
+        }
+        match &b.tail {
+            Some(t) => self.expr_n(t, want),
+            None if want == 0 || !self.reachable => {
+                self.depth += u32::from(want);
+                Ok(())
+            }
+            None => Err(format!("block of type `{ty}` has no value")),
+        }
+    }
+
+    fn if_expr(&mut self, cond: &Expr, then: &Expr, otherwise: Option<&Expr>, ty: &Ty) -> R {
+        let n = self.slots(ty)?;
+        self.expr_n(cond, 1)?;
+        let d0 = self.depth - 1;
+        let else_j = self.jump(Op::JumpIfFalse)?;
+        let entry_reachable = self.reachable;
+        self.expr_n(then, n)?;
+        let mut ends = Vec::new();
+        if self.reachable {
+            ends.push(self.jump(Op::Jump)?);
+        }
+        self.depth = d0;
+        self.patch_here(&[else_j])?;
+        self.reachable = entry_reachable;
+        match otherwise {
+            Some(o) => self.expr_n(o, n)?,
+            None if n == 0 => {}
+            None => return Err(format!("`if` of type `{ty}` without `else`")),
+        }
+        let else_reachable = self.reachable;
+        self.patch_here(&ends)?;
+        self.reachable |= else_reachable;
+        self.depth = d0 + u32::from(n);
+        Ok(())
+    }
+
+    fn loop_index(&self, label: LabelId) -> R<usize> {
+        self.loops
+            .iter()
+            .rposition(|l| l.label == label)
+            .ok_or_else(|| format!("`break` / `continue` to unknown loop {}", label.0))
+    }
+
+    fn loop_expr(&mut self, label: LabelId, body: &Expr, ty: &Ty) -> R {
+        let n = self.slots(ty)?;
+        let result = if n > 0 {
+            Some((self.alloc_temp(n)?, n))
+        } else {
+            None
+        };
+        let d0 = self.depth;
+        let start = self.pc()?;
+        self.loops.push(LoopCx {
+            label,
+            start,
+            depth: d0,
+            result,
+            breaks: Vec::new(),
+        });
+        let bn = self.slots(&body.ty)?;
+        self.expr_n(body, bn)?;
+        self.pop_slots(u32::from(bn))?;
+        if self.reachable {
+            self.emit(Inst::new(Op::Jump, 0, start), 0, 0)?;
+        }
+        let lp = self.loops.pop().expect("pushed above");
+        self.reachable = false;
+        self.patch_here(&lp.breaks)?;
+        self.depth = d0;
+        if let Some((t, n)) = result {
+            self.load_local(t, n)?;
+        }
+        Ok(())
+    }
+}
+
+fn is_string_like(ty: &Ty) -> bool {
+    matches!(ty.peel_refs(), Ty::Str | Ty::String)
+}
