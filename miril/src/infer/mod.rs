@@ -1159,6 +1159,7 @@ impl<'a> Cx<'a> {
         let body = expr::lower_const_body(self, module, self_ty.cloned(), file, expr, expected)?;
         match consteval::eval_body(self, &body, Vec::new()) {
             Ok(v) => Some(v),
+            Err(err) if err.message.is_empty() => None,
             Err(err) => {
                 let span = err.span.unwrap_or_else(|| Span::of_node(file, expr));
                 self.diags.push(

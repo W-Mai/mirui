@@ -491,6 +491,18 @@ same!(closures_and_iterators -> (i32, i32, i32) {
     }
 });
 
+same!(open_ranges_and_zip_adapters -> (i32, i32, i32) {
+    pub fn run() -> (i32, i32, i32) {
+        let xs = [3, 1, 4, 1, 5, 9, 2, 6];
+        let a: i32 = (1..).take(4).sum();
+        let first = (5..).find(|n| n % 7 == 0).unwrap_or(0);
+        let mut c = 0;
+        for (x, y) in xs.iter().zip(xs.iter().skip(1).filter(|v| **v > 1)) { c += x * y; }
+        let d: i32 = (0..).zip(xs.iter().rev().take(3)).map(|(i, x)| i * x).sum();
+        (a + first, c, d)
+    }
+});
+
 same!(fn_pointers -> i32 {
     fn add(a: i32, b: i32) -> i32 { a + b }
     fn mul(a: i32, b: i32) -> i32 { a * b }

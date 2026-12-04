@@ -605,7 +605,8 @@ impl Interp<'_, '_> {
                 };
                 return fail(sp, format!("evaluation of constant panicked: {m}"));
             }
-            ExprKind::Error => return fail(sp, "invalid expression in constant"),
+            // Already reported where the expression failed to check.
+            ExprKind::Error => return fail(sp, ""),
         })
     }
 

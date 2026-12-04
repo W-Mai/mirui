@@ -74,7 +74,8 @@ enum SourceKind {
     /// `a..b` / `a..=b`.
     Range {
         start: syn::Expr,
-        end: syn::Expr,
+        /// `None` for `a..` (unbounded).
+        end: Option<syn::Expr>,
         inclusive: bool,
     },
     /// Elements by reference (`iter()`, `&arr`), `mutable` for `iter_mut()`.
@@ -169,18 +170,19 @@ impl FnCx<'_, '_> {
                 rev: false,
             }
         } else if let syn::Expr::Range(r) = base {
-            let (Some(start), Some(end)) = (&r.start, &r.end) else {
+            let Some(start) = &r.start else {
                 self.error(
                     codes::UNSUPPORTED_ITER_ADAPTER,
                     span,
-                    "open-ended ranges cannot be iterated",
+                    "`..end` is not an iterator; write `0..end`",
                 );
                 return Some(Err(()));
             };
+            let end = r.end.as_deref().cloned();
             Source {
                 kind: SourceKind::Range {
                     start: (**start).clone(),
-                    end: (**end).clone(),
+                    end,
                     inclusive: matches!(r.limits, syn::RangeLimits::Closed(_)),
                 },
                 base: None,
@@ -837,28 +839,59 @@ impl FnCx<'_, '_> {
             if s.name == "zip" {
                 let other = s.args.first().ok_or("`zip` takes 1 argument")?;
                 let plan = match self.plan(other, true, Span::default()) {
-                    Some(Ok(p))
-                        if p.segments.len() == 1
-                            && p.stages.is_empty()
-                            && p.segments[0].stages.is_empty() =>
-                    {
-                        p
-                    }
+                    Some(Ok(p)) if p.segments.len() == 1 => p,
                     _ => {
-                        return Err("the argument of `.zip()` must be a range, array, slice, `Vec` or string iterator without adapters".into());
+                        return Err("the argument of `.zip()` must be one range, array, slice, `Vec` or string iterator (with adapters, without `chain`)".into());
                     }
                 };
+                let seg = &plan.segments[0];
+                let stages: Vec<&Call<'_>> = seg.stages.iter().chain(plan.stages.iter()).collect();
+                if stages.iter().any(|c| c.name == "zip") {
+                    return Err(
+                        "nested `.zip()` inside a `.zip()` argument is not supported".into(),
+                    );
+                }
                 // The other iterator advances only when an element reaches
-                // this stage; its exhaustion ends the zipped sequence.
-                zip = Some(self.source_tokens(
-                    &plan.segments[0].source,
-                    id,
-                    5000 + base + k,
-                    sp,
-                    exit,
-                    pre,
-                    bindings,
-                )?);
+                // this stage; its exhaustion ends the zipped sequence. Its
+                // adapters run in a loop of their own so `filter` skips
+                // only its elements.
+                let label = syn::Lifetime::new(&format!("'__mir_zip{id}_{}", base + k), sp);
+                let (head, elem) =
+                    self.source_tokens(&seg.source, id, 5000 + base + k, sp, exit, pre, bindings)?;
+                let owned: Vec<Call<'_>> = stages
+                    .iter()
+                    .map(|c| Call {
+                        name: c.name.clone(),
+                        args: c.args.clone(),
+                        turbofish: c.turbofish,
+                        span: c.span,
+                    })
+                    .collect();
+                let states =
+                    self.stage_state(&owned, id, 7000 + (base + k) * 10, sp, exit, pre, bindings)?;
+                let mut checks = TokenStream::new();
+                let mut body = TokenStream::new();
+                let mut cur: TokenStream = elem;
+                for (j, (stage, state)) in owned.iter().zip(states.iter()).enumerate() {
+                    let next = format_ident!("__mir_z{}_{}_{}", id, base + k, j, span = sp);
+                    body.extend(self.stage_tokens(
+                        stage,
+                        &state.0,
+                        state.1.as_ref(),
+                        &cur,
+                        &next,
+                        &label,
+                        exit,
+                        sp,
+                        &mut checks,
+                    )?);
+                    cur = quote!(#next);
+                }
+                let value = format_ident!("__mir_zv{}_{}", id, base + k, span = sp);
+                zip = Some((
+                    quote_spanned!(sp=> let #value = #label: loop { #checks #head #body break #label #cur; };),
+                    quote!(#value),
+                ));
             }
             out.push((st, zip));
             continue;
@@ -957,6 +990,15 @@ impl FnCx<'_, '_> {
                 let lo = format_ident!("__mir_lo{}_{}", id, si, span = sp);
                 let hi = format_ident!("__mir_hi{}_{}", id, si, span = sp);
                 let ex = format_ident!("__mir_ex{}_{}", id, si, span = sp);
+                let Some(end) = end else {
+                    if src.rev {
+                        return Err("an unbounded range `a..` cannot be reversed".into());
+                    }
+                    // `a..`: unbounded; a later adapter or terminal ends it.
+                    pre.extend(quote_spanned!(sp=> let mut #i = #start;));
+                    let head = quote_spanned!(sp=> let #e0 = #i; #i += 1;);
+                    return Ok((head, quote!(#e0)));
+                };
                 pre.extend(quote_spanned!(sp=> let #lo = #start; let #hi = #end;));
                 let head = match (inclusive, src.rev) {
                     (false, false) => {

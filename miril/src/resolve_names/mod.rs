@@ -633,6 +633,10 @@ impl<'a> Resolver<'a> {
 
     /// Report an unresolved path.
     pub fn report_unresolved(&self, diags: &mut Diagnostics, span: Span, path: &str, ns: Ns) {
+        // A rejected generic parameter was reported where it was declared.
+        if self.krate.rejected_generics.contains(path) {
+            return;
+        }
         let what = match ns {
             Ns::Type => "type",
             Ns::Value => "value",

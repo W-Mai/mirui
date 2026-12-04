@@ -464,3 +464,36 @@ fn exhaustive_matches_pass() {
         }
     "#);
 }
+
+#[test]
+fn rejected_generics_do_not_cascade() {
+    let (codes, text) =
+        errs("pub fn f<T>(x: T) -> T { x } pub struct S<const N: usize> { a: [i32; N] }");
+    assert_eq!(codes, [codes::GENERICS, codes::GENERICS], "{text}");
+}
+
+#[test]
+fn open_ranges_and_zip_adapters() {
+    ok(r#"
+        pub fn f(xs: &[i32]) -> i32 {
+            let a: i32 = (1..).take(4).sum();
+            let b = (0..).zip(xs.iter()).map(|(i, x)| i * x).sum::<i32>();
+            let mut c = 0;
+            for (x, y) in xs.iter().zip(xs.iter().skip(1).filter(|v| **v > 1)) { c += x * y; }
+            let first = (5..).find(|n| n % 7 == 0).unwrap_or(0);
+            a + b + c + first
+        }
+    "#);
+    has(
+        "pub fn f() { for i in (0..).rev() { let _ = i; } }",
+        codes::UNSUPPORTED_ITER_ADAPTER,
+    );
+}
+
+#[test]
+fn signed_hex_formats_at_own_width() {
+    let p = ok(r#"pub fn f(x: i8) -> String { format!("{:x}", x) }"#);
+    let text = format!("{:?}", p.func(p.fn_by_name("f").expect("f")).body.value);
+    assert!(text.contains("fmt::u32"), "{text}");
+    assert!(text.contains("Int(U8)"), "{text}");
+}

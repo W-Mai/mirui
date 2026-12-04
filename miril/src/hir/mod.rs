@@ -167,6 +167,9 @@ pub struct Crate {
     pub defs: Vec<Def>,
     pub root: DefId,
     pub prelude: DefId,
+    /// Names of generic parameters that were rejected; uses of them are
+    /// not reported again as unresolved.
+    pub rejected_generics: std::collections::BTreeSet<String>,
 }
 
 impl Crate {
@@ -207,6 +210,7 @@ impl Crate {
             diags,
             macros: macros::MacroTable::default(),
             depth: 0,
+            rejected_generics: std::collections::BTreeSet::new(),
         };
         let root = builder.new_def(Def {
             kind: DefKind::Mod,
@@ -259,6 +263,7 @@ impl Crate {
             defs: builder.defs,
             root,
             prelude,
+            rejected_generics: builder.rejected_generics,
         }
     }
 }
@@ -270,6 +275,7 @@ struct Builder<'a> {
     diags: &'a mut Diagnostics,
     macros: macros::MacroTable,
     depth: u32,
+    rejected_generics: std::collections::BTreeSet<String>,
 }
 
 fn has_attr(attrs: &[Attribute], name: &str) -> bool {
@@ -353,7 +359,16 @@ impl Builder<'_> {
                         "lifetime parameters are not supported in dynamic modules",
                     );
                 }
-                _ => {
+                syn::GenericParam::Type(t) => {
+                    self.rejected_generics.insert(t.ident.to_string());
+                    self.diags.error(
+                        codes::GENERICS,
+                        span,
+                        "generic parameters are not supported in dynamic modules",
+                    );
+                }
+                syn::GenericParam::Const(c) => {
+                    self.rejected_generics.insert(c.ident.to_string());
                     self.diags.error(
                         codes::GENERICS,
                         span,
