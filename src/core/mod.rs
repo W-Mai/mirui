@@ -5,6 +5,8 @@
 //! / Effect runtime. `perf` records trace spans. `timer` declares
 //! time-driven components.
 
+pub mod bounded_vec;
+pub use bounded_vec::BoundedVec;
 pub mod cache;
 pub mod i18n;
 pub mod log;
