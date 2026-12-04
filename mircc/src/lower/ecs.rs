@@ -208,7 +208,9 @@ impl FnCompiler<'_> {
         }
         BuiltinCompId::named(&type_short_name(ty))
             .map(|comp| QueryCompRef(comp.wire()))
-            .ok_or_else(|| invalid(format!("unknown ECS component `{key}`")))
+            .ok_or_else(|| {
+                invalid(format!("unknown ECS component `{key}`")).at(path.span(), &self.module_path)
+            })
     }
 
     pub(super) fn bind_ecs_role(
@@ -221,8 +223,10 @@ impl FnCompiler<'_> {
             ComposeParamKind::Entity => self.ecs.entities.push(name),
             ComposeParamKind::ResourceRead(ty) | ComposeParamKind::ResourceOptional(ty) => {
                 let resource = type_short_name(ty);
-                let id = BuiltinResId::named(&resource)
-                    .ok_or_else(|| invalid(format!("unsupported VM resource `{resource}`")))?;
+                let id = BuiltinResId::named(&resource).ok_or_else(|| {
+                    invalid(format!("unsupported VM resource `{resource}`"))
+                        .at(ty.span(), &self.module_path)
+                })?;
                 self.ecs.resources.insert(
                     name,
                     (id, matches!(role, ComposeParamKind::ResourceOptional(_))),

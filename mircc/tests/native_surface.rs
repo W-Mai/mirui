@@ -189,6 +189,13 @@ fn dynamic_only_spellings_report_their_position() {
         sources.push(model_new(body));
     }
 
+    for item in [
+        "#[system] fn bad(q: query!(Nope)) {}",
+        "#[system] fn bad(r: res!(Nope)) {}",
+    ] {
+        sources.push(format!("{item}\n{}", panel("    ui! { View () }")));
+    }
+
     let query = |body: &str| {
         format!(
             "#[system] fn bad(q: query!(Entity, mut Style), e: res!(FocusState)) {{ {body} }}\n{}",

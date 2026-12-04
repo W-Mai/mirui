@@ -592,19 +592,23 @@ impl Lowerer {
 
         // Pass 2a: Compile helper functions in exact reserved index order.
         for (expected_idx, _short, full, func, ret_ty) in pending_helpers {
-            let fn_idx = self.compile_plain_fn(&full, &func, ret_ty)?;
+            let fn_idx = self
+                .compile_plain_fn(&full, &func, ret_ty)
+                .map_err(|error| error.at(func.sig.ident.span(), module_of(&full)))?;
             debug_assert_eq!(fn_idx, expected_idx);
         }
 
         // Pass 2b: Compile #[model] impl methods in exact reserved index order.
         for pm in pending_methods {
-            let fn_idx = self.compile_model_method(
-                &pm.mname,
-                pm.slot_index,
-                &pm.full_name,
-                &pm.method,
-                pm.ret_ty,
-            )?;
+            let fn_idx = self
+                .compile_model_method(
+                    &pm.mname,
+                    pm.slot_index,
+                    &pm.full_name,
+                    &pm.method,
+                    pm.ret_ty,
+                )
+                .map_err(|error| error.at(pm.method.name.span(), ""))?;
             debug_assert_eq!(fn_idx, pm.expected_idx);
             if let Some(info) = self.compiled_models.iter_mut().find(|m| m.name == pm.mname) {
                 info.methods.push(CompiledMethodInfo {
@@ -657,7 +661,9 @@ impl Lowerer {
             } else {
                 format!("{prefix}::{name}")
             };
-            let fn_idx = self.compile_compose_fn(&export_name, compose)?;
+            let fn_idx = self
+                .compile_compose_fn(&export_name, compose)
+                .map_err(|error| error.at(compose.name.span(), prefix))?;
             self.builder.add_export(
                 ExportKind::Compose,
                 &export_name,
@@ -683,7 +689,8 @@ impl Lowerer {
         }
 
         for (prefix, animation) in &program.animates {
-            self.lower_animation(prefix, animation)?;
+            self.lower_animation(prefix, animation)
+                .map_err(|error| error.at(animation.fn_name.span(), prefix))?;
         }
         for (prefix, system) in &program.systems {
             self.lower_scheduled_fn(
@@ -696,21 +703,26 @@ impl Lowerer {
                     exported: system.exported,
                     ..Default::default()
                 },
-            )?;
+            )
+            .map_err(|error| error.at(system.name.span(), prefix))?;
         }
         for (prefix, timer) in &program.timers {
-            let desc = self.timer_descriptor(timer)?;
-            self.lower_scheduled_fn(
-                prefix,
-                &timer.name.to_string(),
-                &timer.params,
-                &timer.body,
-                desc,
-            )?;
+            self.timer_descriptor(timer)
+                .and_then(|desc| {
+                    self.lower_scheduled_fn(
+                        prefix,
+                        &timer.name.to_string(),
+                        &timer.params,
+                        &timer.body,
+                        desc,
+                    )
+                })
+                .map_err(|error| error.at(timer.name.span(), prefix))?;
         }
 
         for (prefix, install) in &program.installs {
-            self.lower_install(prefix, install)?;
+            self.lower_install(prefix, install)
+                .map_err(|error| error.at(install.name.span(), prefix))?;
         }
 
         self.builder.set_capabilities(self.capabilities);
@@ -1014,6 +1026,10 @@ fn is_document_field(program: &ProgramIr, field: &miril::model::ModelFieldIr) ->
         .as_ref()
         .is_some_and(|ty| type_short_name(ty) == "TextDocument")
         && !program.models.iter().any(|m| m.name == "TextDocument")
+}
+
+fn module_of(qualified: &str) -> &str {
+    qualified.rsplit_once("::").map_or("", |(module, _)| module)
 }
 
 pub fn lower_program(program: &ProgramIr) -> Result<LowerResult, CompileError> {
