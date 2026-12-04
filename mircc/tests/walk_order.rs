@@ -1,8 +1,10 @@
 use mircc::Compiler;
 use mirui::app::App;
 use mirui::ecs::{Entity, World};
+use mirui::types::Dimension;
 use mirui::ui::widgets::Text;
 use mirui::ui::{Children, Style};
+use mirui::{compose, ui};
 use mirvm::{MirvmAppExt, Module, VmRuntime};
 
 #[allow(unused)]
@@ -14,7 +16,11 @@ fn tree(world: &World, entity: Entity, depth: usize, out: &mut Vec<String>) {
     let text = world
         .get::<Text>(entity)
         .map(|text| text.resolve(world.resource()).to_string());
-    out.push(format!("{depth} {text:?} {:?}", style.layout.width));
+    let hidden = mirui::ui::branch::is_effectively_hidden(world, entity);
+    out.push(format!(
+        "{depth} {text:?} {:?} {hidden}",
+        style.layout.width
+    ));
     if let Some(children) = world.get::<Children>(entity) {
         for &child in &children.0 {
             tree(world, child, depth + 1, out);
@@ -54,5 +60,58 @@ fn native_and_vm_order_reactive_walk_rows_alike() {
         tree(&aot.world, aot_root, 0, &mut expected);
         tree(&vm.world, vm_root, 0, &mut actual);
         assert_eq!(expected, actual, "count {count}");
+    }
+}
+
+#[compose]
+fn host_rows(rows: model!(native::Rows)) {
+    ui! {
+        walk $ 0..rows.count() with index {
+            View (width: 200 + index, height: 2)
+        }
+    };
+}
+
+#[test]
+fn a_reloaded_mount_keeps_its_position_beside_a_host_walk() {
+    let module = Module::from_mrvm(
+        Compiler::new()
+            .compile_str(include_str!("fixtures/walk_order.rs"))
+            .unwrap()
+            .mrvm_bytes,
+    )
+    .unwrap();
+    for host_first in [false, true] {
+        let mut app = App::headless(320, 480);
+        app.with_default_widgets().with_default_systems();
+        let root = app.spawn_root().id();
+        let rows = app.add_model(native::Rows::new()).finish();
+        let id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
+        if host_first {
+            app.compose(root, host_rows(rows.clone()));
+        }
+        VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+        if !host_first {
+            app.compose(root, host_rows(rows.clone()));
+        }
+        VmRuntime::reload_module(&mut app.world, id, &module).unwrap();
+        mirui::__macro_support::with_world_scope(&mut app.world, || rows.resize(4));
+        app.step();
+
+        let widths: Vec<_> = app
+            .world
+            .get::<Children>(root)
+            .unwrap()
+            .0
+            .iter()
+            .map(|&child| app.world.get::<Style>(child).unwrap().layout.width)
+            .collect();
+        let panel = widths
+            .iter()
+            .position(|width| !matches!(width, Dimension::Px(_)))
+            .unwrap();
+        let expected = if host_first { widths.len() - 1 } else { 0 };
+        assert_eq!(panel, expected, "{widths:?}");
+        assert_eq!(widths.len(), 5, "{widths:?}");
     }
 }

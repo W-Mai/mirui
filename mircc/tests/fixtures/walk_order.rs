@@ -54,6 +54,64 @@ pub fn panel(rows: model!(Rows)) -> Entity {
                 }
                 Text ("after pairs", height: 1)
             }
+            Column (height: 100) {
+                if true {
+                    Text ("static", height: 1)
+                    walk $ 0..rows.count() with index by index {
+                        View (width: 70 + index, height: 2)
+                    }
+                }
+                walk 0..2 with group {
+                    walk $ 0..rows.count() with index {
+                        View (width: 80 + group * 10 + index, height: 2)
+                    }
+                    View (width: 100 + group, height: 2)
+                }
+            }
+            Column (height: 100) {
+                if $ rows.count() > 1 {
+                    Column (height: 20) {
+                        walk $ 0..rows.count() with index {
+                            View (width: 110 + index, height: 2)
+                        }
+                        Text ("in branch", height: 1)
+                    }
+                } else {
+                    View (width: 120, height: 2)
+                }
+                match $ rows.count() {
+                    0 => {
+                        View (width: 121, height: 2)
+                    }
+                    _ => {
+                        Column (height: 20) {
+                            walk $ 0..rows.count() with index {
+                                View (width: 130 + index, height: 2)
+                            }
+                            Text ("in arm", height: 1)
+                        }
+                    }
+                }
+                walk $ 0..rows.count() with index {
+                    View (width: 140 + index, height: 2)
+                    if $ rows.count() > 2 {
+                        View (width: 150 + index, height: 2)
+                    }
+                }
+                Text ("after branches", height: 1)
+            }
+            Column (height: 100) {
+                walk $ 0..rows.count() with group {
+                    Column (width: 160 + group, height: 20) {
+                        Text ("inner head", height: 1)
+                        walk $ 0..rows.count() with index {
+                            View (width: 170 + group * 10 + index, height: 2)
+                        }
+                        Text ("inner tail", height: 1)
+                    }
+                }
+                Text ("after nested", height: 1)
+            }
         }
     }
 }

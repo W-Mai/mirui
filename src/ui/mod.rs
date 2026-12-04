@@ -38,6 +38,7 @@ pub(crate) mod retained;
 pub(crate) mod retirement;
 pub mod scope;
 pub mod selection;
+pub(crate) mod sibling_order;
 pub mod state;
 pub mod style;
 pub mod style_view;

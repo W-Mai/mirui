@@ -134,8 +134,10 @@ macro_rules! __mirui_persistence {
 pub mod __macro_support {
     pub use crate::anim::is_exiting;
     pub use crate::ecs::world::WorldToken;
-    pub use crate::ui::retirement::{
-        order_exiting_children, order_keyed_children, retire_or_despawn_subtree,
+    pub use crate::ui::retirement::{order_exiting_children, retire_or_despawn_subtree};
+    pub use crate::ui::sibling_order::{
+        SiblingPosition, SiblingRegion, declare_sibling_region, place_sibling_region,
+        rank_attached_child, set_written_position, written_position,
     };
     pub use crate::ui::style::install_ui_presence;
 

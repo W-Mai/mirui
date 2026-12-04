@@ -220,6 +220,7 @@ pub fn finish_widget_static(world: &mut World, parent: Entity, entity: Entity) {
     } else {
         world.insert(parent, Children(alloc::vec![entity]));
     }
+    super::sibling_order::rank_attached_child(world, parent, entity);
     if let Some(name) = world.get::<NamedId>(entity).map(|name| name.0.clone())
         && let Some(ids) = world.resource_mut::<IdMap>()
     {

@@ -333,7 +333,7 @@ fn status_panel(show: Signal<bool>, other: Signal<bool>, state: Signal<Load>) {
 
 ## Lists {#lists}
 
-`walk` iterates a collection. With `$` it re-evaluates when the collection changes:
+`walk` iterates a collection. With `$` it re-evaluates when the collection changes. Rows stay where the `walk` is written, between the siblings before and after it, however the collection grows, shrinks, or reorders:
 
 - **Index-based** (`walk ${ items.get() } with item`): rows align by position. Growing appends tail rows; shrinking despawns tail rows. Best for append/drop-tail logs.
 - **Keyed** (`walk ${ items.entries() } with row by row.0`): rows align by stable identity (`ModelItemId` or key). When an item is inserted, removed, or reordered in the middle, surviving rows keep their entities and state.

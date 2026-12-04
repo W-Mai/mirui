@@ -34,7 +34,7 @@ use mirui::ui::property::{apply_to_world, prop};
 use mirui::ui::style::{StyleDefaults, install_classes};
 use mirui::ui::widgets::{Icon, Image, ImageSource, Text};
 use mirui::ui::{
-    Children, ClassList, LayoutAxis, LayoutDependency, NamedId, Style, despawn_subtree,
+    Children, ClassList, LayoutAxis, LayoutDependency, NamedId, Parent, Style, despawn_subtree,
 };
 use mirui_schema::anim::{AnimSlot, AnimTransitionSpec};
 use mirui_schema::event::EventId;
@@ -499,8 +499,7 @@ enum PendingEffectKind {
         item_bp_idx: u16,
         var_arg_idx: u8,
         walk_depth: u8,
-        /// Sibling written after the walk; the first run places rows before it.
-        before: Option<Entity>,
+        region: mirui::__macro_support::SiblingRegion,
     },
     MirrorSource {
         const_idx: u16,
@@ -2222,6 +2221,7 @@ impl VmRuntime {
             id: MountId,
             parent: Entity,
             next_sibling: Option<Entity>,
+            position: Option<mirui::__macro_support::SiblingPosition>,
             compose_name: String,
             old_args: Vec<Val>,
             new_args: Vec<Val>,
@@ -2238,6 +2238,10 @@ impl VmRuntime {
                             .find(|e| !all_retiring_roots.contains(e))
                     })
                 });
+                let position = mount
+                    .roots
+                    .first()
+                    .map(|&root| mirui::__macro_support::written_position(world, root));
                 for root in mount.roots.drain(..) {
                     if world.is_alive(root) {
                         despawn_subtree(world, root);
@@ -2253,6 +2257,7 @@ impl VmRuntime {
                     id: mount.id,
                     parent: mount.parent,
                     next_sibling,
+                    position,
                     compose_name: mount.compose_name.clone(),
                     old_args,
                     new_args,
@@ -2392,6 +2397,7 @@ impl VmRuntime {
             }
             let spawned = slice_children_from(world, remount.parent, before);
             reposition_spawned_before(world, remount.parent, before, remount.next_sibling);
+            restore_written_position(world, &spawned, remount.position);
             if let Some(m) = self.mounts.iter_mut().find(|m| m.id == remount.id) {
                 m.roots = spawned;
             }
@@ -2473,6 +2479,7 @@ impl VmRuntime {
                 {
                     let spawned = slice_children_from(world, remount.parent, before);
                     reposition_spawned_before(world, remount.parent, before, remount.next_sibling);
+                    restore_written_position(world, &spawned, remount.position);
                     if let Some(m) = self.mounts.iter_mut().find(|m| m.id == remount.id) {
                         m.roots = spawned;
                     }
@@ -2533,7 +2540,11 @@ impl VmRuntime {
             return Err(err);
         }
         let roots = slice_children_from(world, parent, before);
+        let position = next_sibling
+            .filter(|&sibling| world.get::<Parent>(sibling).is_some_and(|p| p.0 == parent))
+            .map(|sibling| mirui::__macro_support::written_position(world, sibling));
         reposition_spawned_before(world, parent, before, next_sibling);
+        restore_written_position(world, &roots, position);
         let first_root = roots.first().copied().unwrap_or(parent);
         let mount_id = MountId(self.next_mount_id);
         self.next_mount_id = self.next_mount_id.saturating_add(1);
@@ -2860,8 +2871,6 @@ impl VmRuntime {
             entries: Vec<ResponsivePropEntry>,
         }
         let mut responsive_groups: Vec<PendingResponsiveGroup> = Vec::new();
-        // Pending walk, its parent, and the parent's child count at the walk.
-        let mut walk_positions: Vec<(usize, Entity, usize)> = Vec::new();
 
         for item in iter {
             if *fuel == 0 {
@@ -3565,8 +3574,7 @@ impl VmRuntime {
                     if bp_depth <= 1 {
                         return Err(VmError::InvalidEntity);
                     }
-                    let position = world.get::<Children>(current).map_or(0, |c| c.0.len());
-                    walk_positions.push((self.pending_effects.len(), current, position));
+                    let region = mirui::__macro_support::declare_sibling_region(world, current);
                     self.pending_effects.push(PendingEffect {
                         entity: current,
                         module_id,
@@ -3577,24 +3585,11 @@ impl VmRuntime {
                             item_bp_idx,
                             var_arg_idx,
                             walk_depth: depth.min(u8::MAX as usize) as u8,
-                            before: None,
+                            region,
                         },
                     });
                 }
                 BlueprintOp::End => break,
-            }
-        }
-
-        for (index, parent, position) in walk_positions {
-            let following = world
-                .get::<Children>(parent)
-                .and_then(|children| children.0.get(position).copied());
-            if let Some(PendingEffect {
-                kind: PendingEffectKind::Walk { before, .. },
-                ..
-            }) = self.pending_effects.get_mut(index)
-            {
-                *before = following;
             }
         }
 
@@ -4254,7 +4249,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                     item_bp_idx,
                     var_arg_idx,
                     walk_depth,
-                    before: following,
+                    region,
                 } => {
                     const MAX_WALK_DEPTH: u8 = 6;
                     let mounted = core::cell::Cell::new(false);
@@ -4322,14 +4317,6 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                         .is_ok()
                                     {
                                         let roots = slice_children_from(world, entity, start);
-                                        // As in native builds, only the first run
-                                        // writes rows in place; later rows follow
-                                        // the live children.
-                                        if initial {
-                                            reposition_spawned_before(
-                                                world, entity, start, following,
-                                            );
-                                        }
                                         items.push(roots);
                                     } else {
                                         cleanup_spawned_children(world, entity, start);
@@ -4338,7 +4325,14 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 }
                                 Ok(())
                             });
-                            if items.len() != previous_count {
+                            if items.len() > previous_count {
+                                mirui::__macro_support::place_sibling_region(
+                                    world,
+                                    entity,
+                                    region,
+                                    items.iter().flatten().copied(),
+                                );
+                            } else if items.len() < previous_count {
                                 mirui::__macro_support::order_exiting_children(world, entity);
                             }
                             if items.len() > previous_count {
@@ -4390,6 +4384,18 @@ pub(crate) fn install_pending_effects(world: &mut World) {
         let mut reused = pending;
         reused.clear();
         rt.pending_effects = reused;
+    }
+}
+
+fn restore_written_position(
+    world: &mut World,
+    roots: &[Entity],
+    position: Option<mirui::__macro_support::SiblingPosition>,
+) {
+    if let Some(position) = position {
+        for &root in roots {
+            mirui::__macro_support::set_written_position(world, root, position);
+        }
     }
 }
 

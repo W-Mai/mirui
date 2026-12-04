@@ -77,6 +77,7 @@ pub fn spawn_widget_entity(
     } else {
         world.insert(parent, Children(alloc::vec![entity]));
     }
+    mirui::__macro_support::rank_attached_child(world, parent, entity);
     mirui::ui::attach_handlers_for(world, entity);
     entity
 }

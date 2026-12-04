@@ -1500,6 +1500,11 @@ fn sync_all_managed_tokens(world: &mut World) {
                     let label = format!("{}::{}", pending.token, pending.entry);
                     let err_frame =
                         spawn_error_frame(world, pending.parent, &label, &err.to_string());
+                    if world.is_alive(pending.placeholder) {
+                        let position =
+                            mirui::__macro_support::written_position(world, pending.placeholder);
+                        mirui::__macro_support::set_written_position(world, err_frame, position);
+                    }
                     // Position the failure frame right where the placeholder stood.
                     if let Some(children) = world.get_mut::<mirui::ui::Children>(pending.parent)
                         && let Some(ph_pos) =

@@ -75,8 +75,14 @@ fn retire_or_despawn_subtree_inner(
     }
 }
 
-/// Move exiting siblings to the paint-order suffix, preserving both groups' order.
-/// Returns the insertion point for new live children.
+/// Whether `entity` plays an exit transition that ends in its despawn.
+pub(super) fn is_retiring(world: &World, entity: Entity) -> bool {
+    crate::anim::is_exiting_for(world, entity, crate::anim::ExitCompletion::Despawn)
+}
+
+/// Move retiring siblings to the paint-order suffix, preserving both groups' order.
+/// Exits that only hide a widget keep its written position.
+/// Returns the end of the remaining children.
 pub fn order_exiting_children(world: &mut World, parent: Entity) -> usize {
     let Some(children) = world.get::<Children>(parent) else {
         return 0;
@@ -88,55 +94,18 @@ pub fn order_exiting_children(world: &mut World, parent: Entity) -> usize {
     let Some(mut live) = children
         .0
         .iter()
-        .position(|&child| crate::anim::is_exiting(world, child))
+        .position(|&child| is_retiring(world, child))
     else {
         return len;
     };
     for index in live + 1..len {
         let child = world.get::<Children>(parent).unwrap().0[index];
-        if !crate::anim::is_exiting(world, child) {
+        if !is_retiring(world, child) {
             world.get_mut::<Children>(parent).unwrap().0[live..=index].rotate_right(1);
             live += 1;
         }
     }
     live
-}
-
-pub fn order_keyed_children(
-    world: &mut World,
-    parent: Entity,
-    roots: impl Iterator<Item = Entity> + Clone,
-    contains: impl Fn(&Entity) -> bool,
-) {
-    let live = order_exiting_children(world, parent);
-    let Some(children) = world.get::<Children>(parent) else {
-        return;
-    };
-    let (prefix, exiting) = children.0.split_at(live);
-    let live_roots = roots.clone().filter(|root| !exiting.contains(root));
-    if let Some(siblings) = live.checked_sub(live_roots.clone().count())
-        && prefix[siblings..].iter().copied().eq(live_roots)
-        && !prefix[..siblings].iter().any(&contains)
-    {
-        return;
-    }
-
-    let children = &mut world.get_mut::<Children>(parent).unwrap().0;
-    let exiting_count = children.len() - live;
-    let mut index = 0;
-    children.retain(|child| {
-        let keep = index >= live || !contains(child);
-        index += 1;
-        keep
-    });
-    let exiting_end = children.len();
-    let exiting_start = exiting_end - exiting_count;
-    for root in roots {
-        if !children[exiting_start..exiting_end].contains(&root) {
-            children.push(root);
-        }
-    }
-    children[exiting_start..].rotate_left(exiting_count);
 }
 
 pub(crate) fn isolate_subtree(world: &mut World, entity: Entity) {
