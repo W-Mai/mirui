@@ -131,6 +131,9 @@ impl FnCx<'_, '_> {
                     _ => {}
                 }
             }
+            if let Ty::Model(m) = t {
+                return self.model_method(cur, m, name, args, span);
+            }
             if let Some(e) = self.lang_method(
                 cur.clone(),
                 &t,
@@ -228,6 +231,76 @@ impl FnCx<'_, '_> {
         err_expr(span)
     }
 
+    /// A method of a framework model: on a prepared local its prepared
+    /// methods and `into()`, which installs it as a model; on a handle the
+    /// model's methods and field getters.
+    fn model_method(
+        &mut self,
+        recv: Expr,
+        m: ModelTy,
+        name: &str,
+        args: &[&syn::Expr],
+        span: Span,
+    ) -> Expr {
+        let model = m.desc.name;
+        let found = self
+            .cx
+            .catalog
+            .find_callable(m.namespace, &mut |c| match c {
+                CallableRef::ModelPrepared { model: d, item } => {
+                    m.prepared && d.name == model && item.name == name
+                }
+                CallableRef::ModelAdopt(d) => m.prepared && d.name == model && name == "into",
+                CallableRef::ModelMethod { model: d, item } => {
+                    !m.prepared && d.name == model && item.name == name
+                }
+                CallableRef::ModelGet { model: d, field } => {
+                    !m.prepared && d.name == model && field.name == name
+                }
+                _ => false,
+            });
+        let Some(entry) = found else {
+            for a in args {
+                let _ = self.expr(a, None);
+            }
+            self.error(
+                codes::NO_METHOD,
+                span,
+                format!("no method named `{name}` found for `{}`", Ty::Model(m)),
+            );
+            return err_expr(span);
+        };
+        let (namespace, id) = (entry.namespace, entry.id.unwrap_or(0));
+        let ret = match entry.item {
+            CallableRef::ModelAdopt(_) => Ty::Model(ModelTy {
+                prepared: false,
+                ..m
+            }),
+            CallableRef::ModelGet { field, .. } => self.cx.ty_from_ref(&field.ty, span),
+            item => return self.native_call(namespace, id, item, Some(recv), args, span),
+        };
+        if !args.is_empty() {
+            self.error(
+                codes::WRONG_ARG_COUNT,
+                span,
+                format!("`{name}` takes no arguments"),
+            );
+            return err_expr(span);
+        }
+        mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace,
+                    id,
+                    item: entry.item,
+                },
+                args: vec![recv],
+            },
+            ret,
+            span,
+        )
+    }
+
     /// Strip `Ref(Deref(x))` to `x`.
     fn reborrow(&mut self, e: Expr, mutable: bool) -> Expr {
         if let ExprKind::Deref(inner) = &e.kind
@@ -294,7 +367,11 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Expr {
         let desc = match item {
-            CallableRef::Method { item, .. } | CallableRef::Fn { item, .. } => item,
+            CallableRef::Method { item, .. }
+            | CallableRef::Fn { item, .. }
+            | CallableRef::ModelNew { item, .. }
+            | CallableRef::ModelPrepared { item, .. }
+            | CallableRef::ModelMethod { item, .. } => item,
             CallableRef::Const { item: c, .. } | CallableRef::ModuleConst { item: c, .. } => {
                 let ty = self.cx.ty_from_ref(&c.ty, span);
                 let read = mk(

@@ -35,7 +35,7 @@ pub use consteval::ConstEvalError;
 use crate::diag::{Diagnostics, FileId, Span, codes};
 use crate::hir::{Crate, DefId, DefKind, ItemNode};
 use crate::resolve_names::{ExternRes, Lang, Ns, Res, Resolver, path_segments};
-use crate::thir::ty::ExternTy;
+use crate::thir::ty::{ExternTy, ModelTy};
 use crate::thir::{
     AdtDef, AdtKind, ConstDef, ConstValue, FieldDef, FnDef, FnId, Program, Ty, VariantDef,
 };
@@ -355,6 +355,8 @@ impl<'a> Cx<'a> {
             Ty::Array(t, _) | Ty::Option(t) => self.is_copy(t),
             Ty::Result(a, b) => self.is_copy(a) && self.is_copy(b),
             Ty::Extern(e) => e.desc.derives.contains(mirui_schema::api::Derives::COPY),
+            // A handle names a registered instance; a prepared local owns one.
+            Ty::Model(m) => !m.prepared,
             Ty::Adt(_) => self.implements(ty, "Copy"),
             _ => false,
         }
@@ -468,6 +470,12 @@ impl<'a> Cx<'a> {
                 match syn::parse2::<syn::Path>(stream) {
                     Ok(path) => {
                         let ty = self.lower_path_ty(module, self_ty, &path, file, vars);
+                        if let Ty::Model(m) = ty {
+                            return Ty::Model(ModelTy {
+                                prepared: false,
+                                ..m
+                            });
+                        }
                         if !matches!(&ty, Ty::Adt(a) if self.krate.def(*a).attrs.model)
                             && ty != Ty::Error
                         {
@@ -706,6 +714,11 @@ impl<'a> Cx<'a> {
                 namespace: ns,
                 desc,
             }),
+            Res::Extern(ExternRes::Model(namespace, desc)) => Ty::Model(ModelTy {
+                namespace,
+                desc,
+                prepared: true,
+            }),
             Res::Extern(_) => {
                 self.error(
                     codes::NOT_A_TYPE,
@@ -738,12 +751,20 @@ impl<'a> Cx<'a> {
             TyRef::F64 => Ty::Float(FloatTy::F64),
             TyRef::Str => Ty::Ref(false, Box::new(Ty::Str)),
             TyRef::String => Ty::String,
-            TyRef::Named(p) => match self.catalog.find_type(p.namespace, p.name) {
-                Some(desc) => Ty::Extern(ExternTy {
-                    namespace: p.namespace,
-                    desc,
-                }),
-                None => {
+            TyRef::Named(p) => {
+                if let Some(desc) = self.catalog.find_type(p.namespace, p.name) {
+                    Ty::Extern(ExternTy {
+                        namespace: p.namespace,
+                        desc,
+                    })
+                } else if let Some(desc) = self.catalog.find_model(p.namespace, p.name) {
+                    // A framework model constructor returns the prepared local.
+                    Ty::Model(ModelTy {
+                        namespace: p.namespace,
+                        desc,
+                        prepared: true,
+                    })
+                } else {
                     self.error(
                         codes::UNKNOWN_EXTERN,
                         span,
@@ -754,7 +775,7 @@ impl<'a> Cx<'a> {
                     );
                     Ty::Error
                 }
-            },
+            }
             TyRef::Option(t) => Ty::Option(Box::new(self.ty_from_ref(t, span))),
             TyRef::Result(a, b) => Ty::Result(
                 Box::new(self.ty_from_ref(a, span)),

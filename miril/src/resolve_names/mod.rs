@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use mirui_schema::api::{ApiCatalog, TypeDesc};
+use mirui_schema::api::{ApiCatalog, ModelDesc, TypeDesc};
 
 use crate::diag::{Diagnostic, Diagnostics, Span, codes};
 use crate::hir::{Crate, DefId, DefKind, ItemNode, UseDecl};
@@ -149,6 +149,8 @@ pub enum ExternRes {
     /// below the namespace is [`Resolver::module_path`] of the index.
     Module(&'static str, u32),
     Type(&'static str, &'static TypeDesc),
+    /// A framework model (`TextDocument`).
+    Model(&'static str, &'static ModelDesc),
     /// Module-level function, `const` or `static`, by catalog id.
     Callable(&'static str, u16),
 }
@@ -601,7 +603,12 @@ impl<'a> Resolver<'a> {
             Ns::Type => self
                 .catalog
                 .find_type(ns_name, name)
-                .map(|t| Res::Extern(ExternRes::Type(ns_name, t))),
+                .map(|t| Res::Extern(ExternRes::Type(ns_name, t)))
+                .or_else(|| {
+                    self.catalog
+                        .find_model(ns_name, name)
+                        .map(|m| Res::Extern(ExternRes::Model(ns_name, m)))
+                }),
             Ns::Value => {
                 let base = self.module_path(module);
                 let full = if base.is_empty() {

@@ -13,7 +13,7 @@ use mirui_schema::api::CallableRef;
 
 use crate::diag::Span;
 use crate::hir::DefId;
-pub use ty::{ExternTy, FloatTy, IntTy, Ty};
+pub use ty::{ExternTy, FloatTy, IntTy, ModelTy, Ty};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct LocalId(pub u32);

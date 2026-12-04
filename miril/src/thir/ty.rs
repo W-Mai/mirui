@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use mirui_schema::api::TypeDesc;
+use mirui_schema::api::{ModelDesc, TypeDesc};
 
 use crate::hir::DefId;
 pub use crate::resolve_names::{FloatTy, IntTy};
@@ -31,6 +31,33 @@ impl std::hash::Hash for ExternTy {
     }
 }
 
+/// A framework model from an API description (`TextDocument`): the value
+/// its constructor returns, a prepared local that is not yet a model, or a
+/// handle to a registered instance (`model!(TextDocument)`). Both cross as
+/// one opaque handle slot.
+#[derive(Clone, Copy, Debug)]
+pub struct ModelTy {
+    pub namespace: &'static str,
+    pub desc: &'static ModelDesc,
+    pub prepared: bool,
+}
+
+impl PartialEq for ModelTy {
+    fn eq(&self, other: &Self) -> bool {
+        self.namespace == other.namespace
+            && self.desc.name == other.desc.name
+            && self.prepared == other.prepared
+    }
+}
+impl Eq for ModelTy {}
+impl std::hash::Hash for ModelTy {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.namespace.hash(state);
+        self.desc.name.hash(state);
+        self.prepared.hash(state);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Unit,
@@ -54,6 +81,7 @@ pub enum Ty {
     Vec(Box<Ty>),
     FnPtr(Vec<Ty>, Box<Ty>),
     Extern(ExternTy),
+    Model(ModelTy),
     /// Range value `a..b` / `a..=b` (only consumed by `for`, iterator chains, slicing).
     Range(Box<Ty>, bool),
     Infer(TyVar),
@@ -165,6 +193,8 @@ impl fmt::Display for Ty {
                 write!(f, ") -> {r}")
             }
             Ty::Extern(e) => write!(f, "{}", e.desc.name),
+            Ty::Model(m) if m.prepared => write!(f, "{}", m.desc.name),
+            Ty::Model(m) => write!(f, "model!({})", m.desc.name),
             Ty::Range(t, incl) => write!(f, "Range{}<{t}>", if *incl { "Inclusive" } else { "" }),
             Ty::Infer(_) => write!(f, "_"),
             Ty::Error => write!(f, "{{error}}"),

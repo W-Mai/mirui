@@ -1259,7 +1259,12 @@ impl Lowerer {
                 .map(|v| {
                     v.fields
                         .iter()
-                        .map(|f| meta.fields.get(&f.name).map(|(index, _)| *index))
+                        .map(|f| match meta.fields.get(&f.name) {
+                            // The role lowering keeps an owned document as
+                            // its own value, not a model handle.
+                            Some((_, ExprTy::Document)) | None => None,
+                            Some((index, _)) => Some(*index),
+                        })
                         .collect()
                 })
                 .unwrap_or_default();

@@ -2899,6 +2899,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 }
             },
             Res::Extern(ExternRes::Type(ns, desc)) => self.cx.extern_ty(ns, desc),
+            Res::Extern(ExternRes::Model(namespace, desc)) => Ty::Model(crate::thir::ModelTy {
+                namespace,
+                desc,
+                prepared: true,
+            }),
             _ => {
                 self.cx.res.report_unresolved(
                     &mut self.cx.diags,
@@ -2969,6 +2974,27 @@ impl<'c, 'a> FnCx<'c, 'a> {
                         "no associated item `{name}` on `{}` in the API catalog",
                         x.desc.name
                     ),
+                );
+                return None;
+            }
+            Ty::Model(m) => {
+                let model = m.desc.name;
+                let entry = self.cx.catalog.find_callable(m.namespace, &mut |c| {
+                    matches!(c, mirui_schema::api::CallableRef::ModelNew { model: d, item }
+                        if d.name == model && item.name == name)
+                });
+                if let Some(entry) = entry {
+                    return Some(ValueTarget::ExternCall(
+                        owner.clone(),
+                        entry.namespace,
+                        entry.id.unwrap_or(0),
+                        entry.item,
+                    ));
+                }
+                self.error(
+                    codes::UNKNOWN_EXTERN,
+                    span,
+                    format!("`{model}` has no constructor `{name}` in the API catalog"),
                 );
                 return None;
             }

@@ -69,7 +69,7 @@ impl<'a> Layout<'a> {
         let d = depth + 1;
         Ok(match ty {
             Ty::Unit | Ty::Never => 0,
-            Ty::Bool | Ty::Char | Ty::String | Ty::Vec(_) | Ty::FnPtr(..) => 1,
+            Ty::Bool | Ty::Char | Ty::String | Ty::Vec(_) | Ty::FnPtr(..) | Ty::Model(_) => 1,
             Ty::Int(i) => int_slots(*i)?,
             Ty::Float(f) => match f {
                 miril::thir::FloatTy::F32 => 1,

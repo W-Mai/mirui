@@ -563,7 +563,7 @@ impl FnCx<'_, '_> {
                     }
                 },
                 None => Err(format!(
-                    "field #{i} of model `{}` is an owned model, not a value",
+                    "field #{i} of model `{}` is an owned model or document, not a value",
                     self.m.adt_name(adt)
                 )),
             };
@@ -1600,12 +1600,13 @@ fn is_string_like(ty: &Ty) -> bool {
 }
 
 /// Whether a native callable takes its receiver by reference, and if so
-/// whether the updated receiver comes back (a value type's `&mut self`
-/// method; a model handle's methods act on the model it names).
+/// whether the updated receiver comes back (a value type's or a prepared
+/// local's `&mut self` method; a model handle's methods act on the model it
+/// names).
 fn native_by_ref(item: &mirui_schema::api::CallableRef) -> Option<bool> {
     use mirui_schema::api::{CallableRef, Receiver};
     let (desc, value_type) = match item {
-        CallableRef::Method { item, .. } => (*item, true),
+        CallableRef::Method { item, .. } | CallableRef::ModelPrepared { item, .. } => (*item, true),
         CallableRef::ModelMethod { item, .. } => (*item, false),
         _ => return None,
     };
