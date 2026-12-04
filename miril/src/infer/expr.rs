@@ -764,6 +764,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
             syn::Expr::Unary(u) => self.unary(u, expected),
             syn::Expr::Assign(a) => {
                 let place = self.expr(&a.left, None);
+                if let Some((base, setter)) = self.packed_field(&place) {
+                    let t = place.ty.clone();
+                    let value = self.expr_coerce(&a.right, &t);
+                    return self.packed_store(base, setter, value, span);
+                }
                 self.check_mutable_place(&place);
                 let t = place.ty.clone();
                 let value = self.expr_coerce(&a.right, &t);
@@ -1220,6 +1225,15 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 self.coerce(r, &t)
             };
             self.check_arith(op, &place.ty, &rhs.ty, span);
+            if let Some((base, setter)) = self.packed_field(&place) {
+                let t = place.ty.clone();
+                let value = mk(
+                    ExprKind::Binary(op, Box::new(place), Box::new(rhs)),
+                    t,
+                    span,
+                );
+                return self.packed_store(base, setter, value, span);
+            }
             return mk(
                 ExprKind::AssignOp(op, Box::new(place), Box::new(rhs)),
                 Ty::Unit,
@@ -1683,6 +1697,75 @@ impl<'c, 'a> FnCx<'c, 'a> {
 
     // ------------------------------------------------------------ places
 
+    /// A read of a packed native value's field (see [`Self::field`]): its
+    /// base place and the field's setter.
+    fn packed_field(
+        &self,
+        e: &Expr,
+    ) -> Option<(
+        Expr,
+        mirui_schema::api::CatalogEntry<mirui_schema::api::CallableRef>,
+    )> {
+        let ExprKind::Call {
+            callee:
+                Callee::Native {
+                    item: mirui_schema::api::CallableRef::Method { item, .. },
+                    ..
+                },
+            args,
+        } = &e.kind
+        else {
+            return None;
+        };
+        let [base] = args.as_slice() else {
+            return None;
+        };
+        let Ty::Extern(x) = self.shallow(&base.ty) else {
+            return None;
+        };
+        let mirui_schema::api::TypeKind::Packed { fields, .. } = x.desc.kind else {
+            return None;
+        };
+        if !fields.iter().any(|f| f.name == item.name) {
+            return None;
+        }
+        let setter =
+            self.cx
+                .catalog
+                .find_method(x.namespace, x.desc.name, &format!("set_{}", item.name))?;
+        Some((base.clone(), setter))
+    }
+
+    /// `base.field = value` on a packed native value: its setter, which
+    /// writes the whole value back to `base`.
+    fn packed_store(
+        &mut self,
+        base: Expr,
+        setter: mirui_schema::api::CatalogEntry<mirui_schema::api::CallableRef>,
+        value: Expr,
+        span: Span,
+    ) -> Expr {
+        self.check_mutable_place(&base);
+        let ty = base.ty.clone();
+        let recv = mk(
+            ExprKind::Ref(true, Box::new(base)),
+            Ty::Ref(true, Box::new(ty)),
+            span,
+        );
+        mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace: setter.namespace,
+                    id: setter.id.unwrap_or(0),
+                    item: setter.item,
+                },
+                args: vec![recv, value],
+            },
+            Ty::Unit,
+            span,
+        )
+    }
+
     pub fn check_mutable_place(&mut self, e: &Expr) {
         if let Some(msg) = self.immutable_reason(e) {
             self.error(codes::IMMUTABLE_ASSIGN, e.span, msg);
@@ -1846,6 +1929,21 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 {
                     let ty = self.cx.ty_from_ref(&fields[i].ty, span);
                     return mk(ExprKind::Field(Box::new(base), i as u32), ty, span);
+                }
+                // A packed value reads a field through its getter.
+                if let mirui_schema::api::TypeKind::Packed { fields, .. } = x.desc.kind
+                    && fields.iter().any(|fd| fd.name == name)
+                    && let Some(entry) =
+                        self.cx.catalog.find_method(x.namespace, x.desc.name, &name)
+                {
+                    return self.native_call(
+                        entry.namespace,
+                        entry.id.unwrap_or(0),
+                        entry.item,
+                        Some(base),
+                        &[],
+                        span,
+                    );
                 }
                 self.error(
                     codes::NO_FIELD,

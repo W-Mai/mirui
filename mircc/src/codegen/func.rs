@@ -1247,6 +1247,17 @@ impl FnCx<'_, '_> {
             }
             _ => 0,
         };
+        if let Callee::Native {
+            namespace,
+            id,
+            item,
+            ..
+        } = callee
+            && let Some((recv, rest)) = args.split_first()
+            && let Some(write_back) = native_by_ref(item)
+        {
+            return self.native_ref_call(namespace, *id, write_back, recv, rest, rets);
+        }
         let mut params = 0u32;
         for a in &args[skip.min(args.len())..] {
             let n = self.slots(&a.ty)?;
@@ -1290,6 +1301,53 @@ impl FnCx<'_, '_> {
                 )
             }
         }
+    }
+
+    /// A native method whose `&self` / `&mut self` receiver crosses as a
+    /// value; with `write_back` the callee returns the updated receiver
+    /// ahead of its result, and it is stored back into the place.
+    fn native_ref_call(
+        &mut self,
+        namespace: &str,
+        id: u16,
+        write_back: bool,
+        recv: &Expr,
+        rest: &[Expr],
+        rets: u16,
+    ) -> R {
+        let inner_ty = match &recv.ty {
+            Ty::Ref(_, t) => (**t).clone(),
+            t => return Err(format!("native receiver of type `{t}` is not a reference")),
+        };
+        let n = self.slots(&inner_ty)?;
+        let p = match &recv.kind {
+            ExprKind::Ref(_, inner) => self.place(inner)?,
+            _ => {
+                self.expr(recv)?;
+                Place::Ref(0)
+            }
+        };
+        if write_back && let Place::Ref(_) = p {
+            self.emit(Inst::new(Op::DupSlots, 1, 0), 1, 2)?;
+        }
+        self.load(p, n, 0)?;
+        let mut params = u32::from(n);
+        for a in rest {
+            let k = self.slots(&a.ty)?;
+            self.expr_n(a, k)?;
+            params += u32::from(k);
+        }
+        let p16 = u16::try_from(params).map_err(|_| "too many argument slots")?;
+        let outs = if write_back { n + rets } else { rets };
+        let i = self.m.import(namespace, id, p16, outs)?;
+        self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(outs))?;
+        if write_back {
+            let t = self.alloc_temp(rets)?;
+            self.store_local(t, rets)?;
+            self.store(p, n)?;
+            self.load_local(t, rets)?;
+        }
+        Ok(())
     }
 
     fn reference(&mut self, x: &Expr) -> R {
@@ -1539,4 +1597,21 @@ impl FnCx<'_, '_> {
 
 fn is_string_like(ty: &Ty) -> bool {
     matches!(ty.peel_refs(), Ty::Str | Ty::String)
+}
+
+/// Whether a native callable takes its receiver by reference, and if so
+/// whether the updated receiver comes back (a value type's `&mut self`
+/// method; a model handle's methods act on the model it names).
+fn native_by_ref(item: &mirui_schema::api::CallableRef) -> Option<bool> {
+    use mirui_schema::api::{CallableRef, Receiver};
+    let (desc, value_type) = match item {
+        CallableRef::Method { item, .. } => (*item, true),
+        CallableRef::ModelMethod { item, .. } => (*item, false),
+        _ => return None,
+    };
+    match desc.receiver {
+        Receiver::Ref => Some(false),
+        Receiver::RefMut => Some(value_type),
+        _ => None,
+    }
 }

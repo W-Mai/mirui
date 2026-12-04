@@ -10,7 +10,8 @@
 //!
 //! Ignored until the gaps are closed; run with
 //! `cargo test -p mircc --test new_pipeline_gaps -- --ignored --nocapture`.
-//! A fixed gap moves into the regular test suites and its file is removed.
+//! A fixed gap moves to `tests/fixtures/new_pipeline_closed_gaps/`, which
+//! runs as a regular test.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -21,10 +22,12 @@ use mirvm::format::ModuleBuilder;
 use mirvm::runtime::{FnId, VmRuntime};
 use mirvm::val::Val;
 
-fn fixtures() -> Vec<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/new_pipeline_gaps");
+fn fixtures(dir: &str) -> Vec<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(dir);
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
-        .expect("gaps dir")
+        .expect("fixture dir")
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "rs"))
         .collect();
@@ -107,11 +110,10 @@ fn check(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-#[ignore = "known gaps of the typed pipeline; run with --ignored"]
-fn new_pipeline_gaps() {
-    let paths = fixtures();
-    assert!(!paths.is_empty(), "no gap fixtures");
+/// Check every fixture in `dir`, printing each outcome; the number open.
+fn run_dir(dir: &str) -> usize {
+    let paths = fixtures(dir);
+    assert!(!paths.is_empty(), "no fixtures in {dir}");
     let mut open = 0;
     for path in &paths {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -127,6 +129,20 @@ fn new_pipeline_gaps() {
             }
         }
     }
-    println!("{open}/{} gaps open", paths.len());
+    println!("{open}/{} open in {dir}", paths.len());
+    open
+}
+
+#[test]
+#[ignore = "known gaps of the typed pipeline; run with --ignored"]
+fn new_pipeline_gaps() {
+    let open = run_dir("new_pipeline_gaps");
     assert_eq!(open, 0, "{open} gaps open");
+}
+
+/// Closed gaps, kept as regression tests.
+#[test]
+fn new_pipeline_closed_gaps() {
+    let open = run_dir("new_pipeline_closed_gaps");
+    assert_eq!(open, 0, "{open} closed gaps reopened");
 }
