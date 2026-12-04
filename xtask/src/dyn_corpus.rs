@@ -11,9 +11,11 @@
 //! (`lib.rs`, `main.rs`, `web.rs`, `build.rs`, generated `*.bind.rs`) are
 //! never counted as units.
 //!
-//! - typed pipeline: a file passes when no diagnostic points into it and,
-//!   once its crate has no front-end errors, code generation and verification
-//!   of the crate succeed;
+//! - typed pipeline: the front end checks the whole crate, host root
+//!   included, and a file passes when no diagnostic points into it and, once
+//!   no module file has one, the crate without its host code (the reduced
+//!   root) compiles, generates code and verifies. Diagnostics in host code
+//!   are listed but not held against module files;
 //! - old pipeline (`mircc check`): it stops at the first error, so a file
 //!   passes only when its whole crate compiles.
 //!
@@ -57,8 +59,12 @@ struct Crate {
 struct Outcome {
     /// Errors per unit file, one line each.
     by_file: BTreeMap<PathBuf, Vec<String>>,
-    /// Errors not in a unit file (host roots, code generation, panics).
+    /// Errors of the crate as a whole (code generation, verification,
+    /// panics); they fail every file.
     other: Vec<String>,
+    /// Diagnostics in host code (a `lib.rs` / `main.rs` root, `web.rs`);
+    /// listed, but not held against the module files.
+    host: Vec<String>,
 }
 
 impl Outcome {
@@ -152,7 +158,8 @@ pub fn run(args: &[String]) -> Result {
             tally.new_crates += usize::from(new.crate_passes());
             let chosen = if new_pipeline { &new } else { &old };
             if new_pipeline {
-                for error in chosen.by_file.values().flatten().chain(&chosen.other) {
+                let all = chosen.by_file.values().flatten();
+                for error in all.chain(&chosen.other).chain(&chosen.host) {
                     *kinds.entry(kind(error)).or_default() += 1;
                 }
             } else if let Some(error) = chosen.first() {
@@ -421,13 +428,41 @@ fn check_old(compiler: &mircc::Compiler, krate: &Crate) -> Outcome {
         Err(_) => "mircc panicked".into(),
     };
     Outcome {
-        by_file: BTreeMap::new(),
         other: vec![error],
+        ..Outcome::default()
     }
 }
 
 fn check_new(apis: &[&'static ApiDescription], krate: &Crate) -> Outcome {
     let units: BTreeSet<&PathBuf> = krate.files.iter().collect();
+    let mut outcome = Outcome::default();
+    // Front end over the whole crate, host root included, so module files
+    // see the items the root defines; each diagnostic counts against its file.
+    let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        new_pipeline::check(&Input::File(&krate.root), apis)
+    }));
+    match checked {
+        Ok(Ok(out)) => {
+            for diag in out.diagnostics.iter() {
+                if diag.severity != Severity::Error {
+                    continue;
+                }
+                let file = canonical(Path::new(out.sources.path(diag.span.file)));
+                let text = format!("error[{}]: {}", diag.code.as_str(), one_line(&diag.message));
+                if units.contains(&file) {
+                    outcome.by_file.entry(file).or_default().push(text);
+                } else {
+                    outcome.host.push(text);
+                }
+            }
+        }
+        Ok(Err(error)) => outcome.other.push(one_line(&error.to_string())),
+        Err(_) => outcome.other.push("mircc panicked".into()),
+    }
+    if !outcome.by_file.is_empty() || !outcome.other.is_empty() {
+        return outcome;
+    }
+    // The module files are clean: compile the crate without its host code.
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let text = root_text(&krate.root);
         let input = input(&krate.root, text.as_deref());
@@ -442,19 +477,17 @@ fn check_new(apis: &[&'static ApiDescription], krate: &Crate) -> Outcome {
         }
         .map(|_| None)
     }));
-    let mut outcome = Outcome::default();
     match result {
         Ok(Ok(None)) => {}
         Ok(Ok(Some(out))) => {
+            // Errors only without the host root: modules use its items.
             for diag in out.diagnostics.iter() {
-                if diag.severity != Severity::Error {
-                    continue;
-                }
-                let file = canonical(Path::new(out.sources.path(diag.span.file)));
-                let text = format!("error[{}]: {}", diag.code.as_str(), one_line(&diag.message));
-                if units.contains(&file) {
-                    outcome.by_file.entry(file).or_default().push(text);
-                } else {
+                if diag.severity == Severity::Error {
+                    let text = format!(
+                        "needs host items: error[{}]: {}",
+                        diag.code.as_str(),
+                        one_line(&diag.message)
+                    );
                     outcome.other.push(text);
                 }
             }
