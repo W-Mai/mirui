@@ -449,3 +449,6 @@ pub fn install(attr: TokenStream, item: TokenStream) -> TokenStream {
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
+#[cfg(test)]
+#[path = "../tests/unit/ui_expansion_snapshot.rs"]
+mod ui_expansion_snapshot;
