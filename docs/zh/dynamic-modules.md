@@ -237,7 +237,7 @@ pub fn panel(state: model!(Notes)) -> Entity {
 
 参数角色与原生声明一致：`#[system]` 接受 `model!`、`res!`、`query!` 和 `commands!`；`#[timer]` 接受 `model!`、`entity!` 和 `commands!`。`res!` 是参数角色，不能作表达式使用。系统和定时器没有普通值参数，状态放在模型里。
 
-通过 `res!(Theme)` 读取当前调色板，用 `commands.set_theme(...)` 切换：参数可以是 `"light"` 这样的主题 id，或 `Theme::dark().with(token, color).with_info(ThemeInfo::new(id, name, description))` 构造的调色板。变更在本次派发结束后生效。与原生代码一致，调色板值按自己的 id 登记进 App 的 `ThemeCatalog`，同 id 的主题会被替换，因此之后 `commands.set_theme("<id>")` 能切回它，宿主应用读到同一个 id、名称和描述。没有 `with_info` 时调色板沿用基础 id，替换 `"dark"` 或 `"light"` 条目。单个运行时最多保留 `ThemeInfo::new` 给出的 32 个不同 id、32 个名称和 32 个描述；id 与名称不超过 64 字节，描述不超过 192 字节。超限的回调或系统返回错误，其命令被丢弃。
+通过 `res!(Theme)` 读取当前调色板，用 `commands.set_theme(...)` 切换：参数可以是 `"light"` 这样的主题 id，或 `Theme::dark().with(token, color).with_info(ThemeInfo::new(id, name, description))` 构造的调色板。变更在本次派发结束后生效。与原生代码一致，调色板值按自己的 id 登记进 App 的 `ThemeCatalog`，同 id 的主题会被替换，因此之后 `commands.set_theme("<id>")` 能切回它，宿主应用读到同一个 id、名称和描述。没有 `with_info` 时调色板沿用基础 id，替换 `"dark"` 或 `"light"` 条目。
 
 字节码验证器要求系统和命令操作具备 `CapabilityMask::ECS_SYSTEMS` 权限。运行时用 `VmEntityOwner` 标记挂载实体所属的模块。ECS 写入和命令仅能作用于执行模块拥有的实体。
 

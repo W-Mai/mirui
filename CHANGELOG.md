@@ -58,14 +58,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dynamic `query!(mut T)` rows obtained with `get` are mutable.
 - Playground presets compile as native Rust, and editor completion lists only native symbols.
 - The porting guide samples compile, its low-power loop stays awake during animation, and widget, event and recipe pages match the implementation.
-- A dynamic `set_theme` value registers in `ThemeCatalog` under its own id, so the host reads its id, name and description and `set_theme("<id>")` switches back to it. Each runtime retains up to 32 distinct ids, names and descriptions.
+- A dynamic `set_theme` value registers in `ThemeCatalog` under its own id, so the host reads its id, name and description and `set_theme("<id>")` switches back to it.
 - Reactive `walk` rows in dynamic modules are placed as in native builds.
 - Compile errors for declarations and for constructs outside the dynamic subset carry a source position.
 - Reactive `walk` rows and rebuilt `match` arms stay where they are written, between the preceding and following siblings.
 - A widget leaving with a transition that only hides it keeps its position among its siblings.
 - `mircc` reports expressions with type errors, with their line and column.
 - In dynamic modules, a widget placed by `left` / `top` stays absolute when one of its classes sets `position`.
-- Theme strings supplied by a dynamic module are released with its runtime instead of being leaked.
 - In dynamic modules, an authored `[IgnoreHitTest]` is kept on a widget that handles events, and a `Spacer` with an `on Key` handler takes part in hit testing as in native builds.
 
 ## [0.59.0] - 2026-12-02

@@ -53,7 +53,6 @@ use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
 use crate::model::{DynamicModelSlot, ModelSlotId};
 use crate::resources::Module;
-use crate::theme::ThemeStrings;
 use crate::val::{HandleKind, ScratchBuf, TempArena, TempValue, Val, ValTag};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -543,7 +542,6 @@ pub struct VmRuntime {
     next_module_id: u32,
     next_mount_id: u32,
     next_asset_revision: u64,
-    theme_strings: ThemeStrings,
 }
 
 #[derive(Default)]
@@ -902,19 +900,16 @@ impl VmRuntime {
         }
         let [base, id, name, description] = header;
         let info = [id, name, description];
-        let info = if info == [Val::UNIT; 3] {
-            info
-        } else {
-            let text =
-                |value| resolve_str_val(module, value, view, &self.scratch, &self.string_slots);
-            let kept = self
-                .theme_strings
-                .keep([text(id)?, text(name)?, text(description)?])?;
-            kept.map(|index| Val::i32(index as i32))
-        };
+        if info != [Val::UNIT; 3] {
+            for value in info {
+                resolve_str_val(module, value, view, &self.scratch, &self.string_slots)?;
+            }
+        }
         let start = self.staged_values.len();
         self.stage_theme_value_text(module, view, base)?;
-        self.staged_values.extend(info);
+        for value in info {
+            self.stage_theme_value_text(module, view, value)?;
+        }
         self.stage_theme_command(module, DeferredKind::SetTheme, start);
         Ok(())
     }
@@ -975,15 +970,12 @@ impl VmRuntime {
             _ => return Err(VmError::TypeMismatch),
         };
         if values[1] != Val::UNIT {
-            let index = |value: Val| {
-                value
-                    .as_i32()
-                    .ok()
-                    .and_then(|index| usize::try_from(index).ok())
-                    .ok_or(VmError::TypeMismatch)
-            };
-            let info = [index(values[1])?, index(values[2])?, index(values[3])?];
-            theme.set_info(self.theme_strings.info(info).ok_or(VmError::TypeMismatch)?);
+            let owned = |value| text(value).map(alloc::string::String::from);
+            theme.set_info(mirui::ui::theme::ThemeInfo::from_owned(
+                owned(values[1])?,
+                owned(values[2])?,
+                owned(values[3])?,
+            ));
         }
         for pair in values[4..].chunks_exact(2) {
             let mirui::ui::theme::ThemedColor::Token(token) =
@@ -1168,7 +1160,6 @@ impl VmRuntime {
             next_module_id: 1,
             next_mount_id: 1,
             next_asset_revision: 1,
-            theme_strings: ThemeStrings::new(),
         }
     }
 
