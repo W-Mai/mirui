@@ -35,17 +35,8 @@ impl Lowerer {
         &mut self,
         block: &Block,
         skip_fields: Option<&std::collections::BTreeSet<String>>,
-    ) -> Result<Option<BTreeMap<String, Val>>, CompileError> {
-        let Some(last) = block.stmts.last() else {
-            return Ok(None);
-        };
-        let expr = match last {
-            Stmt::Expr(e, _) => e,
-            _ => return Ok(None),
-        };
-        let Expr::Struct(struct_expr) = expr else {
-            return Ok(None);
-        };
+    ) -> Result<BTreeMap<String, Val>, CompileError> {
+        let struct_expr = model_literal(block)?;
         let mut map = BTreeMap::new();
         for FieldValue { member, expr, .. } in &struct_expr.fields {
             let syn::Member::Named(ident) = member else {
@@ -62,10 +53,11 @@ impl Lowerer {
                         "model `new()` field `{ident}` initializer `{}` must be a compile-time constant",
                         quote::quote!(#expr)
                     ),
-                })?;
+                }
+                .at(syn::spanned::Spanned::span(expr), ""))?;
             map.insert(fname, val);
         }
-        Ok(Some(map))
+        Ok(map)
     }
 
     /// Evaluate the owned documents of a model `new()`: each starts from
@@ -76,15 +68,10 @@ impl Lowerer {
         block: &Block,
         documents: &[String],
     ) -> Result<BTreeMap<String, Val>, CompileError> {
+        let literal = model_literal(block)?;
         let mut defaults = BTreeMap::new();
-        if documents.is_empty() {
-            return Ok(defaults);
-        }
         let mut locals: BTreeMap<String, TextDocument> = BTreeMap::new();
-        let Some((last, setup)) = block.stmts.split_last() else {
-            return Ok(defaults);
-        };
-        for stmt in setup {
+        for stmt in &block.stmts[..block.stmts.len() - 1] {
             match stmt {
                 Stmt::Local(local) => {
                     if let syn::Pat::Ident(pat) = &local.pat
@@ -92,6 +79,8 @@ impl Lowerer {
                         && is_new_document(&init.expr)
                     {
                         locals.insert(pat.ident.to_string(), TextDocument::new());
+                    } else {
+                        return Err(model_new_statement(stmt));
                     }
                 }
                 Stmt::Expr(expr, _) => {
@@ -102,14 +91,14 @@ impl Lowerer {
                         call = &outer.receiver;
                     }
                     let Expr::MethodCall(call) = call else {
-                        continue;
+                        return Err(model_new_statement(stmt));
                     };
                     let Expr::Path(receiver) = call.receiver.as_ref() else {
-                        continue;
+                        return Err(model_new_statement(stmt));
                     };
                     let name = path_to_string(&receiver.path);
                     if !locals.contains_key(&name) {
-                        continue;
+                        return Err(model_new_statement(stmt));
                     }
                     let argument = match call.args.first() {
                         Some(arg) if call.args.len() == 1 => self.eval_const_expr(arg).ok(),
@@ -139,16 +128,9 @@ impl Lowerer {
                         .at(syn::spanned::Spanned::span(expr), ""));
                     }
                 }
-                _ => {}
+                _ => return Err(model_new_statement(stmt)),
             }
         }
-        let Stmt::Expr(Expr::Struct(literal), _) = last else {
-            return Err(CompileError::Unsupported {
-                detail: "a model with an owned `TextDocument` ends `new()` with its struct literal"
-                    .into(),
-            }
-            .at(syn::spanned::Spanned::span(last), ""));
-        };
         for FieldValue { member, expr, .. } in &literal.fields {
             let syn::Member::Named(ident) = member else {
                 continue;
@@ -1180,6 +1162,33 @@ pub(super) fn invalid_transform() -> CompileError {
     CompileError::Unsupported {
         detail: "invalid transform expression".into(),
     }
+}
+
+/// The struct literal a model `new()` ends with. Module builds read field
+/// values from it instead of running the function.
+fn model_literal(block: &Block) -> Result<&syn::ExprStruct, CompileError> {
+    if let Some(Stmt::Expr(Expr::Struct(literal), None)) = block.stmts.last()
+        && literal.rest.is_none()
+    {
+        return Ok(literal);
+    }
+    let span = block.stmts.last().map_or_else(
+        || block.brace_token.span.join(),
+        syn::spanned::Spanned::span,
+    );
+    Err(CompileError::Unsupported {
+        detail: "model `new()` in a dynamic module ends with a struct literal naming each field, without `..`"
+            .into(),
+    }
+    .at(span, ""))
+}
+
+fn model_new_statement(stmt: &Stmt) -> CompileError {
+    CompileError::Unsupported {
+        detail: "model `new()` in a dynamic module does not run statements; only an owned `TextDocument` may be prepared before the struct literal"
+            .into(),
+    }
+    .at(syn::spanned::Spanned::span(stmt), "")
 }
 
 fn is_new_document(expr: &Expr) -> bool {

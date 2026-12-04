@@ -72,6 +72,8 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 }
 ```
 
+动态模块不执行模型的 `new()`：它以字段均为编译期常量的结构体字面量结尾，之前的语句只能用于准备所持有的 `TextDocument`。
+
 ### 响应式布局、进退场与导航 {#responsive-motion}
 
 用 `container: true` 定义布局查询范围。后代可用 `@width` 和 `@height` 读取最近容器布局后的尺寸。原生和动态模块均支持用 `FlexDirection` 设置响应式 `direction:`，用 `Padding::px` 或 `Padding::hv_px` 设置响应式 `padding:`。

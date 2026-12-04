@@ -335,10 +335,9 @@ impl Lowerer {
                     continue;
                 }
                 let prepared = self.document_defaults(&method.body, &documents)?;
-                if let Some(mut map) = self.extract_struct_lit_defaults(&method.body, skip)? {
-                    map.extend(prepared);
-                    new_defaults.insert(model_name.clone(), map);
-                }
+                let mut map = self.extract_struct_lit_defaults(&method.body, skip)?;
+                map.extend(prepared);
+                new_defaults.insert(model_name.clone(), map);
             }
         }
 

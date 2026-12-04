@@ -72,6 +72,8 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 }
 ```
 
+A model `new()` is not run in a dynamic module: it ends with a struct literal whose fields are compile-time constants, and the only statements before it prepare owned `TextDocument` values.
+
 ### Responsive layout, presence, and navigation {#responsive-motion}
 
 Use `container: true` to define a layout query scope. Descendants can use `@width` and `@height` to read the nearest container's laid-out dimensions. Both native and dynamic modules support responsive `direction:` values from `FlexDirection` and `padding:` values from `Padding::px` or `Padding::hv_px`.

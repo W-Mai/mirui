@@ -171,6 +171,24 @@ fn dynamic_only_spellings_report_their_position() {
     ));
     sources.push(document(empty, "pub fn count(&self) { self.doc.chars(); }"));
 
+    let model_new = |body: &str| {
+        format!(
+            "#[model(export)]\npub struct Counter {{ pub count: i32 }}\n\
+             #[model]\nimpl Counter {{\n    pub fn new() -> Self {{ {body} }}\n}}\n{}",
+            panel("    ui! { View () }")
+        )
+    };
+    for body in [
+        "let mut start = 1; start += 1; Self { count: 0 }",
+        "log(1); Self { count: 0 }",
+        "if true { return Self { count: 1 }; } Self { count: 0 }",
+        "return Self { count: 1 };",
+        "Self::default()",
+        "Self { count: 1, ..Default::default() }",
+    ] {
+        sources.push(model_new(body));
+    }
+
     let query = |body: &str| {
         format!(
             "#[system] fn bad(q: query!(Entity, mut Style), e: res!(FocusState)) {{ {body} }}\n{}",
