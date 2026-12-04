@@ -413,7 +413,15 @@ fn spawn_with_schema(
         desc.default_direction,
         desc.greedy_viewport,
         desc.clips_children,
-        init,
+        |world, e| {
+            if desc.ignore_hit_test_without_handlers {
+                world.insert(e, IgnoreHitTest);
+            }
+            if desc.scroll_container {
+                mirui::__macro_support::init_scroll_container(world, e);
+            }
+            init(world, e);
+        },
     ))
 }
 
@@ -434,23 +442,11 @@ fn spawn_stack(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
 }
 
 fn spawn_scroll(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
-    spawn_with_schema(world, parent, WidgetId::Scroll, |world, e| {
-        // The `ui!` default for `Scroll`; an explicit `ScrollConfig` attachment replaces it.
-        world.insert(
-            e,
-            ScrollConfig {
-                elastic: false,
-                ..Default::default()
-            },
-        );
-        world.insert(e, ScrollOffset::default());
-    })
+    spawn_with_schema(world, parent, WidgetId::Scroll, |_, _| {})
 }
 
 fn spawn_spacer(world: &mut World, parent: Entity) -> Result<Entity, VmError> {
-    spawn_with_schema(world, parent, WidgetId::Spacer, |world, e| {
-        world.insert(e, IgnoreHitTest);
-    })
+    spawn_with_schema(world, parent, WidgetId::Spacer, |_, _| {})
 }
 
 fn spawn_text(world: &mut World, parent: Entity) -> Result<Entity, VmError> {

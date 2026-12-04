@@ -19,6 +19,8 @@ pub mod model;
 pub mod model_decl;
 pub mod module;
 pub mod niche;
+#[doc(hidden)]
+pub mod resolve;
 pub mod signature;
 pub mod style;
 pub mod system;

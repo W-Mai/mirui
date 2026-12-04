@@ -35,7 +35,9 @@ fn lifecycle_properties_never_use_the_display_gate() {
 #[test]
 fn static_attached_properties_do_not_install_reactive_bindings() {
     let attrs = [syn::parse_quote!(scroll_offset: ScrollOffset::default())];
-    let parsed = super::MiruiRune::new().parse_attrs(&attrs, "Row", super::WidgetKind::Layout);
+    let var = syn::parse_quote!(widget);
+    let parsed =
+        super::MiruiRune::new().parse_attrs(&attrs, "Row", super::WidgetKind::Layout, false, &var);
     assert!(parsed.errors.is_empty());
     assert_eq!(parsed.property_values.len(), 1);
     assert!(parsed.reactive_binds.is_empty());

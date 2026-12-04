@@ -234,7 +234,7 @@ pub fn parse_style(input: TokenStream) -> syn::Result<StyleIr> {
     }
 
     let implies_absolute_position =
-        (seen.contains("left") || seen.contains("top")) && !seen.contains("position");
+        crate::resolve::implies_absolute_position(|name| seen.contains(name));
 
     Ok(StyleIr {
         common,

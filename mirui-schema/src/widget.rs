@@ -26,6 +26,9 @@ pub struct WidgetDescriptor {
     pub ignore_hit_test_without_handlers: bool,
     pub clips_children: bool,
     pub component_style_fields: &'static [&'static str],
+    /// `ui!` gives the widget the scroll runtime state when it builds it.
+    #[doc(hidden)]
+    pub scroll_container: bool,
 }
 
 pub const RESERVED_LAYOUT_NAMES: &[&str] = &["View", "Row", "Column", "Scroll", "Stack", "Spacer"];
@@ -71,6 +74,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Row => {
         kind: WidgetKind::Layout,
@@ -80,6 +84,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Column => {
         kind: WidgetKind::Layout,
@@ -89,6 +94,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Scroll => {
         kind: WidgetKind::Layout,
@@ -98,6 +104,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: true,
         component_style_fields: &[],
+        scroll_container: true,
     },
     Stack => {
         kind: WidgetKind::Layout,
@@ -107,6 +114,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Spacer => {
         kind: WidgetKind::Layout,
@@ -116,6 +124,7 @@ widget_table! {
         ignore_hit_test_without_handlers: true,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Text => {
         kind: WidgetKind::Component,
@@ -125,6 +134,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Button => {
         kind: WidgetKind::Component,
@@ -134,6 +144,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Image => {
         kind: WidgetKind::Component,
@@ -143,6 +154,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Icon => {
         kind: WidgetKind::Component,
@@ -152,6 +164,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     ProgressBar => {
         kind: WidgetKind::Component,
@@ -161,6 +174,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Slider => {
         kind: WidgetKind::Component,
@@ -170,6 +184,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Switch => {
         kind: WidgetKind::Component,
@@ -179,6 +194,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Checkbox => {
         kind: WidgetKind::Component,
@@ -188,6 +204,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     TextInput => {
         kind: WidgetKind::Component,
@@ -197,6 +214,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: TEXT_INPUT_STYLE_FIELDS,
+        scroll_container: false,
     },
     LazyList => {
         kind: WidgetKind::Component,
@@ -206,6 +224,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     PageView => {
         kind: WidgetKind::Component,
@@ -215,6 +234,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     NavigationStack => {
         kind: WidgetKind::Component,
@@ -224,6 +244,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     MirrorOf => {
         kind: WidgetKind::Component,
@@ -233,6 +254,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     TabBar => {
         kind: WidgetKind::Component,
@@ -242,6 +264,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
     Canvas => {
         kind: WidgetKind::Component,
@@ -251,6 +274,7 @@ widget_table! {
         ignore_hit_test_without_handlers: false,
         clips_children: false,
         component_style_fields: &[],
+        scroll_container: false,
     },
 }
 

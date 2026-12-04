@@ -2,9 +2,7 @@ use crate::capture::{FreeCaptureUse, capture_output, strip_bound_captures};
 use crate::{compose_input, mold, style};
 pub(super) use miril::ui::{UiWidgetKind as WidgetKind, classify_widget_name};
 use mirui_schema::prop::{effect_role_for_property, reactive_prop};
-use mirui_schema::widget::{
-    DefaultDirection, RESERVED_LAYOUT_NAMES, is_component_style_field, widget_by_name,
-};
+use mirui_schema::widget::{RESERVED_LAYOUT_NAMES, is_component_style_field};
 use quote::quote;
 
 mod attrs;
@@ -156,6 +154,8 @@ struct WidgetCmd {
     presence: Option<proc_macro2::TokenStream>,
     transitions: Option<proc_macro2::TokenStream>,
     style_fields: std::collections::BTreeSet<&'static str>,
+    /// Statements that run once the widget exists.
+    construction: Vec<proc_macro2::TokenStream>,
     errors: Vec<proc_macro2::TokenStream>,
     enchants: Vec<proc_macro2::TokenStream>,
     on_handlers: Vec<OnCmd>,
@@ -182,6 +182,7 @@ pub(super) struct ParsedAttrs {
     presence: Option<proc_macro2::TokenStream>,
     transitions: Option<proc_macro2::TokenStream>,
     style_fields: std::collections::BTreeSet<&'static str>,
+    construction: Vec<proc_macro2::TokenStream>,
     pub(super) errors: Vec<proc_macro2::TokenStream>,
     component_inserts: Vec<proc_macro2::TokenStream>,
     component_fields: Vec<proc_macro2::TokenStream>,
@@ -195,7 +196,6 @@ pub(super) struct ParsedAttrs {
     pub(super) reactive_binds: Vec<ReactiveBind>,
     pub(super) property_values: Vec<(syn::Ident, proc_macro2::TokenStream)>,
     layout_binds: Vec<LayoutBind>,
-    user_set_direction: bool,
 }
 
 struct IterCmd {
@@ -428,57 +428,13 @@ impl DsRune for MiruiRune {
             return;
         }
         let var = self.next_var();
-        let mut parsed = self.parse_attrs(attrs, &name.to_string(), kind);
-        let widget_name_str = name.to_string();
-        let widget_desc = widget_by_name(&widget_name_str);
-        if !parsed.user_set_direction {
-            if widget_name_str == "Row" {
-                parsed.layout_fields.insert(
-                    0,
-                    quote! { direction: mirui::ui::layout::FlexDirection::Row },
-                );
-            } else if let Some(desc) = widget_desc {
-                match desc.default_direction {
-                    DefaultDirection::Column => {
-                        parsed.layout_fields.insert(
-                            0,
-                            quote! { direction: mirui::ui::layout::FlexDirection::Column },
-                        );
-                    }
-                    DefaultDirection::Stack => {
-                        parsed.layout_fields.insert(
-                            0,
-                            quote! { direction: mirui::ui::layout::FlexDirection::Stack },
-                        );
-                    }
-                    DefaultDirection::Row => {}
-                }
-            }
-        }
-        if kind == WidgetKind::Layout && widget_desc.is_some_and(|desc| desc.greedy_viewport) {
-            if !parsed.style_fields.contains("grow") {
-                parsed
-                    .layout_fields
-                    .push(quote! { grow: mirui::types::Fixed::ONE });
-            }
-            if !parsed.style_fields.contains("min_width") {
-                parsed
-                    .layout_fields
-                    .push(quote! { min_width: mirui::types::Dimension::ZERO });
-            }
-            if !parsed.style_fields.contains("min_height") {
-                parsed
-                    .layout_fields
-                    .push(quote! { min_height: mirui::types::Dimension::ZERO });
-            }
-        }
-        if widget_desc.is_some_and(|desc| desc.ignore_hit_test_without_handlers)
-            && on_handlers.is_empty()
-        {
-            parsed
-                .component_inserts
-                .push(quote! { ::mirui::ui::IgnoreHitTest });
-        }
+        let parsed = self.parse_attrs(
+            attrs,
+            &name.to_string(),
+            kind,
+            !on_handlers.is_empty(),
+            &var,
+        );
         let mut id_lookups = parsed.id_lookups;
         let mut enchant_tokens: Vec<proc_macro2::TokenStream> = parsed.component_inserts;
         for e in enchants.iter() {
@@ -546,6 +502,7 @@ impl DsRune for MiruiRune {
             presence: parsed.presence,
             transitions: parsed.transitions,
             style_fields: parsed.style_fields,
+            construction: parsed.construction,
             errors: parsed.errors,
             enchants: enchant_tokens,
             on_handlers: collected_on_handlers,

@@ -1,6 +1,21 @@
 use crate::ecs::{Entity, World};
+use crate::input::event::scroll::{ScrollConfig, ScrollOffset};
 
 use super::{Children, IdMap, NamedId, Parent, Style, Widget};
+
+/// The runtime state `ui!` gives a scroll container. An authored `ScrollConfig`
+/// attachment replaces the default one.
+#[doc(hidden)]
+pub fn init_scroll_container(world: &mut World, entity: Entity) {
+    world.insert(entity, ScrollOffset::default());
+    world.insert(
+        entity,
+        ScrollConfig {
+            elastic: false,
+            ..Default::default()
+        },
+    );
+}
 
 #[doc(hidden)]
 pub struct ForwardProp;

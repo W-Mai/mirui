@@ -1,6 +1,8 @@
 use super::*;
 use crate::style::StyleFieldCodegen as _;
+use miril::resolve::{Class, Inferred, Kind, WidgetDefault, resolve};
 use miril::ui_rules::{AttributeRules, check_animate_declaration, is_capacity_attr};
+use mirui_schema::widget::DefaultDirection;
 
 impl MiruiRune {
     pub(crate) fn parse_attrs(
@@ -8,6 +10,8 @@ impl MiruiRune {
         attrs: &[DsAttr],
         widget_name: &str,
         widget_kind: WidgetKind,
+        has_handlers: bool,
+        var: &syn::Ident,
     ) -> ParsedAttrs {
         let formatted = miril::ui::formatted_text_attrs(widget_name, attrs);
         let attrs = formatted.as_deref().unwrap_or(attrs);
@@ -73,7 +77,7 @@ impl MiruiRune {
             }
         }
         let is_builtin_widget = mirui_schema::widget::widget_by_name(widget_name).is_some();
-        let mut style_fields = std::collections::BTreeSet::new();
+        let plan = resolve(widget_name, attrs, has_handlers);
         let mut static_border_color: Option<proc_macro2::TokenStream> = None;
         if is_builtin_widget && let Err(error) = miril::anim::validate_transform_attributes(attrs) {
             errors.push(error.to_compile_error());
@@ -100,7 +104,6 @@ impl MiruiRune {
         let mut reactive_binds: Vec<ReactiveBind> = Vec::new();
         let mut property_values = Vec::new();
         let mut layout_binds = Vec::new();
-        let mut user_set_direction = false;
 
         let is_text_widget = widget_name == "Text";
         let is_button_widget = widget_name == "Button";
@@ -147,7 +150,6 @@ impl MiruiRune {
                 &[]
             };
             if !channels.is_empty() {
-                style_fields.extend(channels.iter().copied());
                 let property = match name.as_str() {
                     "scale" => "Scale",
                     "translate" => "Translate",
@@ -185,8 +187,6 @@ impl MiruiRune {
                 continue;
             }
             if name == "frame" {
-                style_fields.insert("width");
-                style_fields.insert("height");
                 match value {
                     syn::Expr::Tuple(tuple) => {
                         let w = &tuple.elems[0];
@@ -209,15 +209,11 @@ impl MiruiRune {
                 let syn::Expr::Tuple(tuple) = value else {
                     unreachable!("the attribute rules require a two-element tuple");
                 };
-                style_fields.insert("border_color");
-                style_fields.insert("border_width");
                 let color = &tuple.elems[0];
                 let width = &tuple.elems[1];
                 builder_calls.push(quote! { .border(#color, #width) });
                 continue;
             }
-            style_fields.extend(style::fields(&name).map(|field| field.key));
-
             if is_capacity_attr(widget_name, &name) {
                 let slot = if name == "capacity" {
                     &mut capacity
@@ -415,7 +411,6 @@ impl MiruiRune {
                 is_layout = true;
             }
             if is_layout {
-                user_set_direction |= name == "direction";
                 continue;
             }
 
@@ -464,18 +459,60 @@ impl MiruiRune {
                 },
             }
         }
-        if let Some(color) = static_border_color {
-            if style_fields.contains("border_width") {
-                builder_calls.push(quote! { .border_color(#color) });
-            } else {
-                builder_calls.push(quote! { .border(#color, 1) });
+        let mut implied_border_width = None;
+        let mut default_direction = None;
+        let mut construction = Vec::new();
+        let world = &self.world_expr;
+        for entry in &plan.entries {
+            match entry.kind {
+                // Authored values are translated by the attribute loop above.
+                Kind::Authored(authored) => match authored.class {
+                    Class::LayoutField(_) | Class::VisualField(_) | Class::TransformChannel(_) => {}
+                },
+                Kind::Inferred(Inferred::AbsolutePosition) => {
+                    layout_fields.push(quote! { position: ::mirui::ui::layout::Position::Absolute })
+                }
+                Kind::Inferred(Inferred::BorderWidth { px }) => {
+                    implied_border_width = Some(proc_macro2::Literal::i32_unsuffixed(px));
+                }
+                Kind::Default(default) => match default {
+                    WidgetDefault::Direction(direction) => {
+                        let direction = direction_ident(direction);
+                        default_direction = Some(
+                            quote! { direction: mirui::ui::layout::FlexDirection::#direction },
+                        );
+                    }
+                    WidgetDefault::Grow => {
+                        layout_fields.push(quote! { grow: mirui::types::Fixed::ONE });
+                    }
+                    WidgetDefault::ZeroMinWidth => {
+                        layout_fields.push(quote! { min_width: mirui::types::Dimension::ZERO });
+                    }
+                    WidgetDefault::ZeroMinHeight => {
+                        layout_fields.push(quote! { min_height: mirui::types::Dimension::ZERO });
+                    }
+                    WidgetDefault::ClipChildren => construction.push(quote! {
+                        if let Some(__style) = (#world).get_mut::<mirui::ui::Style>(#var) {
+                            __style.clip_children = true;
+                        }
+                    }),
+                    WidgetDefault::HitTestTransparent => {
+                        component_inserts.push(quote! { ::mirui::ui::IgnoreHitTest });
+                    }
+                    WidgetDefault::ScrollContainer => construction.push(quote! {
+                        ::mirui::__macro_support::init_scroll_container(#world, #var);
+                    }),
+                },
             }
         }
-        if (style_fields.contains("left") || style_fields.contains("top"))
-            && !style_fields.contains("position")
-        {
-            style_fields.insert("position");
-            layout_fields.push(quote! { position: ::mirui::ui::layout::Position::Absolute });
+        if let Some(default_direction) = default_direction {
+            layout_fields.insert(0, default_direction);
+        }
+        if let Some(color) = static_border_color {
+            builder_calls.push(match implied_border_width {
+                Some(width) => quote! { .border(#color, #width) },
+                None => quote! { .border_color(#color) },
+            });
         }
         if text_align.is_some()
             || text_wrap.is_some()
@@ -534,7 +571,8 @@ impl MiruiRune {
             classes,
             presence,
             transitions,
-            style_fields,
+            style_fields: plan.explicit_fields(),
+            construction,
             errors,
             component_inserts,
             component_fields,
@@ -548,7 +586,6 @@ impl MiruiRune {
             reactive_binds,
             property_values,
             layout_binds,
-            user_set_direction,
         }
     }
 
@@ -589,4 +626,9 @@ impl MiruiRune {
             quote! { __c.#field_ident = (#value).into(); }
         }
     }
+}
+
+/// The `FlexDirection` variant, spelled as the schema variant.
+pub(super) fn direction_ident(direction: DefaultDirection) -> proc_macro2::Ident {
+    proc_macro2::Ident::new(&format!("{direction:?}"), proc_macro2::Span::call_site())
 }

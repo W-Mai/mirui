@@ -134,25 +134,7 @@ impl MiruiRune {
                 .id();
         });
 
-        if cmd.name == "Scroll" {
-            if !cmd.style_fields.contains("clip_children") {
-                tokens.extend(quote! {
-                    if let Some(__style) = (#world).get_mut::<mirui::ui::Style>(#var) {
-                        __style.clip_children = true;
-                    }
-                });
-            }
-            tokens.extend(quote! {
-                (#world).insert(#var, mirui::input::event::scroll::ScrollOffset::default());
-                (#world).insert(
-                    #var,
-                    mirui::input::event::scroll::ScrollConfig {
-                        elastic: false,
-                        ..Default::default()
-                    },
-                );
-            });
-        }
+        tokens.extend(cmd.construction.iter().cloned());
 
         // Must precede the reactive-bind injection: an effect's first run writes
         // into the component, so seeding it after would clobber that value.
@@ -340,12 +322,8 @@ impl MiruiRune {
             });
         }
 
-        let direction = match cmd.name.to_string().as_str() {
-            "Column" | "Scroll" => quote!(Column),
-            "Stack" => quote!(Stack),
-            _ => quote!(Row),
-        };
-        let clips = cmd.name == "Scroll";
+        let (direction, clips) = miril::resolve::style_defaults(&cmd.name.to_string());
+        let direction = super::attrs::direction_ident(direction);
         let defaults = quote! {
             ::mirui::ui::style::StyleDefaults {
                 direction: ::mirui::ui::layout::FlexDirection::#direction,

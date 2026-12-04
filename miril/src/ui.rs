@@ -10,6 +10,7 @@ use mirui_schema::prop::{PropId, reactive_prop, responsive_prop};
 use mirui_schema::style::{StyleFieldSpec, fields_by_name};
 use mirui_schema::widget::{WidgetId, is_reserved_layout_name, widget_by_name};
 use proc_macro2::TokenStream;
+use std::rc::Rc;
 use syn::{Expr, Ident, Pat};
 use xrune::ds_node::ds_attr::DsAttr;
 use xrune::ds_node::ds_match::DsMatchArm;
@@ -121,9 +122,23 @@ pub struct WidgetNodeIr {
     pub exit: Option<Expr>,
     pub transitions: Vec<crate::anim::TransitionIr>,
     pub attrs: Vec<WidgetAttrIr>,
+    /// The attributes as written, with formatted text expanded.
+    #[doc(hidden)]
+    pub source: Rc<[DsAttr]>,
     pub events: Vec<EventHandlerIr>,
     pub enchants: Vec<Expr>,
     pub children: Vec<UiNodeIr>,
+}
+
+impl WidgetNodeIr {
+    #[doc(hidden)]
+    pub fn resolve(&self) -> crate::resolve::WidgetPlan<'_> {
+        crate::resolve::resolve(
+            &self.name.to_string(),
+            &self.source,
+            !self.events.is_empty(),
+        )
+    }
 }
 
 /// One positional argument of a compose call.
@@ -605,6 +620,16 @@ impl DsRune for UiLowerer {
                 false
             }
         };
+        let source = formatted_text_attrs(&widget_name, attrs).unwrap_or_else(|| {
+            attrs
+                .iter()
+                .map(|attr| DsAttr {
+                    name: attr.name.clone(),
+                    value: attr.value.clone(),
+                    reactive: attr.reactive,
+                })
+                .collect()
+        });
         let children = self.collect_children(children);
         self.stack
             .last_mut()
@@ -621,6 +646,7 @@ impl DsRune for UiLowerer {
                 exit,
                 transitions: transitions.unwrap_or_default(),
                 attrs: parsed_attrs,
+                source: source.into(),
                 events,
                 enchants: enchants.to_vec(),
                 children,

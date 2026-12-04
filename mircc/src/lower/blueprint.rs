@@ -1,6 +1,7 @@
 //! UI blueprint, compose, timer, widget, style, and event handler lowering.
 
 use miril::compose::{ComposeFnIr, ComposeParamKind};
+use miril::resolve::{Class, Inferred, Kind, WidgetDefault};
 use miril::style::{StyleEntryIr, StyleIr, TransformStyleEntry};
 use miril::ui::{
     ComposeArgIr, EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui,
@@ -965,22 +966,35 @@ impl Lowerer {
             }
         }
 
-        let has_attr = |wanted: &[&str]| {
-            node.attrs
-                .iter()
-                .any(|attr| wanted.contains(&attrs::attr_name(attr)))
-        };
-        // A static `border_color` without any width implies a 1px border that a
-        // preset width replaces.
-        if node.attrs.iter().any(|attr| {
-            matches!(attr, WidgetAttrIr::StyleField { attr_name, .. } if attr_name == "border_color")
-        }) && !has_attr(&["border_width", "border"])
-        {
-            let const_idx = self.builder.add_const(Val::fixed(Fixed::ONE));
-            ops.push(BlueprintOp::SetConstProp {
-                prop_id: PropId::BorderWidth as u16,
-                const_idx,
-            });
+        // Inferred values that presets and classes replace go first; the rest
+        // follow the authored ones.
+        let plan = node.resolve();
+        let mut absolute_position = false;
+        for entry in &plan.entries {
+            match entry.kind {
+                // Authored values are lowered by the attribute loop below.
+                Kind::Authored(authored) => match authored.class {
+                    Class::LayoutField(_) | Class::VisualField(_) | Class::TransformChannel(_) => {}
+                },
+                // The VM spawner applies these from the same descriptor.
+                Kind::Default(default) => match default {
+                    WidgetDefault::Direction(_)
+                    | WidgetDefault::Grow
+                    | WidgetDefault::ZeroMinWidth
+                    | WidgetDefault::ZeroMinHeight
+                    | WidgetDefault::ClipChildren
+                    | WidgetDefault::HitTestTransparent
+                    | WidgetDefault::ScrollContainer => {}
+                },
+                Kind::Inferred(Inferred::AbsolutePosition) => absolute_position = true,
+                Kind::Inferred(Inferred::BorderWidth { px }) => {
+                    let const_idx = self.builder.add_const(Val::fixed(Fixed::from_int(px)));
+                    ops.push(BlueprintOp::SetConstProp {
+                        prop_id: PropId::BorderWidth as u16,
+                        const_idx,
+                    });
+                }
+            }
         }
 
         // 2. Style preset expansion (`style: CARD`)
@@ -1394,8 +1408,7 @@ impl Lowerer {
         }
 
         self.lower_paragraph_overrides(node, builtin_wid, env, ops)?;
-        // `left` / `top` without `position` places the widget absolutely.
-        if has_attr(&["left", "top"]) && !has_attr(&["position"]) {
+        if absolute_position {
             self.lower_class_field(
                 mirui_schema::style::StyleFieldId::Position,
                 &syn::parse_quote!(Position::Absolute),

@@ -116,7 +116,7 @@ pub(super) fn has_paragraph_override(node: &WidgetNodeIr) -> bool {
     })
 }
 
-/// `StyleField` bits named by an attribute. Transform channels follow the
+/// `StyleField` bits named by a field or shorthand. Transform channels follow the
 /// style table in the order listed here.
 fn style_bits(name: &str) -> u64 {
     const TRANSFORMS: [&str; 7] = [
@@ -272,18 +272,9 @@ impl Lowerer {
     /// The style fields the widget declares itself, directly or through its
     /// `style:` preset, as a `StyleField` bit mask.
     pub(super) fn explicit_style_mask(&self, node: &WidgetNodeIr, env: &ComposeEnv) -> u64 {
-        let mut names: Vec<&str> = Vec::new();
-        for attr in &node.attrs {
-            match attr {
-                WidgetAttrIr::FrameSingle(_) | WidgetAttrIr::FramePair(..) => {
-                    names.extend(["width", "height"]);
-                }
-                WidgetAttrIr::Border(..) => names.extend(["border_color", "border_width"]),
-                WidgetAttrIr::Gap(_) => names.extend(["row_gap", "column_gap"]),
-                _ => names.push(attr_name(attr)),
-            }
-        }
-        let mut mask = names
+        let mut mask = node
+            .resolve()
+            .explicit_fields()
             .into_iter()
             .fold(0, |mask, name| mask | style_bits(name));
         let Some(ConstValue::StylePreset(style)) = node

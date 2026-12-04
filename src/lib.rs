@@ -154,7 +154,7 @@ pub mod __macro_support {
 
     pub use crate::ui::construction::{
         AnimatedFieldProperty, DirectFieldProperty, FieldProperty, ForwardProp,
-        apply_component_field, component_event, component_type,
+        apply_component_field, component_event, component_type, init_scroll_container,
     };
     pub fn despawn_subtree(world: &mut crate::ecs::World, entity: crate::ecs::Entity) {
         crate::ui::despawn_subtree(world, entity);
