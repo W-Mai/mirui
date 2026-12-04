@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** dynamic modules reject reactive `walk` `by` keys other than the loop variable, and a reactive `walk` directly inside a reactive `walk` body, cached `if` branch or reactive `match` arm.
 - **Breaking:** a dynamic module imports a host model with `use`; an undeclared `model!` name is rejected.
 - **Breaking:** dynamic modules reject type errors that were previously compiled, including `i32 * Fixed` and assigning `&str` to a `String`.
+- **Breaking:** dynamic modules reject transform attributes on extension widgets that do not declare them.
 
 ### Fixed
 
@@ -61,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reactive `walk` rows and rebuilt `match` arms stay where they are written, between the preceding and following siblings.
 - A widget leaving with a transition that only hides it keeps its position among its siblings.
 - `mircc` reports expressions with type errors, with their line and column.
+- In dynamic modules, a widget placed by `left` / `top` stays absolute when one of its classes sets `position`.
 
 ## [0.59.0] - 2026-12-02
 
