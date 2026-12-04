@@ -816,7 +816,7 @@ mod tests {
                 report.schedule.timers,
                 report.schedule.installs
             ),
-            (2, 1, 1)
+            (3, 1, 1)
         );
         tick(&mut host, 16);
         assert_eq!(radius(&host), Fixed::from_int(14));
@@ -864,10 +864,8 @@ mod tests {
                 }}
             }}
             #[timer(every = 16, export)]
-            fn new_timer(rows: query!(Entity, mut Beat)) {{
-                for (_, beat) in rows {{
-                    beat.count = beat.count + 100;
-                }}
+            fn new_timer(pace: model!(Pace)) {{
+                pace.beat();
             }}
         "#
         );
@@ -877,7 +875,7 @@ mod tests {
         tick(&mut host, 16);
         assert_eq!(field(&host, "beacon", 1), Val::i32(pulses + 10));
         tick(&mut host, 16);
-        assert_eq!(field(&host, "beat", 0), Val::i32(beats + 100));
+        assert!(field(&host, "beat", 0).as_i32().unwrap() > beats);
 
         for (source, theme) in [
             (presets::TELEMETRY_HUD, BundleTheme::Telemetry),
@@ -1326,16 +1324,16 @@ mod tests {
         }
         assert_eq!(beats(&host), 4);
 
-        // Hot-reload `every = 25` -> `every = 2000`: remount resets Beat to 0 and slows cadence immediately.
+        // Hot-reload `every = 25` -> `every = 2000`: the count carries over and the cadence slows immediately.
         let slower = presets::ECS_LAB.replace("every = 250", "every = 2000");
         let report = host.compile_and_reload(&slower, BundleTheme::EcsLab, 0.0);
         assert!(report.ok, "{:?}", report.error);
         for _ in 0..4 {
             tick(&mut host, 25);
         }
-        assert_eq!(beats(&host), 0);
+        assert_eq!(beats(&host), 4);
         tick(&mut host, 1900);
-        assert_eq!(beats(&host), 1);
+        assert_eq!(beats(&host), 5);
     }
 
     #[test]

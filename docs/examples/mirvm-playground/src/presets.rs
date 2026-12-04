@@ -39,6 +39,7 @@ const BTN_GHOST: StylePreset<Button> = style! {
     font_size: 11,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DriveMode {
     Eco,
     Sport,
@@ -246,6 +247,7 @@ const BTN_GHOST: StylePreset<Button> = style! {
     font_size: 11,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DriveMode {
     Eco,
     Sport,
@@ -492,6 +494,23 @@ struct Beat {
     count: i32,
 }
 
+#[model]
+pub struct Pace {
+    #[observe]
+    pub beats: i32,
+}
+
+#[model]
+impl Pace {
+    pub fn new() -> Self {
+        Self { beats: 0 }
+    }
+
+    pub fn beat(&mut self) {
+        self.beats = self.beats + 1;
+    }
+}
+
 #[event]
 fn trigger_pulse(delay: i32, rows: query!(Entity, mut Beacon)) {
     for (_, beacon) in rows {
@@ -510,7 +529,7 @@ fn charge(
         if beacon.elapsed >= 1600 {
             beacon.elapsed = 0;
             beacon.pulses = beacon.pulses + 1;
-            commands.insert(entity, Pulse(SNAPPY.motion(32, 192)));
+            commands.insert(entity, Pulse(SNAPPY.motion(Fixed::from_int(32), Fixed::from_int(192))));
         }
     }
 }
@@ -521,15 +540,22 @@ fn stretch(value: motion!(), style: component!(mut Style)) {
 }
 
 #[timer(every = 250, export)]
-fn heartbeat(rows: query!(Entity, mut Beat, mut Style)) {
-    for (_, beat, style) in rows {
-        beat.count = beat.count + 1;
-        style.layout.width = Dimension::Px(Fixed::from_int(8 + (beat.count % 4) * 8));
+fn heartbeat(pace: model!(Pace)) {
+    pace.beat();
+}
+
+#[system(export)]
+fn show_beat(pace: model!(Pace), rows: query!(mut Beat, mut Style)) {
+    for (beat, style) in rows {
+        if beat.count != pace.beats() {
+            beat.count = pace.beats();
+            style.layout.width = Dimension::Px(Fixed::from_int(8 + (beat.count % 4) * 8));
+        }
     }
 }
 
 #[install(export)]
-pub fn setup(app: &mut Setup<'_>) {
+pub fn setup(app: &mut Setup<'_>, pace: model!(Pace)) {
     app.with_style_sheet(
         StyleSheet::new().class(
             "beacon-shell",
@@ -542,7 +568,8 @@ pub fn setup(app: &mut Setup<'_>) {
     );
     app.add_system(charge::system());
     app.add_system(Pulse::system());
-    app.add_timer(heartbeat::timer());
+    app.add_system(show_beat::system(pace.clone()));
+    app.add_timer(heartbeat::timer(pace));
 }
 
 #[compose(export)]
@@ -638,6 +665,7 @@ const TAB_LABEL: StylePreset<Text> = style! {
     paragraph: ParagraphStyle::label(),
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PaletteKind {
     Forest,
     Sunset,
@@ -723,7 +751,7 @@ impl Room {
 #[model(export)]
 pub struct NearbyState {
     #[observe]
-    pub tab: u32,
+    pub tab: u8,
     pub launcher: model!(owned Launcher),
     pub room: model!(owned Room),
 }
@@ -738,7 +766,7 @@ impl NearbyState {
         }
     }
 
-    pub fn set_tab(&mut self, next: u32) {
+    pub fn set_tab(&mut self, next: u8) {
         self.tab = next;
     }
 
@@ -759,50 +787,6 @@ impl NearbyState {
     }
 }
 
-fn apply_nearby_palette(p: PaletteKind) {
-    match p {
-        PaletteKind::Forest => {
-            Theme::apply_palette(
-                "forest",
-                Color::rgb(20, 32, 26),
-                Color::rgb(31, 49, 40),
-                Color::rgb(112, 214, 140),
-                Color::rgb(235, 198, 102),
-                Color::rgb(228, 242, 232),
-                Color::rgb(142, 174, 152),
-                Color::rgb(64, 98, 78),
-                Color::rgb(234, 108, 96),
-            );
-        }
-        PaletteKind::Sunset => {
-            Theme::apply_palette(
-                "sunset",
-                Color::rgb(36, 22, 28),
-                Color::rgb(54, 34, 42),
-                Color::rgb(246, 148, 96),
-                Color::rgb(242, 206, 114),
-                Color::rgb(250, 236, 226),
-                Color::rgb(188, 148, 142),
-                Color::rgb(104, 68, 76),
-                Color::rgb(238, 92, 104),
-            );
-        }
-        PaletteKind::Night => {
-            Theme::apply_palette(
-                "night",
-                Color::rgb(16, 20, 34),
-                Color::rgb(28, 34, 56),
-                Color::rgb(106, 168, 255),
-                Color::rgb(140, 226, 212),
-                Color::rgb(226, 234, 248),
-                Color::rgb(138, 152, 184),
-                Color::rgb(62, 74, 112),
-                Color::rgb(242, 112, 126),
-            );
-        }
-    }
-}
-
 #[component]
 struct SceneTag;
 
@@ -812,19 +796,60 @@ fn heartbeat(state: model!(NearbyState)) {
 }
 
 #[system(order = Animation, export)]
-fn paint_nearby(
-    state: model!(NearbyState),
-    theme: res!(Theme),
-    rows: query!(mut Canvas, ComputedRect; with SceneTag;),
-) {
+fn theme_nearby(state: model!(NearbyState), theme: res!(Theme), commands: commands!()) {
     let want = match state.launcher().palette() {
         PaletteKind::Forest => "forest",
         PaletteKind::Sunset => "sunset",
         PaletteKind::Night => "night",
     };
-    if theme.id() != want {
-        apply_nearby_palette(state.launcher().palette());
+    if theme.id().as_str() != want {
+        match state.launcher().palette() {
+            PaletteKind::Forest => commands.set_theme(
+                Theme::dark()
+                    .with(ColorToken::Surface, Color::rgb(20, 32, 26))
+                    .with(ColorToken::SurfaceVariant, Color::rgb(31, 49, 40))
+                    .with(ColorToken::Primary, Color::rgb(112, 214, 140))
+                    .with(ColorToken::Secondary, Color::rgb(235, 198, 102))
+                    .with(ColorToken::OnSurface, Color::rgb(228, 242, 232))
+                    .with(ColorToken::OnSurfaceVariant, Color::rgb(142, 174, 152))
+                    .with(ColorToken::Outline, Color::rgb(64, 98, 78))
+                    .with(ColorToken::Error, Color::rgb(234, 108, 96))
+                    .with_info(ThemeInfo::new("forest", "Forest", "Nearby forest palette")),
+            ),
+            PaletteKind::Sunset => commands.set_theme(
+                Theme::dark()
+                    .with(ColorToken::Surface, Color::rgb(36, 22, 28))
+                    .with(ColorToken::SurfaceVariant, Color::rgb(54, 34, 42))
+                    .with(ColorToken::Primary, Color::rgb(246, 148, 96))
+                    .with(ColorToken::Secondary, Color::rgb(242, 206, 114))
+                    .with(ColorToken::OnSurface, Color::rgb(250, 236, 226))
+                    .with(ColorToken::OnSurfaceVariant, Color::rgb(188, 148, 142))
+                    .with(ColorToken::Outline, Color::rgb(104, 68, 76))
+                    .with(ColorToken::Error, Color::rgb(238, 92, 104))
+                    .with_info(ThemeInfo::new("sunset", "Sunset", "Nearby sunset palette")),
+            ),
+            PaletteKind::Night => commands.set_theme(
+                Theme::dark()
+                    .with(ColorToken::Surface, Color::rgb(16, 20, 34))
+                    .with(ColorToken::SurfaceVariant, Color::rgb(28, 34, 56))
+                    .with(ColorToken::Primary, Color::rgb(106, 168, 255))
+                    .with(ColorToken::Secondary, Color::rgb(140, 226, 212))
+                    .with(ColorToken::OnSurface, Color::rgb(226, 234, 248))
+                    .with(ColorToken::OnSurfaceVariant, Color::rgb(138, 152, 184))
+                    .with(ColorToken::Outline, Color::rgb(62, 74, 112))
+                    .with(ColorToken::Error, Color::rgb(242, 112, 126))
+                    .with_info(ThemeInfo::new("night", "Night", "Nearby night palette")),
+            ),
+        }
     }
+}
+
+#[system(order = Animation, export)]
+fn paint_nearby(
+    state: model!(NearbyState),
+    theme: res!(Theme),
+    rows: query!(mut Canvas, ComputedRect; with SceneTag;),
+) {
     let t = state.room().tick();
     let sel = state.launcher().selected();
     let scanning = state.room().scanning();
@@ -887,7 +912,8 @@ fn paint_nearby(
 
 #[install(export)]
 fn setup(app: &mut Setup<'_>, state: model!(NearbyState)) {
-    app.add_timer(heartbeat::timer(state));
+    app.add_timer(heartbeat::timer(state.clone()));
+    app.add_system(theme_nearby::system(state.clone()));
     app.add_system(paint_nearby::system(state));
 }
 
@@ -926,7 +952,6 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                     }}
                 ) on Tap {
                     state.next_palette();
-                    apply_nearby_palette(state.launcher().palette());
                 }
             }
 
@@ -993,7 +1018,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                     Column (gap: 6, padding: 6) [TabContent { tab_bar: id("nearby_tabs"), index: 2 }] {
                         Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                             Text (font_size: 11, text_color: ColorToken::OnSurface, "Sound FX")
-                            Switch (checked: ${ state.launcher().sound() }) on Toggled {
+                            Switch (on: ${ state.launcher().sound() }) on Toggled {
                                 state.launcher().set_sound(event.now);
                             }
                         }
@@ -1022,10 +1047,7 @@ pub fn panel(state: model!(NearbyState)) -> Entity {
                 match event.physical {
                     Some(PhysicalKey::ArrowRight | PhysicalKey::KeyD) => state.next_game(),
                     Some(PhysicalKey::ArrowLeft | PhysicalKey::KeyA) => state.prev_game(),
-                    Some(PhysicalKey::KeyT) => {
-                        state.next_palette();
-                        apply_nearby_palette(state.launcher().palette());
-                    }
+                    Some(PhysicalKey::KeyT) => state.next_palette(),
                     Some(PhysicalKey::Space | PhysicalKey::Enter) => {
                         state.room().toggle_scan();
                     }
@@ -1120,7 +1142,7 @@ fn paint_orbit(
 
 #[install(export)]
 fn setup(app: &mut Setup<'_>, state: model!(OrbitState)) {
-    app.add_timer(orbit_tick::timer(state));
+    app.add_timer(orbit_tick::timer(state.clone()));
     app.add_system(paint_orbit::system(state));
 }
 
@@ -1157,7 +1179,7 @@ pub fn panel(state: model!(OrbitState)) -> Entity {
                 ) on ValueChanged {
                     state.set_speed(event.new);
                 }
-                Switch (checked: ${ !state.paused() }) on Toggled {
+                Switch (on: ${ !state.paused() }) on Toggled {
                     state.set_paused(!event.now);
                 }
             }
@@ -1177,7 +1199,7 @@ pub const TABBAR_WIDGETS: &str = r#"const TAB_ITEM: StylePreset<Text> = style! {
 #[model(export)]
 pub struct WidgetLab {
     #[observe]
-    pub tab: u32,
+    pub tab: u8,
     #[observe]
     pub level: Fixed,
     #[observe]
@@ -1197,7 +1219,7 @@ impl WidgetLab {
         }
     }
 
-    pub fn select_tab(&mut self, t: u32) {
+    pub fn select_tab(&mut self, t: u8) {
         self.tab = t;
     }
 
@@ -1231,12 +1253,11 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                     Icon (path: ICON_HOME, color: ColorToken::Primary, width: 16, height: 16)
                     Text (font_size: 13, text_color: ColorToken::OnSurface, "WIDGETS & TABBAR")
                 }
-                Icon (
-                    path: ${ if state.starred() { ICON_STAR } else { ICON_HEART } },
-                    color: ${ if state.starred() { ColorToken::Primary } else { ColorToken::Error } },
-                    width: 16,
-                    height: 16
-                )
+                if ${ state.starred() } {
+                    Icon (path: ICON_STAR, color: ColorToken::Primary, width: 16, height: 16)
+                } else {
+                    Icon (path: ICON_HEART, color: ColorToken::Error, width: 16, height: 16)
+                }
             }
             TabBar (
                 id: "lab_tabs",
@@ -1262,7 +1283,7 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                 Column (padding: 12, gap: 10) [TabContent { tab_bar: id("lab_tabs"), index: 0 }] {
                     Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) {
                         Text (font_size: 12, text_color: ColorToken::OnSurface, "Power Output")
-                        Switch (checked: ${ state.enabled() }) on Toggled {
+                        Switch (on: ${ state.enabled() }) on Toggled {
                             state.set_enabled(event.now);
                         }
                     }
@@ -1284,7 +1305,7 @@ pub fn panel(state: model!(WidgetLab)) -> Entity {
                     ProgressBar (
                         width: Dimension::FULL,
                         height: 8,
-                        value: ${ state.level() / Fixed::from_int(100) }
+                        value: ${ state.level().to_f32() / 100.0 }
                     )
                 }
                 Row (
@@ -1352,6 +1373,17 @@ impl GlassState {
     }
 }
 
+#[event]
+fn toggle_theme(state: model!(GlassState), theme: res!(Theme), commands: commands!()) {
+    if theme.id().as_str() == "dark" {
+        commands.set_theme("light");
+        state.set_dark(false);
+    } else {
+        commands.set_theme("dark");
+        state.set_dark(true);
+    }
+}
+
 #[component]
 struct TiltCard;
 
@@ -1365,7 +1397,7 @@ fn sync_glass(
     cards: query!(mut WidgetTransform3D; with TiltCard;),
     pills: query!(mut BackgroundBlur; with FrostedPill;),
 ) {
-    let is_dark = theme.id() == "dark";
+    let is_dark = theme.id().as_str() == "dark";
     if state.dark() != is_dark {
         state.set_dark(is_dark);
     }
@@ -1404,15 +1436,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     border_radius: 6,
                     font_size: 10,
                     ${ if state.dark() { "Switch Light" } else { "Switch Dark" } }
-                ) on Tap {
-                    if Theme::id() == "dark" {
-                        Theme::set("light");
-                        state.set_dark(false);
-                    } else {
-                        Theme::set("dark");
-                        state.set_dark(true);
-                    }
-                }
+                ) on Tap(toggle_theme::callback(state))
             }
             Stack (
                 width: Dimension::FULL,
@@ -1434,7 +1458,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     gap: 4,
                     border_radius: 10,
                     bg_color: ColorToken::Primary,
-                    justify: JustifyContent::Start
+                    justify: JustifyContent::FlexStart
                 ) [
                     TiltCard,
                     TransformOrigin::CENTRE,
@@ -1453,7 +1477,7 @@ pub fn panel(state: model!(GlassState)) -> Entity {
                     height: Dimension::FULL,
                     padding: 8,
                     align: AlignItems::Center,
-                    justify: JustifyContent::End
+                    justify: JustifyContent::FlexEnd
                 ) [IgnoreHitTest] {
                     Row (
                         padding: Padding::hv(10, 4),
@@ -1586,7 +1610,7 @@ fn paint_wave(
 
 #[install(export)]
 fn setup(app: &mut Setup<'_>, state: model!(WaveState)) {
-    app.add_timer(wave_tick::timer(state));
+    app.add_timer(wave_tick::timer(state.clone()));
     app.add_system(paint_wave::system(state));
 }
 
