@@ -347,11 +347,16 @@ impl<'a> Resolver<'a> {
                 }
                 continue;
             }
-            diags.error(
+            let path = decl.path.join("::");
+            let mut d = Diagnostic::error(
                 codes::UNRESOLVED_IMPORT,
                 decl.span,
-                format!("unresolved import `{}`", decl.path.join("::")),
+                format!("unresolved import `{path}`"),
             );
+            if let Some(help) = host_only_help(&path) {
+                d = d.help(help);
+            }
+            diags.push(d);
             // Bind the name to the error so uses of it do not cascade.
             if let Some(alias) = &decl.alias {
                 let scope = self.scopes.get_mut(&module).expect("module scope");
@@ -733,15 +738,36 @@ impl<'a> Resolver<'a> {
         };
         let message = format!("cannot find {what} `{path}` in this scope");
         let first = path.split("::").next().unwrap_or(path);
-        match self.foreign_imports.get(first) {
-            Some(import) => diags.push(
-                Diagnostic::error(codes::UNRESOLVED_NAME, span, message).note(format!(
-                    "`{import}` is imported, but no API description provides it"
-                )),
-            ),
-            None => diags.error(codes::UNRESOLVED_NAME, span, message),
+        let mut d = Diagnostic::error(codes::UNRESOLVED_NAME, span, message);
+        if let Some(import) = self.foreign_imports.get(first) {
+            d = d.note(format!(
+                "`{import}` is imported, but no API description provides it"
+            ));
         }
+        if let Some(help) = host_only_help(path) {
+            d = d.help(help);
+        }
+        diags.push(d);
     }
+}
+
+/// Help for a path into a standard library module only the host has.
+fn host_only_help(path: &str) -> Option<String> {
+    let mut segs = path.split("::");
+    let (Some("std" | "core" | "alloc"), Some(module)) = (segs.next(), segs.next()) else {
+        return None;
+    };
+    matches!(
+        module,
+        "fs" | "env" | "path" | "process" | "net" | "io" | "thread"
+    )
+    .then(|| {
+        format!(
+            "`std::{module}` is host-only: dynamic modules have no files, environment or \
+             processes; keep the data in a `#[model]` and let the host load and save it \
+             through the storage API (`mirui::core::storage`)"
+        )
+    })
 }
 
 /// Segments of a `syn::Path` as strings (generic arguments are ignored here).
