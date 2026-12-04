@@ -490,6 +490,7 @@ impl PartialOrd<Fixed> for i32 {
     }
 }
 
+#[mirui::native]
 impl fmt::Debug for Fixed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Fixed({})", self.to_f32())
@@ -522,6 +523,7 @@ pub struct Fixed64(i64);
 const FRAC_BITS_64: i64 = 16;
 const SCALE_64: i64 = 1 << FRAC_BITS_64;
 
+#[mirui::native]
 impl Fixed64 {
     /// Construct from the raw Q48.16 representation.
     pub const fn from_bits(bits: i64) -> Self {
@@ -547,6 +549,11 @@ impl Fixed64 {
     ///
     /// Panics when `denominator` is zero or the scaled result exceeds Q48.16.
     #[inline]
+    #[native(check = "denominator != 0", trap = DivideByZero)]
+    #[native(
+        check = "{ let raw = (numerator as i128 * SCALE_64 as i128) / denominator as i128; raw >= i64::MIN as i128 && raw <= i64::MAX as i128 }",
+        trap = Overflow
+    )]
     pub const fn from_ratio(numerator: i64, denominator: i64) -> Self {
         assert!(denominator != 0, "fixed-point denominator must not be zero");
         let raw = (numerator as i128 * SCALE_64 as i128) / denominator as i128;
@@ -602,6 +609,7 @@ impl Fixed64 {
     }
 
     #[inline]
+    #[native(no_panic = "float division")]
     pub const fn to_f32(self) -> f32 {
         self.0 as f32 / SCALE_64 as f32
     }
@@ -625,6 +633,7 @@ impl Fixed64 {
     }
 
     /// Inverse square root: `1 / sqrt(self)`.
+    #[native(no_panic = "the divisor is checked non-zero first")]
     pub fn rsqrt(self) -> Self {
         if self.0 <= 0 {
             return Self(i64::MAX);
@@ -637,6 +646,7 @@ impl Fixed64 {
     }
 }
 
+#[mirui::native]
 impl Add for Fixed64 {
     type Output = Self;
     #[inline]
@@ -652,6 +662,7 @@ impl AddAssign for Fixed64 {
     }
 }
 
+#[mirui::native]
 impl Sub for Fixed64 {
     type Output = Self;
     #[inline]
@@ -667,6 +678,7 @@ impl SubAssign for Fixed64 {
     }
 }
 
+#[mirui::native]
 impl Mul for Fixed64 {
     type Output = Self;
     #[inline]
@@ -679,6 +691,7 @@ impl Mul for Fixed64 {
     }
 }
 
+#[mirui::native(name = "Fixed64_wide")]
 impl Fixed64 {
     /// Q48.16 multiply with i128 intermediate. Pays the software-i128 cost
     /// on 32-bit targets but survives values past ±2^31.
@@ -689,6 +702,7 @@ impl Fixed64 {
 
     /// Q48.16 divide with i128 intermediate, matching `mul_wide`.
     #[inline]
+    #[native(check = "rhs.0 != 0", trap = DivideByZero)]
     pub fn div_wide(self, rhs: Self) -> Self {
         Self((((self.0 as i128) << FRAC_BITS_64) / (rhs.0 as i128)) as i64)
     }
@@ -706,9 +720,12 @@ impl Fixed64 {
     }
 }
 
+#[mirui::native]
 impl Div for Fixed64 {
     type Output = Self;
     #[inline]
+    #[native(check = "rhs.0 != 0", trap = DivideByZero)]
+    #[native(check = "(self.0 << FRAC_BITS_64) != i64::MIN || rhs.0 != -1", trap = Overflow)]
     fn div(self, rhs: Self) -> Self {
         // i64 intermediate same as Fixed::Div: `(self.0 << 16) / rhs.0`
         // overflows when |self.0| > 2^47, well past typical screen values.
@@ -717,6 +734,7 @@ impl Div for Fixed64 {
     }
 }
 
+#[mirui::native]
 impl Neg for Fixed64 {
     type Output = Self;
     #[inline]
@@ -725,6 +743,7 @@ impl Neg for Fixed64 {
     }
 }
 
+#[mirui::native(name = "Mul_i64_for_Fixed64")]
 impl Mul<i64> for Fixed64 {
     type Output = Self;
     #[inline]
@@ -733,14 +752,18 @@ impl Mul<i64> for Fixed64 {
     }
 }
 
+#[mirui::native(name = "Div_i64_for_Fixed64")]
 impl Div<i64> for Fixed64 {
     type Output = Self;
     #[inline]
+    #[native(check = "rhs != 0", trap = DivideByZero)]
+    #[native(check = "self.0 != i64::MIN || rhs != -1", trap = Overflow)]
     fn div(self, rhs: i64) -> Self {
         Self(self.0 / rhs)
     }
 }
 
+#[mirui::native(name = "From_Fixed_for_Fixed64")]
 impl From<Fixed> for Fixed64 {
     #[inline]
     fn from(f: Fixed) -> Self {
@@ -748,6 +771,7 @@ impl From<Fixed> for Fixed64 {
     }
 }
 
+#[mirui::native(name = "From_Fixed64_for_Fixed")]
 impl From<Fixed64> for Fixed {
     #[inline]
     fn from(f: Fixed64) -> Self {
@@ -755,6 +779,7 @@ impl From<Fixed64> for Fixed {
     }
 }
 
+#[mirui::native]
 impl fmt::Debug for Fixed64 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Fixed64({})", self.to_f32())
@@ -827,6 +852,7 @@ pub(crate) const fn from_textflow(value: i32) -> Fixed {
     Fixed(value)
 }
 
+#[mirui::native]
 impl fmt::Display for Fixed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Show as decimal: integer.fraction

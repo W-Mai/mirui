@@ -914,6 +914,25 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
         "impl"
     };
     let marker = format_ident!("__native_{}_{}", section, marker_name);
+    let fmt_trait = trait_path
+        .as_ref()
+        .and_then(|tp| tp.segments.last())
+        .map(|s| s.ident.to_string())
+        .filter(|n| n == "Debug" || n == "Display");
+    if let Some(name) = fmt_trait {
+        let (desc, thunk) = fmt_impl(&self_ty, &name)?;
+        let frag = fragment(
+            &marker,
+            &fragment_generics(&item.generics),
+            quote!(#p::ImplDesc),
+            desc,
+            vec![thunk],
+        );
+        return Ok(quote! {
+            #item
+            #frag
+        });
+    }
     let path_tokens = match &trait_path {
         Some(tp) => quote!(<#self_ty as #tp>),
         None => quote!(<#self_ty>),
@@ -1537,6 +1556,45 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
     })
 }
 
+/// `Debug` / `Display` as `fmt(&self, alternate: bool) -> String`: the
+/// native `fmt` impl renders `{:?}` / `{}` (`{:#?}` / `{:#}` when
+/// `alternate`), so formatting matches native output exactly.
+fn fmt_impl(self_ty: &Type, trait_name: &str) -> Result<(TokenStream, (Ident, TokenStream))> {
+    let p = p();
+    let self_tr = ty_ref(self_ty)?;
+    let (plain, alt) = match trait_name {
+        "Debug" => ("{:?}", "{:#?}"),
+        _ => ("{}", "{:#}"),
+    };
+    let desc = quote!(#p::ImplDesc {
+        self_ty: #self_tr,
+        trait_name: Some(#trait_name),
+        consts: &[],
+        fns: &[#p::FnDesc {
+            name: "fmt",
+            receiver: #p::Receiver::Ref,
+            params: &[#p::ParamDesc { name: "alternate", ty: <bool as #p::ApiType>::TY }],
+            ret: <::mirui::__alloc::string::String as #p::ApiType>::TY,
+            caps: #p::Caps::PURE,
+            is_const: false,
+        }],
+    });
+    let body = quote! {
+        const __S: usize = <#self_ty as #p::ApiType>::SLOTS;
+        #p::__check_slots::<__A>(__S + 1, __args.len())?;
+        #p::__check_slots::<__A>(1, __out.len())?;
+        let __v = <#self_ty as #p::ApiValue>::read::<__A>(__cx, &__args[..__S], 0)?;
+        let __alt = <bool as #p::ApiValue>::read::<__A>(__cx, &__args[__S..__S + 1], __S)?;
+        let __s = if __alt {
+            ::mirui::__alloc::format!(#alt, __v)
+        } else {
+            ::mirui::__alloc::format!(#plain, __v)
+        };
+        <::mirui::__alloc::string::String as #p::ApiValue>::write::<__A>(__s, __cx, __out)
+    };
+    Ok((desc, (format_ident!("__{}_fmt", trait_name), body)))
+}
+
 /// Methods of the derived standard traits, described as trait impls at
 /// their real paths: `Fixed::max(a, b)` and `a.max(b)` call `Ord::max`.
 fn derived_fragment(ident: &Ident, derives: u16) -> Result<TokenStream> {
@@ -1616,6 +1674,11 @@ fn derived_fragment(ident: &Ident, derives: u16) -> Result<TokenStream> {
             consts: &[],
             fns: &[#(#fns),*],
         }));
+    }
+    if derives & (1 << 7) != 0 {
+        let (desc, thunk) = fmt_impl(&self_ty, "Debug")?;
+        impls.push(desc);
+        thunks.push(thunk);
     }
     let marker = format_ident!("__native_derived_{}", ident);
     Ok(fragment(

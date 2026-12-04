@@ -759,6 +759,103 @@ fn derived_trait_methods_call_the_native_impls() {
     }
 }
 
+/// Runtime index of `<ty as trait_name>::name` in `ns`.
+fn trait_method(r: &NativeRegistry, ns: &str, ty: &str, trait_name: &str, name: &str) -> u32 {
+    let d = r.descriptions().iter().find(|d| d.namespace == ns).unwrap();
+    let id = d
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::Method { owner, item }
+                if item.name == name
+                    && owner.trait_name == Some(trait_name)
+                    && matches!(owner.self_ty, mirui::api::TyRef::Named(p) if p.name == ty) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("<{ty} as {trait_name}>::{name}"));
+    link(r, ns, id)
+}
+
+#[test]
+fn fixed64_api_through_thunks() {
+    use mirui::types::Fixed64;
+    let r = registry();
+    let slots = <Fixed64 as mirui::api::ApiType>::SLOTS;
+    let from_fixed = call(
+        &r,
+        method(&r, "mirui", "Fixed64", "from_fixed"),
+        &[Val::fixed(Fixed::from_int(2))],
+        slots,
+    );
+    let from_int = call(
+        &r,
+        method(&r, "mirui", "Fixed64", "from_int"),
+        &[Val::u32(3), Val::u32(0)],
+        slots,
+    );
+    let zero = r.find_const("mirui", "Fixed64", "ZERO").unwrap();
+    let zero = call(&r, link(&r, "mirui", zero.id.unwrap()), &[], slots);
+    let add = method(&r, "mirui", "Fixed64", "add");
+    let sum = call(&r, add, &[from_fixed.clone(), from_int].concat(), slots);
+    let sum = call(&r, add, &[sum, zero].concat(), slots);
+    let fixed = call(&r, method(&r, "mirui", "Fixed64", "to_fixed"), &sum, 1);
+    let native = Fixed64::from_fixed(Fixed::from_int(2)) + Fixed64::from_int(3) + Fixed64::ZERO;
+    assert_eq!(fixed[0].as_fixed().unwrap(), native.to_fixed());
+    assert_eq!(fixed[0].as_fixed().unwrap().to_int(), 5);
+
+    let max = call(
+        &r,
+        method(&r, "mirui", "Fixed64", "max"),
+        &[sum.clone(), from_fixed.clone()].concat(),
+        slots,
+    );
+    assert_eq!(max, sum);
+    let mut out = vec![Val::UNIT; slots];
+    let zero64 = call(&r, method(&r, "mirui", "Fixed64", "default"), &[], slots);
+    assert_eq!(
+        r.call(
+            method(&r, "mirui", "Fixed64", "div"),
+            &mut NativeCx::pure(),
+            &[sum, zero64].concat(),
+            &mut out,
+        )
+        .unwrap_err(),
+        Trap::DivideByZero
+    );
+}
+
+#[test]
+fn debug_and_display_format_through_the_native_impls() {
+    let r = registry();
+    let mut strings = Strings::default();
+    let mut fmt = |index: u32, args: &[Val]| {
+        let mut out = [Val::UNIT];
+        let mut cx = NativeCx::pure().with_strings(&mut strings);
+        r.call(index, &mut cx, args, &mut out).unwrap();
+        out[0]
+    };
+    let x = Fixed::from_ratio(5, 2);
+    let debug = fmt(
+        trait_method(&r, "mirui", "Fixed", "Debug", "fmt"),
+        &[Val::fixed(x), Val::bool(false)],
+    );
+    let display = fmt(
+        trait_method(&r, "mirui", "Fixed", "Display", "fmt"),
+        &[Val::fixed(x), Val::bool(false)],
+    );
+    // Derived `Debug` on an extension type, plain and alternate.
+    let v = ext_a::Vec2::new(2, -5);
+    let vec_debug = trait_method(&r, "ext_a", "Vec2", "Debug", "fmt");
+    let plain = fmt(vec_debug, &[Val::i32(2), Val::i32(-5), Val::bool(false)]);
+    let pretty = fmt(vec_debug, &[Val::i32(2), Val::i32(-5), Val::bool(true)]);
+    assert_eq!(strings.read(debug).unwrap(), format!("{x:?}"));
+    assert_eq!(strings.read(display).unwrap(), format!("{x}"));
+    assert_eq!(strings.read(plain).unwrap(), format!("{v:?}"));
+    assert_eq!(strings.read(pretty).unwrap(), format!("{v:#?}"));
+}
+
 #[test]
 fn mirui_events_carry_routes_and_unique_names() {
     use mirui::api::RouteKind;
