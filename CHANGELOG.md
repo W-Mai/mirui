@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** a dynamic model `new()` ends with a struct literal of compile-time constants; other statements are rejected, apart from owned `TextDocument` setup.
 - **Breaking:** `mircc` rejects float literals on style values whose native setters take none, events on widgets that do not declare them, and declaration attributes on the wrong item kind.
 - `ui!` reports `gap`, `id`, `style`, `class` and `capacity` binding errors with the same messages in native and dynamic builds.
+- **Breaking:** dynamic modules reject reactive `walk` `by` keys other than the loop variable, and a reactive `walk` directly inside a reactive `walk` body, cached `if` branch or reactive `match` arm.
+- **Breaking:** a dynamic module imports a host model with `use`; an undeclared `model!` name is rejected.
+- **Breaking:** dynamic modules reject type errors that were previously compiled, including `i32 * Fixed` and assigning `&str` to a `String`.
 
 ### Fixed
 
@@ -55,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A dynamic `set_theme` value registers in `ThemeCatalog` under its own id, so the host reads its id, name and description and `set_theme("<id>")` switches back to it. Each runtime retains up to 32 distinct ids, names and descriptions.
 - Reactive `walk` rows in dynamic modules are placed as in native builds.
 - Compile errors for declarations and for constructs outside the dynamic subset carry a source position.
+- Reactive `walk` rows and rebuilt `match` arms stay where they are written, between the preceding and following siblings.
+- A widget leaving with a transition that only hides it keeps its position among its siblings.
+- `mircc` reports expressions with type errors, with their line and column.
 
 ## [0.59.0] - 2026-12-02
 
