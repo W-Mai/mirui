@@ -1,6 +1,6 @@
 use super::*;
 use crate::style::StyleFieldCodegen as _;
-use miril::ui_rules::{AttributeRules, check_animate_declaration};
+use miril::ui_rules::{AttributeRules, check_animate_declaration, is_capacity_attr};
 
 impl MiruiRune {
     pub(crate) fn parse_attrs(
@@ -104,7 +104,6 @@ impl MiruiRune {
 
         let is_text_widget = widget_name == "Text";
         let is_button_widget = widget_name == "Button";
-        let is_text_input_widget = widget_name == "TextInput";
 
         let mut rules = AttributeRules::new(widget_name);
         for attr in attrs {
@@ -219,12 +218,13 @@ impl MiruiRune {
             }
             style_fields.extend(style::fields(&name).map(|field| field.key));
 
-            if name == "preedit_capacity" && is_text_input_widget {
-                preedit_capacity = Some(quote! { #value });
-                continue;
-            }
-            if name == "capacity" && (is_text_widget || is_button_widget || is_text_input_widget) {
-                capacity = Some(quote! { #value });
+            if is_capacity_attr(widget_name, &name) {
+                let slot = if name == "capacity" {
+                    &mut capacity
+                } else {
+                    &mut preedit_capacity
+                };
+                *slot = Some(quote! { #value });
                 continue;
             }
 

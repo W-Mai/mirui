@@ -216,19 +216,21 @@ impl Lowerer {
             if is_paragraph_attr(name) && !single.insert(name) {
                 return fail(format!("duplicate `{name}` attribute"), span);
             }
-            let supported = match name {
-                "capacity" => is_label || widget == Some(WidgetId::TextInput),
-                "preedit_capacity" => widget == Some(WidgetId::TextInput),
-                _ => match attr {
-                    WidgetAttrIr::StyleField { .. } => {
-                        fields_by_name(name).all(|field| match field.target {
-                            StyleTarget::Text => is_label,
-                            StyleTarget::Button => widget == Some(WidgetId::Button),
-                            _ => true,
-                        })
-                    }
-                    _ => true,
-                },
+            let supported = match attr {
+                WidgetAttrIr::StyleField { .. } => {
+                    fields_by_name(name).all(|field| match field.target {
+                        StyleTarget::Text => is_label,
+                        StyleTarget::Button => widget == Some(WidgetId::Button),
+                        _ => true,
+                    })
+                }
+                // Built-in widgets without text storage declare no such property.
+                WidgetAttrIr::ComponentField { .. }
+                    if matches!(name, "capacity" | "preedit_capacity") =>
+                {
+                    widget.is_none()
+                }
+                _ => true,
             };
             if !supported {
                 return fail(format!("`{}` has no attribute `{name}`", node.name), span);

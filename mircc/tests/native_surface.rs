@@ -241,6 +241,18 @@ fn dynamic_only_spellings_report_their_position() {
         sources.push(panel(&format!("    {body}")));
     }
 
+    for body in [
+        "ui! { View(id: ${ \"a\" }) }",
+        "ui! { View(style: @width { Style::default() }) }",
+        "ui! { View(class: @width { \"a\" }) }",
+        "ui! { Column(gap: @width { 1 }) }",
+        "ui! { Text(\"a\", capacity: @width { 8 }) }",
+        "ui! { View(capacity: 8) }",
+        "ui! { Slider(capacity: 8) }",
+    ] {
+        sources.push(panel(&format!("    {body}")));
+    }
+
     let query = |body: &str| {
         format!(
             "#[system] fn bad(q: query!(Entity, mut Style), e: res!(FocusState)) {{ {body} }}\n{}",

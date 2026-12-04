@@ -4,7 +4,7 @@
 //! `MRVM` blueprints/bytecode and that shares widget classification and layout
 //! preprocessing with `mirui-macros`.
 
-use crate::ui_rules::{AttributeRules, check_animate_declaration};
+use crate::ui_rules::{AttributeRules, check_animate_declaration, is_capacity_attr};
 use mirui_schema::event::{EventId, event_by_name};
 use mirui_schema::prop::{PropId, reactive_prop, responsive_prop};
 use mirui_schema::style::{StyleFieldSpec, fields_by_name};
@@ -361,53 +361,25 @@ impl UiLowerer {
                     continue;
                 }
                 "style" => {
-                    if layout::is_layout_placeholder(&attr.value) {
-                        self.record_error(syn::Error::new(
-                            span,
-                            "`style` does not support layout-responsive `@` binding",
-                        ));
-                    } else {
-                        style_preset = Some(AttrExprIr {
-                            expr: attr.value.clone(),
-                            reactive: attr.reactive,
-                        });
-                    }
+                    style_preset = Some(AttrExprIr {
+                        expr: attr.value.clone(),
+                        reactive: attr.reactive,
+                    });
                     continue;
                 }
                 "class" => {
-                    if layout::is_layout_placeholder(&attr.value) {
-                        self.record_error(syn::Error::new(
-                            span,
-                            "`class` does not support layout-responsive `@` binding",
-                        ));
-                    } else {
-                        classes = Some(AttrExprIr {
-                            expr: attr.value.clone(),
-                            reactive: attr.reactive,
-                        });
-                    }
+                    classes = Some(AttrExprIr {
+                        expr: attr.value.clone(),
+                        reactive: attr.reactive,
+                    });
                     continue;
                 }
-                "capacity" => {
-                    if attr.reactive || layout::is_layout_placeholder(&attr.value) {
-                        self.record_error(syn::Error::new(
-                            span,
-                            "`capacity` must be a static constant",
-                        ));
-                    } else {
-                        out.push(WidgetAttrIr::Capacity(attr.value.clone()));
-                    }
+                "capacity" if is_capacity_attr(widget_name, &name) => {
+                    out.push(WidgetAttrIr::Capacity(attr.value.clone()));
                     continue;
                 }
-                "preedit_capacity" => {
-                    if attr.reactive || layout::is_layout_placeholder(&attr.value) {
-                        self.record_error(syn::Error::new(
-                            span,
-                            "`preedit_capacity` must be a static constant",
-                        ));
-                    } else {
-                        out.push(WidgetAttrIr::PreeditCapacity(attr.value.clone()));
-                    }
+                "preedit_capacity" if is_capacity_attr(widget_name, &name) => {
+                    out.push(WidgetAttrIr::PreeditCapacity(attr.value.clone()));
                     continue;
                 }
                 "frame" => {

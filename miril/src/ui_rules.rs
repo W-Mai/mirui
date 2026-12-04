@@ -87,7 +87,21 @@ impl<'widget> AttributeRules<'widget> {
             return Ok(());
         }
 
+        let builtin = widget_by_name(self.widget).is_some();
+        if builtin && name == "id" && (attr.reactive || placeholder) {
+            return error("`id` does not support reactive `$` or responsive `@` binding".into());
+        }
+        if builtin && name == "gap" && (attr.reactive || placeholder) {
+            return error(
+                "`gap` shorthand does not support `$` or `@` (use `row_gap`/`column_gap`)".into(),
+            );
+        }
         if matches!(name, "style" | "class") {
+            if placeholder {
+                return error(format!(
+                    "`{name}` does not support layout-responsive `@` binding"
+                ));
+            }
             if !self.once.insert(name.into()) {
                 return error(format!("duplicate `{name}` attribute"));
             }
@@ -164,19 +178,24 @@ impl<'widget> AttributeRules<'widget> {
         self.fields
             .extend(fields_by_name(name).map(|field| field.key));
 
-        let capacity = (name == "preedit_capacity" && self.widget == "TextInput")
-            || (name == "capacity" && matches!(self.widget, "Text" | "Button" | "TextInput"));
-        if capacity {
+        if is_capacity_attr(self.widget, name) {
             if self.once.contains(name) {
                 return error(format!("duplicate `{name}`"));
             }
-            if attr.reactive {
+            if attr.reactive || placeholder {
                 return error(format!("`{name}` must be a compile-time constant"));
             }
             self.once.insert(name.into());
         }
         Ok(())
     }
+}
+
+/// Whether `name` reserves text storage on `widget`. Elsewhere it is an
+/// ordinary property name.
+pub fn is_capacity_attr(widget: &str, name: &str) -> bool {
+    (name == "preedit_capacity" && widget == "TextInput")
+        || (name == "capacity" && matches!(widget, "Text" | "Button" | "TextInput"))
 }
 
 /// A widget takes at most one `animate` attribute, and it is static.
