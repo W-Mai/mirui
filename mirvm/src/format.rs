@@ -20,6 +20,8 @@ pub const MRVM_FORMAT_MINOR: u16 = 1;
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
 pub const NATIVE_IMPORT_LEN: usize = 8;
+/// Bytes per entry of the `NativeDeps` section.
+pub const NATIVE_DEP_LEN: usize = 16;
 pub const MRVM_HEADER_LEN: usize = 24;
 pub const SECTION_ENTRY_LEN: usize = 12;
 pub const MAX_STACK_DEPTH: usize = 64;
@@ -110,6 +112,9 @@ pub enum SectionKind {
     ConstData = 14,
     /// Native callables this module links against, see [`NativeImport`].
     NativeImports = 15,
+    /// Native API descriptions the module was compiled against, see
+    /// [`NativeDep`].
+    NativeDeps = 16,
 }
 
 impl SectionKind {
@@ -131,6 +136,7 @@ impl SectionKind {
             13 => Self::ConstBlobs,
             14 => Self::ConstData,
             15 => Self::NativeImports,
+            16 => Self::NativeDeps,
             _ => return None,
         })
     }
@@ -586,11 +592,21 @@ pub struct FunctionSlots {
     pub max_stack: u16,
 }
 
-/// A native callable the module links against: `(namespace, local_id)` is
+/// A native API description the module was compiled against. Loading fails
+/// unless the runtime registered the same namespace, version and fingerprint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeDep {
+    pub namespace_str_idx: u16,
+    pub version: u32,
+    pub fingerprint: u64,
+}
+
+/// A native callable the module links against: `(dependency, local_id)` is
 /// resolved to a thunk when the module is loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NativeImport {
-    pub namespace_str_idx: u16,
+    /// Index into the `NativeDeps` section.
+    pub dependency: u16,
     pub local_id: u16,
     pub param_slots: u16,
     pub ret_slots: u16,
@@ -1101,6 +1117,7 @@ pub struct ModuleView<'a> {
     systems: &'a [u8],
     const_data: &'a [u8],
     native_imports: &'a [u8],
+    native_deps: &'a [u8],
 }
 
 /// The high bit of a component field's type tag represents `Option<scalar>`.
@@ -1338,10 +1355,26 @@ impl<'a> ModuleView<'a> {
             .native_imports
             .get(off..off.checked_add(NATIVE_IMPORT_LEN)?)?;
         Some(NativeImport {
-            namespace_str_idx: read_u16(slice, 0)?,
+            dependency: read_u16(slice, 0)?,
             local_id: read_u16(slice, 2)?,
             param_slots: read_u16(slice, 4)?,
             ret_slots: read_u16(slice, 6)?,
+        })
+    }
+
+    pub fn native_dep_count(self) -> u16 {
+        u16::try_from(self.native_deps.len() / NATIVE_DEP_LEN).unwrap_or(u16::MAX)
+    }
+
+    pub fn get_native_dep(self, index: u16) -> Option<NativeDep> {
+        let off = usize::from(index).checked_mul(NATIVE_DEP_LEN)?;
+        let slice = self
+            .native_deps
+            .get(off..off.checked_add(NATIVE_DEP_LEN)?)?;
+        Some(NativeDep {
+            namespace_str_idx: read_u16(slice, 0)?,
+            version: read_u32(slice, 4)?,
+            fingerprint: u64::from_le_bytes(slice.get(8..16)?.try_into().ok()?),
         })
     }
 
@@ -2064,6 +2097,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let mut systems: &[u8] = &[];
     let mut const_data: &[u8] = &[];
     let mut native_imports: &[u8] = &[];
+    let mut native_deps: &[u8] = &[];
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
@@ -2087,6 +2121,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             13 => const_blobs = slice,
             14 => const_data = slice,
             15 => native_imports = slice,
+            16 => native_deps = slice,
             _ => {}
         }
     }
@@ -2112,6 +2147,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         systems,
         const_data,
         native_imports,
+        native_deps,
     }
 }
 
@@ -2752,6 +2788,7 @@ pub fn verify_module<'a>(
     let mut systems: &'a [u8] = &[];
     let mut const_data: &'a [u8] = &[];
     let mut native_imports: &'a [u8] = &[];
+    let mut native_deps: &'a [u8] = &[];
     let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
@@ -2797,6 +2834,7 @@ pub fn verify_module<'a>(
             13 => const_blobs = slice,
             14 => const_data = slice,
             15 => native_imports = slice,
+            16 => native_deps = slice,
             _ => unreachable!(),
         }
     }
@@ -2830,6 +2868,11 @@ pub fn verify_module<'a>(
     {
         return Err(VerifyError::InvalidSectionTable);
     }
+    if native_deps.len() % NATIVE_DEP_LEN != 0
+        || u16::try_from(native_deps.len() / NATIVE_DEP_LEN).is_err()
+    {
+        return Err(VerifyError::InvalidSectionTable);
+    }
     if (!strings.is_empty() && strings.len() < 2)
         || (!models.is_empty() && models.len() < 2)
         || (!format_specs.is_empty() && format_specs.len() < 2)
@@ -2859,6 +2902,7 @@ pub fn verify_module<'a>(
         systems,
         const_data,
         native_imports,
+        native_deps,
     };
 
     let mut required_caps = CapabilityMask::NONE;
@@ -3053,6 +3097,26 @@ pub fn verify_module<'a>(
             ImportKind::HostCompose | ImportKind::ModuleCompose => {
                 required_caps = required_caps.union(CapabilityMask::UI_TREE);
             }
+        }
+    }
+
+    // Native dependencies name a string; native imports name a dependency.
+    for i in 0..view.native_dep_count() {
+        let dep = view
+            .get_native_dep(i)
+            .ok_or(VerifyError::InvalidSectionTable)?;
+        if view.get_str(dep.namespace_str_idx).is_none() {
+            return Err(VerifyError::InvalidUtf8 {
+                string_index: dep.namespace_str_idx,
+            });
+        }
+    }
+    for i in 0..view.native_import_count() {
+        let import = view
+            .get_native_import(i)
+            .ok_or(VerifyError::InvalidImport { index: i })?;
+        if import.dependency >= view.native_dep_count() {
+            return Err(VerifyError::InvalidImport { index: i });
         }
     }
 
@@ -4321,6 +4385,7 @@ pub struct ModuleBuilder {
     bundle_assets: Vec<BundleAssetEntry>,
     const_data: Vec<Val>,
     native_imports: Vec<NativeImport>,
+    native_deps: Vec<NativeDep>,
 }
 
 impl Default for ModuleBuilder {
@@ -4342,6 +4407,7 @@ impl Default for ModuleBuilder {
             bundle_assets: Vec::new(),
             const_data: Vec::new(),
             native_imports: Vec::new(),
+            native_deps: Vec::new(),
         }
     }
 }
@@ -4513,19 +4579,43 @@ impl ModuleBuilder {
         offset
     }
 
-    /// Declare a native callable `(namespace, local_id)`; returns the operand
-    /// of `Op::NativeCall`.
-    pub fn add_native_import(
+    /// Declare a dependency on a native API description; returns the
+    /// dependency index for [`Self::add_native_import`]. Declaring the same
+    /// namespace again returns the existing index.
+    pub fn add_native_dependency(
         &mut self,
         namespace: &str,
+        version: u32,
+        fingerprint: u64,
+    ) -> u16 {
+        let namespace_str_idx = self.add_str(namespace);
+        if let Some(pos) = self
+            .native_deps
+            .iter()
+            .position(|dep| dep.namespace_str_idx == namespace_str_idx)
+        {
+            return pos as u16;
+        }
+        self.native_deps.push(NativeDep {
+            namespace_str_idx,
+            version,
+            fingerprint,
+        });
+        (self.native_deps.len() - 1) as u16
+    }
+
+    /// Declare the native callable `local_id` of `dependency`; returns the
+    /// operand of `Op::NativeCall`.
+    pub fn add_native_import(
+        &mut self,
+        dependency: u16,
         local_id: u16,
         param_slots: u16,
         ret_slots: u16,
     ) -> u16 {
-        let namespace_str_idx = self.add_str(namespace);
         let idx = self.native_imports.len() as u16;
         self.native_imports.push(NativeImport {
-            namespace_str_idx,
+            dependency,
             local_id,
             param_slots,
             ret_slots,
@@ -4621,10 +4711,17 @@ impl ModuleBuilder {
         }
         let mut native_sec = Vec::with_capacity(self.native_imports.len() * NATIVE_IMPORT_LEN);
         for import in &self.native_imports {
-            native_sec.extend_from_slice(&import.namespace_str_idx.to_le_bytes());
+            native_sec.extend_from_slice(&import.dependency.to_le_bytes());
             native_sec.extend_from_slice(&import.local_id.to_le_bytes());
             native_sec.extend_from_slice(&import.param_slots.to_le_bytes());
             native_sec.extend_from_slice(&import.ret_slots.to_le_bytes());
+        }
+        let mut deps_sec = Vec::with_capacity(self.native_deps.len() * NATIVE_DEP_LEN);
+        for dep in &self.native_deps {
+            deps_sec.extend_from_slice(&dep.namespace_str_idx.to_le_bytes());
+            deps_sec.extend_from_slice(&0u16.to_le_bytes());
+            deps_sec.extend_from_slice(&dep.version.to_le_bytes());
+            deps_sec.extend_from_slice(&dep.fingerprint.to_le_bytes());
         }
         let mut systems_sec = Vec::with_capacity(2 + self.systems.len() * SystemDesc::LEN);
         systems_sec.extend_from_slice(&(self.systems.len() as u16).to_le_bytes());
@@ -4648,6 +4745,7 @@ impl ModuleBuilder {
             (SectionKind::ConstBlobs, &self.const_blobs),
             (SectionKind::ConstData, &const_data_sec),
             (SectionKind::NativeImports, &native_sec),
+            (SectionKind::NativeDeps, &deps_sec),
         ];
 
         let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -5201,6 +5299,7 @@ fn reencode_module_sections(
         (SectionKind::ConstBlobs, view.const_blobs),
         (SectionKind::ConstData, view.const_data),
         (SectionKind::NativeImports, view.native_imports),
+        (SectionKind::NativeDeps, view.native_deps),
     ];
 
     let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;

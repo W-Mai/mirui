@@ -194,6 +194,11 @@ pub enum VmError {
     ImportNotLinked {
         index: u16,
     },
+    /// Native dependency `index` names a namespace that is not registered, or
+    /// one registered with a different version or fingerprint.
+    NativeDependencyMismatch {
+        index: u16,
+    },
     AmbiguousImport,
     OutOfFuel,
     StackOverflow,
@@ -289,6 +294,12 @@ impl fmt::Display for VmError {
             Self::FunctionNotFound => f.write_str("VM function or compose entry not found"),
             Self::ModelSlotNotFound => f.write_str("VM model slot not found"),
             Self::ImportNotLinked { index } => write!(f, "unlinked import at index {index}"),
+            Self::NativeDependencyMismatch { index } => {
+                write!(
+                    f,
+                    "native dependency {index} does not match a registered API"
+                )
+            }
             Self::AmbiguousImport => f.write_str("ambiguous compose import across modules"),
             Self::OutOfFuel => f.write_str("VM execution fuel budget exhausted"),
             Self::StackOverflow => f.write_str("VM operand stack overflow"),

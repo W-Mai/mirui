@@ -1381,15 +1381,34 @@ fn exec_function_inner(
                     trap!(TrapCode::StackExhausted);
                 }
                 let granted = native_caps(view.capabilities);
-                let (lower, upper) = rt.vstack.split_at_mut(out_start);
-                let out = &mut upper[..rets];
-                out.fill(Val::UNIT);
-                let mut cx = match ctx.self_entity {
-                    Some(entity) => NativeCx::new(world, granted).with_entity(entity),
-                    None => NativeCx::new(world, granted),
+                // The stack and the handle table leave the runtime for the call
+                // so the string store can borrow it.
+                let mut stack = core::mem::take(&mut rt.vstack);
+                let mut handles = core::mem::take(&mut rt.native_handles);
+                let result = {
+                    let (lower, upper) = stack.split_at_mut(out_start);
+                    let out = &mut upper[..rets];
+                    out.fill(Val::UNIT);
+                    let mut strings = VmStrings {
+                        rt: &mut *rt,
+                        view,
+                        module: module_id,
+                        scoped,
+                    };
+                    let mut cx = NativeCx::new(world, granted)
+                        .with_strings(&mut strings)
+                        .with_handles(&mut handles);
+                    if let Some(entity) = ctx.self_entity {
+                        cx = cx.with_entity(entity);
+                    }
+                    thunk(&mut cx, &lower[start..], out)
                 };
-                if let Err(native) = thunk(&mut cx, &lower[start..], out) {
-                    trap!(TrapCode::Native(native));
+                rt.vstack = stack;
+                rt.native_handles = handles;
+                match result {
+                    Ok(()) => {}
+                    Err(crate::native::Trap::StringBudget) => trap!(TrapCode::StringBudget),
+                    Err(native) => trap!(TrapCode::Native(native)),
                 }
                 frame.reserve(rets)?;
                 rt.vstack.copy_within(out_start..out_start + rets, start);
@@ -2217,6 +2236,43 @@ fn ref_write(
                 .is_some_and(|slot| slot.store(field, value).is_ok())
         }
         RefRegion::Const => false,
+    }
+}
+
+/// The module's string slots, as seen by native calls. Strings a native
+/// call creates in a scoped frame belong to that frame.
+struct VmStrings<'a> {
+    rt: &'a mut VmRuntime,
+    view: ModuleView<'a>,
+    module: ModuleId,
+    scoped: bool,
+}
+
+impl crate::native::NativeStrings for VmStrings<'_> {
+    fn read(&self, slot: Val) -> Result<&str, crate::native::Trap> {
+        if slot.tag == ValTag::ConstStr as u8 {
+            return self
+                .view
+                .get_str(slot.flags)
+                .ok_or(crate::native::Trap::InvalidHandle);
+        }
+        let id = slot
+            .as_string_slot()
+            .map_err(|_| crate::native::Trap::InvalidHandle)?;
+        self.rt
+            .string_get(self.module, id)
+            .map_err(|_| crate::native::Trap::InvalidHandle)
+    }
+
+    fn alloc(&mut self, text: &str) -> Result<Val, crate::native::Trap> {
+        let id = self
+            .rt
+            .alloc_string_slot(self.module, text)
+            .map_err(|_| crate::native::Trap::StringBudget)?;
+        if self.scoped {
+            self.rt.string_scope.push(id);
+        }
+        Ok(Val::string_slot(id))
     }
 }
 

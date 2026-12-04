@@ -557,8 +557,9 @@ pub struct VmRuntime {
     pub(crate) last_trap: Option<crate::error::TrapInfo>,
     /// Reusable buffer for copying a string between slots.
     pub(crate) string_tmp: String,
-    natives: Vec<NativeEntry>,
-    native_links: Vec<(ModuleId, Vec<Option<u16>>)>,
+    native_links: Vec<(ModuleId, Vec<u32>)>,
+    /// Opaque native objects (`Signal<T>`, `Theme`, …) referenced from slots.
+    pub(crate) native_handles: crate::native::HandleTable,
 }
 
 /// Host-configurable execution limits.
@@ -588,14 +589,6 @@ impl Default for VmLimits {
             heap_bytes: 16 * 1024,
         }
     }
-}
-
-struct NativeEntry {
-    namespace: String,
-    local_id: u16,
-    param_slots: u16,
-    ret_slots: u16,
-    thunk: crate::native::NativeThunk,
 }
 
 #[derive(Default)]
@@ -1193,7 +1186,13 @@ impl VmRuntime {
     pub fn empty() -> Self {
         Self {
             motions: VmMotionPool::default(),
-            registry: ModuleRegistry::new(),
+            registry: {
+                let mut registry = ModuleRegistry::new();
+                registry
+                    .register_native::<mirui::api::Mirui>()
+                    .expect("the mirui API description is consistent");
+                registry
+            },
             limits: VerifyLimits::default(),
             fuel_budget: DEFAULT_FUEL,
             scratch: ScratchBuf::with_capacity(512),
@@ -1222,8 +1221,8 @@ impl VmRuntime {
             heap: crate::heap::Heap::default(),
             last_trap: None,
             string_tmp: String::new(),
-            natives: Vec::new(),
             native_links: Vec::new(),
+            native_handles: crate::native::HandleTable::new(),
             next_module_id: 1,
             next_mount_id: 1,
             next_asset_revision: 1,
@@ -1711,60 +1710,74 @@ impl VmRuntime {
         }
     }
 
-    /// Register a native thunk under `(namespace, local_id)`. Modules loaded
-    /// afterwards link their `NativeCall` imports against it.
-    #[doc(hidden)]
-    pub fn register_native(
-        &mut self,
-        namespace: &str,
-        local_id: u16,
-        param_slots: u16,
-        ret_slots: u16,
-        thunk: crate::native::NativeThunk,
-    ) {
-        self.natives
-            .retain(|entry| !(entry.namespace == namespace && entry.local_id == local_id));
-        self.natives.push(NativeEntry {
-            namespace: String::from(namespace),
-            local_id,
-            param_slots,
-            ret_slots,
-            thunk,
-        });
+    /// Register a crate's `#[mirui::native]` API (from `native_manifest!`).
+    /// Modules loaded afterwards link their `NativeCall` imports against it.
+    /// The `mirui` API is registered by [`VmRuntime::new`].
+    pub fn with_native_api<N: mirui::api::NativeApi>(
+        mut self,
+    ) -> Result<Self, crate::native::NativeLinkError> {
+        self.registry.register_native::<N>()?;
+        Ok(self)
     }
 
-    /// Resolve the native imports of a module; an import with no thunk or a
-    /// different slot shape fails the load.
-    pub(crate) fn resolve_natives(
-        &self,
-        view: ModuleView<'_>,
-    ) -> Result<Vec<Option<u16>>, VmError> {
-        let mut links = Vec::with_capacity(usize::from(view.native_import_count()));
+    /// Resolve a module's native imports to runtime thunk indices. Every
+    /// dependency must match a registered description's namespace, version
+    /// and fingerprint.
+    pub(crate) fn resolve_natives(&self, view: ModuleView<'_>) -> Result<Vec<u32>, VmError> {
+        use crate::native::{NativeDependency, NativeImport, NativeLinkError};
+        if view.native_import_count() == 0 && view.native_dep_count() == 0 {
+            return Ok(Vec::new());
+        }
+        let mut deps = Vec::with_capacity(usize::from(view.native_dep_count()));
+        for index in 0..view.native_dep_count() {
+            let dep = view
+                .get_native_dep(index)
+                .ok_or(VmError::NativeDependencyMismatch { index })?;
+            deps.push(NativeDependency {
+                namespace: view
+                    .get_str(dep.namespace_str_idx)
+                    .ok_or(VmError::NativeDependencyMismatch { index })?,
+                version: dep.version,
+                fingerprint: dep.fingerprint,
+            });
+        }
+        let mut imports = Vec::with_capacity(usize::from(view.native_import_count()));
         for index in 0..view.native_import_count() {
             let import = view
                 .get_native_import(index)
                 .ok_or(VmError::ImportNotLinked { index })?;
-            let namespace = view
-                .get_str(import.namespace_str_idx)
-                .ok_or(VmError::ImportNotLinked { index })?;
-            let position = self.natives.iter().position(|entry| {
-                entry.namespace == namespace
-                    && entry.local_id == import.local_id
-                    && entry.param_slots == import.param_slots
-                    && entry.ret_slots == import.ret_slots
+            imports.push(NativeImport {
+                dependency: import.dependency,
+                local_id: import.local_id,
             });
-            let position = position.ok_or(VmError::ImportNotLinked { index })?;
-            links.push(Some(position as u16));
         }
-        Ok(links)
+        self.registry
+            .natives()
+            .link(&deps, &imports)
+            .map_err(|error| match error {
+                NativeLinkError::MissingNamespace(namespace)
+                | NativeLinkError::FingerprintMismatch { namespace, .. } => {
+                    let index = deps
+                        .iter()
+                        .position(|dep| dep.namespace == namespace)
+                        .unwrap_or(0);
+                    VmError::NativeDependencyMismatch {
+                        index: index as u16,
+                    }
+                }
+                NativeLinkError::BadImport(bad) => VmError::ImportNotLinked {
+                    index: imports.iter().position(|i| *i == bad).unwrap_or(0) as u16,
+                },
+                _ => VmError::NativeDependencyMismatch { index: 0 },
+            })
     }
 
     /// Install the native links of a module; returns the links it replaces.
     pub(crate) fn replace_native_links(
         &mut self,
         module_id: ModuleId,
-        links: Vec<Option<u16>>,
-    ) -> Vec<Option<u16>> {
+        links: Vec<u32>,
+    ) -> Vec<u32> {
         let old = self
             .native_links
             .iter()
@@ -1783,8 +1796,9 @@ impl VmRuntime {
         index: u16,
     ) -> Option<crate::native::NativeThunk> {
         let (_, links) = self.native_links.iter().find(|(id, _)| *id == module_id)?;
-        let position = (*links.get(usize::from(index))?)?;
-        Some(self.natives.get(usize::from(position))?.thunk)
+        self.registry
+            .natives()
+            .thunk(*links.get(usize::from(index))?)
     }
 
     /// A value moved out of its creating frame stops being released with it.

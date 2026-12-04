@@ -14,7 +14,7 @@ use mirvm::format::{
     FunctionFlags, FunctionSlots, Inst, ModelFieldSchema, ModuleBuilder, Op, VerifyLimits,
     verify_module,
 };
-use mirvm::native::{NativeCx, Trap};
+use mirvm::native::Trap;
 use mirvm::num::{ArithOp, CmpOp, NumKind};
 use mirvm::runtime::{FnId, VmLimits, VmRuntime};
 use mirvm::val::Val;
@@ -407,28 +407,44 @@ fn indirect_call_checks_the_signature() {
     assert_eq!(trap_code(error), TrapCode::BadOperand);
 }
 
-fn sum3(_cx: &mut NativeCx<'_>, args: &[Val], out: &mut [Val]) -> Result<(), Trap> {
-    let mut total = 0i32;
-    for (index, arg) in args.iter().enumerate() {
-        total = total.wrapping_add(arg.as_i32().map_err(|_| Trap::BadSlot {
-            index: index as u16,
-        })?);
+mod ext {
+    use mirui::native;
+
+    #[native]
+    pub fn sum3(a: i32, b: i32, c: i32) -> (i32, bool) {
+        let total = a.wrapping_add(b).wrapping_add(c);
+        (total, total > 0)
     }
-    out[0] = Val::i32(total);
-    out[1] = Val::bool(total > 0);
-    Ok(())
+
+    #[native]
+    pub fn shout(text: &str) -> String {
+        text.to_uppercase()
+    }
+
+    #[native]
+    pub fn halve(x: f32) -> f32 {
+        x / 2.0
+    }
+
+    mirui::native_manifest! {
+        pub VmTest;
+        namespace = "vmtest";
+        version = 3;
+        fns: [sum3, shout, halve];
+    }
 }
 
-fn refuse(_cx: &mut NativeCx<'_>, _args: &[Val], _out: &mut [Val]) -> Result<(), Trap> {
-    Err(Trap::Native(7))
-}
-
-#[test]
-fn native_calls_link_at_load_and_trap_on_error() {
+fn native_module(fingerprint: u64) -> (ModuleBuilder, [u16; 3]) {
     let mut b = ModuleBuilder::new();
-    let sum = b.add_native_import("test", 1, 3, 2);
-    let fail = b.add_native_import("test", 2, 0, 0);
-    let f = b.add_function_slots(
+    let dep = b.add_native_dependency("vmtest", 3, fingerprint);
+    let sum = b.add_native_import(dep, 0, 3, 2);
+    let shout = b.add_native_import(dep, 1, 1, 1);
+    let halve = b.add_native_import(dep, 2, 1, 1);
+    let text = {
+        let s = b.add_str("quiet");
+        b.add_const(Val::const_str(s))
+    };
+    let f_sum = b.add_function_slots(
         "sum",
         FunctionFlags::NONE,
         slots(0, 2, 0, 3),
@@ -440,31 +456,83 @@ fn native_calls_link_at_load_and_trap_on_error() {
             Inst::op(Op::Ret),
         ],
     );
-    let g = b.add_function_slots(
-        "fail",
-        FunctionFlags::NONE,
-        slots(0, 0, 0, 0),
-        vec![Inst::new(Op::NativeCall, 0, fail), Inst::op(Op::Ret)],
+    // fn loud() -> usize { shout("quiet").len() } — the result string is a
+    // temporary of this scoped frame.
+    let f_shout = b.add_function_slots(
+        "loud",
+        FunctionFlags::SCOPED_STRINGS,
+        slots(0, 1, 0, 1),
+        vec![
+            Inst::new(Op::PushConst, 0, text),
+            Inst::new(Op::NativeCall, 0, shout),
+            Inst::op(Op::StrLen),
+            Inst::op(Op::Ret),
+        ],
     );
+    let f_halve = b.add_function_slots(
+        "halve",
+        FunctionFlags::NONE,
+        slots(1, 1, 1, 1),
+        vec![
+            Inst::new(Op::LoadSlots, 1, 0),
+            Inst::new(Op::NativeCall, 0, halve),
+            Inst::op(Op::Ret),
+        ],
+    );
+    (b, [f_sum, f_shout, f_halve])
+}
+
+#[test]
+fn native_calls_link_against_registered_apis() {
+    use mirui::api::{ApiCatalog, NativeApi};
+    let fingerprint = ext::VmTest::description().fingerprint;
+    let (b, [sum, loud, halve]) = native_module(fingerprint);
     let bytes: Rc<[u8]> = Rc::from(b.encode());
 
+    // Not registered: the load fails.
     let mut app = App::headless(64, 64);
     app.world.insert_resource(VmRuntime::new());
     assert_eq!(
         VmRuntime::load_mrvm(&mut app.world, bytes.clone()),
-        Err(VmError::ImportNotLinked { index: 0 })
+        Err(VmError::NativeDependencyMismatch { index: 0 })
     );
-    {
-        let rt = app.world.resource_mut::<VmRuntime>().unwrap();
-        rt.register_native("test", 1, 3, 2, sum3);
-        rt.register_native("test", 2, 0, 0, refuse);
-    }
+
+    let mut app = App::headless(64, 64);
+    let rt = VmRuntime::new().with_native_api::<ext::VmTest>().unwrap();
+    let catalog = rt.registry.natives();
+    assert_eq!(catalog.find_fn("vmtest", "shout").unwrap().id, Some(1));
+    assert!(catalog.description("mirui").is_some());
+    app.world.insert_resource(rt);
     let module = VmRuntime::load_mrvm(&mut app.world, bytes).expect("load");
     let mut out = [Val::UNIT; 2];
-    call(&mut app.world, module, f, &[], &mut out).unwrap();
+    call(&mut app.world, module, sum, &[], &mut out).unwrap();
     assert_eq!(out, [Val::i32(7), Val::bool(true)]);
-    let error = call(&mut app.world, module, g, &[], &mut []).unwrap_err();
-    assert_eq!(trap_code(error), TrapCode::Native(Trap::Native(7)));
+    call(&mut app.world, module, halve, &[Val::f32(5.0)], &mut out).unwrap();
+    assert_eq!(out[0], Val::f32(2.5));
+    let error = call(&mut app.world, module, halve, &[Val::i32(5)], &mut out).unwrap_err();
+    assert!(matches!(
+        trap_code(error),
+        TrapCode::Native(Trap::BadSlot { .. })
+    ));
+    // Strings a native call returns are released with the scoped frame.
+    for _ in 0..300 {
+        call(&mut app.world, module, loud, &[], &mut out).unwrap();
+        assert_eq!(out[0], Val::u32(5));
+    }
+}
+
+#[test]
+fn native_dependency_fingerprints_must_match() {
+    use mirui::api::NativeApi;
+    let fingerprint = ext::VmTest::description().fingerprint;
+    let (b, _) = native_module(fingerprint ^ 1);
+    let mut app = App::headless(64, 64);
+    app.world
+        .insert_resource(VmRuntime::new().with_native_api::<ext::VmTest>().unwrap());
+    assert_eq!(
+        VmRuntime::load_mrvm(&mut app.world, Rc::from(b.encode())),
+        Err(VmError::NativeDependencyMismatch { index: 0 })
+    );
 }
 
 #[test]

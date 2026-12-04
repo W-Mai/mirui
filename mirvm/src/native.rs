@@ -293,10 +293,10 @@ impl NativeAbi for VmAbi {
         word(slot)
     }
     fn put_f32(value: f32) -> Val {
-        Val::u32(value.to_bits())
+        Val::f32(value)
     }
     fn get_f32(slot: Val) -> Option<f32> {
-        word(slot).map(f32::from_bits)
+        slot.as_f32().ok()
     }
     fn put_char(value: char) -> Val {
         Val::u32(value as u32)
