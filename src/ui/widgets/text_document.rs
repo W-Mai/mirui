@@ -7,6 +7,7 @@ use storage::Storage;
 
 pub(crate) const INLINE_CAPACITY: usize = 32;
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextEditError {
     InvalidBoundary { offset: usize },
@@ -21,12 +22,16 @@ pub enum TextEditError {
 /// UTF-8 document with prepared byte capacity and observable content revisions.
 ///
 /// Register with `app.add_model(document).finish()`, or declare an owned field with `model!(owned TextDocument)`. Selection and composition state belong to individual editors, not the document.
-#[crate::model]
+#[crate::model(export)]
 #[derive(Clone)]
 pub struct TextDocument {
+    #[export(skip)]
     buffer: Storage,
+    #[export(skip)]
     len: u32,
+    #[export(skip)]
     capacity: u32,
+    #[export(skip)]
     revision: u64,
 }
 
@@ -77,6 +82,9 @@ impl TextDocument {
         Ok(())
     }
 
+    #[native(
+        no_panic = "replacement_len rejects ranges outside the text or off UTF-8 boundaries before the slice"
+    )]
     /// Atomically replace a UTF-8 byte range using prepared storage. An unchanged replacement does not advance the revision.
     pub fn replace(&mut self, range: Range<usize>, text: &str) -> Result<(), TextEditError> {
         self.buffer

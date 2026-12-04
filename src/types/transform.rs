@@ -7,6 +7,7 @@ use super::{Fixed, Point, Rect};
 /// [m10  m11  ty ]
 /// [  0    0   1 ]
 /// ```
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Transform {
     pub m00: Fixed,
@@ -17,6 +18,7 @@ pub struct Transform {
     pub ty: Fixed,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransformClass {
     Identity,
@@ -26,6 +28,7 @@ pub enum TransformClass {
     General,
 }
 
+#[mirui::native]
 impl Transform {
     pub const IDENTITY: Self = Self {
         m00: Fixed::ONE,
@@ -76,6 +79,7 @@ impl Transform {
 
     /// Blows up at ±90° — caller's problem.
     #[inline]
+    #[native(check = "Fixed::cos_deg(sx_deg) != Fixed::ZERO && Fixed::cos_deg(sy_deg) != Fixed::ZERO", trap = DivideByZero)]
     pub fn skew_deg(sx_deg: Fixed, sy_deg: Fixed) -> Self {
         let tan_x = Fixed::sin_deg(sx_deg) / Fixed::cos_deg(sx_deg);
         let tan_y = Fixed::sin_deg(sy_deg) / Fixed::cos_deg(sy_deg);
@@ -185,6 +189,7 @@ impl Transform {
     }
 
     /// `None` on singular (determinant == 0).
+    #[native(no_panic = "a zero determinant returns None before the division")]
     pub fn inverse(&self) -> Option<Self> {
         let det = self.determinant();
         if det == Fixed::ZERO {

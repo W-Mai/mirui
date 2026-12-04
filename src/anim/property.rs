@@ -1,7 +1,7 @@
 //! Presentation tracks for authored widget properties.
 
 mod pool;
-mod presence;
+pub(crate) mod presence;
 mod projection;
 mod slots;
 

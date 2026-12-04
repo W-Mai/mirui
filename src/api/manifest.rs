@@ -58,6 +58,10 @@ crate::native_manifest! {
         crate::ui::theme::ThemeInfo,
         crate::ui::theme::ThemeCatalog,
         crate::core::i18n::Locale,
+        crate::types::transform::Transform,
+        crate::types::transform::TransformClass,
+        crate::anim::property::presence::Presence,
+        crate::ui::widgets::text_document::TextEditError,
         crate::input::event::press::Pressed,
         crate::input::event::press::Released,
         crate::input::event::press::PressCancelled,
@@ -136,6 +140,13 @@ crate::native_manifest! {
         crate::ui::theme::Theme_builders,
         crate::ui::theme::ThemeCatalog,
         crate::core::i18n::Locale,
+        crate::types::fixed::Mul_i32_for_Fixed,
+        crate::types::fixed::Div_i32_for_Fixed,
+        crate::anim::ease::Easing_presets,
+        crate::anim::Transition_presets,
+        crate::anim::property::presence::Transition_presence,
+        crate::anim::property::presence::Presence,
+        crate::types::transform::Transform,
     ];
     fns: [
         crate::core::i18n::locale,
@@ -199,6 +210,9 @@ crate::native_manifest! {
         crate::ui::widgets::text_editing::Changed,
         crate::ui::widgets::text_editing::SelectionChanged,
         crate::ui::widgets::text_editing::Submitted,
+    ];
+    models: [
+        crate::ui::widgets::text_document::TextDocument,
     ];
 }
 

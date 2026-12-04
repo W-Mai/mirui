@@ -21,6 +21,8 @@ pub enum NativeTrap {
     InvalidHandle,
     OutOfBounds,
     DivideByZero,
+    /// Signed `MIN / -1` or another result outside the value range.
+    Overflow,
     Unwrap,
     Native(u16),
 }

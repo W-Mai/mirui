@@ -346,6 +346,16 @@ pub const SNAPPY: Transition = Transition::spring(300, Fixed::from_ratio(38, 256
 pub const BOUNCY: Transition = Transition::spring(500, Fixed::from_ratio(77, 256));
 pub const INTERACTIVE: Transition = Transition::spring(200, Fixed::ZERO);
 
+/// The spring presets of this module, as associated constants of
+/// [`Transition`] so the API description can list them.
+#[mirui::native(name = "Transition_presets")]
+impl Transition {
+    pub const SMOOTH: Transition = SMOOTH;
+    pub const SNAPPY: Transition = SNAPPY;
+    pub const BOUNCY: Transition = BOUNCY;
+    pub const INTERACTIVE: Transition = INTERACTIVE;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SpringMode {
     Once,

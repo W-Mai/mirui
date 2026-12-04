@@ -305,6 +305,31 @@ tuple! {
     (T0 0, T1 1, T2 2, T3 3)
 }
 
+/// `start..end`: the language's own range type (`core::Range<T>`), laid out
+/// as its two bounds.
+impl<T: ApiType> ApiType for core::ops::Range<T> {
+    const TY: TyRef = TyRef::Named(mirui_schema::api::TypePath {
+        namespace: "core",
+        name: "Range",
+        args: &[T::TY],
+    });
+    const SLOTS: usize = 2 * T::SLOTS;
+}
+
+impl<T: ApiValue> ApiValue for core::ops::Range<T> {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        let (start, end) = <(T, T)>::read::<A>(cx, slots, base)?;
+        Ok(start..end)
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        (self.start, self.end).write::<A>(cx, out)
+    }
+}
+
 impl<T: ApiType, const N: usize> ApiType for crate::core::BoundedVec<T, N> {
     const TY: TyRef = TyRef::BoundedVec(&T::TY, N as u32);
     const SLOTS: usize = 1 + N * T::SLOTS;

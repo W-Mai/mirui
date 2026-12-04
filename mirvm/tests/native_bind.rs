@@ -504,6 +504,89 @@ fn animation_and_theme_values_through_thunks() {
 }
 
 #[test]
+fn typed_pipeline_priority_descriptions() {
+    let r = registry();
+    let fail = |index: u32, args: &[Val], out_len: usize| {
+        let mut out = vec![Val::UNIT; out_len];
+        r.call(index, &mut NativeCx::pure(), args, &mut out)
+            .unwrap_err()
+    };
+    let by_i32 = |name: &str| {
+        let entry = r
+            .find_callable("mirui", &mut |c| {
+                matches!(c, CallableRef::Method { owner, item }
+                    if item.name == name
+                        && owner.trait_name.is_some()
+                        && matches!(owner.self_ty, mirui::api::TyRef::Named(p) if p.name == "Fixed")
+                        && item.params.first().is_some_and(|p| p.ty == mirui::api::TyRef::I32))
+            })
+            .unwrap_or_else(|| panic!("Fixed {name} i32"));
+        link(&r, "mirui", entry.id.unwrap())
+    };
+    let six = call(
+        &r,
+        by_i32("mul"),
+        &[Val::fixed(Fixed::from_int(2)), Val::i32(3)],
+        1,
+    );
+    assert_eq!(six[0].as_fixed().unwrap(), Fixed::from_int(6));
+    let half = call(&r, by_i32("div"), &[Val::fixed(Fixed::ONE), Val::i32(2)], 1);
+    assert_eq!(half[0].as_fixed().unwrap(), Fixed::from_ratio(1, 2));
+    assert_eq!(
+        fail(by_i32("div"), &[Val::fixed(Fixed::ONE), Val::i32(0)], 1),
+        Trap::DivideByZero
+    );
+    assert_eq!(
+        fail(by_i32("div"), &[Val::fixed(Fixed::MIN), Val::i32(-1)], 1),
+        Trap::Overflow
+    );
+
+    let skew = method(&r, "mirui", "Transform", "skew_deg");
+    let sheared = call(
+        &r,
+        skew,
+        &[Val::fixed(Fixed::from_int(45)), Val::fixed(Fixed::ZERO)],
+        6,
+    );
+    assert!(sheared[1].as_fixed().unwrap() > Fixed::ZERO);
+    assert_eq!(
+        fail(
+            skew,
+            &[Val::fixed(Fixed::from_int(90)), Val::fixed(Fixed::ZERO)],
+            6
+        ),
+        Trap::DivideByZero
+    );
+
+    for (ty, name) in [
+        ("Easing", "LINEAR"),
+        ("Easing", "OUT"),
+        ("Easing", "OUT_BOUNCE"),
+        ("Transition", "SNAPPY"),
+        ("Transition", "SMOOTH"),
+        ("Transform", "IDENTITY"),
+    ] {
+        assert!(r.find_const("mirui", ty, name).is_some(), "{ty}::{name}");
+    }
+    for (ty, name) in [
+        ("Transition", "tween"),
+        ("Transition", "fade"),
+        ("Presence", "new"),
+        ("Presence", "slide_px"),
+        ("Transform", "compose"),
+        ("Transform", "inverse"),
+    ] {
+        assert!(r.find_method("mirui", ty, name).is_some(), "{ty}::{name}");
+    }
+    let doc = r.find_model("mirui", "TextDocument").unwrap();
+    assert!(doc.fields.is_empty());
+    let methods: Vec<_> = doc.methods.iter().map(|m| m.name).collect();
+    for name in ["set_capacity", "set_text", "replace", "len", "revision"] {
+        assert!(methods.contains(&name), "TextDocument::{name}");
+    }
+}
+
+#[test]
 fn mirui_events_carry_routes_and_unique_names() {
     use mirui::api::RouteKind;
     let desc = mirui::api::Mirui::description();

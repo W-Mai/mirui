@@ -16,6 +16,7 @@ use crate::ui::widgets::transform::WidgetTransform;
 use crate::ui::{ComputedRect, Hidden, Parent, Style};
 
 /// A relative transform and optional opacity at the hidden end of a transition.
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Presence {
     pub transition: Transition,
@@ -30,6 +31,7 @@ pub struct Presence {
 
 const _: () = assert!(core::mem::size_of::<Presence>() <= 40);
 
+#[mirui::native(name = "Transition_presence")]
 impl Transition {
     pub const fn fade(self) -> Presence {
         Presence::new(self).fade()
@@ -64,6 +66,7 @@ impl Transition {
     }
 }
 
+#[mirui::native]
 impl Presence {
     pub const fn new(transition: Transition) -> Self {
         Self {

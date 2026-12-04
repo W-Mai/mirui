@@ -414,6 +414,7 @@ impl Neg for Fixed {
     }
 }
 
+#[mirui::native(name = "Mul_i32_for_Fixed")]
 impl Mul<i32> for Fixed {
     type Output = Self;
     #[inline]
@@ -422,9 +423,12 @@ impl Mul<i32> for Fixed {
     }
 }
 
+#[mirui::native(name = "Div_i32_for_Fixed")]
 impl Div<i32> for Fixed {
     type Output = Self;
     #[inline]
+    #[native(check = "rhs != 0", trap = DivideByZero)]
+    #[native(check = "self.0 != i32::MIN || rhs != -1", trap = Overflow)]
     fn div(self, rhs: i32) -> Self {
         Self(self.0 / rhs)
     }

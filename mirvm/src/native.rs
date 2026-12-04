@@ -58,6 +58,8 @@ pub enum Trap {
     /// Index out of bounds or a bounded collection is full.
     OutOfBounds,
     DivideByZero,
+    /// Signed `MIN / -1` or another result outside the value range.
+    Overflow,
     /// `unwrap` / `expect` on `None` or `Err`.
     Unwrap,
     /// The native implementation reported an error with this code.
@@ -251,6 +253,7 @@ impl From<NativeTrap> for Trap {
             NativeTrap::InvalidHandle => Self::InvalidHandle,
             NativeTrap::OutOfBounds => Self::OutOfBounds,
             NativeTrap::DivideByZero => Self::DivideByZero,
+            NativeTrap::Overflow => Self::Overflow,
             NativeTrap::Unwrap => Self::Unwrap,
             NativeTrap::Native(code) => Self::Native(code),
         }
