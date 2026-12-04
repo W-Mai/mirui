@@ -302,6 +302,11 @@ fn macro_events(item: &syn::ItemMacro) -> syn::Result<Vec<String>> {
                     input.parse::<Token![,]>()?;
                     input.parse::<Type>()?;
                 }
+                "widget_events" => {
+                    // `Kind as "ApiName"`: the API name is the native description's.
+                    input.parse::<Token![as]>()?;
+                    input.parse::<syn::LitStr>()?;
+                }
                 "gestures" | "typed_inputs" => {
                     let options;
                     parenthesized!(options in input);
