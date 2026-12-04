@@ -16,6 +16,7 @@ use syn::{Block, Expr, ExprClosure, Pat, Stmt};
 
 use super::Lowerer;
 use super::attrs;
+use super::enchant::float_field_error;
 use super::expr::FnCompiler;
 use super::types::{
     ComposeEnv, ConstValue, ExprTy, ModelBinding, coerce_const_for_prop,
@@ -921,6 +922,19 @@ impl Lowerer {
                         {
                             self.lower_transform_attr(name, expr, *reactive, env, ops)?;
                             return Ok(());
+                        }
+                        // `ui!` assigns a bare float literal to the field without `Into`.
+                        if !*reactive
+                            && !mirui_schema::widget::is_component_style_field(&node_name, name)
+                            && matches!(
+                                expr,
+                                Expr::Lit(syn::ExprLit {
+                                    lit: syn::Lit::Float(_),
+                                    ..
+                                })
+                            )
+                        {
+                            return Err(float_field_error(name));
                         }
                         let prop_id = match (builtin_wid, name.as_str()) {
                             (Some(WidgetId::Image), "src") => Some(PropId::ImageSource),

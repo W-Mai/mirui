@@ -244,18 +244,7 @@ impl Lowerer {
             }
             _ => return Ok(None),
         };
-        let name = path_to_string(path);
-        let qualified = if let Some(root) = name.strip_prefix("crate::") {
-            root.to_string()
-        } else {
-            let mut name = name.strip_prefix("self::").unwrap_or(&name);
-            let mut module = env.module_path.as_str();
-            while let Some(rest) = name.strip_prefix("super::") {
-                module = module.rsplit_once("::").map_or("", |(parent, _)| parent);
-                name = rest;
-            }
-            local_component_key(module, name)
-        };
+        let qualified = qualified_component_name(path, env);
         let Some(component) = self.components.get(&qualified).cloned() else {
             return Ok(None);
         };
@@ -372,11 +361,53 @@ impl Lowerer {
         }))
     }
 
+    /// Struct fields take their declared type natively, so a float literal in an
+    /// attached component's initializer is a type error.
+    fn reject_float_fields(&self, expr: &Expr, env: &ComposeEnv) -> Result<(), CompileError> {
+        let fields: Vec<(String, &Expr)> = match unwrap_expr_wrappers(expr) {
+            Expr::MethodCall(call) => return self.reject_float_fields(&call.receiver, env),
+            Expr::Struct(value) => {
+                if let Some(base) = &value.rest {
+                    self.reject_float_fields(base, env)?;
+                }
+                value
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        let member = &field.member;
+                        (quote::quote!(#member).to_string(), &field.expr)
+                    })
+                    .collect()
+            }
+            Expr::Call(call)
+                if let Expr::Path(path) = call.func.as_ref()
+                    && self
+                        .components
+                        .get(&qualified_component_name(&path.path, env))
+                        .is_some_and(|component| component.shape == ComponentShape::Tuple) =>
+            {
+                call.args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| (index.to_string(), value))
+                    .collect()
+            }
+            _ => return Ok(()),
+        };
+        for (name, value) in fields {
+            if let Some(span) = float_literal(value) {
+                return Err(float_field_error(&name).at(span, &env.module_path));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn lower_enchant(
         &mut self,
         expr: &Expr,
         env: &ComposeEnv,
     ) -> Result<(bool, BlueprintOp), CompileError> {
+        self.reject_float_fields(expr, env)?;
         if let Some(op) = self.lower_local_component(expr, env)? {
             return Ok((false, op));
         }
@@ -551,6 +582,48 @@ pub(super) fn enchant_path(expr: &Expr) -> Option<(&Path, bool)> {
             Some((&path.path, associated))
         }
         _ => None,
+    }
+}
+
+/// Component table key for a path written inside `env`.
+fn qualified_component_name(path: &Path, env: &ComposeEnv) -> String {
+    let name = path_to_string(path);
+    if let Some(root) = name.strip_prefix("crate::") {
+        return root.to_string();
+    }
+    let mut name = name.strip_prefix("self::").unwrap_or(&name);
+    let mut module = env.module_path.as_str();
+    while let Some(rest) = name.strip_prefix("super::") {
+        module = module.rsplit_once("::").map_or("", |(parent, _)| parent);
+        name = rest;
+    }
+    local_component_key(module, name)
+}
+
+/// A float literal that fixes the type of a field value: bare, negated, wrapped in
+/// `Some`, or inside a tuple or nested struct literal.
+fn float_literal(expr: &Expr) -> Option<proc_macro2::Span> {
+    match unwrap_expr_wrappers(expr) {
+        Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Float(value),
+            ..
+        }) => Some(value.span()),
+        Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_)) => float_literal(&unary.expr),
+        Expr::Tuple(tuple) => tuple.elems.iter().find_map(float_literal),
+        Expr::Struct(value) => value
+            .fields
+            .iter()
+            .find_map(|field| float_literal(&field.expr)),
+        other => wrapped_call(other, "Some").and_then(float_literal),
+    }
+}
+
+pub(super) fn float_field_error(field: &str) -> CompileError {
+    CompileError::Unsupported {
+        detail: format!(
+            "mismatched types: field `{field}` does not accept a floating-point literal; \
+             write a value of the field type, such as `Fixed::from_ratio(3, 5)`"
+        ),
     }
 }
 
