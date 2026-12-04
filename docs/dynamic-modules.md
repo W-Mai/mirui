@@ -143,7 +143,7 @@ The target fields on `DropShadow`, `DropGlow`, `FollowBounds`, `MirrorOf`, `Temp
 
 Declare module-local unit, tuple, or named-field components with `#[component]`. Initialize them in a node’s bracket list or with `commands!()`. Use `query!(Entity, mut Counter)` for entity and component rows, `res!(DeltaTimeMs)` for a built-in resource, `entity!()` for the current entity where the declaration provides one, and `com!` in the `let` statements of a `#[compose]` function to read a component. Plain functions take values and declare no roles. Commands queue insertions, removals, and despawns for successful callback completion.
 
-Parameter roles follow the native declarations: `#[system]` takes `model!`, `res!`, `query!`, and `commands!`; `#[timer]` takes `model!`, `entity!`, and `commands!`. `res!` is a parameter role, not an expression.
+Parameter roles follow the native declarations: `#[system]` takes `model!`, `res!`, `query!`, and `commands!`; `#[timer]` takes `model!`, `entity!`, and `commands!`. `res!` is a parameter role, not an expression. Systems and timers take no plain value parameters; their state lives in models.
 
 Read the active palette through `res!(Theme)` and change it with `commands.set_theme(...)`, passing a theme id such as `"light"` or a palette built as `Theme::dark().with(token, color).with_info(ThemeInfo::new(id, name, description))`. The change applies after the current delivery. A palette value applies to the running App without being added to its `ThemeCatalog`, and reports the id `"dynamic"`.
 

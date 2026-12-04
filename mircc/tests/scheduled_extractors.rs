@@ -130,15 +130,17 @@ const LIFECYCLE: &str = r#"
     fn private_timer(c: model!(Count)) { c.add(1000); }
 
     #[system(export)]
-    fn update(c: model!(Count), amount: i32, q: query!(Entity, Spin), cmd: commands!()) {
+    fn update(c: model!(Count), q: query!(Entity, Spin), cmd: commands!()) {
         for (e, _) in q {
+            let amount = 2;
             c.add(amount);
             cmd.insert(e, Hidden);
         }
     }
 
     #[timer(every = 1, export)]
-    fn timer(c: model!(Count), amount: i32, e: entity!()) {
+    fn timer(c: model!(Count), e: entity!()) {
+        let amount = 2;
         let timer_entity = e; c.add(amount);
     }
 "#;
@@ -170,22 +172,15 @@ fn definitions_require_installation_and_extraction_validates_arguments() {
         Err(VmError::FunctionNotFound)
     ));
     assert!(matches!(
-        app.module_system((id, "update")),
-        Err(VmError::TypeMismatch)
-    ));
-    assert!(matches!(
         app.module_system((id, "update", true)),
         Err(VmError::TypeMismatch)
     ));
     assert!(matches!(
-        app.module_system((id, "update", mirvm::ModelSlotId(u32::MAX), 3)),
+        app.module_system((id, "update", mirvm::ModelSlotId(u32::MAX))),
         Err(VmError::ModelSlotNotFound)
     ));
-    let args = [Val::i32(3)];
-    let system = app
-        .module_system(((id, "update"), args.as_slice()))
-        .unwrap();
-    let timer = app.module_timer((id, "timer", 4)).unwrap();
+    let system = app.module_system((id, "update", slot)).unwrap();
+    let timer = app.module_timer((id, "timer")).unwrap();
     for ms in 0..3 {
         app.world
             .resource_mut::<MonoClock>()
@@ -207,7 +202,7 @@ fn definitions_require_installation_and_extraction_validates_arguments() {
             .set_ns(ms * 1_000_000);
         app.step();
     }
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(10));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(6));
     assert!(app.unload_module(id));
     assert!(!app.world.is_alive(timer_entity));
     app.world
@@ -226,7 +221,7 @@ fn reload_rebinds_and_recovers_after_a_trap_or_incompatible_export() {
     let id = app.load_module(&compile(LIFECYCLE)).unwrap().id();
     let slot = app.module_model_slot(id, "Count").unwrap();
     VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
-    let sys = app.module_system((id, "update", 2)).unwrap();
+    let sys = app.module_system((id, "update")).unwrap();
     app.add_system(sys);
     app.systems.run_all(&mut app.world).unwrap();
     assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2));
@@ -245,9 +240,10 @@ fn reload_rebinds_and_recovers_after_a_trap_or_incompatible_export() {
 
     for source in [
         LIFECYCLE.replace("#[system(export)]", "#[system]"),
-        LIFECYCLE
-            .replace("amount: i32, q: query!", "amount: Fixed, q: query!")
-            .replace("c.add(amount);", "c.add(1);"),
+        LIFECYCLE.replace(
+            "fn update(c: model!(Count), q: query!",
+            "fn update(c: model!(Count), d: model!(Count), q: query!",
+        ),
     ] {
         app.reload_module(id, &compile(&source)).unwrap();
         app.systems.run_all(&mut app.world).unwrap();
@@ -272,7 +268,7 @@ fn token_extraction_and_timer_reload_update_the_installed_period() {
         app.module_timer("missing::timer"),
         Err(VmError::ModuleNotFound)
     ));
-    let timer = app.module_timer(("clock::timer", 1)).unwrap();
+    let timer = app.module_timer("clock::timer").unwrap();
     app.add_timer(timer);
     let id = app.module("clock").unwrap().id();
     let slot = app.module_model_slot(id, "Count").unwrap();
@@ -286,7 +282,7 @@ fn token_extraction_and_timer_reload_update_the_installed_period() {
     };
     step(&mut app, 0);
     step(&mut app, 1);
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(1));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2));
 
     let broken = LIFECYCLE.replace(
         "let timer_entity = e; c.add(amount);",
@@ -295,7 +291,7 @@ fn token_extraction_and_timer_reload_update_the_installed_period() {
     app.reload_module(id, &compile(&broken)).unwrap();
     step(&mut app, 2);
     step(&mut app, 3);
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(4));
 
     let updated = LIFECYCLE
         .replace("every = 1, export", "every = 9, export")
@@ -303,47 +299,11 @@ fn token_extraction_and_timer_reload_update_the_installed_period() {
     app.reload_module(id, &compile(&updated)).unwrap();
     step(&mut app, 4);
     step(&mut app, 11);
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(4));
     step(&mut app, 12);
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(5));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(10));
     step(&mut app, 21);
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(8));
-}
-
-#[test]
-fn enum_arguments_rebind_when_the_enum_id_moves_and_reject_changed_variants() {
-    let source = r#"
-        enum Mode { Idle, Active }
-        #[model]
-        struct Count { n: i32 }
-        #[model]
-        impl Count {
-            fn add(&mut self, amount: i32) { self.n += amount; }
-        }
-        #[system(export)]
-        fn count(c: model!(Count), mode: Mode, enabled: bool, amount: i32) {
-            if enabled && mode == Mode::Active { c.add(amount); }
-        }
-    "#;
-    let mut app = App::headless(20, 20);
-    let id = app.load_module(&compile(source)).unwrap().id();
-    let slot = app.module_model_slot(id, "Count").unwrap();
-    let system = app
-        .module_system((id, "count", slot, Val::enum_val(0, 1), true, 2))
-        .unwrap();
-    app.add_system(system);
-    app.systems.run_all(&mut app.world).unwrap();
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2));
-
-    let shifted = compile(&format!("enum Unrelated {{ Value }}\n{source}"));
-    app.reload_module(id, &shifted).unwrap();
-    app.systems.run_all(&mut app.world).unwrap();
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(4));
-
-    let changed = compile(&source.replace("Idle, Active", "Active, Idle"));
-    app.reload_module(id, &changed).unwrap();
-    app.systems.run_all(&mut app.world).unwrap();
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(4));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(16));
 }
 
 #[test]
@@ -488,14 +448,16 @@ fn install_handle_tuples_capture_install_arguments() {
             fn add(&mut self, value: i32) { self.n += value; }
         }
         #[system]
-        fn add(count: model!(Count), amount: i32) { count.add(amount); }
+        fn four(count: model!(Count)) { count.add(4); }
+        #[system]
+        fn six(count: model!(Count)) { count.add(6); }
         #[install(export)]
         fn setup(app: &mut Setup<'_>, count: model!(Count), amount: i32) {
-            app.add_system(add::system(count.clone(), amount));
+            if amount == 4 { app.add_system(four::system(count.clone())); }
         }
         #[install(export)]
         fn custom(app: &mut Setup<'_>, count: model!(Count), amount: i32) {
-            app.add_system(add::system(count.clone(), amount));
+            if amount == 6 { app.add_system(six::system(count.clone())); }
         }
     "#,
     );
@@ -527,7 +489,10 @@ fn module_handle_binds_live_exports_mounts_and_widgets() {
     let hud = app.load_module(&compile(&source)).unwrap();
     let slot = app.module_model_slot(&hud, "Count").unwrap();
     app.compose(root, hud.mount_with("panel", &[Val::i32(1)]));
-    assert!(matches!(hud.system("update"), Err(VmError::TypeMismatch)));
+    assert!(matches!(
+        hud.system_with("update", &[Val::i32(2)]),
+        Err(VmError::TypeMismatch)
+    ));
     assert!(matches!(
         hud.timer_with("timer", &[Val::UNIT]),
         Err(VmError::TypeMismatch)
@@ -536,15 +501,13 @@ fn module_handle_binds_live_exports_mounts_and_widgets() {
         hud.system("new_export"),
         Err(VmError::FunctionNotFound)
     ));
-    app.add_system(hud.system_with("update", &[Val::i32(2)]).unwrap());
-    app.add_timer(hud.timer_with("timer", &[Val::i32(3)]).unwrap());
-    app.with_widget(
-        driver::view().with_systems([hud.system_with("update", &[Val::i32(4)]).unwrap()]),
-    );
+    app.add_system(hud.system("update").unwrap());
+    app.add_timer(hud.timer("timer").unwrap());
+    app.with_widget(driver::view().with_systems([hud.system("update").unwrap()]));
     app.install_module((&hud, "custom")).unwrap();
     app.install_module((&hud, String::from("custom"))).unwrap();
     app.step();
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(1006));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(1004));
     let source = source.replace("c.add(amount);", "c.add(amount * 2);");
     let source = format!(
         "{source}\n{}",
@@ -557,7 +520,7 @@ fn module_handle_binds_live_exports_mounts_and_widgets() {
     app.add_system(hud.system("new_export").unwrap());
     app.world.resource_mut::<MonoClock>().unwrap().advance_ms(1);
     app.step();
-    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2074));
+    assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(2066));
     assert!(app.unload_module(&hud));
     assert!(matches!(hud.system("update"), Err(VmError::ModuleNotFound)));
     assert!(matches!(hud.timer("timer"), Err(VmError::ModuleNotFound)));
@@ -569,7 +532,7 @@ fn module_handle_system_rejects_a_different_application() {
     let mut app = App::headless(20, 20);
     let hud = app.load_module(&compile(LIFECYCLE)).unwrap();
     let mut other = App::headless(20, 20);
-    other.add_system(hud.system_with("update", &[Val::i32(1)]).unwrap());
+    other.add_system(hud.system("update").unwrap());
 }
 
 #[test]
@@ -579,18 +542,18 @@ fn module_handle_validates_host_model_capture_before_first_bind() {
     let module = compile(
         r#"
         #[system(export)]
-        fn track(host: model!(HostAudio), gain: i32) {
-            host.set_gain(gain);
+        fn track(host: model!(HostAudio)) {
+            host.set_gain(5);
         }
     "#,
     );
     let mut app = App::headless(20, 20);
     let hud = app.load_module(&module).unwrap();
     assert!(matches!(
-        hud.system_with("track", &[Val::i32(0), Val::i32(5)]),
+        hud.system_with("track", &[Val::i32(0)]),
         Err(VmError::TypeMismatch)
     ));
-    let captures = [Val::handle(HandleKind::HostModel, 0), Val::i32(5)];
+    let captures = [Val::handle(HandleKind::HostModel, 0)];
     // No host bridge is linked. Extracting still succeeds because linking is deferred.
     app.add_system(hud.system_with("track", &captures).unwrap());
     app.systems.run_all(&mut app.world).unwrap();

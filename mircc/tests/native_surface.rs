@@ -41,6 +41,8 @@ fn dynamic_only_spellings_report_their_position() {
         "    let theme = res!(Theme);\n    ui! { Text (\"a\") }",
     ));
     sources.push("#[compose(inline)]\npub fn panel() {\n    ui! { View () }\n}\n".into());
+    sources.push("#[system]\nfn tick(amount: i32) {}\n".into());
+    sources.push("#[timer(every = 1)]\nfn tick(amount: i32) {}\n".into());
     sources.push(
         "#[event]\nfn tap(state: model!(mut State)) {}\n#[model]\nstruct State { a: i32 }\n".into(),
     );

@@ -1465,10 +1465,7 @@ impl super::Lowerer {
             }
             if scheduled {
                 let allowed = match param.kind {
-                    // Plain values are captured at installation.
-                    ComposeParamKind::ModelRead(_)
-                    | ComposeParamKind::Plain(_)
-                    | ComposeParamKind::Commands => true,
+                    ComposeParamKind::ModelRead(_) | ComposeParamKind::Commands => true,
                     ComposeParamKind::Entity => desc.timer,
                     ComposeParamKind::Query(_)
                     | ComposeParamKind::ResourceRead(_)
@@ -1477,15 +1474,15 @@ impl super::Lowerer {
                     _ => false,
                 };
                 if !allowed {
-                    return Err(invalid(if desc.timer {
-                        format!(
-                            "#[timer] accepts only model!(), entity!(), and commands!() parameters; `{pname}` is not one"
-                        )
+                    let accepted = if desc.timer {
+                        "#[timer] accepts only model!(), entity!(), and commands!()"
                     } else {
-                        format!(
-                            "#[system] accepts only model!(), res!(), query!(), and commands!() parameters; `{pname}` is not one"
-                        )
-                    }));
+                        "#[system] accepts only model!(), res!(), query!(), and commands!()"
+                    };
+                    return Err(
+                        invalid(format!("{accepted} parameters; `{pname}` is not one"))
+                            .at(param.name.span(), prefix),
+                    );
                 }
             }
             if fc.bind_ecs_role(pname.clone(), &param.kind)? {

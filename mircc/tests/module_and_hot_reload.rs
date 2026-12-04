@@ -1077,7 +1077,7 @@ fn bindgen_emits_compilable_typed_module_bindings() {
                 }
             }
             #[system(export)]
-            fn Pulse(amount: i32, meter: model!(Meter)) { meter.bump(amount); }
+            fn Pulse(meter: model!(Meter)) { meter.bump(1); }
 
             #[system]
             fn private_system() {}
@@ -1110,7 +1110,7 @@ fn bindgen_emits_compilable_typed_module_bindings() {
     assert!(bind.contains("__mirvm_app.call_model_method("));
     assert!(bind.contains("pub fn handle(&self) -> &ModuleHandle"));
     assert!(bind.contains("pub fn module_id(&self) -> ModuleId"));
-    assert!(bind.contains("pub fn pulse_system(&self, amount: i32)"));
+    assert!(bind.contains("pub fn pulse_system(&self)"));
     assert!(bind.contains("pub fn tick_timer(&self)"));
     assert!(bind.contains("pub fn widen_system(&self)"));
     assert!(bind.contains("pub fn install<B: Surface"));
@@ -1169,7 +1169,7 @@ pub fn exercise<B: Surface, F: RendererFactory<B>>(
     hud: &bindings::Module,
 ) -> Result<(), VmError> {
     app.compose(root, hud.gauge(2));
-    app.add_system(hud.pulse_system(3)?);
+    app.add_system(hud.pulse_system()?);
     app.add_system(hud.widen_system()?);
     app.add_timer(hud.tick_timer()?);
     hud.install(app)

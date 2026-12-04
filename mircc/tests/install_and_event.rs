@@ -441,15 +441,17 @@ const RELOAD_INSTALL: &str = r#"
         }
     }
     #[system(export)]
-    fn Pulse(c: model!(Count), amount: i32) { c.add(amount); }
+    fn One(c: model!(Count)) { c.add(1); }
+    #[system(export)]
+    fn Two(c: model!(Count)) { c.add(2); }
     #[timer(every = 1, export)]
     fn tick(c: model!(Count)) { c.add(100); }
     #[install(export)]
     fn setup(app: &mut Setup<'_>, c: model!(Count)) {
         app.with_style_sheet(StyleSheet::new().class("accent", style!(border_radius: 4)));
-        app.add_system(Pulse::system(c.clone(), 1));
-        app.add_system(Pulse::system(c.clone(), 1));
-        app.add_system(Pulse::system(c.clone(), 2));
+        app.add_system(One::system(c.clone()));
+        app.add_system(One::system(c.clone()));
+        app.add_system(Two::system(c.clone()));
         app.add_timer(tick::timer(c.clone()));
     }
 "#;
@@ -609,7 +611,7 @@ fn timer_hot_reload_updates_schedule_for_installed_and_manual_timers() {
 
 #[test]
 fn installer_reconciles_edited_removed_reordered_systems_timers_and_classes() {
-    let build = |pulse_arg: Option<i32>,
+    let build = |system: Option<&str>,
                  order: &str,
                  timer_attr: Option<&str>,
                  include_class: bool| {
@@ -621,8 +623,8 @@ fn installer_reconciles_edited_removed_reordered_systems_timers_and_classes() {
         } else {
             setup_body.push_str(r#"app.with_style_sheet(StyleSheet::new());"#);
         }
-        if let Some(arg) = pulse_arg {
-            setup_body.push_str(&format!("app.add_system(Pulse::system(c.clone(), {arg}));"));
+        if let Some(name) = system {
+            setup_body.push_str(&format!("app.add_system({name}::system(c.clone()));"));
         }
         if timer_attr.is_some() {
             setup_body.push_str("app.add_timer(ping::timer(c.clone()));");
@@ -651,7 +653,9 @@ fn installer_reconciles_edited_removed_reordered_systems_timers_and_classes() {
                 ui! {{ View (id: "box", class: "accent") }}
             }}
             #[system(export, {order})]
-            fn Pulse(c: model!(Count), amount: i32) {{ c.add(amount); }}
+            fn Pulse(c: model!(Count)) {{ c.add(1); }}
+            #[system(export, {order})]
+            fn Boost(c: model!(Count)) {{ c.add(5); }}
             {timer_def}
             #[install(export)]
             fn setup(app: &mut Setup<'_>, c: model!(Count)) {{
@@ -667,7 +671,12 @@ fn installer_reconciles_edited_removed_reordered_systems_timers_and_classes() {
         .add_resource(MonoClock::manual(0));
     let root = app.spawn_root().id();
     let hud = app
-        .load_module(&build(Some(1), "order = Normal", Some("after = 10"), true))
+        .load_module(&build(
+            Some("Pulse"),
+            "order = Normal",
+            Some("after = 10"),
+            true,
+        ))
         .unwrap();
     let slot = app.module_model_slot(&hud, "Count").unwrap();
     app.compose(root, hud.mount("panel"));
@@ -688,14 +697,19 @@ fn installer_reconciles_edited_removed_reordered_systems_timers_and_classes() {
     app.step(); // Pulse(+1) + ping(+100) = 102
     assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(102));
 
-    // 1. Change capture arg 1 -> 5 (must NOT stack 1 + 5!), change order, revive finished timer as `every = 10`, remove class.
+    // 1. Replace the installed system (must NOT stack 1 + 5!), change order, revive finished timer as `every = 10`, remove class.
     app.reload_module(
         &hud,
-        &build(Some(5), "order = PreRender", Some("every = 10"), false),
+        &build(
+            Some("Boost"),
+            "order = PreRender",
+            Some("every = 10"),
+            false,
+        ),
     )
     .unwrap();
     app.install_module(&hud).unwrap();
-    app.step(); // Pulse(+5 only!), arms new `every = 10`, removes class "accent"
+    app.step(); // Boost(+5 only!), arms new `every = 10`, removes class "accent"
     assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(107));
     assert_eq!(box_radius(&app), Fixed::ZERO);
 
@@ -703,7 +717,7 @@ fn installer_reconciles_edited_removed_reordered_systems_timers_and_classes() {
         .resource_mut::<MonoClock>()
         .unwrap()
         .advance_ms(10);
-    app.step(); // Pulse(+5) + ping(+100) = 212
+    app.step(); // Boost(+5) + ping(+100) = 212
     assert_eq!(app.read_model_field(slot, "n").unwrap(), Val::i32(212));
 
     // 2. Remove system and timer from `setup` -> both must retire completely.
