@@ -4,11 +4,13 @@ use mirui_schema::system::SystemSlot;
 use syn::parse::{Parse, ParseStream};
 use syn::{
     Attribute, Block, Expr, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse,
-    LitStr, Meta, Token,
+    Meta, Token,
 };
 
+use crate::binding::BindingSpec;
 use crate::compose::{ComposeFnIr, ComposeParamIr, parse_compose_fn};
 use crate::model::{ModelImplIr, ModelStructIr, parse_model_impl, parse_model_struct};
+use crate::system::{SystemArgs, validate_system_signature};
 
 #[derive(Clone)]
 pub enum TimerScheduleIr {
@@ -103,62 +105,6 @@ pub struct InstallFnIr {
     pub body: Block,
 }
 
-#[derive(Default)]
-struct SystemArgs {
-    slot: Option<SystemSlot>,
-    exported: bool,
-}
-
-impl Parse for SystemArgs {
-    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let mut args = Self::default();
-        let (mut named, mut expected) = (false, false);
-        while !input.is_empty() {
-            let key: Ident = input.parse()?;
-            if key == "export" {
-                parse_export(&key, &mut args.exported)?;
-            } else if key == "order" && args.slot.is_none() {
-                input.parse::<Token![=]>()?;
-                let slot: Ident = input.parse()?;
-                args.slot = Some(
-                    SystemSlot::from_name(&slot.to_string())
-                        .ok_or_else(|| syn::Error::new(slot.span(), "unknown SystemSlot"))?,
-                );
-            } else if key == "name" && !named {
-                // Diagnostic label of the native registration; VM exports keep
-                // the function name.
-                named = true;
-                input.parse::<Token![=]>()?;
-                input.parse::<LitStr>()?;
-            } else if key == "expect" && !expected {
-                // Component storage the native scheduler prepares; the VM
-                // prepares storage from the query roles.
-                expected = true;
-                input.parse::<Token![=]>()?;
-                if input.peek(syn::token::Bracket) {
-                    let content;
-                    syn::bracketed!(content in input);
-                    let types = content.parse_terminated(syn::Type::parse, Token![,])?;
-                    if types.is_empty() {
-                        return Err(syn::Error::new(key.span(), "`expect` cannot be empty"));
-                    }
-                } else {
-                    input.parse::<syn::Type>()?;
-                }
-            } else {
-                return Err(syn::Error::new(
-                    key.span(),
-                    "unexpected or duplicate system argument",
-                ));
-            }
-            if !input.is_empty() {
-                input.parse::<Token![,]>()?;
-            }
-        }
-        Ok(args)
-    }
-}
-
 fn parse_export(key: &Ident, exported: &mut bool) -> syn::Result<()> {
     if core::mem::replace(exported, true) {
         return Err(syn::Error::new(key.span(), "duplicate `export`"));
@@ -167,15 +113,18 @@ fn parse_export(key: &Ident, exported: &mut bool) -> syn::Result<()> {
 }
 
 fn parse_system_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<SystemFnIr> {
-    let args = match &attr.meta {
-        Meta::Path(_) => SystemArgs::default(),
+    let args: SystemArgs = match &attr.meta {
+        Meta::Path(_) => syn::parse2(Default::default())?,
         _ => attr.parse_args()?,
     };
-    let function = parse_compose_fn(item_fn, args.exported)?;
+    validate_system_signature(item_fn)?;
+    BindingSpec::parse_system_parameters(&item_fn.sig.inputs)?;
+    let function = parse_compose_fn(item_fn, args.export)?;
     Ok(SystemFnIr {
         name: function.name,
-        slot: args.slot.unwrap_or(SystemSlot::Normal),
-        exported: args.exported,
+        slot: SystemSlot::from_name(&args.order.to_string())
+            .ok_or_else(|| syn::Error::new(args.order.span(), "unknown SystemSlot"))?,
+        exported: args.export,
         params: function.params,
         body: function.body,
     })

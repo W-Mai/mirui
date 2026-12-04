@@ -1,0 +1,43 @@
+//! Declarations the native attribute macros reject are rejected by `mircc` with
+//! the same diagnostic and a source position.
+
+fn rejects(cases: &[(&str, &str)]) {
+    for (source, expected) in cases {
+        let Err(error) = mircc::Compiler::new().compile_str(source) else {
+            panic!("accepted:\n{source}");
+        };
+        let error = error.to_string();
+        assert!(error.contains(expected), "{source}\n{error}");
+        assert!(error.contains("(line "), "{source}\n{error}");
+    }
+}
+
+#[test]
+fn system_declarations() {
+    rejects(&[
+        (
+            "#[system]\nfn tick() -> u32 { 0 }",
+            "systems return `()` implicitly",
+        ),
+        (
+            "#[system(order = Later)]\nfn tick() {}",
+            "unknown SystemSlot; expected",
+        ),
+        (
+            "#[system(expect = [])]\nfn tick() {}",
+            "`expect` cannot be empty",
+        ),
+        (
+            "#[system]\nfn tick(a: commands!(), b: commands!()) {}",
+            "`#[system]` accepts at most one `commands!()` parameter",
+        ),
+        (
+            "#[system]\nfn tick(e: entity!()) {}",
+            "binding role `entity!` is not available in `#[system]`",
+        ),
+        (
+            "#[system]\nfn tick(mut c: commands!()) {}",
+            "system binding parameters must use a plain identifier",
+        ),
+    ]);
+}
