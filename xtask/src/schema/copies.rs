@@ -429,7 +429,7 @@ impl<'ast> Visit<'ast> for Copies<'_> {
     }
 }
 
-fn rust_files(path: &Path, files: &mut Vec<PathBuf>) -> AuditResult<()> {
+pub(super) fn rust_files(path: &Path, files: &mut Vec<PathBuf>) -> AuditResult<()> {
     if path.is_dir() {
         for entry in fs::read_dir(path).map_err(|err| format!("{}: {err}", path.display()))? {
             rust_files(&entry?.path(), files)?;
