@@ -13,6 +13,8 @@ use syn::{
     ExprMethodCall, ExprPath, ExprUnary, Lit, Local, Pat, Stmt, Token, UnOp,
 };
 
+use syn::spanned::Spanned;
+
 use super::Lowerer;
 use super::ecs::EcsBindings;
 use super::types::{
@@ -259,6 +261,11 @@ impl<'a> FnCompiler<'a> {
     }
 
     pub(super) fn compile_expr(&mut self, expr: &Expr) -> Result<ExprTy, CompileError> {
+        self.compile_expr_kind(expr)
+            .map_err(|error| error.at(expr.span(), &self.module_path))
+    }
+
+    fn compile_expr_kind(&mut self, expr: &Expr) -> Result<ExprTy, CompileError> {
         if let Some(parts) = super::const_eval::transition_parts(expr) {
             if let Ok(val) = self.lowerer.eval_transition(expr) {
                 return self.emit_const_value(&ConstValue::Scalar(val, ExprTy::Transition));

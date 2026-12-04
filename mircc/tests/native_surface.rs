@@ -1,0 +1,63 @@
+//! Spellings the native macros do not accept are rejected with a position.
+
+fn panel(body: &str) -> String {
+    format!("#[compose(export)]\npub fn panel() {{\n{body}\n}}\n")
+}
+
+#[test]
+fn dynamic_only_spellings_report_their_position() {
+    let widgets = [
+        "Switch (checked: true)",
+        "Image (src: \"a\", composite_mode: CompositeMode::SourceOver)",
+        "Icon (src: \"a\")",
+        "LazyList (items: 1_u32, item_extent: 10, extent: 1)",
+        "View (bg: Color::rgb(0, 0, 0))",
+        "View (background: Color::rgb(0, 0, 0))",
+        "View (color: Color::rgb(0, 0, 0))",
+        "View (radius: 1)",
+        "View (w: 1)",
+        "View (h: 1)",
+        "View (pad: 1)",
+        "Text (\"a\", font_family: FontToken::Body)",
+        "View (align_items: AlignItems::Start)",
+        "View (justify_content: JustifyContent::End)",
+        "View (width: Dimension::AUTO)",
+        "View (bg_color: Color::hex(0))",
+        "View (width: Fixed::ONE.sin_deg())",
+        "View (width: res!(Theme))",
+        "View () [ DropShadow { offset_x: Fixed::ONE } ]",
+        "Button () on DoubleTap { }",
+        "Button () on Quitting { }",
+        "TextInput () on TextChanged { }",
+        "TextInput () on Changed { }",
+        "Button () on Tap { Theme::set(\"light\"); }",
+    ];
+    let mut sources: Vec<String> = widgets
+        .iter()
+        .map(|widget| panel(&format!("    ui! {{ {widget} }}")))
+        .collect();
+    sources.push(panel(
+        "    let theme = res!(Theme);\n    ui! { Text (\"a\") }",
+    ));
+    sources.push("#[compose(inline)]\npub fn panel() {\n    ui! { View () }\n}\n".into());
+    sources.push(
+        "#[event]\nfn tap(state: model!(mut State)) {}\n#[model]\nstruct State { a: i32 }\n".into(),
+    );
+    sources.push(
+        "#[event]\nfn tap(commands: commands!()) { commands.set_palette(\"light\"); }\n\
+         #[compose(export)]\npub fn panel() { ui! { Button () on Tap(tap::callback()) } }\n"
+            .into(),
+    );
+
+    let mut failures = Vec::new();
+    for source in &sources {
+        match mircc::Compiler::new().compile_str(source) {
+            Ok(_) => failures.push(format!("accepted:\n{source}")),
+            Err(error) if !error.to_string().contains("(line ") => {
+                failures.push(format!("no position: {error}\n{source}"));
+            }
+            Err(error) => println!("{error}"),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

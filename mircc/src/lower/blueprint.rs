@@ -780,7 +780,9 @@ impl Lowerer {
         }
         let mut late_enchants = Vec::new();
         for enchant in &node.enchants {
-            let (early, op) = self.lower_enchant(enchant, env)?;
+            let (early, op) = self
+                .lower_enchant(enchant, env)
+                .map_err(|error| error.at(enchant.span(), &env.module_path))?;
             if early {
                 ops.push(op);
             } else {

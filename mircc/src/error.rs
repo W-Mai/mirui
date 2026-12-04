@@ -56,6 +56,13 @@ impl CompileError {
     /// Append the source position of `span` to a diagnostic that has none yet.
     pub(crate) fn at(mut self, span: proc_macro2::Span, module: &str) -> Self {
         let start = span.start();
+        if start.line != 0
+            && let Self::UndefinedSymbol { name } = &self
+        {
+            self = Self::Unsupported {
+                detail: format!("undefined symbol `{name}`"),
+            };
+        }
         if let Self::Unsupported { detail }
         | Self::TypeMismatch { detail }
         | Self::Parse {

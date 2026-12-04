@@ -94,10 +94,8 @@ pub fn load_program_str(root_name: &str, source: &str) -> Result<ProgramIr, Comp
         ..Default::default()
     };
     let file_name = format!("{root_name}.rs");
-    let parsed: File = syn::parse_str(source).map_err(|err| CompileError::Parse {
-        file: file_name.clone(),
-        message: err.to_string(),
-    })?;
+    let parsed: File =
+        syn::parse_str(source).map_err(|err| parse_error(file_name.clone(), &err))?;
     check_file_subset(&file_name, &parsed)?;
     program.files.push(file_name);
     absorb_items_with_inline_mods(&mut program, "", &parsed.items)?;
@@ -126,6 +124,14 @@ pub fn load_program_virtual(
     Ok(program)
 }
 
+fn parse_error(file: String, error: &syn::Error) -> CompileError {
+    CompileError::Parse {
+        file,
+        message: error.to_string(),
+    }
+    .at(error.span(), "")
+}
+
 fn load_virtual_recursive(
     program: &mut ProgramIr,
     prefix: &str,
@@ -137,17 +143,13 @@ fn load_virtual_recursive(
     if !visited.insert(file_name.to_string()) {
         return Ok(());
     }
-    let parsed: File = syn::parse_str(source).map_err(|err| CompileError::Parse {
-        file: file_name.to_string(),
-        message: err.to_string(),
-    })?;
+    let parsed: File =
+        syn::parse_str(source).map_err(|err| parse_error(file_name.to_string(), &err))?;
     check_file_subset(file_name, &parsed)?;
     program.files.push(file_name.to_string());
 
-    let ir = parse_module_items(&parsed.items).map_err(|err| CompileError::Parse {
-        file: file_name.to_string(),
-        message: err.to_string(),
-    })?;
+    let ir = parse_module_items(&parsed.items)
+        .map_err(|err| parse_error(file_name.to_string(), &err))?;
     program.absorb(prefix, ir);
 
     for item in &parsed.items {
@@ -219,17 +221,13 @@ fn load_file_recursive(
         path: file_display.clone(),
         message: err.to_string(),
     })?;
-    let parsed: File = syn::parse_str(&source).map_err(|err| CompileError::Parse {
-        file: file_display.clone(),
-        message: err.to_string(),
-    })?;
+    let parsed: File =
+        syn::parse_str(&source).map_err(|err| parse_error(file_display.clone(), &err))?;
     check_file_subset(&file_display, &parsed)?;
     program.files.push(file_display.clone());
 
-    let ir = parse_module_items(&parsed.items).map_err(|err| CompileError::Parse {
-        file: file_display.clone(),
-        message: err.to_string(),
-    })?;
+    let ir =
+        parse_module_items(&parsed.items).map_err(|err| parse_error(file_display.clone(), &err))?;
     program.absorb(prefix, ir);
 
     let parent_dir = path.parent().unwrap_or_else(|| Path::new("."));
@@ -280,10 +278,8 @@ fn absorb_items_with_inline_mods(
     prefix: &str,
     items: &[Item],
 ) -> Result<(), CompileError> {
-    let ir = parse_module_items(items).map_err(|err| CompileError::Parse {
-        file: program.root_name.clone(),
-        message: err.to_string(),
-    })?;
+    let ir =
+        parse_module_items(items).map_err(|err| parse_error(program.root_name.clone(), &err))?;
     program.absorb(prefix, ir);
     for item in items {
         if let Item::Mod(item_mod) = item
