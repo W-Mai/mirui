@@ -1,4 +1,4 @@
-use mirui::anim::{PlayMode, SNAPPY, Spring, SpringConfig, Tween, ease};
+use mirui::anim::{Motion, PlayMode, SNAPPY, Spring, SpringConfig, Tween, ease};
 use mirui::app::Setup;
 use mirui::ecs::Entity;
 use mirui::prelude::*;
@@ -18,7 +18,7 @@ pub fn panel() -> Entity {
     ui! {
         Row () {
             View (id: "finite", width: 2, height: 6, bg_color: Color::rgb(255, 0, 0)) [
-                PulseX(Tween::ease_to(Fixed::from_int(2), Fixed::from_int(20), 80).into()),
+                PulseX(Motion::from(Tween::ease_to(Fixed::from_int(2), Fixed::from_int(20), 80))),
             ]
             View (id: "ping", width: 2, height: 6, bg_color: Color::rgb(0, 255, 0)) [
                 PulseX(

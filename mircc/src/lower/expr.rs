@@ -1332,6 +1332,17 @@ impl<'a> FnCompiler<'a> {
                     kind,
                 );
             }
+            (Some("from"), Some("Motion")) if call.args.len() == 1 => {
+                if !matches!(
+                    self.compile_expr(&call.args[0])?,
+                    ExprTy::Motion | ExprTy::Tween | ExprTy::Spring
+                ) {
+                    return Err(CompileError::TypeMismatch {
+                        detail: "`Motion::from` takes a `Tween`, `Spring`, or `Motion`".into(),
+                    });
+                }
+                return Ok(ExprTy::Motion);
+            }
             (Some("ease_to"), Some("Tween")) if call.args.len() == 3 => {
                 let duration = &call.args[2];
                 let config = syn::parse_quote!(TweenConfig::new(#duration, &ease::OUT_QUAD));
