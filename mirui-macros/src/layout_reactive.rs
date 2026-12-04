@@ -1,6 +1,4 @@
-pub(crate) use miril::layout::{
-    Axis, Dependency, LayoutValue, Source, is_layout_placeholder, preprocess,
-};
+pub(crate) use miril::layout::{Axis, Dependency, LayoutValue, Source, preprocess};
 use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 

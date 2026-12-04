@@ -1,7 +1,7 @@
 //! UI blueprint, compose, timer, widget, style, and event handler lowering.
 
 use miril::compose::{ComposeFnIr, ComposeParamKind};
-use miril::resolve::{Class, Inferred, Kind, WidgetDefault};
+use miril::resolve::{Inferred, Kind, WidgetDefault};
 use miril::style::{StyleEntryIr, StyleIr, TransformStyleEntry};
 use miril::ui::{
     ComposeArgIr, EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, parse_ui,
@@ -973,9 +973,7 @@ impl Lowerer {
         for entry in &plan.entries {
             match entry.kind {
                 // Authored values are lowered by the attribute loop below.
-                Kind::Authored(authored) => match authored.class {
-                    Class::LayoutField(_) | Class::VisualField(_) | Class::TransformChannel(_) => {}
-                },
+                Kind::Authored(_) => {}
                 // The VM spawner applies layout/clip/scroll defaults from the same descriptor.
                 Kind::Default(default) => match default {
                     WidgetDefault::Direction(_)

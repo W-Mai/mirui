@@ -3,9 +3,7 @@ use mirui_schema::style::{
     STYLE_FIELDS as FIELDS, StyleBinding as Binding, StyleChange as Change,
     StyleConvert as Convert, StyleFieldSpec,
 };
-pub(crate) use mirui_schema::style::{
-    StyleTarget as Target, common_field_names as common_names, fields_by_name as fields,
-};
+pub(crate) use mirui_schema::style::{StyleTarget as Target, fields_by_name as fields};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::spanned::Spanned;

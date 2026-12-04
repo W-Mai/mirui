@@ -1,8 +1,8 @@
 use crate::capture::{FreeCaptureUse, capture_output, strip_bound_captures};
 use crate::{compose_input, mold, style};
 pub(super) use miril::ui::{UiWidgetKind as WidgetKind, classify_widget_name};
-use mirui_schema::prop::{effect_role_for_property, reactive_prop};
-use mirui_schema::widget::{RESERVED_LAYOUT_NAMES, is_component_style_field};
+use mirui_schema::prop::effect_role_for_property;
+use mirui_schema::widget::RESERVED_LAYOUT_NAMES;
 use quote::quote;
 
 mod attrs;
@@ -111,10 +111,6 @@ fn direct_format_args_call(
     }
 }
 
-fn reactive_property(widget: &str, attr: &str) -> Option<&'static str> {
-    reactive_prop(widget, attr).map(|desc| desc.rust_name)
-}
-
 pub(super) fn binding_role(property: &syn::Ident) -> proc_macro2::TokenStream {
     let name = property.to_string();
     let role = syn::Ident::new(
@@ -125,10 +121,6 @@ pub(super) fn binding_role(property: &syn::Ident) -> proc_macro2::TokenStream {
         property.span(),
     );
     quote! { ::mirui::__macro_support::BindingRole::#role }
-}
-
-pub(super) fn responsive_property(widget: &str, attr: &str) -> Option<&'static str> {
-    mirui_schema::prop::responsive_prop(widget, attr).map(|desc| desc.rust_name)
 }
 
 struct LayoutBind {

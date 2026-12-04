@@ -22,7 +22,7 @@ use ui::{MiruiRune, reactive_read, scope_world_expr};
 #[cfg(test)]
 use capture::strip_bound_captures;
 #[cfg(test)]
-use ui::{WidgetKind, binding_role, classify_widget_name, expand_ui_fn_call, responsive_property};
+use ui::{WidgetKind, binding_role, classify_widget_name, expand_ui_fn_call};
 #[cfg(test)]
 use xrune::ds_node::DsTree;
 #[cfg(test)]

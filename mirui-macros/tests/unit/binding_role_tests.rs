@@ -2,7 +2,7 @@
 fn responsive_visibility_uses_the_retained_visibility_property() {
     for widget in ["Row", "Column", "Text", "View"] {
         assert_eq!(
-            super::responsive_property(widget, "visible"),
+            mirui_schema::prop::responsive_prop(widget, "visible").map(|prop| prop.rust_name),
             Some("Visible")
         );
     }

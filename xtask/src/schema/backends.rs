@@ -66,34 +66,6 @@ const UNRELATED: Entries = &[
     ),
 ];
 
-/// `(file, function, names)` still decided by name in a backend. Entries leave
-/// this list as their rules move into the shared plan. An entry of either list
-/// that no longer matches is reported.
-const PENDING: Entries = &[(
-    "mirui-macros/src/ui/attrs.rs",
-    "parse_attrs",
-    &[
-        "Button",
-        "Text",
-        "border",
-        "border_color",
-        "class",
-        "frame",
-        "line_height",
-        "max_lines",
-        "origin",
-        "overflow",
-        "padding",
-        "paragraph",
-        "path",
-        "scroll_offset",
-        "text",
-        "text_align",
-        "text_wrap",
-        "transform",
-    ],
-)];
-
 fn names() -> BTreeSet<&'static str> {
     BUILTIN_WIDGETS
         .iter()
@@ -267,7 +239,6 @@ pub(super) fn audit(root: &Path, findings: &mut Vec<String>) -> AuditResult<()> 
     }
     let listed: BTreeSet<_> = UNRELATED
         .iter()
-        .chain(PENDING)
         .flat_map(|(file, function, names)| {
             names
                 .iter()
