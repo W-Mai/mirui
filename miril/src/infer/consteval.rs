@@ -63,6 +63,9 @@ struct Interp<'c, 'a> {
     bodies: HashMap<FnId, std::rc::Rc<Body>>,
 }
 
+/// Evaluation stopped at a framework function, which only runs natively.
+pub(crate) const NATIVE_CALL: &str = "framework functions cannot be called in constants";
+
 fn fail<T>(span: Span, message: impl Into<String>) -> R<T> {
     Err(Flow::Fail(ConstEvalError {
         span: Some(span),
@@ -963,7 +966,7 @@ impl Interp<'_, '_> {
                 sp,
                 "calls through `fn` pointers are not supported in constants",
             ),
-            Callee::Native { .. } => fail(sp, "framework functions cannot be called in constants"),
+            Callee::Native { .. } => fail(sp, NATIVE_CALL),
             Callee::Intrinsic(name) => {
                 let ty = ret.clone();
                 let float = |name: &str| -> Option<f64> {

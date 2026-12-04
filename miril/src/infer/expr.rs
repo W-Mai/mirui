@@ -2603,7 +2603,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 match def.kind {
                     DefKind::Const => match self.cx.const_value(id) {
                         Some((ty, _)) => mk(ExprKind::Const(id), ty, span),
-                        None => err_expr(span),
+                        None => match self.cx.const_inline(id) {
+                            Some((_, e)) => e,
+                            None => err_expr(span),
+                        },
                     },
                     DefKind::Static => match self.cx.const_value(id) {
                         Some((ty, _)) => mk(ExprKind::Static(id), ty, span),
@@ -2653,7 +2656,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 match def.kind {
                     DefKind::Const => match self.cx.const_value(item) {
                         Some((ty, _)) => mk(ExprKind::Const(item), ty, span),
-                        None => err_expr(span),
+                        None => match self.cx.const_inline(item) {
+                            Some((_, e)) => e,
+                            None => err_expr(span),
+                        },
                     },
                     DefKind::Fn => {
                         let sig = self.cx.fn_sig(item, Some(&owner));

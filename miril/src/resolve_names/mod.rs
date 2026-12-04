@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mirui_schema::api::{ApiCatalog, TypeDesc};
 
-use crate::diag::{Diagnostics, Span, codes};
+use crate::diag::{Diagnostic, Diagnostics, Span, codes};
 use crate::hir::{Crate, DefId, DefKind, ItemNode, UseDecl};
 
 /// Language items the type checker knows by name.
@@ -139,6 +139,9 @@ impl FloatTy {
     }
 }
 
+/// The framework namespace whose names every dynamic module sees.
+const FRAMEWORK_NAMESPACE: &str = "mirui";
+
 /// An item of an extension description (or `mirui` itself).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExternRes {
@@ -190,6 +193,10 @@ pub struct Resolver<'a> {
     pub krate: &'a Crate,
     pub catalog: &'a dyn ApiCatalog,
     scopes: BTreeMap<DefId, Scope>,
+    /// Imports of foreign items no description provides, by bound name.
+    /// They are used by role code (which this front end does not check);
+    /// a use from checked code is reported where it occurs.
+    foreign_imports: BTreeMap<String, String>,
 }
 
 const STD_ROOTS: &[&str] = &["std", "core", "alloc"];
@@ -236,6 +243,7 @@ impl<'a> Resolver<'a> {
             krate,
             catalog,
             scopes: BTreeMap::new(),
+            foreign_imports: BTreeMap::new(),
         };
         resolver.collect_items(diags);
         resolver.resolve_imports(diags);
@@ -327,6 +335,12 @@ impl<'a> Resolver<'a> {
         }
         for (module, index) in pending {
             let decl = &self.uses_of(module)[index];
+            if self.is_foreign(module, decl) {
+                if let Some(name) = decl.alias.clone().or_else(|| decl.path.last().cloned()) {
+                    self.foreign_imports.insert(name, decl.path.join("::"));
+                }
+                continue;
+            }
             diags.error(
                 codes::UNRESOLVED_IMPORT,
                 decl.span,
@@ -342,6 +356,24 @@ impl<'a> Resolver<'a> {
                     });
                 }
             }
+        }
+    }
+
+    /// A path root outside this module graph: a framework or extension
+    /// namespace, or a crate the module does not know.
+    fn is_foreign(&self, module: DefId, decl: &UseDecl) -> bool {
+        let segments: Vec<&str> = decl.path.iter().map(String::as_str).collect();
+        let prefix = if decl.glob {
+            &segments[..]
+        } else {
+            &segments[..segments.len().saturating_sub(1)]
+        };
+        match prefix.first() {
+            None => false,
+            Some(root) if STD_ROOTS.contains(root) => false,
+            // The module part names no local module: the native crate
+            // around the dynamic module, or a namespace without a description.
+            Some(_) => !matches!(self.resolve_module_path(module, prefix), Some(Res::Def(_))),
         }
     }
 
@@ -449,7 +481,14 @@ impl<'a> Resolver<'a> {
         if name == "std" {
             return None;
         }
-        self.lookup_scope(self.krate.prelude, name, ns, &mut BTreeSet::new())
+        if let Some(res) = self.lookup_scope(self.krate.prelude, name, ns, &mut BTreeSet::new()) {
+            return Some(res);
+        }
+        // Dynamic modules see `mirui::prelude::*` and the widget names
+        // without importing them, as the native build does.
+        self.catalog
+            .description(FRAMEWORK_NAMESPACE)
+            .and_then(|d| self.lookup_extern(d.namespace, name, ns))
     }
 
     /// Lookup inside one module scope: explicit items and imports, then globs.
@@ -641,11 +680,16 @@ impl<'a> Resolver<'a> {
             Ns::Type => "type",
             Ns::Value => "value",
         };
-        diags.error(
-            codes::UNRESOLVED_NAME,
-            span,
-            format!("cannot find {what} `{path}` in this scope"),
-        );
+        let message = format!("cannot find {what} `{path}` in this scope");
+        let first = path.split("::").next().unwrap_or(path);
+        match self.foreign_imports.get(first) {
+            Some(import) => diags.push(
+                Diagnostic::error(codes::UNRESOLVED_NAME, span, message).note(format!(
+                    "`{import}` is imported, but no API description provides it"
+                )),
+            ),
+            None => diags.error(codes::UNRESOLVED_NAME, span, message),
+        }
     }
 }
 

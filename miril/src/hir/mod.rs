@@ -279,7 +279,14 @@ struct Builder<'a> {
 }
 
 fn has_attr(attrs: &[Attribute], name: &str) -> bool {
-    attrs.iter().any(|a| a.path().is_ident(name))
+    // `#[event]` and `#[mirui::event]` alike.
+    attrs
+        .iter()
+        .any(|a| a.path().segments.last().is_some_and(|s| s.ident == name))
+}
+
+fn is_style_preset(expr: &syn::Expr) -> bool {
+    matches!(expr, syn::Expr::Macro(m) if m.mac.path.is_ident("style"))
 }
 
 fn is_public(vis: &syn::Visibility) -> bool {
@@ -573,6 +580,20 @@ impl Builder<'_> {
                         sig: Box::new(f.sig),
                         body: Some(f.block),
                     },
+                );
+            }
+            Item::Const(c) if is_style_preset(&c.expr) => {
+                // A style preset only `ui!` code reads; the role lowering owns it.
+                self.add(
+                    module,
+                    module,
+                    file,
+                    DefKind::RoleFn,
+                    c.ident.to_string(),
+                    span,
+                    is_public(&c.vis),
+                    DefAttrs::default(),
+                    ItemNode::RoleFn,
                 );
             }
             Item::Const(c) => {

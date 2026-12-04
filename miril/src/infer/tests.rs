@@ -497,3 +497,43 @@ fn signed_hex_formats_at_own_width() {
     assert!(text.contains("fmt::u32"), "{text}");
     assert!(text.contains("Int(U8)"), "{text}");
 }
+
+#[test]
+fn role_code_names_stay_unchecked_until_used() {
+    // Imports only role code uses, style presets, `#[mirui::event]` handlers
+    // and `model!` fields are left to the role lowering.
+    ok(r#"
+        use mirui::ui::widgets::Text;
+        use crate::host::Audio;
+        use super::*;
+        const CARD: StylePreset = style! { padding: 8 };
+        #[model]
+        pub struct Child { pub n: i32 }
+        #[model]
+        pub struct Parent { pub v: i32, pub kid: model!(owned Child) }
+        #[model]
+        impl Parent {
+            pub fn new() -> Self { Self { v: 0, kid: Child { n: 1 }.into() } }
+            pub fn bump(&mut self) { self.v += self.kid.n; }
+        }
+        #[mirui::event]
+        fn tapped(p: model!(Parent), t: event!(Tap)) { p.bump(); }
+    "#);
+    let text = has(
+        "use mirui::ui::widgets::Text;\npub fn f() -> i32 { Text::width() }",
+        codes::UNRESOLVED_NAME,
+    );
+    assert!(
+        text.contains("`mirui::ui::widgets::Text` is imported, but no API description provides it"),
+        "{text}"
+    );
+    has(
+        "use crate::util::helper;\npub fn f() { helper(); }",
+        codes::UNRESOLVED_NAME,
+    );
+    has("mod util {}\nuse util::helper;", codes::UNRESOLVED_IMPORT);
+    has(
+        "pub struct S;\npub struct M { s: model!(S) }",
+        codes::UNKNOWN_TYPE,
+    );
+}

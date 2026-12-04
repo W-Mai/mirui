@@ -935,3 +935,11 @@ same_text!(fmt_flags_text {
         )
     }
 });
+
+same!(framework_calls_in_constants_are_substituted -> i32 {
+    use mirui::types::Fixed;
+    const SIZE: Fixed = Fixed::from_int(6);
+    pub fn run() -> i32 {
+        (SIZE + Fixed::from_int(1)).to_int()
+    }
+});

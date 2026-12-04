@@ -102,6 +102,17 @@ impl FnCx<'_, '_> {
             ) {
                 return e;
             }
+            // `From<T> for T`: `x.into()` where the target is `x`'s own type.
+            if name == "into"
+                && args.is_empty()
+                && !matches!(t, Ty::Ref(..))
+                && expected.is_none_or(|e| {
+                    let e = self.shallow(e);
+                    e == t || matches!(e, Ty::Infer(_)) && self.vars.unify(&e, &t)
+                })
+            {
+                return cur;
+            }
             if !matches!(t, Ty::Ref(..)) {
                 let found = self
                     .cx

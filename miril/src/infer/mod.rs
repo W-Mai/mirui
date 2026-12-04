@@ -67,6 +67,9 @@ struct ImplInfo {
 enum ConstState {
     InProgress,
     Done(Option<(Ty, ConstValue)>),
+    /// A `const` whose initializer calls framework functions: it is
+    /// substituted at each use, as Rust substitutes every `const`.
+    Inline(Ty, crate::thir::Expr),
 }
 
 /// Result of running the front end over one module tree.
@@ -451,6 +454,36 @@ impl<'a> Cx<'a> {
                     return Ty::Error;
                 }
                 self.lower_path_ty(module, self_ty, &p.path, file, vars)
+            }
+            syn::Type::Macro(m) if m.mac.path.is_ident("model") => {
+                // `model!(Child)` / `model!(owned Child)`: the model type itself.
+                let mut tokens: Vec<proc_macro2::TokenTree> =
+                    m.mac.tokens.clone().into_iter().collect();
+                if matches!(tokens.first(), Some(proc_macro2::TokenTree::Ident(i)) if i == "owned")
+                {
+                    tokens.remove(0);
+                }
+                let stream: proc_macro2::TokenStream = tokens.into_iter().collect();
+                match syn::parse2::<syn::Path>(stream) {
+                    Ok(path) => {
+                        let ty = self.lower_path_ty(module, self_ty, &path, file, vars);
+                        if !matches!(&ty, Ty::Adt(a) if self.krate.def(*a).attrs.model)
+                            && ty != Ty::Error
+                        {
+                            self.error(
+                                codes::UNKNOWN_TYPE,
+                                span,
+                                format!("`model!` names `{ty}`, which is not a `#[model]` struct"),
+                            );
+                            return Ty::Error;
+                        }
+                        ty
+                    }
+                    Err(_) => {
+                        self.error(codes::UNKNOWN_TYPE, span, "expected `model!(Name)`");
+                        Ty::Error
+                    }
+                }
             }
             syn::Type::Macro(m) => {
                 self.error(
@@ -1109,6 +1142,7 @@ impl<'a> Cx<'a> {
     pub(crate) fn const_value(&mut self, id: DefId) -> Option<(Ty, ConstValue)> {
         match self.consts.get(&id) {
             Some(ConstState::Done(v)) => return v.clone(),
+            Some(ConstState::Inline(..)) => return None,
             Some(ConstState::InProgress) => {
                 self.error(
                     codes::CONST_EVAL,
@@ -1128,6 +1162,14 @@ impl<'a> Cx<'a> {
             _ => return None,
         };
         let ty = self.lower_ty(def.module, self_ty.as_ref(), ty_syn, def.file, None);
+        if def.kind == DefKind::Const
+            && let Some(e) = expr
+            && let Some(inline) = self.inline_const(def.module, self_ty.as_ref(), e, def.file, &ty)
+        {
+            self.consts.insert(id, ConstState::Inline(ty, inline));
+            return None;
+        }
+        let def = self.krate.def(id);
         let result = match expr {
             Some(e) => self
                 .eval_const_expr(def.module, self_ty.as_ref(), e, def.file, Some(ty.clone()))
@@ -1145,6 +1187,40 @@ impl<'a> Cx<'a> {
         }
         self.consts.insert(id, ConstState::Done(result.clone()));
         result
+    }
+
+    /// The initializer of a `const` substituted at its uses, when it calls
+    /// framework functions and uses no bindings of its own.
+    pub(crate) fn const_inline(&mut self, id: DefId) -> Option<(Ty, crate::thir::Expr)> {
+        if !self.consts.contains_key(&id) {
+            self.const_value(id);
+        }
+        match self.consts.get(&id) {
+            Some(ConstState::Inline(ty, e)) => Some((ty.clone(), e.clone())),
+            _ => None,
+        }
+    }
+
+    fn inline_const(
+        &mut self,
+        module: DefId,
+        self_ty: Option<&Ty>,
+        expr: &syn::Expr,
+        file: FileId,
+        ty: &Ty,
+    ) -> Option<crate::thir::Expr> {
+        let mut probe = Diagnostics::default();
+        std::mem::swap(&mut probe, &mut self.diags);
+        let body =
+            expr::lower_const_body(self, module, self_ty.cloned(), file, expr, Some(ty.clone()));
+        std::mem::swap(&mut probe, &mut self.diags);
+        let body = body?;
+        match consteval::eval_body(self, &body, Vec::new()) {
+            Err(err) if err.message == consteval::NATIVE_CALL && body.locals.is_empty() => {
+                Some(body.value)
+            }
+            _ => None,
+        }
     }
 
     /// Lower and evaluate a constant expression.
