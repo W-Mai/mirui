@@ -11,8 +11,8 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{
     Attribute, ExprAsync, ExprAwait, ExprClosure, ExprUnsafe, File, Generics, ItemForeignMod,
-    ItemImpl, ItemMacro, ItemStatic, ItemTrait, ItemUnion, ItemUse, Path, Signature, TypeBareFn,
-    TypeImplTrait, TypePtr, TypeTraitObject, UseTree,
+    ItemImpl, ItemMacro, ItemStatic, ItemTrait, ItemUnion, ItemUse, Lit, Path, Signature,
+    TypeBareFn, TypeImplTrait, TypePtr, TypeTraitObject, UseTree,
 };
 
 use crate::error::CompileError;
@@ -335,6 +335,48 @@ impl<'ast> Visit<'ast> for SubsetVisitor<'_> {
             );
             return;
         }
+        if let Some(segment) = node
+            .segments
+            .iter()
+            .find(|segment| unsupported_number_type(&segment.ident.to_string()).is_some())
+        {
+            let (feature, guidance) =
+                unsupported_number_type(&segment.ident.to_string()).unwrap_or_default();
+            self.deny(segment.ident.span(), feature, guidance);
+            return;
+        }
         visit::visit_path(self, node);
     }
+
+    fn visit_lit(&mut self, node: &'ast Lit) {
+        let suffix = match node {
+            Lit::Int(int) => int.suffix(),
+            Lit::Float(float) => float.suffix(),
+            _ => "",
+        };
+        if let Some((feature, guidance)) = unsupported_number_type(suffix) {
+            self.deny(node.span(), feature, guidance);
+            return;
+        }
+        visit::visit_lit(self, node);
+    }
+}
+
+const FLOAT_GUIDANCE: &str = "floating-point values would run as 24.8 fixed point in dynamic \
+    modules and give different results; help: use `Fixed` (`Fixed::from_int(n)`, \
+    `Fixed::from_ratio(a, b)`, `Fixed::from_f32(1.5)`)";
+const WIDE_GUIDANCE: &str = "64-bit and wider integers would be computed at 32 bits in dynamic \
+    modules; help: use `i32` or `u32`, or keep the value in two `u32` fields";
+
+/// Number types the VM would silently compute with a different width.
+fn unsupported_number_type(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "f32" => ("f32", FLOAT_GUIDANCE),
+        "f64" => ("f64", FLOAT_GUIDANCE),
+        "i64" => ("i64", WIDE_GUIDANCE),
+        "u64" => ("u64", WIDE_GUIDANCE),
+        "i128" => ("i128", WIDE_GUIDANCE),
+        "u128" => ("u128", WIDE_GUIDANCE),
+        _ => return None,
+    })
 }

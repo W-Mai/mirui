@@ -1471,7 +1471,9 @@ impl super::Lowerer {
                     mirui_schema::event::event_by_name(&event_name).is_some_and(|event| {
                         use mirui_schema::event::EventId;
                         event.id as u16 == event_id
-                            || (event.id == EventId::Tap && event_id == EventId::DoubleTap as u16)
+                            || (event.id == EventId::Tap
+                                && (event_id == EventId::SingleTap as u16
+                                    || event_id == EventId::DoubleTap as u16))
                     });
                 if !compatible || fc.event_param.replace(pname).is_some() {
                     return Err(invalid(

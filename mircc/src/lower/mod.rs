@@ -109,6 +109,8 @@ struct Lowerer {
     module_compose_imports: BTreeMap<(String, String), u16>,
     use_compose_aliases: BTreeMap<String, (String, String)>,
     fns: BTreeMap<String, FnMeta>,
+    /// Declared parameter types of module functions and model methods, by function index.
+    fn_params: BTreeMap<u16, Vec<ExprTy>>,
     composes_by_name: BTreeMap<String, ComposeFnIr>,
     niches: BTreeMap<String, niche::NicheMeta>,
     registered_niches: BTreeSet<String>,
@@ -138,6 +140,7 @@ impl Lowerer {
             module_compose_imports: BTreeMap::new(),
             use_compose_aliases: BTreeMap::new(),
             fns: BTreeMap::new(),
+            fn_params: BTreeMap::new(),
             composes_by_name: BTreeMap::new(),
             niches: BTreeMap::new(),
             registered_niches: BTreeSet::new(),
@@ -230,6 +233,27 @@ impl Lowerer {
             let mut variants = BTreeMap::new();
             let mut has_payloads = false;
             for (disc, variant) in item_enum.variants.iter().enumerate() {
+                if let Some((_, value)) = &variant.discriminant {
+                    let explicit = match value {
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Int(int),
+                            ..
+                        }) => int.base10_parse::<usize>().ok(),
+                        _ => None,
+                    };
+                    if explicit != Some(disc) {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "explicit discriminant on `{enum_name}::{}` is not supported in \
+                                 dynamic modules (`as` would give the declaration index); help: \
+                                 remove `= {}` and convert with a `match` that returns the number",
+                                variant.ident,
+                                quote::quote!(#value)
+                            ),
+                        }
+                        .at(variant.ident.span(), prefix));
+                    }
+                }
                 let payload_ty = match &variant.fields {
                     syn::Fields::Unit => None,
                     syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
@@ -294,7 +318,13 @@ impl Lowerer {
                 match self.eval_const_expr(&item_const.expr) {
                     Ok(v) => v,
                     Err(err) if is_style_macro => return Err(err),
-                    Err(_) => continue,
+                    // A const that cannot be evaluated would otherwise surface later as an
+                    // undefined symbol, or turn into a catch-all binding in a pattern.
+                    Err(err) => {
+                        return Err(
+                            const_error(&item_const.ident, err).at(item_const.ident.span(), prefix)
+                        );
+                    }
                 }
             };
             let name = item_const.ident.to_string();
@@ -347,6 +377,7 @@ impl Lowerer {
         for (slot_idx, model) in program.models.iter().enumerate() {
             self.capabilities = self.capabilities.union(CapabilityMask::MODELS);
             let mname = model.name.to_string();
+            reject_persistence(model)?;
             let defaults_override = new_defaults.get(&mname);
             let mut schema_fields: Vec<(&str, u16, Val)> = Vec::new();
             let mut field_names_owned: Vec<String> = Vec::new();
@@ -537,6 +568,16 @@ impl Lowerer {
                     .ok_or_else(|| CompileError::Unsupported {
                         detail: "module exceeds maximum function count".into(),
                     })?;
+            let params = func
+                .sig
+                .inputs
+                .iter()
+                .map(|input| match input {
+                    syn::FnArg::Typed(typed) => self.resolve_syn_ty(&typed.ty),
+                    syn::FnArg::Receiver(_) => ExprTy::Unknown,
+                })
+                .collect();
+            self.fn_params.insert(fn_idx, params);
             self.fns.insert(full.clone(), FnMeta { fn_idx, ret_ty });
             self.fns
                 .entry(short.clone())
@@ -575,6 +616,12 @@ impl Lowerer {
                         .ok_or_else(|| CompileError::Unsupported {
                             detail: "module exceeds maximum function count".into(),
                         })?;
+                let params = method
+                    .params
+                    .iter()
+                    .map(|param| self.resolve_syn_ty(&param.ty))
+                    .collect();
+                self.fn_params.insert(fn_idx, params);
                 if let Some(meta) = self.models.get_mut(&mname) {
                     meta.methods
                         .insert(method_name.clone(), (fn_idx, method.mut_self, ret_ty));
@@ -1033,6 +1080,46 @@ fn is_document_field(program: &ProgramIr, field: &miril::model::ModelFieldIr) ->
         .as_ref()
         .is_some_and(|ty| type_short_name(ty) == "TextDocument")
         && !program.models.iter().any(|m| m.name == "TextDocument")
+}
+
+fn const_error(name: &syn::Ident, err: CompileError) -> CompileError {
+    let detail = match err {
+        CompileError::Unsupported { detail } | CompileError::TypeMismatch { detail } => detail,
+        CompileError::UndefinedSymbol { name } => format!("undefined symbol `{name}`"),
+        other => return other,
+    };
+    CompileError::Unsupported {
+        detail: format!(
+            "const `{name}` cannot be evaluated at compile time: {detail}; help: write the value \
+             as a literal, or compute it inside the function that uses it"
+        ),
+    }
+}
+
+/// Dynamic modules do not save or restore model state, so a persistence
+/// request would be accepted and silently ignored.
+fn reject_persistence(model: &miril::model::ModelStructIr) -> Result<(), CompileError> {
+    const HELP: &str = "help: remove it (the state then lives as long as the module), \
+        or keep this model in native code, where persistence is supported";
+    if model.persistence_key.is_some() {
+        return Err(CompileError::Unsupported {
+            detail: format!(
+                "`#[model(persistence)]` on `{}` is not supported in dynamic modules; {HELP}",
+                model.name
+            ),
+        }
+        .at(model.name.span(), ""));
+    }
+    if let Some(field) = model.fields.iter().find(|field| field.persisted) {
+        return Err(CompileError::Unsupported {
+            detail: format!(
+                "`#[persist]` on `{}.{}` is not supported in dynamic modules; {HELP}",
+                model.name, field.name
+            ),
+        }
+        .at(field.name.span(), ""));
+    }
+    Ok(())
 }
 
 fn module_of(qualified: &str) -> &str {

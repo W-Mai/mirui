@@ -96,6 +96,12 @@ struct Checker<'a> {
     module: String,
     /// Return type of the function or closure being checked.
     result: Ty,
+    /// Values whose meaning depends on types only known once the body is checked.
+    pending: Vec<expr::Pending>,
+    /// Checking a `ui!` attribute value, where the macro converts float literals.
+    attribute_value: bool,
+    /// Checking the argument of `Fixed::from_f32`.
+    float_argument: bool,
 }
 
 impl<'a> Checker<'a> {
@@ -106,6 +112,9 @@ impl<'a> Checker<'a> {
             locals: Vec::new(),
             module: module.into(),
             result: Ty::Unit,
+            pending: Vec::new(),
+            attribute_value: false,
+            float_argument: false,
         }
     }
 
@@ -370,6 +379,7 @@ pub(super) fn check_program(program: &ProgramIr) -> Result<(), CompileError> {
         let mut checker = Checker::new(&items, module);
         let ty = checker.written(&item.ty);
         checker.expect(&item.expr, &ty)?;
+        checker.finish()?;
     }
     for (module, item) in &program.helper_fns {
         let mut checker = Checker::new(&items, module);
@@ -380,6 +390,7 @@ pub(super) fn check_program(program: &ProgramIr) -> Result<(), CompileError> {
             }
         }
         checker.body(&item.block, returned(&items, &item.sig.output))?;
+        checker.finish()?;
     }
     for block in &program.model_impls {
         let owner = written(&items, &block.self_ty);
@@ -391,6 +402,7 @@ pub(super) fn check_program(program: &ProgramIr) -> Result<(), CompileError> {
                 checker.bind(param.name.to_string(), ty);
             }
             checker.body(&method.body, returned(&items, &method.return_ty))?;
+            checker.finish()?;
         }
     }
     let scheduled = program
@@ -415,11 +427,13 @@ pub(super) fn check_program(program: &ProgramIr) -> Result<(), CompileError> {
         let mut checker = Checker::new(&items, module);
         checker.roles(params);
         checker.body(body, Ty::Unit)?;
+        checker.finish()?;
     }
     for (module, item) in &program.composes {
         let mut checker = Checker::new(&items, module);
         checker.roles(&item.params);
         checker.composition(&item.body)?;
+        checker.finish()?;
     }
     for (module, item) in &program.niches {
         let mut checker = Checker::new(&items, module);
@@ -435,6 +449,7 @@ pub(super) fn check_program(program: &ProgramIr) -> Result<(), CompileError> {
         let mut nodes = item.nodes.clone();
         super::niche::read_reactive_props(&mut nodes, &props);
         checker.nodes(&nodes)?;
+        checker.finish()?;
     }
     Ok(())
 }

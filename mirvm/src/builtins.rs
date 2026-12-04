@@ -362,6 +362,7 @@ pub fn register_default_events(registry: &mut ModuleRegistry) {
     for desc in mirui_schema::event::BUILTIN_EVENTS {
         let handler: crate::linker::EventBinderFn = match desc.id {
             EventId::Tap => bind_tap,
+            EventId::SingleTap => bind_single_tap,
             EventId::DoubleTap => bind_double_tap,
             EventId::LongPress => bind_long_press,
             EventId::Pinch => bind_pinch,
@@ -992,17 +993,36 @@ fn bind_create_page(
     Err(VmError::TypeMismatch)
 }
 
+fn bind_single_tap(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+) -> Result<(), VmError> {
+    bind_counted_tap(world, entity, bind, 1, "mirvm::SingleTap")
+}
+
 fn bind_double_tap(
     world: &mut World,
     entity: Entity,
     bind: EventBindTarget,
 ) -> Result<(), VmError> {
+    bind_counted_tap(world, entity, bind, 2, "mirvm::DoubleTap")
+}
+
+/// `on Tap(count)`: fires only for the tap that completes exactly `count` taps.
+fn bind_counted_tap(
+    world: &mut World,
+    entity: Entity,
+    bind: EventBindTarget,
+    count: u32,
+    name: &'static str,
+) -> Result<(), VmError> {
     mark_interactive(world, entity);
     let key = Tap::EVENT
-        .configure((2,))
+        .configure((count,))
         .map_err(|_| VmError::TypeMismatch)?;
     let cb = key.__bind_world_commands::<NodeContext, _>(
-        "mirvm::DoubleTap",
+        name,
         event_command_capacity(bind),
         move |world, event, target, commands| {
             invoke_event_fn(

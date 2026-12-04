@@ -98,8 +98,10 @@ pub(super) const NON_VM_PROPS: &[(&str, &str)] = &[
     ),
 ];
 
-pub(super) const EVENTS_WITHOUT_OWN_CORE_TYPE: &[(&str, &str)] =
-    &[("DoubleTap", "Tap uses tap-count options for double taps.")];
+pub(super) const EVENTS_WITHOUT_OWN_CORE_TYPE: &[(&str, &str)] = &[
+    ("SingleTap", "Tap uses tap-count options for single taps."),
+    ("DoubleTap", "Tap uses tap-count options for double taps."),
+];
 
 // Button carries its style fields directly. Text stores a whole ParagraphStyle
 // and exposes select members under the paragraph descriptor's DSL aliases.

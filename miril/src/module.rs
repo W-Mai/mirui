@@ -3,7 +3,8 @@
 use mirui_schema::system::SystemSlot;
 use syn::parse::Parse;
 use syn::{
-    Attribute, Block, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse, Meta,
+    Attribute, Block, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse, LitStr,
+    Meta,
 };
 
 use crate::animate::{AnimateArgs, reject_motion_component_alias};
@@ -226,6 +227,59 @@ fn attribute_arguments(attr: &Attribute) -> proc_macro2::TokenStream {
     }
 }
 
+/// `impl Default for T { fn default() -> Self { Self::new() } }`, which the
+/// module runtime already provides by calling `new()`.
+fn is_default_via_new(item: &syn::ItemImpl) -> bool {
+    let Some((_, path, _)) = &item.trait_ else {
+        return false;
+    };
+    if !path.is_ident("Default") || item.items.len() != 1 {
+        return false;
+    }
+    let syn::ImplItem::Fn(function) = &item.items[0] else {
+        return false;
+    };
+    if function.sig.ident != "default" || !function.sig.inputs.is_empty() {
+        return false;
+    }
+    let [syn::Stmt::Expr(syn::Expr::Call(call), None)] = function.block.stmts.as_slice() else {
+        return false;
+    };
+    let syn::Expr::Path(callee) = call.func.as_ref() else {
+        return false;
+    };
+    let segments: Vec<String> = callee
+        .path
+        .segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect();
+    let self_name = match item.self_ty.as_ref() {
+        syn::Type::Path(path) => path.path.segments.last().map(|s| s.ident.to_string()),
+        _ => None,
+    };
+    call.args.is_empty()
+        && segments.len() == 2
+        && segments[1] == "new"
+        && (segments[0] == "Self" || Some(&segments[0]) == self_name.as_ref())
+}
+
+/// Dynamic modules compile methods only from `#[model] impl` blocks; any other
+/// `impl` would be dropped, so it is rejected with a working rewrite.
+fn unsupported_impl(item: &syn::ItemImpl) -> syn::Error {
+    let span_source = item.self_ty.as_ref();
+    let message = if item.trait_.is_some() {
+        "trait implementations are not supported in dynamic modules; \
+         help: write the behaviour as a free function, e.g. `fn label(kind: Kind) -> &'static str`, \
+         and call it directly"
+    } else {
+        "`impl` blocks are supported only on `#[model]` structs in dynamic modules; \
+         help: move each method to a free function that takes the value as a parameter, \
+         e.g. `fn flip(dir: Dir) -> Dir`, and each associated const to a module-level `const`"
+    };
+    syn::Error::new_spanned(span_source, message)
+}
+
 fn attr_is(attr: &Attribute, expected: &str) -> bool {
     attr.path()
         .segments
@@ -303,10 +357,24 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                 if let Some(model_attr) = item_struct.attrs.iter().find(|a| attr_is(a, "model")) {
                     let options = parse_model_options(attribute_arguments(model_attr))?;
                     validate_model_fields(item_struct, &options)?;
+                    if let Some(change) = &options.change {
+                        return Err(syn::Error::new_spanned(
+                            change,
+                            "`#[model(change = ..)]` and `watch(..)` are not supported in dynamic \
+                             modules; help: observe the fields with `#[observe]` and read them \
+                             in `ui!` with `${ .. }`, or keep this model in native code",
+                        ));
+                    }
                     let exported = options.export;
+                    let persistence_key = options.persistence.as_ref().map(|persistence| {
+                        persistence
+                            .key
+                            .as_ref()
+                            .map_or_else(|| item_struct.ident.to_string(), LitStr::value)
+                    });
                     module
                         .models
-                        .push(parse_model_struct(item_struct, exported, None)?);
+                        .push(parse_model_struct(item_struct, exported, persistence_key)?);
                 } else if let Some(attr) = item_struct.attrs.iter().find(|attr| {
                     attr.path().is_ident("component")
                         || attr.path().segments.len() == 2
@@ -345,6 +413,8 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                     reject_model_impl_options(&attribute_arguments(attr))?;
                     validate_model_methods(item_impl)?;
                     module.model_impls.push(parse_model_impl(item_impl)?);
+                } else if !is_default_via_new(item_impl) {
+                    return Err(unsupported_impl(item_impl));
                 }
             }
             Item::Fn(item_fn) => {

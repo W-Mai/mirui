@@ -31,7 +31,103 @@ fn unseen(ty: &Ty) -> bool {
     matches!(ty, Ty::Any | Ty::Never | Ty::Prop(_) | Ty::Query(_))
 }
 
+/// A check that needs the final type of a value.
+pub(super) enum Pending {
+    /// Arithmetic whose result must not be a narrow integer.
+    Narrow { span: Span, ty: Ty, what: String },
+    /// An integer literal that must fit its final type.
+    Literal { span: Span, ty: Ty, value: u128 },
+}
+
+/// Integer types the VM computes at 32 bits without truncating.
+fn narrow(kind: Int) -> bool {
+    matches!(kind, Int::I8 | Int::I16 | Int::U8 | Int::U16)
+}
+
+fn int_range(kind: Int) -> (u128, u128) {
+    // (largest positive value, largest negated value)
+    match kind {
+        Int::I8 => (i8::MAX as u128, 128),
+        Int::I16 => (i16::MAX as u128, 32_768),
+        Int::I32 | Int::Isize => (i32::MAX as u128, 2_147_483_648),
+        Int::U8 => (u8::MAX as u128, 0),
+        Int::U16 => (u16::MAX as u128, 0),
+        Int::U32 | Int::Usize => (u32::MAX as u128, 0),
+        Int::I64 => (i64::MAX as u128, 1 << 63),
+        Int::U64 => (u64::MAX as u128, 0),
+        Int::I128 | Int::U128 => (u128::MAX, u128::MAX),
+    }
+}
+
+/// Integer methods whose result wraps, saturates or overflows at the type's width.
+fn width_dependent_method(name: &str) -> bool {
+    name.starts_with("wrapping_")
+        || name.starts_with("saturating_")
+        || name.starts_with("checked_")
+        || name.starts_with("overflowing_")
+        || name.starts_with("rotate_")
+        || matches!(
+            name,
+            "pow"
+                | "abs"
+                | "signum"
+                | "count_ones"
+                | "count_zeros"
+                | "leading_zeros"
+                | "trailing_zeros"
+                | "swap_bytes"
+                | "reverse_bits"
+                | "rem_euclid"
+                | "div_euclid"
+                | "abs_diff"
+        )
+}
+
 impl Checker<'_> {
+    /// Report the checks that needed the final types of this item.
+    pub(super) fn finish(&mut self) -> Result<(), CompileError> {
+        for pending in std::mem::take(&mut self.pending) {
+            match pending {
+                Pending::Narrow { span, ty, what } => {
+                    if let Ty::Int(kind) = self.vars.resolve(&ty)
+                        && narrow(kind)
+                    {
+                        let shown = self.vars.show(&ty);
+                        let wide = if kind.signed() { "i32" } else { "u32" };
+                        return Err(self.fail(
+                            span,
+                            format!(
+                                "{what} on `{shown}` would be computed at 32 bits in a dynamic \
+                                 module and not wrap like native code; help: compute in `{wide}` \
+                                 and convert the result with `as {shown}`, which truncates like \
+                                 native code"
+                            ),
+                        ));
+                    }
+                }
+                Pending::Literal { span, ty, value } => {
+                    if let Ty::Int(kind) = self.vars.resolve(&ty)
+                        && value > int_range(kind).0.max(int_range(kind).1)
+                    {
+                        return Err(self.fail(
+                            span,
+                            format!("literal out of range for `{}`", self.vars.show(&ty)),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn narrow_result(&mut self, span: Span, ty: &Ty, what: impl Into<String>) {
+        self.pending.push(Pending::Narrow {
+            span,
+            ty: ty.clone(),
+            what: what.into(),
+        });
+    }
+
     pub(super) fn fail(&self, span: Span, detail: impl Into<String>) -> CompileError {
         CompileError::TypeMismatch {
             detail: detail.into(),
@@ -83,7 +179,22 @@ impl Checker<'_> {
 
     pub(super) fn infer(&mut self, expr: &Expr, expected: Option<&Ty>) -> Check {
         match expr {
-            Expr::Lit(lit) => Ok(self.literal(&lit.lit)),
+            Expr::Lit(lit) => {
+                if matches!(lit.lit, Lit::Float(_)) && !self.attribute_value && !self.float_argument
+                {
+                    return Err(self.fail(
+                        lit.span(),
+                        format!(
+                            "floating-point literal `{}` would be a 24.8 fixed-point value in a \
+                             dynamic module and give different results; help: write \
+                             `Fixed::from_f32({0})` or `Fixed::from_ratio(..)` and keep the value \
+                             in `Fixed`",
+                            quote::quote!(#lit)
+                        ),
+                    ));
+                }
+                Ok(self.literal(&lit.lit))
+            }
             Expr::Path(path) => Ok(self.path(&path.path)),
             Expr::Paren(paren) => self.infer(&paren.expr, expected),
             Expr::Group(group) => self.infer(&group.expr, expected),
@@ -115,6 +226,26 @@ impl Checker<'_> {
                         Ty::Any => true,
                         other => *other == from,
                     };
+                let unsupported = match &to {
+                    Ty::F32 | Ty::F64 => Some(
+                        "floating-point values would run as 24.8 fixed point; help: use \
+                         `Fixed::from_int(n)` and keep the value in `Fixed`",
+                    ),
+                    Ty::Int(Int::I64 | Int::U64 | Int::I128 | Int::U128) => Some(
+                        "64-bit and wider integers would be computed at 32 bits; help: use \
+                         `i32` or `u32`",
+                    ),
+                    _ => None,
+                };
+                if let Some(help) = unsupported {
+                    return Err(self.fail(
+                        cast.as_token.span(),
+                        format!(
+                            "cast to `{}` is not supported in dynamic modules: {help}",
+                            self.vars.show(&to)
+                        ),
+                    ));
+                }
                 if !allowed {
                     return Err(self.fail(
                         cast.as_token.span(),
@@ -332,12 +463,22 @@ impl Checker<'_> {
             Lit::Bool(_) => Ty::Bool,
             Lit::Str(_) => Ty::Str,
             Lit::Byte(_) => Ty::Int(Int::U8),
-            Lit::Int(int) => match int.suffix() {
-                "" => self.vars.int(),
-                "f32" => Ty::F32,
-                "f64" => Ty::F64,
-                suffix => Int::named(suffix).map_or(Ty::Any, Ty::Int),
-            },
+            Lit::Int(int) => {
+                let ty = match int.suffix() {
+                    "" => self.vars.int(),
+                    "f32" => Ty::F32,
+                    "f64" => Ty::F64,
+                    suffix => Int::named(suffix).map_or(Ty::Any, Ty::Int),
+                };
+                if let Ok(value) = int.base10_parse::<u128>() {
+                    self.pending.push(Pending::Literal {
+                        span: int.span(),
+                        ty: ty.clone(),
+                        value,
+                    });
+                }
+                ty
+            }
             Lit::Float(float) => match float.suffix() {
                 "" => self.vars.float(),
                 "f32" => Ty::F32,
@@ -410,10 +551,20 @@ impl Checker<'_> {
                 (!unordered(&a) && !unordered(&b) && self.comparable(&a, &b)).then_some(Ty::Bool)
             }
             BinOp::Add(_) | BinOp::Sub(_) | BinOp::Mul(_) | BinOp::Div(_) | BinOp::Rem(_) => {
-                self.arithmetic(&binary.op, &a, &b)
+                let result = self.arithmetic(&binary.op, &a, &b);
+                if let Some(ty) = &result {
+                    self.narrow_result(span, ty, format!("`{}`", operator(&binary.op)));
+                }
+                result
             }
             BinOp::BitAnd(_) | BinOp::BitOr(_) | BinOp::BitXor(_) => self.bitwise(&a, &b),
-            BinOp::Shl(_) | BinOp::Shr(_) => self.shift(&a, &b),
+            BinOp::Shl(_) | BinOp::Shr(_) => {
+                let result = self.shift(&a, &b);
+                if let Some(ty) = &result {
+                    self.narrow_result(span, ty, format!("`{}`", operator(&binary.op)));
+                }
+                result
+            }
             _ => return self.compound(binary, &a, &b),
         };
         result.ok_or_else(|| {
@@ -473,6 +624,9 @@ impl Checker<'_> {
                     self.vars.show(b)
                 ),
             ));
+        }
+        if arithmetic || shift {
+            self.narrow_result(binary.op.span(), &a, format!("`{}`", operator(&binary.op)));
         }
         Ok(Ty::Unit)
     }
@@ -547,6 +701,15 @@ impl Checker<'_> {
             UnOp::Not(_) => unseen(&ty) || ty == Ty::Bool || self.vars.is_integer(&ty),
             _ => return Ok(if unseen(&ty) { Ty::Any } else { ty }),
         };
+        let literal = matches!(unary.expr.as_ref(), Expr::Lit(_));
+        if allowed && !literal && self.vars.is_integer(&ty) {
+            let op = if matches!(unary.op, UnOp::Neg(_)) {
+                "`-`"
+            } else {
+                "`!`"
+            };
+            self.narrow_result(unary.op.span(), &ty, op);
+        }
         if !allowed {
             let op = if matches!(unary.op, UnOp::Neg(_)) {
                 "-"
@@ -860,6 +1023,13 @@ impl Checker<'_> {
             });
         }
 
+        if owner.as_deref() == Some("Fixed") && last == "from_f32" && call.args.len() == 1 {
+            let outer = std::mem::replace(&mut self.float_argument, true);
+            let result = self.infer(&call.args[0], None);
+            self.float_argument = outer;
+            result?;
+            return Ok(Ty::Fixed);
+        }
         if let Some(owner) = &owner {
             if let Some(variants) = self.items.enums.get(owner) {
                 if let Some(Some(payload)) = variants.get(&last).cloned() {
@@ -932,6 +1102,9 @@ impl Checker<'_> {
             && arity == 0
         {
             return Ok((**value).clone());
+        }
+        if self.vars.is_integer(&receiver) && width_dependent_method(&name) {
+            self.narrow_result(call.method.span(), &receiver, format!("`.{name}()`"));
         }
         if self.vars.is_integer(&receiver)
             && ((matches!(

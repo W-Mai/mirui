@@ -139,7 +139,7 @@ pub(super) fn attr_span(attr: &Authored<'_>) -> proc_macro2::Span {
 
 /// `StyleField` bits named by a field or shorthand. Transform channels follow
 /// `miril::anim::TRANSFORM_CHANNELS`.
-fn style_bits(name: &str) -> u64 {
+pub(super) fn style_bits(name: &str) -> u64 {
     let transforms = transform_fields(name)
         .iter()
         .filter_map(|field| miril::anim::transform_channel_index(field))

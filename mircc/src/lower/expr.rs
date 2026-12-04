@@ -248,11 +248,44 @@ impl<'a> FnCompiler<'a> {
                         detail: "tuple destructuring requires a tuple literal initializer".into(),
                     });
                 };
-                for (p, e) in pat_tuple.elems.iter().zip(expr_tuple.elems.iter()) {
-                    if let Pat::Ident(pi) = p {
-                        let ty = self.compile_expr_as_val(e)?;
-                        let slot = self.alloc_local(pi.ident.to_string(), ty)?;
-                        self.emit(Inst::new(Op::StoreLocal, slot, 0));
+                if pat_tuple.elems.len() != expr_tuple.elems.len() {
+                    return Err(CompileError::TypeMismatch {
+                        detail: format!(
+                            "tuple pattern has {} elements but the initializer has {}",
+                            pat_tuple.elems.len(),
+                            expr_tuple.elems.len()
+                        ),
+                    });
+                }
+                for p in &pat_tuple.elems {
+                    if !matches!(p, Pat::Wild(_))
+                        && !matches!(p, Pat::Ident(pi) if pi.subpat.is_none() && pi.by_ref.is_none())
+                    {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "tuple element pattern `{}` is not supported; help: bind a name \
+                                 and destructure it in a separate `let` or `match`",
+                                quote::quote!(#p)
+                            ),
+                        }
+                        .at(p.span(), &self.module_path));
+                    }
+                }
+                // Evaluate every element, including `_` ones, before binding any name,
+                // so an element can still read a binding the pattern shadows.
+                let mut types = Vec::with_capacity(expr_tuple.elems.len());
+                for e in &expr_tuple.elems {
+                    types.push(self.compile_expr_as_val(e)?);
+                }
+                for (p, ty) in pat_tuple.elems.iter().zip(types).rev() {
+                    match p {
+                        Pat::Ident(pi) => {
+                            let slot = self.alloc_local(pi.ident.to_string(), ty)?;
+                            self.emit(Inst::new(Op::StoreLocal, slot, 0));
+                        }
+                        _ => {
+                            self.emit(Inst::op(Op::Pop));
+                        }
                     }
                 }
                 Ok(())
@@ -380,7 +413,29 @@ impl<'a> FnCompiler<'a> {
             Expr::Macro(m) => self.compile_macro(m),
             Expr::Cast(c) => {
                 let src = self.compile_expr(&c.expr)?;
-                let dst = self.lowerer.resolve_expr_ty(&type_short_name(&c.ty));
+                let dst_name = type_short_name(&c.ty);
+                let dst = self.lowerer.resolve_expr_ty(&dst_name);
+                let integer = matches!(dst, ExprTy::I32 | ExprTy::U32);
+                let src = match src {
+                    ExprTy::Bool if integer => {
+                        let j_false = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+                        self.emit(Inst::new(Op::PushSmallI32, 0, 1));
+                        let j_end = self.emit(Inst::new(Op::Jump, 0, 0));
+                        let false_pc = self.code.len();
+                        self.patch_jump(j_false, false_pc);
+                        self.emit(Inst::new(Op::PushSmallI32, 0, 0));
+                        let end_pc = self.code.len();
+                        self.patch_jump(j_end, end_pc);
+                        ExprTy::I32
+                    }
+                    // Explicit discriminants other than the declaration index are
+                    // rejected when the enum is registered.
+                    ExprTy::Enum(_) if integer => {
+                        self.emit(Inst::op(Op::EnumDiscriminant));
+                        ExprTy::U32
+                    }
+                    other => other,
+                };
                 match (src, dst) {
                     (ExprTy::Fixed, ExprTy::I32) => {
                         self.emit(Inst::op(Op::FixedToInt));
@@ -401,6 +456,23 @@ impl<'a> FnCompiler<'a> {
                     }
                     (ExprTy::U32, ExprTy::I32) => {
                         self.emit(Inst::op(Op::U32ToI32));
+                    }
+                    _ => {}
+                }
+                // Narrow integers live in 32-bit values; truncate like native `as`.
+                match (dst_name.as_str(), dst) {
+                    ("u8" | "u16", ExprTy::U32) => {
+                        let mask = if dst_name == "u8" { 0xff } else { 0xffff };
+                        let c = self.lowerer.builder.add_const(Val::u32(mask));
+                        self.emit(Inst::new(Op::PushConst, 0, c));
+                        self.emit(Inst::op(Op::BitAnd));
+                    }
+                    ("i8" | "i16", ExprTy::I32) => {
+                        let shift = if dst_name == "i8" { 24 } else { 16 };
+                        self.emit(Inst::new(Op::PushSmallI32, 0, shift));
+                        self.emit(Inst::op(Op::Shl));
+                        self.emit(Inst::new(Op::PushSmallI32, 0, shift));
+                        self.emit(Inst::op(Op::Shr));
                     }
                     _ => {}
                 }
@@ -724,13 +796,20 @@ impl<'a> FnCompiler<'a> {
                 return Ok(fty);
             }
 
-            // Payload fields of the bound event. Extension events have no table and
-            // resolve by field name.
+            // Payload fields of the bound event. Extension event payloads are not
+            // described by the extension schema, so their fields cannot be read.
             if self.event_param.as_deref() == Some(base.as_str()) {
-                let slot = match self.named_event {
-                    Some(event) => event_field(event, &fname),
-                    None => extension_event_field(&fname),
+                let Some(event) = self.named_event else {
+                    return Err(CompileError::Unsupported {
+                        detail: format!(
+                            "`{base}.{fname}`: payload fields of extension events are not \
+                             described by the extension schema and cannot be read in a dynamic \
+                             module; help: have the extension store the value in a model or \
+                             resource and read it from there"
+                        ),
+                    });
                 };
+                let slot = event_field(event, &fname);
                 let Some((ev_idx, ev_ty)) = slot else {
                     return Err(CompileError::UndefinedSymbol {
                         name: format!("event.{fname}"),
@@ -817,6 +896,21 @@ impl<'a> FnCompiler<'a> {
 
         let mut lt = self.compile_expr(&bin.left)?;
         let mut rt = self.compile_expr(&bin.right)?;
+        if (lt == ExprTy::Str || rt == ExprTy::Str)
+            && !matches!(bin.op, BinOp::Eq(_) | BinOp::Ne(_))
+        {
+            let help = if matches!(bin.op, BinOp::Add(_)) {
+                "help: build the text with `format!(\"{}{}\", a, b)` or `push_str`"
+            } else {
+                "help: compare strings with `==` or `!=`"
+            };
+            return Err(CompileError::Unsupported {
+                detail: format!(
+                    "`{}` on strings is not supported in dynamic modules; {help}",
+                    quote::quote!(#bin)
+                ),
+            });
+        }
         let is_fixed = lt == ExprTy::Fixed || rt == ExprTy::Fixed;
         if is_fixed && lt != ExprTy::Fixed && matches!(lt, ExprTy::I32 | ExprTy::U32) {
             // Stack has [left: int, right: Fixed]; spill right, widen left, reload right.
@@ -1630,9 +1724,7 @@ impl<'a> FnCompiler<'a> {
 
         // Local or cross-file helper function call
         if let Some(meta) = self.lowerer.fns.get(&name).copied() {
-            for a in &call.args {
-                self.compile_expr_as_val(a)?;
-            }
+            self.compile_call_args(meta.fn_idx, call.args.iter())?;
             self.emit(Inst::new(Op::Call, call.args.len() as u8, meta.fn_idx));
             if meta.ret_ty == ExprTy::Unit {
                 self.emit(Inst::op(Op::Pop));
@@ -1768,9 +1860,7 @@ impl<'a> FnCompiler<'a> {
                         ),
                     });
                 }
-                for a in &mc.args {
-                    self.compile_expr_as_val(a)?;
-                }
+                self.compile_call_args(fn_idx, mc.args.iter())?;
                 self.emit(Inst::new(Op::Call, mc.args.len() as u8, fn_idx));
                 if ret_ty == ExprTy::Unit {
                     self.emit(Inst::op(Op::Pop));
@@ -2682,7 +2772,9 @@ impl<'a> FnCompiler<'a> {
             self.emit(Inst::new(Op::PushSmallI32, 0, 0));
             ExprTy::I32
         };
-        let iter_slot = self.alloc_local(pi.ident.to_string(), start_ty)?;
+        // The counter is hidden: mutating the loop variable must not change the iteration.
+        let iter_name = format!("__for_{}", self.next_local);
+        let iter_slot = self.alloc_local(iter_name.clone(), start_ty)?;
         self.emit(Inst::new(Op::StoreLocal, iter_slot, 0));
 
         let end_ty = self.compile_expr(end_expr)?;
@@ -2699,9 +2791,9 @@ impl<'a> FnCompiler<'a> {
             self.emit(Inst::new(Op::LoadLocal, iter_slot, 0));
             self.coerce_top_to(start_ty, loop_ty);
             self.emit(Inst::new(Op::StoreLocal, iter_slot, 0));
-            self.locals
-                .insert(pi.ident.to_string(), (iter_slot, loop_ty));
+            self.locals.insert(iter_name, (iter_slot, loop_ty));
         }
+        let var_slot = self.alloc_local(pi.ident.to_string(), loop_ty)?;
 
         let cond_pc = self.code.len();
         self.emit(Inst::new(Op::LoadLocal, iter_slot, 0));
@@ -2712,6 +2804,8 @@ impl<'a> FnCompiler<'a> {
         };
         self.emit(Inst::op(cmp));
         let jmp_exit = self.emit(Inst::new(Op::JumpIfFalse, 0, 0));
+        self.emit(Inst::new(Op::LoadLocal, iter_slot, 0));
+        self.emit(Inst::new(Op::StoreLocal, var_slot, 0));
         self.loops.push(LoopTarget {
             continue_pc: None,
             continue_jumps: Vec::new(),
@@ -2725,6 +2819,14 @@ impl<'a> FnCompiler<'a> {
         let continue_jumps = core::mem::take(&mut self.loops.last_mut().unwrap().continue_jumps);
         for j in continue_jumps {
             self.patch_jump(j, inc_pc);
+        }
+        // `a..=b` stops at `b` without computing `b + 1`, which could wrap.
+        if matches!(range.limits, syn::RangeLimits::Closed(_)) {
+            self.emit(Inst::new(Op::LoadLocal, iter_slot, 0));
+            self.emit(Inst::new(Op::LoadLocal, end_slot, 0));
+            self.emit(Inst::op(Op::Eq));
+            let last = self.emit(Inst::new(Op::JumpIfTrue, 0, 0));
+            self.loops.last_mut().unwrap().break_jumps.push(last);
         }
         // i += 1
         self.emit(Inst::new(Op::LoadLocal, iter_slot, 0));
@@ -2769,6 +2871,19 @@ impl<'a> FnCompiler<'a> {
                 detail: "cannot index empty const array".into(),
             });
         }
+        if let Some(constant) = self.constant_index(idx)
+            && !(0..items.len() as i64).contains(&constant)
+        {
+            return Err(CompileError::Unsupported {
+                detail: format!(
+                    "index {constant} is out of bounds for `{}` of length {}; help: use an index \
+                     below {0}",
+                    path_to_string(&p.path),
+                    items.len()
+                ),
+            }
+            .at(idx.span(), ""));
+        }
         // Compile runtime index as a switch over `0..items.len()` matching the index's runtime tag.
         let idx_ty = self.compile_expr(idx)?;
         let idx_slot = self.alloc_local(format!("__idx_{}", self.next_local), idx_ty)?;
@@ -2793,14 +2908,66 @@ impl<'a> FnCompiler<'a> {
             let next = self.code.len();
             self.patch_jump(jf, next);
         }
-        if let Some(first) = items.first() {
-            out_ty = self.emit_const_value(first)?;
-        }
+        // Out of bounds: native code panics, so the callback must stop with an error.
+        // The VM has no trap instruction yet; an integer division by zero aborts the
+        // callback the same way.
+        self.emit(Inst::new(Op::PushSmallI32, 0, 1));
+        self.emit(Inst::new(Op::PushSmallI32, 0, 0));
+        self.emit(Inst::op(Op::Div));
         let end = self.code.len();
         for j in end_jumps {
             self.patch_jump(j, end);
         }
         Ok(out_ty)
+    }
+
+    /// Push call arguments converted to the declared parameter types, as native
+    /// code types an integer literal by the parameter it is passed to.
+    fn compile_call_args<'e>(
+        &mut self,
+        fn_idx: u16,
+        args: impl Iterator<Item = &'e Expr>,
+    ) -> Result<(), CompileError> {
+        let params = self
+            .lowerer
+            .fn_params
+            .get(&fn_idx)
+            .cloned()
+            .unwrap_or_default();
+        for (index, arg) in args.enumerate() {
+            let actual = self.compile_expr_as_val(arg)?;
+            if let Some(&target) = params.get(index)
+                && target != ExprTy::Unknown
+            {
+                self.coerce_top_to(actual, target);
+            }
+        }
+        Ok(())
+    }
+
+    /// The value of an index known at compile time: a literal or a module `const`.
+    fn constant_index(&self, idx: &Expr) -> Option<i64> {
+        match idx {
+            Expr::Lit(ExprLit {
+                lit: Lit::Int(int), ..
+            }) => int.base10_parse::<i64>().ok(),
+            Expr::Paren(paren) => self.constant_index(&paren.expr),
+            Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_)) => {
+                self.constant_index(&unary.expr).map(|value| -value)
+            }
+            Expr::Path(path) => {
+                let name = path_to_string(&path.path);
+                if self.locals.contains_key(&name) {
+                    return None;
+                }
+                match self.lowerer.consts.get(&name)? {
+                    ConstValue::Scalar(val, ExprTy::I32) => val.as_i32().ok().map(i64::from),
+                    ConstValue::Scalar(val, ExprTy::U32) => Some(i64::from(val.data)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn compile_macro(&mut self, m: &ExprMacro) -> Result<ExprTy, CompileError> {
@@ -2979,6 +3146,7 @@ fn event_field(event: mirui_schema::event::EventId, field: &str) -> Option<(u8, 
     Some(match (event, field) {
         (
             Event::Tap
+            | Event::SingleTap
             | Event::DoubleTap
             | Event::LongPress
             | Event::DragStart
@@ -2994,6 +3162,7 @@ fn event_field(event: mirui_schema::event::EventId, field: &str) -> Option<(u8, 
         ) => (0, ExprTy::Fixed),
         (
             Event::Tap
+            | Event::SingleTap
             | Event::DoubleTap
             | Event::LongPress
             | Event::DragStart
@@ -3009,6 +3178,7 @@ fn event_field(event: mirui_schema::event::EventId, field: &str) -> Option<(u8, 
         ) => (1, ExprTy::Fixed),
         (
             Event::Tap
+            | Event::SingleTap
             | Event::DoubleTap
             | Event::LongPress
             | Event::DragStart
@@ -3042,17 +3212,6 @@ fn event_field(event: mirui_schema::event::EventId, field: &str) -> Option<(u8, 
         (Event::Key, "repeat") => (3, ExprTy::Option),
         (Event::TextChanged, "len") => (0, ExprTy::U32),
         (Event::ScrollEnded, "reason") => (2, ExprTy::Enum(0)),
-        _ => return None,
-    })
-}
-
-fn extension_event_field(field: &str) -> Option<(u8, ExprTy)> {
-    Some(match field {
-        "x" | "new" => (0, ExprTy::Fixed),
-        "y" | "old" => (1, ExprTy::Fixed),
-        "dx" | "vx" | "angle" => (2, ExprTy::Fixed),
-        "dy" | "vy" => (3, ExprTy::Fixed),
-        "now" | "hovered" | "focused" => (0, ExprTy::Bool),
         _ => return None,
     })
 }

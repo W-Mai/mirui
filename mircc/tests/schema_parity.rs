@@ -43,7 +43,7 @@ fn source_and_schema_are_in_sync() {
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0xdc48_7dec_3cd4_c02b
+        0xb76c_7e28_36e5_c04f
     );
 }
 
@@ -292,9 +292,10 @@ fn ir_recognizes_every_widget_and_event() {
         assert_eq!(widget.widget_id, Some(desc.id));
     }
     for desc in BUILTIN_EVENTS {
-        // Wire names that differ from the native selector. `DoubleTap` is `Tap(2)`.
+        // Wire names that differ from the native selector. `SingleTap` is `Tap(1)`
+        // and `DoubleTap` is `Tap(2)`.
         let (spelling, expected) = match desc.name {
-            "DoubleTap" => (desc.name, None),
+            "SingleTap" | "DoubleTap" => (desc.name, None),
             "Quitting" => ("Quit", Some(desc.id)),
             "TextChanged" => ("Changed", Some(desc.id)),
             name => (name, Some(desc.id)),

@@ -126,6 +126,9 @@ impl Checker<'_> {
             .chain(widget.enter.as_ref())
             .chain(widget.exit.as_ref())
             .chain(&widget.enchants);
+        // The macro converts a float literal in an attribute to the property's type;
+        // an error leaves the flag set, but also ends the check.
+        let outer = std::mem::replace(&mut self.attribute_value, true);
         for expr in declared {
             self.infer(expr, None)?;
         }
@@ -186,6 +189,7 @@ impl Checker<'_> {
                 }
             }
         }
+        self.attribute_value = outer;
         for event in &widget.events {
             for option in &event.options {
                 self.infer(option, None)?;

@@ -146,8 +146,14 @@ impl Lowerer {
                     prologue_stmts.push((ident_name, (*init.expr).clone()));
                 }
                 Stmt::Macro(m) if m.mac.path.is_ident("ui") => break,
-                _ => {}
+                Stmt::Expr(Expr::Macro(m), _) if m.mac.path.is_ident("ui") => break,
+                other => return Err(dropped_statement("`#[compose]` body", other)),
             }
+        }
+        if let Some(position) = compose.body.stmts.iter().position(is_ui_stmt)
+            && let Some(after) = compose.body.stmts.get(position + 1)
+        {
+            return Err(dropped_statement("`#[compose]` body", after));
         }
 
         // Compile compose prologue in entry function:
@@ -1036,6 +1042,25 @@ impl Lowerer {
         if let Some(preset) = leading(|class| matches!(class, Class::Preset)) {
             self.lower_widget_preset(builtin_wid, preset.value, env, ops)
                 .map_err(|error| error.at(preset.value.span(), &env.module_path))?;
+        }
+
+        // A labelled widget's size defaults are applied when the VM spawns it, before
+        // its fields are written. Natively they are applied after, and a written
+        // `height` keeps the default `min_height` away; undo it here.
+        if builtin_wid
+            .and_then(widget_by_id)
+            .is_some_and(|desc| desc.has_label())
+        {
+            let mask = self.explicit_style_mask(&plan, env);
+            if mask & attrs::style_bits("height") != 0
+                && mask & attrs::style_bits("min_height") == 0
+            {
+                let const_idx = self.builder.add_const(Val::dimension_auto());
+                ops.push(BlueprintOp::SetConstProp {
+                    prop_id: PropId::MinHeight as u16,
+                    const_idx,
+                });
+            }
         }
 
         self.lower_transitions(&node.transitions, Some(env), ops)?;
@@ -2082,7 +2107,7 @@ impl Lowerer {
                             _ => None,
                         });
                     match count {
-                        Some(1) => EventId::Tap as u16,
+                        Some(1) => EventId::SingleTap as u16,
                         Some(2) => EventId::DoubleTap as u16,
                         _ => {
                             return Err(CompileError::Unsupported {
@@ -2199,6 +2224,28 @@ impl Lowerer {
             }
             other => (None, other),
         };
+        // The handler mounts its `ui!` tree; nothing else in it would run.
+        let only_ui = match body_expr {
+            Expr::Macro(m) => m.mac.path.is_ident("ui"),
+            Expr::Block(block) => {
+                // `let _ = event;` only marks the payload as unused.
+                let statements = block.block.stmts.iter().filter(|stmt| !is_discard(stmt));
+                if let Some(other) = statements.clone().find(|stmt| !is_ui_stmt(stmt)) {
+                    return Err(dropped_statement(&format!("`on {prefix}` handler"), other));
+                }
+                statements.count() == 1
+            }
+            _ => false,
+        };
+        if !only_ui {
+            return Err(CompileError::Unsupported {
+                detail: format!(
+                    "`on {prefix}` handler must be a single `ui! {{ ... }}` block; help: choose \
+                     between layouts inside it with `if` or `match` nodes"
+                ),
+            }
+            .at(body_expr.span(), &env.module_path));
+        }
         let ui_tree =
             find_ui_macro_in_expr(body_expr)?.ok_or_else(|| CompileError::Unsupported {
                 detail: format!("`on {prefix}` handler must contain a `ui! {{ ... }}` block"),
@@ -2241,6 +2288,40 @@ impl Lowerer {
         code.push(Inst::op(Op::ReturnVal));
         Ok(self.add_function_checked(&name, FunctionFlags::NONE, 1, locals, 8, code))
     }
+}
+
+/// `let _ = name;`, which has no effect.
+fn is_discard(stmt: &Stmt) -> bool {
+    matches!(stmt, Stmt::Local(local)
+    if matches!(local.pat, Pat::Wild(_))
+        && local.init.as_ref().is_some_and(|init| {
+            init.diverge.is_none() && matches!(init.expr.as_ref(), Expr::Path(_))
+        }))
+}
+
+fn is_ui_stmt(stmt: &Stmt) -> bool {
+    match stmt {
+        Stmt::Macro(m) => m.mac.path.is_ident("ui"),
+        Stmt::Expr(Expr::Macro(m), _) => m.mac.path.is_ident("ui"),
+        Stmt::Expr(Expr::Block(block), None) => {
+            let mut statements = block.block.stmts.iter().filter(|stmt| !is_discard(stmt));
+            statements.clone().count() == 1 && statements.all(is_ui_stmt)
+        }
+        _ => false,
+    }
+}
+
+/// A statement the blueprint lowering would not run.
+fn dropped_statement(place: &str, stmt: &Stmt) -> CompileError {
+    CompileError::Unsupported {
+        detail: format!(
+            "statement `{}` in a {place} would not run in a dynamic module; help: move the work \
+             into a model method or event handler, or compute the value in a `let` before \
+             `ui!` in a `#[compose]` function",
+            quote::quote!(#stmt)
+        ),
+    }
+    .at(stmt.span(), "")
 }
 
 pub(super) fn find_ui_macro_in_block(block: &Block) -> Result<Option<UiTreeIr>, CompileError> {
