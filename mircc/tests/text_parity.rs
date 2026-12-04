@@ -135,3 +135,51 @@ fn native_and_vm_share_documents_alike() {
     let filled = compare(&mut aot, &mut vm);
     assert!(filled.contains("\"Published\""), "{filled}");
 }
+
+#[test]
+fn documents_survive_reload_and_restart_after_unload() {
+    let source = include_str!("fixtures/text_parity.rs");
+    let compiled = Compiler::new().compile_str(source).unwrap();
+    let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
+
+    let mut app = App::headless(320, 480);
+    app.with_default_widgets().with_default_systems();
+    let root = app.spawn_root().id();
+    let title = |app: &App<_, _>| {
+        let editor = entity(&app.world, "title");
+        app.world
+            .get::<TextEditing>(editor)
+            .unwrap()
+            .read(str::to_string)
+    };
+    let mut id = app.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+    app.step();
+    let target = entity(&app.world, "append");
+    mirui::__macro_support::dispatch_entity_gesture(
+        &mut app.world,
+        &GestureEvent::Tap {
+            x: Fixed::ONE,
+            y: Fixed::ONE,
+            target,
+        },
+        1,
+    )
+    .unwrap();
+    app.step();
+    assert_eq!(title(&app), "Draft!");
+
+    for _ in 0..3 {
+        app.reload_module(id, &module).unwrap();
+        app.step();
+        assert_eq!(title(&app), "Draft!");
+    }
+    for _ in 0..3 {
+        assert!(app.unload_module(id));
+        app.step();
+        id = app.load_module(&module).unwrap().id();
+        VmRuntime::mount(&mut app.world, root, id, "panel", &[]).unwrap();
+        app.step();
+        assert_eq!(title(&app), "Draft");
+    }
+}
