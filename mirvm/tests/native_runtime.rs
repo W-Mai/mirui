@@ -81,7 +81,7 @@ mod ext {
         }
 
         pub fn value(&self) -> i32 {
-            self.0[0]
+            self.0.first().copied().unwrap_or_default()
         }
     }
 

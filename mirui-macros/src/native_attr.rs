@@ -330,7 +330,7 @@ enum Target {
     /// `commands.name(..)`.
     Commands,
     /// A model handle decoded from the receiver slot.
-    Handle(Type),
+    Handle(Box<Type>),
 }
 
 struct Callable {
@@ -500,7 +500,7 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
     let mut decode = Vec::new();
     let mut arg_slots = vec![quote!(0usize)];
     let recv_ty: Option<Type> = match target {
-        Target::Handle(h) => Some(h.clone()),
+        Target::Handle(h) => Some((**h).clone()),
         _ => self_ty.cloned(),
     };
     let decoded_recv =
@@ -2175,7 +2175,7 @@ pub(crate) fn model_methods(
             Ok(d) => d,
             Err(e) => return e.into_compile_error(),
         };
-        let body = match thunk_body(&c, &Target::Handle(handle.clone()), None) {
+        let body = match thunk_body(&c, &Target::Handle(Box::new(handle.clone())), None) {
             Ok(b) => b,
             Err(e) => return e.into_compile_error(),
         };
