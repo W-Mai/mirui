@@ -599,8 +599,8 @@ impl<'a> RenderEngine<SwRenderer<'a>> for Dma2dEngine {
 }
 
 compose_backend! {
-    pub struct Dma2dHybrid<'a> {
-        sw: SwRenderer<'a>,
+    pub struct Dma2dHybrid {
+        sw: SwRenderer,
         dma2d: Dma2dEngine,
     }
     route {
@@ -618,7 +618,7 @@ impl InspectCaches for Dma2dFactory {}
 
 impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
     type Renderer<'a>
-        = Dma2dHybrid<'a, SwRenderer<'a>, Dma2dEngine>
+        = Dma2dHybrid<SwRenderer<'a>, Dma2dEngine>
     where
         Self: 'a,
         B: 'a;
@@ -639,7 +639,7 @@ impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
     }
 
     fn trim_memory(&mut self) {
-        self.sw.trim_memory();
+        RendererFactory::<B>::trim_memory(&mut self.sw);
     }
 }
 ```
@@ -650,8 +650,8 @@ impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
 
 ```rust
 use mirui::render::{
-    Canvas, DrawCommand, DrawRequest, Paint, PreparedDraw, RenderEngine, RenderError, RenderRoute,
-    SwRenderer,
+    DrawCommand, DrawRequest, Paint, PreparedDraw, RenderEngine, RenderError, RenderRoute,
+    Renderer, SwRenderer,
 };
 use mirui_macros::compose_backend;
 
@@ -720,8 +720,8 @@ impl<'a> RenderEngine<SwRenderer<'a>> for VgLiteEngine {
 }
 
 compose_backend! {
-    pub struct VgLiteHybrid<'a> {
-        sw: SwRenderer<'a>,
+    pub struct VgLiteHybrid {
+        sw: SwRenderer,
         vglite: VgLiteEngine,
     }
     route {
@@ -742,12 +742,14 @@ compose_backend! {
 
 ### 1. 单调时钟注入 (`mirui::core::time::set_clock`) {#_1-monotonic-clock-mirui-core-time-set-clock}
 
-在 `std` 环境下，`mirui` 会在首次读取时自动锚定系统单调时钟；而在 `no_std` 裸机或 RTOS 环境下，请在板级初始化时调用 `mirui::core::time::set_clock` 注册纳秒级时钟函数，并通过插件在每帧更新 `MonoClock` 资源，从而驱动弹簧动画、补间、长按手势判定与 `#[timer]` 定时器：
+在 `std` 环境下，`mirui` 会在首次读取时自动锚定系统单调时钟；而在 `no_std` 裸机或 RTOS 环境下，请在板级初始化时调用 `mirui::core::time::set_clock` 注册纳秒级时钟函数，并通过插件添加由同一函数驱动的 `MonoClock` 资源，从而驱动弹簧动画、补间、长按手势判定与 `#[timer]` 定时器：
 
 ```rust
-use mirui::app::{App, Plugin};
+use mirui::app::plugin::Plugin;
+use mirui::app::{App, RendererFactory};
 use mirui::core::time;
 use mirui::ecs::MonoClock;
+use mirui::surface::Surface;
 
 fn board_uptime_ns() -> u64 {
     // 读取硬件定时器、DWT 周期计数器或 RTOS tick 并折算为纳秒：
@@ -756,49 +758,43 @@ fn board_uptime_ns() -> u64 {
 
 pub struct BoardClockPlugin;
 
-impl Plugin for BoardClockPlugin {
-    fn build<B: mirui::surface::Surface, F: mirui::render::RendererFactory<B>>(
-        &self,
-        app: &mut App<B, F>,
-    ) {
+impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for BoardClockPlugin {
+    fn build(&mut self, app: &mut App<B, F>) {
         time::set_clock(board_uptime_ns);
-        app.world.insert_resource(MonoClock::new(0));
-    }
-
-    fn on_tick<B: mirui::surface::Surface, F: mirui::render::RendererFactory<B>>(
-        &mut self,
-        app: &mut App<B, F>,
-    ) {
-        let now_ms = time::clock_now_ns() / 1_000_000;
-        if let Some(mut clock) = app.world.get_resource_mut::<MonoClock>() {
-            clock.advance_to(now_ms);
-        }
+        app.add_resource(MonoClock::from_time_source());
     }
 }
 ```
 
+用 `app.add_plugin(BoardClockPlugin)` 安装。
+
 ### 2. 动态节拍与低功耗睡眠主循环 (`wfi` & RTOS 唤醒) {#_2-tick-less-sleep-and-low-power-main-loop}
 
-在电池供电的手表、手环与传感器终端上，空转轮询 `app.tick()` 会白白消耗电量。每帧 `app.tick()` 后检查 `app.dirty_regions()` 是否为空：当有脏区时调用 `app.render_dirty()` 并按 60 Hz（16 ms）或 VSync 节拍推进；当画面静止无脏区时，立即执行 `wfi`（Wait For Interrupt）或挂起在 RTOS 信号量上，等待下一次触摸/旋钮中断唤醒：
+在电池供电的手表、手环与传感器终端上，空转轮询 `app.tick()` 会白白消耗电量。`app.tick()` 一次完成输入、系统与脏区渲染，因此在 flush 回调里记录本帧是否有绘制：有 flush 时按帧节拍推进；否则挂起在 RTOS 信号量上或执行 `wfi`（Wait For Interrupt）。除触摸与旋钮中断外，还要保留一个周期性唤醒定时器，让长按判定与 `#[timer]` 定时器继续推进：
 
 ```rust
+use core::sync::atomic::{AtomicBool, Ordering};
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 
-let surface = FramebufSurface::new(240, 240, |_buf, _area| {});
+static FLUSHED: AtomicBool = AtomicBool::new(false);
+
+let surface = FramebufSurface::new(240, 240, |_buf, _area| {
+    FLUSHED.store(true, Ordering::Relaxed);
+});
 let mut app = App::new(surface);
 app.with_default_widgets().with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 
 // 低功耗嵌入式事件循环的单轮迭代：
+FLUSHED.store(false, Ordering::Relaxed);
 let should_quit = app.tick();
 if !should_quit {
-    if !app.dirty_regions().unwrap().is_empty() {
-        app.render_dirty().unwrap();
+    if FLUSHED.load(Ordering::Relaxed) {
         // 活动帧：按 16ms 节拍或等待 VSync / DMA 完成中断。
     } else {
-        // 静止帧：零脏区像素！直接执行 cortex_m::asm::wfi() 或阻塞等待输入信号量。
+        // 静止帧：本帧没有 flush。执行 cortex_m::asm::wfi() 或阻塞等待中断信号量。
     }
 }
 ```
@@ -884,7 +880,7 @@ impl AudioSink for I2sAudioSink {
 | **02 · 三色条与字节序** | 并排绘制纯红 `(255,0,0)`、纯绿 `(0,255,0)`、纯蓝 `(0,0,255)` 色块 | 红蓝颠倒，或绿色条出现高低位断裂杂色 | 红蓝颠倒切换 `MADCTL` 的 BGR 位；绿色断裂在 `RGB565` 与 `RGB565Swapped` 间切换 |
 | **03 · 局部脏区跨距** | 点击独立小按钮触发 `area.width() < W` 的局部刷新 | 局部重绘区域变成斜纹或画面错位 | 确认 `CASET/RASET` 终点坐标为闭区间 `(x+w-1, y+h-1)`，且逐行偏移按 `W * bpp` 递增 |
 | **04 · D-Cache 与 DMA 同步** | 快速拖动滑块或滚动列表 | 局部脏矩形内出现水平陈旧像素条纹 | 启动 DMA 前执行 `SCB_CleanDCache_by_Addr`，并在 `begin_flush()` 中等待上一帧 DMA 完成 |
-| **05 · 触控旋转与空闲功耗** | 依次点击屏幕四角按钮，随后静置屏幕 | 触控坐标镜像/旋转错位；静止时电流偏高 | 对照 `MADCTL` 触控变换表修正 `(x, y)`，并在 `dirty_regions().is_empty()` 时进入 `wfi` 休眠 |
+| **05 · 触控旋转与空闲功耗** | 依次点击屏幕四角按钮，随后静置屏幕 | 触控坐标镜像/旋转错位；静止时电流偏高 | 对照 `MADCTL` 触控变换表修正 `(x, y)`，并在某次 `tick()` 没有任何 flush 时进入 `wfi` 休眠 |
 
 ---
 

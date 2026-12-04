@@ -599,8 +599,8 @@ impl<'a> RenderEngine<SwRenderer<'a>> for Dma2dEngine {
 }
 
 compose_backend! {
-    pub struct Dma2dHybrid<'a> {
-        sw: SwRenderer<'a>,
+    pub struct Dma2dHybrid {
+        sw: SwRenderer,
         dma2d: Dma2dEngine,
     }
     route {
@@ -618,7 +618,7 @@ impl InspectCaches for Dma2dFactory {}
 
 impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
     type Renderer<'a>
-        = Dma2dHybrid<'a, SwRenderer<'a>, Dma2dEngine>
+        = Dma2dHybrid<SwRenderer<'a>, Dma2dEngine>
     where
         Self: 'a,
         B: 'a;
@@ -639,7 +639,7 @@ impl<B: FramebufferAccess> RendererFactory<B> for Dma2dFactory {
     }
 
     fn trim_memory(&mut self) {
-        self.sw.trim_memory();
+        RendererFactory::<B>::trim_memory(&mut self.sw);
     }
 }
 ```
@@ -650,8 +650,8 @@ Unlike a simple DMA blitter, **VG-Lite** natively accelerates vector paths (`M /
 
 ```rust
 use mirui::render::{
-    Canvas, DrawCommand, DrawRequest, Paint, PreparedDraw, RenderEngine, RenderError, RenderRoute,
-    SwRenderer,
+    DrawCommand, DrawRequest, Paint, PreparedDraw, RenderEngine, RenderError, RenderRoute,
+    Renderer, SwRenderer,
 };
 use mirui_macros::compose_backend;
 
@@ -720,8 +720,8 @@ impl<'a> RenderEngine<SwRenderer<'a>> for VgLiteEngine {
 }
 
 compose_backend! {
-    pub struct VgLiteHybrid<'a> {
-        sw: SwRenderer<'a>,
+    pub struct VgLiteHybrid {
+        sw: SwRenderer,
         vglite: VgLiteEngine,
     }
     route {
@@ -742,12 +742,14 @@ Pass the custom factory to `App::with_factory(surface, Dma2dFactory::default())`
 
 ### 1. Monotonic clock (`mirui::core::time::set_clock`) {#_1-monotonic-clock-mirui-core-time-set-clock}
 
-On `std`, `mirui` automatically anchors a monotonic clock on first read. On `no_std`, register a nanosecond clock function during board initialization and install a plugin that updates `MonoClock` so spring transitions, tweens, long-press gesture thresholds, and `#[timer]` schedules advance in real time:
+On `std`, `mirui` automatically anchors a monotonic clock on first read. On `no_std`, register a nanosecond clock function during board initialization and install a plugin that adds a `MonoClock` backed by the same function, so spring transitions, tweens, long-press gesture thresholds, and `#[timer]` schedules advance in real time:
 
 ```rust
-use mirui::app::{App, Plugin};
+use mirui::app::plugin::Plugin;
+use mirui::app::{App, RendererFactory};
 use mirui::core::time;
 use mirui::ecs::MonoClock;
+use mirui::surface::Surface;
 
 fn board_uptime_ns() -> u64 {
     // Read hardware timer / DWT cycle counter / RTOS tick converted to nanoseconds:
@@ -756,49 +758,43 @@ fn board_uptime_ns() -> u64 {
 
 pub struct BoardClockPlugin;
 
-impl Plugin for BoardClockPlugin {
-    fn build<B: mirui::surface::Surface, F: mirui::render::RendererFactory<B>>(
-        &self,
-        app: &mut App<B, F>,
-    ) {
+impl<B: Surface, F: RendererFactory<B>> Plugin<B, F> for BoardClockPlugin {
+    fn build(&mut self, app: &mut App<B, F>) {
         time::set_clock(board_uptime_ns);
-        app.world.insert_resource(MonoClock::new(0));
-    }
-
-    fn on_tick<B: mirui::surface::Surface, F: mirui::render::RendererFactory<B>>(
-        &mut self,
-        app: &mut App<B, F>,
-    ) {
-        let now_ms = time::clock_now_ns() / 1_000_000;
-        if let Some(mut clock) = app.world.get_resource_mut::<MonoClock>() {
-            clock.advance_to(now_ms);
-        }
+        app.add_resource(MonoClock::from_time_source());
     }
 }
 ```
 
+Install it with `app.add_plugin(BoardClockPlugin)`.
+
 ### 2. Tick-less sleep and low-power main loop (`wfi` & RTOS pacing) {#_2-tick-less-sleep-and-low-power-main-loop}
 
-On battery-powered wearables and sensor nodes, spinning `app.tick()` in a busy loop wastes power. Check whether `app.dirty_regions()` is non-empty or an animation/spring is active; when the scene is quiescent, block on an RTOS semaphore or execute `wfi` (Wait For Interrupt) until the next touch interrupt or timer deadline:
+On battery-powered wearables and sensor nodes, spinning `app.tick()` in a busy loop wastes power. `app.tick()` runs input, systems, and the dirty-region render in one call, so record in the flush callback whether it drew anything. Pace the next frame after a flush; otherwise block on an RTOS semaphore or execute `wfi` (Wait For Interrupt). Keep a periodic wake-up timer armed alongside touch and rotary interrupts so long-press detection and `#[timer]` schedules still advance:
 
 ```rust
+use core::sync::atomic::{AtomicBool, Ordering};
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 
-let surface = FramebufSurface::new(240, 240, |_buf, _area| {});
+static FLUSHED: AtomicBool = AtomicBool::new(false);
+
+let surface = FramebufSurface::new(240, 240, |_buf, _area| {
+    FLUSHED.store(true, Ordering::Relaxed);
+});
 let mut app = App::new(surface);
 app.with_default_widgets().with_default_systems();
 let _root = app.spawn_root().id();
 app.render().unwrap();
 
 // Single iteration of a low-power embedded event loop:
+FLUSHED.store(false, Ordering::Relaxed);
 let should_quit = app.tick();
 if !should_quit {
-    if !app.dirty_regions().unwrap().is_empty() {
-        app.render_dirty().unwrap();
+    if FLUSHED.load(Ordering::Relaxed) {
         // Active frame: pace to 60 Hz (16 ms) or wait for VSync / DMA completion.
     } else {
-        // Idle frame: zero dirty pixels! Enter WFI or wait on IRQ semaphore.
+        // Idle frame: nothing was flushed. Enter WFI or wait on an IRQ semaphore.
     }
 }
 ```
@@ -884,7 +880,7 @@ impl AudioSink for I2sAudioSink {
 | **02 · Colorbar & Endianness** | Draw red, green, and blue `View` bars (`(255,0,0)`, `(0,255,0)`, `(0,0,255)`) | Red and blue swapped, or green bar has striped noise | Swap `RGB565` ↔ `RGB565Swapped` (byte order) or toggle panel `MADCTL` BGR bit |
 | **03 · Sub-Window Stride** | Tap a small button so `flush(area)` receives `area.width() < W` | Partial update appears diagonal or sheared | Ensure `CASET/RASET` end coords are inclusive `(x+w-1, y+h-1)` and row offset advances by `W * bpp` |
 | **04 · D-Cache & DMA Sync** | Animate a fast-moving slider or scroll list | Horizontal stale-pixel tearing bands inside dirty rect | Call `SCB_CleanDCache_by_Addr` before DMA and wait for DMA completion in `begin_flush()` |
-| **05 · Touch & Idle Sleep** | Tap buttons in all 4 corners, then leave screen idle | Corner taps inverted; high idle current draw | Apply the `MADCTL` touch transform table and enter `wfi` when `dirty_regions().is_empty()` |
+| **05 · Touch & Idle Sleep** | Tap buttons in all 4 corners, then leave screen idle | Corner taps inverted; high idle current draw | Apply the `MADCTL` touch transform table and enter `wfi` after a `tick()` that flushes nothing |
 
 ---
 
