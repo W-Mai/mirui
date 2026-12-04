@@ -376,6 +376,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     pub fn finish(mut self, params: Vec<LocalId>, mut value: Expr) -> Body {
         let mut reported = std::collections::BTreeSet::new();
         self.zonk_expr(&mut value, &mut reported);
+        self.check_matches(&value);
         let locals = std::mem::take(&mut self.locals);
         let mut out = Vec::new();
         for mut l in locals {
@@ -3375,7 +3376,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
     // ------------------------------------------------------------ misc
 
     pub fn check_irrefutable(&mut self, pat: &Pat) {
-        if self.refutable(pat) {
+        // `refutable` is a quick structural test; the exhaustiveness check
+        // accepts patterns such as `(true | false, _)` it cannot see through.
+        if self.refutable(pat) && !self.pattern_is_irrefutable(pat) {
             self.error(
                 codes::REFUTABLE_PATTERN,
                 pat.span,

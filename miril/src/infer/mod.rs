@@ -18,6 +18,7 @@
 
 mod builtin;
 mod consteval;
+mod exhaust;
 mod expr;
 mod format;
 mod iter;

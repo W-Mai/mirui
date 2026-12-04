@@ -395,3 +395,72 @@ fn trap_messages_are_kept() {
     assert_eq!(trap_messages(&p, "d"), [str_ref.clone()]);
     assert_eq!(trap_messages(&p, "e"), [str_ref]);
 }
+
+#[test]
+fn non_exhaustive_matches_are_errors() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "pub fn f(o: Option<i32>) -> i32 { match o { Some(x) => x } }",
+            "None",
+        ),
+        (
+            "pub fn f(b: bool) -> i32 { match b { true => 1 } }",
+            "false",
+        ),
+        (
+            "pub fn f(n: i32) -> i32 { match n { 0..=9 => 1, 10.. => 2 } }",
+            "i32::MIN..=-1",
+        ),
+        (
+            "pub fn f(n: u8) -> i32 { match n { 0 => 1, 2..=255 => 2 } }",
+            "`1`",
+        ),
+        (
+            "pub enum E { A, B(i32), C { x: u8 } } pub fn f(e: E) -> i32 { match e { E::A => 0, E::B(_) => 1 } }",
+            "E::C { .. }",
+        ),
+        (
+            "pub fn f(t: (bool, bool)) -> i32 { match t { (true, _) => 1, (_, true) => 2 } }",
+            "(false, false)",
+        ),
+        (
+            "pub fn f(xs: &[i32]) -> i32 { match xs { [] => 0, [a] => *a } }",
+            "&[_, _, ..]",
+        ),
+        (
+            "pub fn f(o: &Option<Result<u8, i32>>) -> i32 { match o { None => 0, Some(Ok(_)) => 1 } }",
+            "&Some(Err(_))",
+        ),
+        (
+            "pub fn f(c: char) -> i32 { match c { 'a'..='z' => 1 } }",
+            "'\\0'",
+        ),
+        (
+            "pub fn f(o: Option<i32>) -> i32 { match o { Some(x) if x > 0 => x, None => 0 } }",
+            "Some(_)",
+        ),
+    ];
+    for (src, witness) in cases {
+        let text = has(src, codes::NON_EXHAUSTIVE);
+        assert!(
+            text.contains(witness),
+            "`{src}`: expected witness {witness} in:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn exhaustive_matches_pass() {
+    ok(r#"
+        pub enum E { A, B(i32), C { x: u8 } }
+        pub fn f(e: &E, n: u8, b: (bool, Option<i8>), xs: &[i32], c: char) -> i32 {
+            let a = match e { E::A => 0, E::B(v) => *v, E::C { x } => *x as i32 };
+            let k = match n { 0 => 0, 1..=254 => 1, 255 => 2 };
+            let t = match b { (true, _) => 0, (false, None) => 1, (false, Some(i8::MIN..=-1)) => 2, (false, Some(0..)) => 3 };
+            let s = match xs { [] => 0, [x] => *x, [x, .., y] => x + y };
+            let ch = match c { '\0'..='\u{D7FF}' => 0, '\u{E000}'..='\u{10FFFF}' => 1 };
+            let arr = match [1, 2] { [a, b] => a + b };
+            a + k + t + s + ch + arr
+        }
+    "#);
+}

@@ -371,6 +371,16 @@ impl FnCx<'_, '_> {
             },
             _ => return None,
         }
+        // Unit variants and structs against a reference: deref implicitly.
+        let is_const = matches!(res, Res::Def(id) if self.cx.def(id).kind == DefKind::Const);
+        if !is_const && let Ty::Ref(_, inner) = self.shallow(expected) {
+            let sub = self.ident_as_path_pat(name, &inner, span)?;
+            return Some(Pat {
+                kind: PatKind::Deref(Box::new(sub)),
+                ty: expected.clone(),
+                span,
+            });
+        }
         let path: syn::Path = syn::parse_str(name).ok()?;
         Some(self.ctor_pat(&path, None, None, expected, None, span))
     }
