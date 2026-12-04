@@ -325,16 +325,16 @@ fn hardening_skew_90_traps_cleanly_and_empty_create_page_does_not_cycle() {
 }
 
 #[test]
-fn set_theme_value_preserves_catalog_and_reports_custom_id() {
+fn set_theme_value_registers_in_the_catalog_under_its_own_id() {
     let src = r#"
         #[model(export)]
         pub struct ThemeProbe {
             #[observe]
             pub request: i32,
             #[observe]
-            pub saw_forest: bool,
+            pub handled: i32,
             #[observe]
-            pub saw_dark_after_restore: bool,
+            pub saw_forest: bool,
             #[observe]
             pub early_change: bool,
         }
@@ -343,20 +343,20 @@ fn set_theme_value_preserves_catalog_and_reports_custom_id() {
             pub fn new() -> Self {
                 Self {
                     request: 0,
+                    handled: 0,
                     saw_forest: false,
-                    saw_dark_after_restore: false,
                     early_change: false,
                 }
             }
             pub fn ask(&mut self, request: i32) {
                 self.request = request;
             }
-            pub fn saw(&mut self, forest: bool, dark: bool) {
+            pub fn done(&mut self) {
+                self.handled = self.request;
+            }
+            pub fn saw(&mut self, forest: bool) {
                 if forest {
                     self.saw_forest = true;
-                }
-                if dark && self.request == 2 {
-                    self.saw_dark_after_restore = true;
                 }
             }
             pub fn changed_before_commit(&mut self) {
@@ -366,20 +366,31 @@ fn set_theme_value_preserves_catalog_and_reports_custom_id() {
         #[system(order = Animation, export)]
         fn drive(state: model!(ThemeProbe), theme: res!(Theme), commands: commands!()) {
             let forest = theme.id().as_str() == "forest";
-            state.saw(forest, theme.id().as_str() == "dark");
-            if state.request() == 1 && !forest {
-                commands.set_theme(
-                    Theme::dark()
-                        .with(ColorToken::Surface, Color::rgb(20, 32, 26))
-                        .with(ColorToken::Primary, Color::rgb(112, 214, 140))
-                        .with_info(ThemeInfo::new("forest", "Forest", "Green palette")),
-                );
-                if theme.id().as_str() == "forest" {
-                    state.changed_before_commit();
+            state.saw(forest);
+            if state.request() != state.handled() {
+                if state.request() == 1 {
+                    commands.set_theme(
+                        Theme::dark()
+                            .with(ColorToken::Surface, Color::rgb(20, 32, 26))
+                            .with_info(ThemeInfo::new("forest", "Forest", "Green palette")),
+                    );
+                    if theme.id().as_str() == "forest" {
+                        state.changed_before_commit();
+                    }
                 }
-            }
-            if state.request() == 2 && forest {
-                commands.set_theme("dark");
+                if state.request() == 2 {
+                    commands.set_theme("light");
+                }
+                if state.request() == 3 {
+                    commands.set_theme("forest");
+                }
+                if state.request() == 4 {
+                    commands.set_theme(Theme::light().with(ColorToken::Surface, Color::rgb(1, 2, 3)));
+                }
+                if state.request() == 5 {
+                    commands.set_theme("missing");
+                }
+                state.done();
             }
         }
         #[install(export)]
@@ -407,35 +418,56 @@ fn set_theme_value_preserves_catalog_and_reports_custom_id() {
     let slot = app
         .module_model_slot(handle.id(), "ThemeProbe")
         .expect("slot");
-    app.call_model_method(handle.id(), slot, "ask", &[mirvm::val::Val::i32(1)])
-        .expect("ask forest");
-    app.step();
-    app.step();
+    let ask = |app: &mut App<QueuedSurface, mirui::render::SwRendererFactory>, request: i32| {
+        app.call_model_method(handle.id(), slot, "ask", &[mirvm::val::Val::i32(request)])
+            .expect("ask");
+        app.step();
+        app.step();
+    };
+    let forest_surface = Color::rgb(20, 32, 26);
+
+    ask(&mut app, 1);
+    assert_eq!(app.theme().resolve(ColorToken::Surface), forest_surface);
+    assert_eq!(app.theme().id().as_str(), "forest");
+    assert_eq!(app.theme().name(), "Forest");
+    assert_eq!(app.theme().description(), "Green palette");
     assert_eq!(
-        app.theme().resolve(ColorToken::Surface),
-        Color::rgb(20, 32, 26)
+        app.themes()
+            .get("forest")
+            .map(|t| t.resolve(ColorToken::Surface)),
+        Some(forest_surface)
     );
     assert_eq!(
-        app.world
-            .resource::<mirui::ui::theme::ThemeCatalog>()
-            .and_then(|c| c.get("dark"))
+        app.themes()
+            .get("dark")
             .map(|t| t.resolve(ColorToken::Surface)),
-        Some(default_dark_surface),
-        "ThemeCatalog[\"dark\"] must stay untouched by a palette built on Theme::dark()"
+        Some(default_dark_surface)
     );
 
-    app.call_model_method(handle.id(), slot, "ask", &[mirvm::val::Val::i32(2)])
-        .expect("ask dark");
-    app.step();
-    app.step();
+    ask(&mut app, 2);
+    assert_eq!(app.theme().id().as_str(), "light");
+    ask(&mut app, 3);
+    assert_eq!(app.theme().id().as_str(), "forest");
+    assert_eq!(app.theme().resolve(ColorToken::Surface), forest_surface);
+
+    // Without `with_info` the value keeps the base id and replaces that entry.
+    ask(&mut app, 4);
+    assert_eq!(app.theme().id().as_str(), "light");
     assert_eq!(
-        app.theme().resolve(ColorToken::Surface),
-        default_dark_surface,
-        "set_theme(\"dark\") must restore the bundled dark palette"
+        app.themes()
+            .get("light")
+            .map(|t| t.resolve(ColorToken::Surface)),
+        Some(Color::rgb(1, 2, 3))
     );
+    ask(&mut app, 5);
+    assert_eq!(
+        app.theme().id().as_str(),
+        "light",
+        "unknown ids are ignored"
+    );
+
     let flag = |name: &str| app.read_model_field(slot, name).unwrap().as_bool();
     assert_eq!(flag("saw_forest"), Ok(true));
-    assert_eq!(flag("saw_dark_after_restore"), Ok(true));
     assert_eq!(flag("early_change"), Ok(false), "set_theme is deferred");
 }
 

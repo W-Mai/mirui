@@ -53,6 +53,7 @@ use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
 use crate::model::{DynamicModelSlot, ModelSlotId};
 use crate::resources::Module;
+use crate::theme::ThemeStrings;
 use crate::val::{HandleKind, ScratchBuf, TempArena, TempValue, Val, ValTag};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -541,7 +542,7 @@ pub struct VmRuntime {
     next_module_id: u32,
     next_mount_id: u32,
     next_asset_revision: u64,
-    pub(crate) active_palette_id: Option<String>,
+    theme_strings: ThemeStrings,
 }
 
 #[derive(Default)]
@@ -687,8 +688,6 @@ fn retiring_subtree_is_owned(world: &World, entity: Entity) -> bool {
         .is_some_and(|owner| owns_subtree(world, owner.0, entity, 0))
 }
 
-/// Longest palette id a `set_theme` value accepts, in bytes.
-const MAX_THEME_ID_BYTES: usize = 64;
 /// Most `Theme::with` calls one `set_theme` value accepts.
 const MAX_THEME_COLORS: usize = 32;
 
@@ -900,16 +899,21 @@ impl VmRuntime {
         if !self.ecs_call_active {
             return Err(VmError::PermissionDenied);
         }
-        if header[1] != Val::UNIT
-            && resolve_str_val(module, header[1], view, &self.scratch, &self.string_slots)?.len()
-                > MAX_THEME_ID_BYTES
-        {
-            return Err(VmError::ScratchBufferOverflow);
-        }
+        let [base, id, name, description] = header;
+        let info = [id, name, description];
+        let info = if info == [Val::UNIT; 3] {
+            info
+        } else {
+            let text =
+                |value| resolve_str_val(module, value, view, &self.scratch, &self.string_slots);
+            let kept = self
+                .theme_strings
+                .keep([text(id)?, text(name)?, text(description)?])?;
+            kept.map(|index| Val::i32(index as i32))
+        };
         let start = self.staged_values.len();
-        for value in header {
-            self.stage_theme_value_text(module, view, value)?;
-        }
+        self.stage_theme_value_text(module, view, base)?;
+        self.staged_values.extend(info);
         self.stage_theme_command(module, DeferredKind::SetTheme, start);
         Ok(())
     }
@@ -953,29 +957,33 @@ impl VmRuntime {
         let scratch = self.staged_strings.as_ref().unwrap_or(&self.scratch);
         let values = &self.staged_values[start..start + count];
         let text = |value: Val| resolve_str_val(module, value, view, scratch, &self.string_slots);
-        let bundled = |name: &str| match name {
-            "dark" => Some(mirui::ui::Theme::dark()),
-            "light" => Some(mirui::ui::Theme::light()),
-            _ => None,
-        };
         if matches!(kind, DeferredKind::SetThemeId) {
             let name = text(values[0])?;
-            let theme = world
+            let id = world
                 .resource::<mirui::ui::theme::ThemeCatalog>()
-                .and_then(|catalog| catalog.iter().find(|t| t.id().as_str() == name).cloned())
-                .or_else(|| bundled(name));
-            if let Some(theme) = theme {
-                self.active_palette_id = None;
-                let _ = mirui::ui::theme::apply_theme(world, theme);
+                .and_then(|catalog| catalog.iter().find(|t| t.id().as_str() == name))
+                .map(mirui::ui::Theme::id);
+            if let Some(id) = id {
+                let _ = mirui::ui::theme::apply_theme(world, id);
             }
             return Ok(());
         }
-        let mut theme = bundled(text(values[0])?).ok_or(VmError::TypeMismatch)?;
-        let palette = if values[1] == Val::UNIT {
-            None
-        } else {
-            Some(String::from(text(values[1])?))
+        let mut theme = match text(values[0])? {
+            "dark" => mirui::ui::Theme::dark(),
+            "light" => mirui::ui::Theme::light(),
+            _ => return Err(VmError::TypeMismatch),
         };
+        if values[1] != Val::UNIT {
+            let index = |value: Val| {
+                value
+                    .as_i32()
+                    .ok()
+                    .and_then(|index| usize::try_from(index).ok())
+                    .ok_or(VmError::TypeMismatch)
+            };
+            let info = [index(values[1])?, index(values[2])?, index(values[3])?];
+            theme.set_info(self.theme_strings.info(info).ok_or(VmError::TypeMismatch)?);
+        }
         for pair in values[4..].chunks_exact(2) {
             let mirui::ui::theme::ThemedColor::Token(token) =
                 pair[0].as_themed_color_with(|idx| view.get_str(idx))?
@@ -984,16 +992,7 @@ impl VmRuntime {
             };
             theme.set(token, pair[1].as_color()?);
         }
-        if palette.is_some() {
-            theme.set_info(mirui::ui::theme::ThemeInfo::new(
-                "dynamic",
-                "Dynamic",
-                "Dynamic module palette",
-            ));
-        }
-        self.active_palette_id = palette;
-        mirui::ui::theme::apply_ephemeral_theme(world, theme);
-        Ok(())
+        mirui::ui::theme::apply_theme(world, theme).map_err(|_| VmError::TypeMismatch)
     }
 
     /// Apply staged commands in source order after successful VM execution.
@@ -1168,7 +1167,7 @@ impl VmRuntime {
             next_module_id: 1,
             next_mount_id: 1,
             next_asset_revision: 1,
-            active_palette_id: None,
+            theme_strings: ThemeStrings::new(),
         }
     }
 

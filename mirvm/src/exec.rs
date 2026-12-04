@@ -1279,14 +1279,9 @@ fn exec_function_inner(
                     frame.push(Val::color(resolved))?;
                 }
                 1 => {
-                    let theme_id = world
+                    let id_str = world
                         .resource::<mirui::ui::Theme>()
                         .map_or("dark", |t| t.id().as_str());
-                    let id_str = if theme_id == "dynamic" {
-                        rt.active_palette_id.as_deref().unwrap_or("dynamic")
-                    } else {
-                        theme_id
-                    };
                     let offset = u16::try_from(rt.scratch.len())
                         .map_err(|_| VmError::ScratchBufferOverflow)?;
                     let length =

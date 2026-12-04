@@ -542,17 +542,6 @@ pub fn apply_theme(world: &mut World, source: impl Into<ThemeSource>) -> Result<
     set_theme(world, source)
 }
 
-/// Replace the active [`Theme`] resource and invalidate the root subtree
-/// without mutating [`ThemeCatalog`]. Used by dynamic modules applying
-/// ephemeral palettes so built-in catalog entries stay intact.
-#[doc(hidden)]
-pub fn apply_ephemeral_theme(world: &mut World, theme: Theme) {
-    world.insert_resource(theme);
-    if let Some(super::WidgetRoot(root)) = world.resource::<super::WidgetRoot>().copied() {
-        world.mark_subtree_dirty(root);
-    }
-}
-
 impl crate::ecs::commands::DeferredCommands<'_> {
     /// Queue a theme change after the current authored callback releases its
     /// short-lived reads.

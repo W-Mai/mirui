@@ -26,6 +26,7 @@ pub mod resources;
 pub mod runtime;
 mod scheduled;
 mod style_class;
+mod theme;
 pub mod val;
 
 pub use error::{VerifyError, VmError};
