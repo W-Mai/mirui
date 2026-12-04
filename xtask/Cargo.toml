@@ -9,7 +9,7 @@ crc32fast = "1"
 mircc = { path = "../mircc", default-features = false }
 miril = { path = "../miril" }
 mirx = { path = "../mirx" }
-mirui = { path = "..", default-features = false, features = ["std"] }
+mirui = { path = "..", default-features = false, features = ["std", "audio", "persistence"] }
 serde_json = "1"
 proc-macro2 = "1"
 syn = { version = "2", features = ["full", "visit"] }

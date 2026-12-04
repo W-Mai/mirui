@@ -21,8 +21,14 @@
 //!
 //! `--new-pipeline` makes `--failures` and `--errors` describe the typed
 //! pipeline (every error, by kind) instead of the old one (first error per
-//! crate). Corpus files are only parsed and compiled; nothing in them is
+//! crate). `--list` prints every typed-pipeline error with its file and
+//! line; `--group` limits the run to one group. Corpus files are only parsed and compiled; nothing in them is
 //! built or run.
+//!
+//! Both pipelines see the APIs the potato-bro build has: `mirui` with its
+//! `audio` and `persistence` namespaces, and the sprite-stack extension,
+//! whose description file its `native_api` example writes (as for
+//! `mircc --extension`). `--extension` adds more description files.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -34,7 +40,8 @@ use mirui::api::ApiDescription;
 use crate::Result;
 
 const USAGE: &str = "usage: cargo xtask dyn-corpus [--templates <dir>] [--examples <dir>] \
-                     [--potato <dir>] [--new-pipeline] [--failures] [--errors]";
+                     [--potato <dir>] [--extension <api.mrapi>]... [--new-pipeline] \
+                     [--group <name>] [--failures] [--errors] [--list]";
 
 const HOST_FILES: &[&str] = &["lib.rs", "main.rs", "web.rs", "build.rs"];
 
@@ -100,6 +107,9 @@ pub fn run(args: &[String]) -> Result {
     let mut failures = false;
     let mut errors = false;
     let mut new_pipeline = false;
+    let mut extension_files = Vec::new();
+    let mut only = None;
+    let mut list = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -108,7 +118,10 @@ pub fn run(args: &[String]) -> Result {
             "--potato" => potato = args.next().map(PathBuf::from),
             "--failures" => failures = true,
             "--errors" => errors = true,
+            "--list" => list = true,
+            "--group" => only = Some(args.next().ok_or(USAGE)?.clone()),
             "--new-pipeline" => new_pipeline = true,
+            "--extension" => extension_files.push(PathBuf::from(args.next().ok_or(USAGE)?)),
             _ => return Err(USAGE.into()),
         }
     }
@@ -129,8 +142,9 @@ pub fn run(args: &[String]) -> Result {
         Group::recursive("potato-bro", potato, ""),
     ];
 
-    let compiler = mircc::Compiler::new();
-    let apis = new_pipeline::catalog_apis(&[]);
+    let extra = extension_apis(&root, &extension_files)?;
+    let compiler = with_apis(mircc::Compiler::new(), &extra);
+    let apis = new_pipeline::catalog_apis(&extra);
     let mut total = Tally::default();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     println!(
@@ -138,6 +152,9 @@ pub fn run(args: &[String]) -> Result {
         "group", "files", "old pass", "new pass", "crates", "old pass", "new pass"
     );
     for group in &groups {
+        if only.as_ref().is_some_and(|g| g != group.name) {
+            continue;
+        }
         if let Some(reason) = &group.missing {
             println!("{:<12} skipped ({reason})", group.name);
             continue;
@@ -149,9 +166,10 @@ pub fn run(args: &[String]) -> Result {
             ..Tally::default()
         };
         let mut shown = Vec::new();
+        let mut listed = Vec::new();
         for krate in &crates {
             let old = check_old(&compiler, krate);
-            let new = check_new(&apis, krate);
+            let new = check_new(&apis, &extra, krate);
             tally.old_files += krate.files.iter().filter(|f| old.passes(f)).count();
             tally.new_files += krate.files.iter().filter(|f| new.passes(f)).count();
             tally.old_crates += usize::from(old.crate_passes());
@@ -167,6 +185,18 @@ pub fn run(args: &[String]) -> Result {
             }
             if failures {
                 shown.push((krate, chosen.first().cloned()));
+            }
+            if list {
+                for (file, errors) in &new.by_file {
+                    let name = file.strip_prefix(&root).unwrap_or(file);
+                    for error in errors {
+                        listed.push(format!("{}: {error}", name.display()));
+                    }
+                }
+                let name = krate.root.strip_prefix(&root).unwrap_or(&krate.root);
+                for error in new.other.iter().chain(&new.host) {
+                    listed.push(format!("{} (crate): {error}", name.display()));
+                }
             }
         }
         println!(
@@ -188,6 +218,9 @@ pub fn run(args: &[String]) -> Result {
                     krate.files.len()
                 );
             }
+        }
+        for line in listed {
+            println!("  {line}");
         }
         total.files += tally.files;
         total.crates += tally.crates;
@@ -433,7 +466,50 @@ fn check_old(compiler: &mircc::Compiler, krate: &Crate) -> Outcome {
     }
 }
 
-fn check_new(apis: &[&'static ApiDescription], krate: &Crate) -> Outcome {
+/// Descriptions beyond `mirui`'s own: the audio and persistence namespaces,
+/// the sprite-stack extension (written by its `native_api` example) and the
+/// given description files.
+fn extension_apis(root: &Path, files: &[PathBuf]) -> Result<Vec<&'static ApiDescription>> {
+    use mirui::api::NativeApi;
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    let sprite_stack = target.join("dyn-corpus").join("mirui_sprite_stack.mrapi");
+    std::fs::create_dir_all(sprite_stack.parent().ok_or("no target directory")?)?;
+    let out = sprite_stack.to_str().ok_or("target path is not UTF-8")?;
+    crate::cargo_capture(&[
+        "run",
+        "-q",
+        "-p",
+        "mirui-sprite-stack",
+        "--example",
+        "native_api",
+        "--",
+        out,
+    ])?;
+    let mut apis = vec![
+        mirui::api::MiruiAudio::description(),
+        mirui::api::MiruiPersistence::description(),
+    ];
+    for path in std::iter::once(&sprite_stack).chain(files) {
+        let bytes =
+            std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+        let api = mirui::api::wire::decode(&bytes)
+            .map_err(|e| format!("invalid API description {}: {e:?}", path.display()))?;
+        apis.push(api);
+    }
+    Ok(apis)
+}
+
+fn with_apis(compiler: mircc::Compiler, apis: &[&'static ApiDescription]) -> mircc::Compiler {
+    apis.iter().fold(compiler, |c, &api| c.with_api(api))
+}
+
+fn check_new(
+    apis: &[&'static ApiDescription],
+    extra: &[&'static ApiDescription],
+    krate: &Crate,
+) -> Outcome {
     let units: BTreeSet<&PathBuf> = krate.files.iter().collect();
     let mut outcome = Outcome::default();
     // Front end over the whole crate, host root included, so module files
@@ -448,7 +524,13 @@ fn check_new(apis: &[&'static ApiDescription], krate: &Crate) -> Outcome {
                     continue;
                 }
                 let file = canonical(Path::new(out.sources.path(diag.span.file)));
-                let text = format!("error[{}]: {}", diag.code.as_str(), one_line(&diag.message));
+                let text = format!(
+                    "error[{}]: {} (line {}:{})",
+                    diag.code.as_str(),
+                    one_line(&diag.message),
+                    diag.span.line,
+                    diag.span.col
+                );
                 if units.contains(&file) {
                     outcome.by_file.entry(file).or_default().push(text);
                 } else {
@@ -470,7 +552,7 @@ fn check_new(apis: &[&'static ApiDescription], krate: &Crate) -> Outcome {
         if out.diagnostics.has_errors() {
             return Ok(Some(out));
         }
-        let compiler = mircc::Compiler::new().with_new_pipeline();
+        let compiler = with_apis(mircc::Compiler::new().with_new_pipeline(), extra);
         match &text {
             Some(text) => compiler.check_root_text(&krate.root, text),
             None => compiler.check_file(&krate.root),
@@ -563,7 +645,7 @@ mod tests {
                 (name.to_string_lossy().into_owned(), c.files.len())
             })
             .collect();
-        let new = check_new(&apis, &crates[0]);
+        let new = check_new(&apis, &[], &crates[0]);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             shape,
