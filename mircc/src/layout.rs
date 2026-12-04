@@ -116,6 +116,33 @@ impl<'a> Layout<'a> {
         })
     }
 
+    /// Whether values of `ty` own a string or vector (a `Vec` of them
+    /// releases its elements when it is dropped).
+    pub fn owns_heap(&self, ty: &Ty) -> Result<bool, String> {
+        self.owns_heap_at(ty, 0)
+    }
+
+    fn owns_heap_at(&self, ty: &Ty, depth: u32) -> Result<bool, String> {
+        if depth > MAX_DEPTH {
+            return Err(format!("type `{ty}` nests too deeply (recursive type?)"));
+        }
+        Ok(match ty {
+            Ty::String | Ty::Vec(_) => true,
+            Ty::Array(t, _) => self.owns_heap_at(t, depth + 1)?,
+            Ty::Tuple(_) | Ty::Range(..) | Ty::Option(_) | Ty::Result(..) | Ty::Adt(_) => {
+                for fields in self.variants(ty)? {
+                    for f in &fields {
+                        if self.owns_heap_at(f, depth + 1)? {
+                            return Ok(true);
+                        }
+                    }
+                }
+                false
+            }
+            _ => false,
+        })
+    }
+
     /// Whether values of `ty` carry a tag slot.
     pub fn is_enum(&self, ty: &Ty) -> Result<bool, String> {
         Ok(match ty {

@@ -456,6 +456,15 @@ impl FnCx<'_, '_> {
         Ok(())
     }
 
+    /// Element slots of a `Vec` type and whether its elements own strings
+    /// or vectors.
+    fn vec_elem(&self, ty: &Ty) -> R<(u16, bool)> {
+        let Ty::Vec(t) = ty else {
+            return Err(format!("`{ty}` is not a `Vec`"));
+        };
+        Ok((self.slots(t)?, self.m.layout.owns_heap(t)?))
+    }
+
     fn intrinsic(&mut self, name: &str, params: u16, rets: u16) -> R {
         let id = intrinsic_id(name).ok_or_else(|| format!("unknown intrinsic `{name}`"))?;
         let i = self.m.import(LANG_NAMESPACE, id, params, rets)?;
@@ -658,7 +667,13 @@ impl FnCx<'_, '_> {
                 Ok(())
             }
             ExprKind::VecLit(xs) => {
-                self.intrinsic("Vec::new", 0, 1)?;
+                let (elem, owns) = self.vec_elem(&e.ty)?;
+                let aux = if owns {
+                    mirvm::heap::VEC_OWNS_ELEMENTS
+                } else {
+                    0
+                };
+                self.emit(Inst::new(Op::VecNew, aux, elem), 0, 1)?;
                 for x in xs {
                     let n = self.slots(&x.ty)?;
                     self.emit(Inst::new(Op::DupSlots, 1, 0), 1, 2)?;
@@ -669,9 +684,11 @@ impl FnCx<'_, '_> {
             }
             ExprKind::VecRepeat(x, count) => {
                 let n = self.slots(&x.ty)?;
+                let (_, owns) = self.vec_elem(&e.ty)?;
                 self.expr_n(x, n)?;
                 self.expr_n(count, 1)?;
-                self.intrinsic("vec::from_elem", n + 1, 1)
+                self.push_u32(u32::from(owns))?;
+                self.intrinsic("vec::from_elem", n + 2, 1)
             }
             ExprKind::VariantIndex(x) => {
                 let p = self.place(x)?;
@@ -1003,6 +1020,12 @@ impl FnCx<'_, '_> {
             Callee::Native { namespace, id, .. } => {
                 let i = self.m.import(namespace, *id, p16, rets)?;
                 self.emit(Inst::new(Op::NativeCall, 0, i), params, u32::from(rets))
+            }
+            Callee::Intrinsic(name) if name == "Vec::from_array" => {
+                let (elem, owns) = self.vec_elem(ret)?;
+                self.push_u32(u32::from(elem))?;
+                self.push_u32(u32::from(owns))?;
+                self.intrinsic(name, p16 + 2, rets)
             }
             Callee::Intrinsic(name) => self.intrinsic(name, p16, rets),
             Callee::Indirect(_) => {
