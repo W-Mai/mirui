@@ -147,31 +147,24 @@ impl Lowerer {
                     .last()
                     .is_some_and(|s| s.ident == "animated")
             {
-                let args = expr
-                    .mac
-                    .parse_body_with(
-                        syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
-                    )
-                    .map_err(|error| CompileError::Parse {
-                        file: "animated!".into(),
-                        message: error.to_string(),
+                let miril::expr_macro::Animated { transition, value } =
+                    miril::expr_macro::parse_animated(&expr.mac).map_err(|error| {
+                        CompileError::Unsupported {
+                            detail: error.to_string(),
+                        }
+                        .at(error.span(), &env.module_path)
                     })?;
-                if args.len() != 2 {
-                    return Err(CompileError::Unsupported {
-                        detail: "expected animated!(transition, value)".into(),
-                    });
-                }
                 env.plain_params = new_plain_params.clone();
                 let transition_fn = fc.lowerer.compile_expr_fn(
                     "projection_transition",
-                    &args[0],
+                    &transition,
                     &env,
                     ExprTy::Transition,
                     None,
                 )?;
                 let (value_fn, ty) = fc.lowerer.compile_typed_expr_fn(
                     "projection_value",
-                    &args[1],
+                    &value,
                     &env,
                     ExprTy::Unknown,
                     None,

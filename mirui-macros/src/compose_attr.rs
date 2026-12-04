@@ -361,31 +361,22 @@ impl VisitMut for ResourceExpressions {
             && let syn::Expr::Macro(call) = expression
             && call.mac.path.is_ident("animated")
         {
-            let result = call.mac.parse_body_with(
-                syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
-            );
-            match result {
-                Ok(args) if args.len() == 2 => {
+            match miril::expr_macro::parse_animated(&call.mac) {
+                Ok(miril::expr_macro::Animated {
+                    transition,
+                    value: getter,
+                }) => {
                     self.has_projection = true;
-                    let transition = &args[0];
-                    let getter = &args[1];
                     let attrs = &call.attrs;
                     let models = self
                         .models
                         .iter()
-                        .filter(|name| crate::FreeCaptureUse::contains(getter, name));
+                        .filter(|name| crate::FreeCaptureUse::contains(&getter, name));
                     let capture = models.map(|name| quote!(let #name = ::mirui::core::model::SharedValue::share(&#name);));
                     *expression = syn::parse_quote!(#(#attrs)* cx.animated_value(#transition, {
                         #(#capture)*
                         move || { #getter }
                     }));
-                }
-                Ok(_) => {
-                    self.error = Some(syn::Error::new_spanned(
-                        call,
-                        "expected `animated!(transition, expr)`",
-                    ));
-                    return;
                 }
                 Err(error) => {
                     self.error = Some(error);
