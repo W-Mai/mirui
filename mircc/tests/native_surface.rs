@@ -11,6 +11,7 @@ fn dynamic_only_spellings_report_their_position() {
         "Image (src: \"a\", composite_mode: CompositeMode::SourceOver)",
         "Icon (src: \"a\")",
         "LazyList (items: 1_u32, item_extent: 10, extent: 1)",
+        "Icon (path: ICON_STAR, color: ${ ColorToken::Primary })",
         "View (bg: Color::rgb(0, 0, 0))",
         "View (background: Color::rgb(0, 0, 0))",
         "View (color: Color::rgb(0, 0, 0))",

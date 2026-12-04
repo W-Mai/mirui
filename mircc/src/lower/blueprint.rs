@@ -1034,6 +1034,16 @@ impl Lowerer {
                             }
                             _ => None,
                         };
+                        if *reactive
+                            && name == "color"
+                            && matches!(builtin_wid, Some(WidgetId::Image | WidgetId::Icon))
+                        {
+                            return Err(CompileError::Unsupported {
+                                detail: format!(
+                                    "`{node_name}` has no reactive `color`; select the widget with `if`"
+                                ),
+                            });
+                        }
                         if let Some(pid) = prop_id {
                             if *reactive {
                                 let expected = expected_ty_for_prop(pid);

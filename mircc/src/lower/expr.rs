@@ -1820,6 +1820,8 @@ impl<'a> FnCompiler<'a> {
                 self.emit(Inst::new(Op::FixedMath, 6, 0));
                 Ok(ExprTy::Fixed)
             }
+            // Fractions are `Fixed` in a module; the host converts at the property.
+            "to_f32" if rty == ExprTy::Fixed && mc.args.is_empty() => Ok(ExprTy::Fixed),
             "to_bits" if rty == ExprTy::Fixed && mc.args.is_empty() => {
                 self.emit(Inst::new(Op::FixedMath, 8, 0));
                 Ok(ExprTy::I32)
