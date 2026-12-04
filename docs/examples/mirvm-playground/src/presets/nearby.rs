@@ -1,3 +1,10 @@
+use mirui::prelude::*;
+use mirui::ui::ComputedRect;
+use mirui::ui::icons::ICON_STAR;
+use mirui::ui::widgets::{
+    Button, Canvas, Icon, ParagraphStyle, Slider, Switch, TabBar, TabContent, Text,
+};
+
 const HANDHELD_SHELL: StylePreset = style! {
     padding: 12,
     gap: 8,

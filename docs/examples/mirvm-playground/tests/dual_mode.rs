@@ -9,17 +9,7 @@ macro_rules! preset {
     ($name:ident) => {
         #[allow(unused, clippy::all)]
         mod $name {
-            use mirui::ecs::DeltaTimeMs;
-            use mirui::prelude::*;
-            use mirui::t;
-            use mirui::types::Transform3D;
-            use mirui::ui::icons::*;
-            use mirui::ui::layout::*;
-            use mirui::ui::offscreen::OffscreenRender;
-            use mirui::ui::theme::*;
-            use mirui::ui::widgets::*;
-            use mirui::ui::{ComputedRect, IgnoreHitTest};
-
+            // Each preset carries its own imports, as native Rust.
             include!(concat!("../src/presets/", stringify!($name), ".rs"));
         }
     };

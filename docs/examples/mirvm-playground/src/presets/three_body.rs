@@ -1,3 +1,7 @@
+use mirui::prelude::*;
+use mirui::ui::ComputedRect;
+use mirui::ui::widgets::{Button, Canvas, Text};
+
 #[model(export)]
 pub struct WaveState {
     #[observe]

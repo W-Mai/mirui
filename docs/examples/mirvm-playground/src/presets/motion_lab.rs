@@ -1,3 +1,8 @@
+use mirui::prelude::*;
+use mirui::t;
+use mirui::ui::OffscreenRender;
+use mirui::ui::widgets::{Button, Image, Text};
+
 #[model(export)]
 pub struct MotionLab {
     #[observe]

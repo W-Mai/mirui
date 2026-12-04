@@ -1,3 +1,7 @@
+use mirui::prelude::*;
+use mirui::ui::ComputedRect;
+use mirui::ui::widgets::{Canvas, Slider, Switch, Text};
+
 #[model(export)]
 pub struct OrbitState {
     #[observe]

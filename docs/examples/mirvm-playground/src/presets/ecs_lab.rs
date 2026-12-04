@@ -1,3 +1,9 @@
+use mirui::ecs::DeltaTimeMs;
+use mirui::prelude::*;
+use mirui::t;
+use mirui::types::Transform3D;
+use mirui::ui::IgnoreHitTest;
+use mirui::ui::widgets::{Button, DropShadow, Text, TransformOrigin, WidgetTransform3D};
 
 // The panel is the preview entry point. Setup supplies the card's class rule.
 #[component]

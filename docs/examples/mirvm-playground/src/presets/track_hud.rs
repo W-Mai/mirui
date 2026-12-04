@@ -1,3 +1,7 @@
+use mirui::prelude::*;
+use mirui::t;
+use mirui::ui::widgets::{Button, Image, Text};
+
 const PANEL_CARD: StylePreset = style! {
     padding: 14,
     gap: 12,

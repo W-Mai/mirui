@@ -1,3 +1,9 @@
+use mirui::prelude::*;
+use mirui::ui::icons::{ICON_CHECK, ICON_HEART, ICON_HOME, ICON_PLAY, ICON_STAR};
+use mirui::ui::widgets::{
+    Checkbox, Icon, ParagraphStyle, ProgressBar, Slider, Switch, TabBar, TabContent, Text,
+};
+
 const TAB_ITEM: StylePreset<Text> = style! {
     font_size: 12,
     text_color: ColorToken::OnSurface,
