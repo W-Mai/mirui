@@ -876,6 +876,8 @@ fn host_model_method_call_forwards_arguments() {
     }
 
     let src = r#"
+        use app::HostAudio;
+
         #[compose(export)]
         pub fn audio_panel(audio: model!(HostAudio)) {
             ui! {

@@ -7,6 +7,7 @@ mod const_eval;
 mod ecs;
 mod enchant;
 mod expr;
+mod model_scope;
 mod niche;
 mod types;
 
@@ -727,6 +728,9 @@ impl Lowerer {
 
         self.builder.set_capabilities(self.capabilities);
         let mrvm_bytes = self.builder.encode();
+
+        // Lowering reports what it cannot express before names are resolved.
+        model_scope::check_models(program)?;
 
         // Mandatory self-verification gate before returning bytecode!
         let limits = VerifyLimits {

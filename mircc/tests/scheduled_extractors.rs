@@ -541,6 +541,8 @@ fn module_handle_validates_host_model_capture_before_first_bind() {
 
     let module = compile(
         r#"
+        use app::HostAudio;
+
         #[system(export)]
         fn track(host: model!(HostAudio)) {
             host.set_gain(5);
