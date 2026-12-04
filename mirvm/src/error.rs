@@ -30,7 +30,7 @@ pub enum VerifyError {
     JumpOutOfBounds { fn_index: u16, pc: u32, target: u16 },
     StackOverflow { fn_index: u16, depth: u16 },
     StackUnderflow { fn_index: u16, pc: u32 },
-    LocalOutOfBounds { fn_index: u16, local: u8 },
+    LocalOutOfBounds { fn_index: u16, local: u16 },
     ConstOutOfBounds { fn_index: u16, index: u16 },
     FunctionOutOfBounds { fn_index: u16, target: u16 },
     ImportOutOfBounds { fn_index: u16, index: u16 },
@@ -191,7 +191,9 @@ pub enum VmError {
     ModuleNotFound,
     FunctionNotFound,
     ModelSlotNotFound,
-    ImportNotLinked { index: u16 },
+    ImportNotLinked {
+        index: u16,
+    },
     AmbiguousImport,
     OutOfFuel,
     StackOverflow,
@@ -201,16 +203,77 @@ pub enum VmError {
     ScratchBufferOverflow,
     DivisionByZero,
     TypeMismatch,
-    InvalidLocal { index: u8 },
-    InvalidField { index: u16 },
+    InvalidLocal {
+        index: u8,
+    },
+    InvalidField {
+        index: u16,
+    },
     InvalidProp(PropId),
     PropDispatch(PropDispatchError),
     InvalidEntity,
     PermissionDenied,
-    UnsupportedWidget { widget_id: u16 },
+    UnsupportedWidget {
+        widget_id: u16,
+    },
     AssetLoadFailed,
     ResourceLimitExceeded,
     Reentrancy,
+    /// The running callback or system was aborted; see [`TrapInfo`].
+    Trap(TrapInfo),
+}
+
+/// Where and why bytecode stopped. The callback or system that hit it is
+/// aborted and its staged commands are discarded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrapInfo {
+    pub code: TrapCode,
+    pub module: u32,
+    pub function: u16,
+    pub pc: u16,
+}
+
+/// Reason for a [`TrapInfo`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TrapCode {
+    /// `Op::Trap` with the code chosen by the compiler (`panic!`, failed
+    /// `assert!`, `unwrap` on `None`, `unreachable!`, ...).
+    User(u16),
+    /// Integer or `Fixed` division or remainder by zero.
+    DivideByZero,
+    /// Signed `MIN / -1` or `MIN % -1`.
+    Overflow,
+    /// Index out of bounds.
+    OutOfBounds { index: u32, len: u32 },
+    /// An operand slot does not hold the value the instruction needs.
+    BadOperand,
+    /// A reference points outside its region.
+    BadReference,
+    /// The module's string byte budget is exhausted.
+    StringBudget,
+    /// The value stack cannot hold the next frame.
+    StackExhausted,
+    /// A native call stopped.
+    Native(crate::native::Trap),
+}
+
+impl fmt::Display for TrapCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::User(code) => write!(f, "trap {code}"),
+            Self::DivideByZero => f.write_str("division by zero"),
+            Self::Overflow => f.write_str("arithmetic overflow"),
+            Self::OutOfBounds { index, len } => {
+                write!(f, "index {index} out of bounds for length {len}")
+            }
+            Self::BadOperand => f.write_str("operand slot has the wrong kind"),
+            Self::BadReference => f.write_str("reference out of range"),
+            Self::StringBudget => f.write_str("string byte budget exhausted"),
+            Self::StackExhausted => f.write_str("value stack exhausted"),
+            Self::Native(trap) => write!(f, "native call failed: {trap:?}"),
+        }
+    }
 }
 
 impl fmt::Display for VmError {
@@ -244,6 +307,11 @@ impl fmt::Display for VmError {
             Self::AssetLoadFailed => f.write_str("failed to mount bundled module asset"),
             Self::ResourceLimitExceeded => f.write_str("VM per-module resource limit exceeded"),
             Self::Reentrancy => f.write_str("re-entrant VmRuntime mutation is not allowed"),
+            Self::Trap(info) => write!(
+                f,
+                "{} in module {} fn {} at pc {}",
+                info.code, info.module, info.function, info.pc
+            ),
         }
     }
 }

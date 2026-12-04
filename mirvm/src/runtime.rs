@@ -2092,7 +2092,7 @@ impl VmRuntime {
                     return Err(VmError::FunctionNotFound);
                 };
                 if let Some(hdr) = new_view.get_function(fn_id)
-                    && usize::from(hdr.arity) > mount.args.len() + 1
+                    && usize::from(hdr.param_slots) > mount.args.len() + 1
                 {
                     return Err(VmError::TypeMismatch);
                 }

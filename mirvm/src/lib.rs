@@ -22,6 +22,7 @@ mod frames;
 pub mod linker;
 pub mod model;
 pub mod native;
+pub mod num;
 pub mod package;
 pub mod resources;
 pub mod runtime;
@@ -29,7 +30,7 @@ mod scheduled;
 mod style_class;
 pub mod val;
 
-pub use error::{VerifyError, VmError};
+pub use error::{TrapCode, TrapInfo, VerifyError, VmError};
 pub use format::{CapabilityMask, VerifyLimits, verify_module};
 pub use linker::{HostComposeBridge, HostFnBridge, HostModelBridge, ModuleRegistry};
 pub use model::ModelSlotId;

@@ -11,7 +11,15 @@ use mirx::module::{MODULE_FORMAT_MAJOR, MODULE_MAGIC};
 use crate::error::VerifyError;
 use crate::val::{Val, ValTag};
 
-pub const MRVM_FORMAT_MINOR: u16 = 0;
+/// Revision of the MRVM layout inside major [`MODULE_FORMAT_MAJOR`]. Modules
+/// with any other revision are rejected: revision 1 introduced slot-width
+/// function headers, typed numeric instructions, constant data, references
+/// and native calls.
+pub const MRVM_FORMAT_MINOR: u16 = 1;
+/// Byte length of one function header.
+pub const FUNCTION_HEADER_LEN: usize = 20;
+/// Byte length of one native import entry.
+pub const NATIVE_IMPORT_LEN: usize = 8;
 pub const MRVM_HEADER_LEN: usize = 24;
 pub const SECTION_ENTRY_LEN: usize = 12;
 pub const MAX_STACK_DEPTH: usize = 64;
@@ -58,6 +66,8 @@ pub struct VerifyLimits {
     pub max_text_capacity: u16,
     pub max_signal_slots_per_module: u16,
     pub max_string_slots_per_module: u16,
+    /// Largest `local_slots` a function header may declare.
+    pub max_local_slots: u16,
 }
 
 impl Default for VerifyLimits {
@@ -75,6 +85,7 @@ impl Default for VerifyLimits {
             max_text_capacity: 2048,
             max_signal_slots_per_module: 128,
             max_string_slots_per_module: 128,
+            max_local_slots: 1024,
         }
     }
 }
@@ -95,6 +106,10 @@ pub enum SectionKind {
     Components = 11,
     Systems = 12,
     ConstBlobs = 13,
+    /// Flash-resident constant slots, addressed by slot offset.
+    ConstData = 14,
+    /// Native callables this module links against, see [`NativeImport`].
+    NativeImports = 15,
 }
 
 impl SectionKind {
@@ -114,6 +129,8 @@ impl SectionKind {
             11 => Self::Components,
             12 => Self::Systems,
             13 => Self::ConstBlobs,
+            14 => Self::ConstData,
+            15 => Self::NativeImports,
             _ => return None,
         })
     }
@@ -246,6 +263,30 @@ pub enum Op {
     CanvasDraw = 125, // aux: 0=Clear, 1=FillRect, 2=FillRoundedRect, 3=StrokeRect, 4=FillCircle, 5=StrokeCircle, 6=Line, 7=Arc
     ThemeOp = 126,    // aux: 0=ResolveColor, 1=ReadThemeId, 2=SetThemeId, 3=SetTheme, 4=ThemeColor
     DocumentOp = 127, // aux: DocumentOpKind (pops args, receiver -> Val)
+    LoadSlots = 128,  // aux: count, imm: local slot offset -> count slots
+    StoreSlots = 129, // aux: count, imm: local slot offset; pops count slots
+    LocalRef = 130,   // imm: local slot offset -> Ref(Stack)
+    RefLoad = 131,    // aux: count, imm: slot offset; pops ref -> count slots
+    RefStore = 132,   // aux: count, imm: slot offset; pops count slots, then ref
+    ConstLoad = 133,  // aux: count, imm: const data offset -> count slots
+    ConstRef = 134,   // imm: const data offset -> Ref(Const)
+    IndexRef = 135,   // aux: element slots, imm: length; pops index, ref -> ref (traps)
+    IndexRefDyn = 136, // aux: element slots; pops index, length, ref -> ref (traps)
+    Arith = 137,      // aux: ArithOp << 4 | NumKind
+    Cmp = 138,        // aux: CmpOp << 4 | NumKind -> Bool
+    Unary = 139,      // aux: UnaryOp << 4 | NumKind
+    Cast = 140,       // aux: from NumKind << 4 | to NumKind
+    Switch = 141,     // imm: case count n; followed by n + 1 CaseTarget words (last = default)
+    CaseTarget = 142, // imm: target pc; only valid inside a Switch table
+    CallN = 143,      // imm: fn index; pops param_slots, pushes ret_slots
+    PushFn = 144,     // imm: fn index -> FnRef
+    CallIndirect = 145, // aux: param slots, imm: ret slots; pops args, then FnRef
+    Ret = 146,        // pops ret_slots and returns them
+    NativeCall = 147, // imm: native import index; pops param slots, pushes ret slots
+    Trap = 148,       // imm: trap code
+    DupSlots = 149,   // aux: count; duplicates the top count slots
+    PopSlots = 150,   // aux: count; discards the top count slots
+    ModelRef = 151,   // aux: model selector (as ModelLoadField), imm: field -> Ref(Model)
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
     MakeTransition = 86, // aux: kind, pops duration and spring bounce
     BitNot = 83,      // pops i32 or u32 -> !a
@@ -380,6 +421,30 @@ impl Op {
             125 => Some(Self::CanvasDraw),
             126 => Some(Self::ThemeOp),
             127 => Some(Self::DocumentOp),
+            128 => Some(Self::LoadSlots),
+            129 => Some(Self::StoreSlots),
+            130 => Some(Self::LocalRef),
+            131 => Some(Self::RefLoad),
+            132 => Some(Self::RefStore),
+            133 => Some(Self::ConstLoad),
+            134 => Some(Self::ConstRef),
+            135 => Some(Self::IndexRef),
+            136 => Some(Self::IndexRefDyn),
+            137 => Some(Self::Arith),
+            138 => Some(Self::Cmp),
+            139 => Some(Self::Unary),
+            140 => Some(Self::Cast),
+            141 => Some(Self::Switch),
+            142 => Some(Self::CaseTarget),
+            143 => Some(Self::CallN),
+            144 => Some(Self::PushFn),
+            145 => Some(Self::CallIndirect),
+            146 => Some(Self::Ret),
+            147 => Some(Self::NativeCall),
+            148 => Some(Self::Trap),
+            149 => Some(Self::DupSlots),
+            150 => Some(Self::PopSlots),
+            151 => Some(Self::ModelRef),
             95 => Some(Self::LocalCompLoadField),
             _ => None,
         }
@@ -467,17 +532,48 @@ impl FunctionFlags {
     pub const EVENT: Self = Self(1 << 2);
     pub const EFFECT: Self = Self(1 << 3);
     pub const LAYOUT: Self = Self(1 << 4);
+    /// Strings created by the function and not moved out are released when
+    /// it returns.
+    pub const SCOPED_STRINGS: Self = Self(1 << 8);
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FunctionHeader {
     pub name_str_idx: u16,
     pub flags: FunctionFlags,
-    pub arity: u8,
-    pub locals: u8,
-    pub max_stack: u8,
+    /// Slots of the parameters, copied into the first local slots.
+    pub param_slots: u16,
+    /// Slots returned to the caller.
+    pub ret_slots: u16,
+    /// Local slots including the parameters.
+    pub local_slots: u16,
+    /// Operand stack slots.
+    pub max_stack: u16,
     pub code_offset: u32,
     pub code_len: u32,
+}
+
+/// Slot widths of a function, see [`FunctionHeader`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FunctionSlots {
+    pub param_slots: u16,
+    pub ret_slots: u16,
+    pub local_slots: u16,
+    pub max_stack: u16,
+}
+
+/// A native callable the module links against: `(namespace, local_id)` is
+/// resolved to a thunk when the module is loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeImport {
+    pub namespace_str_idx: u16,
+    pub local_id: u16,
+    pub param_slots: u16,
+    pub ret_slots: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -983,6 +1079,8 @@ pub struct ModuleView<'a> {
     bundle_assets: &'a [u8],
     components: &'a [u8],
     systems: &'a [u8],
+    const_data: &'a [u8],
+    native_imports: &'a [u8],
 }
 
 /// The high bit of a component field's type tag represents `Option<scalar>`.
@@ -1198,22 +1296,52 @@ impl<'a> ModuleView<'a> {
             .ok()
     }
 
+    /// Number of slots in the constant data section.
+    pub fn const_data_len(self) -> u16 {
+        u16::try_from(self.const_data.len() / 8).unwrap_or(u16::MAX)
+    }
+
+    /// Read one constant data slot.
+    pub fn const_data_slot(self, offset: u32) -> Option<Val> {
+        let off = usize::try_from(offset).ok()?.checked_mul(8)?;
+        let slice = self.const_data.get(off..off.checked_add(8)?)?;
+        Some(Val::from_le_bytes(slice.try_into().ok()?))
+    }
+
+    pub fn native_import_count(self) -> u16 {
+        u16::try_from(self.native_imports.len() / NATIVE_IMPORT_LEN).unwrap_or(u16::MAX)
+    }
+
+    pub fn get_native_import(self, index: u16) -> Option<NativeImport> {
+        let off = usize::from(index).checked_mul(NATIVE_IMPORT_LEN)?;
+        let slice = self
+            .native_imports
+            .get(off..off.checked_add(NATIVE_IMPORT_LEN)?)?;
+        Some(NativeImport {
+            namespace_str_idx: read_u16(slice, 0)?,
+            local_id: read_u16(slice, 2)?,
+            param_slots: read_u16(slice, 4)?,
+            ret_slots: read_u16(slice, 6)?,
+        })
+    }
+
     pub fn function_count(self) -> u16 {
-        u16::try_from(self.functions.len() / 16).unwrap_or(u16::MAX)
+        u16::try_from(self.functions.len() / FUNCTION_HEADER_LEN).unwrap_or(u16::MAX)
     }
 
     pub fn get_function(self, index: u16) -> Option<FunctionHeader> {
-        let off = usize::from(index).checked_mul(16)?;
-        let end = off.checked_add(16)?;
+        let off = usize::from(index).checked_mul(FUNCTION_HEADER_LEN)?;
+        let end = off.checked_add(FUNCTION_HEADER_LEN)?;
         let slice = self.functions.get(off..end)?;
         Some(FunctionHeader {
             name_str_idx: read_u16(slice, 0)?,
             flags: FunctionFlags(read_u16(slice, 2)?),
-            arity: slice[4],
-            locals: slice[5],
-            max_stack: slice[6],
-            code_offset: read_u32(slice, 8)?,
-            code_len: read_u32(slice, 12)?,
+            param_slots: read_u16(slice, 4)?,
+            ret_slots: read_u16(slice, 6)?,
+            local_slots: read_u16(slice, 8)?,
+            max_stack: read_u16(slice, 10)?,
+            code_offset: read_u32(slice, 12)?,
+            code_len: read_u32(slice, 16)?,
         })
     }
 
@@ -1914,6 +2042,8 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let mut bundle_assets: &[u8] = &[];
     let mut components: &[u8] = &[];
     let mut systems: &[u8] = &[];
+    let mut const_data: &[u8] = &[];
+    let mut native_imports: &[u8] = &[];
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
@@ -1935,6 +2065,8 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             11 => components = slice,
             12 => systems = slice,
             13 => const_blobs = slice,
+            14 => const_data = slice,
+            15 => native_imports = slice,
             _ => {}
         }
     }
@@ -1958,6 +2090,8 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         bundle_assets,
         components,
         systems,
+        const_data,
+        native_imports,
     }
 }
 
@@ -2101,8 +2235,15 @@ fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
             | ValTag::U32
             | ValTag::Fixed
             | ValTag::Color
-            | ValTag::Enum,
+            | ValTag::Enum
+            | ValTag::F32
+            | ValTag::Word,
         ) => true,
+        Some(ValTag::FnRef) => val.data < u32::from(view.function_count()),
+        Some(ValTag::Ref) => matches!(
+            val.as_reference(),
+            Some((crate::val::RefRegion::Const, 0, offset)) if offset < u32::from(view.const_data_len())
+        ),
         Some(ValTag::Bool) => val.data <= 1,
         Some(ValTag::BuiltinColorToken) => crate::val::builtin_color_token(val.aux).is_ok(),
         Some(ValTag::CustomColorToken | ValTag::ConstStr) => view.get_str(val.flags).is_some(),
@@ -2142,7 +2283,183 @@ fn validate_document_default(view: ModuleView<'_>, val: Val, limits: &VerifyLimi
         })
 }
 
-fn op_stack_effect(inst: Inst) -> (u16, u16) {
+fn inst_count_of(hdr: FunctionHeader) -> usize {
+    usize::try_from(hdr.code_len / 4).unwrap_or(0)
+}
+
+struct SlotOpCtx<'v, 'a> {
+    view: ModuleView<'a>,
+    hdr: FunctionHeader,
+    fn_idx: u16,
+    pc: usize,
+    inst: Inst,
+    code: &'a [u8],
+    switch_table: &'v mut Vec<bool>,
+}
+
+/// Operand checks for the slot-model instructions.
+fn verify_slot_op(cx: SlotOpCtx<'_, '_>) -> Result<(), VerifyError> {
+    use crate::num::{ArithOp, CmpOp, NumKind, UnaryOp};
+    let SlotOpCtx {
+        view,
+        hdr,
+        fn_idx,
+        pc,
+        inst,
+        code,
+        switch_table,
+    } = cx;
+    let invalid = VerifyError::InvalidOpcode {
+        fn_index: fn_idx,
+        pc: pc as u32,
+        opcode: inst.op as u8,
+    };
+    let count = u16::from(inst.aux);
+    let local_range = |offset: u16, len: u16| {
+        if u32::from(offset) + u32::from(len) <= u32::from(hdr.local_slots) {
+            Ok(())
+        } else {
+            Err(VerifyError::LocalOutOfBounds {
+                fn_index: fn_idx,
+                local: offset.saturating_add(len),
+            })
+        }
+    };
+    let const_range = |offset: u16, len: u16| {
+        if u32::from(offset) + u32::from(len) <= u32::from(view.const_data_len()) {
+            Ok(())
+        } else {
+            Err(VerifyError::ConstOutOfBounds {
+                fn_index: fn_idx,
+                index: offset,
+            })
+        }
+    };
+    let kind = NumKind::from_u8(inst.aux & 0x0f);
+    let sub = inst.aux >> 4;
+    let ok = match inst.op {
+        Op::LoadSlots | Op::StoreSlots => return local_range(inst.imm, count),
+        Op::LocalRef => return local_range(inst.imm, 1),
+        Op::ConstLoad => return const_range(inst.imm, count),
+        Op::ConstRef => return const_range(inst.imm, 1),
+        Op::RefLoad | Op::RefStore | Op::DupSlots | Op::PopSlots => {
+            matches!(inst.op, Op::RefLoad | Op::RefStore) || inst.imm == 0
+        }
+        Op::IndexRef => inst.aux > 0,
+        Op::IndexRefDyn => inst.aux > 0 && inst.imm == 0,
+        Op::Arith => kind
+            .zip(ArithOp::from_u8(sub))
+            .is_some_and(|(k, op)| op.accepts(k)),
+        Op::Cmp => kind.is_some() && CmpOp::from_u8(sub).is_some(),
+        Op::Unary => kind
+            .zip(UnaryOp::from_u8(sub))
+            .is_some_and(|(k, op)| op.accepts(k)),
+        Op::Cast => kind.is_some() && NumKind::from_u8(sub).is_some(),
+        Op::Switch => {
+            let entries = usize::from(inst.imm) + 1;
+            let inst_count = code.len() / 4;
+            if pc + entries >= inst_count {
+                return Err(invalid);
+            }
+            for entry in 1..=entries {
+                let at = (pc + entry) * 4;
+                let target = u16::from_le_bytes([code[at + 2], code[at + 3]]);
+                if code[at] != Op::CaseTarget as u8 || code[at + 1] != 0 {
+                    return Err(invalid);
+                }
+                if usize::from(target) >= inst_count {
+                    return Err(VerifyError::JumpOutOfBounds {
+                        fn_index: fn_idx,
+                        pc: (pc + entry) as u32,
+                        target,
+                    });
+                }
+                switch_table[pc + entry] = true;
+            }
+            true
+        }
+        Op::CaseTarget => switch_table.get(pc).copied().unwrap_or(false),
+        Op::CallN | Op::PushFn => {
+            if inst.imm >= view.function_count() {
+                return Err(VerifyError::FunctionOutOfBounds {
+                    fn_index: fn_idx,
+                    target: inst.imm,
+                });
+            }
+            inst.aux == 0
+        }
+        Op::CallIndirect | Op::Trap => true,
+        Op::Ret => inst.aux == 0 && inst.imm == 0,
+        Op::ReturnVal => hdr.ret_slots == 1,
+        Op::NativeCall => {
+            if inst.imm >= view.native_import_count() {
+                return Err(VerifyError::ImportOutOfBounds {
+                    fn_index: fn_idx,
+                    index: inst.imm,
+                });
+            }
+            inst.aux == 0
+        }
+        Op::ModelRef => {
+            if inst.aux != 0xff && inst.aux >= 0x80 {
+                local_range(u16::from(inst.aux & 0x7f), 1)?;
+            } else if inst.aux != 0xff && u16::from(inst.aux) >= view.model_count() {
+                return Err(VerifyError::InvalidModelField {
+                    model_index: u16::from(inst.aux),
+                    field_index: inst.imm,
+                });
+            }
+            true
+        }
+        _ => true,
+    };
+    if ok { Ok(()) } else { Err(invalid) }
+}
+
+fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHeader) -> (u16, u16) {
+    use crate::num::{ArithOp, NumKind};
+    let count = u16::from(inst.aux);
+    let kind = NumKind::from_u8(inst.aux & 0x0f).map_or(0, NumKind::slots);
+    match inst.op {
+        Op::LoadSlots | Op::ConstLoad => (0, count),
+        Op::StoreSlots | Op::PopSlots => (count, 0),
+        Op::LocalRef | Op::ConstRef | Op::PushFn | Op::ModelRef => (0, 1),
+        Op::RefLoad => (1, count),
+        Op::RefStore => (1 + count, 0),
+        Op::DupSlots => (count, count * 2),
+        Op::IndexRef => (2, 1),
+        Op::IndexRefDyn => (3, 1),
+        Op::Arith => {
+            let rhs = match (
+                ArithOp::from_u8(inst.aux >> 4),
+                NumKind::from_u8(inst.aux & 0x0f),
+            ) {
+                (Some(op), Some(k)) => op.rhs_slots(k),
+                _ => 0,
+            };
+            (kind + rhs, kind)
+        }
+        Op::Cmp => (kind * 2, 1),
+        Op::Unary => (kind, kind),
+        Op::Cast => (
+            NumKind::from_u8(inst.aux >> 4).map_or(0, NumKind::slots),
+            kind,
+        ),
+        Op::Switch => (1, 0),
+        Op::CaseTarget | Op::Trap => (0, 0),
+        Op::CallN => view
+            .get_function(inst.imm)
+            .map_or((0, 0), |callee| (callee.param_slots, callee.ret_slots)),
+        Op::CallIndirect => (count + 1, inst.imm),
+        Op::Ret => (hdr.ret_slots, 0),
+        Op::NativeCall => view
+            .get_native_import(inst.imm)
+            .map_or((0, 0), |import| (import.param_slots, import.ret_slots)),
+        _ => legacy_stack_effect(inst),
+    }
+}
+
+fn legacy_stack_effect(inst: Inst) -> (u16, u16) {
     match inst.op {
         Op::Nop | Op::Jump | Op::Return | Op::ModelCommit | Op::PopAnimOverride => (0, 0),
         Op::QueryOpen | Op::EcsMissing => (0, 0),
@@ -2285,6 +2602,30 @@ fn op_stack_effect(inst: Inst) -> (u16, u16) {
         Op::MakeColorRgba => (4, 1),
         Op::Call | Op::CallImport | Op::FormatToScratch => (u16::from(inst.aux), 1),
         Op::HostModelCallMethod => (u16::from(inst.aux >> 5), 1),
+        Op::LoadSlots
+        | Op::StoreSlots
+        | Op::LocalRef
+        | Op::RefLoad
+        | Op::RefStore
+        | Op::ConstLoad
+        | Op::ConstRef
+        | Op::IndexRef
+        | Op::IndexRefDyn
+        | Op::Arith
+        | Op::Cmp
+        | Op::Unary
+        | Op::Cast
+        | Op::Switch
+        | Op::CaseTarget
+        | Op::CallN
+        | Op::PushFn
+        | Op::CallIndirect
+        | Op::Ret
+        | Op::NativeCall
+        | Op::Trap
+        | Op::DupSlots
+        | Op::PopSlots
+        | Op::ModelRef => (0, 0),
     }
 }
 
@@ -2305,7 +2646,7 @@ pub fn verify_module<'a>(
     }
     let major = read_u16(bytes, 4).ok_or(VerifyError::Truncated)?;
     let minor = read_u16(bytes, 6).ok_or(VerifyError::Truncated)?;
-    if major != MODULE_FORMAT_MAJOR {
+    if major != MODULE_FORMAT_MAJOR || minor != MRVM_FORMAT_MINOR {
         return Err(VerifyError::UnsupportedVersion { major, minor });
     }
     let abi_fingerprint = read_u64(bytes, 8).ok_or(VerifyError::Truncated)?;
@@ -2357,6 +2698,8 @@ pub fn verify_module<'a>(
     let mut bundle_assets: &'a [u8] = &[];
     let mut components: &'a [u8] = &[];
     let mut systems: &'a [u8] = &[];
+    let mut const_data: &'a [u8] = &[];
+    let mut native_imports: &'a [u8] = &[];
     let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
@@ -2400,6 +2743,8 @@ pub fn verify_module<'a>(
             11 => components = slice,
             12 => systems = slice,
             13 => const_blobs = slice,
+            14 => const_data = slice,
+            15 => native_imports = slice,
             _ => unreachable!(),
         }
     }
@@ -2411,7 +2756,9 @@ pub fn verify_module<'a>(
     if const_pool.len() % 8 != 0 || u16::try_from(const_pool.len() / 8).is_err() {
         return Err(VerifyError::InvalidSectionTable);
     }
-    if functions.len() % 16 != 0 || u16::try_from(functions.len() / 16).is_err() {
+    if functions.len() % FUNCTION_HEADER_LEN != 0
+        || u16::try_from(functions.len() / FUNCTION_HEADER_LEN).is_err()
+    {
         return Err(VerifyError::InvalidSectionTable);
     }
     if imports.len() % 16 != 0 || u16::try_from(imports.len() / 16).is_err() {
@@ -2421,6 +2768,14 @@ pub fn verify_module<'a>(
         return Err(VerifyError::InvalidSectionTable);
     }
     if bundle_assets.len() % 8 != 0 || u16::try_from(bundle_assets.len() / 8).is_err() {
+        return Err(VerifyError::InvalidSectionTable);
+    }
+    if const_data.len() % 8 != 0 || u16::try_from(const_data.len() / 8).is_err() {
+        return Err(VerifyError::InvalidSectionTable);
+    }
+    if native_imports.len() % NATIVE_IMPORT_LEN != 0
+        || u16::try_from(native_imports.len() / NATIVE_IMPORT_LEN).is_err()
+    {
         return Err(VerifyError::InvalidSectionTable);
     }
     if (!strings.is_empty() && strings.len() < 2)
@@ -2450,6 +2805,8 @@ pub fn verify_module<'a>(
         bundle_assets,
         components,
         systems,
+        const_data,
+        native_imports,
     };
 
     let mut required_caps = CapabilityMask::NONE;
@@ -2739,7 +3096,7 @@ pub fn verify_module<'a>(
         if view.get_str(desc.name_str_idx).is_none()
             || (desc.install && desc.timer)
             || desc.init_param_count > 4
-            || function.arity != desc.init_param_count
+            || function.param_slots != u16::from(desc.init_param_count)
             || desc.required_builtin_count > 8
             || desc.required_local_count > 8
             || (desc.timer
@@ -2821,6 +3178,7 @@ pub fn verify_module<'a>(
     }
 
     let mut stack_heights: Vec<Option<u16>> = Vec::new();
+    let mut switch_table: Vec<bool> = Vec::new();
     let mut override_depths: Vec<Option<u8>> = Vec::new();
     let mut cursor_masks: Vec<Option<u8>> = Vec::new();
     let mut worklist: Vec<(usize, u16)> = Vec::new();
@@ -2832,20 +3190,20 @@ pub fn verify_module<'a>(
                 string_index: hdr.name_str_idx,
             });
         }
-        if usize::from(hdr.max_stack) > usize::from(limits.max_stack)
-            || usize::from(hdr.max_stack) > MAX_STACK_DEPTH
-        {
+        if hdr.max_stack > limits.max_stack {
             return Err(VerifyError::StackOverflow {
                 fn_index: fn_idx,
-                depth: u16::from(hdr.max_stack),
+                depth: hdr.max_stack,
             });
         }
-        if usize::from(hdr.locals) > MAX_LOCALS || hdr.arity > hdr.locals {
+        if hdr.local_slots > limits.max_local_slots || hdr.param_slots > hdr.local_slots {
             return Err(VerifyError::LocalOutOfBounds {
                 fn_index: fn_idx,
-                local: hdr.locals.max(hdr.arity),
+                local: hdr.local_slots.max(hdr.param_slots),
             });
         }
+        switch_table.clear();
+        switch_table.resize(inst_count_of(hdr), false);
         if hdr.code_offset % 4 != 0 || hdr.code_len % 4 != 0 {
             return Err(VerifyError::UnalignedCode { fn_index: fn_idx });
         }
@@ -3114,10 +3472,10 @@ pub fn verify_module<'a>(
                     }
                 }
                 Op::LoadLocal | Op::StoreLocal => {
-                    if inst.aux >= hdr.locals {
+                    if u16::from(inst.aux) >= hdr.local_slots {
                         return Err(VerifyError::LocalOutOfBounds {
                             fn_index: fn_idx,
-                            local: inst.aux,
+                            local: u16::from(inst.aux),
                         });
                     }
                 }
@@ -3144,11 +3502,11 @@ pub fn verify_module<'a>(
                         });
                     }
                     if let Some(callee) = view.get_function(inst.imm)
-                        && inst.aux > callee.locals
+                        && (u16::from(inst.aux) > callee.local_slots || callee.ret_slots > 1)
                     {
                         return Err(VerifyError::LocalOutOfBounds {
                             fn_index: inst.imm,
-                            local: inst.aux,
+                            local: u16::from(inst.aux),
                         });
                     }
                 }
@@ -3195,10 +3553,10 @@ pub fn verify_module<'a>(
                     if inst.aux != 0xff {
                         if inst.aux >= 0x80 {
                             let local_idx = inst.aux & 0x7f;
-                            if local_idx >= hdr.locals {
+                            if u16::from(local_idx) >= hdr.local_slots {
                                 return Err(VerifyError::LocalOutOfBounds {
                                     fn_index: fn_idx,
-                                    local: local_idx,
+                                    local: u16::from(local_idx),
                                 });
                             }
                         } else {
@@ -3253,7 +3611,7 @@ pub fn verify_module<'a>(
                     if inst.aux >= if inst.op == Op::LoadEventField { 5 } else { 4 } {
                         return Err(VerifyError::LocalOutOfBounds {
                             fn_index: fn_idx,
-                            local: inst.aux,
+                            local: u16::from(inst.aux),
                         });
                     }
                 }
@@ -3261,7 +3619,7 @@ pub fn verify_module<'a>(
                     if inst.aux >= 8 {
                         return Err(VerifyError::LocalOutOfBounds {
                             fn_index: fn_idx,
-                            local: inst.aux,
+                            local: u16::from(inst.aux),
                         });
                     }
                 }
@@ -3279,22 +3637,28 @@ pub fn verify_module<'a>(
                             depth: u16::from(inst.aux),
                         });
                     }
-                    if inst.aux > 0 && usize::from(inst.aux) + 1 > usize::from(hdr.locals) {
+                    if inst.aux > 0 && usize::from(inst.aux) + 1 > usize::from(hdr.local_slots) {
                         return Err(VerifyError::LocalOutOfBounds {
                             fn_index: fn_idx,
-                            local: inst.aux,
+                            local: u16::from(inst.aux),
                         });
                     }
                 }
-                _ => {}
+                _ => verify_slot_op(SlotOpCtx {
+                    view,
+                    hdr,
+                    fn_idx,
+                    pc,
+                    inst,
+                    code: fn_code,
+                    switch_table: &mut switch_table,
+                })?,
             }
         }
 
         // Second pass: static control-flow stack-depth verification (no underflow or overflow).
         if inst_count > 0 {
-            let max_allowed = u16::from(hdr.max_stack)
-                .min(limits.max_stack)
-                .min(MAX_STACK_DEPTH as u16);
+            let max_allowed = hdr.max_stack.min(limits.max_stack);
             stack_heights.clear();
             stack_heights.resize(inst_count, None);
             override_depths.clear();
@@ -3316,7 +3680,14 @@ pub fn verify_module<'a>(
                     fn_code[off + 3],
                 ])
                 .expect("decoded in first pass");
-                let (pops, pushes) = op_stack_effect(inst);
+                if inst.op == Op::CaseTarget {
+                    return Err(VerifyError::InvalidOpcode {
+                        fn_index: fn_idx,
+                        pc: pc as u32,
+                        opcode: inst.op as u8,
+                    });
+                }
+                let (pops, pushes) = op_stack_effect(inst, view, hdr);
                 if depth < pops {
                     return Err(VerifyError::StackUnderflow {
                         fn_index: fn_idx,
@@ -3341,7 +3712,9 @@ pub fn verify_module<'a>(
                     }
                     Op::PopAnimOverride if scope_depth > 0 => scope_depth - 1,
                     Op::PushAnimOverride | Op::PopAnimOverride => return Err(bad_scope()),
-                    Op::Return | Op::ReturnVal if scope_depth > 0 => return Err(bad_scope()),
+                    Op::Return | Op::ReturnVal | Op::Ret if scope_depth > 0 => {
+                        return Err(bad_scope());
+                    }
                     _ => scope_depth,
                 };
                 let invalid_cursor = || VerifyError::InvalidOpcode {
@@ -3360,7 +3733,9 @@ pub fn verify_module<'a>(
                     | Op::QueryNext
                     | Op::QueryWith
                     | Op::QueryWithout => return Err(invalid_cursor()),
-                    Op::Return | Op::ReturnVal if mask != 0 => return Err(invalid_cursor()),
+                    Op::Return | Op::ReturnVal | Op::Ret if mask != 0 => {
+                        return Err(invalid_cursor());
+                    }
                     _ => mask,
                 };
                 let mut push_succ = |target: usize, d: u16| -> Result<(), VerifyError> {
@@ -3401,7 +3776,14 @@ pub fn verify_module<'a>(
                     Ok(())
                 };
                 match inst.op {
-                    Op::Return | Op::ReturnVal | Op::EcsMissing => {}
+                    Op::Return | Op::ReturnVal | Op::Ret | Op::Trap | Op::EcsMissing => {}
+                    Op::Switch => {
+                        for entry in 0..=usize::from(inst.imm) {
+                            let at = (pc + 1 + entry) * 4;
+                            let target = u16::from_le_bytes([fn_code[at + 2], fn_code[at + 3]]);
+                            push_succ(usize::from(target), next_depth)?;
+                        }
+                    }
                     Op::Jump => {
                         push_succ(usize::from(inst.imm), next_depth)?;
                     }
@@ -3480,7 +3862,7 @@ pub fn verify_module<'a>(
                         || (fn_idx != u16::MAX
                             && view
                                 .get_function(fn_idx)
-                                .is_none_or(|function| function.arity != 0))
+                                .is_none_or(|function| function.param_slots != 0))
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
@@ -3499,7 +3881,7 @@ pub fn verify_module<'a>(
                     if depth == 0
                         || !view
                             .get_function(fn_idx)
-                            .is_some_and(|function| function.arity == 0)
+                            .is_some_and(|function| function.param_slots == 0)
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
@@ -3518,12 +3900,12 @@ pub fn verify_module<'a>(
                             .and_then(|index| view.get_function(index))
                             .is_some_and(|function| {
                                 function.flags.0 & FunctionFlags::COMPOSE.0 != 0
-                                    && usize::from(function.arity) == count + 1
+                                    && usize::from(function.param_slots) == count + 1
                             })
                         || arg_fns[..count].iter().any(|&index| {
                             !view
                                 .get_function(index)
-                                .is_some_and(|function| function.arity == 0)
+                                .is_some_and(|function| function.param_slots == 0)
                         })
                     {
                         return Err(VerifyError::InvalidBlueprint);
@@ -3570,7 +3952,7 @@ pub fn verify_module<'a>(
                         || arg_idx >= 8
                         || [transition_fn, value_fn].into_iter().any(|idx| {
                             !view.get_function(idx).is_some_and(|function| {
-                                function.arity == 0
+                                function.param_slots == 0
                                     && function.flags.0 & FunctionFlags::EFFECT.0 != 0
                             })
                         })
@@ -3599,7 +3981,7 @@ pub fn verify_module<'a>(
                         || AnimSlot::from_u8(slot).is_none()
                         || !view
                             .get_function(fn_idx)
-                            .is_some_and(|function| function.arity == 0)
+                            .is_some_and(|function| function.param_slots == 0)
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
@@ -3660,7 +4042,7 @@ pub fn verify_module<'a>(
                 } => {
                     let arity_is_zero = |idx| {
                         view.get_function(idx)
-                            .is_some_and(|function| function.arity == 0)
+                            .is_some_and(|function| function.param_slots == 0)
                     };
                     if depth == 0
                         || !arity_is_zero(fn_idx)
@@ -3773,10 +4155,11 @@ pub fn verify_module<'a>(
                     arg_fns,
                 } => {
                     verify_enchant(depth, enchant_id, arg_count)?;
-                    if arg_fns[..usize::from(arg_count)]
-                        .iter()
-                        .any(|&idx| !view.get_function(idx).is_some_and(|fun| fun.arity == 0))
-                    {
+                    if arg_fns[..usize::from(arg_count)].iter().any(|&idx| {
+                        !view
+                            .get_function(idx)
+                            .is_some_and(|fun| fun.param_slots == 0)
+                    }) {
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
@@ -3791,7 +4174,7 @@ pub fn verify_module<'a>(
                         || (init_fn_idx != u16::MAX
                             && !view
                                 .get_function(init_fn_idx)
-                                .is_some_and(|fun| fun.arity == 1))
+                                .is_some_and(|fun| fun.param_slots == 1))
                     {
                         return Err(VerifyError::InvalidBlueprint);
                     }
@@ -3884,6 +4267,8 @@ pub struct ModuleBuilder {
     format_specs: Vec<Vec<FormatPart>>,
     blueprints: Vec<Vec<BlueprintOp>>,
     bundle_assets: Vec<BundleAssetEntry>,
+    const_data: Vec<Val>,
+    native_imports: Vec<NativeImport>,
 }
 
 impl Default for ModuleBuilder {
@@ -3903,6 +4288,8 @@ impl Default for ModuleBuilder {
             format_specs: Vec::new(),
             blueprints: Vec::new(),
             bundle_assets: Vec::new(),
+            const_data: Vec::new(),
+            native_imports: Vec::new(),
         }
     }
 }
@@ -4017,6 +4404,8 @@ impl ModuleBuilder {
         idx
     }
 
+    /// Add a function whose parameters and locals are one slot each and
+    /// which returns one slot.
     pub fn add_function(
         &mut self,
         name: &str,
@@ -4026,20 +4415,69 @@ impl ModuleBuilder {
         max_stack: u8,
         code: Vec<Inst>,
     ) -> u16 {
+        self.add_function_slots(
+            name,
+            flags,
+            FunctionSlots {
+                param_slots: u16::from(arity),
+                ret_slots: 1,
+                local_slots: u16::from(locals),
+                max_stack: u16::from(max_stack),
+            },
+            code,
+        )
+    }
+
+    /// Add a function with explicit slot widths.
+    pub fn add_function_slots(
+        &mut self,
+        name: &str,
+        flags: FunctionFlags,
+        slots: FunctionSlots,
+        code: Vec<Inst>,
+    ) -> u16 {
         let name_str_idx = self.add_str(name);
         let idx = self.functions.len() as u16;
         self.functions.push((
             FunctionHeader {
                 name_str_idx,
                 flags,
-                arity,
-                locals,
-                max_stack,
+                param_slots: slots.param_slots,
+                ret_slots: slots.ret_slots,
+                local_slots: slots.local_slots,
+                max_stack: slots.max_stack,
                 code_offset: 0,
                 code_len: (code.len() * 4) as u32,
             },
             code,
         ));
+        idx
+    }
+
+    /// Append slots to the constant data section; returns their slot offset.
+    pub fn add_const_data(&mut self, slots: &[Val]) -> u16 {
+        let offset = self.const_data.len() as u16;
+        self.const_data.extend_from_slice(slots);
+        offset
+    }
+
+    /// Declare a native callable `(namespace, local_id)`; returns the operand
+    /// of `Op::NativeCall`.
+    pub fn add_native_import(
+        &mut self,
+        namespace: &str,
+        local_id: u16,
+        param_slots: u16,
+        ret_slots: u16,
+    ) -> u16 {
+        let namespace_str_idx = self.add_str(namespace);
+        let idx = self.native_imports.len() as u16;
+        self.native_imports.push(NativeImport {
+            namespace_str_idx,
+            local_id,
+            param_slots,
+            ret_slots,
+        });
         idx
     }
 
@@ -4125,6 +4563,17 @@ impl ModuleBuilder {
         let bp_sec = self.encode_blueprints();
         let assets_sec = self.encode_bundle_assets();
         let components_sec = self.encode_components();
+        let mut const_data_sec = Vec::with_capacity(self.const_data.len() * 8);
+        for val in &self.const_data {
+            const_data_sec.extend_from_slice(&val.to_le_bytes());
+        }
+        let mut native_sec = Vec::with_capacity(self.native_imports.len() * NATIVE_IMPORT_LEN);
+        for import in &self.native_imports {
+            native_sec.extend_from_slice(&import.namespace_str_idx.to_le_bytes());
+            native_sec.extend_from_slice(&import.local_id.to_le_bytes());
+            native_sec.extend_from_slice(&import.param_slots.to_le_bytes());
+            native_sec.extend_from_slice(&import.ret_slots.to_le_bytes());
+        }
         let mut systems_sec = Vec::with_capacity(2 + self.systems.len() * SystemDesc::LEN);
         systems_sec.extend_from_slice(&(self.systems.len() as u16).to_le_bytes());
         for desc in &self.systems {
@@ -4145,6 +4594,8 @@ impl ModuleBuilder {
             (SectionKind::Components, &components_sec),
             (SectionKind::Systems, &systems_sec),
             (SectionKind::ConstBlobs, &self.const_blobs),
+            (SectionKind::ConstData, &const_data_sec),
+            (SectionKind::NativeImports, &native_sec),
         ];
 
         let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -4229,17 +4680,17 @@ impl ModuleBuilder {
     }
 
     fn encode_functions_and_code(&self) -> (Vec<u8>, Vec<u8>) {
-        let mut funcs = Vec::with_capacity(self.functions.len() * 16);
+        let mut funcs = Vec::with_capacity(self.functions.len() * FUNCTION_HEADER_LEN);
         let mut code = Vec::new();
         for (hdr, insts) in &self.functions {
             let offset = code.len() as u32;
             let len = (insts.len() * 4) as u32;
             funcs.extend_from_slice(&hdr.name_str_idx.to_le_bytes());
             funcs.extend_from_slice(&hdr.flags.0.to_le_bytes());
-            funcs.push(hdr.arity);
-            funcs.push(hdr.locals);
-            funcs.push(hdr.max_stack);
-            funcs.push(0);
+            funcs.extend_from_slice(&hdr.param_slots.to_le_bytes());
+            funcs.extend_from_slice(&hdr.ret_slots.to_le_bytes());
+            funcs.extend_from_slice(&hdr.local_slots.to_le_bytes());
+            funcs.extend_from_slice(&hdr.max_stack.to_le_bytes());
             funcs.extend_from_slice(&offset.to_le_bytes());
             funcs.extend_from_slice(&len.to_le_bytes());
             for inst in insts {
@@ -4696,6 +5147,8 @@ fn reencode_module_sections(
         (SectionKind::Components, view.components),
         (SectionKind::Systems, view.systems),
         (SectionKind::ConstBlobs, view.const_blobs),
+        (SectionKind::ConstData, view.const_data),
+        (SectionKind::NativeImports, view.native_imports),
     ];
 
     let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;

@@ -33,6 +33,14 @@ pub enum ValTag {
     None = 17,
     EnumPayload = 18,
     Transition = 19,
+    /// IEEE-754 binary32 bits.
+    F32 = 20,
+    /// One 32-bit half of a two-slot `i64` / `u64` / `f64` (low half first).
+    Word = 21,
+    /// Reference: `aux` = [`RefRegion`], `flags` = region key, `data` = slot offset.
+    Ref = 22,
+    /// Function pointer: `data` = function index in the owning module.
+    FnRef = 23,
 }
 
 impl ValTag {
@@ -58,6 +66,37 @@ impl ValTag {
             17 => Some(Self::None),
             18 => Some(Self::EnumPayload),
             19 => Some(Self::Transition),
+            20 => Some(Self::F32),
+            21 => Some(Self::Word),
+            22 => Some(Self::Ref),
+            23 => Some(Self::FnRef),
+            _ => None,
+        }
+    }
+}
+
+/// Storage a [`ValTag::Ref`] points into.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RefRegion {
+    /// Absolute slot index in the runtime value stack (a local of the current
+    /// or of a calling frame).
+    Stack = 0,
+    /// Slot offset in the module's constant data section (read-only).
+    Const = 1,
+    /// Field index of a model slot; `flags` holds the module-local model index.
+    Model = 2,
+    /// Reserved for module heap objects.
+    Heap = 3,
+}
+
+impl RefRegion {
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Stack),
+            1 => Some(Self::Const),
+            2 => Some(Self::Model),
+            3 => Some(Self::Heap),
             _ => None,
         }
     }
@@ -356,6 +395,62 @@ impl Val {
     pub fn as_signal_slot(self) -> Result<u32, VmError> {
         if self.tag == ValTag::Handle as u8 && self.aux == HandleKind::Signal as u8 {
             Ok(self.data)
+        } else {
+            Err(VmError::TypeMismatch)
+        }
+    }
+
+    pub const fn f32(value: f32) -> Self {
+        Self {
+            tag: ValTag::F32 as u8,
+            aux: 0,
+            flags: 0,
+            data: value.to_bits(),
+        }
+    }
+
+    /// One half of a two-slot 64-bit value.
+    pub const fn word(bits: u32) -> Self {
+        Self {
+            tag: ValTag::Word as u8,
+            aux: 0,
+            flags: 0,
+            data: bits,
+        }
+    }
+
+    pub const fn reference(region: RefRegion, key: u16, offset: u32) -> Self {
+        Self {
+            tag: ValTag::Ref as u8,
+            aux: region as u8,
+            flags: key,
+            data: offset,
+        }
+    }
+
+    /// Decode a reference into `(region, key, offset)`.
+    pub const fn as_reference(self) -> Option<(RefRegion, u16, u32)> {
+        if self.tag != ValTag::Ref as u8 {
+            return None;
+        }
+        match RefRegion::from_u8(self.aux) {
+            Some(region) => Some((region, self.flags, self.data)),
+            None => None,
+        }
+    }
+
+    pub const fn fn_ref(fn_idx: u16) -> Self {
+        Self {
+            tag: ValTag::FnRef as u8,
+            aux: 0,
+            flags: 0,
+            data: fn_idx as u32,
+        }
+    }
+
+    pub const fn as_f32(self) -> Result<f32, VmError> {
+        if self.tag == ValTag::F32 as u8 {
+            Ok(f32::from_bits(self.data))
         } else {
             Err(VmError::TypeMismatch)
         }

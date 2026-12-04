@@ -1368,7 +1368,7 @@ fn exec_function_inner(
                 let fwd_count = if inst.aux > 0 {
                     usize::from(inst.aux).min(8)
                 } else {
-                    usize::from(hdr.arity).saturating_sub(1).min(8)
+                    usize::from(hdr.param_slots).saturating_sub(1).min(8)
                 };
                 for (i, slot) in compose_args.iter_mut().take(fwd_count).enumerate() {
                     *slot = frame.locals[1 + i];
@@ -1560,6 +1560,30 @@ fn exec_function_inner(
                     _ => return Err(VmError::TypeMismatch),
                 }
             }
+            Op::LoadSlots
+            | Op::StoreSlots
+            | Op::LocalRef
+            | Op::RefLoad
+            | Op::RefStore
+            | Op::ConstLoad
+            | Op::ConstRef
+            | Op::IndexRef
+            | Op::IndexRefDyn
+            | Op::Arith
+            | Op::Cmp
+            | Op::Unary
+            | Op::Cast
+            | Op::Switch
+            | Op::CaseTarget
+            | Op::CallN
+            | Op::PushFn
+            | Op::CallIndirect
+            | Op::Ret
+            | Op::NativeCall
+            | Op::Trap
+            | Op::DupSlots
+            | Op::PopSlots
+            | Op::ModelRef => return Err(VmError::TypeMismatch),
             Op::BitNot => {
                 let v = frame.pop()?;
                 match v.tag_enum() {
