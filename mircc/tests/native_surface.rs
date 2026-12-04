@@ -196,6 +196,17 @@ fn dynamic_only_spellings_report_their_position() {
         sources.push(format!("{item}\n{}", panel("    ui! { View () }")));
     }
 
+    for item in [
+        "#[compose] pub struct S;",
+        "#[compose] pub mod m {}",
+        "#[system] pub struct S;",
+        "#[timer(every = 16)] impl Host {}",
+        "#[model] fn helper() {}",
+        "#[component] fn helper() {}",
+    ] {
+        sources.push(format!("{item}\n{}", panel("    ui! { View () }")));
+    }
+
     let query = |body: &str| {
         format!(
             "#[system] fn bad(q: query!(Entity, mut Style), e: res!(FocusState)) {{ {body} }}\n{}",

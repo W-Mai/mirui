@@ -233,6 +233,46 @@ fn attr_is(attr: &Attribute, expected: &str) -> bool {
         .is_some_and(|seg| seg.ident == expected)
 }
 
+/// Reject a declaration attribute on an item kind its native macro does not
+/// accept, instead of dropping the item.
+fn check_declaration_target(item: &Item) -> syn::Result<()> {
+    let attrs = match item {
+        Item::Const(item) => &item.attrs,
+        Item::Enum(item) => &item.attrs,
+        Item::Fn(item) => &item.attrs,
+        Item::Impl(item) => &item.attrs,
+        Item::Mod(item) => &item.attrs,
+        Item::Static(item) => &item.attrs,
+        Item::Struct(item) => &item.attrs,
+        Item::Trait(item) => &item.attrs,
+        Item::Type(item) => &item.attrs,
+        Item::Union(item) => &item.attrs,
+        Item::Use(item) => &item.attrs,
+        _ => return Ok(()),
+    };
+    for attr in attrs {
+        let Some(name) = attr.path().segments.last().map(|seg| seg.ident.to_string()) else {
+            continue;
+        };
+        let target = match name.as_str() {
+            "compose" | "system" | "timer" | "event" | "install" | "animate" => {
+                (!matches!(item, Item::Fn(_))).then_some("a function")
+            }
+            "model" => (!matches!(item, Item::Struct(_) | Item::Impl(_)))
+                .then_some("a struct or an impl block"),
+            "component" => (!matches!(item, Item::Struct(_))).then_some("a struct"),
+            _ => None,
+        };
+        if let Some(target) = target {
+            return Err(syn::Error::new_spanned(
+                attr,
+                format!("`#[{name}]` applies to {target}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_model_methods(item: &syn::ItemImpl) -> syn::Result<()> {
     model_impl_target(item)?;
     for member in &item.items {
@@ -251,6 +291,7 @@ pub fn parse_module_str(source: &str) -> syn::Result<ModuleIr> {
 pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
     let mut module = ModuleIr::default();
     for item in items {
+        check_declaration_target(item)?;
         match item {
             Item::Use(item_use) => module.uses.push(item_use.clone()),
             Item::Const(item_const) => module.consts.push(item_const.clone()),
