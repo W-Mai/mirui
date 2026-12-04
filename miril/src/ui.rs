@@ -28,11 +28,14 @@ pub enum UiWidgetKind {
 }
 
 pub fn classify_widget_name(name: &Ident) -> UiWidgetKind {
-    let s = name.to_string();
+    widget_kind(&name.to_string())
+}
+
+pub(crate) fn widget_kind(s: &str) -> UiWidgetKind {
     let first = s.chars().next().unwrap_or('_');
     if first.is_ascii_lowercase() {
         UiWidgetKind::IllegalLowercase
-    } else if is_reserved_layout_name(&s) {
+    } else if is_reserved_layout_name(s) {
         UiWidgetKind::Layout
     } else {
         UiWidgetKind::Component

@@ -8,14 +8,14 @@ use mirui_schema::prop::{PropDescriptor, reactive_prop, responsive_prop};
 use mirui_schema::style::{StyleFieldId, StyleFieldSpec, StyleTarget, fields_by_name};
 use mirui_schema::text::ParagraphKey;
 use mirui_schema::widget::{
-    DefaultDirection, WidgetDescriptor, WidgetKind, is_component_style_field,
-    is_reserved_layout_name, widget_by_name,
+    DefaultDirection, WidgetDescriptor, WidgetKind, is_component_style_field, widget_by_name,
 };
 use proc_macro2::Span;
 use syn::Expr;
 use xrune::ds_node::ds_attr::DsAttr;
 
 use crate::layout::{LayoutValue, is_layout_placeholder};
+use crate::ui::{UiWidgetKind, widget_kind};
 use crate::ui_rules::{AttributeRules, is_capacity_attr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -473,8 +473,7 @@ fn classify<'a>(
     binding: Binding,
     span: Span,
 ) -> syn::Result<Class<'a>> {
-    let component = !widget.starts_with(|first: char| first.is_ascii_lowercase())
-        && !is_reserved_layout_name(widget);
+    let component = widget_kind(widget) == UiWidgetKind::Component;
     let shows_text = desc.is_some_and(|desc| desc.default_paragraph().is_some());
     let property = |name: &str| reactive_prop(widget, name).expect("built-in property");
 
