@@ -138,10 +138,7 @@ const LIFECYCLE: &str = r#"
     }
 
     #[timer(every = 1, export)]
-    fn timer(c: model!(Count), amount: i32, q: query!(mut Spin), e: entity!()) {
-        for mut row in q.iter_mut() {
-            row.speed += Fixed::ONE;
-        }
+    fn timer(c: model!(Count), amount: i32, e: entity!()) {
         let timer_entity = e; c.add(amount);
     }
 "#;
@@ -381,12 +378,22 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
                 let impossible = 1 / 0;
             }
         }
-        #[timer(every = 1, export)]
-        fn repeat(q: query!(Entity, mut Spin), c: commands!()) {
+        #[system(export)]
+        fn bump(q: query!(Entity, mut Spin), c: commands!()) {
             for (e, mut row) in q.iter_mut() {
                 row.speed += Fixed::ONE;
                 c.insert(e, Mark);
             }
+        }
+        #[model(export)]
+        struct Beat { n: i32 }
+        #[model]
+        impl Beat {
+            fn tick(&mut self) { self.n += 1; }
+        }
+        #[timer(every = 1, export)]
+        fn repeat(beat: model!(Beat)) {
+            beat.tick();
         }
     "#,
     );
@@ -399,6 +406,7 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
     let id = hud.id();
     app.compose(root, hud.mount("panel"));
     app.add_system(hud.system("update").unwrap());
+    app.add_system(hud.system("bump").unwrap());
     let mut idle_scheduler = mirui::ecs::SystemScheduler::new();
     idle_scheduler.add(hud.system("idle").unwrap());
     app.add_system(mirui::core::timer::timer_system::system());
@@ -427,7 +435,7 @@ fn warmed_active_system_and_timer_and_idle_system_allocate_nothing() {
     let spin = app.world.get::<VmLocalComponents>(active).unwrap();
     assert_eq!(
         spin.get(id, 0).unwrap().fields.as_slice(),
-        &[Val::fixed(Fixed::from_int(48))]
+        &[Val::fixed(Fixed::from_int(49))]
     );
     assert_eq!(
         tracking_allocator::tracked_allocations(|| {

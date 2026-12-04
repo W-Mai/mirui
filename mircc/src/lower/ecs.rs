@@ -1402,6 +1402,7 @@ impl super::Lowerer {
             EcsFnContext::Animation(id) => Some(id),
             _ => None,
         };
+        let scheduled = matches!(context, EcsFnContext::Scheduled);
         if let EcsFnContext::Install(setup) = context {
             fc.ecs.setup = Some(setup);
         }
@@ -1455,6 +1456,31 @@ impl super::Lowerer {
                 )
             {
                 continue;
+            }
+            if scheduled {
+                let allowed = match param.kind {
+                    // Plain values are captured at installation.
+                    ComposeParamKind::ModelRead(_)
+                    | ComposeParamKind::Plain(_)
+                    | ComposeParamKind::Commands => true,
+                    ComposeParamKind::Entity => desc.timer,
+                    ComposeParamKind::Query(_)
+                    | ComposeParamKind::ResourceRead(_)
+                    | ComposeParamKind::ResourceOptional(_)
+                    | ComposeParamKind::ResourceMut(_) => !desc.timer,
+                    _ => false,
+                };
+                if !allowed {
+                    return Err(invalid(if desc.timer {
+                        format!(
+                            "#[timer] accepts only model!(), entity!(), and commands!() parameters; `{pname}` is not one"
+                        )
+                    } else {
+                        format!(
+                            "#[system] accepts only model!(), res!(), query!(), and commands!() parameters; `{pname}` is not one"
+                        )
+                    }));
+                }
             }
             if fc.bind_ecs_role(pname.clone(), &param.kind)? {
                 if desc.install
