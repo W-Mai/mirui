@@ -212,25 +212,10 @@ impl IntoVal for ColorToken {
     /// an 8-byte `Val`; it falls back to mirui's missing-token magenta literal.
     #[inline]
     fn into_val(self) -> Val {
-        match self {
-            ColorToken::Primary => Val::builtin_color_token(ColorTokenId::Primary),
-            ColorToken::OnPrimary => Val::builtin_color_token(ColorTokenId::OnPrimary),
-            ColorToken::Secondary => Val::builtin_color_token(ColorTokenId::Secondary),
-            ColorToken::OnSecondary => Val::builtin_color_token(ColorTokenId::OnSecondary),
-            ColorToken::Tertiary => Val::builtin_color_token(ColorTokenId::Tertiary),
-            ColorToken::OnTertiary => Val::builtin_color_token(ColorTokenId::OnTertiary),
-            ColorToken::Surface => Val::builtin_color_token(ColorTokenId::Surface),
-            ColorToken::OnSurface => Val::builtin_color_token(ColorTokenId::OnSurface),
-            ColorToken::SurfaceVariant => Val::builtin_color_token(ColorTokenId::SurfaceVariant),
-            ColorToken::OnSurfaceVariant => {
-                Val::builtin_color_token(ColorTokenId::OnSurfaceVariant)
-            }
-            ColorToken::Success => Val::builtin_color_token(ColorTokenId::Success),
-            ColorToken::Error => Val::builtin_color_token(ColorTokenId::Error),
-            ColorToken::Outline => Val::builtin_color_token(ColorTokenId::Outline),
-            ColorToken::Shadow => Val::builtin_color_token(ColorTokenId::Shadow),
-            ColorToken::Custom(_) => Val::color(Color::rgb(255, 0, 255)),
-        }
+        ColorTokenId::try_from(self).map_or_else(
+            |_| Val::color(Color::rgb(255, 0, 255)),
+            Val::builtin_color_token,
+        )
     }
 }
 
@@ -828,7 +813,7 @@ impl Val {
         match self.tag_enum() {
             Some(ValTag::Color) => Ok(ThemedColor::Raw(self.as_color()?)),
             Some(ValTag::BuiltinColorToken) => {
-                Ok(ThemedColor::Token(builtin_token_from_u8(self.aux)?))
+                Ok(ThemedColor::Token(builtin_color_token(self.aux)?))
             }
             Some(ValTag::CustomColorToken) => {
                 let name = resolve_str(self.flags).ok_or(VmError::TypeMismatch)?;
@@ -876,24 +861,22 @@ impl Val {
     }
 }
 
-pub const fn builtin_token_from_u8(raw: u8) -> Result<ColorToken, VmError> {
-    match raw {
-        0 => Ok(ColorToken::Surface),
-        1 => Ok(ColorToken::SurfaceVariant),
-        2 => Ok(ColorToken::OnSurface),
-        3 => Ok(ColorToken::OnSurfaceVariant),
-        4 => Ok(ColorToken::Primary),
-        5 => Ok(ColorToken::OnPrimary),
-        6 => Ok(ColorToken::Secondary),
-        7 => Ok(ColorToken::OnSecondary),
-        8 => Ok(ColorToken::Tertiary),
-        9 => Ok(ColorToken::OnTertiary),
-        10 => Ok(ColorToken::Success),
-        11 => Ok(ColorToken::Error),
-        12 => Ok(ColorToken::Outline),
-        13 => Ok(ColorToken::Shadow),
-        _ => Err(VmError::TypeMismatch),
-    }
+pub(crate) fn builtin_color_token(raw: u8) -> Result<ColorToken, VmError> {
+    ColorTokenId::from_u16(raw.into())
+        .map(ColorToken::from)
+        .ok_or(VmError::TypeMismatch)
+}
+
+/// Decodes a wire code into the native enum mirroring the schema table `W`.
+pub(crate) fn decode_wire<W, T: From<W>>(
+    raw: u32,
+    from_u8: fn(u8) -> Option<W>,
+) -> Result<T, VmError> {
+    u8::try_from(raw)
+        .ok()
+        .and_then(from_u8)
+        .map(T::from)
+        .ok_or(VmError::TypeMismatch)
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -24,6 +24,7 @@ pub mod render;
 pub mod state;
 pub mod style;
 pub mod system;
+pub mod text;
 pub mod widget;
 mod wire;
 
@@ -57,7 +58,8 @@ const fn fnv_str(mut hash: u64, value: &str) -> u64 {
 /// Deterministic 64-bit ABI fingerprint computed over all built-in schema tables.
 ///
 /// Any change to built-in numeric IDs, widget descriptors, style fields, property
-/// descriptors, event IDs, easing curves, colour tokens, or ECS descriptors changes this fingerprint,
+/// descriptors, event IDs, easing curves, colour tokens, wire enums, icon names, property
+/// string forms, or ECS descriptors changes this fingerprint,
 /// allowing `mirvm` to reject mismatched bytecode modules before execution.
 pub const fn schema_abi_fingerprint() -> u64 {
     let mut hash = fnv_u16(FNV_OFFSET_BASIS, SCHEMA_ABI_VERSION);
@@ -207,7 +209,78 @@ pub const fn schema_abi_fingerprint() -> u64 {
         i += 1;
     }
 
+    hash = hash_wire_enums(hash);
+
     hash_ecs(hash, ecs::BUILTIN_ECS_COMPS, ecs::BUILTIN_ECS_RESOURCES)
+}
+
+const fn hash_names(mut hash: u64, label: &str, names: &[&str]) -> u64 {
+    hash = fnv_str(hash, label);
+    hash = fnv_u16(hash, names.len() as u16);
+    let mut i = 0;
+    while i < names.len() {
+        hash = fnv_str(hash, names[i]);
+        i += 1;
+    }
+    hash
+}
+
+/// Enums whose discriminants or string spellings appear in compiled modules.
+const fn hash_wire_enums(mut hash: u64) -> u64 {
+    macro_rules! names {
+        ($($ty:path),+ $(,)?) => {
+            $(hash = hash_names(hash, stringify!($ty), <$ty>::NAMES);)+
+        };
+    }
+    macro_rules! tokens {
+        ($($ty:path),+ $(,)?) => {
+            $(
+                hash = hash_names(hash, stringify!($ty), <$ty>::NAMES);
+                hash = hash_names(hash, "TOKENS", <$ty>::TOKENS);
+            )+
+        };
+    }
+    names!(
+        anim::PlayMode,
+        input::PointerFocus,
+        input::TouchAction,
+        input::ScrollAxis,
+        key::PhysicalKey,
+        layout::FlexDirection,
+        layout::FlexWrap,
+        layout::JustifyContent,
+        layout::AlignItems,
+        layout::Position,
+        state::UserState,
+        state::InteractionState,
+        state::MotionPolicy,
+        state::ScrollEndReason,
+        state::PressCancelReason,
+        system::SystemSlot,
+    );
+    tokens!(
+        font::BuiltinFontToken,
+        render::CompositeMode,
+        text::ParagraphBase,
+        text::ParagraphKey,
+        text::TextWrap,
+        text::TextAlign,
+        text::TextVerticalAlign,
+        text::TextOverflow,
+        text::TextDirection,
+        text::PageTransitionKind,
+        text::PageDirection,
+    );
+    let mut i = 0;
+    hash = fnv_str(hash, "ICONS");
+    hash = fnv_u16(hash, icon::IconId::ALL.len() as u16);
+    while i < icon::IconId::ALL.len() {
+        let id = icon::IconId::ALL[i];
+        hash = fnv_str(hash, id.const_name());
+        hash = fnv_str(hash, id.short_name());
+        i += 1;
+    }
+    hash
 }
 
 const fn hash_ecs(

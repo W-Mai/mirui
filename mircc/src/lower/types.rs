@@ -7,7 +7,8 @@ use miril::style::StyleIr;
 use miril::ui::UiNodeIr;
 use mirui::types::{Color, Fixed};
 use mirui_schema::color::ColorTokenId;
-use mirui_schema::prop::{PropId, PropValueKind};
+use mirui_schema::font::BuiltinFontToken;
+use mirui_schema::prop::{BUILTIN_PROPS, PropId, PropValueKind};
 use mirvm::format::{FormatPart, ModuleBuilder};
 use mirvm::val::Val;
 use syn::{Expr, ExprLit, Lit, ReturnType, Stmt, Type};
@@ -210,63 +211,7 @@ pub(super) fn default_val_for_ty(ty: ExprTy) -> Val {
 }
 
 pub(super) fn expected_ty_for_prop(prop: PropId) -> ExprTy {
-    match prop {
-        PropId::Width
-        | PropId::Height
-        | PropId::MinWidth
-        | PropId::MinHeight
-        | PropId::MaxWidth
-        | PropId::MaxHeight
-        | PropId::Left
-        | PropId::Top
-        | PropId::RowGap
-        | PropId::ColumnGap => ExprTy::Dimension,
-        PropId::BorderWidth
-        | PropId::BorderRadius
-        | PropId::TranslateX
-        | PropId::TranslateY
-        | PropId::ScaleX
-        | PropId::ScaleY
-        | PropId::RotateDeg
-        | PropId::SliderValue
-        | PropId::SliderMin
-        | PropId::SliderMax
-        | PropId::TabBarIndicatorHeight
-        | PropId::ProgressValue
-        | PropId::LazyListExtent => ExprTy::Fixed,
-        PropId::SwitchOn | PropId::CheckboxChecked | PropId::Visible => ExprTy::Bool,
-        PropId::Direction
-        | PropId::Opacity
-        | PropId::LazyListItems
-        | PropId::FontSize
-        | PropId::Page
-        | PropId::MirrorFade
-        | PropId::TabBarCount
-        | PropId::TabBarSelected
-        | PropId::ImageCompositeMode => ExprTy::U32,
-        PropId::BackgroundColor
-        | PropId::BorderColor
-        | PropId::TextColor
-        | PropId::ButtonNormalColor
-        | PropId::ButtonPressedColor
-        | PropId::TabBarIndicatorColor
-        | PropId::SliderTrackColor
-        | PropId::SliderFillColor
-        | PropId::SliderThumbColor
-        | PropId::CheckboxUncheckedColor
-        | PropId::CheckboxCheckedColor
-        | PropId::SwitchOffColor
-        | PropId::SwitchOnColor => ExprTy::Color,
-        PropId::TextContent
-        | PropId::ImageSource
-        | PropId::Class
-        | PropId::FontFamily
-        | PropId::Paragraph
-        | PropId::PageTransition
-        | PropId::MirrorSource
-        | PropId::IconPath => ExprTy::Str,
-        _ => ExprTy::Unknown,
-    }
+    expected_ty_for_value_kind(BUILTIN_PROPS[prop as usize].value_kind)
 }
 
 pub(super) fn parse_format_spec_flags(fmt_part: &str) -> Result<(u8, u8), CompileError> {
@@ -336,7 +281,10 @@ pub(super) fn parse_format_spec_flags(fmt_part: &str) -> Result<(u8, u8), Compil
 pub(super) fn expected_ty_for_value_kind(kind: PropValueKind) -> ExprTy {
     match kind {
         PropValueKind::Bool => ExprTy::Bool,
-        PropValueKind::U16 | PropValueKind::U32 | PropValueKind::U64 => ExprTy::U32,
+        PropValueKind::U16
+        | PropValueKind::U32
+        | PropValueKind::U64
+        | PropValueKind::FlexDirection => ExprTy::U32,
         PropValueKind::Fixed => ExprTy::Fixed,
         PropValueKind::ThemedColor | PropValueKind::OptionalThemedColor => ExprTy::Color,
         PropValueKind::Dimension => ExprTy::Dimension,
@@ -389,12 +337,8 @@ pub(super) fn extract_font_token_name(expr: &Expr) -> Option<String> {
     let e = unwrap_expr_wrappers(expr);
     if let Expr::Path(p) = e {
         let name = path_to_string(&p.path);
-        return match name.as_str() {
-            "FontToken::Default" | "Default" => Some("default".into()),
-            "FontToken::Heading" | "Heading" => Some("heading".into()),
-            "FontToken::Mono" | "Mono" => Some("mono".into()),
-            _ => None,
-        };
+        let variant = name.strip_prefix("FontToken::").unwrap_or(&name);
+        return BuiltinFontToken::from_name(variant).map(|font| font.token().into());
     }
     if let Expr::Call(call) = e
         && let Expr::Path(p) = call.func.as_ref()
@@ -412,32 +356,7 @@ pub(super) fn extract_font_token_name(expr: &Expr) -> Option<String> {
 }
 
 pub(super) fn coerce_const_for_prop(prop: PropId, val: Val) -> Val {
-    match prop {
-        PropId::BorderWidth
-        | PropId::BorderRadius
-        | PropId::TranslateX
-        | PropId::TranslateY
-        | PropId::ScaleX
-        | PropId::ScaleY
-        | PropId::RotateDeg
-        | PropId::SliderValue
-        | PropId::ProgressValue
-        | PropId::LazyListExtent => {
-            if let Ok(i) = val.as_i32() {
-                Val::fixed(Fixed::from_int(i))
-            } else {
-                val
-            }
-        }
-        PropId::LazyListItems | PropId::FontSize => {
-            if let Ok(i) = val.as_i32() {
-                Val::u32(i.max(0) as u32)
-            } else {
-                val
-            }
-        }
-        _ => val,
-    }
+    coerce_const_for_value_kind(BUILTIN_PROPS[prop as usize].value_kind, val)
 }
 
 pub(super) fn host_field_slot_hint(name: &str) -> u16 {

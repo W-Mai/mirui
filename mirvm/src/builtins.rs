@@ -23,8 +23,7 @@ use mirui::input::event::input::Key;
 use mirui::input::event::lifecycle::{Quit, Resumed, Started, Suspended};
 use mirui::input::event::press::{PressCancelled, Pressed, Released};
 use mirui::input::event::scroll::{
-    ScrollAxis, ScrollChanged, ScrollConfig, ScrollEndReason, ScrollEnded, ScrollOffset,
-    ScrollStarted, TouchAction,
+    ScrollChanged, ScrollConfig, ScrollEnded, ScrollOffset, ScrollStarted, TouchAction,
 };
 use mirui::types::{Fixed, Point};
 use mirui::ui::dirty::Dirty;
@@ -49,6 +48,8 @@ use mirui::ui::{
 
 use mirui_schema::enchant::EnchantId;
 use mirui_schema::event::EventId;
+use mirui_schema::input as wire;
+use mirui_schema::state as wire_state;
 use mirui_schema::widget::{WidgetId, widget_by_id};
 
 use crate::ecs_bridge::{byte, transition};
@@ -57,7 +58,7 @@ use crate::exec::ExecContext;
 use crate::format::ModuleView;
 use crate::linker::{EventBindTarget, ModuleRegistry, spawn_widget_entity};
 use crate::runtime::{VmRuntime, install_pending_effects, record_app_listener};
-use crate::val::{ScratchBuf, Val};
+use crate::val::{ScratchBuf, Val, decode_wire};
 
 /// Register mirui’s built-in widgets, events, and enchants.
 pub fn register_defaults(registry: &mut ModuleRegistry) {
@@ -91,29 +92,27 @@ pub fn register_default_enchants(registry: &mut ModuleRegistry) {
             EnchantId::PointerFocus => |world, entity, args, _, _, _| {
                 world.insert(
                     entity,
-                    decode_variant(args[0], &[PointerFocus::Automatic, PointerFocus::Preserve])?,
+                    decode_wire::<_, PointerFocus>(
+                        enum_code(args[0])?,
+                        wire::PointerFocus::from_u8,
+                    )?,
                 );
                 Ok(())
             },
             EnchantId::UserState => |world, entity, args, _, _, _| {
                 world.insert(
                     entity,
-                    decode_variant(args[0], &[UserState::Disabled, UserState::Errored])?,
+                    decode_wire::<_, UserState>(
+                        enum_code(args[0])?,
+                        wire_state::UserState::from_u8,
+                    )?,
                 );
                 Ok(())
             },
             EnchantId::TouchAction => |world, entity, args, _, _, _| {
                 world.insert(
                     entity,
-                    decode_variant(
-                        args[0],
-                        &[
-                            TouchAction::Auto,
-                            TouchAction::None,
-                            TouchAction::PanX,
-                            TouchAction::PanY,
-                        ],
-                    )?,
+                    decode_wire::<_, TouchAction>(enum_code(args[0])?, wire::TouchAction::from_u8)?,
                 );
                 Ok(())
             },
@@ -266,14 +265,7 @@ pub fn register_default_enchants(registry: &mut ModuleRegistry) {
                 world.insert(
                     entity,
                     ScrollConfig {
-                        direction: decode_variant(
-                            args[0],
-                            &[
-                                ScrollAxis::Vertical,
-                                ScrollAxis::Horizontal,
-                                ScrollAxis::Both,
-                            ],
-                        )?,
+                        direction: decode_wire(enum_code(args[0])?, wire::ScrollAxis::from_u8)?,
                         elastic: args[1].as_bool()?,
                         content_height: args[2].as_fixed()?,
                         content_width: args[3].as_fixed()?,
@@ -312,12 +304,8 @@ pub fn register_default_enchants(registry: &mut ModuleRegistry) {
     }
 }
 
-fn decode_variant<T: Copy>(val: Val, variants: &[T]) -> Result<T, VmError> {
-    let index = val.enum_discriminant().or_else(|_| val.as_u32())?;
-    variants
-        .get(index as usize)
-        .copied()
-        .ok_or(VmError::TypeMismatch)
+fn enum_code(val: Val) -> Result<u32, VmError> {
+    val.enum_discriminant().or_else(|_| val.as_u32())
 }
 
 fn enchant_entity(
@@ -1338,10 +1326,7 @@ fn bind_scroll_ended(
         "mirvm::ScrollEnded",
         event_command_capacity(bind),
         move |world, event, target, commands| {
-            let reason = match event.reason {
-                ScrollEndReason::Settled => 0,
-                ScrollEndReason::Cancelled => 1,
-            };
+            let reason = mirui_schema::state::ScrollEndReason::from(event.reason) as u32;
             invoke_event_fn(
                 world,
                 target,

@@ -5,16 +5,17 @@ use mirui::ecs::{Entity, World};
 use mirui::types::{Dimension, Fixed};
 use mirui::ui::FontSize;
 use mirui::ui::Style;
-use mirui::ui::layout::{AlignItems, FlexDirection, FlexWrap, JustifyContent, Padding, Position};
+use mirui::ui::layout::Padding;
 use mirui::ui::property::schema_dispatch::{decode_font_family, decode_paragraph_style};
 use mirui::ui::style::{ButtonStyleFields, ClassRule, StyleFields};
 use mirui::ui::widgets::Button;
 use mirui_schema::anim::AnimTransitionSpec;
+use mirui_schema::layout;
 use mirui_schema::prop::PropId;
 use mirui_schema::style::StyleFieldId;
 
 use crate::format::{BlueprintOp, ModuleView};
-use crate::val::ValTag;
+use crate::val::{ValTag, decode_wire};
 use crate::{Val, VmError};
 
 pub(crate) fn decode(view: ModuleView<'_>, index: u16) -> Result<(&str, ClassRule), VmError> {
@@ -73,38 +74,16 @@ pub(crate) fn decode(view: ModuleView<'_>, index: u16) -> Result<(&str, ClassRul
                         );
                     }
                     PropId::Direction => {
-                        common.direction = Some(variant(
-                            val,
-                            &[
-                                FlexDirection::Row,
-                                FlexDirection::Column,
-                                FlexDirection::Stack,
-                            ],
-                        )?)
+                        common.direction =
+                            Some(decode_wire(val.as_u32()?, layout::FlexDirection::from_u8)?)
                     }
                     PropId::AlignItems => {
-                        common.align = Some(variant(
-                            val,
-                            &[
-                                AlignItems::FlexStart,
-                                AlignItems::FlexEnd,
-                                AlignItems::Center,
-                                AlignItems::Stretch,
-                            ],
-                        )?)
+                        common.align =
+                            Some(decode_wire(val.as_u32()?, layout::AlignItems::from_u8)?)
                     }
                     PropId::JustifyContent => {
-                        common.justify = Some(variant(
-                            val,
-                            &[
-                                JustifyContent::FlexStart,
-                                JustifyContent::FlexEnd,
-                                JustifyContent::Center,
-                                JustifyContent::SpaceBetween,
-                                JustifyContent::SpaceAround,
-                                JustifyContent::SpaceEvenly,
-                            ],
-                        )?)
+                        common.justify =
+                            Some(decode_wire(val.as_u32()?, layout::JustifyContent::from_u8)?)
                     }
                     PropId::Width => common.width = Some(val.as_dimension()?),
                     PropId::MinWidth => common.min_width = Some(val.as_dimension()?),
@@ -139,10 +118,11 @@ pub(crate) fn decode(view: ModuleView<'_>, index: u16) -> Result<(&str, ClassRul
                     }
                     StyleFieldId::ClipChildren => common.clip_children = Some(val.as_bool()?),
                     StyleFieldId::Wrap => {
-                        common.wrap = Some(variant(val, &[FlexWrap::NoWrap, FlexWrap::Wrap])?)
+                        common.wrap = Some(decode_wire(val.as_u32()?, layout::FlexWrap::from_u8)?)
                     }
                     StyleFieldId::Position => {
-                        common.position = Some(variant(val, &[Position::Flex, Position::Absolute])?)
+                        common.position =
+                            Some(decode_wire(val.as_u32()?, layout::Position::from_u8)?)
                     }
                     StyleFieldId::Shrink => common.shrink = Some(val.as_fixed()?),
                     _ => return Err(VmError::TypeMismatch),
@@ -215,10 +195,10 @@ pub(crate) fn apply_widget_field(
     match field {
         StyleFieldId::ClipChildren => style.clip_children = val.as_bool()?,
         StyleFieldId::Wrap => {
-            style.layout.wrap = variant(val, &[FlexWrap::NoWrap, FlexWrap::Wrap])?
+            style.layout.wrap = decode_wire(val.as_u32()?, layout::FlexWrap::from_u8)?
         }
         StyleFieldId::Position => {
-            style.layout.position = variant(val, &[Position::Flex, Position::Absolute])?
+            style.layout.position = decode_wire(val.as_u32()?, layout::Position::from_u8)?
         }
         StyleFieldId::Shrink => style.layout.shrink = val.as_fixed()?,
         _ => return Err(VmError::TypeMismatch),
@@ -231,11 +211,4 @@ fn optional<T>(
     decode: impl FnOnce() -> Result<T, VmError>,
 ) -> Result<Option<T>, VmError> {
     (!val.is_none()).then(decode).transpose()
-}
-
-fn variant<T: Copy>(val: Val, variants: &[T]) -> Result<T, VmError> {
-    variants
-        .get(val.as_u32()? as usize)
-        .copied()
-        .ok_or(VmError::TypeMismatch)
 }

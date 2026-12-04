@@ -10,13 +10,13 @@ use mirui::ui::layout::Padding;
 use mirui::ui::property::schema_dispatch::{DynamicPropValue, apply_prop};
 use mirui_schema::anim::AnimTransitionSpec;
 use mirui_schema::ecs::{BuiltinCompId, BuiltinResId};
-use mirui_schema::prop::PropId;
+use mirui_schema::prop::{BUILTIN_PROPS, PropId, PropValueKind};
 
 use crate::error::VmError;
 use crate::format::{FormatPart, Inst, MAX_LOCALS, MAX_STACK_DEPTH, ModuleView, Op};
 use crate::model::ModelSlotId;
 use crate::runtime::{ModuleId, VmRuntime};
-use crate::val::{HandleKind, ScratchBuf, TempArena, TempValue, Val, ValTag};
+use crate::val::{HandleKind, ScratchBuf, TempArena, TempValue, Val, ValTag, decode_wire};
 
 pub const DEFAULT_FUEL: u32 = 4_096;
 pub const MAX_CALL_DEPTH: usize = 16;
@@ -456,12 +456,10 @@ fn exec_function_inner(
                 };
                 let motion = match (inst.aux, transition) {
                     (0, transition) => transition.motion(from, to),
-                    (1..=3, Transition::Tween(config)) => {
-                        let mode = match inst.aux {
-                            2 => PlayMode::Loop,
-                            3 => PlayMode::PingPong,
-                            _ => PlayMode::Once,
-                        };
+                    (operand, Transition::Tween(config)) => {
+                        let mode = mirui_schema::anim::PlayMode::from_operand(operand)
+                            .map(PlayMode::from)
+                            .ok_or(VmError::TypeMismatch)?;
                         Motion::from(Tween::new(from, to, config.duration_ms, config.ease, mode))
                     }
                     (1, Transition::Spring(config)) => Spring::preset(from, to, config).into(),
@@ -473,10 +471,12 @@ fn exec_function_inner(
                 use mirui::anim::Motion;
                 let handle = frame.pop()?;
                 let motion = rt.motions.get_mut(module_id, handle)?;
-                match (motion, inst.aux) {
-                    (Motion::Tween(tween), 2) => *tween = tween.looping(),
-                    (Motion::Tween(tween), 3) => *tween = tween.ping_pong(),
-                    (Motion::Spring(spring), 1) => *spring = spring.repeat(),
+                use mirui_schema::anim::PlayMode;
+                match (motion, PlayMode::from_operand(inst.aux)) {
+                    (Motion::Tween(tween), Some(PlayMode::Loop)) => *tween = tween.looping(),
+                    (Motion::Tween(tween), Some(PlayMode::PingPong)) => *tween = tween.ping_pong(),
+                    // A spring has one repeating form, carried by the first operand.
+                    (Motion::Spring(spring), Some(PlayMode::Once)) => *spring = spring.repeat(),
                     _ => return Err(VmError::TypeMismatch),
                 }
                 frame.push(handle)?;
@@ -2032,20 +2032,6 @@ pub(crate) fn apply_val_to_prop(
         _ => {}
     }
     let dyn_val = match prop_id {
-        PropId::TextContent
-        | PropId::ImageSource
-        | PropId::Class
-        | PropId::FontFamily
-        | PropId::Paragraph
-        | PropId::PageTransition
-        | PropId::MirrorSource
-        | PropId::IconPath => DynamicPropValue::Str(resolve_str_val(
-            module_id,
-            val,
-            view,
-            scratch,
-            string_slots,
-        )?),
         PropId::MirrorFade => {
             let v = match val.tag_enum() {
                 Some(ValTag::U32) => val.data,
@@ -2072,67 +2058,13 @@ pub(crate) fn apply_val_to_prop(
             };
             DynamicPropValue::U32(route)
         }
-        PropId::Visible | PropId::SwitchOn | PropId::CheckboxChecked | PropId::Interactive => {
-            DynamicPropValue::Bool(val.as_bool()?)
-        }
         PropId::RenderKey => DynamicPropValue::U64(u64::from(val.as_u32()?)),
-        PropId::Opacity
-        | PropId::LazyListItems
-        | PropId::AlignItems
-        | PropId::JustifyContent
-        | PropId::TabBarCount
-        | PropId::TabBarSelected
-        | PropId::ImageCompositeMode => DynamicPropValue::U32(val.as_u32()?),
-        PropId::ProgressValue
-        | PropId::SliderValue
-        | PropId::SliderMin
-        | PropId::SliderMax
-        | PropId::TabBarIndicatorHeight
-        | PropId::LazyListExtent
-        | PropId::BorderWidth
-        | PropId::TranslateX
-        | PropId::TranslateY
-        | PropId::ScaleX
-        | PropId::ScaleY
-        | PropId::RotateDeg
-        | PropId::BorderRadius => DynamicPropValue::Fixed(val.as_fixed()?),
-        PropId::BackgroundColor
-        | PropId::BorderColor
-        | PropId::TextColor
-        | PropId::ButtonNormalColor
-        | PropId::ButtonPressedColor
-        | PropId::TabBarIndicatorColor
-        | PropId::SliderTrackColor
-        | PropId::SliderFillColor
-        | PropId::SliderThumbColor
-        | PropId::CheckboxUncheckedColor
-        | PropId::CheckboxCheckedColor
-        | PropId::SwitchOffColor
-        | PropId::SwitchOnColor => {
-            let color = val.as_themed_color_with(|idx| view.get_str(idx))?;
-            DynamicPropValue::ThemedColor(color)
-        }
-        PropId::Width
-        | PropId::MinWidth
-        | PropId::MaxWidth
-        | PropId::Height
-        | PropId::MinHeight
-        | PropId::MaxHeight
-        | PropId::Left
-        | PropId::Top
-        | PropId::RowGap
-        | PropId::ColumnGap => DynamicPropValue::Dimension(val.as_dimension()?),
         PropId::FontSize => {
             let px = val.as_u32()?.min(u32::from(u16::MAX)) as u16;
             DynamicPropValue::FontSize(mirui::ui::FontSize::pixels(px))
         }
         PropId::Direction => {
-            let dir = match val.as_u32()? {
-                0 => mirui::ui::layout::FlexDirection::Row,
-                1 => mirui::ui::layout::FlexDirection::Column,
-                2 => mirui::ui::layout::FlexDirection::Stack,
-                _ => return Err(VmError::TypeMismatch),
-            };
+            let dir = decode_wire(val.as_u32()?, mirui_schema::layout::FlexDirection::from_u8)?;
             DynamicPropValue::FlexDirection(dir)
         }
         PropId::Transform => DynamicPropValue::Transform(val.as_transform(view, arena)?),
@@ -2154,7 +2086,23 @@ pub(crate) fn apply_val_to_prop(
             };
             DynamicPropValue::Padding(*p)
         }
-        _ => return Err(VmError::InvalidProp(prop_id)),
+        _ => match BUILTIN_PROPS[prop_id as usize].value_kind {
+            PropValueKind::Str => DynamicPropValue::Str(resolve_str_val(
+                module_id,
+                val,
+                view,
+                scratch,
+                string_slots,
+            )?),
+            PropValueKind::Bool => DynamicPropValue::Bool(val.as_bool()?),
+            PropValueKind::U32 => DynamicPropValue::U32(val.as_u32()?),
+            PropValueKind::Fixed => DynamicPropValue::Fixed(val.as_fixed()?),
+            PropValueKind::Dimension => DynamicPropValue::Dimension(val.as_dimension()?),
+            PropValueKind::ThemedColor | PropValueKind::OptionalThemedColor => {
+                DynamicPropValue::ThemedColor(val.as_themed_color_with(|idx| view.get_str(idx))?)
+            }
+            _ => return Err(VmError::InvalidProp(prop_id)),
+        },
     };
     apply_prop(world, entity, prop_id, dyn_val)?;
     Ok(())

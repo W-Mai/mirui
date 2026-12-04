@@ -1221,9 +1221,10 @@ pub mod schema_dispatch {
         entity: Entity,
         value: DynamicPropValue<'_>,
     ) -> Result<PropertyChange, PropDispatchError> {
-        use crate::anim::{TweenConfig, ease};
+        use crate::anim::TweenConfig;
         use crate::ui::widgets::navigation::{NavigationStack, PageDirection, PageTransition};
         use crate::ui::widgets::page_view::PageView;
+        use mirui_schema::text as wire;
 
         let DynamicPropValue::Str(spec) = value else {
             return Err(PropDispatchError::TypeMismatch {
@@ -1231,10 +1232,10 @@ pub mod schema_dispatch {
             });
         };
         let mut parts = spec.split(':');
-        let kind = parts.next().unwrap_or("");
+        let kind = parts.next().and_then(wire::PageTransitionKind::from_token);
         let parse_duration = |raw: Option<&str>| -> Result<u16, PropDispatchError> {
             match raw {
-                None | Some("") => Ok(200),
+                None | Some("") => Ok(wire::PAGE_TRANSITION_MS),
                 Some(s) => s.parse().map_err(|_| PropDispatchError::TypeMismatch {
                     prop: PropId::PageTransition,
                 }),
@@ -1243,7 +1244,7 @@ pub mod schema_dispatch {
         let parse_easing =
             |raw: Option<&str>| -> Result<&'static crate::anim::Easing, PropDispatchError> {
                 match raw {
-                    None | Some("") => Ok(&ease::OUT_CUBIC),
+                    None | Some("") => Ok(crate::anim::wire_easing(wire::PAGE_TRANSITION_EASE)),
                     Some(s) => parse_ease(s).ok_or(PropDispatchError::TypeMismatch {
                         prop: PropId::PageTransition,
                     }),
@@ -1252,14 +1253,14 @@ pub mod schema_dispatch {
         let invalid = || PropDispatchError::TypeMismatch {
             prop: PropId::PageTransition,
         };
-        let transition = match kind {
-            "none" => PageTransition::None,
-            "custom" => {
+        let transition = match kind.ok_or_else(invalid)? {
+            wire::PageTransitionKind::None => PageTransition::None,
+            wire::PageTransitionKind::Custom => {
                 let enter = parts.next().and_then(parse_presence).ok_or_else(invalid)?;
                 let exit = parts.next().and_then(parse_presence).ok_or_else(invalid)?;
                 PageTransition::custom(enter, exit)
             }
-            "slide" | "fade" => {
+            kind @ (wire::PageTransitionKind::Slide | wire::PageTransitionKind::Fade) => {
                 let first = parts.next();
                 let motion: crate::anim::Transition =
                     if let Some(encoded) = first.filter(|value| value.contains(',')) {
@@ -1272,19 +1273,21 @@ pub mod schema_dispatch {
                     } else {
                         TweenConfig::new(parse_duration(first)?, parse_easing(parts.next())?).into()
                     };
-                if kind == "slide" {
+                if kind == wire::PageTransitionKind::Slide {
                     let transition = PageTransition::slide(motion);
                     match parts.next() {
-                        Some("forward") => transition.with_direction(PageDirection::Forward),
-                        Some("backward") => transition.with_direction(PageDirection::Backward),
-                        None | Some("" | "auto") => transition,
-                        _ => return Err(invalid()),
+                        None | Some("" | wire::PAGE_DIRECTION_AUTO) => transition,
+                        Some(token) => transition.with_direction(
+                            match wire::PageDirection::from_token(token).ok_or_else(invalid)? {
+                                wire::PageDirection::Forward => PageDirection::Forward,
+                                wire::PageDirection::Backward => PageDirection::Backward,
+                            },
+                        ),
                     }
                 } else {
                     PageTransition::fade(motion)
                 }
             }
-            _ => return Err(invalid()),
         };
         if parts.next().is_some() {
             return Err(invalid());
@@ -1333,107 +1336,66 @@ pub mod schema_dispatch {
         use crate::ui::widgets::{
             ParagraphStyle, TextAlign, TextDirection, TextOverflow, TextVerticalAlign, TextWrap,
         };
+        use mirui_schema::text as wire;
+        let invalid = || PropDispatchError::TypeMismatch {
+            prop: PropId::Paragraph,
+        };
         let mut parts = spec.split(';');
-        let base = parts.next().unwrap_or("");
-        let mut style = match base {
-            "label" => ParagraphStyle::label(),
-            "label_start" => ParagraphStyle::label_start(),
-            "label_end" => ParagraphStyle::label_end(),
-            "body" | "default" | "new" => ParagraphStyle::default(),
-            _ => {
-                return Err(PropDispatchError::TypeMismatch {
-                    prop: PropId::Paragraph,
-                });
-            }
+        let base = parts.next().and_then(wire::ParagraphBase::from_segment);
+        let mut style = match base.ok_or_else(invalid)? {
+            wire::ParagraphBase::Label => ParagraphStyle::label(),
+            wire::ParagraphBase::LabelStart => ParagraphStyle::label_start(),
+            wire::ParagraphBase::LabelEnd => ParagraphStyle::label_end(),
+            wire::ParagraphBase::Default => ParagraphStyle::default(),
         };
         for kv in parts {
             if kv.is_empty() {
                 continue;
             }
-            let Some((k, v)) = kv.split_once('=') else {
-                return Err(PropDispatchError::TypeMismatch {
-                    prop: PropId::Paragraph,
-                });
+            let (k, v) = kv.split_once('=').ok_or_else(invalid)?;
+            style = match wire::ParagraphKey::from_token(k).ok_or_else(invalid)? {
+                wire::ParagraphKey::Wrap => {
+                    style.with_wrap(match wire::TextWrap::from_token(v).ok_or_else(invalid)? {
+                        wire::TextWrap::NoWrap => TextWrap::NoWrap,
+                        wire::TextWrap::Word => TextWrap::Word,
+                        wire::TextWrap::Grapheme => TextWrap::Grapheme,
+                    })
+                }
+                wire::ParagraphKey::Align => {
+                    style.with_align(match wire::TextAlign::from_token(v).ok_or_else(invalid)? {
+                        wire::TextAlign::Start => TextAlign::Start,
+                        wire::TextAlign::Center => TextAlign::Center,
+                        wire::TextAlign::End => TextAlign::End,
+                        wire::TextAlign::Justify => TextAlign::Justify,
+                    })
+                }
+                wire::ParagraphKey::VerticalAlign => style.with_vertical_align(
+                    match wire::TextVerticalAlign::from_token(v).ok_or_else(invalid)? {
+                        wire::TextVerticalAlign::Start => TextVerticalAlign::Start,
+                        wire::TextVerticalAlign::Center => TextVerticalAlign::Center,
+                        wire::TextVerticalAlign::End => TextVerticalAlign::End,
+                    },
+                ),
+                wire::ParagraphKey::Overflow => style.with_overflow(
+                    match wire::TextOverflow::from_token(v).ok_or_else(invalid)? {
+                        wire::TextOverflow::Clip => TextOverflow::Clip,
+                        wire::TextOverflow::Ellipsis => TextOverflow::Ellipsis,
+                    },
+                ),
+                wire::ParagraphKey::MaxLines => {
+                    style.with_max_lines(v.parse().map_err(|_| invalid())?)
+                }
+                wire::ParagraphKey::LineHeight => {
+                    style.with_line_height(Fixed::from_bits(v.parse().map_err(|_| invalid())?))
+                }
+                wire::ParagraphKey::Direction => style.with_direction(
+                    match wire::TextDirection::from_token(v).ok_or_else(invalid)? {
+                        wire::TextDirection::Auto => TextDirection::Auto,
+                        wire::TextDirection::LeftToRight => TextDirection::LeftToRight,
+                        wire::TextDirection::RightToLeft => TextDirection::RightToLeft,
+                    },
+                ),
             };
-            match k {
-                "wrap" => {
-                    style = style.with_wrap(match v {
-                        "nowrap" => TextWrap::NoWrap,
-                        "word" => TextWrap::Word,
-                        "grapheme" => TextWrap::Grapheme,
-                        _ => {
-                            return Err(PropDispatchError::TypeMismatch {
-                                prop: PropId::Paragraph,
-                            });
-                        }
-                    });
-                }
-                "align" => {
-                    style = style.with_align(match v {
-                        "start" => TextAlign::Start,
-                        "center" => TextAlign::Center,
-                        "end" => TextAlign::End,
-                        "justify" => TextAlign::Justify,
-                        _ => {
-                            return Err(PropDispatchError::TypeMismatch {
-                                prop: PropId::Paragraph,
-                            });
-                        }
-                    });
-                }
-                "valign" => {
-                    style = style.with_vertical_align(match v {
-                        "start" => TextVerticalAlign::Start,
-                        "center" => TextVerticalAlign::Center,
-                        "end" => TextVerticalAlign::End,
-                        _ => {
-                            return Err(PropDispatchError::TypeMismatch {
-                                prop: PropId::Paragraph,
-                            });
-                        }
-                    });
-                }
-                "overflow" => {
-                    style = style.with_overflow(match v {
-                        "clip" => TextOverflow::Clip,
-                        "ellipsis" => TextOverflow::Ellipsis,
-                        _ => {
-                            return Err(PropDispatchError::TypeMismatch {
-                                prop: PropId::Paragraph,
-                            });
-                        }
-                    });
-                }
-                "max_lines" => {
-                    let lines: u16 = v.parse().map_err(|_| PropDispatchError::TypeMismatch {
-                        prop: PropId::Paragraph,
-                    })?;
-                    style = style.with_max_lines(lines);
-                }
-                "line_height" => {
-                    let bits: i32 = v.parse().map_err(|_| PropDispatchError::TypeMismatch {
-                        prop: PropId::Paragraph,
-                    })?;
-                    style = style.with_line_height(Fixed::from_bits(bits));
-                }
-                "dir" => {
-                    style = style.with_direction(match v {
-                        "auto" => TextDirection::Auto,
-                        "ltr" => TextDirection::LeftToRight,
-                        "rtl" => TextDirection::RightToLeft,
-                        _ => {
-                            return Err(PropDispatchError::TypeMismatch {
-                                prop: PropId::Paragraph,
-                            });
-                        }
-                    });
-                }
-                _ => {
-                    return Err(PropDispatchError::TypeMismatch {
-                        prop: PropId::Paragraph,
-                    });
-                }
-            }
         }
         Ok(style)
     }

@@ -1,14 +1,25 @@
 //! Normalize Rust component syntax into schema-ordered enchant arguments.
 
 use miril::module::ComponentStructIr;
+use mirui::ecs::Entity;
+use mirui::input::event::scroll::ScrollConfig;
 use mirui::types::{Fixed, Transform3D};
+use mirui::ui::OffscreenRender;
+use mirui::ui::theme::ThemedColor;
+use mirui::ui::widgets::{
+    BackgroundBlur, DropGlow, DropShadow, FollowBounds, MirrorOf, TemporalMix,
+};
 use mirui_schema::anim::AnimTransitionSpec;
+use mirui_schema::color::{BUILTIN_COLOR_TOKENS, ColorTokenId};
 use mirui_schema::enchant::{EnchantArgDesc, EnchantId, enchant_by_name};
+use mirui_schema::input::{PointerFocus, ScrollAxis, TouchAction};
 use mirui_schema::prop::PropValueKind;
+use mirui_schema::state::UserState;
 use mirvm::format::{
     BlueprintOp, ComponentFieldSchema, FunctionFlags, Inst, OPTIONAL_COMPONENT_FIELD, Op,
 };
 use mirvm::val::{Val, ValTag};
+use quote::format_ident;
 use syn::{Expr, Fields, GenericArgument, Member, Path, PathArguments, Type, parse_quote};
 
 use super::types::{
@@ -550,58 +561,124 @@ fn enchant_enum(expr: &Expr) -> Option<u32> {
     let mut segments = path.path.segments.iter().rev();
     let variant = segments.next()?.ident.to_string();
     let ty = segments.next()?.ident.to_string();
-    let variants: &[&str] = match ty.as_str() {
-        "PointerFocus" => &["Automatic", "Preserve"],
-        "UserState" => &["Disabled", "Errored"],
-        "TouchAction" => &["Auto", "None", "PanX", "PanY"],
-        "ScrollAxis" => &["Vertical", "Horizontal", "Both"],
-        _ => return None,
-    };
-    variants
-        .iter()
-        .position(|name| *name == variant)
-        .map(|index| index as u32)
+    match ty.as_str() {
+        "PointerFocus" => PointerFocus::from_name(&variant).map(|value| value as u32),
+        "UserState" => UserState::from_name(&variant).map(|value| value as u32),
+        "TouchAction" => TouchAction::from_name(&variant).map(|value| value as u32),
+        "ScrollAxis" => ScrollAxis::from_name(&variant).map(|value| value as u32),
+        _ => None,
+    }
 }
 
+/// Argument values a component constructor fills in, in schema order. `None` marks an
+/// argument the author has to supply.
 fn default_args(name: &str) -> Vec<Option<Expr>> {
-    let zero = || Some(parse_quote!(Fixed::ZERO));
+    // Stands in for the entity argument, which is never read back.
+    let source = Entity {
+        id: 0,
+        generation: 0,
+    };
     let none = || Some(parse_quote!(None));
     match name {
-        "OffscreenRender" => vec![Some(parse_quote!(Fixed::ONE)), Some(parse_quote!(255))],
-        "DropShadow" => vec![
-            None,
-            Some(parse_quote!(4)),
-            Some(parse_quote!(2)),
-            Some(parse_quote!(2)),
-            Some(parse_quote!(ColorToken::Shadow)),
-            Some(parse_quote!(180)),
-        ],
-        "DropGlow" => vec![
-            None,
-            Some(parse_quote!(8)),
-            Some(parse_quote!(ColorToken::Primary)),
-            Some(parse_quote!(180)),
-        ],
-        "BackgroundBlur" => vec![None, zero()],
-        "FollowBounds" => vec![
-            None,
-            Some(parse_quote!(false)),
-            zero(),
-            zero(),
-            zero(),
-            none(),
-        ],
-        "MirrorOf" => vec![None, Some(parse_quote!(0))],
-        "TemporalMix" => vec![None, Some(parse_quote!(128))],
-        "ScrollConfig" => vec![
-            Some(parse_quote!(ScrollAxis::Vertical)),
-            Some(parse_quote!(true)),
-            zero(),
-            zero(),
-            none(),
-        ],
+        "OffscreenRender" => {
+            let OffscreenRender { scale, opacity, .. } = OffscreenRender::new();
+            vec![fixed_arg(scale), int_arg(opacity)]
+        }
+        "DropShadow" => {
+            let DropShadow {
+                source: _,
+                blur_radius,
+                offset: (offset_x, offset_y),
+                color,
+                opacity,
+            } = DropShadow::new(source);
+            vec![
+                None,
+                fixed_arg(blur_radius),
+                fixed_arg(offset_x),
+                fixed_arg(offset_y),
+                color_arg(color),
+                int_arg(opacity),
+            ]
+        }
+        "DropGlow" => {
+            let DropGlow {
+                source: _,
+                blur_radius,
+                color,
+                opacity,
+            } = DropGlow::new(source);
+            vec![
+                None,
+                fixed_arg(blur_radius),
+                color_arg(color),
+                int_arg(opacity),
+            ]
+        }
+        "BackgroundBlur" => {
+            let BackgroundBlur { radius: _, spread } = BackgroundBlur::new(Fixed::ZERO);
+            vec![None, fixed_arg(spread)]
+        }
+        "FollowBounds" => {
+            let FollowBounds {
+                target: _,
+                content,
+                outset,
+                offset,
+                transition,
+            } = FollowBounds::new(source);
+            vec![
+                None,
+                Some(parse_quote!(#content)),
+                fixed_arg(outset),
+                fixed_arg(offset.x),
+                fixed_arg(offset.y),
+                transition.is_none().then(none).flatten(),
+            ]
+        }
+        "MirrorOf" => vec![None, int_arg(MirrorOf::new(source).fade)],
+        "TemporalMix" => vec![None, int_arg(TemporalMix::new(source).mix)],
+        "ScrollConfig" => {
+            let ScrollConfig {
+                direction,
+                elastic,
+                content_height,
+                content_width,
+                transition,
+            } = ScrollConfig::default();
+            let axis = format_ident!(
+                "{}",
+                mirui_schema::input::ScrollAxis::from(direction).name()
+            );
+            vec![
+                Some(parse_quote!(ScrollAxis::#axis)),
+                Some(parse_quote!(#elastic)),
+                fixed_arg(content_height),
+                fixed_arg(content_width),
+                transition.is_none().then(none).flatten(),
+            ]
+        }
         _ => Vec::new(),
     }
+}
+
+fn fixed_arg(value: Fixed) -> Option<Expr> {
+    let bits = value.to_bits();
+    Some(parse_quote!(Fixed::from_bits(#bits)))
+}
+
+fn int_arg(value: u8) -> Option<Expr> {
+    let value = proc_macro2::Literal::u8_unsuffixed(value);
+    Some(parse_quote!(#value))
+}
+
+fn color_arg(color: ThemedColor) -> Option<Expr> {
+    let ThemedColor::Token(token) = color else {
+        return None;
+    };
+    let id = ColorTokenId::try_from(token).ok()?;
+    let variant = format_ident!("{}", BUILTIN_COLOR_TOKENS[id as usize].1);
+    Some(parse_quote!(ColorToken::#variant))
 }
 
 pub(super) fn normalize(expr: &Expr, name: &str, schema: &[EnchantArgDesc]) -> Option<Vec<Expr>> {

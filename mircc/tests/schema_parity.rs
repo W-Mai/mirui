@@ -13,6 +13,7 @@ use mirui_schema::{
     ecs::{BUILTIN_ECS_COMPS, BUILTIN_ECS_RESOURCES, BuiltinCompId, BuiltinResId},
     enchant::{BUILTIN_ENCHANTS, EnchantId},
     event::{BUILTIN_EVENTS, EventId},
+    key::PhysicalKey,
     prop::{BUILTIN_PROPS, PropId},
     style::{STYLE_FIELDS, StyleFieldId},
     widget::{BUILTIN_WIDGETS, WidgetId},
@@ -42,7 +43,7 @@ fn source_and_schema_are_in_sync() {
 fn schema_preserves_wire_fingerprint() {
     assert_eq!(
         mirui_schema::schema_abi_fingerprint(),
-        0x42c9_2420_48b5_f75f
+        0x68c0_bbad_d276_feb1
     );
 }
 
@@ -228,7 +229,7 @@ fn easing_and_theme_names_match_core() {
     }
     for &(id, name) in BUILTIN_COLOR_TOKENS {
         assert_eq!(color_token_by_name(name), Some(id));
-        let token = mirvm::val::builtin_token_from_u8(id as u8).unwrap();
+        let token = mirui::ui::ColorToken::from(id);
         assert_eq!(format!("{token:?}"), name);
     }
 }
@@ -251,6 +252,31 @@ fn compiler_encodes_builtin_theme_tokens() {
             (0..module.const_count()).any(|index| module.get_const(index) == Some(expected)),
             "bytecode has no constant for ColorToken::{name}"
         );
+    }
+}
+
+#[test]
+fn compiler_accepts_every_physical_key() {
+    let source: String = PhysicalKey::NAMES
+        .iter()
+        .map(|name| {
+            format!(
+                "const {}_KEY: PhysicalKey = PhysicalKey::{name};\n",
+                name.to_uppercase()
+            )
+        })
+        .collect();
+    mircc::Compiler::new().compile_str(&source).unwrap();
+}
+
+#[test]
+fn compiler_accepts_every_easing_constant() {
+    for &(_, name) in BUILTIN_EASES {
+        let constant = name.strip_prefix("ease_").unwrap_or(name).to_uppercase();
+        let source = format!("const T: Transition = Transition::tween(100, &ease::{constant});");
+        mircc::Compiler::new()
+            .compile_str(&source)
+            .unwrap_or_else(|err| panic!("{constant}: {err}"));
     }
 }
 

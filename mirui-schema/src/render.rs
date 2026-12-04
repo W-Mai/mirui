@@ -1,32 +1,16 @@
 //! Wire codes of the image composite modes.
 
-use crate::wire::wire_enum;
+use crate::wire::token_enum;
 
-wire_enum!(CompositeMode {
-    SourceOver,
-    Add,
-    Screen,
-    Multiply,
-    Darken,
-    Lighten,
-    Difference,
-});
-
-impl CompositeMode {
-    /// Lowercase spelling used by the `vector!` macro.
-    pub const fn token(self) -> &'static str {
-        match self {
-            Self::SourceOver => "source_over",
-            Self::Add => "add",
-            Self::Screen => "screen",
-            Self::Multiply => "multiply",
-            Self::Darken => "darken",
-            Self::Lighten => "lighten",
-            Self::Difference => "difference",
-        }
+token_enum!(
+    /// The token is the spelling used by the `vector!` macro.
+    CompositeMode {
+        SourceOver => "source_over",
+        Add => "add",
+        Screen => "screen",
+        Multiply => "multiply",
+        Darken => "darken",
+        Lighten => "lighten",
+        Difference => "difference",
     }
-
-    pub fn from_token(token: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|mode| mode.token() == token)
-    }
-}
+);

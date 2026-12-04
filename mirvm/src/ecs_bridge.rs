@@ -5,7 +5,6 @@ use mirui::anim::{TransformState, Transition};
 use mirui::ecs::{Entity, World};
 use mirui::types::Fixed;
 use mirui::ui::dirty::Dirty;
-use mirui::ui::layout::FlexDirection;
 use mirui::ui::property::{PropertyChange, invalidate_for_change};
 use mirui::ui::widgets::{
     BackgroundBlur, Canvas, DropGlow, DropShadow, FollowBounds, TabBar, Text, TransformOrigin,
@@ -19,7 +18,7 @@ use mirui::ui::{
 use crate::error::VmError;
 use crate::format::ModuleView;
 use crate::runtime::{ModuleId, VmLocalComponents, VmRuntime};
-use crate::val::{ScratchBuf, TempArena, Val, ValTag};
+use crate::val::{ScratchBuf, TempArena, Val, ValTag, decode_wire};
 use mirui_schema::color::ColorTokenId;
 use mirui_schema::enchant::EnchantId;
 
@@ -89,13 +88,13 @@ pub fn read_resource(world: &World, id: BuiltinResId, mode: u8) -> Result<Val, V
         BuiltinResId::WidgetRoot => world
             .resource::<WidgetRoot>()
             .map_or(Val::NONE, |v| Val::from_entity(v.0)),
-        BuiltinResId::MotionPolicy => Val::enum_val(
-            0,
-            u32::from(matches!(
-                world.resource::<MotionPolicy>(),
-                Some(MotionPolicy::Reduced)
-            )),
-        ),
+        BuiltinResId::MotionPolicy => {
+            let policy = world
+                .resource::<MotionPolicy>()
+                .copied()
+                .unwrap_or_default();
+            Val::enum_val(0, mirui_schema::state::MotionPolicy::from(policy) as u32)
+        }
         BuiltinResId::FocusState => world
             .resource::<FocusState>()
             .and_then(|v| v.focused)
@@ -129,11 +128,7 @@ fn read_color(value: &Option<ThemedColor>, view: ModuleView<'_>) -> Result<Val, 
         None => Val::NONE,
         Some(ThemedColor::Raw(color)) => Val::color(*color),
         Some(ThemedColor::Token(token)) => {
-            if let Some(id) = (0..ColorTokenId::COUNT).find_map(|raw| {
-                (crate::val::builtin_token_from_u8(raw as u8).ok() == Some(*token))
-                    .then(|| ColorTokenId::from_u16(raw as u16))
-                    .flatten()
-            }) {
+            if let Ok(id) = ColorTokenId::try_from(*token) {
                 Val::builtin_color_token(id)
             } else {
                 let index = (0..view.string_count())
@@ -399,11 +394,10 @@ pub(crate) fn store_field(
             if !field.is_empty() {
                 return Err(VmError::TypeMismatch);
             }
-            *component!(UserState) = match value.enum_discriminant()? {
-                0 => UserState::Disabled,
-                1 => UserState::Errored,
-                _ => return Err(VmError::TypeMismatch),
-            };
+            *component!(UserState) = decode_wire(
+                value.enum_discriminant()?,
+                mirui_schema::state::UserState::from_u8,
+            )?;
             PropertyChange::Visual
         }
         BuiltinCompId::Style => {
@@ -438,12 +432,10 @@ pub(crate) fn store_field(
                 "layout.row_gap" => c.layout.row_gap = value.as_dimension()?,
                 "layout.column_gap" => c.layout.column_gap = value.as_dimension()?,
                 "layout.direction" => {
-                    c.layout.direction = match value.as_u32()? {
-                        0 => FlexDirection::Row,
-                        1 => FlexDirection::Column,
-                        2 => FlexDirection::Stack,
-                        _ => return Err(VmError::TypeMismatch),
-                    }
+                    c.layout.direction = decode_wire(
+                        value.as_u32()?,
+                        mirui_schema::layout::FlexDirection::from_u8,
+                    )?
                 }
                 _ => return Err(VmError::TypeMismatch),
             }

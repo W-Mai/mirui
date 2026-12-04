@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use mirui::types::Fixed;
+use mirui_schema::anim::PlayMode;
 use mirvm::format::{CapabilityMask, FormatPart, Inst, Op};
 use mirvm::val::Val;
 use syn::parse::Parser;
@@ -1131,12 +1132,22 @@ impl<'a> FnCompiler<'a> {
         let mut constructor = name.rsplit("::");
         match (constructor.next(), constructor.next()) {
             (Some("preset"), Some("Tween" | "Spring")) if call.args.len() == 3 => {
-                return self.compile_motion(&call.args[2], &call.args[0], &call.args[1], 1);
+                return self.compile_motion(
+                    &call.args[2],
+                    &call.args[0],
+                    &call.args[1],
+                    PlayMode::Once.operand(),
+                );
             }
             (Some("ease_to"), Some("Tween")) if call.args.len() == 3 => {
                 let duration = &call.args[2];
                 let config = syn::parse_quote!(TweenConfig::new(#duration, &ease::OUT_QUAD));
-                return self.compile_motion(&config, &call.args[0], &call.args[1], 1);
+                return self.compile_motion(
+                    &config,
+                    &call.args[0],
+                    &call.args[1],
+                    PlayMode::Once.operand(),
+                );
             }
             (Some("new"), Some("Tween")) => {
                 if call.args.len() != 5 {
@@ -1162,15 +1173,13 @@ impl<'a> FnCompiler<'a> {
                     }
                     _ => None,
                 };
-                let mode = match mode_variant.as_deref() {
-                    Some("Once") => 1,
-                    Some("Loop") => 2,
-                    Some("PingPong") => 3,
-                    _ => {
-                        return Err(crate::error::CompileError::Unsupported {
-                            detail: "expected a Tween PlayMode variant".into(),
-                        });
-                    }
+                let Some(mode) = mode_variant
+                    .and_then(|variant| PlayMode::from_name(&variant))
+                    .map(PlayMode::operand)
+                else {
+                    return Err(crate::error::CompileError::Unsupported {
+                        detail: "expected a Tween PlayMode variant".into(),
+                    });
                 };
                 return self.compile_motion(&config, &call.args[0], &call.args[1], mode);
             }
@@ -1738,13 +1747,13 @@ impl<'a> FnCompiler<'a> {
             }
             "into" if rty == ExprTy::Motion && mc.args.is_empty() => Ok(ExprTy::Motion),
             "looping" | "ping_pong" | "repeat" if rty == ExprTy::Motion && mc.args.is_empty() => {
-                let mode = if mname == "ping_pong" {
-                    3
-                } else if mname == "looping" {
-                    2
-                } else {
-                    1
-                };
+                let mode = match mname.as_str() {
+                    "ping_pong" => PlayMode::PingPong,
+                    "looping" => PlayMode::Loop,
+                    // `repeat` is the spring form and uses the first operand.
+                    _ => PlayMode::Once,
+                }
+                .operand();
                 self.emit(Inst::new(Op::MotionSetMode, mode, 0));
                 Ok(ExprTy::Motion)
             }

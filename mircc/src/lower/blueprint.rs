@@ -6,6 +6,7 @@ use miril::ui::{EventHandlerIr, UiNodeIr, UiTreeIr, WidgetAttrIr, WidgetNodeIr, 
 use mirui::types::Fixed;
 use mirui_schema::event::EventId;
 use mirui_schema::extension::ExtensionWidgetDesc;
+use mirui_schema::layout::{AlignItems, FlexWrap, JustifyContent, Position};
 use mirui_schema::prop::{PropId, PropValueKind};
 use mirui_schema::widget::WidgetId;
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, Inst, Op};
@@ -1403,14 +1404,13 @@ impl Lowerer {
         use mirui_schema::style::StyleFieldId;
         let value = match field {
             StyleFieldId::Position | StyleFieldId::Wrap => {
-                let variant = path_tail(expr);
-                let code = match (field, variant.as_deref()) {
-                    (StyleFieldId::Position, Some("Flex"))
-                    | (StyleFieldId::Wrap, Some("NoWrap")) => 0,
-                    (StyleFieldId::Position, Some("Absolute"))
-                    | (StyleFieldId::Wrap, Some("Wrap")) => 1,
-                    _ => return Err(nonconstant_class_field("position or wrap")),
-                };
+                let variant = path_tail(expr).unwrap_or_default();
+                let code = if field == StyleFieldId::Position {
+                    Position::from_name(&variant).map(|position| position as u32)
+                } else {
+                    FlexWrap::from_name(&variant).map(|wrap| wrap as u32)
+                }
+                .ok_or_else(|| nonconstant_class_field("position or wrap"))?;
                 Val::u32(code)
             }
             StyleFieldId::PressedTextColor | StyleFieldId::ClipChildren | StyleFieldId::Shrink => {
@@ -1633,13 +1633,9 @@ impl Lowerer {
                 return Ok(());
             }
             "align" => {
-                let code = match path_tail(expr).as_deref() {
-                    Some("FlexStart" | "Start") => Some(0u32),
-                    Some("FlexEnd" | "End") => Some(1u32),
-                    Some("Center") => Some(2u32),
-                    Some("Stretch") => Some(3u32),
-                    _ => None,
-                };
+                let code = flex_variant(expr)
+                    .and_then(|variant| AlignItems::from_name(&variant))
+                    .map(|align| align as u32);
                 let code = code.ok_or_else(|| unsupported_style_value(attr_name, expr))?;
                 let c = self.builder.add_const(Val::u32(code));
                 ops.push(BlueprintOp::SetConstProp {
@@ -1649,15 +1645,9 @@ impl Lowerer {
                 return Ok(());
             }
             "justify" => {
-                let code = match path_tail(expr).as_deref() {
-                    Some("FlexStart" | "Start") => Some(0u32),
-                    Some("FlexEnd" | "End") => Some(1u32),
-                    Some("Center") => Some(2u32),
-                    Some("SpaceBetween") => Some(3u32),
-                    Some("SpaceAround") => Some(4u32),
-                    Some("SpaceEvenly") => Some(5u32),
-                    _ => None,
-                };
+                let code = flex_variant(expr)
+                    .and_then(|variant| JustifyContent::from_name(&variant))
+                    .map(|justify| justify as u32);
                 let code = code.ok_or_else(|| unsupported_style_value(attr_name, expr))?;
                 let c = self.builder.add_const(Val::u32(code));
                 ops.push(BlueprintOp::SetConstProp {
@@ -2155,4 +2145,14 @@ fn nonconstant_class_field(name: &str) -> CompileError {
     CompileError::Unsupported {
         detail: format!("unsupported or non-constant style class field `{name}`"),
     }
+}
+
+/// Variant name of a flex alignment expression, with `Start` and `End` expanded.
+fn flex_variant(expr: &Expr) -> Option<String> {
+    let variant = path_tail(expr)?;
+    Some(match variant.as_str() {
+        "Start" => "FlexStart".into(),
+        "End" => "FlexEnd".into(),
+        _ => variant,
+    })
 }

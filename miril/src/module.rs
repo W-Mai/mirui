@@ -1,5 +1,6 @@
 //! Module-level IR parsed from Rust source files or `#[mirui::module]` blocks for `mircc`.
 
+use mirui_schema::system::SystemSlot;
 use syn::parse::{Parse, ParseStream};
 use syn::{
     Attribute, Block, Expr, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse,
@@ -24,23 +25,6 @@ pub struct TimerFnIr {
     pub schedule: TimerScheduleIr,
     pub params: Vec<ComposeParamIr>,
     pub body: Block,
-}
-
-/// Scheduling order of a system declaration.
-#[derive(Clone, Copy, Default)]
-#[repr(u8)]
-pub enum SystemSlot {
-    SimInput,
-    DeltaTime,
-    InteractionState,
-    Animation,
-    Timer,
-    ScrollInertia,
-    LazyList,
-    TabPages,
-    #[default]
-    Normal,
-    PreRender,
 }
 
 #[derive(Clone)]
@@ -135,19 +119,10 @@ impl Parse for SystemArgs {
             } else if key == "order" && args.slot.is_none() {
                 input.parse::<Token![=]>()?;
                 let slot: Ident = input.parse()?;
-                args.slot = Some(match slot.to_string().as_str() {
-                    "SimInput" => SystemSlot::SimInput,
-                    "DeltaTime" => SystemSlot::DeltaTime,
-                    "InteractionState" => SystemSlot::InteractionState,
-                    "Animation" => SystemSlot::Animation,
-                    "Timer" => SystemSlot::Timer,
-                    "ScrollInertia" => SystemSlot::ScrollInertia,
-                    "LazyList" => SystemSlot::LazyList,
-                    "TabPages" => SystemSlot::TabPages,
-                    "Normal" => SystemSlot::Normal,
-                    "PreRender" => SystemSlot::PreRender,
-                    _ => return Err(syn::Error::new(slot.span(), "unknown SystemSlot")),
-                });
+                args.slot = Some(
+                    SystemSlot::from_name(&slot.to_string())
+                        .ok_or_else(|| syn::Error::new(slot.span(), "unknown SystemSlot"))?,
+                );
             } else {
                 return Err(syn::Error::new(
                     key.span(),
@@ -177,7 +152,7 @@ fn parse_system_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<SystemFnIr
     let function = parse_compose_fn(item_fn, args.exported)?;
     Ok(SystemFnIr {
         name: function.name,
-        slot: args.slot.unwrap_or_default(),
+        slot: args.slot.unwrap_or(SystemSlot::Normal),
         exported: args.exported,
         params: function.params,
         body: function.body,

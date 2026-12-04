@@ -607,24 +607,10 @@ impl SystemDesc {
     const LEN: usize = 53;
 
     pub fn system_slot(self) -> Option<mirui::ecs::SystemSlot> {
-        use mirui::ecs::SystemSlot::*;
         if self.timer {
             return None;
         }
-        [
-            SimInput,
-            DeltaTime,
-            InteractionState,
-            Animation,
-            Timer,
-            ScrollInertia,
-            LazyList,
-            TabPages,
-            Normal,
-            PreRender,
-        ]
-        .get(usize::from(self.slot))
-        .copied()
+        mirui_schema::system::SystemSlot::from_u8(self.slot).map(mirui::ecs::SystemSlot::from)
     }
 
     fn encode(self, out: &mut Vec<u8>) {
@@ -2045,7 +2031,7 @@ fn validate_const_val(view: ModuleView<'_>, val: Val) -> bool {
             | ValTag::Enum,
         ) => true,
         Some(ValTag::Bool) => val.data <= 1,
-        Some(ValTag::BuiltinColorToken) => crate::val::builtin_token_from_u8(val.aux).is_ok(),
+        Some(ValTag::BuiltinColorToken) => crate::val::builtin_color_token(val.aux).is_ok(),
         Some(ValTag::CustomColorToken | ValTag::ConstStr) => view.get_str(val.flags).is_some(),
         Some(ValTag::Dimension) => val.aux <= 3,
         Some(ValTag::ConstBlob) => view.get_const_blob(val.flags).is_some(),

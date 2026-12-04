@@ -6,6 +6,9 @@ use miril::compose::{ComposeParamIr, ComposeParamKind, QueryItemIr};
 use miril::module::{TimerFnIr, TimerScheduleIr};
 use mirui_schema::ecs::{BuiltinCompId, BuiltinResId, EcsFieldKind, MAX_QUERY_CURSORS};
 use mirui_schema::enchant::enchant_by_name;
+use mirui_schema::state::{
+    InteractionState, MotionPolicy, PressCancelReason, ScrollEndReason, UserState,
+};
 use mirvm::format::{
     BlueprintOp, CapabilityMask, FunctionFlags, INIT_HOST_MODEL, INIT_MODEL_SLOT, Inst, Op,
     SystemDesc, TIMER_MODE_AFTER, TIMER_MODE_EVERY, TIMER_MODE_REPEAT, TIMER_MODE_UNTIL,
@@ -445,27 +448,13 @@ impl FnCompiler<'_> {
     }
 
     pub(super) fn compile_ecs_enum(&mut self, name: &str) -> Option<ExprTy> {
-        let discriminant = match name
-            .rsplit_once("::")
-            .map(|(path, variant)| (path.rsplit("::").next().unwrap_or(path), variant))
-        {
-            Some(
-                ("MotionPolicy", "Normal")
-                | ("UserState", "Disabled")
-                | ("InteractionState", "Hovered")
-                | ("ScrollEndReason", "Settled")
-                | ("PressCancelReason", "Scroll"),
-            ) => 0,
-            Some(
-                ("MotionPolicy", "Reduced")
-                | ("UserState", "Errored")
-                | ("InteractionState", "Pressed")
-                | ("ScrollEndReason", "Cancelled")
-                | ("PressCancelReason", "Gesture"),
-            ) => 1,
-            Some(("PressCancelReason", "Platform")) => 2,
-            Some(("PressCancelReason", "Suspended")) => 3,
-            Some(("PressCancelReason", "Unavailable")) => 4,
+        let (path, variant) = name.rsplit_once("::")?;
+        let discriminant = match path.rsplit("::").next().unwrap_or(path) {
+            "MotionPolicy" => MotionPolicy::from_name(variant)? as u32,
+            "UserState" => UserState::from_name(variant)? as u32,
+            "InteractionState" => InteractionState::from_name(variant)? as u32,
+            "ScrollEndReason" => ScrollEndReason::from_name(variant)? as u32,
+            "PressCancelReason" => PressCancelReason::from_name(variant)? as u32,
             _ => return None,
         };
         let index = self
@@ -1168,7 +1157,7 @@ impl super::Lowerer {
         let short_name = animation.component_name.to_string();
         let type_id = self.components[&qualify_local(prefix, &short_name)].type_id;
         let desc = SystemDesc {
-            slot: miril::module::SystemSlot::Animation as u8,
+            slot: mirui_schema::system::SystemSlot::Animation as u8,
             exported: animation.exported,
             required_local_count: 1,
             required_locals: [type_id, 0, 0, 0, 0, 0, 0, 0],
