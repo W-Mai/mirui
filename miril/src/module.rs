@@ -1,18 +1,19 @@
 //! Module-level IR parsed from Rust source files or `#[mirui::module]` blocks for `mircc`.
 
 use mirui_schema::system::SystemSlot;
-use syn::parse::{Parse, ParseStream};
+use syn::parse::Parse;
 use syn::{
     Attribute, Block, File, Ident, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse, Meta,
-    Token,
 };
 
+use crate::animate::{AnimateArgs, reject_motion_component_alias};
 use crate::binding::BindingSpec;
 use crate::compose::{ComposeFnIr, ComposeParamIr, parse_compose_fn};
 use crate::model::{ModelImplIr, ModelStructIr, parse_model_impl, parse_model_struct};
-use crate::system::{SystemArgs, validate_system_signature};
+use crate::signature::validate_role_signature;
+use crate::system::SystemArgs;
+use crate::timer::TimerArgs;
 pub use crate::timer::TimerScheduleIr;
-use crate::timer::{TimerArgs, validate_timer_signature};
 
 #[derive(Clone)]
 pub struct TimerFnIr {
@@ -42,42 +43,15 @@ pub struct AnimateFnIr {
 }
 
 fn parse_animate_fn(attr: &Attribute, item: &ItemFn) -> syn::Result<AnimateFnIr> {
-    let (component_name, exported) = attr.parse_args_with(|input: ParseStream| {
-        let mut component = None;
-        let mut exported = false;
-        while !input.is_empty() {
-            let key: Ident = input.parse()?;
-            if key == "export" {
-                parse_export(&key, &mut exported)?;
-            } else if key == "component" && component.is_none() {
-                input.parse::<Token![=]>()?;
-                component = Some(input.parse::<Ident>()?);
-            } else {
-                return Err(syn::Error::new(
-                    key.span(),
-                    "unexpected or duplicate animate argument",
-                ));
-            }
-            if !input.is_empty() {
-                input.parse::<Token![,]>()?;
-            }
-        }
-        Ok((
-            component.ok_or_else(|| input.error("expected component = Name"))?,
-            exported,
-        ))
-    })?;
-    let function = parse_compose_fn(item, exported)?;
-    if !matches!(function.return_ty, syn::ReturnType::Default) {
-        return Err(syn::Error::new_spanned(
-            function.return_ty,
-            "animations return () implicitly",
-        ));
-    }
+    let AnimateArgs { component, export } = parse_attribute_args(attr)?;
+    validate_role_signature(item, "animations")?;
+    let bindings = BindingSpec::parse_animate_parameters(&item.sig.inputs)?;
+    reject_motion_component_alias(&component, &bindings)?;
+    let function = parse_compose_fn(item, export)?;
     Ok(AnimateFnIr {
-        component_name,
+        component_name: component,
         fn_name: function.name,
-        exported,
+        exported: export,
         params: function.params,
         body: function.body,
     })
@@ -99,16 +73,9 @@ pub struct InstallFnIr {
     pub body: Block,
 }
 
-fn parse_export(key: &Ident, exported: &mut bool) -> syn::Result<()> {
-    if core::mem::replace(exported, true) {
-        return Err(syn::Error::new(key.span(), "duplicate `export`"));
-    }
-    Ok(())
-}
-
 fn parse_system_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<SystemFnIr> {
     let args: SystemArgs = parse_attribute_args(attr)?;
-    validate_system_signature(item_fn)?;
+    validate_role_signature(item_fn, "systems")?;
     BindingSpec::parse_system_parameters(&item_fn.sig.inputs)?;
     let function = parse_compose_fn(item_fn, args.export)?;
     Ok(SystemFnIr {
@@ -215,7 +182,7 @@ fn parse_attribute_args<T: Parse>(attr: &Attribute) -> syn::Result<T> {
 
 fn parse_timer_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<TimerFnIr> {
     let TimerArgs { schedule, export } = parse_attribute_args(attr)?;
-    validate_timer_signature(item_fn)?;
+    validate_role_signature(item_fn, "timers")?;
     BindingSpec::parse_timer_parameters(&item_fn.sig.inputs)?;
     let function = parse_compose_fn(item_fn, export)?;
     Ok(TimerFnIr {

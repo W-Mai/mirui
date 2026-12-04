@@ -164,17 +164,21 @@ fn native_and_vm_advance_render_and_retire_together() {
 
 #[test]
 fn compiler_rejects_vm_only_animation_syntax() {
-    for role in ["res!(DeltaTimeMs)", "query!(Style)", "i32"] {
+    for (role, expected) in [
+        (
+            "res!(DeltaTimeMs)",
+            "`res!` is not available in `#[animate]`",
+        ),
+        ("query!(Style)", "`query!` is not available in `#[animate]`"),
+        ("i32", "animate parameters must use"),
+    ] {
         let source = format!(
             "#[animate(component = Pulse, export)] fn pulse(value: motion!(), other: {role}) {{}}"
         );
         let Err(error) = Compiler::new().compile_str(&source) else {
             panic!("accepted animate parameter {role}");
         };
-        assert!(
-            error.to_string().contains("#[animate] accepts only"),
-            "{error}"
-        );
+        assert!(error.to_string().contains(expected), "{error}");
     }
 
     let source = include_str!("fixtures/animate_parity.rs").replace("PlayMode::Once,", "");

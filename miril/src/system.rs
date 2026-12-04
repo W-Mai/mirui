@@ -2,8 +2,7 @@
 
 use mirui_schema::system::SystemSlot;
 use syn::parse::{Parse, ParseStream};
-use syn::spanned::Spanned;
-use syn::{Ident, ItemFn, LitStr, ReturnType, Token, Type, bracketed};
+use syn::{Ident, LitStr, Token, Type, bracketed};
 
 /// Arguments of `#[system]`.
 pub struct SystemArgs {
@@ -107,45 +106,6 @@ fn validate_slot(slot: &Ident) -> syn::Result<()> {
             rest.join(", ")
         ),
     ))
-}
-
-/// Signature shape a `#[system]` function must have.
-pub fn validate_system_signature(function: &ItemFn) -> syn::Result<()> {
-    let signature = &function.sig;
-    if let Some(token) = signature.constness {
-        return Err(syn::Error::new(token.span(), "systems cannot be `const`"));
-    }
-    if let Some(token) = signature.asyncness {
-        return Err(syn::Error::new(token.span(), "systems cannot be async"));
-    }
-    if let Some(token) = signature.unsafety {
-        return Err(syn::Error::new(token.span(), "systems cannot be unsafe"));
-    }
-    if let Some(abi) = &signature.abi {
-        return Err(syn::Error::new_spanned(
-            abi,
-            "systems cannot declare an ABI",
-        ));
-    }
-    if !signature.generics.params.is_empty() || signature.generics.where_clause.is_some() {
-        return Err(syn::Error::new_spanned(
-            &signature.generics,
-            "systems cannot be generic",
-        ));
-    }
-    if let Some(variadic) = &signature.variadic {
-        return Err(syn::Error::new_spanned(
-            variadic,
-            "systems cannot be variadic",
-        ));
-    }
-    if !matches!(signature.output, ReturnType::Default) {
-        return Err(syn::Error::new_spanned(
-            &signature.output,
-            "systems return `()` implicitly",
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

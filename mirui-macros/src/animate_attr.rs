@@ -1,123 +1,19 @@
 use crate::function_attrs::{FunctionAttributes, classify_function_attributes};
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
-use syn::parse::{Parse, ParseStream};
-use syn::spanned::Spanned;
-use syn::{Ident, ItemFn, LitStr, ReturnType, Token};
+use syn::{Ident, ItemFn, LitStr};
 
+use miril::animate::{AnimateArgs, reject_motion_component_alias};
 use miril::binding::{BindingAccess, BindingCapability, BindingSource, BindingSpec, ModelSource};
-
-struct AnimateArgs {
-    component: Ident,
-}
-
-impl Parse for AnimateArgs {
-    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let mut component = None;
-        let mut exported = false;
-        while !input.is_empty() {
-            let key = input.parse::<Ident>()?;
-            if key == "export" {
-                if core::mem::replace(&mut exported, true) {
-                    return Err(syn::Error::new(key.span(), "duplicate `export`"));
-                }
-                if !input.is_empty() {
-                    input.parse::<Token![,]>()?;
-                }
-                continue;
-            }
-            input.parse::<Token![=]>()?;
-            match key.to_string().as_str() {
-                "component" => {
-                    if component.replace(input.parse()?).is_some() {
-                        return Err(syn::Error::new(key.span(), "duplicate `component`"));
-                    }
-                }
-                _ => {
-                    return Err(syn::Error::new(
-                        key.span(),
-                        "unknown `#[animate]` argument; expected `component`",
-                    ));
-                }
-            }
-            if !input.is_empty() {
-                input.parse::<Token![,]>()?;
-            }
-        }
-        let component = component.ok_or_else(|| {
-            input.error("`#[animate]` requires `component = MotionComponentName`")
-        })?;
-        Ok(Self { component })
-    }
-}
+use miril::signature::validate_role_signature;
 
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let args = syn::parse2::<AnimateArgs>(attr)?;
     let function = syn::parse2::<ItemFn>(item)?;
-    validate_function(&function)?;
+    validate_role_signature(&function, "animations")?;
     let bindings = BindingSpec::parse_animate_parameters(&function.sig.inputs)?;
     reject_motion_component_alias(&args.component, &bindings)?;
     lower(function, args, bindings)
-}
-
-fn validate_function(function: &ItemFn) -> syn::Result<()> {
-    let signature = &function.sig;
-    if let Some(token) = signature.constness {
-        return Err(syn::Error::new(
-            token.span(),
-            "animations cannot be `const`",
-        ));
-    }
-    if let Some(token) = signature.asyncness {
-        return Err(syn::Error::new(token.span(), "animations cannot be async"));
-    }
-    if let Some(token) = signature.unsafety {
-        return Err(syn::Error::new(token.span(), "animations cannot be unsafe"));
-    }
-    if let Some(abi) = &signature.abi {
-        return Err(syn::Error::new_spanned(
-            abi,
-            "animations cannot declare an ABI",
-        ));
-    }
-    if !signature.generics.params.is_empty() || signature.generics.where_clause.is_some() {
-        return Err(syn::Error::new_spanned(
-            &signature.generics,
-            "animations cannot be generic",
-        ));
-    }
-    if let Some(variadic) = &signature.variadic {
-        return Err(syn::Error::new_spanned(
-            variadic,
-            "animations cannot be variadic",
-        ));
-    }
-    if !matches!(signature.output, ReturnType::Default) {
-        return Err(syn::Error::new_spanned(
-            &signature.output,
-            "animations return `()` implicitly",
-        ));
-    }
-    Ok(())
-}
-
-fn reject_motion_component_alias(
-    motion_component: &Ident,
-    bindings: &[BindingSpec],
-) -> syn::Result<()> {
-    for binding in bindings {
-        let BindingSource::Component(component) = &binding.source else {
-            continue;
-        };
-        let ty = &component.ty;
-        if quote!(#motion_component).to_string() == quote!(#ty).to_string() {
-            return Err(syn::Error::new(
-                binding.syntax.span(),
-                "the generated motion component cannot also be requested through `component!(...)`",
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn lower(
@@ -409,17 +305,5 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("generated motion component"));
-    }
-}
-
-#[cfg(test)]
-mod export_arg_tests {
-    use super::*;
-
-    #[test]
-    fn accepts_bare_export_in_either_position() {
-        assert!(syn::parse_str::<AnimateArgs>("export, component = Comp").is_ok());
-        assert!(syn::parse_str::<AnimateArgs>("component = Comp, export").is_ok());
-        assert!(syn::parse_str::<AnimateArgs>("component = Comp, export, export").is_err());
     }
 }

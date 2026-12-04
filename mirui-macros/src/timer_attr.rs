@@ -5,7 +5,8 @@ use quote::{format_ident, quote};
 use syn::{Expr, Ident, ItemFn};
 
 use miril::binding::{BindingCapability, BindingSource, BindingSpec, ModelSource};
-use miril::timer::{TimerArgs, TimerScheduleIr, validate_timer_signature};
+use miril::signature::validate_role_signature;
+use miril::timer::{TimerArgs, TimerScheduleIr};
 
 fn lower_schedule(schedule: &TimerScheduleIr) -> TokenStream {
     match schedule {
@@ -27,7 +28,7 @@ fn lower_schedule(schedule: &TimerScheduleIr) -> TokenStream {
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let args = syn::parse2::<TimerArgs>(attr)?;
     let function = syn::parse2::<ItemFn>(item)?;
-    validate_timer_signature(&function)?;
+    validate_role_signature(&function, "timers")?;
     let bindings = BindingSpec::parse_timer_parameters(&function.sig.inputs)?;
     lower(function, args, bindings)
 }

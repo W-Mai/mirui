@@ -1,6 +1,6 @@
 //! Lower ECS role parameters and compile-time query row bindings.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use miril::compose::{ComposeParamIr, ComposeParamKind, QueryItemIr};
 use miril::module::{TimerFnIr, TimerScheduleIr};
@@ -1401,34 +1401,11 @@ impl super::Lowerer {
             EcsFnContext::Animation(id) => Some(id),
             _ => None,
         };
-        let scheduled = matches!(context, EcsFnContext::Scheduled);
         if let EcsFnContext::Install(setup) = context {
             fc.ecs.setup = Some(setup);
         }
-        let mut animation_commands = false;
-        let mut animation_names = BTreeSet::new();
         for param in params {
             let pname = param.name.to_string();
-            if animation.is_some() {
-                if !animation_names.insert(pname.clone()) {
-                    return Err(invalid(format!("duplicate #[animate] parameter `{pname}`")));
-                }
-                match param.kind {
-                    ComposeParamKind::Motion
-                    | ComposeParamKind::Entity
-                    | ComposeParamKind::Component { .. }
-                    | ComposeParamKind::ModelRead(_) => {}
-                    ComposeParamKind::Commands if !animation_commands => animation_commands = true,
-                    ComposeParamKind::Commands => {
-                        return Err(invalid("commands!() can appear at most once in #[animate]"));
-                    }
-                    _ => {
-                        return Err(invalid(
-                            "#[animate] accepts only motion!(), entity!(), component!(), model!(), and commands!() parameters",
-                        ));
-                    }
-                }
-            }
             if let ComposeParamKind::Event(ty) = &param.kind
                 && let Some(event_id) = event_id
             {
@@ -1455,28 +1432,6 @@ impl super::Lowerer {
                 )
             {
                 continue;
-            }
-            if scheduled {
-                let allowed = match param.kind {
-                    ComposeParamKind::ModelRead(_) | ComposeParamKind::Commands => true,
-                    ComposeParamKind::Entity => desc.timer,
-                    ComposeParamKind::Query(_)
-                    | ComposeParamKind::ResourceRead(_)
-                    | ComposeParamKind::ResourceOptional(_)
-                    | ComposeParamKind::ResourceMut(_) => !desc.timer,
-                    _ => false,
-                };
-                if !allowed {
-                    let accepted = if desc.timer {
-                        "#[timer] accepts only model!(), entity!(), and commands!()"
-                    } else {
-                        "#[system] accepts only model!(), res!(), query!(), and commands!()"
-                    };
-                    return Err(
-                        invalid(format!("{accepted} parameters; `{pname}` is not one"))
-                            .at(param.name.span(), prefix),
-                    );
-                }
             }
             if fc.bind_ecs_role(pname.clone(), &param.kind)? {
                 if desc.install

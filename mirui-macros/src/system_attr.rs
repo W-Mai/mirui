@@ -1,4 +1,5 @@
-use miril::system::{SystemArgs, validate_system_signature};
+use miril::signature::validate_role_signature;
+use miril::system::SystemArgs;
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{Ident, ItemFn, LitStr, Type};
@@ -11,7 +12,7 @@ use miril::binding::{BindingCapability, BindingSource, BindingSpec, ModelSource}
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
     let args = syn::parse2::<SystemArgs>(attr)?;
     let function = syn::parse2::<ItemFn>(item)?;
-    validate_system_signature(&function)?;
+    validate_role_signature(&function, "systems")?;
     let bindings = BindingSpec::parse_system_parameters(&function.sig.inputs)?;
     lower(function, args, bindings)
 }

@@ -72,3 +72,29 @@ fn timer_declarations() {
         ),
     ]);
 }
+
+#[test]
+fn animate_declarations() {
+    rejects(&[
+        (
+            "#[animate]\nfn pulse() {}",
+            "requires `component = MotionComponentName`",
+        ),
+        (
+            "#[animate(curve = Pulse)]\nfn pulse() {}",
+            "unknown `#[animate]` argument; expected `component`",
+        ),
+        (
+            "#[animate(component = Pulse)]\nfn pulse() -> u32 { 0 }",
+            "animations return `()` implicitly",
+        ),
+        (
+            "#[animate(component = Pulse)]\nfn pulse(a: motion!(), b: motion!()) {}",
+            "motion!()",
+        ),
+        (
+            "#[animate(component = Pulse)]\nfn pulse(p: component!(mut Pulse)) {}",
+            "generated motion component",
+        ),
+    ]);
+}

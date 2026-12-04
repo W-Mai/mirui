@@ -1,8 +1,7 @@
 //! `#[timer]` arguments and signature shared by `mirui-macros` and `mircc`.
 
 use syn::parse::{Parse, ParseStream};
-use syn::spanned::Spanned;
-use syn::{Expr, Ident, ItemFn, ReturnType, Token};
+use syn::{Expr, Ident, Token};
 
 /// Schedule declared by `#[timer]`.
 #[derive(Clone)]
@@ -93,40 +92,4 @@ fn parse_pair(input: ParseStream<'_>, schedule: &str, expected: &str) -> syn::Re
         return Err(content.error(format!("`{schedule}` expects exactly `({expected})`")));
     }
     Ok((first, second))
-}
-
-/// Signature shape a `#[timer]` function must have.
-pub fn validate_timer_signature(function: &ItemFn) -> syn::Result<()> {
-    let signature = &function.sig;
-    if let Some(token) = signature.constness {
-        return Err(syn::Error::new(token.span(), "timers cannot be `const`"));
-    }
-    if let Some(token) = signature.asyncness {
-        return Err(syn::Error::new(token.span(), "timers cannot be async"));
-    }
-    if let Some(token) = signature.unsafety {
-        return Err(syn::Error::new(token.span(), "timers cannot be unsafe"));
-    }
-    if let Some(abi) = &signature.abi {
-        return Err(syn::Error::new_spanned(abi, "timers cannot declare an ABI"));
-    }
-    if !signature.generics.params.is_empty() || signature.generics.where_clause.is_some() {
-        return Err(syn::Error::new_spanned(
-            &signature.generics,
-            "timers cannot be generic",
-        ));
-    }
-    if let Some(variadic) = &signature.variadic {
-        return Err(syn::Error::new_spanned(
-            variadic,
-            "timers cannot be variadic",
-        ));
-    }
-    if !matches!(signature.output, ReturnType::Default) {
-        return Err(syn::Error::new_spanned(
-            &signature.output,
-            "timers return `()` implicitly",
-        ));
-    }
-    Ok(())
 }
