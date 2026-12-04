@@ -42,6 +42,7 @@ pub enum VerifyError {
     InvalidModelField { model_index: u16, field_index: u16 },
     InvalidModelInit { model_index: u16 },
     InvalidModelPersist { index: u16 },
+    InvalidModelWatch { index: u16 },
     InvalidComponentSchema,
     InvalidLocalComponentField { type_id: u16, field_idx: u8 },
     InvalidBlueprint,
@@ -164,6 +165,9 @@ impl fmt::Display for VerifyError {
                 f,
                 "invalid model field ({model_index}, {field_index}) in MRVM schema"
             ),
+            Self::InvalidModelWatch { index } => {
+                write!(f, "invalid model watch entry {index}")
+            }
             Self::InvalidModelPersist { index } => {
                 write!(f, "invalid model persistence entry {index}")
             }

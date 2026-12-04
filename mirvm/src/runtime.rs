@@ -2748,6 +2748,38 @@ impl VmRuntime {
         Ok(id)
     }
 
+    /// Advance the revisions `mask` selects among `model`'s watches; they
+    /// notify their readers with the instance's next commit.
+    pub(crate) fn bump_revisions(
+        &mut self,
+        view: &ModuleView<'_>,
+        slot_id: ModelSlotId,
+        model: u16,
+        mask: u32,
+    ) -> Result<(), VmError> {
+        let Some(entry) = view
+            .iter_model_watch()
+            .flatten()
+            .find(|entry| entry.model == model)
+        else {
+            return Ok(());
+        };
+        let slot = self
+            .get_model_slot_mut(slot_id)
+            .ok_or(VmError::ModelSlotNotFound)?;
+        for (index, field) in entry.revisions().enumerate().take(32) {
+            if mask & (1 << index) == 0 {
+                continue;
+            }
+            let low = slot.load_untracked(field)?.data;
+            let high = slot.load_untracked(field + 1)?.data;
+            let next = ((u64::from(high) << 32) | u64::from(low)).wrapping_add(1);
+            slot.store(field, Val::word(next as u32))?;
+            slot.store(field + 1, Val::word((next >> 32) as u32))?;
+        }
+        Ok(())
+    }
+
     /// Run the initialiser of each newly created Model instance, in Model
     /// order, with the instance as the selected Model. Its writes are the
     /// instance's first values: no observer is notified of them.

@@ -831,7 +831,7 @@ fn interpret(
                     op_model_load_field_untracked(rt, &at, &mut frame, inst)
                 }
                 Op::ModelStoreField => op_model_store_field(rt, &at, &mut frame, inst),
-                Op::ModelCommit => op_model_commit(rt, &at, &mut frame, inst),
+                Op::ModelCommit => op_model_commit(rt, world, &at, &mut frame, inst, fuel),
                 Op::HostModelGetField => op_host_model_get_field(rt, world, &at, &mut frame, inst),
                 Op::HostModelCallMethod => {
                     op_host_model_call_method(rt, world, &at, &mut frame, inst)
@@ -2834,17 +2834,103 @@ fn op_model_store_field(
 #[inline(never)]
 fn op_model_commit(
     rt: &mut VmRuntime,
+    world: &mut World,
     at: &At<'_>,
     frame: &mut Frame,
     inst: Inst,
+    fuel: &mut u32,
 ) -> Result<(), VmError> {
     let module_id = at.module_id;
     let ctx = *at.ctx;
     let slot_id = resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
+    if at.view.has_model_watch()
+        && let Some((model, mask)) = watch_selection(rt, world, at, frame, slot_id, fuel)?
+    {
+        rt.bump_revisions(at.view, slot_id, model, mask)?;
+    }
     rt.get_model_slot_mut(slot_id)
         .ok_or(VmError::ModelSlotNotFound)?
         .commit();
     Ok(())
+}
+
+/// The watches a returning mutating method selects: its Model's index and
+/// the predicate's mask over the change on top of the stack. Only the
+/// outermost transaction records a change, as a Model handle does.
+fn watch_selection(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    at: &At<'_>,
+    frame: &Frame,
+    slot_id: ModelSlotId,
+    fuel: &mut u32,
+) -> Result<Option<(u16, u32)>, VmError> {
+    let Some(model) = rt
+        .get_module(at.module_id)
+        .and_then(|loaded| loaded.model_slots.iter().position(|&s| s == slot_id))
+    else {
+        return Ok(None);
+    };
+    let model = model as u16;
+    let Some(entry) = at
+        .view
+        .iter_model_watch()
+        .flatten()
+        .find(|entry| entry.model == model)
+    else {
+        return Ok(None);
+    };
+    let Some(method) = entry.methods().find(|method| method.function == at.fn_idx) else {
+        return Ok(None);
+    };
+    let nested = rt.call_stack.iter().any(|record| {
+        entry
+            .methods()
+            .any(|method| method.function == record.caller.fn_idx)
+    });
+    let Some(predicate) = at.view.get_function(entry.predicate) else {
+        return Ok(None);
+    };
+    if nested {
+        return Ok(None);
+    }
+    let ret = usize::from(at.hdr.ret_slots);
+    let start = frame.sp.checked_sub(ret).ok_or(VmError::StackUnderflow)?;
+    let mut change = &rt.vstack[start..frame.sp];
+    if method.result {
+        let Some(&tag) = change.first() else {
+            return Ok(None);
+        };
+        if ret == 1 {
+            // One-value form: an `Err` is wrapped, an `Ok` is its payload.
+            if tag.is_err() {
+                return Ok(None);
+            }
+        } else {
+            if tag.data != 0 {
+                return Ok(None);
+            }
+            change = &change[1..];
+        }
+    }
+    let width = usize::from(predicate.param_slots);
+    let args: alloc::vec::Vec<Val> = change.iter().copied().take(width).collect();
+    if args.len() != width {
+        return Ok(None);
+    }
+    let (base, count) = call_frame(
+        rt,
+        world,
+        at.module_id,
+        entry.predicate,
+        Args::Slice(&args),
+        at.ctx,
+        fuel,
+        at.depth + 1,
+        false,
+    )?;
+    let mask = if count > 0 { rt.vstack[base].data } else { 0 };
+    Ok((mask != 0).then_some((model, mask)))
 }
 
 #[inline(never)]

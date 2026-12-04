@@ -118,6 +118,8 @@ pub enum SectionKind {
     /// Storage keys and archive fields of persistent Models, see
     /// [`ModelPersistSchema`].
     ModelPersist = 17,
+    /// Named change revisions of Models, see [`ModelWatchSchema`].
+    ModelWatch = 18,
 }
 
 impl SectionKind {
@@ -141,6 +143,7 @@ impl SectionKind {
             15 => Self::NativeImports,
             16 => Self::NativeDeps,
             17 => Self::ModelPersist,
+            18 => Self::ModelWatch,
             _ => return None,
         })
     }
@@ -789,6 +792,52 @@ impl ModelPersistSchema {
     pub const NO_KEY: u16 = u16::MAX;
 }
 
+/// A mutating method of a watched Model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WatchedMethod {
+    /// The function that runs `ModelCommit` when the method returns.
+    pub function: u16,
+    /// The method returns `Result<Change, E>`: an `Err` publishes nothing.
+    pub result: bool,
+}
+
+/// `#[model(change = C, watch(name = MASK, ..))]`: one revision per watch,
+/// each held in two schema entries (`u64`, low word first). When a mutating
+/// method of the outermost transaction returns, `predicate` (one `C`
+/// parameter, one `u32` result) maps its change to the watches it selects,
+/// bit `i` for `revisions[i]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelWatchSchema {
+    pub model: u16,
+    pub predicate: u16,
+    pub revisions: Vec<u16>,
+    pub methods: Vec<WatchedMethod>,
+}
+
+/// A verified [`ModelWatchSchema`].
+#[derive(Clone, Copy, Debug)]
+pub struct ModelWatchView<'a> {
+    pub model: u16,
+    pub predicate: u16,
+    revisions: &'a [u8],
+    methods: &'a [u8],
+}
+
+impl<'a> ModelWatchView<'a> {
+    pub fn revisions(self) -> impl Iterator<Item = u16> + 'a {
+        self.revisions
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+    }
+
+    pub fn methods(self) -> impl Iterator<Item = WatchedMethod> + 'a {
+        self.methods.chunks_exact(4).map(|c| WatchedMethod {
+            function: u16::from_le_bytes([c[0], c[1]]),
+            result: c[2] & 1 != 0,
+        })
+    }
+}
+
 /// A verified [`ModelPersistSchema`].
 #[derive(Clone, Copy, Debug)]
 pub struct ModelPersistView<'a> {
@@ -1306,6 +1355,7 @@ pub struct ModuleView<'a> {
     native_imports: &'a [u8],
     native_deps: &'a [u8],
     model_persist: &'a [u8],
+    model_watch: &'a [u8],
 }
 
 /// The high bit of a component field's type tag represents `Option<scalar>`.
@@ -1548,6 +1598,29 @@ impl<'a> ModuleView<'a> {
             param_slots: read_u16(slice, 4)?,
             ret_slots: read_u16(slice, 6)?,
         })
+    }
+
+    /// Watched Models; an entry that does not parse is `None`.
+    pub fn iter_model_watch(&self) -> impl Iterator<Item = Option<ModelWatchView<'a>>> {
+        let count = read_u16(self.model_watch, 0).unwrap_or(0);
+        let mut rest = self.model_watch.get(2..).unwrap_or(&[]);
+        (0..count).map(move |_| {
+            let revisions = usize::from(read_u16(rest, 4)?) * 2;
+            let methods = usize::from(read_u16(rest, 6)?) * 4;
+            let view = ModelWatchView {
+                model: read_u16(rest, 0)?,
+                predicate: read_u16(rest, 2)?,
+                revisions: rest.get(8..8 + revisions)?,
+                methods: rest.get(8 + revisions..8 + revisions + methods)?,
+            };
+            rest = &rest[8 + revisions + methods..];
+            Some(view)
+        })
+    }
+
+    /// Whether any Model has watches.
+    pub fn has_model_watch(&self) -> bool {
+        read_u16(self.model_watch, 0).unwrap_or(0) != 0
     }
 
     /// Persistent Models; an entry that does not parse is `None`.
@@ -2318,6 +2391,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let mut native_imports: &[u8] = &[];
     let mut native_deps: &[u8] = &[];
     let mut model_persist: &[u8] = &[];
+    let mut model_watch: &[u8] = &[];
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
@@ -2343,6 +2417,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             15 => native_imports = slice,
             16 => native_deps = slice,
             17 => model_persist = slice,
+            18 => model_watch = slice,
             _ => {}
         }
     }
@@ -2370,7 +2445,35 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         native_imports,
         native_deps,
         model_persist,
+        model_watch,
     }
+}
+
+/// Each watched Model is listed once, with revisions inside its schema and
+/// functions that exist.
+fn verify_model_watch(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(), VerifyError> {
+    let mut listed = Vec::new();
+    for (index, entry) in view.iter_model_watch().enumerate() {
+        let invalid = VerifyError::InvalidModelWatch {
+            index: index as u16,
+        };
+        let entry = entry.ok_or(invalid)?;
+        let count = *field_counts.get(usize::from(entry.model)).ok_or(invalid)?;
+        let predicate = view.get_function(entry.predicate).ok_or(invalid)?;
+        if listed.contains(&entry.model)
+            || predicate.ret_slots != 1
+            || entry
+                .revisions()
+                .any(|field| u32::from(field) + 2 > u32::from(count))
+            || entry
+                .methods()
+                .any(|method| view.get_function(method.function).is_none())
+        {
+            return Err(invalid);
+        }
+        listed.push(entry.model);
+    }
+    Ok(())
 }
 
 /// Each persistent Model is listed once; its fields are sorted, unique and
@@ -3069,6 +3172,7 @@ pub fn verify_module<'a>(
     let mut native_imports: &'a [u8] = &[];
     let mut native_deps: &'a [u8] = &[];
     let mut model_persist: &'a [u8] = &[];
+    let mut model_watch: &'a [u8] = &[];
     let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
@@ -3116,6 +3220,7 @@ pub fn verify_module<'a>(
             15 => native_imports = slice,
             16 => native_deps = slice,
             17 => model_persist = slice,
+            18 => model_watch = slice,
             _ => unreachable!(),
         }
     }
@@ -3185,6 +3290,7 @@ pub fn verify_module<'a>(
         native_imports,
         native_deps,
         model_persist,
+        model_watch,
     };
 
     let mut required_caps = CapabilityMask::NONE;
@@ -3365,6 +3471,7 @@ pub fn verify_module<'a>(
         model_field_counts.push(model.field_count);
     }
     verify_model_persist(&view, &model_field_counts)?;
+    verify_model_watch(&view, &model_field_counts)?;
 
     // 4. Validate Imports.
     let import_count = view.import_count();
@@ -4690,6 +4797,7 @@ pub struct ModuleBuilder {
     native_imports: Vec<NativeImport>,
     native_deps: Vec<NativeDep>,
     model_persist: Vec<ModelPersistSchema>,
+    model_watch: Vec<ModelWatchSchema>,
 }
 
 impl Default for ModuleBuilder {
@@ -4713,6 +4821,7 @@ impl Default for ModuleBuilder {
             native_imports: Vec::new(),
             native_deps: Vec::new(),
             model_persist: Vec::new(),
+            model_watch: Vec::new(),
         }
     }
 }
@@ -4831,6 +4940,30 @@ impl ModuleBuilder {
     /// Persist model `schema.model` under its key; see [`ModelPersistSchema`].
     pub fn add_model_persist(&mut self, schema: ModelPersistSchema) {
         self.model_persist.push(schema);
+    }
+
+    /// Publish the named revisions of `schema.model`; see [`ModelWatchSchema`].
+    pub fn add_model_watch(&mut self, schema: ModelWatchSchema) {
+        self.model_watch.push(schema);
+    }
+
+    fn encode_model_watch(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(self.model_watch.len() as u16).to_le_bytes());
+        for model in &self.model_watch {
+            out.extend_from_slice(&model.model.to_le_bytes());
+            out.extend_from_slice(&model.predicate.to_le_bytes());
+            out.extend_from_slice(&(model.revisions.len() as u16).to_le_bytes());
+            out.extend_from_slice(&(model.methods.len() as u16).to_le_bytes());
+            for field in &model.revisions {
+                out.extend_from_slice(&field.to_le_bytes());
+            }
+            for method in &model.methods {
+                out.extend_from_slice(&method.function.to_le_bytes());
+                out.extend_from_slice(&u16::from(method.result).to_le_bytes());
+            }
+        }
+        out
     }
 
     fn encode_model_persist(&self) -> Vec<u8> {
@@ -5083,6 +5216,7 @@ impl ModuleBuilder {
             (SectionKind::NativeImports, &native_sec),
             (SectionKind::NativeDeps, &deps_sec),
             (SectionKind::ModelPersist, &self.encode_model_persist()),
+            (SectionKind::ModelWatch, &self.encode_model_watch()),
         ];
 
         let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -5653,6 +5787,7 @@ fn reencode_module_sections(
         (SectionKind::NativeImports, view.native_imports),
         (SectionKind::NativeDeps, view.native_deps),
         (SectionKind::ModelPersist, view.model_persist),
+        (SectionKind::ModelWatch, view.model_watch),
     ];
 
     let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
