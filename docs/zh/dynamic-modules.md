@@ -141,7 +141,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
 ### 模块局部 ECS {#module-ecs}
 
-使用 `#[component]` 声明模块局部的单元组件、元组组件或具名字段组件。可在节点的方括号列表中初始化组件，也可通过 `commands!()` 插入组件。`query!(Entity, mut Counter)` 读取实体和组件行，`res!(DeltaTimeMs)` 读取内置资源，`entity!()` 在相应声明中绑定当前实体，`com!` 按实体访问组件。插入、移除和销毁命令在回调成功后提交。
+使用 `#[component]` 声明模块局部的单元组件、元组组件或具名字段组件。可在节点的方括号列表中初始化组件，也可通过 `commands!()` 插入组件。`query!(Entity, mut Counter)` 读取实体和组件行，`res!(DeltaTimeMs)` 读取内置资源，`entity!()` 在相应声明中绑定当前实体，`com!` 在 `#[compose]` 函数的 `let` 语句中读取组件。普通函数只接收值，不声明角色。插入、移除和销毁命令在回调成功后提交。
 
 参数角色与原生声明一致：`#[system]` 接受 `model!`、`res!`、`query!` 和 `commands!`；`#[timer]` 接受 `model!`、`entity!` 和 `commands!`。`res!` 是参数角色，不能作表达式使用。
 

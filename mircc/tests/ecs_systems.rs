@@ -23,11 +23,20 @@ struct Mark;
 struct Spin { speed: Fixed, active: bool }
 #[component]
 struct Big(i32, i32, i32, i32, i32);
+#[component]
+struct Out { count: u32, flag: bool, value: Fixed, number: i32 }
+#[component]
+struct Copied;
+#[component]
+struct Doomed;
 
 #[compose(export)]
 fn panel() {
     ui! {
-        Column (id: "group") {
+        Column (id: "group") [
+            Out { count: 0, flag: false, value: Fixed::ZERO, number: 0 },
+            Copied,
+        ] {
             View (id: "moving", width: 4, height: 4, bg_color: Color::rgb(255, 0, 0)) [
                 Speed(Fixed::ONE),
                 Mark,
@@ -43,15 +52,17 @@ fn panel() {
                 Mark,
                 Hidden,
                 HitTarget,
+                Doomed,
             ]
-        }
+        } on Tap(resources::callback())
     }
 }
 
+#[system]
 fn tick(
     q: query!(Entity, mut Speed, mut TransformState, optional UserState; with Mark; with HitTarget; without Hidden;),
-    c: commands!(), dt: res!(DeltaTimeMs)
-) -> u32 {
+    c: commands!(), dt: res!(DeltaTimeMs), out: query!(mut Out)
+) {
     for (e, mut speed, tr, opt) in &mut q {
         if let Some(_user) = opt { c.insert(e, UserState::Errored); }
         speed.0 += Fixed::from_int(dt.0 as i32);
@@ -61,7 +72,7 @@ fn tick(
         c.insert(e, Mark);
         c.insert(e, HitTarget);
     }
-    q.len()
+    for o in out.iter_mut() { o.count = q.len(); }
 }
 
 #[compose(export)]
@@ -72,7 +83,8 @@ fn probe(target: prop!(Entity)) {
     }
 }
 
-fn style(q: query!(mut Style; with Mark; without Hidden;), rects: query!(ComputedRect)) -> Fixed {
+#[system]
+fn style(q: query!(mut Style; with Mark; without Hidden;), rects: query!(ComputedRect), out: query!(mut Out)) {
     for s in q.iter_mut() {
         s.layout.left = Dimension::Px(Fixed::from_int(2));
         s.layout.row_gap = 1;
@@ -81,99 +93,153 @@ fn style(q: query!(mut Style; with Mark; without Hidden;), rects: query!(Compute
         s.bg_color = Some(Color::rgb(255, 0, 0));
     }
     for rect in rects.iter() {
-        if rect.0.w > Fixed::ZERO { return rect.0.w; }
+        if rect.0.w > Fixed::ZERO {
+            for o in out.iter_mut() { o.value = rect.0.w; }
+            return;
+        }
     }
-    Fixed::ZERO
 }
 
-fn access(e: Entity, q: query!(Entity, mut Speed; without Hidden;)) -> Fixed {
-    if let Some((_, speed)) = q.get_mut(e) {
-        speed.0 += Fixed::ONE;
+#[system]
+fn access(focus: res!(FocusState), q: query!(Entity, mut Speed; without Hidden;), out: query!(mut Out)) {
+    let mut seen = Fixed::ZERO;
+    if let Some(e) = focus.focused {
+        if let Some((_, speed)) = q.get_mut(e) {
+            speed.0 += Fixed::ONE;
+        }
+        if let Some((_, speed)) = q.get(e) { seen = speed.0; }
     }
-    if let Some((_, speed)) = q.get(e) { return speed.0; }
-    Fixed::ZERO
+    for o in out.iter_mut() { o.value = seen; }
 }
 
-fn cursor(q: query!(Entity, Speed)) -> u32 {
+#[system]
+fn cursor(q: query!(Entity, Speed), out: query!(mut Out)) {
     let mut count = 0u32;
     for (_, &_) in q.iter() {
         count += 1;
         if count == 1 { continue; }
         break;
     }
-    count + q.len()
+    for o in out.iter_mut() { o.count = count + q.len(); }
 }
 
+#[event]
 fn resources(e: entity!(), dt: res!(DeltaTimeMs), root: res!(WidgetRoot),
-    motion: res!(MotionPolicy), focus: res!(FocusState)) -> u32 {
-    if root.0 != e && focus.focused == e && motion == MotionPolicy::Reduced { return dt.0; }
-    0u32
+    motion: res!(MotionPolicy), focus: res!(FocusState), out: query!(mut Out)) {
+    let mut seen = 0u32;
+    if root.0 != e && focus.focused == e && motion == MotionPolicy::Reduced { seen = dt.0; }
+    for o in out.iter_mut() { o.count = seen; }
 }
 
-fn inspect(e: Entity) -> Fixed {
-    let value = com!(e, Speed);
-    if let Some(speed) = value { return speed.0; }
-    Fixed::ZERO
-}
-
+#[system]
 fn builtins(
     effects: query!(mut OffscreenRender),
     text: query!(mut Text),
     interaction: query!(InteractionState),
-) -> bool {
+    out: query!(mut Out),
+) {
     for fx in effects.iter_mut() { fx.opacity = 100; fx.scale += Fixed::ONE; }
     for t in text.iter_mut() { t.set_content("updated"); }
-    for state in interaction { if state == InteractionState::Hovered { return true; } }
-    false
+    let mut hovered = false;
+    for state in interaction { if state == InteractionState::Hovered { hovered = true; } }
+    for o in out.iter_mut() { o.flag = hovered; }
 }
 
-fn optional(focus: res!(optional FocusState)) -> bool {
-    if let Some(value) = focus { return value.focused.is_none(); }
-    false
+#[system]
+fn optional(focus: res!(optional FocusState), out: query!(mut Out)) {
+    let mut unfocused = false;
+    if let Some(value) = focus { unfocused = value.focused.is_none(); }
+    for o in out.iter_mut() { o.flag = unfocused; }
 }
 
-fn copy(e: Entity, src: Entity, amount: i32, q: query!(Text), c: commands!()) {
-    if let Some(t) = q.get(src) {
-        c.insert(e, Text::new(t.resolve(None).into_owned()));
+#[system]
+fn copy(focus: res!(FocusState), targets: query!(Entity; with Copied;), q: query!(Text), c: commands!()) {
+    if let Some(src) = focus.focused {
+        for (e,) in targets.iter() {
+            if let Some(t) = q.get(src) {
+                c.insert(e, Text::new(t.resolve(None).into_owned()));
+            }
+            c.insert(e, ScrollOffset { x: Fixed::from_int(3), y: Fixed::ZERO });
+            c.insert(e, WidgetTransform(Transform::translate(Fixed::from_int(3), Fixed::ZERO)));
+        }
     }
-    c.insert(e, ScrollOffset { x: Fixed::from_int(amount), y: Fixed::ZERO });
-    c.insert(e, WidgetTransform(Transform::translate(Fixed::from_int(amount), Fixed::ZERO)));
 }
 
-fn invalid_command(e: Entity, scale: Fixed, c: commands!()) {
-    c.insert(e, Hidden);
-    c.insert(e, OffscreenRender::with_scale(scale));
+#[system]
+fn invalid_command(focus: res!(FocusState), c: commands!()) {
+    if let Some(e) = focus.focused {
+        c.insert(e, Hidden);
+        c.insert(e, OffscreenRender::with_scale(Fixed::ZERO));
+    }
 }
 
-fn remove(e: Entity, c: commands!()) {
-    c.remove::<HitTarget>(e);
-    c.remove::<Spin>(e);
+#[system]
+fn remove(focus: res!(FocusState), c: commands!()) {
+    if let Some(e) = focus.focused {
+        c.remove::<HitTarget>(e);
+        c.remove::<Spin>(e);
+    }
 }
 
-fn despawn(e: Entity, c: commands!()) { c.despawn(e); }
-fn insert(e: Entity, c: commands!()) { c.insert(e, HitTarget); }
-fn trap(e: Entity, other: Entity, zero: i32, c: commands!()) -> i32 {
-    c.insert(e, Hidden);
-    c.remove::<Spin>(e);
-    c.despawn(other);
-    1 / zero
+#[system]
+fn despawn(focus: res!(FocusState), c: commands!()) {
+    if let Some(e) = focus.focused { c.despawn(e); }
 }
 
-fn update_local(q: query!(mut Big, mut Spin)) -> i32 {
+#[system]
+fn insert(focus: res!(FocusState), c: commands!()) {
+    if let Some(e) = focus.focused { c.insert(e, HitTarget); }
+}
+
+#[system]
+fn trap(focus: res!(FocusState), others: query!(Entity; with Doomed;), dt: res!(DeltaTimeMs),
+    c: commands!(), out: query!(mut Out)) {
+    if let Some(e) = focus.focused {
+        c.insert(e, Hidden);
+        c.remove::<Spin>(e);
+        for (other,) in others.iter() { c.despawn(other); }
+        let result = 1u32 / dt.0;
+        for o in out.iter_mut() { o.count = result; }
+    }
+}
+
+#[system]
+fn update_local(q: query!(mut Big, mut Spin), out: query!(mut Out)) {
     for (big, spin) in q.iter_mut() {
         big.4 += 1;
         spin.active = false;
-        return big.4;
+        for o in out.iter_mut() { o.number = big.4; }
+        return;
     }
-    0
 }
 
-fn count_style(q: query!(Style)) -> u32 { q.len() }
-fn empty(q: query!(Speed; with Hidden; without HitTarget;)) -> bool { q.is_empty() }
+#[system]
+fn count_style(q: query!(Style), out: query!(mut Out)) {
+    for o in out.iter_mut() { o.count = q.len(); }
+}
+
+#[system]
+fn empty(q: query!(Speed; with Hidden; without HitTarget;), out: query!(mut Out)) {
+    for o in out.iter_mut() { o.flag = q.is_empty(); }
+}
 "#;
 
 fn entity(world: &mirui::ecs::World, id: &str) -> Entity {
     world.resource::<IdMap>().unwrap().get(id).unwrap()
+}
+
+/// Run a system once and read what it left in the `Out` component of `sink`.
+fn run(world: &mut mirui::ecs::World, id: mirvm::ModuleId, sink: Entity, name: &str) -> [Val; 4] {
+    VmRuntime::call_named(world, id, name, &[]).unwrap();
+    let local = world.get::<VmLocalComponents>(sink).unwrap();
+    let fields = local.get(id, 4).unwrap().fields.as_slice();
+    [fields[0], fields[1], fields[2], fields[3]]
+}
+
+fn focus(world: &mut mirui::ecs::World, target: Entity) {
+    world.insert_resource(FocusState {
+        focused: Some(target),
+    });
 }
 
 #[test]
@@ -199,10 +265,7 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     let before = first_frame.read_pixels().unwrap();
     assert_ne!(before.get_pixel(1, 1), before.get_pixel(4, 1));
     assert_eq!(before.get_pixel(4, 1), before.get_pixel(5, 1));
-    assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "tick", &[]).unwrap(),
-        Val::u32(1)
-    );
+    assert_eq!(run(&mut app.world, id, group, "tick")[0], Val::u32(1));
     assert_eq!(
         app.world.get::<UserState>(moving),
         Some(&UserState::Errored)
@@ -223,31 +286,19 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     // Only the module-owned three widgets are visible to a built-in query.
     let host = app.world.spawn(Style::default());
     assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "count_style", &[]).unwrap(),
+        run(&mut app.world, id, group, "count_style")[0],
         Val::u32(3)
     );
+    assert_eq!(run(&mut app.world, id, group, "cursor")[0], Val::u32(4));
+    assert_eq!(run(&mut app.world, id, group, "empty")[1], Val::bool(true));
+    focus(&mut app.world, moving);
     assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "cursor", &[]).unwrap(),
-        Val::u32(4)
-    );
-    assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "empty", &[]).unwrap(),
-        Val::bool(true)
-    );
-    assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "access", &[Val::from_entity(moving)]).unwrap(),
+        run(&mut app.world, id, group, "access")[2],
         Val::fixed(Fixed::from_int(4))
     );
+    focus(&mut app.world, hidden);
     assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "access", &[Val::from_entity(hidden)]).unwrap(),
-        Val::fixed(Fixed::ZERO)
-    );
-    assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "inspect", &[Val::from_entity(moving)]).unwrap(),
-        Val::fixed(Fixed::from_int(4))
-    );
-    assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "inspect", &[Val::from_entity(host)]).unwrap(),
+        run(&mut app.world, id, group, "access")[2],
         Val::fixed(Fixed::ZERO)
     );
 
@@ -274,30 +325,42 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     app.world.insert_resource(FocusState {
         focused: Some(moving),
     });
-    let idx = module.view().unwrap().find_function("resources").unwrap();
+    // Event callbacks compile under a numbered symbol per binding.
+    let view = module.view().unwrap();
+    let idx = (0..64)
+        .find_map(|n| view.find_function(&format!("__mirvm_resources_{n}")))
+        .unwrap();
+    VmRuntime::exec_ecs_fn(
+        &mut app.world,
+        id,
+        FnId(idx),
+        &[],
+        ExecContext {
+            self_entity: Some(moving),
+            ..ExecContext::default()
+        },
+    )
+    .unwrap();
+
     assert_eq!(
-        VmRuntime::exec_ecs_fn(
-            &mut app.world,
-            id,
-            FnId(idx),
-            &[],
-            ExecContext {
-                self_entity: Some(moving),
-                ..ExecContext::default()
-            },
-        )
-        .unwrap(),
+        app.world
+            .get::<VmLocalComponents>(group)
+            .unwrap()
+            .get(id, 4)
+            .unwrap()
+            .fields
+            .as_slice()[0],
         Val::u32(2)
     );
 
     app.world.insert_resource(FocusState::default());
     assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "optional", &[]).unwrap(),
+        run(&mut app.world, id, group, "optional")[1],
         Val::bool(true)
     );
     app.world.remove_resource::<FocusState>();
     assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "optional", &[]).unwrap(),
+        run(&mut app.world, id, group, "optional")[1],
         Val::bool(false)
     );
 
@@ -315,7 +378,7 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     app.world.insert(moving, Text::new_bounded(64).unwrap());
     app.world.insert(moving, InteractionState::Hovered);
     assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "builtins", &[]).unwrap(),
+        run(&mut app.world, id, group, "builtins")[1],
         Val::bool(true)
     );
     assert_eq!(
@@ -339,12 +402,8 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
         }
     });
     assert_eq!(allocations, 0);
-    let copy_args = [
-        Val::from_entity(group),
-        Val::from_entity(moving),
-        Val::i32(3),
-    ];
-    VmRuntime::call_named(&mut app.world, id, "copy", &copy_args).unwrap();
+    focus(&mut app.world, moving);
+    VmRuntime::call_named(&mut app.world, id, "copy", &[]).unwrap();
     assert!(
         matches!(app.world.get::<Text>(group).unwrap().content(), TextContent::Plain(s) if s == "updated")
     );
@@ -356,9 +415,8 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
         app.world.get::<WidgetTransform>(group).unwrap().0.tx,
         Fixed::from_int(3)
     );
-    let invalid_args = [Val::from_entity(moving), Val::fixed(Fixed::ZERO)];
     assert!(matches!(
-        VmRuntime::call_named(&mut app.world, id, "invalid_command", &invalid_args),
+        VmRuntime::call_named(&mut app.world, id, "invalid_command", &[]),
         Err(VmError::TypeMismatch)
     ));
     assert!(!app.world.has::<Hidden>(moving));
@@ -370,7 +428,7 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
                 .unwrap()
                 .try_set_str(value)
                 .unwrap();
-            VmRuntime::call_named(&mut app.world, id, "copy", &copy_args).unwrap();
+            VmRuntime::call_named(&mut app.world, id, "copy", &[]).unwrap();
         }
     });
     assert_eq!(copy_allocations, 0);
@@ -382,7 +440,7 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     );
     assert_eq!(local.get(id, 3).unwrap().fields.as_slice()[4], Val::i32(6));
     assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "update_local", &[]).unwrap(),
+        run(&mut app.world, id, group, "update_local")[3],
         Val::i32(7)
     );
     let local = app.world.get::<VmLocalComponents>(moving).unwrap();
@@ -401,25 +459,23 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
     let sibling = VmRuntime::instantiate_module(&mut app.world, &sibling_module).unwrap();
     VmRuntime::mount(&mut app.world, root, sibling, "panel", &[]).unwrap();
     assert_eq!(
-        VmRuntime::call_named(&mut app.world, id, "count_style", &[]).unwrap(),
+        run(&mut app.world, id, group, "count_style")[0],
         Val::u32(4)
     );
     for target in [root, host, entity(&app.world, "sibling_moving")] {
         for name in ["insert", "remove", "despawn"] {
+            focus(&mut app.world, target);
             assert!(matches!(
-                VmRuntime::call_named(&mut app.world, id, name, &[Val::from_entity(target)]),
+                VmRuntime::call_named(&mut app.world, id, name, &[]),
                 Err(VmError::PermissionDenied)
             ));
         }
     }
 
-    let args = [
-        Val::from_entity(moving),
-        Val::from_entity(hidden),
-        Val::i32(0),
-    ];
+    focus(&mut app.world, moving);
+    app.world.insert_resource(DeltaTimeMs(0));
     assert!(matches!(
-        VmRuntime::call_named(&mut app.world, id, "trap", &args),
+        VmRuntime::call_named(&mut app.world, id, "trap", &[]),
         Err(VmError::DivisionByZero)
     ));
     assert!(app.world.is_alive(hidden));
@@ -432,7 +488,7 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
             .is_some()
     );
 
-    VmRuntime::call_named(&mut app.world, id, "remove", &[Val::from_entity(moving)]).unwrap();
+    VmRuntime::call_named(&mut app.world, id, "remove", &[]).unwrap();
     assert!(!app.world.has::<HitTarget>(moving));
     assert!(
         app.world
@@ -441,10 +497,11 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
             .get(id, 2)
             .is_none()
     );
+    focus(&mut app.world, group);
     app.world.insert(host, Parent(group));
     app.world.get_mut::<Children>(group).unwrap().0.push(host);
     assert!(matches!(
-        VmRuntime::call_named(&mut app.world, id, "despawn", &[Val::from_entity(group)]),
+        VmRuntime::call_named(&mut app.world, id, "despawn", &[]),
         Err(VmError::PermissionDenied)
     ));
     assert!(app.world.is_alive(host));
@@ -454,7 +511,7 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
         .0
         .retain(|child| *child != host);
     app.world.remove::<Parent>(host);
-    VmRuntime::call_named(&mut app.world, id, "despawn", &[Val::from_entity(group)]).unwrap();
+    VmRuntime::call_named(&mut app.world, id, "despawn", &[]).unwrap();
     assert!(!app.world.is_alive(moving));
     assert!(!app.world.is_alive(hidden));
 }
@@ -463,19 +520,19 @@ fn executes_queries_and_commands_and_reuses_warmed_storage() {
 fn rejects_conflicting_and_read_only_access() {
     for (source, error) in [
         (
-            "fn bad(a: query!(mut Style), b: query!(Style)) {}",
+            "#[system] fn bad(a: query!(mut Style), b: query!(Style)) {}",
             "conflicting query access",
         ),
         (
-            "fn bad(a: query!(Style)) { for s in a.iter() { s.border_width = Fixed::ONE; } }",
+            "#[system] fn bad(a: query!(Style)) { for s in a.iter() { s.border_width = Fixed::ONE; } }",
             "immutable",
         ),
         (
-            "fn bad(a: query!(mut ComputedRect)) { for r in a.iter_mut() { r.0.x = Fixed::ONE; } }",
+            "#[system] fn bad(a: query!(mut ComputedRect)) { for r in a.iter_mut() { r.0.x = Fixed::ONE; } }",
             "immutable",
         ),
         (
-            "fn bad(c: commands!(), e: Entity) { c.remove::<Children>(e); }",
+            "#[system] fn bad(c: commands!(), f: res!(FocusState)) { if let Some(e) = f.focused { c.remove::<Children>(e); } }",
             "only accepts",
         ),
     ] {
@@ -520,11 +577,15 @@ fn stages_extension_enchants_and_rechecks_animated_retirement_ownership() {
             }
         }
 
-        fn insert(e: Entity, value: u32, c: commands!()) {
-            c.insert(e, ExtensionTag(value));
+        #[system]
+        fn insert(f: res!(FocusState), c: commands!()) {
+            if let Some(e) = f.focused { c.insert(e, ExtensionTag(7u32)); }
         }
 
-        fn retire(e: Entity, c: commands!()) { c.despawn(e); }
+        #[system]
+        fn retire(f: res!(FocusState), c: commands!()) {
+            if let Some(e) = f.focused { c.despawn(e); }
+        }
     "#;
     let result = Compiler::new()
         .with_extension(&EXTENSION)
@@ -546,23 +607,13 @@ fn stages_extension_enchants_and_rechecks_animated_retirement_ownership() {
     let module_id = VmRuntime::instantiate_module(&mut app.world, &module).unwrap();
     VmRuntime::mount(&mut app.world, root, module_id, "panel", &[]).unwrap();
     let retiring = entity(&app.world, "retiring");
-    VmRuntime::call_named(
-        &mut app.world,
-        module_id,
-        "insert",
-        &[Val::from_entity(retiring), Val::u32(7)],
-    )
-    .unwrap();
+    focus(&mut app.world, retiring);
+    VmRuntime::call_named(&mut app.world, module_id, "insert", &[]).unwrap();
     assert_eq!(app.world.get::<ExtensionTag>(retiring).unwrap().0, 7);
 
     app.snapshot().unwrap();
-    VmRuntime::call_named(
-        &mut app.world,
-        module_id,
-        "retire",
-        &[Val::from_entity(retiring)],
-    )
-    .unwrap();
+    focus(&mut app.world, retiring);
+    VmRuntime::call_named(&mut app.world, module_id, "retire", &[]).unwrap();
     assert!(mirui::anim::is_exiting(&app.world, retiring));
 
     // The host adds a new child while the previously owned subtree is animating out.

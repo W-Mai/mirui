@@ -123,6 +123,7 @@ impl Lowerer {
         // local 0 = parent Entity, locals 1..arity = plain params, locals arity.. = prologue locals.
         let mut fc = FnCompiler::new(self, None, false, ExprTy::Entity);
         fc.compose_env = Some(env.clone());
+        fc.composing = true;
         fc.alloc_local("__parent".into(), ExprTy::Entity)?;
         for (pname, pty) in &env.plain_params {
             fc.alloc_local(pname.clone(), *pty)?;

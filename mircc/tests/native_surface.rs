@@ -61,6 +61,17 @@ fn dynamic_only_spellings_report_their_position() {
         ));
     }
 
+    for source in [
+        "fn read(q: query!(Style)) {}",
+        "fn write(c: commands!()) {}",
+        "fn read(dt: res!(DeltaTimeMs)) {}",
+        "fn read(e: entity!()) {}",
+        "fn read(e: Entity) { let value = com!(e, Style); }",
+        "#[compose(export)]\npub fn panel(e: prop!(Entity)) {\n    ui! { View (width: ${ if com!(e.get(), Style).is_some() { 1 } else { 2 } }) }\n}",
+    ] {
+        sources.push(source.into());
+    }
+
     let mut failures = Vec::new();
     for source in &sources {
         match mircc::Compiler::new().compile_str(source) {

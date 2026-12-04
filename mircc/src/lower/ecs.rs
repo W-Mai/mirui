@@ -740,6 +740,12 @@ impl FnCompiler<'_> {
         if let Expr::Macro(mac) = expr
             && mac.mac.path.is_ident("com")
         {
+            if !self.composing {
+                return Err(invalid(
+                    "`com!` reads in the `let` statements of a `#[compose]` function",
+                )
+                .at(syn::spanned::Spanned::span(mac), &self.module_path));
+            }
             struct ComponentExpr(Expr, Type);
             impl syn::parse::Parse for ComponentExpr {
                 fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {

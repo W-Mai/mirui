@@ -820,13 +820,14 @@ impl Lowerer {
                     detail: "complex parameter pattern".into(),
                 });
             };
-            let role = miril::compose::parse_role_type(&pt.ty).map_err(|err| {
-                CompileError::Unsupported {
-                    detail: err.to_string(),
+            if matches!(pt.ty.as_ref(), syn::Type::Macro(_)) {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "plain functions take values; `{}` needs a `#[system]` or `#[event]` role",
+                        pi.ident
+                    ),
                 }
-            })?;
-            if fc.bind_ecs_role(pi.ident.to_string(), &role)? {
-                continue;
+                .at(syn::spanned::Spanned::span(pt), &fc.module_path));
             }
             let ty_name = type_short_name(&pt.ty);
             let ty = fc.lowerer.resolve_expr_ty(&ty_name);

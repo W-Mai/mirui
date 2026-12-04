@@ -31,6 +31,8 @@ pub(super) struct FnCompiler<'a> {
     pub(super) mut_self: bool,
     pub(super) ret_ty: ExprTy,
     pub(super) compose_env: Option<ComposeEnv>,
+    /// Compiling the `let` statements of a `#[compose]` body, where `com!` reads.
+    pub(super) composing: bool,
     pub(super) event_param: Option<String>,
     pub(super) named_event: Option<mirui_schema::event::EventId>,
     pub(super) layout_dep_keys: Vec<(String, u8)>,
@@ -60,6 +62,7 @@ impl<'a> FnCompiler<'a> {
             mut_self,
             ret_ty,
             compose_env: None,
+            composing: false,
             event_param: None,
             named_event: None,
             layout_dep_keys: Vec::new(),
