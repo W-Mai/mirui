@@ -1,0 +1,105 @@
+use mirui_schema::api::*;
+use mirui_schema::event::EventRouteKind;
+use mirui_schema::widget::DefaultDirection;
+
+const POINT: TyRef = TyRef::Named(TypePath::new("demo", "Point"));
+
+const DESC: ApiDescription = ApiDescription {
+    namespace: "demo",
+    version: 1,
+    types: &[TypeDesc {
+        name: "Point",
+        generics: &[],
+        kind: TypeKind::Struct {
+            shape: Shape::Named,
+            fields: &[
+                FieldDesc {
+                    name: "x",
+                    ty: TyRef::I32,
+                },
+                FieldDesc {
+                    name: "y",
+                    ty: TyRef::I32,
+                },
+            ],
+        },
+        derives: Derives::COPY,
+    }],
+    impls: &[ImplDesc {
+        self_ty: POINT,
+        trait_name: None,
+        consts: &[ConstDesc {
+            name: "ORIGIN",
+            ty: POINT,
+        }],
+        fns: &[FnDesc {
+            name: "len",
+            receiver: Receiver::Ref,
+            params: &[],
+            ret: TyRef::I32,
+            caps: Caps::PURE,
+            is_const: false,
+        }],
+    }],
+    resources: &[ResourceDesc {
+        ty: POINT,
+        writable: true,
+        notify: true,
+    }],
+    events: &[EventDesc {
+        name: "Moved",
+        payload: POINT,
+        route: EventRouteKind::Notification,
+        options: &[],
+    }],
+    widgets: &[WidgetDesc {
+        name: "Dot",
+        primary_prop: None,
+        default_direction: DefaultDirection::Row,
+        greedy_viewport: false,
+        children: ChildRule::None,
+        props: &[PropDesc {
+            name: "at",
+            ty: POINT,
+            reactive: true,
+            responsive: false,
+        }],
+        events: &["Moved"],
+    }],
+    ..ApiDescription::EMPTY
+}
+.sealed();
+
+#[test]
+fn callable_ids_follow_section_order() {
+    let ids: Vec<_> = DESC
+        .callables()
+        .map(|(id, c)| (id, core::mem::discriminant(&c)))
+        .collect();
+    assert_eq!(ids.len(), 8);
+    let catalog = SliceCatalog(&[&DESC]);
+    assert_eq!(
+        catalog.find_const("demo", "Point", "ORIGIN").unwrap().id,
+        Some(0)
+    );
+    assert_eq!(
+        catalog.find_method("demo", "Point", "len").unwrap().id,
+        Some(1)
+    );
+    assert_eq!(catalog.find_resource("demo", "Point").unwrap().id, Some(2));
+    assert_eq!(catalog.find_event("demo", "Moved").unwrap().id, Some(4));
+    assert_eq!(catalog.find_widget("demo", "Dot").unwrap().id, Some(6));
+    assert!(matches!(
+        catalog.callable("demo", 7),
+        Some(CallableRef::PropApply { .. })
+    ));
+}
+
+#[test]
+fn fingerprint_tracks_contents() {
+    assert!(DESC.is_sealed());
+    let mut changed = DESC;
+    changed.version = 2;
+    assert!(!changed.is_sealed());
+    assert_ne!(changed.sealed().fingerprint, DESC.fingerprint);
+}

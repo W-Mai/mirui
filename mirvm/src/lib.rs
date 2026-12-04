@@ -21,6 +21,7 @@ pub mod format;
 mod frames;
 pub mod linker;
 pub mod model;
+pub mod native;
 pub mod package;
 pub mod resources;
 pub mod runtime;

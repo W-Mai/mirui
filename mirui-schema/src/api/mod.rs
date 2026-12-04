@@ -1,0 +1,372 @@
+//! Native API descriptions shared by the dynamic-module compiler and the VM.
+//!
+//! One [`ApiDescription`] describes everything a crate exposes to dynamic
+//! modules: value types, methods, free functions, resources, `commands`
+//! methods, events, widgets, components, exported models and exported
+//! composes. `mirui` itself is the description with namespace `mirui`;
+//! extensions publish their own descriptions with the same types.
+//!
+//! Descriptions are `'static` data produced by the `#[mirui::api]`
+//! annotation. Every callable entry (method, function, constant getter,
+//! resource accessor, prop applier, …) receives a local ID from its position
+//! in [`ApiDescription::callables`]; the VM links `(namespace, local ID)` to a
+//! runtime thunk index when a module loads.
+
+mod catalog;
+mod fingerprint;
+
+pub use catalog::{ApiCatalog, CallableRef, CatalogEntry, SliceCatalog};
+pub use fingerprint::description_fingerprint;
+
+use crate::event::EventRouteKind;
+use crate::widget::DefaultDirection;
+
+/// Wire version of the description format and of the generated thunk ABI.
+pub const API_FORMAT_VERSION: u16 = 1;
+
+/// Reference to a type from a signature, a field, or a payload.
+///
+/// Language types have fixed encodings; native types are referenced by
+/// `(namespace, name)` so that descriptions can refer to each other's types.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TyRef {
+    Unit,
+    Bool,
+    Char,
+    I8,
+    I16,
+    I32,
+    I64,
+    Isize,
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+    F32,
+    F64,
+    /// `&str`.
+    Str,
+    /// `String`.
+    String,
+    /// A native type described by some [`ApiDescription`].
+    Named(TypePath),
+    Option(&'static TyRef),
+    Result(&'static TyRef, &'static TyRef),
+    Tuple(&'static [TyRef]),
+    Array(&'static TyRef, u32),
+    Slice(&'static TyRef),
+    Ref(&'static TyRef),
+    RefMut(&'static TyRef),
+    Vec(&'static TyRef),
+    /// `mirui::core::BoundedVec<T, N>`.
+    BoundedVec(&'static TyRef, u32),
+    FnPtr(&'static [TyRef], &'static TyRef),
+}
+
+/// `(namespace, name)` of a native type, plus generic arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TypePath {
+    pub namespace: &'static str,
+    pub name: &'static str,
+    pub args: &'static [TyRef],
+}
+
+impl TypePath {
+    pub const fn new(namespace: &'static str, name: &'static str) -> Self {
+        Self {
+            namespace,
+            name,
+            args: &[],
+        }
+    }
+}
+
+/// Capability bits a callable needs. The VM grants World access per call
+/// from these bits; a callable without bits is pure.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Caps(pub u8);
+
+impl Caps {
+    pub const PURE: Self = Self(0);
+    pub const READ_WORLD: Self = Self(1 << 0);
+    pub const WRITE_WORLD: Self = Self(1 << 1);
+    pub const IO: Self = Self(1 << 2);
+    /// Stages commands in the callback's command queue.
+    pub const COMMANDS: Self = Self(1 << 3);
+    pub const ALL: Self = Self(0x0f);
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub const fn is_pure(self) -> bool {
+        self.0 == 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FieldDesc {
+    pub name: &'static str,
+    pub ty: TyRef,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VariantDesc {
+    pub name: &'static str,
+    /// Explicit or implicit discriminant (used by `as` casts). The slot tag is
+    /// always the declaration index.
+    pub discriminant: i64,
+    pub shape: Shape,
+    pub fields: &'static [FieldDesc],
+}
+
+/// Field syntax of a struct or variant.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Shape {
+    Named = 0,
+    Tuple = 1,
+    Unit = 2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TypeKind {
+    Struct {
+        shape: Shape,
+        fields: &'static [FieldDesc],
+    },
+    Enum {
+        variants: &'static [VariantDesc],
+    },
+    /// Handle the VM moves without looking inside; `slots` wide.
+    Opaque {
+        slots: u16,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TypeDesc {
+    pub name: &'static str,
+    /// Generic parameter names (`Signal<T>` → `["T"]`).
+    pub generics: &'static [&'static str],
+    pub kind: TypeKind,
+    /// Standard traits implemented by the native type.
+    pub derives: Derives,
+}
+
+/// Bit set of standard traits relevant to the front end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Derives(pub u16);
+
+impl Derives {
+    pub const NONE: Self = Self(0);
+    pub const CLONE: Self = Self(1 << 0);
+    pub const COPY: Self = Self(1 << 1);
+    pub const PARTIAL_EQ: Self = Self(1 << 2);
+    pub const EQ: Self = Self(1 << 3);
+    pub const PARTIAL_ORD: Self = Self(1 << 4);
+    pub const ORD: Self = Self(1 << 5);
+    pub const DEFAULT: Self = Self(1 << 6);
+    pub const DEBUG: Self = Self(1 << 7);
+    pub const HASH: Self = Self(1 << 8);
+
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Receiver {
+    /// Associated or free function.
+    None = 0,
+    Value = 1,
+    Ref = 2,
+    RefMut = 3,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ParamDesc {
+    pub name: &'static str,
+    pub ty: TyRef,
+}
+
+/// Function, method, associated function, or `commands` method.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FnDesc {
+    pub name: &'static str,
+    pub receiver: Receiver,
+    /// Parameters after the receiver.
+    pub params: &'static [ParamDesc],
+    pub ret: TyRef,
+    pub caps: Caps,
+    pub is_const: bool,
+}
+
+/// Associated constant; its value is read through a zero-argument callable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ConstDesc {
+    pub name: &'static str,
+    pub ty: TyRef,
+}
+
+/// One annotated `impl` block (inherent or trait impl).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ImplDesc {
+    pub self_ty: TyRef,
+    /// `Some("Add")` for `impl Add for T`.
+    pub trait_name: Option<&'static str>,
+    pub consts: &'static [ConstDesc],
+    pub fns: &'static [FnDesc],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ResourceDesc {
+    pub ty: TyRef,
+    pub writable: bool,
+    /// Writes notify reactive observers.
+    pub notify: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EventDesc {
+    pub name: &'static str,
+    /// Payload type; its fields come from the payload's [`TypeDesc`].
+    pub payload: TyRef,
+    pub route: EventRouteKind,
+    /// Event options, e.g. the tap count in `Tap(2)`.
+    pub options: &'static [ParamDesc],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PropDesc {
+    pub name: &'static str,
+    pub ty: TyRef,
+    pub reactive: bool,
+    pub responsive: bool,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChildRule {
+    None = 0,
+    Single = 1,
+    Many = 2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WidgetDesc {
+    pub name: &'static str,
+    pub primary_prop: Option<&'static str>,
+    pub default_direction: DefaultDirection,
+    pub greedy_viewport: bool,
+    pub children: ChildRule,
+    pub props: &'static [PropDesc],
+    /// Names of events the widget emits (described in [`ApiDescription::events`]).
+    pub events: &'static [&'static str],
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ComponentKind {
+    Component = 0,
+    Enchant = 1,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ComponentDesc {
+    pub name: &'static str,
+    pub kind: ComponentKind,
+    /// Constructor parameters.
+    pub params: &'static [ParamDesc],
+    /// Builder methods (`receiver: Value`, returning the component).
+    pub builders: &'static [FnDesc],
+    pub supports_id_ref: bool,
+    pub run_before_props: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ModelDesc {
+    pub name: &'static str,
+    pub fields: &'static [FieldDesc],
+    pub methods: &'static [FnDesc],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ComposeDesc {
+    pub name: &'static str,
+    pub params: &'static [ParamDesc],
+}
+
+/// Everything one crate exposes to dynamic modules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ApiDescription {
+    pub namespace: &'static str,
+    pub version: u32,
+    /// [`description_fingerprint`] of the other fields.
+    pub fingerprint: u64,
+    pub types: &'static [TypeDesc],
+    pub impls: &'static [ImplDesc],
+    pub fns: &'static [FnDesc],
+    pub resources: &'static [ResourceDesc],
+    pub commands: &'static [FnDesc],
+    pub events: &'static [EventDesc],
+    pub widgets: &'static [WidgetDesc],
+    pub components: &'static [ComponentDesc],
+    pub models: &'static [ModelDesc],
+    pub composes: &'static [ComposeDesc],
+}
+
+impl ApiDescription {
+    pub const EMPTY: Self = Self {
+        namespace: "",
+        version: 0,
+        fingerprint: 0,
+        types: &[],
+        impls: &[],
+        fns: &[],
+        resources: &[],
+        commands: &[],
+        events: &[],
+        widgets: &[],
+        components: &[],
+        models: &[],
+        composes: &[],
+    };
+
+    /// Returns `self` with `fingerprint` recomputed from the contents.
+    pub const fn sealed(mut self) -> Self {
+        self.fingerprint = 0;
+        self.fingerprint = description_fingerprint(&self);
+        self
+    }
+
+    pub const fn is_sealed(&self) -> bool {
+        let mut copy = *self;
+        copy.fingerprint = 0;
+        description_fingerprint(&copy) == self.fingerprint
+    }
+
+    pub fn find_type(&self, name: &str) -> Option<&'static TypeDesc> {
+        self.types.iter().find(|t| t.name == name)
+    }
+
+    /// Every callable entry in local-ID order. The VM thunk table generated
+    /// for this description follows the same order.
+    pub fn callables(&self) -> impl Iterator<Item = (u16, CallableRef)> + '_ {
+        catalog::callables(self)
+    }
+
+    pub fn callable_count(&self) -> usize {
+        self.callables().count()
+    }
+}

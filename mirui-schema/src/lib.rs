@@ -7,6 +7,7 @@
 #![no_std]
 
 pub mod anim;
+pub mod api;
 pub mod binding;
 pub mod color;
 pub mod ease;
