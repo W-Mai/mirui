@@ -25,7 +25,7 @@ use mirui::core::resource::ResourceManager;
 use mirui::ecs::{Component, Entity, World};
 use mirui::render::font::{Font, FontManager, FontToken};
 use mirui::render::path::{Path, PathId, PathStore};
-use mirui::render::scene::{SceneOp, codec::decode_scene};
+use mirui::render::scene::SceneOp;
 use mirui::render::texture::{ColorFormat, MirxTextureOptions, Texture};
 use mirui::surface::Surface;
 use mirui::types::{Color, Dimension, Fixed};
@@ -172,8 +172,14 @@ impl VmComponentIndex {
         if slot >= self.modules.len() {
             self.modules.resize_with(slot + 1, || None);
         }
+        let needed = usize::from(type_count).max(usize::from(type_id) + 1);
         let entries =
-            self.modules[slot].get_or_insert_with(|| (0..type_count).map(|_| Vec::new()).collect());
+            self.modules[slot].get_or_insert_with(|| (0..needed).map(|_| Vec::new()).collect());
+        if entries.len() < needed {
+            let mut grown = core::mem::take(entries).into_vec();
+            grown.resize_with(needed, Vec::new);
+            *entries = grown.into_boxed_slice();
+        }
         entries[usize::from(type_id)].push(entity);
     }
 
@@ -487,6 +493,7 @@ enum PendingEffectKind {
         count_fn_id: FnId,
         item_bp_idx: u16,
         var_arg_idx: u8,
+        walk_depth: u8,
     },
     MirrorSource {
         const_idx: u16,
@@ -2704,8 +2711,10 @@ impl VmRuntime {
                     }
                     // The VM runtime is temporarily borrowed during blueprint execution.
                     // Child compose arguments can read the seed before the reactive effect mounts.
-                    world.get_mut::<VmAnimatedSignals>(current).unwrap().0[usize::from(arg_idx)] =
-                        Some(VmAnimatedSignal::Initial(value));
+                    let signals = world
+                        .get_mut::<VmAnimatedSignals>(current)
+                        .ok_or(VmError::InvalidEntity)?;
+                    signals.0[usize::from(arg_idx)] = Some(VmAnimatedSignal::Initial(value));
                     self.pending_effects.push(PendingEffect {
                         entity: current,
                         module_id,
@@ -2809,7 +2818,9 @@ impl VmRuntime {
                     if !world.has::<EntityPresence>(current) {
                         world.insert(current, EntityPresence::default());
                     }
-                    let layers = world.get_mut::<EntityPresence>(current).unwrap();
+                    let layers = world
+                        .get_mut::<EntityPresence>(current)
+                        .ok_or(VmError::InvalidEntity)?;
                     if is_ui_layer {
                         layers.upsert_ui(phase, presence);
                     } else {
@@ -3228,6 +3239,7 @@ impl VmRuntime {
                             count_fn_id: FnId(count_fn_idx),
                             item_bp_idx,
                             var_arg_idx,
+                            walk_depth: depth.min(u8::MAX as usize) as u8,
                         },
                     });
                 }
@@ -3855,10 +3867,15 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                     count_fn_id,
                     item_bp_idx,
                     var_arg_idx,
+                    walk_depth,
                 } => {
+                    const MAX_WALK_DEPTH: u8 = 6;
                     let mounted = core::cell::Cell::new(false);
                     let mounted_items: RefCell<Vec<Vec<Entity>>> = RefCell::new(Vec::new());
                     effect_with_widget(entity, move || {
+                        if walk_depth >= MAX_WALK_DEPTH {
+                            return;
+                        }
                         with_world(|world| {
                             if !world.is_alive(entity) {
                                 return;
@@ -3927,7 +3944,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                             item_bp_idx,
                                             item_args,
                                             &mut fuel,
-                                            0,
+                                            usize::from(walk_depth.saturating_add(1)),
                                         )
                                         .is_ok()
                                     {
@@ -4131,10 +4148,16 @@ fn decode_bundle_assets(
                 });
             }
             BundleAssetKind::Vector => {
-                let ops = decode_scene(chunk.payload()).map_err(|_| VmError::AssetLoadFailed)?;
+                let limits = mirx::reader::PayloadLimits::EMBEDDED;
+                let scene = chunk
+                    .vector(&limits)
+                    .map_err(|_| VmError::AssetLoadFailed)?
+                    .ok_or(VmError::AssetLoadFailed)?
+                    .decode(&limits)
+                    .map_err(|_| VmError::AssetLoadFailed)?;
                 let mut cmds = Vec::new();
-                for op in ops {
-                    match op {
+                for op in scene.ops {
+                    match SceneOp::from(op) {
                         SceneOp::FillPath { path, .. } | SceneOp::StrokePath { path, .. } => {
                             cmds.extend_from_slice(path.commands());
                         }

@@ -1195,7 +1195,9 @@ impl DynamicBinding {
     ) -> InstalledExport {
         // String and host-import indexes may move on reload.
         let argument = |i: usize| {
-            if let Some(text) = self.init_strings[i].as_deref() {
+            if i >= usize::from(self.init_param_count) {
+                InstalledArg::Value(Val::UNIT)
+            } else if let Some(text) = self.init_strings[i].as_deref() {
                 InstalledArg::String(Box::from(text))
             } else if self.init_types[i] == INIT_HOST_MODEL {
                 InstalledArg::HostModel(Box::from(
