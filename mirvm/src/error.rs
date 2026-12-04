@@ -1,5 +1,7 @@
 //! Verification and runtime execution error types for `mirvm`.
 
+use alloc::boxed::Box;
+use alloc::string::String;
 use core::fmt;
 
 use mirui::ui::property::schema_dispatch::PropDispatchError;
@@ -182,7 +184,7 @@ impl fmt::Display for VerifyError {
 
 impl core::error::Error for VerifyError {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum VmError {
     Container,
@@ -232,12 +234,44 @@ pub enum VmError {
 
 /// Where and why bytecode stopped. The callback or system that hit it is
 /// aborted and its staged commands are discarded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrapInfo {
     pub code: TrapCode,
     pub module: u32,
     pub function: u16,
     pub pc: u16,
+    /// The message of `panic!`, `expect` or `assert!`, when the module gave one.
+    pub message: Option<Box<TrapMessage>>,
+}
+
+/// The text a module attached to a trap. Boxed in [`TrapInfo`] so that every
+/// `Result<_, VmError>` stays one pointer wider, not one `String` wider: the
+/// interpreter frame holds many of them and nested host calls stack frames.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TrapMessage {
+    text: String,
+}
+
+impl TrapMessage {
+    pub fn new(text: impl Into<String>) -> Box<Self> {
+        Box::new(Self { text: text.into() })
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
+impl fmt::Debug for TrapMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.text, f)
+    }
+}
+
+impl fmt::Display for TrapMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
 }
 
 /// Reason for a [`TrapInfo`].

@@ -1440,17 +1440,17 @@ fn sync_all_managed_tokens(world: &mut World) {
                 continue;
             };
             if let Some(entry) = sync.managed.iter_mut().find(|m| m.token == token) {
-                match outcome {
+                match &outcome {
                     Ok(id) => {
                         entry.last_handle = Some(handle);
-                        entry.module_id = Some(id);
+                        entry.module_id = Some(*id);
                     }
                     Err(_) => {
                         entry.last_handle = Some(handle);
                     }
                 }
             }
-            let event = match outcome {
+            let event = match &outcome {
                 Ok(mod_id) => {
                     let mut i = 0;
                     while i < sync.pending_mounts.len() {
@@ -1462,7 +1462,7 @@ fn sync_all_managed_tokens(world: &mut World) {
                     }
                     ModuleSyncEvent {
                         token: String::from(token.as_ref()),
-                        module_id: Some(mod_id),
+                        module_id: Some(*mod_id),
                         is_reload,
                         mirx_len,
                         elapsed_us,

@@ -1793,7 +1793,7 @@ impl VmRuntime {
 
     /// The most recent trap raised by bytecode, if any.
     pub fn last_trap(&self) -> Option<crate::error::TrapInfo> {
-        self.last_trap
+        self.last_trap.clone()
     }
 
     /// Allocate the value stack once; steady-state calls reuse it.

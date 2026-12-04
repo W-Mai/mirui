@@ -295,12 +295,32 @@ fn call_frame(
         }
         Err(error) => {
             rt.close_string_scope(string_base, false, &(0..0));
-            if let VmError::Trap(info) = error {
-                rt.last_trap = Some(info);
+            if let VmError::Trap(info) = &error {
+                rt.last_trap = Some(info.clone());
             }
             Err(error)
         }
     }
+}
+
+/// Builds a trap outside the interpreter loop, so its many trap sites do not
+/// each reserve a `TrapInfo` in the loop's stack frame.
+#[cold]
+#[inline(never)]
+fn trap_error(
+    module: u32,
+    function: u16,
+    pc: u16,
+    code: TrapCode,
+    message: Option<alloc::boxed::Box<crate::error::TrapMessage>>,
+) -> VmError {
+    VmError::Trap(TrapInfo {
+        code,
+        module,
+        function,
+        pc,
+        message,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -328,12 +348,10 @@ fn exec_function_inner(
 
     macro_rules! trap_at {
         ($pc:expr, $code:expr) => {
-            VmError::Trap(TrapInfo {
-                code: $code,
-                module: module_id.0,
-                function: fn_idx,
-                pc: $pc as u16,
-            })
+            trap_error(module_id.0, fn_idx, $pc as u16, $code, None)
+        };
+        ($pc:expr, $code:expr, $message:expr) => {
+            trap_error(module_id.0, fn_idx, $pc as u16, $code, $message)
         };
     }
 
@@ -1437,7 +1455,35 @@ fn exec_function_inner(
                 frame.reserve(rets)?;
                 rt.vstack.copy_within(out_start..out_start + rets, start);
             }
-            Op::Trap => trap!(TrapCode::User(inst.imm)),
+            Op::Trap => {
+                let message = if inst.aux == 1 {
+                    let text = pop!()?;
+                    let text = if text.tag == ValTag::ConstStr as u8 {
+                        view.get_str(text.flags)
+                    } else {
+                        text.as_string_slot()
+                            .ok()
+                            .and_then(|slot| rt.string_get(module_id, slot).ok())
+                    };
+                    let Some(text) = text else {
+                        trap!(TrapCode::BadOperand);
+                    };
+                    Some(crate::error::TrapMessage::new(text))
+                } else {
+                    None
+                };
+                return Err(trap_at!(pc - 1, TrapCode::User(inst.imm), message));
+            }
+            Op::RefOffset => {
+                let reference = pop!()?;
+                let Some((region, key, offset)) = reference.as_reference() else {
+                    trap!(TrapCode::BadOperand);
+                };
+                let Some(offset) = offset.checked_add(u32::from(inst.imm)) else {
+                    trap!(TrapCode::BadReference);
+                };
+                push!(Val::reference(region, key, offset))?;
+            }
             Op::ModelLoadField => {
                 let slot_id =
                     resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;

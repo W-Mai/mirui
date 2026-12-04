@@ -32,7 +32,7 @@ mod scheduled;
 mod style_class;
 pub mod val;
 
-pub use error::{TrapCode, TrapInfo, VerifyError, VmError};
+pub use error::{TrapCode, TrapInfo, TrapMessage, VerifyError, VmError};
 pub use format::{CapabilityMask, VerifyLimits, verify_module};
 pub use linker::{HostComposeBridge, HostFnBridge, HostModelBridge, ModuleRegistry};
 pub use model::ModelSlotId;

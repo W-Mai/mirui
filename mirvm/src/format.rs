@@ -303,6 +303,7 @@ pub enum Op {
     VecRemove = 159,  // imm: element slots; pops index, Vec -> element (traps)
     VecClear = 160,   // pops Vec; drops every element
     Drop = 161,       // aux: count; pops count slots and releases owned strings / Vecs
+    RefOffset = 162,  // imm: slot offset; pops ref -> ref `imm` slots further on
     ReadAnimatedSignal = 88, // aux: compose argument holding the owner entity
     MakeTransition = 86, // aux: kind, pops duration and spring bounce
     BitNot = 83,      // pops i32 or u32 -> !a
@@ -471,6 +472,7 @@ impl Op {
             159 => Some(Self::VecRemove),
             160 => Some(Self::VecClear),
             161 => Some(Self::Drop),
+            162 => Some(Self::RefOffset),
             95 => Some(Self::LocalCompLoadField),
             _ => None,
         }
@@ -2470,7 +2472,10 @@ fn verify_slot_op(cx: SlotOpCtx<'_, '_>) -> Result<(), VerifyError> {
             }
             inst.aux == 0
         }
-        Op::CallIndirect | Op::Trap => true,
+        Op::CallIndirect => true,
+        // aux 1: a message string is on the stack.
+        Op::Trap => inst.aux <= 1,
+        Op::RefOffset => inst.aux == 0,
         Op::Ret => inst.aux == 0 && inst.imm == 0,
         Op::ReturnVal => hdr.ret_slots == 1,
         Op::NativeCall => {
@@ -2536,7 +2541,9 @@ pub(crate) fn op_stack_effect(inst: Inst, view: ModuleView<'_>, hdr: FunctionHea
             kind,
         ),
         Op::Switch => (1, 0),
-        Op::CaseTarget | Op::Trap => (0, 0),
+        Op::CaseTarget => (0, 0),
+        Op::Trap => (count, 0),
+        Op::RefOffset => (1, 1),
         Op::CallN => view
             .get_function(inst.imm)
             .map_or((0, 0), |callee| (callee.param_slots, callee.ret_slots)),
@@ -2735,7 +2742,8 @@ fn legacy_stack_effect(inst: Inst) -> (u16, u16) {
         | Op::VecInsert
         | Op::VecRemove
         | Op::VecClear
-        | Op::Drop => (0, 0),
+        | Op::Drop
+        | Op::RefOffset => (0, 0),
     }
 }
 
