@@ -176,6 +176,19 @@ impl Compiler {
         Ok(out.summary)
     }
 
+    /// Check a root whose text is given (for example a crate root reduced to
+    /// its `mod` declarations); `mod sub;` files load from disk next to `path`.
+    pub fn check_root_text(
+        &self,
+        path: impl AsRef<Path>,
+        text: &str,
+    ) -> Result<CompiledSummary, CompileError> {
+        let path = path.as_ref();
+        let program = graph::load_program_text(path, text)?;
+        let out = self.finish_compile(&program, new_pipeline::Input::Text { path, text })?;
+        Ok(out.summary)
+    }
+
     fn finish_compile(
         &self,
         program: &graph::ProgramIr,

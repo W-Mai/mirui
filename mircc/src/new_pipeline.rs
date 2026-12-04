@@ -19,6 +19,12 @@ use crate::codegen::{CodegenModule, Models, generate_with_catalog, generate_with
 /// Where the module source comes from.
 pub enum Input<'a> {
     File(&'a Path),
+    /// A root file whose text is given; `mod sub;` files load from disk next
+    /// to `path`.
+    Text {
+        path: &'a Path,
+        text: &'a str,
+    },
     Virtual {
         root: &'a str,
         submodules: &'a BTreeMap<String, String>,
@@ -52,6 +58,15 @@ pub fn check(
             check_source(
                 &path.display().to_string(),
                 &text,
+                &mut loader as &mut dyn SourceLoader,
+                &catalog,
+            )
+        }
+        Input::Text { path, text } => {
+            let mut loader = FsLoader;
+            check_source(
+                &path.display().to_string(),
+                text,
                 &mut loader as &mut dyn SourceLoader,
                 &catalog,
             )

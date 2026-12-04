@@ -207,7 +207,24 @@ pub fn load_program_file(root_path: &Path) -> Result<ProgramIr, CompileError> {
         ..Default::default()
     };
     let mut visited = BTreeSet::new();
-    load_file_recursive(&mut program, "", root_path, &mut visited)?;
+    load_file_recursive(&mut program, "", root_path, None, &mut visited)?;
+    Ok(program)
+}
+
+/// Like [`load_program_file`], with the root's text given instead of read:
+/// `mod sub;` files still load from disk next to `root_path`.
+pub fn load_program_text(root_path: &Path, root_text: &str) -> Result<ProgramIr, CompileError> {
+    let root_name = root_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("module")
+        .to_string();
+    let mut program = ProgramIr {
+        root_name,
+        ..Default::default()
+    };
+    let mut visited = BTreeSet::new();
+    load_file_recursive(&mut program, "", root_path, Some(root_text), &mut visited)?;
     Ok(program)
 }
 
@@ -215,6 +232,7 @@ fn load_file_recursive(
     program: &mut ProgramIr,
     prefix: &str,
     path: &Path,
+    text: Option<&str>,
     visited: &mut BTreeSet<PathBuf>,
 ) -> Result<(), CompileError> {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -222,10 +240,13 @@ fn load_file_recursive(
         return Ok(());
     }
     let file_display = path.display().to_string();
-    let source = std::fs::read_to_string(path).map_err(|err| CompileError::Io {
-        path: file_display.clone(),
-        message: err.to_string(),
-    })?;
+    let source = match text {
+        Some(text) => text.to_string(),
+        None => std::fs::read_to_string(path).map_err(|err| CompileError::Io {
+            path: file_display.clone(),
+            message: err.to_string(),
+        })?,
+    };
     let parsed: File =
         syn::parse_str(&source).map_err(|err| parse_error(file_display.clone(), &err))?;
     check_file_subset(&file_display, &parsed)?;
@@ -272,7 +293,7 @@ fn load_file_recursive(
                     message: format!("submodule file for `mod {sub_name};` not found"),
                 });
             };
-            load_file_recursive(program, &next_prefix, &sub_path, visited)?;
+            load_file_recursive(program, &next_prefix, &sub_path, None, visited)?;
         }
     }
     Ok(())

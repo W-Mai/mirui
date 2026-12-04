@@ -1,17 +1,33 @@
-//! `cargo xtask dyn-corpus`: run `mircc check` over the dynamic-module corpus.
+//! `cargo xtask dyn-corpus`: compile the dynamic-module corpus with both
+//! pipelines.
 //!
-//! With `--new-pipeline` each file goes through the typed pipeline instead
-//! (front end, code generation, encoding and verification), and `--errors`
-//! counts every error it reports rather than only the first.
+//! A unit of the corpus is a module file. Files are compiled per crate, from
+//! the crate root through the `mod` graph, so `use super::..` and
+//! `crate::..` resolve as they do natively: every `lib.rs` / `main.rs` under a
+//! group is a root, and a module file no root reaches is a root of its own
+//! (dynamic modules such as `modules/panel.rs`, gallery demos). A `lib.rs` /
+//! `main.rs` root is host code: it is compiled reduced to its `mod`
+//! declarations, so the crate is its module tree. Host entry points
+//! (`lib.rs`, `main.rs`, `web.rs`, `build.rs`, generated `*.bind.rs`) are
+//! never counted as units.
 //!
-//! Every corpus file is compiled on its own (`mod name;` files next to it are
-//! loaded as its submodules) and the counts are printed per group. Host entry
-//! points (`lib.rs`, `main.rs`, `web.rs`, `build.rs`, generated `*.bind.rs`)
-//! are not modules and are skipped. Corpus files are only parsed and compiled
-//! by `mircc`; nothing in them is built or run.
+//! - typed pipeline: a file passes when no diagnostic points into it and,
+//!   once its crate has no front-end errors, code generation and verification
+//!   of the crate succeed;
+//! - old pipeline (`mircc check`): it stops at the first error, so a file
+//!   passes only when its whole crate compiles.
+//!
+//! `--new-pipeline` makes `--failures` and `--errors` describe the typed
+//! pipeline (every error, by kind) instead of the old one (first error per
+//! crate). Corpus files are only parsed and compiled; nothing in them is
+//! built or run.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+use mircc::new_pipeline::{self, Input};
+use miril::diag::{FileId, Severity};
+use mirui::api::ApiDescription;
 
 use crate::Result;
 
@@ -22,22 +38,53 @@ const HOST_FILES: &[&str] = &["lib.rs", "main.rs", "web.rs", "build.rs"];
 
 struct Group {
     name: &'static str,
+    /// Module files counted as units.
     files: Vec<PathBuf>,
+    /// Crate roots (`lib.rs` / `main.rs`) found under the group.
+    roots: Vec<PathBuf>,
     /// Why the group has no files, when it was not found.
     missing: Option<String>,
 }
 
-struct Outcome {
-    file: PathBuf,
-    /// The first error, on one line.
-    error: Option<String>,
-    /// Every error, when the checker reports more than the first.
-    all: Vec<String>,
+/// One crate: a root and the unit files it loads.
+struct Crate {
+    root: PathBuf,
+    files: Vec<PathBuf>,
 }
 
-enum Checker<'a> {
-    Old(&'a mircc::Compiler),
-    New(&'a [&'static mirui::api::ApiDescription]),
+/// Result of one pipeline over one crate.
+#[derive(Default)]
+struct Outcome {
+    /// Errors per unit file, one line each.
+    by_file: BTreeMap<PathBuf, Vec<String>>,
+    /// Errors not in a unit file (host roots, code generation, panics).
+    other: Vec<String>,
+}
+
+impl Outcome {
+    fn passes(&self, file: &Path) -> bool {
+        self.other.is_empty() && !self.by_file.contains_key(file)
+    }
+
+    fn crate_passes(&self) -> bool {
+        self.other.is_empty() && self.by_file.is_empty()
+    }
+
+    fn first(&self) -> Option<&String> {
+        self.other
+            .first()
+            .or_else(|| self.by_file.values().flatten().next())
+    }
+}
+
+#[derive(Default)]
+struct Tally {
+    files: usize,
+    crates: usize,
+    old_files: usize,
+    old_crates: usize,
+    new_files: usize,
+    new_crates: usize,
 }
 
 pub fn run(args: &[String]) -> Result {
@@ -77,74 +124,88 @@ pub fn run(args: &[String]) -> Result {
     ];
 
     let compiler = mircc::Compiler::new();
-    let apis = mircc::new_pipeline::catalog_apis(&[]);
-    let checker = if new_pipeline {
-        Checker::New(&apis)
-    } else {
-        Checker::Old(&compiler)
-    };
-    let mut total = (0, 0);
+    let apis = new_pipeline::catalog_apis(&[]);
+    let mut total = Tally::default();
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
-    println!("{:<12} {:>6} {:>6} {:>6}", "group", "pass", "fail", "total");
+    println!(
+        "{:<12} {:>6} {:>8} {:>8} {:>7} {:>8} {:>8}",
+        "group", "files", "old pass", "new pass", "crates", "old pass", "new pass"
+    );
     for group in &groups {
         if let Some(reason) = &group.missing {
             println!("{:<12} skipped ({reason})", group.name);
             continue;
         }
-        let outcomes: Vec<Outcome> = group
-            .files
-            .iter()
-            .map(|file| {
-                let errors = checker.check(file);
-                Outcome {
-                    file: file.clone(),
-                    error: errors.first().cloned(),
-                    all: errors,
+        let crates = group.crates(&apis);
+        let mut tally = Tally {
+            files: group.files.len(),
+            crates: crates.len(),
+            ..Tally::default()
+        };
+        let mut shown = Vec::new();
+        for krate in &crates {
+            let old = check_old(&compiler, krate);
+            let new = check_new(&apis, krate);
+            tally.old_files += krate.files.iter().filter(|f| old.passes(f)).count();
+            tally.new_files += krate.files.iter().filter(|f| new.passes(f)).count();
+            tally.old_crates += usize::from(old.crate_passes());
+            tally.new_crates += usize::from(new.crate_passes());
+            let chosen = if new_pipeline { &new } else { &old };
+            if new_pipeline {
+                for error in chosen.by_file.values().flatten().chain(&chosen.other) {
+                    *kinds.entry(kind(error)).or_default() += 1;
                 }
-            })
-            .collect();
-        let pass = outcomes.iter().filter(|o| o.error.is_none()).count();
-        let fail = outcomes.len() - pass;
-        total.0 += pass;
-        total.1 += fail;
-        println!(
-            "{:<12} {:>6} {:>6} {:>6}",
-            group.name,
-            pass,
-            fail,
-            outcomes.len()
-        );
-        for outcome in &outcomes {
-            let Some(error) = &outcome.error else {
-                continue;
-            };
-            for error in &outcome.all {
+            } else if let Some(error) = chosen.first() {
                 *kinds.entry(kind(error)).or_default() += 1;
             }
             if failures {
-                let shown = outcome
-                    .file
-                    .strip_prefix(&root)
-                    .unwrap_or(&outcome.file)
-                    .display();
-                println!("  FAIL {shown}: {error}");
+                shown.push((krate, chosen.first().cloned()));
             }
         }
+        println!(
+            "{:<12} {:>6} {:>8} {:>8} {:>7} {:>8} {:>8}",
+            group.name,
+            tally.files,
+            tally.old_files,
+            tally.new_files,
+            tally.crates,
+            tally.old_crates,
+            tally.new_crates
+        );
+        for (krate, error) in shown {
+            if let Some(error) = error {
+                let name = krate.root.strip_prefix(&root).unwrap_or(&krate.root);
+                println!(
+                    "  FAIL {} ({} files): {error}",
+                    name.display(),
+                    krate.files.len()
+                );
+            }
+        }
+        total.files += tally.files;
+        total.crates += tally.crates;
+        total.old_files += tally.old_files;
+        total.new_files += tally.new_files;
+        total.old_crates += tally.old_crates;
+        total.new_crates += tally.new_crates;
     }
     println!(
-        "{:<12} {:>6} {:>6} {:>6}",
+        "{:<12} {:>6} {:>8} {:>8} {:>7} {:>8} {:>8}",
         "total",
-        total.0,
-        total.1,
-        total.0 + total.1
+        total.files,
+        total.old_files,
+        total.new_files,
+        total.crates,
+        total.old_crates,
+        total.new_crates
     );
     if errors {
         let mut kinds: Vec<_> = kinds.into_iter().collect();
         kinds.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         if new_pipeline {
-            println!("\nall errors by kind:");
+            println!("\ntyped pipeline, all errors by kind:");
         } else {
-            println!("\nfirst errors by kind:");
+            println!("\nold pipeline, first error per crate by kind:");
         }
         for (kind, count) in kinds {
             println!("{count:>5}  {kind}");
@@ -173,39 +234,88 @@ impl Group {
         Self {
             name,
             files,
+            roots: Vec::new(),
             missing,
         }
     }
 
     /// Every module file under `dir`, or only those below a directory named
-    /// `within` when it is not empty.
+    /// `within` when it is not empty, and every crate root under `dir`.
     fn recursive(name: &'static str, dir: Option<PathBuf>, within: &str) -> Self {
+        let missing = |why: String| Self {
+            name,
+            files: Vec::new(),
+            roots: Vec::new(),
+            missing: Some(why),
+        };
         let Some(dir) = dir else {
-            return Self {
-                name,
-                files: Vec::new(),
-                missing: Some("no directory given".into()),
-            };
+            return missing("no directory given".into());
         };
         if !dir.is_dir() {
-            return Self {
-                name,
-                files: Vec::new(),
-                missing: Some(format!("{} not found", dir.display())),
-            };
+            return missing(format!("{} not found", dir.display()));
         }
         let mut files = Vec::new();
-        collect(&dir, within, within.is_empty(), &mut files);
+        let mut roots = Vec::new();
+        collect(&dir, within, within.is_empty(), &mut files, &mut roots);
         files.sort();
+        // `lib.rs` before `main.rs` in each directory, so a binary that only
+        // uses its library does not claim the library's modules.
+        roots.sort_by_key(|p| (p.parent().map(Path::to_path_buf), !p.ends_with("lib.rs")));
         Self {
             name,
             files,
+            roots,
             missing: None,
         }
     }
+
+    /// Split the unit files into crates: each root takes the files it loads
+    /// that no earlier root took; files left over are roots of their own,
+    /// unless another leftover file loads them.
+    fn crates(&self, apis: &[&'static ApiDescription]) -> Vec<Crate> {
+        let units: BTreeSet<PathBuf> = self.files.iter().map(|f| canonical(f)).collect();
+        let mut taken = BTreeSet::new();
+        let mut crates = Vec::new();
+        let claim = |root: &Path, loaded: &BTreeSet<PathBuf>, taken: &mut BTreeSet<PathBuf>| {
+            let files: Vec<PathBuf> = loaded
+                .iter()
+                .filter(|f| units.contains(*f) && !taken.contains(*f))
+                .cloned()
+                .collect();
+            taken.extend(files.iter().cloned());
+            Crate {
+                root: root.to_path_buf(),
+                files,
+            }
+        };
+        for root in &self.roots {
+            let krate = claim(root, &loaded_files(apis, root), &mut taken);
+            if !krate.files.is_empty() {
+                crates.push(krate);
+            }
+        }
+        let rest: Vec<PathBuf> = units.difference(&taken).cloned().collect();
+        let loads: Vec<BTreeSet<PathBuf>> = rest.iter().map(|f| loaded_files(apis, f)).collect();
+        for (file, loaded) in rest.iter().zip(&loads) {
+            let loaded_elsewhere = rest
+                .iter()
+                .zip(&loads)
+                .any(|(other, set)| other != file && set.contains(file));
+            if !loaded_elsewhere && !taken.contains(file) {
+                crates.push(claim(file, loaded, &mut taken));
+            }
+        }
+        crates
+    }
 }
 
-fn collect(dir: &Path, within: &str, inside: bool, files: &mut Vec<PathBuf>) {
+fn collect(
+    dir: &Path,
+    within: &str,
+    inside: bool,
+    files: &mut Vec<PathBuf>,
+    roots: &mut Vec<PathBuf>,
+) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -214,15 +324,19 @@ fn collect(dir: &Path, within: &str, inside: bool, files: &mut Vec<PathBuf>) {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
+        let name = entry.file_name();
         if kind.is_dir() {
-            let name = entry.file_name();
             if name == "target" || name == "node_modules" || name.to_string_lossy().starts_with('.')
             {
                 continue;
             }
-            collect(&path, within, inside || name == within, files);
-        } else if kind.is_file() && inside && is_module_file(&path) {
-            files.push(path);
+            collect(&path, within, inside || name == within, files, roots);
+        } else if kind.is_file() {
+            if name == "lib.rs" || name == "main.rs" {
+                roots.push(path);
+            } else if inside && is_module_file(&path) {
+                files.push(path);
+            }
         }
     }
 }
@@ -234,38 +348,121 @@ fn is_module_file(path: &Path) -> bool {
     name.ends_with(".rs") && !name.ends_with(".bind.rs") && !HOST_FILES.contains(&name)
 }
 
-impl Checker<'_> {
-    /// The errors reported for `file`, one line each; empty when it compiles.
-    fn check(&self, file: &Path) -> Vec<String> {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match self {
-            Self::Old(compiler) => compiler.check_file(file).map(drop),
-            Self::New(apis) => {
-                let input = mircc::new_pipeline::Input::File(file);
-                mircc::new_pipeline::compile(&input, "corpus", apis).map(drop)
+fn canonical(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The files the typed front end loads for the crate rooted at `root`.
+fn loaded_files(apis: &[&'static ApiDescription], root: &Path) -> BTreeSet<PathBuf> {
+    let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let text = root_text(root);
+        new_pipeline::check(&input(root, text.as_deref()), apis)
+    }));
+    let mut files = BTreeSet::from([canonical(root)]);
+    if let Ok(Ok(out)) = checked {
+        for id in 0.. {
+            match out.sources.path(FileId(id)) {
+                "<unknown>" => break,
+                path => {
+                    files.insert(canonical(Path::new(path)));
+                }
             }
-        }));
-        match (self, result) {
-            (_, Ok(Ok(()))) => Vec::new(),
-            (Self::Old(_), Ok(Err(error))) => vec![one_line(&error.to_string())],
-            (Self::New(_), Ok(Err(error))) => diagnostics(&error.to_string()),
-            (_, Err(_)) => vec!["mircc panicked".into()],
         }
+    }
+    files
+}
+
+/// For a `lib.rs` / `main.rs` root, its `mod sub;` declarations whose files
+/// are not host files, one per line; `None` for a module file root.
+fn root_text(root: &Path) -> Option<String> {
+    let name = root.file_name()?.to_str()?;
+    if name != "lib.rs" && name != "main.rs" {
+        return None;
+    }
+    let text = std::fs::read_to_string(root).ok()?;
+    let dir = root.parent().unwrap_or_else(|| Path::new("."));
+    let mut out = String::new();
+    for item in syn::parse_file(&text).ok()?.items {
+        let syn::Item::Mod(module) = item else {
+            continue;
+        };
+        if module.content.is_some() {
+            continue;
+        }
+        let sub = module.ident.to_string();
+        let file = [dir.join(format!("{sub}.rs")), dir.join(&sub).join("mod.rs")]
+            .into_iter()
+            .find(|p| p.exists());
+        if file.is_some_and(|f| f.parent() == Some(dir) && !is_module_file(&f)) {
+            continue;
+        }
+        out.push_str(&format!("pub mod {sub};\n"));
+    }
+    Some(out)
+}
+
+fn input<'a>(root: &'a Path, text: Option<&'a str>) -> Input<'a> {
+    match text {
+        Some(text) => Input::Text { path: root, text },
+        None => Input::File(root),
     }
 }
 
-/// The error lines of a typed-pipeline report, each without its leading
-/// `path:line:col: ` and with its `help` / `note` lines dropped. A report
-/// without positioned errors (code generation, verification) is one line.
-fn diagnostics(report: &str) -> Vec<String> {
-    let errors: Vec<String> = report
-        .lines()
-        .filter_map(|line| line.find(": error[").map(|at| one_line(&line[at + 2..])))
-        .collect();
-    if errors.is_empty() {
-        vec![one_line(report)]
-    } else {
-        errors
+fn check_old(compiler: &mircc::Compiler, krate: &Crate) -> Outcome {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        match root_text(&krate.root) {
+            Some(text) => compiler.check_root_text(&krate.root, &text).map(drop),
+            None => compiler.check_file(&krate.root).map(drop),
+        }
+    }));
+    let error = match result {
+        Ok(Ok(())) => return Outcome::default(),
+        Ok(Err(error)) => one_line(&error.to_string()),
+        Err(_) => "mircc panicked".into(),
+    };
+    Outcome {
+        by_file: BTreeMap::new(),
+        other: vec![error],
     }
+}
+
+fn check_new(apis: &[&'static ApiDescription], krate: &Crate) -> Outcome {
+    let units: BTreeSet<&PathBuf> = krate.files.iter().collect();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let text = root_text(&krate.root);
+        let input = input(&krate.root, text.as_deref());
+        let out = new_pipeline::check(&input, apis)?;
+        if out.diagnostics.has_errors() {
+            return Ok(Some(out));
+        }
+        let compiler = mircc::Compiler::new().with_new_pipeline();
+        match &text {
+            Some(text) => compiler.check_root_text(&krate.root, text),
+            None => compiler.check_file(&krate.root),
+        }
+        .map(|_| None)
+    }));
+    let mut outcome = Outcome::default();
+    match result {
+        Ok(Ok(None)) => {}
+        Ok(Ok(Some(out))) => {
+            for diag in out.diagnostics.iter() {
+                if diag.severity != Severity::Error {
+                    continue;
+                }
+                let file = canonical(Path::new(out.sources.path(diag.span.file)));
+                let text = format!("error[{}]: {}", diag.code.as_str(), one_line(&diag.message));
+                if units.contains(&file) {
+                    outcome.by_file.entry(file).or_default().push(text);
+                } else {
+                    outcome.other.push(text);
+                }
+            }
+        }
+        Ok(Err(error)) => outcome.other.push(one_line(&error.to_string())),
+        Err(_) => outcome.other.push("mircc panicked".into()),
+    }
+    outcome
 }
 
 fn one_line(message: &str) -> String {
@@ -297,21 +494,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn typed_pipeline_reports_split_into_errors() {
-        let report = "a/b.rs:1:1: error[M0101]: unresolved import `x`\n  \
-                      = help: something\na/b.rs:2:5: error[M0100]: cannot find value `y`\n\
-                      error: aborting due to 2 previous errors\n";
+    fn kinds_drop_quoted_names() {
         assert_eq!(
-            diagnostics(report),
-            [
-                "error[M0101]: unresolved import `x`",
-                "error[M0100]: cannot find value `y`"
-            ]
-        );
-        assert_eq!(
-            kind(&diagnostics(report)[0]),
+            kind("error[M0101]: unresolved import `x::y`"),
             "error[M0101]: unresolved import `_`"
         );
-        assert_eq!(diagnostics("verify: bad\nstack"), ["verify: bad stack"]);
+        assert_eq!(kind("bad thing (line 3)"), "bad thing");
+    }
+
+    /// A crate root claims the files it loads through `mod`; a file it does
+    /// not load is a root of its own; `use super::..` resolves.
+    #[test]
+    fn files_split_into_crates_by_module_graph() {
+        let dir = std::env::temp_dir().join(format!("dyn-corpus-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src/sim")).expect("dirs");
+        let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).expect("write");
+        write(
+            "src/lib.rs",
+            "pub mod sim;\n#[cfg(test)]\nmod web;\nfn host<T>(t: T) -> T {\n    t\n}\n",
+        );
+        write("src/web.rs", "fn host<T>(t: T) -> T {\n    t\n}\n");
+        write("src/sim/mod.rs", "pub mod body;\npub const N: i32 = 2;\n");
+        write(
+            "src/sim/body.rs",
+            "use super::N;\npub fn n() -> i32 {\n    N\n}\n",
+        );
+        write("src/panel.rs", "pub fn f() -> i32 {\n    1\n}\n");
+        let group = Group::recursive("t", Some(dir.clone()), "");
+        let apis = new_pipeline::catalog_apis(&[]);
+        let crates = group.crates(&apis);
+        let shape: Vec<(String, usize)> = crates
+            .iter()
+            .map(|c| {
+                let name = c.root.file_name().unwrap_or_default();
+                (name.to_string_lossy().into_owned(), c.files.len())
+            })
+            .collect();
+        let new = check_new(&apis, &crates[0]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            shape,
+            [("lib.rs".to_string(), 2), ("panel.rs".to_string(), 1)]
+        );
+        assert!(new.crate_passes(), "{:?} {:?}", new.by_file, new.other);
     }
 }
