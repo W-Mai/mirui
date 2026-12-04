@@ -42,7 +42,7 @@ fn run() -> Result {
         "dyn-corpus" => dyn_corpus::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci [<check>...|--list]|schema <sync|check>|cha|build|test|lint|size|wasm-check|wasm-build|web-serve|bump <major|minor|patch>|publish [--dry-run]|release|templates-bump|size-gate <binary>|gen-mirx <subcmd> ...|mirx <subcmd> ...|dyn-corpus [--templates <dir>] [--examples <dir>] [--potato <dir>] [--failures] [--errors]>"
+                "usage: cargo xtask <ci [<check>...|--list]|schema <sync|check>|cha|build|test|lint|size|wasm-check|wasm-build|web-serve|bump <major|minor|patch>|publish [--dry-run]|release|templates-bump|size-gate <binary>|gen-mirx <subcmd> ...|mirx <subcmd> ...|dyn-corpus [--templates <dir>] [--examples <dir>] [--potato <dir>] [--new-pipeline] [--failures] [--errors]>"
             );
             std::process::exit(1);
         }

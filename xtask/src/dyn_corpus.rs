@@ -1,5 +1,9 @@
 //! `cargo xtask dyn-corpus`: run `mircc check` over the dynamic-module corpus.
 //!
+//! With `--new-pipeline` each file goes through the typed pipeline instead
+//! (front end, code generation, encoding and verification), and `--errors`
+//! counts every error it reports rather than only the first.
+//!
 //! Every corpus file is compiled on its own (`mod name;` files next to it are
 //! loaded as its submodules) and the counts are printed per group. Host entry
 //! points (`lib.rs`, `main.rs`, `web.rs`, `build.rs`, generated `*.bind.rs`)
@@ -12,7 +16,7 @@ use std::path::{Path, PathBuf};
 use crate::Result;
 
 const USAGE: &str = "usage: cargo xtask dyn-corpus [--templates <dir>] [--examples <dir>] \
-                     [--potato <dir>] [--failures] [--errors]";
+                     [--potato <dir>] [--new-pipeline] [--failures] [--errors]";
 
 const HOST_FILES: &[&str] = &["lib.rs", "main.rs", "web.rs", "build.rs"];
 
@@ -25,7 +29,15 @@ struct Group {
 
 struct Outcome {
     file: PathBuf,
+    /// The first error, on one line.
     error: Option<String>,
+    /// Every error, when the checker reports more than the first.
+    all: Vec<String>,
+}
+
+enum Checker<'a> {
+    Old(&'a mircc::Compiler),
+    New(&'a [&'static mirui::api::ApiDescription]),
 }
 
 pub fn run(args: &[String]) -> Result {
@@ -34,6 +46,7 @@ pub fn run(args: &[String]) -> Result {
     let mut potato = None;
     let mut failures = false;
     let mut errors = false;
+    let mut new_pipeline = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -42,6 +55,7 @@ pub fn run(args: &[String]) -> Result {
             "--potato" => potato = args.next().map(PathBuf::from),
             "--failures" => failures = true,
             "--errors" => errors = true,
+            "--new-pipeline" => new_pipeline = true,
             _ => return Err(USAGE.into()),
         }
     }
@@ -63,6 +77,12 @@ pub fn run(args: &[String]) -> Result {
     ];
 
     let compiler = mircc::Compiler::new();
+    let apis = mircc::new_pipeline::catalog_apis(&[]);
+    let checker = if new_pipeline {
+        Checker::New(&apis)
+    } else {
+        Checker::Old(&compiler)
+    };
     let mut total = (0, 0);
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
     println!("{:<12} {:>6} {:>6} {:>6}", "group", "pass", "fail", "total");
@@ -74,9 +94,13 @@ pub fn run(args: &[String]) -> Result {
         let outcomes: Vec<Outcome> = group
             .files
             .iter()
-            .map(|file| Outcome {
-                file: file.clone(),
-                error: check(&compiler, file),
+            .map(|file| {
+                let errors = checker.check(file);
+                Outcome {
+                    file: file.clone(),
+                    error: errors.first().cloned(),
+                    all: errors,
+                }
             })
             .collect();
         let pass = outcomes.iter().filter(|o| o.error.is_none()).count();
@@ -94,7 +118,9 @@ pub fn run(args: &[String]) -> Result {
             let Some(error) = &outcome.error else {
                 continue;
             };
-            *kinds.entry(kind(error)).or_default() += 1;
+            for error in &outcome.all {
+                *kinds.entry(kind(error)).or_default() += 1;
+            }
             if failures {
                 let shown = outcome
                     .file
@@ -115,7 +141,11 @@ pub fn run(args: &[String]) -> Result {
     if errors {
         let mut kinds: Vec<_> = kinds.into_iter().collect();
         kinds.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        println!("\nfirst errors by kind:");
+        if new_pipeline {
+            println!("\nall errors by kind:");
+        } else {
+            println!("\nfirst errors by kind:");
+        }
         for (kind, count) in kinds {
             println!("{count:>5}  {kind}");
         }
@@ -204,15 +234,37 @@ fn is_module_file(path: &Path) -> bool {
     name.ends_with(".rs") && !name.ends_with(".bind.rs") && !HOST_FILES.contains(&name)
 }
 
-/// The first error `mircc` reports for `file`, on one line.
-fn check(compiler: &mircc::Compiler, file: &Path) -> Option<String> {
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        compiler.check_file(file).map(drop)
-    }));
-    match result {
-        Ok(Ok(())) => None,
-        Ok(Err(error)) => Some(one_line(&error.to_string())),
-        Err(_) => Some("mircc panicked".into()),
+impl Checker<'_> {
+    /// The errors reported for `file`, one line each; empty when it compiles.
+    fn check(&self, file: &Path) -> Vec<String> {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match self {
+            Self::Old(compiler) => compiler.check_file(file).map(drop),
+            Self::New(apis) => {
+                let input = mircc::new_pipeline::Input::File(file);
+                mircc::new_pipeline::compile(&input, "corpus", apis).map(drop)
+            }
+        }));
+        match (self, result) {
+            (_, Ok(Ok(()))) => Vec::new(),
+            (Self::Old(_), Ok(Err(error))) => vec![one_line(&error.to_string())],
+            (Self::New(_), Ok(Err(error))) => diagnostics(&error.to_string()),
+            (_, Err(_)) => vec!["mircc panicked".into()],
+        }
+    }
+}
+
+/// The error lines of a typed-pipeline report, each without its leading
+/// `path:line:col: ` and with its `help` / `note` lines dropped. A report
+/// without positioned errors (code generation, verification) is one line.
+fn diagnostics(report: &str) -> Vec<String> {
+    let errors: Vec<String> = report
+        .lines()
+        .filter_map(|line| line.find(": error[").map(|at| one_line(&line[at + 2..])))
+        .collect();
+    if errors.is_empty() {
+        vec![one_line(report)]
+    } else {
+        errors
     }
 }
 
@@ -238,4 +290,28 @@ fn kind(error: &str) -> String {
         }
     }
     out.chars().take(110).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_pipeline_reports_split_into_errors() {
+        let report = "a/b.rs:1:1: error[M0101]: unresolved import `x`\n  \
+                      = help: something\na/b.rs:2:5: error[M0100]: cannot find value `y`\n\
+                      error: aborting due to 2 previous errors\n";
+        assert_eq!(
+            diagnostics(report),
+            [
+                "error[M0101]: unresolved import `x`",
+                "error[M0100]: cannot find value `y`"
+            ]
+        );
+        assert_eq!(
+            kind(&diagnostics(report)[0]),
+            "error[M0101]: unresolved import `_`"
+        );
+        assert_eq!(diagnostics("verify: bad\nstack"), ["verify: bad stack"]);
+    }
 }
