@@ -11,7 +11,7 @@ rust-version = "1.85"
 publish = true
 
 [dependencies]
-mirui-schema = { version = "0.59.0", path = "../mirui-schema" }
+mirui-schema = { version = "0.59.0", path = "../mirui-schema", features = ["alloc"] }
 xrune = "1.10"
 syn = { version = "2", features = ["full", "visit", "visit-mut"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }

@@ -47,7 +47,7 @@ pub fn check(
     input: &Input<'_>,
     apis: &[&'static ApiDescription],
 ) -> Result<FrontendOutput, CompileError> {
-    let catalog = SliceCatalog(apis);
+    let catalog = crate::const_native::ConstCatalog::new(apis);
     Ok(match input {
         Input::File(path) => {
             let text = std::fs::read_to_string(path).map_err(|e| CompileError::Io {

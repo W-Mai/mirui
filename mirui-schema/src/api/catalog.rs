@@ -199,6 +199,30 @@ fn named(t: &TyRef) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// One VM slot of a native value produced at compile time, as the VM stores
+/// it (`tag`, `aux`, `flags`, `data`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RawSlot {
+    pub tag: u8,
+    pub aux: u8,
+    pub flags: u16,
+    pub data: u32,
+}
+
+/// A value crossing [`ApiCatalog::const_call`].
+#[cfg(feature = "alloc")]
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConstNative {
+    Unit,
+    Bool(bool),
+    Int(i128),
+    Float(f64),
+    Char(char),
+    Str(alloc::string::String),
+    /// A value of a described native type, as its slots.
+    Raw(alloc::vec::Vec<RawSlot>),
+}
+
 /// Read-only lookup over the descriptions visible to one compilation.
 ///
 /// Implementors provide [`descriptions`](Self::descriptions); every lookup has
@@ -207,6 +231,21 @@ fn named(t: &TyRef) -> Option<(&'static str, &'static str)> {
 /// `use mirui::prelude::*` to namespaces before asking.
 pub trait ApiCatalog {
     fn descriptions(&self) -> &[&'static ApiDescription];
+
+    #[cfg(feature = "alloc")]
+    /// Run the native implementation of a `const` callable at compile time
+    /// (`const` initialisers, array lengths). `None`: the catalog cannot run
+    /// it here (no implementation linked, or a value that has no constant
+    /// form); `Some(Err(message))`: running it failed.
+    fn const_call(
+        &self,
+        _namespace: &str,
+        _id: u16,
+        _item: &CallableRef,
+        _args: &[ConstNative],
+    ) -> Option<Result<ConstNative, alloc::string::String>> {
+        None
+    }
 
     fn description(&self, namespace: &str) -> Option<&'static ApiDescription> {
         self.descriptions()

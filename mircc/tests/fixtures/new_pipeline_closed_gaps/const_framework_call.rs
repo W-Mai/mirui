@@ -1,6 +1,7 @@
-// A `const fn` from the framework in a const initializer is rejected
+// A `const fn` from the framework in a const initializer was rejected
 // (M0220 `framework functions cannot be called in constants`). Native: 3.
 // Accepted by the old pipeline.
+// It now runs the native thunk at compile time.
 // expect: 3
 use mirui::prelude::*;
 

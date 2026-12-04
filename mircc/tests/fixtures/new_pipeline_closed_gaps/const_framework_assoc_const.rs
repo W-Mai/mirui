@@ -1,5 +1,6 @@
-// A framework associated const in a const array initializer is rejected
+// A framework associated const in a const array initializer was rejected
 // (M0220). Native: 1. Accepted by the old pipeline.
+// It now runs the native thunk at compile time.
 // expect: 1
 use mirui::prelude::*;
 

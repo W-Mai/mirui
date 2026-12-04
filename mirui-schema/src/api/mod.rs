@@ -17,7 +17,11 @@ mod fingerprint;
 #[cfg(feature = "alloc")]
 pub mod wire;
 
-pub use catalog::{ApiCatalog, ApiPath, CallableRef, CatalogEntry, SliceCatalog, split_path};
+#[cfg(feature = "alloc")]
+pub use catalog::ConstNative;
+pub use catalog::{
+    ApiCatalog, ApiPath, CallableRef, CatalogEntry, RawSlot, SliceCatalog, split_path,
+};
 pub use fingerprint::description_fingerprint;
 
 use crate::widget::DefaultDirection;

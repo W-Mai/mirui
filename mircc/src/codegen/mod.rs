@@ -51,6 +51,9 @@ pub enum ConstSlot {
     ConstRef(u16),
     /// Raw bits of a `mirui::Fixed`.
     Fixed(i32),
+    /// A slot computed by a framework callable at compile time, as the
+    /// VM holds it.
+    Raw(mirui::api::RawSlot),
     /// A unit enum value as the role lowering holds it.
     Enum {
         type_id: u16,
@@ -483,6 +486,11 @@ impl<'p> ModCx<'p> {
             (ConstValue::FnPtr(id), Ty::FnPtr(..)) => {
                 out.push(ConstSlot::FnRef(self.fn_index(*id)?))
             }
+            (ConstValue::Native(slots), Ty::Extern(_))
+                if slots.len() == usize::from(self.slots(ty)?) =>
+            {
+                out.extend(slots.iter().copied().map(ConstSlot::Raw))
+            }
             _ => return Err(mismatch()),
         }
         Ok(())
@@ -699,6 +707,7 @@ impl CodegenModule {
             ConstSlot::FnRef(i) => format!("fn {i}"),
             ConstSlot::ConstRef(o) => format!("constref @{o}"),
             ConstSlot::Fixed(b) => format!("fixed {}", mirui::types::Fixed::from_bits(b).to_f32()),
+            ConstSlot::Raw(r) => format!("raw {}:{:#x}", r.tag, r.data),
             ConstSlot::Enum {
                 type_id,
                 discriminant,
@@ -851,6 +860,12 @@ impl CodegenModule {
             ConstSlot::F32(b) => Val::f32(f32::from_bits(b)),
             ConstSlot::Word(w) => Val::word(w),
             ConstSlot::Fixed(b) => Val::fixed(mirui::types::Fixed::from_bits(b)),
+            ConstSlot::Raw(r) => Val {
+                tag: r.tag,
+                aux: r.aux,
+                flags: r.flags,
+                data: r.data,
+            },
             ConstSlot::Enum {
                 type_id,
                 discriminant,

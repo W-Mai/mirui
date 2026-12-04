@@ -343,6 +343,9 @@ pub enum ConstValue {
     /// Reference to another constant value (e.g. `&'static [T]` tables).
     Ref(Box<ConstValue>),
     FnPtr(FnId),
+    /// Value of a described native type computed at compile time by its
+    /// native implementation, as its VM slots.
+    Native(Vec<mirui_schema::api::RawSlot>),
 }
 
 #[derive(Clone, Debug)]

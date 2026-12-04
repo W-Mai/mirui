@@ -5,6 +5,8 @@
 
 use std::collections::HashMap;
 
+use mirui_schema::api::{CallableRef, ConstNative, RawSlot};
+
 use super::Cx;
 use crate::diag::Span;
 use crate::thir::*;
@@ -31,6 +33,8 @@ enum Val {
     Agg(Option<u32>, Vec<Val>),
     Ptr(Place),
     Fn(FnId),
+    /// Value of a described native type, as produced by its native code.
+    Native(Vec<RawSlot>),
     /// Uninitialised local.
     Undef,
 }
@@ -63,7 +67,8 @@ struct Interp<'c, 'a> {
     bodies: HashMap<FnId, std::rc::Rc<Body>>,
 }
 
-/// Evaluation stopped at a framework function, which only runs natively.
+/// Evaluation stopped at a framework function the catalog cannot run at
+/// compile time; the caller may still substitute the initializer at its uses.
 pub(crate) const NATIVE_CALL: &str = "framework functions cannot be called in constants";
 
 fn fail<T>(span: Span, message: impl Into<String>) -> R<T> {
@@ -124,6 +129,7 @@ fn from_const(c: ConstValue) -> Val {
             proj: Vec::new(),
         }),
         ConstValue::FnPtr(f) => Val::Fn(f),
+        ConstValue::Native(slots) => Val::Native(slots),
     }
 }
 
@@ -195,6 +201,7 @@ impl Interp<'_, '_> {
             Val::Char(c) => ConstValue::Char(*c),
             Val::Str(s) => ConstValue::Str(s.clone()),
             Val::Fn(f) => ConstValue::FnPtr(*f),
+            Val::Native(slots) => ConstValue::Native(slots.clone()),
             Val::Ptr(p) => {
                 let inner = match ty {
                     Ty::Ref(_, t) => t.as_ref().clone(),
@@ -966,7 +973,11 @@ impl Interp<'_, '_> {
                 sp,
                 "calls through `fn` pointers are not supported in constants",
             ),
-            Callee::Native { .. } => fail(sp, NATIVE_CALL),
+            Callee::Native {
+                namespace,
+                id,
+                item,
+            } => self.native(namespace, *id, item, args, sp),
             Callee::Intrinsic(name) => {
                 let ty = ret.clone();
                 let float = |name: &str| -> Option<f64> {
@@ -1010,6 +1021,54 @@ impl Interp<'_, '_> {
                 }
             }
         }
+    }
+
+    /// Run a framework callable through the catalog's native implementation,
+    /// so the value is exactly what native code computes.
+    fn native(
+        &mut self,
+        namespace: &str,
+        id: u16,
+        item: &CallableRef,
+        args: Vec<Val>,
+        sp: Span,
+    ) -> R<Val> {
+        let mut native = Vec::with_capacity(args.len());
+        for a in args {
+            match self.to_native(a) {
+                Some(v) => native.push(v),
+                None => return fail(sp, NATIVE_CALL),
+            }
+        }
+        match self.cx.catalog.const_call(namespace, id, item, &native) {
+            None => fail(sp, NATIVE_CALL),
+            Some(Err(message)) => fail(sp, message),
+            Some(Ok(v)) => Ok(match v {
+                ConstNative::Unit => Val::Unit,
+                ConstNative::Bool(b) => Val::Bool(b),
+                ConstNative::Int(n) => Val::Int(n),
+                ConstNative::Float(f) => Val::Float(f),
+                ConstNative::Char(c) => Val::Char(c),
+                ConstNative::Str(s) => Val::Str(s),
+                ConstNative::Raw(slots) => Val::Native(slots),
+            }),
+        }
+    }
+
+    /// An argument for a native call; references are passed as the value
+    /// they point to. `None` for values without a native form here.
+    fn to_native(&self, v: Val) -> Option<ConstNative> {
+        Some(match v {
+            Val::Unit => ConstNative::Unit,
+            Val::Bool(b) => ConstNative::Bool(b),
+            Val::Int(n) => ConstNative::Int(n),
+            Val::Float(f) => ConstNative::Float(f),
+            Val::Char(c) => ConstNative::Char(c),
+            Val::Str(s) => ConstNative::Str(s),
+            Val::Native(slots) => ConstNative::Raw(slots),
+            Val::Ptr(p) => return self.to_native(self.read_place(&p).ok()?),
+            Val::Agg(..) | Val::Fn(_) | Val::Undef => return None,
+        })
     }
 
     fn call_fn(&mut self, id: FnId, args: Vec<Val>, sp: Span) -> R<Val> {

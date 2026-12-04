@@ -17,11 +17,12 @@
 
 pub mod bindgen;
 pub mod codegen;
+#[doc(hidden)]
+mod const_native;
 pub mod error;
 pub mod graph;
 pub mod layout;
 pub mod lower;
-#[doc(hidden)]
 pub mod new_pipeline;
 #[cfg(feature = "pack")]
 pub mod pack;
