@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod conformance;
+
 use std::rc::Rc;
 
 use mircc::Compiler;
