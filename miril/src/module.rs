@@ -9,6 +9,7 @@ use syn::{
 use crate::animate::{AnimateArgs, reject_motion_component_alias};
 use crate::binding::BindingSpec;
 use crate::compose::{ComposeFnIr, ComposeParamIr, parse_compose_fn};
+use crate::event::{parse_event_parameters, reject_event_arguments, validate_event_signature};
 use crate::model::{ModelImplIr, ModelStructIr, parse_model_impl, parse_model_struct};
 use crate::signature::validate_role_signature;
 use crate::system::SystemArgs;
@@ -194,6 +195,27 @@ fn parse_timer_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<TimerFnIr> 
     })
 }
 
+fn parse_event_fn(attr: &Attribute, item_fn: &ItemFn) -> syn::Result<EventFnIr> {
+    reject_event_arguments(&attribute_arguments(attr))?;
+    validate_event_signature(item_fn)?;
+    parse_event_parameters(&item_fn.sig.inputs)?;
+    let function = parse_compose_fn(item_fn, false)?;
+    Ok(EventFnIr {
+        name: function.name,
+        params: function.params,
+        body: function.body,
+    })
+}
+
+/// Tokens a native attribute macro receives as its argument list.
+fn attribute_arguments(attr: &Attribute) -> proc_macro2::TokenStream {
+    match &attr.meta {
+        Meta::Path(_) => Default::default(),
+        Meta::List(list) => list.tokens.clone(),
+        Meta::NameValue(value) => quote::ToTokens::to_token_stream(&value.value),
+    }
+}
+
 fn attr_is(attr: &Attribute, expected: &str) -> bool {
     attr.path()
         .segments
@@ -293,13 +315,8 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                     module.systems.push(parse_system_fn(system_attr, item_fn)?);
                 } else if let Some(attr) = item_fn.attrs.iter().find(|a| attr_is(a, "animate")) {
                     module.animates.push(parse_animate_fn(attr, item_fn)?);
-                } else if item_fn.attrs.iter().any(|attr| attr_is(attr, "event")) {
-                    let function = parse_compose_fn(item_fn, false)?;
-                    module.events.push(EventFnIr {
-                        name: function.name,
-                        params: function.params,
-                        body: function.body,
-                    });
+                } else if let Some(attr) = item_fn.attrs.iter().find(|a| attr_is(a, "event")) {
+                    module.events.push(parse_event_fn(attr, item_fn)?);
                 } else if let Some(attr) =
                     item_fn.attrs.iter().find(|attr| attr_is(attr, "install"))
                 {

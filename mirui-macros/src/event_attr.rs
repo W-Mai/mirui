@@ -1,19 +1,14 @@
 use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use quote::{format_ident, quote};
-use std::collections::HashSet;
 use syn::{Expr, ExprMacro, FnArg, Ident, ItemFn, LitStr, Pat, ReturnType, Type};
 
 use crate::callback_lowering::{lower_fetched_parameter, lower_helper_parameter};
 use crate::child_scope::ChildScope;
 use crate::function_attrs::{FunctionAttributes, classify_function_attributes};
-use miril::binding::{
-    BindingCapability, BindingSource, BindingSpec, LogicalType, MAX_FETCH_ARITY, ModelSource,
+use miril::binding::{BindingCapability, BindingSource, BindingSpec, LogicalType, ModelSource};
+use miril::event::{
+    EventParameter, parse_event_parameters, reject_event_arguments, validate_event_signature,
 };
-
-enum EventParameter {
-    Binding(Box<BindingSpec>),
-    Value { name: Ident, ty: Box<Type> },
-}
 
 struct InvocationParameter {
     name: Ident,
@@ -188,111 +183,12 @@ impl InvocationPlan {
 }
 
 pub(crate) fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
-    if !attr.is_empty() {
-        return Err(syn::Error::new_spanned(
-            attr,
-            "`#[event]` does not take arguments",
-        ));
-    }
+    reject_event_arguments(&attr)?;
     let function = syn::parse2::<ItemFn>(item)?;
-    let signature = &function.sig;
-    if signature.constness.is_some()
-        || signature.asyncness.is_some()
-        || signature.unsafety.is_some()
-        || signature.abi.is_some()
-        || signature.variadic.is_some()
-        || !signature.generics.params.is_empty()
-        || signature.generics.where_clause.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            signature,
-            "event callbacks use a non-generic safe synchronous function",
-        ));
-    }
+    validate_event_signature(&function)?;
 
-    let plan = parse_invocation(signature.inputs.iter())?;
+    let plan = InvocationPlan::new(parse_event_parameters(&function.sig.inputs)?)?;
     lower_callback(function, plan)
-}
-
-fn parse_invocation<'input>(
-    inputs: impl IntoIterator<Item = &'input FnArg>,
-) -> syn::Result<InvocationPlan> {
-    let mut parameters = Vec::new();
-    let mut names = HashSet::new();
-    let mut payload_seen = false;
-    let mut entity_seen = false;
-    let mut commands_seen = false;
-    let mut fetch_count = 0;
-    for input in inputs {
-        let FnArg::Typed(parameter) = input else {
-            return Err(syn::Error::new_spanned(
-                input,
-                "event callbacks cannot have a receiver",
-            ));
-        };
-        if let Some(attribute) = parameter.attrs.first() {
-            return Err(syn::Error::new_spanned(
-                attribute,
-                "event parameters do not accept attributes",
-            ));
-        }
-        let Pat::Ident(pattern) = &*parameter.pat else {
-            return Err(syn::Error::new_spanned(
-                &parameter.pat,
-                "event parameters use plain identifiers",
-            ));
-        };
-        if pattern.by_ref.is_some() || pattern.mutability.is_some() || pattern.subpat.is_some() {
-            return Err(syn::Error::new_spanned(
-                pattern,
-                "event parameters use plain identifiers",
-            ));
-        }
-        let name = pattern.ident.clone();
-        if !names.insert(name.to_string()) {
-            return Err(syn::Error::new(name.span(), "duplicate event parameter"));
-        }
-        let Some(binding) = BindingSpec::parse_event_parameter(name.clone(), &parameter.ty)? else {
-            parameters.push(EventParameter::Value {
-                name,
-                ty: parameter.ty.clone(),
-            });
-            continue;
-        };
-        let unique = match &binding.source {
-            BindingSource::Event => Some((&mut payload_seen, "event")),
-            BindingSource::Capability(BindingCapability::Entity) => {
-                Some((&mut entity_seen, "entity"))
-            }
-            BindingSource::Capability(BindingCapability::Commands) => {
-                Some((&mut commands_seen, "commands"))
-            }
-            BindingSource::Resource(_) | BindingSource::Query(_) => {
-                if fetch_count == MAX_FETCH_ARITY {
-                    return Err(syn::Error::new(
-                        binding.syntax.span(),
-                        format!(
-                            "event callbacks support at most {MAX_FETCH_ARITY} resource/query parameters"
-                        ),
-                    ));
-                }
-                fetch_count += 1;
-                None
-            }
-            _ => None,
-        };
-        if let Some((seen, role)) = unique {
-            if *seen {
-                return Err(syn::Error::new(
-                    binding.syntax.span(),
-                    format!("event callbacks accept at most one `{role}!` parameter"),
-                ));
-            }
-            *seen = true;
-        }
-        parameters.push(EventParameter::Binding(Box::new(binding)));
-    }
-    InvocationPlan::new(parameters)
 }
 
 fn lower_callback(function: ItemFn, mut plan: InvocationPlan) -> syn::Result<TokenStream> {
@@ -520,7 +416,7 @@ pub(crate) fn lower_inline_callback(
             Ok(FnArg::Typed(parameter.clone()))
         })
         .collect::<syn::Result<Vec<_>>>()?;
-    let mut plan = parse_invocation(inputs.iter())?;
+    let mut plan = InvocationPlan::new(parse_event_parameters(inputs.iter())?)?;
     if let Some(value) = plan.values().next() {
         return Err(syn::Error::new_spanned(
             value,

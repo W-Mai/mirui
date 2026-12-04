@@ -98,3 +98,26 @@ fn animate_declarations() {
         ),
     ]);
 }
+
+#[test]
+fn event_declarations() {
+    rejects(&[
+        (
+            "#[event(export)]\nfn tap() {}",
+            "`#[event]` does not take arguments",
+        ),
+        (
+            "#[event]\nfn tap(mut value: i32) {}",
+            "event parameters use plain identifiers",
+        ),
+        (
+            "#[event]\nfn tap(a: i32, a: i32) {}",
+            "duplicate event parameter",
+        ),
+        (
+            "#[event]\nfn tap(a: entity!(), b: entity!()) {}",
+            "event callbacks accept at most one `entity!` parameter",
+        ),
+        ("#[event]\nfn tap(m: motion!()) {}", "motion!"),
+    ]);
+}

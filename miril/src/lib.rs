@@ -9,6 +9,7 @@ pub mod anim;
 pub mod animate;
 pub mod binding;
 pub mod compose;
+pub mod event;
 pub mod expr_macro;
 pub mod layout;
 pub mod model;
