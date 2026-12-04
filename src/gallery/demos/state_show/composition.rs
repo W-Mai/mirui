@@ -97,8 +97,16 @@ pub fn build_widgets() {
                             height: 24,
                             text_color: ColorToken::OnSurfaceVariant
                         )
-                        ProgressBar (height: 12, border_radius: 6, value: Fixed::from_ratio(3, 10))
-                        ProgressBar (height: 12, border_radius: 6, value: Fixed::from_ratio(7, 10))
+                        ProgressBar (
+                            height: 12,
+                            border_radius: 6,
+                            value: Fixed::from_ratio(3, 10)
+                        )
+                        ProgressBar (
+                            height: 12,
+                            border_radius: 6,
+                            value: Fixed::from_ratio(7, 10)
+                        )
                     }
                 }
             }

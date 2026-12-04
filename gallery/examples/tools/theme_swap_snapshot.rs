@@ -90,7 +90,12 @@ fn theme_panel() {
                 View (width: 90) {
                     Text ("Progress")
                 }
-                ProgressBar (value: Fixed::from_ratio(3, 5), grow: 1, height: 12, border_radius: 6)
+                ProgressBar (
+                    value: Fixed::from_ratio(3, 5),
+                    grow: 1,
+                    height: 12,
+                    border_radius: 6
+                )
             }
             Row (height: 36, align: AlignItems::Center) {
                 View (width: 90) {
