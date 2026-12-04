@@ -14,6 +14,7 @@ pub struct BoundedVec<T, const N: usize> {
     items: [MaybeUninit<T>; N],
 }
 
+#[mirui::native]
 impl<T, const N: usize> BoundedVec<T, N> {
     pub const fn new() -> Self {
         Self {
@@ -112,6 +113,7 @@ impl<T, const N: usize> BoundedVec<T, N> {
     }
 
     /// Keep only the elements for which `keep` returns `true`, in order.
+    #[native(skip)]
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
         let len = self.len;
         // A panicking `keep` leaks the rest instead of double-dropping.
@@ -129,20 +131,24 @@ impl<T, const N: usize> BoundedVec<T, N> {
         self.len = kept;
     }
 
+    #[native(skip)]
     pub fn as_slice(&self) -> &[T] {
         // SAFETY: the first `len` slots are initialized.
         unsafe { core::slice::from_raw_parts(self.items.as_ptr().cast(), self.len) }
     }
 
+    #[native(skip)]
     pub fn as_mut_slice(&mut self) -> &mut [T] {
         // SAFETY: the first `len` slots are initialized.
         unsafe { core::slice::from_raw_parts_mut(self.items.as_mut_ptr().cast(), self.len) }
     }
 
+    #[native(skip)]
     pub fn iter(&self) -> core::slice::Iter<'_, T> {
         self.as_slice().iter()
     }
 
+    #[native(skip)]
     pub fn iter_mut(&mut self) -> core::slice::IterMut<'_, T> {
         self.as_mut_slice().iter_mut()
     }

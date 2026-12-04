@@ -185,7 +185,7 @@ mod ext_a {
         namespace = "ext_a";
         version = 1;
         types: [Vec2, Shape, Score, Pinged, Gauge, Speed, Counter];
-        impls: [Vec2, Add_for_Vec2, Shape];
+        impls: [Vec2, Add_for_Vec2, Shape, mirui::core::bounded_vec::BoundedVec<i32, 3>];
         fns: [dot, score_value, read_sensor, greet];
         resources: [Score];
         commands: [ScoreCommands_for_DeferredCommands];
@@ -770,4 +770,51 @@ fn description_files_round_trip_losslessly() {
     bytes[last] ^= 1;
     assert!(wire::decode(&bytes).is_err());
     assert_eq!(wire::decode(b"nope"), Err(wire::WireError::Truncated));
+}
+
+#[test]
+fn bounded_vec_methods_through_thunks() {
+    let r = registry();
+    let find = |name: &str| {
+        let entry = r
+            .find_callable("ext_a", &mut |c| {
+                matches!(c, CallableRef::Method { owner, item }
+                    if item.name == name
+                        && matches!(owner.self_ty, mirui::api::TyRef::BoundedVec(_, 3)))
+            })
+            .unwrap();
+        link(&r, "ext_a", entry.id.unwrap())
+    };
+    // Layout: length slot, then three element slots.
+    let empty = call(&r, find("new"), &[], 4);
+    assert_eq!(empty[0].as_u32().unwrap(), 0);
+    // `push(&mut self, 7)`: updated receiver (4 slots), then Result<(), i32> (2 slots).
+    let pushed = call(
+        &r,
+        find("push"),
+        &[empty[0], empty[1], empty[2], empty[3], Val::i32(7)],
+        6,
+    );
+    assert_eq!(pushed[0].as_u32().unwrap(), 1);
+    assert_eq!(pushed[1].as_i32().unwrap(), 7);
+    assert_eq!(pushed[4].as_u32().unwrap(), 0, "Ok");
+    let full = [
+        Val::u32(3),
+        Val::i32(1),
+        Val::i32(2),
+        Val::i32(3),
+        Val::i32(9),
+    ];
+    let rejected = call(&r, find("push"), &full, 6);
+    assert_eq!(rejected[4].as_u32().unwrap(), 1, "Err");
+    assert_eq!(rejected[5].as_i32().unwrap(), 9);
+    let removed = call(
+        &r,
+        find("remove"),
+        &[full[0], full[1], full[2], full[3], Val::u32(0)],
+        5,
+    );
+    assert_eq!(removed[0].as_u32().unwrap(), 2);
+    assert_eq!(removed[1].as_i32().unwrap(), 2);
+    assert_eq!(removed[4].as_i32().unwrap(), 1);
 }
