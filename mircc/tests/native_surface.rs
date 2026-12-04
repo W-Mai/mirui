@@ -229,6 +229,18 @@ fn dynamic_only_spellings_report_their_position() {
         assert!(error.to_string().contains("module.rs:1:"), "{error}");
     }
 
+    for body in [
+        "ui! { View() on Toggled {} }",
+        "ui! { Slider() on Toggled {} }",
+        "ui! { Switch() on ValueChanged {} }",
+        "ui! { Text(\"a\") on Toggled {} }",
+        "ui! { View() on CreateCell {} }",
+        "ui! { View() on Checkbox::ValueChanged {} }",
+        "ui! { View() on Scroll::ScrollChanged {} }",
+    ] {
+        sources.push(panel(&format!("    {body}")));
+    }
+
     let query = |body: &str| {
         format!(
             "#[system] fn bad(q: query!(Entity, mut Style), e: res!(FocusState)) {{ {body} }}\n{}",

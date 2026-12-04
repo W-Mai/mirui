@@ -10,7 +10,7 @@ use mirui_schema::event::EventId;
 use mirui_schema::extension::ExtensionWidgetDesc;
 use mirui_schema::layout::{AlignItems, FlexWrap, JustifyContent, Position};
 use mirui_schema::prop::{PropId, PropValueKind};
-use mirui_schema::widget::WidgetId;
+use mirui_schema::widget::{RESERVED_LAYOUT_NAMES, WidgetId};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, Inst, Op};
 use mirvm::val::Val;
 use std::collections::BTreeSet;
@@ -1421,7 +1421,7 @@ impl Lowerer {
 
         // 6. Events (`on Tap`, `on DoubleTap`, `on Pinch`, `on Submitted`, `on ScrollChanged`, etc.)
         for ev in &node.events {
-            self.lower_event_handler(ev, builtin_wid, ext_widget, env, ops)
+            self.lower_event_handler(ev, &node_name, builtin_wid, ext_widget, env, ops)
                 .map_err(|error| error.at(ev.name.span(), &env.module_path))?;
         }
 
@@ -2008,6 +2008,7 @@ impl Lowerer {
     fn lower_event_handler(
         &mut self,
         ev: &EventHandlerIr,
+        widget: &str,
         builtin_wid: Option<WidgetId>,
         ext_widget: Option<&'static ExtensionWidgetDesc>,
         env: &ComposeEnv,
@@ -2015,20 +2016,9 @@ impl Lowerer {
     ) -> Result<(), CompileError> {
         if let Some(qual) = &ev.qualifier {
             let q = qual.to_string();
-            let allowed = matches!(
-                q.as_str(),
-                "TextEditing"
-                    | "PageView"
-                    | "NavigationStack"
-                    | "LazyList"
-                    | "Slider"
-                    | "Switch"
-                    | "Checkbox"
-                    | "Button"
-                    | "ProgressBar"
-                    | "TabBar"
-                    | "Scroll"
-            );
+            let allowed = q == "TextEditing"
+                || (mirui_schema::widget::widget_by_name(&q).is_some()
+                    && !RESERVED_LAYOUT_NAMES.contains(&q.as_str()));
             if !allowed {
                 return Err(CompileError::Unsupported {
                     detail: format!(
@@ -2059,6 +2049,16 @@ impl Lowerer {
                     _ => format!("write `on TextEditing::{}`", ev.name),
                 },
             });
+        }
+        if let Some(eid) = ev.event_id
+            && ext_widget.is_none()
+        {
+            let host = qualifier.as_deref().unwrap_or(widget);
+            if !host_has_event(host, eid) {
+                return Err(CompileError::Unsupported {
+                    detail: format!("`{host}` has no event `{}`", ev.name),
+                });
+            }
         }
         let event_id_raw = if let Some(eid) = ev.event_id {
             if eid == EventId::CreateCell {
@@ -2349,5 +2349,43 @@ fn unsupported_style_value(name: &str, expr: &Expr) -> CompileError {
 fn nonconstant_class_field(name: &str) -> CompileError {
     CompileError::Unsupported {
         detail: format!("unsupported or non-constant style class field `{name}`"),
+    }
+}
+
+/// Whether native `on Event` resolves on `host`: input events are selectors on
+/// every component, the others are declared by one widget type.
+fn host_has_event(host: &str, event: EventId) -> bool {
+    use EventId as E;
+    match event {
+        E::Tap
+        | E::DoubleTap
+        | E::LongPress
+        | E::Pinch
+        | E::Rotate
+        | E::DragStart
+        | E::DragMove
+        | E::DragEnd
+        | E::DragCancel
+        | E::Pressed
+        | E::Released
+        | E::PressCancelled
+        | E::HoverChanged
+        | E::FocusChanged
+        | E::ScrollStarted
+        | E::ScrollChanged
+        | E::ScrollEnded
+        | E::Key
+        // Module-only: a module has no other way to hear the App lifecycle.
+        | E::Started
+        | E::Resumed
+        | E::Suspended
+        | E::Quitting => true,
+        E::ValueChanged => matches!(host, "Slider" | "ProgressBar"),
+        E::Toggled => matches!(host, "Checkbox" | "Switch"),
+        E::DragStarted | E::DragEnded => host == "Slider",
+        E::SelectionChanged => matches!(host, "TabBar" | "TextEditing"),
+        E::TextChanged | E::Submitted => host == "TextEditing",
+        E::CreateCell => host == "LazyList",
+        E::CreatePage => matches!(host, "PageView" | "NavigationStack"),
     }
 }
