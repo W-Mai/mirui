@@ -71,8 +71,8 @@ macro_rules! wide {
                 slots: &[A::Slot],
                 base: usize,
             ) -> Result<Self, A::Trap> {
-                let lo = A::get_u32(slots[0]).ok_or_else(|| bad::<A>(base))?;
-                let hi = A::get_u32(slots[1]).ok_or_else(|| bad::<A>(base + 1))?;
+                let lo = A::get_word(slots[0]).ok_or_else(|| bad::<A>(base))?;
+                let hi = A::get_word(slots[1]).ok_or_else(|| bad::<A>(base + 1))?;
                 let $w = (u64::from(hi) << 32) | u64::from(lo);
                 Ok($from)
             }
@@ -83,8 +83,8 @@ macro_rules! wide {
             ) -> Result<(), A::Trap> {
                 let $v = self;
                 let bits: u64 = $to;
-                out[0] = A::put_u32(bits as u32);
-                out[1] = A::put_u32((bits >> 32) as u32);
+                out[0] = A::put_word(bits as u32);
+                out[1] = A::put_word((bits >> 32) as u32);
                 Ok(())
             }
         }

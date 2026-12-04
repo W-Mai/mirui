@@ -44,6 +44,9 @@ pub trait NativeAbi: Sized + 'static {
     fn get_i32(slot: Self::Slot) -> Option<i32>;
     fn put_u32(value: u32) -> Self::Slot;
     fn get_u32(slot: Self::Slot) -> Option<u32>;
+    /// One half of a two-slot `i64`, `u64` or `f64`, low half first.
+    fn put_word(bits: u32) -> Self::Slot;
+    fn get_word(slot: Self::Slot) -> Option<u32>;
     fn put_f32(value: f32) -> Self::Slot;
     fn get_f32(slot: Self::Slot) -> Option<f32>;
     fn put_char(value: char) -> Self::Slot;

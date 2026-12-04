@@ -86,6 +86,21 @@ mod ext_a {
         world.resource::<Score>().map_or(-1, |s| s.0)
     }
 
+    #[native]
+    pub fn wide_step(a: i64, b: u64, c: f64) -> i64 {
+        a - b as i64 + c as i64
+    }
+
+    #[native]
+    pub fn wide_u64(a: u64) -> u64 {
+        a.wrapping_mul(3)
+    }
+
+    #[native]
+    pub fn wide_f64(a: f64) -> f64 {
+        a * 0.5
+    }
+
     #[native(io)]
     pub fn read_sensor() -> u32 {
         42
@@ -280,7 +295,7 @@ mod ext_a {
         version = 1;
         types: [Vec2, Shape, Score, Pinged, Poked, Gauge, Dial, ExtCommon, Speed, Trail];
         impls: [Vec2, Add_for_Vec2, Shape, mirui::core::bounded_vec::BoundedVec<i32, 3>];
-        fns: [dot, score_value, read_sensor, greet];
+        fns: [dot, score_value, read_sensor, greet, wide_step, wide_u64, wide_f64];
         resources: [Score];
         commands: [ScoreCommands_for_DeferredCommands];
         events: [Pinged, Poked];
@@ -1109,10 +1124,7 @@ fn extension_value_types_methods_and_functions() {
         2,
     );
     let len2 = call(&r, method(&r, "ext_a", "Vec2", "len2"), &v, 2);
-    assert_eq!(
-        (len2[0].as_u32().unwrap(), len2[1].as_u32().unwrap()),
-        (25, 0)
-    );
+    assert_eq!(len2, [Val::word(25), Val::word(0)]);
 
     // `&mut self`: the updated receiver comes first, then the return value.
     let scaled = call(
@@ -1781,4 +1793,41 @@ fn exported_models_and_composes_share_the_export_annotations() {
     let column = out[0].as_entity().unwrap();
     assert!(app.world.is_alive(column));
     assert_ne!(column, root);
+}
+
+/// 64-bit values cross a thunk as two `Word` halves, low first, the slots
+/// typed code produces for `i64`, `u64` and `f64`.
+#[test]
+fn wide_values_cross_thunks_as_word_halves() {
+    let r = registry();
+    let find = |name: &str| {
+        let entry = r
+            .find_callable(
+                "ext_a",
+                &mut |c| matches!(c, CallableRef::Fn { item, .. } if item.name == name),
+            )
+            .unwrap();
+        link(&r, "ext_a", entry.id.unwrap())
+    };
+    let halves = |bits: u64| [Val::word(bits as u32), Val::word((bits >> 32) as u32)];
+    let bits = |out: &[Val]| {
+        assert!(
+            out.iter()
+                .all(|slot| slot.tag == mirvm::val::ValTag::Word as u8)
+        );
+        u64::from(out[0].data) | (u64::from(out[1].data) << 32)
+    };
+
+    let mut args = Vec::new();
+    args.extend(halves(-(1_i64 << 40) as u64));
+    args.extend(halves(1 << 33));
+    args.extend(halves(2.75_f64.to_bits()));
+    let stepped = call(&r, find("wide_step"), &args, 2);
+    assert_eq!(bits(&stepped) as i64, -(1_i64 << 40) - (1 << 33) + 2);
+
+    let tripled = call(&r, find("wide_u64"), &halves(u64::MAX / 2), 2);
+    assert_eq!(bits(&tripled), (u64::MAX / 2).wrapping_mul(3));
+
+    let halved = call(&r, find("wide_f64"), &halves((-9.0_f64).to_bits()), 2);
+    assert_eq!(f64::from_bits(bits(&halved)), -4.5);
 }

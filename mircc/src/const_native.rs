@@ -14,7 +14,7 @@ use mirui::api::{
 };
 use mirui::ecs::{Entity, World};
 use mirui::types::{Color, Fixed};
-use mirvm::val::Val;
+use mirvm::val::{Val, ValTag};
 
 /// Slot ABI of compile-time calls: VM values, strings kept in the context.
 pub(crate) enum ConstAbi {}
@@ -59,6 +59,16 @@ impl NativeAbi for ConstAbi {
     }
     fn get_u32(slot: Val) -> Option<u32> {
         slot.as_u32().ok()
+    }
+    fn put_word(bits: u32) -> Val {
+        Val::word(bits)
+    }
+    fn get_word(slot: Val) -> Option<u32> {
+        matches!(
+            slot.tag_enum(),
+            Some(ValTag::Word | ValTag::U32 | ValTag::I32)
+        )
+        .then_some(slot.data)
     }
     fn put_f32(value: f32) -> Val {
         Val::f32(value)

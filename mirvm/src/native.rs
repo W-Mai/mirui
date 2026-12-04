@@ -406,6 +406,16 @@ impl NativeAbi for VmAbi {
     fn get_u32(slot: Val) -> Option<u32> {
         word(slot)
     }
+    fn put_word(bits: u32) -> Val {
+        Val::word(bits)
+    }
+    fn get_word(slot: Val) -> Option<u32> {
+        matches!(
+            slot.tag_enum(),
+            Some(ValTag::Word | ValTag::U32 | ValTag::I32)
+        )
+        .then_some(slot.data)
+    }
     fn put_f32(value: f32) -> Val {
         Val::f32(value)
     }
