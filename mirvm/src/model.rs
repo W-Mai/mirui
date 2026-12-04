@@ -129,6 +129,13 @@ impl DynamicModelSlot {
         Ok(())
     }
 
+    /// Forget pending changes without notifying observers, after a Model
+    /// initialiser wrote the first values of a new instance.
+    pub fn clear_dirty(&mut self) {
+        self.dirty_low = 0;
+        self.dirty_overflow.fill(0);
+    }
+
     /// Flush dirty bits to field `Signal`s with zero heap allocations.
     pub fn commit(&mut self) -> u32 {
         let mut notified = 0u32;

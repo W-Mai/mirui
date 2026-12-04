@@ -48,7 +48,7 @@ use crate::exec::{
 };
 use crate::format::{
     BlueprintIter, BlueprintOp, BundleAssetKind, ComponentView, EventCaptures, MAX_LOCALS,
-    ModelFieldSchema, ModuleView, VerifyLimits, append_module_strings, verify_module,
+    ModelFieldSchema, ModelSchema, ModuleView, VerifyLimits, append_module_strings, verify_module,
 };
 use crate::frames::BundledPlayback;
 use crate::linker::{EventBindTarget, ModuleRegistry};
@@ -2734,11 +2734,47 @@ impl VmRuntime {
             installed_classes: Vec::new(),
             timer_bindings: Vec::new(),
             module,
-            model_slots,
+            model_slots: model_slots.clone(),
             app_listeners: Vec::new(),
             assets,
         });
+        let created: Vec<(u16, ModelSlotId)> = (0u16..).zip(model_slots).collect();
+        if let Err(error) = self.run_model_inits(world, id, &created) {
+            self.unload_inner(world, id);
+            return Err(error);
+        }
         Ok(id)
+    }
+
+    /// Run the initialiser of each newly created Model instance, in Model
+    /// order, with the instance as the selected Model. Its writes are the
+    /// instance's first values: no observer is notified of them.
+    fn run_model_inits(
+        &mut self,
+        world: &mut World,
+        module_id: ModuleId,
+        created: &[(u16, ModelSlotId)],
+    ) -> Result<(), VmError> {
+        for &(model_idx, slot_id) in created {
+            let init_fn = self
+                .get_module(module_id)
+                .ok_or(VmError::ModuleNotFound)?
+                .view()
+                .iter_models()
+                .nth(usize::from(model_idx))
+                .flatten()
+                .map_or(ModelSchema::NO_INIT, |model| model.init_fn);
+            if init_fn == ModelSchema::NO_INIT {
+                continue;
+            }
+            let ctx = ExecContext {
+                default_model_slot: Some(slot_id),
+                ..ExecContext::default()
+            };
+            self.call_inner(world, module_id, FnId(init_fn), &[], ctx)?;
+            self.model_slots[slot_id.0 as usize].clear_dirty();
+        }
+        Ok(())
     }
 
     fn reload_module_inner(
@@ -2844,6 +2880,7 @@ impl VmRuntime {
 
         let mut updated_slots = Vec::with_capacity(new_models.len());
         let mut newly_allocated_slots = Vec::new();
+        let mut created = Vec::new();
         for (idx, model) in new_models.iter().enumerate() {
             let name = new_view.get_str(model.name_str_idx).expect("verified str");
             let mut new_fields = Vec::with_capacity(usize::from(model.field_count));
@@ -2866,6 +2903,7 @@ impl VmRuntime {
                 let slot_id =
                     self.alloc_model_slot(DynamicModelSlot::new(module_id, name, &new_fields));
                 newly_allocated_slots.push(slot_id);
+                created.push((idx as u16, slot_id));
                 updated_slots.push(slot_id);
             }
         }
@@ -3051,8 +3089,13 @@ impl VmRuntime {
         // 8. Remount active mounts in place (preserving original sibling position).
         //    If any compose fails at runtime, roll back to `old_module` atomically.
         let pending_before = self.pending_effects.len();
-        let mut remount_err: Option<VmError> = None;
+        // Instances that did not exist before run their initialiser first;
+        // migrated ones keep their live values.
+        let mut remount_err = self.run_model_inits(world, module_id, &created).err();
         for remount in &remounts {
+            if remount_err.is_some() {
+                break;
+            }
             if !world.is_alive(remount.parent) {
                 continue;
             }

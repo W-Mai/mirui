@@ -40,6 +40,7 @@ pub enum VerifyError {
     BlueprintOutOfBounds { fn_index: u16, index: u16 },
     InvalidPropId { fn_index: u16, prop_id: u16 },
     InvalidModelField { model_index: u16, field_index: u16 },
+    InvalidModelInit { model_index: u16 },
     InvalidComponentSchema,
     InvalidLocalComponentField { type_id: u16, field_idx: u8 },
     InvalidBlueprint,
@@ -161,6 +162,10 @@ impl fmt::Display for VerifyError {
             } => write!(
                 f,
                 "invalid model field ({model_index}, {field_index}) in MRVM schema"
+            ),
+            Self::InvalidModelInit { model_index } => write!(
+                f,
+                "model {model_index} names an initialiser that is not a function without parameters or results"
             ),
             Self::InvalidAnimationScope { fn_index, pc } => write!(
                 f,

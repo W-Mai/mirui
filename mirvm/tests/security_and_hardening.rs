@@ -126,6 +126,26 @@ fn verifier_rejects_forged_entity_and_handle_constants_and_model_defaults() {
         verify_module(&b.encode(), &limits),
         Err(VerifyError::InvalidModelField { .. })
     ));
+
+    // A Model initialiser must name a function without parameters or results.
+    for (arity, init) in [(0, 1), (1, 0)] {
+        let mut b = ModuleBuilder::new();
+        b.set_capabilities(CapabilityMask::MODELS);
+        let model = b.add_model("Counter", false, &[("n", 0, Val::i32(0))]);
+        b.add_function(
+            "init",
+            FunctionFlags::NONE,
+            arity,
+            arity,
+            4,
+            vec![Inst::op(Op::Return)],
+        );
+        b.set_model_init(model, init);
+        assert!(matches!(
+            verify_module(&b.encode(), &limits),
+            Err(VerifyError::InvalidModelInit { model_index: 0 })
+        ));
+    }
 }
 
 #[test]

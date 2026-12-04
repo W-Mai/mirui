@@ -14,8 +14,8 @@ use crate::val::{Val, ValTag};
 /// Revision of the MRVM layout inside major [`MODULE_FORMAT_MAJOR`]. Modules
 /// with any other revision are rejected: revision 1 introduced slot-width
 /// function headers, typed numeric instructions, constant data, references
-/// and native calls.
-pub const MRVM_FORMAT_MINOR: u16 = 1;
+/// and native calls; revision 2 added Model initialisers.
+pub const MRVM_FORMAT_MINOR: u16 = 2;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -668,7 +668,14 @@ impl ModelFieldSchema {
 pub struct ModelSchema {
     pub name_str_idx: u16,
     pub exported: bool,
+    /// Function that writes the initial fields of each new instance, or
+    /// [`ModelSchema::NO_INIT`] to keep the schema defaults.
+    pub init_fn: u16,
     pub fields: Vec<ModelFieldSchema>,
+}
+
+impl ModelSchema {
+    pub const NO_INIT: u16 = u16::MAX;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1589,6 +1596,8 @@ pub struct ModelIter<'a> {
 pub struct ModelView<'a> {
     pub name_str_idx: u16,
     pub exported: bool,
+    /// As [`ModelSchema::init_fn`].
+    pub init_fn: u16,
     pub field_count: u16,
     fields_bytes: &'a [u8],
 }
@@ -1617,7 +1626,7 @@ impl<'a> Iterator for ModelIter<'a> {
             return None;
         }
         self.remaining -= 1;
-        let Some(hdr_end) = self.offset.checked_add(6) else {
+        let Some(hdr_end) = self.offset.checked_add(8) else {
             return Some(None);
         };
         let hdr = match self.bytes.get(self.offset..hdr_end) {
@@ -1627,6 +1636,7 @@ impl<'a> Iterator for ModelIter<'a> {
         let name_str_idx = read_u16(hdr, 0)?;
         let flags = read_u16(hdr, 2)?;
         let field_count = read_u16(hdr, 4)?;
+        let init_fn = read_u16(hdr, 6)?;
         let Some(fields_len) = usize::from(field_count).checked_mul(12) else {
             return Some(None);
         };
@@ -1641,6 +1651,7 @@ impl<'a> Iterator for ModelIter<'a> {
         Some(Some(ModelView {
             name_str_idx,
             exported: (flags & 1) != 0,
+            init_fn,
             field_count,
             fields_bytes,
         }))
@@ -3079,6 +3090,15 @@ pub fn verify_module<'a>(
         if view.get_str(model.name_str_idx).is_none() {
             return Err(VerifyError::InvalidUtf8 {
                 string_index: model.name_str_idx,
+            });
+        }
+        if model.init_fn != ModelSchema::NO_INIT
+            && view
+                .get_function(model.init_fn)
+                .is_none_or(|init| init.param_slots != 0 || init.ret_slots != 0)
+        {
+            return Err(VerifyError::InvalidModelInit {
+                model_index: model_idx as u16,
             });
         }
         for field_idx in 0..model.field_count {
@@ -4563,9 +4583,16 @@ impl ModuleBuilder {
         self.models.push(ModelSchema {
             name_str_idx,
             exported,
+            init_fn: ModelSchema::NO_INIT,
             fields,
         });
         idx
+    }
+
+    /// Run `fn_idx` (no parameters, no results) on every new instance of
+    /// model `model_idx` to write its initial fields.
+    pub fn set_model_init(&mut self, model_idx: u16, fn_idx: u16) {
+        self.models[usize::from(model_idx)].init_fn = fn_idx;
     }
 
     /// Add a function whose parameters and locals are one slot each and
@@ -4866,6 +4893,7 @@ impl ModuleBuilder {
             out.extend_from_slice(&model.name_str_idx.to_le_bytes());
             out.extend_from_slice(&(u16::from(model.exported)).to_le_bytes());
             out.extend_from_slice(&(model.fields.len() as u16).to_le_bytes());
+            out.extend_from_slice(&model.init_fn.to_le_bytes());
             for field in &model.fields {
                 out.extend_from_slice(&field.name_str_idx.to_le_bytes());
                 out.extend_from_slice(&field.flags.to_le_bytes());
