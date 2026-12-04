@@ -312,12 +312,7 @@ impl Lowerer {
                 UiNodeIr::Match(m) => {
                     self.lower_match_node(m, env, ops)?;
                 }
-                UiNodeIr::Niche(n) => {
-                    return Err(CompileError::Unsupported {
-                        detail: format!("slot `{}` is not supported in dynamic modules", n.name),
-                    }
-                    .at(n.name.span(), &env.module_path));
-                }
+                UiNodeIr::Niche(slot) => self.lower_slot(slot, env, ops)?,
                 UiNodeIr::CodeBlock(_) => {
                     return Err(CompileError::Unsupported {
                         detail: "raw code blocks inside `ui!` are not supported in dynamic modules"
@@ -407,7 +402,8 @@ impl Lowerer {
                         break;
                     }
                     Some(cond) => {
-                        if let Ok(ConstValue::Scalar(v, ExprTy::Bool)) = self.eval_const_expr(cond)
+                        if let Ok(ConstValue::Scalar(v, ExprTy::Bool)) =
+                            self.eval_const_with_env(cond, env)
                         {
                             if v.as_bool().unwrap_or(false) {
                                 chosen = Some(&branch.body);
@@ -680,6 +676,22 @@ impl Lowerer {
         node: &WidgetNodeIr,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        if self.is_niche(&node.name.to_string()) {
+            return self.lower_niche_instance(node, env, ops);
+        }
+        self.lower_widget_node_with(node, env, ops, |lowerer, ops| {
+            lowerer.lower_ui_nodes(&node.children, env, ops)
+        })
+    }
+
+    /// Lower one widget, with `children` filling it before it closes.
+    pub(super) fn lower_widget_node_with(
+        &mut self,
+        node: &WidgetNodeIr,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+        children: impl FnOnce(&mut Self, &mut Vec<BlueprintOp>) -> Result<(), CompileError>,
     ) -> Result<(), CompileError> {
         let node_name = node.name.to_string();
         let (widget_id_raw, builtin_wid, ext_widget) = if let Some(wid) = node.widget_id {
@@ -1226,7 +1238,7 @@ impl Lowerer {
         }
 
         // 7. Children
-        self.lower_ui_nodes(&node.children, env, ops)?;
+        children(self, ops)?;
 
         ops.push(BlueprintOp::PopWidget);
         Ok(())

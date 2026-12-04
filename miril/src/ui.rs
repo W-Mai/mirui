@@ -237,6 +237,22 @@ pub fn parse_ui(input: TokenStream) -> syn::Result<UiTreeIr> {
     })
 }
 
+/// Normalize already parsed nodes, such as the body of a declaration.
+pub fn lower_nodes(trees: &[DsTreeRef]) -> syn::Result<Vec<UiNodeIr>> {
+    let mut lowerer = UiLowerer {
+        root: None,
+        stack: vec![Vec::new()],
+        error: None,
+    };
+    for tree in trees {
+        decipher(tree, &mut lowerer);
+    }
+    match lowerer.error {
+        Some(error) => Err(error),
+        None => Ok(lowerer.stack.pop().unwrap_or_default()),
+    }
+}
+
 struct UiLowerer {
     root: Option<Expr>,
     stack: Vec<Vec<UiNodeIr>>,

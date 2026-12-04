@@ -742,7 +742,7 @@ pub(super) fn expand(input: proc_macro2::TokenStream) -> proc_macro2::TokenStrea
         Err(error) => return error.to_compile_error(),
     };
 
-    if let Some(after) = try_strip_compose_keyword(&input2) {
+    if let Some(after) = miril::niche::strip_compose_keyword(&input2) {
         return mold::expand(after);
     }
 
@@ -791,17 +791,6 @@ pub(super) fn expand(input: proc_macro2::TokenStream) -> proc_macro2::TokenStrea
         }
     };
     capture_output(output, captures)
-}
-
-fn try_strip_compose_keyword(input: &proc_macro2::TokenStream) -> Option<proc_macro2::TokenStream> {
-    let mut iter = input.clone().into_iter();
-    let first = iter.next()?;
-    let ident = match first {
-        proc_macro2::TokenTree::Ident(i) if i == "compose" => i,
-        _ => return None,
-    };
-    let _ = ident;
-    Some(iter.collect())
 }
 
 pub(super) fn scope_world_expr() -> proc_macro2::TokenStream {

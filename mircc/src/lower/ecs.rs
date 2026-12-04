@@ -1804,6 +1804,20 @@ impl FnCompiler<'_> {
             return Ok(true);
         }
         let (factory, op, timer) = match call.method.to_string().as_str() {
+            "with_widget" => {
+                let declared = call
+                    .args
+                    .first()
+                    .filter(|_| call.args.len() == 1)
+                    .and_then(super::registered_view)
+                    .is_some_and(|name| self.lowerer.is_niche(&name));
+                if !declared {
+                    return Err(invalid(
+                        "VM installers register only a module's `ui!(compose Name)` with with_widget",
+                    ));
+                }
+                return Ok(true);
+            }
             "with_style_sheet" => {
                 let mut args = call.args.iter();
                 let sheet = args

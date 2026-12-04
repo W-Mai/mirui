@@ -74,6 +74,53 @@ fn dynamic_only_spellings_report_their_position() {
         sources.push(source.into());
     }
 
+    let register = |name: &str| {
+        format!(
+            "#[install(export)]\npub fn setup(app: &mut Setup<'_>) {{ app.with_widget(ui!(compose {name})); }}\n"
+        )
+    };
+    let card = format!(
+        "ui!(compose Card(title: prop!(String), pad: i32) {{ View () {{ @@body }} }});\n{}",
+        register("Card")
+    );
+    for widget in [
+        "Card () { @missing { } }",
+        "Card () { View () { @body { } } }",
+        "Card () { @@extra }",
+        "Card () { if ${ true } { @body { } } }",
+        "Card (subtitle: \"x\")",
+        "Card (pad: ${ 1 })",
+        "Card (title: 3)",
+        "Card (pad: \"wide\")",
+    ] {
+        sources.push(format!(
+            "{card}{}",
+            panel(&format!("    ui! {{ {widget} }}"))
+        ));
+    }
+    for template in [
+        "Text (title)",
+        "View (width: title)",
+        "View () { @@a @@a }",
+        "View () { if ${ true } { @@a } }",
+        "View () { walk 0..2 with i { @@a } }",
+        "Card ()",
+    ] {
+        sources.push(
+            format!(
+                "ui!(compose Card(title: prop!(i32)) {{ {template} }});\n{}",
+                register("Card")
+            ) + &panel("    ui! { Card () }"),
+        );
+    }
+    sources.push(format!(
+        "ui!(compose Card {{ @@body }});\n{}",
+        panel("    ui! { Card () }")
+    ));
+    sources.push("ui!(compose Card(level: u8) { @@body });\n".into());
+    sources.push("ui!(compose Card {});\n".into());
+    sources.push("ui!(compose Card);\n".into());
+
     let mut failures = Vec::new();
     for source in &sources {
         match mircc::Compiler::new().compile_str(source) {

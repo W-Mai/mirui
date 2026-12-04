@@ -514,6 +514,22 @@ impl<'a> FnCompiler<'a> {
             return Ok(ty);
         }
 
+        if let Some(binding) = self
+            .compose_env
+            .as_ref()
+            .and_then(|env| env.niche_params.get(&name))
+            .cloned()
+        {
+            if binding.prop {
+                return Err(CompileError::Unsupported {
+                    detail: format!(
+                        "`{name}` is a `prop!` value; read it with `{name}.get()` or `${{ {name} }}`"
+                    ),
+                });
+            }
+            return self.compile_niche_source(&binding);
+        }
+
         let identity_ty = if name.ends_with("Transform3D::IDENTITY") {
             Some(ExprTy::Transform3D)
         } else if name.ends_with("Transform::IDENTITY") {
@@ -1521,6 +1537,12 @@ impl<'a> FnCompiler<'a> {
             return Ok(ty);
         }
         let mname = mc.method.to_string();
+        if mname == "get"
+            && mc.args.is_empty()
+            && let Some(binding) = self.niche_prop(&mc.receiver)
+        {
+            return self.compile_niche_source(&binding);
+        }
         if mname == "get"
             && mc.args.is_empty()
             && let Expr::Path(path) = mc.receiver.as_ref()

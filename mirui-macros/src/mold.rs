@@ -1,91 +1,17 @@
+use miril::niche::{NicheInput, NicheParam};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::parse::{Parse, ParseStream};
-use syn::punctuated::Punctuated;
-
+use xrune::ds_node::DsTreeRef;
 use xrune::ds_node::node_enum::DsNode;
-use xrune::ds_node::{DsTree, DsTreeRef};
 use xrune::ds_rune::DsRune;
 use xrune::ds_rune::decipher::decipher;
 
 use crate::MiruiRune;
 
-pub struct MoldParam {
-    name: syn::Ident,
-    ty: syn::Type,
-    prop: bool,
-}
-
-impl Parse for MoldParam {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        let name: syn::Ident = input.parse()?;
-        input.parse::<syn::Token![:]>()?;
-        let mut ty: syn::Type = input.parse()?;
-        let role = miril::binding::NICHE_ROLES.classify(&ty, "ui!(compose ...)")?;
-        let prop = if let Some((miril::binding::RoleKind::Prop, role)) = role {
-            let value: syn::Type = syn::parse2(role.mac.tokens)?;
-            ty = syn::parse_quote!(::mirui::ui::Prop<#value>);
-            true
-        } else {
-            false
-        };
-        Ok(MoldParam { name, ty, prop })
-    }
-}
-
-pub enum MoldInput {
-    Decl {
-        name: syn::Ident,
-        params: Vec<MoldParam>,
-        children: Vec<DsTreeRef>,
-    },
-    Expr(syn::Ident),
-}
-
-impl Parse for MoldInput {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        let name: syn::Ident = input.parse()?;
-
-        if input.is_empty() {
-            return Ok(MoldInput::Expr(name));
-        }
-
-        let params = if input.peek(syn::token::Paren) {
-            let param_buf;
-            syn::parenthesized!(param_buf in input);
-            let punctuated: Punctuated<MoldParam, syn::Token![,]> =
-                Punctuated::parse_terminated(&param_buf)?;
-            punctuated.into_iter().collect()
-        } else {
-            Vec::new()
-        };
-
-        let body_buf;
-        syn::braced!(body_buf in input);
-        let mut children = Vec::new();
-        while !body_buf.is_empty() {
-            let child = DsTree::parse(&body_buf)?.into_ref();
-            child.borrow_mut().set_parent(child.clone());
-            children.push(child);
-        }
-        if children.is_empty() {
-            return Err(syn::Error::new_spanned(
-                &name,
-                "`ui!(compose ...)` must declare at least one node (widget tree or `@@slot`)",
-            ));
-        }
-        Ok(MoldInput::Decl {
-            name,
-            params,
-            children,
-        })
-    }
-}
-
 pub fn expand(input: TokenStream) -> TokenStream {
-    match syn::parse2::<MoldInput>(input) {
-        Ok(MoldInput::Expr(name)) => quote! { <#name>::__view() },
-        Ok(MoldInput::Decl {
+    match syn::parse2::<NicheInput>(input) {
+        Ok(NicheInput::Expr(name)) => quote! { <#name>::__view() },
+        Ok(NicheInput::Decl {
             name,
             params,
             children,
@@ -94,7 +20,7 @@ pub fn expand(input: TokenStream) -> TokenStream {
     }
 }
 
-fn expand_decl(name: syn::Ident, params: Vec<MoldParam>, children: &[DsTreeRef]) -> TokenStream {
+fn expand_decl(name: syn::Ident, params: Vec<NicheParam>, children: &[DsTreeRef]) -> TokenStream {
     let world_expr = crate::scope_world_expr();
     let mut rune = MiruiRune::new_mold(world_expr.clone(), quote! { cx.parent() });
     let props: Vec<_> = params
@@ -137,7 +63,11 @@ fn expand_decl(name: syn::Ident, params: Vec<MoldParam>, children: &[DsTreeRef])
         let field_defs = params.iter().map(|p| {
             let n = &p.name;
             let t = &p.ty;
-            quote! { pub #n: #t }
+            if p.prop {
+                quote! { pub #n: ::mirui::ui::Prop<#t> }
+            } else {
+                quote! { pub #n: #t }
+            }
         });
         let bind_names: Vec<_> = params.iter().map(|p| &p.name).collect();
         (

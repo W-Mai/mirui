@@ -59,6 +59,7 @@ sources! {
     ],
     fixtures: [
         roles = "dual_mode/roles.rs",
+        slot_parity = "../../../../mircc/tests/fixtures/slot_parity.rs",
         animate_parity = "../../../../mircc/tests/fixtures/animate_parity.rs",
         install_and_event = "../../../../mircc/tests/fixtures/install_and_event.rs",
         install_style_sheet = "../../../../mircc/tests/fixtures/install_style_sheet.rs",

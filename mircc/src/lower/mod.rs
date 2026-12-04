@@ -7,9 +7,10 @@ mod const_eval;
 mod ecs;
 mod enchant;
 mod expr;
+mod niche;
 mod types;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use miril::compose::{ComposeFnIr, ComposeParamKind};
 use mirui_schema::extension::{
@@ -106,6 +107,8 @@ struct Lowerer {
     use_compose_aliases: BTreeMap<String, (String, String)>,
     fns: BTreeMap<String, FnMeta>,
     composes_by_name: BTreeMap<String, ComposeFnIr>,
+    niches: BTreeMap<String, niche::NicheMeta>,
+    registered_niches: BTreeSet<String>,
     events: BTreeMap<String, (String, miril::module::EventFnIr)>,
     scheduled_functions: BTreeMap<String, (u16, bool, Vec<miril::compose::ComposeParamIr>)>,
     compose_function_names: BTreeMap<String, String>,
@@ -133,6 +136,8 @@ impl Lowerer {
             use_compose_aliases: BTreeMap::new(),
             fns: BTreeMap::new(),
             composes_by_name: BTreeMap::new(),
+            niches: BTreeMap::new(),
+            registered_niches: BTreeSet::new(),
             events: BTreeMap::new(),
             scheduled_functions: BTreeMap::new(),
             compose_function_names: BTreeMap::new(),
@@ -569,6 +574,13 @@ impl Lowerer {
             }
         }
 
+        for (prefix, niche) in &program.niches {
+            self.register_niche(prefix, niche)?;
+        }
+        for (_, install) in &program.installs {
+            self.registered_niches.extend(registered_widgets(install));
+        }
+
         // 6. Store compose IRs for local inlining, then compile each #[compose]
         for (prefix, compose) in &program.composes {
             let short = compose.name.to_string();
@@ -955,4 +967,32 @@ pub fn lower_program_with_extensions(
     extensions: &[&'static ExtensionSchema],
 ) -> Result<LowerResult, CompileError> {
     Lowerer::new(extensions).lower_program(program)
+}
+
+/// Declarations that an installer registers unconditionally.
+fn registered_widgets(install: &miril::module::InstallFnIr) -> impl Iterator<Item = String> + '_ {
+    install.body.stmts.iter().filter_map(|stmt| {
+        let syn::Stmt::Expr(syn::Expr::MethodCall(call), _) = stmt else {
+            return None;
+        };
+        let receiver = matches!(call.receiver.as_ref(), syn::Expr::Path(path) if path.path.is_ident(&install.setup));
+        if !receiver || call.method != "with_widget" {
+            return None;
+        }
+        registered_view(call.args.first()?)
+    })
+}
+
+/// The name in a `ui!(compose Name)` view expression.
+fn registered_view(expr: &syn::Expr) -> Option<String> {
+    let syn::Expr::Macro(view) = expr else {
+        return None;
+    };
+    if !view.mac.path.is_ident("ui") {
+        return None;
+    }
+    let tokens = miril::niche::strip_compose_keyword(&view.mac.tokens)?;
+    syn::parse2::<syn::Ident>(tokens)
+        .ok()
+        .map(|name| name.to_string())
 }

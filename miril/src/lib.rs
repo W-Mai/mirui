@@ -18,6 +18,7 @@ pub mod layout;
 pub mod model;
 pub mod model_decl;
 pub mod module;
+pub mod niche;
 pub mod signature;
 pub mod style;
 pub mod system;

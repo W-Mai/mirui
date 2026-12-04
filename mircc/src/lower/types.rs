@@ -1,6 +1,7 @@
 //! Shared lowering types, metadata tables, and AST/property utility helpers.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use miril::layout::{Axis, Dependency, Source};
 use miril::style::StyleIr;
@@ -12,6 +13,7 @@ use mirvm::format::{FormatPart, ModuleBuilder};
 use mirvm::val::Val;
 use syn::{Expr, ExprLit, Lit, ReturnType, Stmt, Type};
 
+use super::niche::TemplateSlots;
 use crate::error::CompileError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +139,33 @@ pub(super) struct ComposeEnv {
     pub(super) plain_params: Vec<(String, ExprTy)>,
     pub(super) animated_params: BTreeMap<String, (u8, ExprTy)>,
     pub(super) const_overrides: BTreeMap<String, ConstValue>,
+    /// Parameters of the `ui!(compose ..)` declaration being expanded.
+    pub(super) niche_params: BTreeMap<String, NicheBinding>,
+    /// Set while expanding a declaration's template.
+    pub(super) slots: Option<Rc<TemplateSlots>>,
+    pub(super) niche_stack: Vec<String>,
+}
+
+#[derive(Clone)]
+pub(super) struct NicheBinding {
+    pub(super) prop: bool,
+    pub(super) ty: ExprTy,
+    pub(super) source: NicheSource,
+}
+
+#[derive(Clone)]
+pub(super) enum NicheSource {
+    Const(ConstValue),
+    /// An argument expression and the scope that wrote it.
+    Expr(Rc<(syn::Expr, ComposeEnv)>),
+}
+
+impl ComposeEnv {
+    /// A value read from the running instance rather than folded.
+    pub(super) fn is_runtime_param(&self, name: &str) -> bool {
+        self.plain_params.iter().any(|(param, _)| param == name)
+            || self.niche_params.get(name).is_some_and(|param| !param.prop)
+    }
 }
 
 pub(super) struct LoopTarget {

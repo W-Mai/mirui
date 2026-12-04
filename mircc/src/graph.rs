@@ -9,6 +9,7 @@ use miril::module::{
     AnimateFnIr, ComponentStructIr, EventFnIr, InstallFnIr, ModuleIr, SystemFnIr, TimerFnIr,
     parse_module_items,
 };
+use miril::niche::NicheDeclIr;
 use syn::{File, Item, ItemConst, ItemEnum, ItemFn, ItemStruct, ItemUse};
 
 use crate::error::CompileError;
@@ -28,6 +29,7 @@ pub struct ProgramIr {
     pub models: Vec<ModelStructIr>,
     pub model_impls: Vec<ModelImplIr>,
     pub composes: Vec<(String, ComposeFnIr)>,
+    pub niches: Vec<(String, NicheDeclIr)>,
     pub animates: Vec<(String, AnimateFnIr)>,
     pub systems: Vec<(String, SystemFnIr)>,
     pub timers: Vec<(String, TimerFnIr)>,
@@ -55,6 +57,9 @@ impl ProgramIr {
         }
         self.models.extend(ir.models);
         self.model_impls.extend(ir.model_impls);
+        for niche in ir.niches {
+            self.niches.push((prefix.to_string(), niche));
+        }
         for c in ir.composes {
             self.composes.push((prefix.to_string(), c));
         }

@@ -108,9 +108,7 @@ fn is_parameter_expr(expr: &Expr, env: &ComposeEnv, uses_parameter: &mut bool) -
         Expr::Lit(_) => true,
         Expr::Path(path) => {
             let name = path_to_string(&path.path);
-            if env.plain_params.iter().any(|(param, _)| *param == name)
-                || env.const_overrides.contains_key(&name)
-            {
+            if env.is_runtime_param(&name) || env.const_overrides.contains_key(&name) {
                 *uses_parameter = true;
                 true
             } else {
@@ -354,7 +352,7 @@ impl Lowerer {
     ) -> Result<(), CompileError> {
         let prop = mirui_schema::prop::reactive_prop(widget, name);
         let direct_parameter = matches!(unwrap_expr_wrappers(expr), Expr::Path(path)
-            if env.plain_params.iter().any(|(param, _)| path.path.is_ident(param)));
+            if env.is_runtime_param(&path_to_string(&path.path)));
         let prop = match prop {
             Some(prop) if direct_parameter => prop.id,
             _ => {

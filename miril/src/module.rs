@@ -18,6 +18,7 @@ use crate::model_decl::{
     model_impl_target, parse_model_method, parse_model_options, reject_model_impl_options,
     validate_model_fields,
 };
+use crate::niche::{NicheDeclIr, parse_declaration};
 use crate::signature::validate_role_signature;
 use crate::system::SystemArgs;
 use crate::timer::TimerArgs;
@@ -169,6 +170,8 @@ pub struct ModuleIr {
     pub models: Vec<ModelStructIr>,
     pub model_impls: Vec<ModelImplIr>,
     pub composes: Vec<ComposeFnIr>,
+    /// `ui!(compose Name { .. })` declarations.
+    pub niches: Vec<NicheDeclIr>,
     pub systems: Vec<SystemFnIr>,
     pub animates: Vec<AnimateFnIr>,
     pub timers: Vec<TimerFnIr>,
@@ -352,6 +355,9 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
                 } else {
                     module.helper_fns.push(item_fn.clone());
                 }
+            }
+            Item::Macro(item) if item.mac.path.is_ident("ui") => {
+                module.niches.push(parse_declaration(item)?);
             }
             _ => {}
         }

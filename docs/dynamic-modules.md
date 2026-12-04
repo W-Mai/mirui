@@ -115,7 +115,45 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
 Bind `enter:` and `exit:` to `Presence` poses built from transition chains. Use `[OffscreenRender::new()]` on the animated node when its pose includes opacity. `PageView` and `NavigationStack` accept `PageTransition::custom(enter, exit)` for page pairs. See [single-node presence](./learn/motion#presence) and [page transitions](./navigation#page-transitions).
 
-Give nested `#[compose]` functions an explicit widget root when assigning presence to that root or attaching an `animated!` projection. A nested compose with a prologue or runtime value arguments is mounted as a separate blueprint and can take up to four value arguments. A compose call takes no children block and dynamic modules have no slots: put children inside the composition or pass values as arguments.
+Give nested `#[compose]` functions an explicit widget root when assigning presence to that root or attaching an `animated!` projection. A nested compose with a prologue or runtime value arguments is mounted as a separate blueprint and can take up to four value arguments. A compose call takes no children block; use a slot declaration when the caller supplies children.
+
+### Slot declarations {#slot-declarations}
+
+Dynamic modules accept the native [`ui!(compose Name)`](./composition#reusable-niches) form: a module-level declaration with `@@slot` placeholders and optional default content, and `Name () { @slot { ... } }` at the call site. Register each declaration from an `#[install]` function of the module.
+
+```rust,ignore
+ui!(compose StatusCard(title: prop!(String)) {
+    Column (height: 92) {
+        Text (text: ${ title }, height: 22)
+        @@body { Text ("empty") }
+    }
+});
+
+#[install(export)]
+pub fn setup(app: &mut Setup<'_>) {
+    app.with_widget(ui!(compose StatusCard));
+}
+
+#[compose(export)]
+pub fn panel(state: model!(State)) -> Entity {
+    ui! {
+        Column () {
+            StatusCard (title: ${ if state.online() { "Online" } else { "Standby" } }) {
+                @body { Button (text: "Toggle") on Tap { state.toggle(); } }
+            }
+        }
+    }
+}
+```
+
+Each instance is expanded at compile time. A declaration is visible to the module that declares it, not to the host application. The following forms are rejected with their line and column:
+
+- A slot declared twice, or under `if` with a runtime condition, `match`, or `walk`.
+- A fill under `match`, a runtime `if`, or a runtime `walk`.
+- Parameter types other than `i32`, `u32`, `bool`, `Fixed`, `Dimension`, `String`, and `&'static str`.
+- A parameter value read once from a model. Pass a constant or a composition parameter, or declare the parameter `prop!(T)` and pass `${ ... }`.
+- A declaration that instantiates itself.
+- `query!` or `com!` access to the declaration type.
 
 ### Supported Rust subset and fail-fast denylist {#subset-denylist}
 
