@@ -359,7 +359,7 @@ impl Lowerer {
                             self.lower_ui_nodes(&walk.body, &sub_env, ops)?;
                         }
                     } else {
-                        self.lower_reactive_walk(walk, env, ops)?;
+                        self.lower_reactive_walk(walk, !walk.reactive, env, ops)?;
                     }
                 }
                 UiNodeIr::If(if_node) => {
@@ -380,9 +380,12 @@ impl Lowerer {
         Ok(())
     }
 
+    /// Lower `walk` over `0..count`; `once` reads the count once instead of
+    /// following it.
     pub(super) fn lower_reactive_walk(
         &mut self,
         walk: &miril::ui::WalkNodeIr,
+        once: bool,
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
@@ -431,8 +434,9 @@ impl Lowerer {
             syn::RangeLimits::HalfOpen(_) => *end_expr.clone(),
             syn::RangeLimits::Closed(_) => syn::parse_quote!((#end_expr) + 1),
         };
-        let count_fn_idx =
-            self.compile_expr_fn("walk_count", &count_expr, env, ExprTy::I32, None)?;
+        let count_fn_idx = self.reading_once(once, |this| {
+            this.compile_expr_fn("walk_count", &count_expr, env, ExprTy::I32, None)
+        })?;
         let var_arg_idx = env.plain_params.len();
         if var_arg_idx >= 8 {
             return Err(CompileError::Unsupported {
@@ -508,12 +512,30 @@ impl Lowerer {
             .at(walk.variable.span(), &env.module_path));
         }
 
+        // A condition without `$` is tested once: only the chosen branch mounts.
+        if !if_node.reactive
+            && can_mount_once(env, ops, if_node.branches.iter().map(|b| &b.body[..]))
+        {
+            for (idx, branch) in if_node.branches.iter().enumerate() {
+                if branch.body.is_empty() {
+                    continue;
+                }
+                let count_fn = self.reading_once(true, |this| {
+                    this.compile_if_branch_visible_fn(&if_node.branches, idx, env, true)
+                })?;
+                self.lower_branch_once(&branch.body, count_fn, env, ops)?;
+            }
+            return Ok(());
+        }
+
         // Lower each reactive branch with its own retained visibility binding.
         for (idx, branch) in if_node.branches.iter().enumerate() {
             if branch.body.is_empty() {
                 continue;
             }
-            let vis_fn = self.compile_if_branch_visible_fn(&if_node.branches, idx, env)?;
+            let vis_fn = self.reading_once(!if_node.reactive, |this| {
+                this.compile_if_branch_visible_fn(&if_node.branches, idx, env, false)
+            })?;
             self.lower_conditional_branch(&branch.body, vis_fn, env, ops)?;
         }
         Ok(())
@@ -536,13 +558,52 @@ impl Lowerer {
             }
             .at(walk.variable.span(), &env.module_path));
         }
+        // A scrutinee without `$` is matched once: only the chosen arm mounts.
+        if !m.reactive && can_mount_once(env, ops, m.arms.iter().map(|arm| &arm.body[..])) {
+            for (idx, arm) in m.arms.iter().enumerate() {
+                if arm.body.is_empty() {
+                    continue;
+                }
+                let count_fn = self.reading_once(true, |this| {
+                    this.compile_match_arm_visible_fn(m, idx, env, true)
+                })?;
+                self.lower_branch_once(&arm.body, count_fn, env, ops)?;
+            }
+            return Ok(());
+        }
         for (idx, arm) in m.arms.iter().enumerate() {
             if arm.body.is_empty() {
                 continue;
             }
-            let vis_fn = self.compile_match_arm_visible_fn(m, idx, env)?;
+            let vis_fn = self.reading_once(!m.reactive, |this| {
+                this.compile_match_arm_visible_fn(m, idx, env, false)
+            })?;
             self.lower_conditional_branch(&arm.body, vis_fn, env, ops)?;
         }
+        Ok(())
+    }
+
+    /// Mount `body` once when `count_fn` returns 1, as a walk over `0..1`
+    /// whose count is read once.
+    fn lower_branch_once(
+        &mut self,
+        body: &[UiNodeIr],
+        count_fn_idx: u16,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        let var_arg_idx = env.plain_params.len();
+        let mut item_env = env.clone();
+        item_env.plain_params.push(("#branch".into(), ExprTy::I32));
+        let mut item_ops = Vec::new();
+        self.lower_ui_nodes(body, &item_env, &mut item_ops)?;
+        item_ops.push(BlueprintOp::End);
+        let item_bp_idx = self.add_blueprint_checked(item_ops);
+        ops.push(BlueprintOp::BindReactiveWalk {
+            count_fn_idx,
+            item_bp_idx,
+            var_arg_idx: var_arg_idx as u8,
+        });
         Ok(())
     }
 
@@ -593,8 +654,10 @@ impl Lowerer {
         branches: &[miril::ui::BranchIr],
         target_idx: usize,
         env: &ComposeEnv,
+        count: bool,
     ) -> Result<u16, CompileError> {
         let name = self.next_synth_name(&format!("if_vis_{target_idx}"));
+        let (shown, hidden) = branch_results(count);
         let mut fc = FnCompiler::new(self, None, false, ExprTy::Bool);
         fc.compose_env = Some(env.clone());
         let mut false_jumps = Vec::new();
@@ -609,16 +672,20 @@ impl Lowerer {
         }
         if let Some(cond) = &branches[target_idx].condition {
             fc.compile_expr(cond)?;
+            if count {
+                false_jumps.push(fc.emit(Inst::new(Op::JumpIfFalse, 0, 0)));
+                fc.emit(shown);
+            }
             fc.emit(Inst::op(Op::ReturnVal));
         } else {
-            fc.emit(Inst::op(Op::PushTrue));
+            fc.emit(shown);
             fc.emit(Inst::op(Op::ReturnVal));
         }
         let false_pc = fc.code.len();
         for j in false_jumps {
             fc.patch_jump(j, false_pc);
         }
-        fc.emit(Inst::op(Op::PushFalse));
+        fc.emit(hidden);
         fc.emit(Inst::op(Op::ReturnVal));
         let locals = fc.local_count();
         let code = fc.finish();
@@ -630,8 +697,10 @@ impl Lowerer {
         m: &miril::ui::MatchNodeIr,
         target_idx: usize,
         env: &ComposeEnv,
+        count: bool,
     ) -> Result<u16, CompileError> {
         let name = self.next_synth_name(&format!("match_vis_{target_idx}"));
+        let (shown, hidden) = branch_results(count);
         let mut fc = FnCompiler::new(self, None, false, ExprTy::Bool);
         fc.compose_env = Some(env.clone());
         let scrut_ty = fc.compile_expr(&m.scrutinee)?;
@@ -656,7 +725,7 @@ impl Lowerer {
                 }
             } else {
                 // Target arm matched -> visible!
-                fc.emit(Inst::op(Op::PushTrue));
+                fc.emit(shown);
                 fc.emit(Inst::op(Op::ReturnVal));
                 for fj in fail_jumps {
                     ret_false_jumps.push(fj);
@@ -668,7 +737,7 @@ impl Lowerer {
         for j in ret_false_jumps {
             fc.patch_jump(j, false_pc);
         }
-        fc.emit(Inst::op(Op::PushFalse));
+        fc.emit(hidden);
         fc.emit(Inst::op(Op::ReturnVal));
         let locals = fc.local_count();
         let code = fc.finish();
@@ -1174,7 +1243,21 @@ impl Lowerer {
     }
 
     /// Lower one authored attribute.
+    /// Lower one authored attribute. A value without `$` is read once, as the
+    /// native build reads it.
     fn lower_attr(
+        &mut self,
+        authored: &Authored<'_>,
+        target: &AttrTarget<'_>,
+        env: &ComposeEnv,
+        ops: &mut Vec<BlueprintOp>,
+    ) -> Result<(), CompileError> {
+        self.reading_once(authored.binding == Binding::Static, |this| {
+            this.lower_attr_value(authored, target, env, ops)
+        })
+    }
+
+    fn lower_attr_value(
         &mut self,
         authored: &Authored<'_>,
         target: &AttrTarget<'_>,
@@ -2442,4 +2525,37 @@ fn first_direct_reactive_walk(nodes: &[UiNodeIr]) -> Option<&miril::ui::WalkNode
         UiNodeIr::Niche(slot) => first_direct_reactive_walk(&slot.body),
         UiNodeIr::Widget(_) | UiNodeIr::Compose(_) | UiNodeIr::CodeBlock(_) => None,
     })
+}
+
+/// What a branch function returns for a shown and a hidden branch: booleans for
+/// a visibility binding, `1` and `0` for a branch counted as a walk.
+fn branch_results(count: bool) -> (Inst, Inst) {
+    if count {
+        (
+            Inst::new(Op::PushSmallI32, 0, 1),
+            Inst::new(Op::PushSmallI32, 0, 0),
+        )
+    } else {
+        (Inst::op(Op::PushTrue), Inst::op(Op::PushFalse))
+    }
+}
+
+/// Whether branches lowered into `ops` can mount as walks: a walk needs an
+/// open widget to fill, and no reactive walk may sit directly in a branch.
+fn can_mount_once<'a>(
+    env: &ComposeEnv,
+    ops: &[BlueprintOp],
+    mut bodies: impl Iterator<Item = &'a [UiNodeIr]>,
+) -> bool {
+    let mut depth = 0i32;
+    for op in ops {
+        match op {
+            BlueprintOp::SpawnWidget { .. } => depth += 1,
+            BlueprintOp::PopWidget => depth -= 1,
+            _ => {}
+        }
+    }
+    depth > 0
+        && env.plain_params.len() < 8
+        && bodies.all(|body| first_direct_reactive_walk(body).is_none())
 }

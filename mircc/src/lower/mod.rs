@@ -11,6 +11,7 @@ mod model_scope;
 mod niche;
 mod typeck;
 mod types;
+mod untracked;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -123,6 +124,7 @@ struct Lowerer {
     synth_counter: u32,
     bp_count: usize,
     fn_count: usize,
+    untracked: untracked::Untracked,
 }
 
 impl Lowerer {
@@ -153,6 +155,7 @@ impl Lowerer {
             synth_counter: 0,
             bp_count: 0,
             fn_count: 0,
+            untracked: untracked::Untracked::default(),
         }
     }
 
@@ -817,9 +820,34 @@ impl Lowerer {
         max_stack: u8,
         code: Vec<Inst>,
     ) -> u16 {
+        let code = if self.untracked.active {
+            self.untrack_code(code)
+        } else {
+            code
+        };
+        self.add_function_as_is(untracked::FunctionRecord {
+            name: name.to_string(),
+            flags,
+            arity,
+            locals,
+            max_stack,
+            code,
+        })
+    }
+
+    /// Add a function without rewriting its code, recording it for untracked copies.
+    fn add_function_as_is(&mut self, record: untracked::FunctionRecord) -> u16 {
         self.fn_count += 1;
-        self.builder
-            .add_function(name, flags, arity, locals, max_stack, code)
+        let index = self.builder.add_function(
+            &record.name,
+            record.flags,
+            record.arity,
+            record.locals,
+            record.max_stack,
+            record.code.clone(),
+        );
+        self.record_function(index, record);
+        index
     }
 
     pub(super) fn add_blueprint_checked(&mut self, ops: Vec<BlueprintOp>) -> u16 {
