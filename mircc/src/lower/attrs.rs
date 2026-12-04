@@ -115,6 +115,12 @@ fn is_parameter_expr(expr: &Expr, env: &ComposeEnv, uses_parameter: &mut bool) -
                 path.path.segments.len() > 1
             }
         }
+        // Constructors, value methods and tuples of such values.
+        Expr::Call(call) => {
+            matches!(call.func.as_ref(), Expr::Path(_)) && call.args.iter().all(visit)
+        }
+        Expr::MethodCall(call) => visit(&call.receiver) && call.args.iter().all(visit),
+        Expr::Tuple(tuple) => tuple.elems.iter().all(visit),
         Expr::Unary(unary) => visit(&unary.expr),
         Expr::Binary(binary) => visit(&binary.left) && visit(&binary.right),
         Expr::Cast(cast) => visit(&cast.expr),
@@ -360,18 +366,26 @@ impl Lowerer {
                     return Ok(());
                 };
                 let mut uses_parameter = false;
-                match prop {
-                    Some(prop)
-                        if prop.id != PropId::Paragraph
-                            && is_parameter_expr(expr, env, &mut uses_parameter)
-                            && uses_parameter =>
-                    {
-                        prop.id
-                    }
+                // Padding has no `${ .. }` form but takes a value computed once.
+                let id = match prop {
+                    _ if name == "padding" => PropId::Padding,
+                    Some(prop) if prop.id != PropId::Paragraph => prop.id,
                     _ => return Err(error),
+                };
+                if !is_parameter_expr(expr, env, &mut uses_parameter) || !uses_parameter {
+                    return Err(error);
                 }
+                id
             }
         };
+        let pair = match unwrap_expr_wrappers(expr) {
+            Expr::Tuple(tuple) if prop == PropId::Padding && tuple.elems.len() == 2 => {
+                let (horizontal, vertical) = (&tuple.elems[0], &tuple.elems[1]);
+                Some(syn::parse_quote!(Padding::hv(#horizontal, #vertical)))
+            }
+            _ => None,
+        };
+        let expr = pair.as_ref().unwrap_or(expr);
         let fn_idx = self.compile_expr_fn(name, expr, env, expected_ty_for_prop(prop), None)?;
         ops.push(BlueprintOp::BindReactiveProp {
             prop_id: prop as u16,

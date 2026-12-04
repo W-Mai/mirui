@@ -63,6 +63,7 @@ sources! {
         text_parity = "../../../../mircc/tests/fixtures/text_parity.rs",
         walk_order = "../../../../mircc/tests/fixtures/walk_order.rs",
         compose_args = "../../../../mircc/tests/fixtures/compose_args.rs",
+        compose_style_params = "../../../../mircc/tests/fixtures/compose_style_params.rs",
         animate_parity = "../../../../mircc/tests/fixtures/animate_parity.rs",
         install_and_event = "../../../../mircc/tests/fixtures/install_and_event.rs",
         install_style_sheet = "../../../../mircc/tests/fixtures/install_style_sheet.rs",
