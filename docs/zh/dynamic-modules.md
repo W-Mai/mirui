@@ -190,7 +190,7 @@ app.install_module(&hud)?;
 
 热重载后可重新调用 `install_module`，应用更新后的样式规则并添加新注册的导出入口。具有相同入口和绑定参数的现有注册会保留，并重新绑定到兼容代码；已安装的定时器会在 `#[timer(...)]` 调度参数变化时就地更新周期与模式。运行时陷阱会暂停受影响的调度注册项，并丢弃该次暂存的命令。兼容的热重载可恢复执行。
 
-维护者可运行 `cargo xtask schema sync` 重新生成 schema 镜像，再运行 `cargo xtask schema check` 校验镜像和 schema 分类。
+维护者可运行 `cargo xtask schema sync` 重新生成 schema 镜像，再运行 `cargo xtask schema check` 校验镜像和 schema 分类。该检查还会拒绝编译器或虚拟机中重抄 `mirui-schema` 表的代码，以及未纳入 ABI 指纹的 wire 枚举。
 
 ## 使用 `mircc` 编译（Rust API 与 CLI） {#compiling}
 

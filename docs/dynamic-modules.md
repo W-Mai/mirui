@@ -190,7 +190,7 @@ Register class rules with `app.with_style_sheet(StyleSheet::new().class("accent"
 
 Re-run `install_module` after hot reload to apply updated style rules and attach newly registered exports. Existing bindings with the same export and captured arguments are retained and rebind to compatible code, and installed timers update their schedule in place when `#[timer(...)]` parameters change. A trap suspends the affected scheduler binding and discards its staged commands. A compatible reload can resume execution.
 
-Maintainers can run `cargo xtask schema sync` to regenerate schema mirrors and `cargo xtask schema check` to verify them and the schema classifications.
+Maintainers can run `cargo xtask schema sync` to regenerate schema mirrors and `cargo xtask schema check` to verify them and the schema classifications. The check also rejects compiler or VM code that restates a `mirui-schema` table, and wire enums left out of the ABI fingerprint.
 
 ## Compiling with `mircc` (Rust API & CLI) {#compiling}
 

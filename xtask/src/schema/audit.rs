@@ -20,6 +20,7 @@ use mirui_schema::{
     state::{InteractionState, MotionPolicy, PressCancelReason, ScrollEndReason, UserState},
     style::{STYLE_FIELDS, StyleTarget},
     system::SystemSlot,
+    text::{PageDirection, TextAlign, TextDirection, TextOverflow, TextVerticalAlign, TextWrap},
     widget::{BUILTIN_WIDGETS, RESERVED_LAYOUT_NAMES, WidgetKind},
 };
 use syn::parse::{ParseStream, Parser};
@@ -29,6 +30,8 @@ type AuditResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 #[path = "catalog.rs"]
 mod catalog;
+#[path = "copies.rs"]
+mod copies;
 
 use catalog::*;
 
@@ -475,6 +478,7 @@ pub fn classify(root: &Path) -> AuditResult<Vec<String>> {
     audit_anim_slots(root, &mut findings)?;
     audit_wire_enums(root, &mut findings)?;
     audit_named_sets(root, &mut findings)?;
+    copies::audit(root, &mut findings)?;
     for desc in BUILTIN_PROPS {
         if (desc.supports_reactive || desc.supports_responsive)
             && !core.props.contains(desc.rust_name)
@@ -761,6 +765,12 @@ fn audit_wire_enums(root: &Path, findings: &mut Vec<String>) -> AuditResult<()> 
         "src/ui/layout/node.rs" => Position,
         "src/ui/state.rs" => InteractionState,
         "src/ui/state.rs" => UserState,
+        "src/ui/widgets/navigation/transition.rs" => PageDirection,
+        "src/ui/widgets/text.rs" => TextAlign,
+        "src/ui/widgets/text.rs" => TextDirection,
+        "src/ui/widgets/text.rs" => TextOverflow,
+        "src/ui/widgets/text.rs" => TextVerticalAlign,
+        "src/ui/widgets/text.rs" => TextWrap,
     );
     Ok(())
 }
