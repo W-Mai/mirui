@@ -63,6 +63,43 @@ fn native_and_vm_order_reactive_walk_rows_alike() {
     }
 }
 
+#[test]
+fn dynamic_modules_reject_walk_shapes_native_builds_reject() {
+    let source = include_str!("fixtures/walk_order.rs");
+    let start = source.find("    ui! {").unwrap();
+    for (body, expected) in [
+        (
+            "walk $ 0..2 with a { walk $ 0..rows.count() with b { View() } }",
+            "reactive iteration directly inside a walk body needs a widget parent",
+        ),
+        (
+            "walk $ 0..rows.count() with a { View() walk $ 0..rows.count() with b { View() } }",
+            "reactive iteration directly inside a walk body needs a widget parent",
+        ),
+        (
+            "if $ rows.count() > 0 { walk $ 0..rows.count() with b { View() } }",
+            "reactive control flow directly inside a cached `if` branch needs a widget parent",
+        ),
+        (
+            "match $ rows.count() { 0 => { walk $ 0..rows.count() with b { View() } } _ => {} }",
+            "reactive control flow directly inside a reactive `match` arm needs a widget parent",
+        ),
+        (
+            "walk $ 0..rows.count() with a by rows.count() - a { View() }",
+            "`by` accepts only the loop variable",
+        ),
+    ] {
+        let module = format!(
+            "{}    ui! {{ Column () {{ {body} }} }}\n}}\n",
+            &source[..start]
+        );
+        let error = Compiler::new().compile_str(&module).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains(expected), "{body}: {message}");
+        assert!(message.contains("(line "), "{body}: {message}");
+    }
+}
+
 #[compose]
 fn host_rows(rows: model!(native::Rows)) {
     ui! {

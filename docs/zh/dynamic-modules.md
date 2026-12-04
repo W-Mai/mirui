@@ -212,6 +212,7 @@ pub fn panel(state: model!(Notes)) -> Entity {
 
 - **支持能力**：`#[model(export)]` 结构体与 `impl` 方法、`#[compose(export)]`、`#[timer]`、`const style! { ... }` 预设、完整 `ui!` 控件树（`Column`、`Row`、`Stack`、`Text`、`Button`、`Image`、`Slider`、`Switch`、`Checkbox`、`ProgressBar`、`LazyList` 等）、`${ ... }` 响应式绑定、`@width` / `@(width, height)` 响应式布局查询、`walk range with idx`、`if` / `match` / 循环、`i32` / `bool` / `Fixed` / `Color` / `ColorToken` / `FontToken::custom(...)` / 枚举 / `Option` / `Result`、`format_args!`、`t!("key")`、多文件 `mod sub;` 模块图，以及宿主注册的 `ExtensionSchema` 自定义控件与事件。
 - **编译期直接拒绝**：`unsafe` 代码块/函数/Trait、裸指针、`extern` / FFI、`async` / `await`、`std::fs` / `std::net` / `std::process` / `std::env` / `std::thread`、任意 Trait 实现及非子集宏。一旦命中立即报错中止，绝不产出不受信任的字节码。
+- **响应式 `walk`**：区间只能是 `0..count` 或 `0..=last`，行按下标识别，`by` 只接受循环变量本身。与原生构建一致，响应式 `walk` 体、缓存的 `if` 分支、响应式 `match` 分支内的响应式 `walk` 必须放在控件父节点之下。
 - **只接受原生写法**：属性、事件、字段和方法名与原生宏一致。`Image` 和 `Icon` 没有响应式 `color`，用 `if` 在控件间选择。原生宏不接受的写法会报出行号和列号。
 
 ### 附加组件 {#enchants}

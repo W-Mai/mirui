@@ -359,6 +359,21 @@ impl Lowerer {
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
+        if let Some(key) = &walk.key
+            && direct_name(key).is_none_or(|name| *name != walk.variable)
+        {
+            return Err(CompileError::Unsupported {
+                detail: "dynamic reactive `walk` rows are identified by index; `by` accepts only the loop variable".into(),
+            }
+            .at(key.span(), &env.module_path));
+        }
+        if let Some(nested) = first_direct_reactive_walk(&walk.body) {
+            return Err(CompileError::Unsupported {
+                detail: "reactive iteration directly inside a walk body needs a widget parent"
+                    .into(),
+            }
+            .at(nested.variable.span(), &env.module_path));
+        }
         let Expr::Range(range) = unwrap_expr_wrappers(&walk.iterable) else {
             return Err(CompileError::Unsupported {
                 detail: "reactive `walk` requires an integer range `0..count` or `0..=last`".into(),
@@ -454,6 +469,18 @@ impl Lowerer {
             }
         }
 
+        if if_node.reactive
+            && let Some(walk) = if_node
+                .branches
+                .iter()
+                .find_map(|branch| first_direct_reactive_walk(&branch.body))
+        {
+            return Err(CompileError::Unsupported {
+                detail: "reactive control flow directly inside a cached `if` branch needs a widget parent".into(),
+            }
+            .at(walk.variable.span(), &env.module_path));
+        }
+
         // Lower each reactive branch with its own retained visibility binding.
         for (idx, branch) in if_node.branches.iter().enumerate() {
             if branch.body.is_empty() {
@@ -471,6 +498,17 @@ impl Lowerer {
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
+        if m.reactive
+            && let Some(walk) = m
+                .arms
+                .iter()
+                .find_map(|arm| first_direct_reactive_walk(&arm.body))
+        {
+            return Err(CompileError::Unsupported {
+                detail: "reactive control flow directly inside a reactive `match` arm needs a widget parent".into(),
+            }
+            .at(walk.variable.span(), &env.module_path));
+        }
         for (idx, arm) in m.arms.iter().enumerate() {
             if arm.body.is_empty() {
                 continue;
@@ -2388,4 +2426,22 @@ fn host_has_event(host: &str, event: EventId) -> bool {
         E::CreateCell => host == "LazyList",
         E::CreatePage => matches!(host, "PageView" | "NavigationStack"),
     }
+}
+
+/// The first reactive `walk` that no widget separates from `nodes`.
+fn first_direct_reactive_walk(nodes: &[UiNodeIr]) -> Option<&miril::ui::WalkNodeIr> {
+    nodes.iter().find_map(|node| match node {
+        UiNodeIr::Walk(walk) if walk.reactive => Some(walk.as_ref()),
+        UiNodeIr::Walk(walk) => first_direct_reactive_walk(&walk.body),
+        UiNodeIr::If(branch) => branch
+            .branches
+            .iter()
+            .find_map(|arm| first_direct_reactive_walk(&arm.body)),
+        UiNodeIr::Match(branch) => branch
+            .arms
+            .iter()
+            .find_map(|arm| first_direct_reactive_walk(&arm.body)),
+        UiNodeIr::Niche(slot) => first_direct_reactive_walk(&slot.body),
+        UiNodeIr::Widget(_) | UiNodeIr::Compose(_) | UiNodeIr::CodeBlock(_) => None,
+    })
 }
