@@ -499,6 +499,8 @@ enum PendingEffectKind {
         item_bp_idx: u16,
         var_arg_idx: u8,
         walk_depth: u8,
+        /// Sibling written after the walk; the first run places rows before it.
+        before: Option<Entity>,
     },
     MirrorSource {
         const_idx: u16,
@@ -2858,6 +2860,8 @@ impl VmRuntime {
             entries: Vec<ResponsivePropEntry>,
         }
         let mut responsive_groups: Vec<PendingResponsiveGroup> = Vec::new();
+        // Pending walk, its parent, and the parent's child count at the walk.
+        let mut walk_positions: Vec<(usize, Entity, usize)> = Vec::new();
 
         for item in iter {
             if *fuel == 0 {
@@ -3561,6 +3565,8 @@ impl VmRuntime {
                     if bp_depth <= 1 {
                         return Err(VmError::InvalidEntity);
                     }
+                    let position = world.get::<Children>(current).map_or(0, |c| c.0.len());
+                    walk_positions.push((self.pending_effects.len(), current, position));
                     self.pending_effects.push(PendingEffect {
                         entity: current,
                         module_id,
@@ -3571,10 +3577,24 @@ impl VmRuntime {
                             item_bp_idx,
                             var_arg_idx,
                             walk_depth: depth.min(u8::MAX as usize) as u8,
+                            before: None,
                         },
                     });
                 }
                 BlueprintOp::End => break,
+            }
+        }
+
+        for (index, parent, position) in walk_positions {
+            let following = world
+                .get::<Children>(parent)
+                .and_then(|children| children.0.get(position).copied());
+            if let Some(PendingEffect {
+                kind: PendingEffectKind::Walk { before, .. },
+                ..
+            }) = self.pending_effects.get_mut(index)
+            {
+                *before = following;
             }
         }
 
@@ -4234,6 +4254,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                     item_bp_idx,
                     var_arg_idx,
                     walk_depth,
+                    before: following,
                 } => {
                     const MAX_WALK_DEPTH: u8 = 6;
                     let mounted = core::cell::Cell::new(false);
@@ -4270,20 +4291,6 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                 };
                                 initial = !mounted.replace(true);
                                 let target = val.as_i32().unwrap_or(0).clamp(0, 256) as usize;
-                                // Snapshot the sibling immediately following the last currently
-                                // mounted walk item so newly grown items stay before trailing
-                                // static siblings.
-                                let next_sibling = items
-                                    .last()
-                                    .and_then(|roots| roots.last())
-                                    .and_then(|last_root| {
-                                        world.get::<Children>(entity).and_then(|c| {
-                                            let pos = c.0.iter().position(|e| e == last_root)?;
-                                            c.0[pos + 1..].iter().copied().find(|&child| {
-                                                !mirui::anim::is_exiting(world, child)
-                                            })
-                                        })
-                                    });
                                 while items.len() > target {
                                     if let Some(roots) = items.pop() {
                                         for root in roots {
@@ -4299,7 +4306,7 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                     if usize::from(var_arg_idx) < item_args.len() {
                                         item_args[usize::from(var_arg_idx)] = Val::i32(idx as i32);
                                     }
-                                    let before =
+                                    let start =
                                         world.get::<Children>(entity).map_or(0, |c| c.0.len());
                                     let mut fuel = rt.fuel_budget;
                                     if rt
@@ -4314,16 +4321,18 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                                         )
                                         .is_ok()
                                     {
-                                        let roots = slice_children_from(world, entity, before);
-                                        reposition_spawned_before(
-                                            world,
-                                            entity,
-                                            before,
-                                            next_sibling,
-                                        );
+                                        let roots = slice_children_from(world, entity, start);
+                                        // As in native builds, only the first run
+                                        // writes rows in place; later rows follow
+                                        // the live children.
+                                        if initial {
+                                            reposition_spawned_before(
+                                                world, entity, start, following,
+                                            );
+                                        }
                                         items.push(roots);
                                     } else {
-                                        cleanup_spawned_children(world, entity, before);
+                                        cleanup_spawned_children(world, entity, start);
                                         break;
                                     }
                                 }
