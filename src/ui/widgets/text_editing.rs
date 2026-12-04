@@ -25,12 +25,14 @@ crate::input::event::contract::widget_events! {
 }
 
 /// Directed selection expressed as UTF-8 byte offsets.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TextSelection {
     pub anchor: usize,
     pub cursor: usize,
 }
 
+#[mirui::native]
 impl TextSelection {
     pub fn range(self) -> core::ops::Range<usize> {
         self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
@@ -56,6 +58,7 @@ impl TextSelection {
 /// The default owns an inline document. `new(document)` binds a registered `TextDocument`; selection remains local to this component. Use the registered document's methods to change shared content.
 /// Keyboard movement and deletion cross CRLF pairs together; explicit selections retain UTF-8 byte offsets.
 #[crate::component]
+#[mirui::native(opaque, component, builders)]
 #[derive(Clone)]
 pub struct TextEditing {
     local: Option<TextDocument>,
@@ -67,6 +70,7 @@ pub struct TextEditing {
     preedit: preedit::Preedit,
 }
 
+#[mirui::native]
 impl Default for TextEditing {
     fn default() -> Self {
         Self {
@@ -81,6 +85,8 @@ impl Default for TextEditing {
     }
 }
 
+/// Binds a shared document: `[TextEditing::new(document)]`.
+#[mirui::native(builders)]
 impl TextEditing {
     pub fn new(document: <TextDocument as BindType>::Shared) -> Self {
         Self {
@@ -93,7 +99,10 @@ impl TextEditing {
             preedit: preedit::Preedit::default(),
         }
     }
+}
 
+#[mirui::native]
+impl TextEditing {
     fn read_document<R>(&self, read: impl FnOnce(&TextDocument) -> R) -> R {
         match &self.document {
             Some(document) => ModelHandle::read(document, read),
@@ -102,6 +111,7 @@ impl TextEditing {
     }
 
     /// Read the bound document without copying it or returning a borrowed reference.
+    #[native(skip)]
     pub fn read<R>(&self, read: impl FnOnce(&str) -> R) -> R {
         self.read_document(|document| document.read(read))
     }
@@ -119,6 +129,7 @@ impl TextEditing {
     }
 
     /// Prepare the document's byte limit before attaching the editor.
+    #[native(no_panic = "an editor without a shared document always owns a local one")]
     pub fn with_capacity(mut self, capacity: usize) -> Result<Self, TextEditError> {
         match &self.document {
             Some(document) => document.set_capacity(capacity)?,
@@ -128,6 +139,7 @@ impl TextEditing {
     }
 
     /// Replace the bound document text and move this editor's caret to its end.
+    #[native(no_panic = "an editor without a shared document always owns a local one")]
     pub fn set_text(&mut self, text: &str) -> Result<(), TextEditError> {
         match &self.document {
             Some(document) => document.set_text(text)?,

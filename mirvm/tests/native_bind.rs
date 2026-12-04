@@ -771,6 +771,131 @@ fn framework_model_constructors_prepare_locals_and_adopt_them() {
 }
 
 #[test]
+fn text_editing_binds_the_framework_document_handle_like_native() {
+    use mirui::prelude::*;
+    use mirui::ui::widgets::{TextDocument, TextEditing, TextSelection};
+    use mirvm::native::NativeHandles;
+
+    let r = registry();
+    let editing = r.find_component("mirui", "TextEditing").unwrap();
+    assert_eq!(editing.item.params.len(), 1);
+    assert_eq!(editing.item.params[0].name, "document");
+    let new = link(&r, "mirui", editing.id.unwrap());
+    let insert = link(&r, "mirui", editing.id.unwrap() + 1);
+    let default = method(&r, "mirui", "TextEditing", "default");
+    let adopt = link(
+        &r,
+        "mirui",
+        r.find_callable(
+            "mirui",
+            &mut |c| matches!(c, CallableRef::ModelAdopt(m) if m.name == "TextDocument"),
+        )
+        .unwrap()
+        .id
+        .unwrap(),
+    );
+    let model_new = link(
+        &r,
+        "mirui",
+        r.find_callable(
+            "mirui",
+            &mut |c| matches!(c, CallableRef::ModelNew { model, .. } if model.name == "TextDocument"),
+        )
+        .unwrap()
+        .id
+        .unwrap(),
+    );
+
+    let mut app = App::headless(16, 16);
+    let mut handles = HandleTable::new();
+    let mut strings = Strings::default();
+    let draft = strings.alloc("Draft").unwrap();
+
+    // field: TextDocument::new().into(); [TextEditing::new(field)] on two
+    // editors, then the second editor sets the text.
+    let (a, b) = {
+        let mut cx = NativeCx::new(&mut app.world, Caps::ALL)
+            .with_handles(&mut handles)
+            .with_strings(&mut strings);
+        let mut local = [Val::UNIT];
+        r.call(model_new, &mut cx, &[], &mut local).unwrap();
+        let mut doc = [Val::UNIT];
+        r.call(adopt, &mut cx, &local, &mut doc).unwrap();
+        let mut a = [Val::UNIT];
+        r.call(new, &mut cx, &doc, &mut a).unwrap();
+        let mut b = [Val::UNIT];
+        r.call(new, &mut cx, &doc, &mut b).unwrap();
+        let mut out = [Val::UNIT; 5];
+        r.call(
+            method(&r, "mirui", "TextEditing", "set_text"),
+            &mut cx,
+            &[b[0], draft],
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out[1].as_u32().unwrap(), 0, "Ok");
+        (a[0], out[0])
+    };
+    let editor = |v: Val| {
+        handles
+            .get(v)
+            .unwrap()
+            .downcast_ref::<TextEditing>()
+            .unwrap()
+            .clone()
+    };
+    let (a, b) = (editor(a), editor(b));
+    assert_eq!(a.len(), "Draft".len(), "shared document");
+    assert_eq!(b.cursor(), "Draft".len(), "the writer's caret moves");
+    assert_eq!(a.cursor(), 0, "the other editor keeps its selection");
+
+    // The same through native code.
+    let native_doc = app.add_model(TextDocument::new()).finish();
+    let native_a = TextEditing::new(native_doc.clone());
+    let mut native_b = TextEditing::new(native_doc);
+    native_b.set_text("Draft").unwrap();
+    assert_eq!(native_a.len(), a.len());
+    assert_eq!(native_b.selection(), b.selection());
+    assert_eq!(
+        b.selection(),
+        TextSelection {
+            anchor: 5,
+            cursor: 5
+        }
+    );
+
+    // `[TextEditing::default()]` and the component insert.
+    let host = app.world.spawn_empty();
+    {
+        let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+        let mut local = [Val::UNIT];
+        r.call(default, &mut cx, &[], &mut local).unwrap();
+        let mut n = [Val::UNIT];
+        r.call(
+            method(&r, "mirui", "TextEditing", "capacity"),
+            &mut cx,
+            &local,
+            &mut n,
+        )
+        .unwrap();
+        assert_eq!(
+            n[0].as_u32().unwrap() as usize,
+            TextEditing::default().capacity()
+        );
+        let held = local[0];
+        mirui::api::__private::run_with_commands(&mut app.world, |world, commands| {
+            let mut cx = NativeCx::new(world, Caps::ALL)
+                .with_commands(commands)
+                .with_handles(&mut handles);
+            r.call(insert, &mut cx, &[Val::from_entity(host), held], &mut [])
+                .unwrap();
+        })
+        .unwrap();
+    }
+    assert!(app.world.get::<TextEditing>(host).is_some());
+}
+
+#[test]
 fn derived_trait_methods_call_the_native_impls() {
     let r = registry();
     let (a, b) = (Fixed::from_int(3), Fixed::HALF);

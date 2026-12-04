@@ -121,6 +121,8 @@ crate::native_manifest! {
         crate::ui::widgets::text::Text,
         crate::ui::widgets::button::Button,
         crate::ui::style::StylePreset,
+        crate::ui::widgets::text_editing::TextSelection,
+        crate::ui::widgets::text_editing::TextEditing,
     ];
     impls: [
         crate::types::fixed::Fixed,
@@ -187,6 +189,9 @@ crate::native_manifest! {
         crate::ui::style::StyleMerge_text_for_TextStylePreset,
         crate::ui::style::StyleMerge_common_for_ButtonStylePreset,
         crate::ui::style::StyleMerge_button_for_ButtonStylePreset,
+        crate::ui::widgets::text_editing::TextSelection,
+        crate::ui::widgets::text_editing::TextEditing,
+        crate::ui::widgets::text_editing::Default_for_TextEditing,
     ];
     fns: [
         crate::core::i18n::locale,
@@ -300,6 +305,9 @@ crate::native_manifest! {
     ];
     common_props: [
         crate::ui::widgets::builtin::CommonProps,
+    ];
+    components: [
+        crate::ui::widgets::text_editing::TextEditing,
     ];
     models: [
         crate::ui::widgets::text_document::TextDocument,
