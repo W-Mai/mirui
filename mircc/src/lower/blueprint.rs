@@ -817,6 +817,10 @@ impl Lowerer {
 
         // 2b. Style classes (`class: "btn primary"`, `class: ["a", "b"]`, or `class: ${ ... }`)
         if let Some(classes_attr) = &node.classes {
+            let mask = self.explicit_style_mask(node, env);
+            if mask != 0 {
+                ops.push(BlueprintOp::SetStyleExplicit { mask });
+            }
             if classes_attr.reactive {
                 let fn_idx =
                     self.compile_expr_fn("class", &classes_attr.expr, env, ExprTy::Str, None)?;

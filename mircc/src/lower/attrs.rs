@@ -1,9 +1,11 @@
 //! `ui!` attribute validation and the lowering rules shared by several attributes.
 
+use miril::anim::transform_fields;
+use miril::style::{StyleEntryIr, TransformStyleEntry};
 use miril::ui::{WidgetAttrIr, WidgetNodeIr};
 use mirui::types::{Dimension, Fixed};
 use mirui_schema::prop::PropId;
-use mirui_schema::style::{StyleTarget, fields_by_name};
+use mirui_schema::style::{STYLE_FIELDS, StyleTarget, fields_by_name};
 use mirui_schema::widget::WidgetId;
 use mirvm::format::BlueprintOp;
 use std::collections::BTreeSet;
@@ -67,6 +69,25 @@ pub(super) fn has_paragraph_override(node: &WidgetNodeIr) -> bool {
         matches!(attr, WidgetAttrIr::StyleField { attr_name, .. }
             if attr_name != "paragraph" && is_paragraph_attr(attr_name))
     })
+}
+
+/// `StyleField` bits named by an attribute. Transform channels follow the
+/// style table in the order listed here.
+fn style_bits(name: &str) -> u64 {
+    const TRANSFORMS: [&str; 7] = [
+        "translate_x",
+        "translate_y",
+        "scale_x",
+        "scale_y",
+        "rotate_deg",
+        "origin",
+        "opacity",
+    ];
+    let transforms = transform_fields(name)
+        .iter()
+        .filter_map(|field| TRANSFORMS.iter().position(|channel| channel == field))
+        .fold(0, |mask, index| mask | 1 << (STYLE_FIELDS.len() + index));
+    fields_by_name(name).fold(transforms, |mask, field| mask | field.id.raw_bit())
 }
 
 /// Apply overrides, ordered like [`PARAGRAPH_OVERRIDES`], to a paragraph expression.
@@ -207,6 +228,57 @@ impl Lowerer {
             });
         }
         self.lower_style_ir(&style, ops)
+    }
+
+    /// The style fields the widget declares itself, directly or through its
+    /// `style:` preset, as a `StyleField` bit mask.
+    pub(super) fn explicit_style_mask(&self, node: &WidgetNodeIr, env: &ComposeEnv) -> u64 {
+        let mut names: Vec<&str> = Vec::new();
+        for attr in &node.attrs {
+            match attr {
+                WidgetAttrIr::FrameSingle(_) | WidgetAttrIr::FramePair(..) => {
+                    names.extend(["width", "height"]);
+                }
+                WidgetAttrIr::Border(..) => names.extend(["border_color", "border_width"]),
+                WidgetAttrIr::Gap(_) => names.extend(["row_gap", "column_gap"]),
+                _ => names.push(attr_name(attr)),
+            }
+        }
+        let mut mask = names
+            .into_iter()
+            .fold(0, |mask, name| mask | style_bits(name));
+        let Some(ConstValue::StylePreset(style)) = node
+            .style_preset
+            .as_ref()
+            .and_then(|preset| self.eval_const_with_env(&preset.expr, env).ok())
+        else {
+            return mask;
+        };
+        for entry in &style.common {
+            mask |= match entry {
+                StyleEntryIr::Field { spec, .. } => spec.id.raw_bit(),
+                StyleEntryIr::FrameSingle { .. } | StyleEntryIr::FramePair { .. } => {
+                    style_bits("width") | style_bits("height")
+                }
+                StyleEntryIr::Border { .. } => {
+                    style_bits("border_color") | style_bits("border_width")
+                }
+                StyleEntryIr::Gap { .. } => style_bits("row_gap") | style_bits("column_gap"),
+            };
+        }
+        for (spec, ..) in &style.button {
+            mask |= spec.id.raw_bit();
+        }
+        if style.paragraph.is_present() {
+            mask |= style_bits("paragraph");
+        }
+        for transform in &style.transforms {
+            mask |= match transform {
+                TransformStyleEntry::Field(name, _) => style_bits(name),
+                TransformStyleEntry::UniformScale(_) => style_bits("scale"),
+            };
+        }
+        mask
     }
 
     pub(super) fn widget_capacity(

@@ -31,8 +31,11 @@ use mirui::surface::Surface;
 use mirui::types::{Color, Dimension, Fixed};
 use mirui::ui::layout::Padding;
 use mirui::ui::property::{apply_to_world, prop};
+use mirui::ui::style::{StyleDefaults, install_classes};
 use mirui::ui::widgets::{Icon, Image, ImageSource, Text};
-use mirui::ui::{Children, LayoutAxis, LayoutDependency, NamedId, Style, despawn_subtree};
+use mirui::ui::{
+    Children, ClassList, LayoutAxis, LayoutDependency, NamedId, Style, despawn_subtree,
+};
 use mirui_schema::anim::{AnimSlot, AnimTransitionSpec};
 use mirui_schema::event::EventId;
 use mirui_schema::prop::PropId;
@@ -3196,6 +3199,19 @@ impl VmRuntime {
                     if let Some(style) = world.get_mut::<Style>(current) {
                         style.layout.grow = Fixed::from_bits(fixed_raw);
                     }
+                }
+                BlueprintOp::SetStyleExplicit { mask } => {
+                    if bp_depth <= 1 {
+                        return Err(VmError::InvalidEntity);
+                    }
+                    let defaults = world
+                        .get::<Style>(current)
+                        .map(|style| StyleDefaults {
+                            direction: style.layout.direction,
+                            clip_children: style.clip_children,
+                        })
+                        .unwrap_or_default();
+                    install_classes(world, current, ClassList::default(), mask, defaults);
                 }
                 BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
                     if bp_depth <= 1 {

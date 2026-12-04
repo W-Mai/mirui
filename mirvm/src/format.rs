@@ -799,6 +799,11 @@ pub enum BlueprintOp {
         capacity: u16,
         preedit_capacity: u16,
     },
+    /// Style fields the author wrote on the widget; class rules leave them
+    /// alone. Precedes the `PropId::Class` operation.
+    SetStyleExplicit {
+        mask: u64,
+    },
     /// Bind a reactive property (`PropId`) driven by function `fn_idx` (0 args -> Val).
     BindReactiveProp {
         prop_id: u16,
@@ -905,6 +910,7 @@ const BP_TAG_BIND_NAMED_EVENT: u8 = 27;
 const BP_TAG_STYLE_CLASS: u8 = 28;
 const BP_TAG_SET_CLASS_FIELD: u8 = 29;
 const BP_TAG_SET_TEXT_EDITING_CAPACITY: u8 = 30;
+const BP_TAG_SET_STYLE_EXPLICIT: u8 = 31;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -1578,6 +1584,17 @@ impl Iterator for BlueprintIter<'_> {
                 BlueprintOp::SetTextEditingCapacity {
                     capacity,
                     preedit_capacity,
+                }
+            }
+            BP_TAG_SET_STYLE_EXPLICIT => {
+                let Some(mask) = self.bytes.get(self.pos..self.pos + 8) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                let mut raw = [0; 8];
+                raw.copy_from_slice(mask);
+                self.pos += 8;
+                BlueprintOp::SetStyleExplicit {
+                    mask: u64::from_le_bytes(raw),
                 }
             }
             BP_TAG_BIND_REACTIVE_PROP => {
@@ -3358,6 +3375,11 @@ pub fn verify_module<'a>(
                         return Err(VerifyError::InvalidBlueprint);
                     }
                 }
+                BlueprintOp::SetStyleExplicit { .. } => {
+                    if depth == 0 {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                }
                 BlueprintOp::SetTextEditingCapacity {
                     capacity,
                     preedit_capacity,
@@ -4251,6 +4273,10 @@ impl ModuleBuilder {
                         data.push(BP_TAG_SET_TEXT_EDITING_CAPACITY);
                         data.extend_from_slice(&capacity.to_le_bytes());
                         data.extend_from_slice(&preedit_capacity.to_le_bytes());
+                    }
+                    BlueprintOp::SetStyleExplicit { mask } => {
+                        data.push(BP_TAG_SET_STYLE_EXPLICIT);
+                        data.extend_from_slice(&mask.to_le_bytes());
                     }
                     BlueprintOp::BindReactiveProp { prop_id, fn_idx } => {
                         data.push(BP_TAG_BIND_REACTIVE_PROP);
