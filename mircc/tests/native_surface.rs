@@ -207,6 +207,22 @@ fn dynamic_only_spellings_report_their_position() {
         sources.push(format!("{item}\n{}", panel("    ui! { View () }")));
     }
 
+    for body in [
+        "ui! { View(width: 1.5) }",
+        "ui! { View(height: ${ 1.5 }) }",
+        "ui! { View(left: 1.5) }",
+        "ui! { Column(gap: 1.5) }",
+        "ui! { View(font_size: 12.5) }",
+        "ui! { View(frame: (1.5, 2)) }",
+        "ui! { View(opacity: 0.5) }",
+    ] {
+        sources.push(panel(&format!("    {body}")));
+    }
+    sources.push(format!(
+        "const S: Style = style! {{ width: 1.5 }};\n{}",
+        panel("    ui! { View(style: S) }")
+    ));
+
     let query = |body: &str| {
         format!(
             "#[system] fn bad(q: query!(Entity, mut Style), e: res!(FocusState)) {{ {body} }}\n{}",

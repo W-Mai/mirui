@@ -5,7 +5,7 @@ use miril::style::{StyleEntryIr, TransformStyleEntry};
 use miril::ui::{WidgetAttrIr, WidgetNodeIr};
 use mirui::types::{Dimension, Fixed};
 use mirui_schema::prop::PropId;
-use mirui_schema::style::{STYLE_FIELDS, StyleTarget, fields_by_name};
+use mirui_schema::style::{STYLE_FIELDS, StyleConvert, StyleTarget, fields_by_name};
 use mirui_schema::widget::WidgetId;
 use mirvm::format::BlueprintOp;
 use std::collections::BTreeSet;
@@ -13,6 +13,7 @@ use syn::Expr;
 use syn::spanned::Spanned;
 
 use super::Lowerer;
+use super::enchant::float_literal;
 use super::types::{
     ComposeEnv, ConstValue, ExprTy, expected_ty_for_prop, path_to_string, unwrap_expr_wrappers,
 };
@@ -31,6 +32,50 @@ pub(super) fn attr_name(attr: &WidgetAttrIr) -> &str {
         WidgetAttrIr::Capacity(_) => "capacity",
         WidgetAttrIr::PreeditCapacity(_) => "preedit_capacity",
     }
+}
+
+/// Style values whose native setter has no conversion from a float literal.
+/// `grow`, `shrink`, border sizes and the transform channels other than
+/// `opacity` and `origin` do accept one.
+pub(super) fn reject_float_style(
+    name: &str,
+    expr: &Expr,
+    module: &str,
+) -> Result<(), CompileError> {
+    let integral = matches!(name, "padding" | "frame" | "gap" | "opacity" | "origin")
+        || fields_by_name(name).any(|field| {
+            matches!(
+                field.convert,
+                StyleConvert::Dimension | StyleConvert::FontSize
+            )
+        });
+    match float_literal(expr) {
+        Some(span) if integral => Err(CompileError::Unsupported {
+            detail: format!(
+                "mismatched types: `{name}` does not accept a floating-point literal; \
+                 write an integer or a value of its type"
+            ),
+        }
+        .at(span, module)),
+        _ => Ok(()),
+    }
+}
+
+fn reject_float_attr(attr: &WidgetAttrIr, module: &str) -> Result<(), CompileError> {
+    let exprs: &[&Expr] = match attr {
+        WidgetAttrIr::StyleField { expr, .. } | WidgetAttrIr::ReactiveProp { expr, .. } => &[expr],
+        WidgetAttrIr::ComponentField { name, expr, .. }
+            if matches!(name.as_str(), "opacity" | "origin") =>
+        {
+            &[expr]
+        }
+        WidgetAttrIr::FrameSingle(expr) | WidgetAttrIr::Gap(expr) => &[expr],
+        WidgetAttrIr::FramePair(width, height) => &[width, height],
+        _ => &[],
+    };
+    exprs
+        .iter()
+        .try_for_each(|expr| reject_float_style(attr_name(attr), expr, module))
 }
 
 pub(super) fn attr_span(attr: &WidgetAttrIr) -> proc_macro2::Span {
@@ -154,6 +199,7 @@ impl Lowerer {
         let mut layout_keys = BTreeSet::new();
         let mut single = BTreeSet::new();
         for attr in &node.attrs {
+            reject_float_attr(attr, module)?;
             let name = attr_name(attr);
             let span = attr_span(attr);
             let keys: &[&str] = match attr {

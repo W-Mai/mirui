@@ -1462,6 +1462,18 @@ impl Lowerer {
     ) -> Result<(), CompileError> {
         let empty_env = ComposeEnv::default();
         for entry in &style_ir.common {
+            let (name, values): (&str, &[&Expr]) = match entry {
+                StyleEntryIr::Field {
+                    attr_name, value, ..
+                } => (attr_name, &[value]),
+                StyleEntryIr::Gap { value } => ("gap", &[value]),
+                StyleEntryIr::FrameSingle { value } => ("frame", &[value]),
+                StyleEntryIr::FramePair { width, height } => ("frame", &[width, height]),
+                StyleEntryIr::Border { .. } => ("border", &[]),
+            };
+            for value in values {
+                attrs::reject_float_style(name, value, "")?;
+            }
             match entry {
                 StyleEntryIr::Field {
                     spec,
@@ -1551,6 +1563,7 @@ impl Lowerer {
             if class && name == "origin" {
                 return Err(nonconstant_class_field(name));
             }
+            attrs::reject_float_style(name, expr, "")?;
             self.lower_transform_attr(name, expr, false, &empty_env, ops)?;
         }
         self.lower_transitions(&style_ir.transitions, None, ops)?;

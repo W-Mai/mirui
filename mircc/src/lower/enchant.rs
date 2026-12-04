@@ -627,7 +627,7 @@ fn qualified_component_name(path: &Path, env: &ComposeEnv) -> String {
 
 /// A float literal that fixes the type of a field value: bare, negated, wrapped in
 /// `Some`, or inside a tuple or nested struct literal.
-fn float_literal(expr: &Expr) -> Option<proc_macro2::Span> {
+pub(super) fn float_literal(expr: &Expr) -> Option<proc_macro2::Span> {
     match unwrap_expr_wrappers(expr) {
         Expr::Lit(syn::ExprLit {
             lit: syn::Lit::Float(value),
