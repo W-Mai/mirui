@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mirui-schema` defines the tables for icons, system slots, composite modes, built-in font tokens, physical keys, play modes, easing names, layout, state and input enums, and the string forms of paragraph, page transition and presence properties. `AnimTransitionSpec` and `PresenceSpec` implement `Display` and `FromStr`.
 - `$` arguments to local compositions stay live in dynamic modules, static style values can be computed from runtime composition parameters, and `Motion::from` is available.
 - `ThemeId` and `ThemeInfo` accept strings owned at run time through `from_owned`.
+- Dynamic modules accept the `TextInput` attributes `lines`, `placeholder_color`, `cursor_color` and `focus_border_color`.
 
 ### Changed
 
@@ -45,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `ThemeId`, `ThemeInfo` and `ThemeError` are no longer `Copy`; `ThemeInfo::name` / `description` are `Cow<'static, str>`, `Theme::info` and `Theme::id` return references, and `ThemeCatalog::get` takes `impl AsRef<str>`.
 - **Breaking:** dynamic modules reject a component property written twice, as native builds do.
 - **Breaking:** `miril::ui::WidgetAttrIr` and `AttrExprIr` are removed, and `WidgetNodeIr` no longer has `id`, `style_preset` or `classes`.
+- **Breaking:** a widget that repeats `id` or `paragraph` is a compile error in native and dynamic builds.
+- **Breaking:** compiled dynamic modules must be rebuilt for the new schema fingerprint.
 
 ### Fixed
 
@@ -69,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In dynamic modules, a widget placed by `left` / `top` stays absolute when one of its classes sets `position`.
 - In dynamic modules, an authored `[IgnoreHitTest]` is kept on a widget that handles events, and a `Spacer` with an `on Key` handler takes part in hit testing as in native builds.
 - Extension widgets in dynamic modules accept properties named like `Button` or text style fields, such as `normal_color`.
+- A `$` binding on a `TextInput` style field reports that the field does not support it.
 
 ## [0.59.0] - 2026-12-02
 
