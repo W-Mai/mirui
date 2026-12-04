@@ -4,13 +4,12 @@
 //! `MRVM` blueprints/bytecode and that shares widget classification and layout
 //! preprocessing with `mirui-macros`.
 
-use crate::ui_rules::AttributeRules;
+use crate::ui_rules::{AttributeRules, check_animate_declaration};
 use mirui_schema::event::{EventId, event_by_name};
 use mirui_schema::prop::{PropId, reactive_prop, responsive_prop};
 use mirui_schema::style::{StyleFieldSpec, fields_by_name};
 use mirui_schema::widget::{WidgetId, is_reserved_layout_name, widget_by_name};
 use proc_macro2::TokenStream;
-use syn::spanned::Spanned;
 use syn::{Expr, Ident, Pat};
 use xrune::ds_node::ds_attr::DsAttr;
 use xrune::ds_node::ds_match::DsMatchArm;
@@ -552,26 +551,18 @@ impl DsRune for UiLowerer {
             }
         };
         let mut transitions = None;
+        let mut seen_animate = false;
         for attr in attrs
             .iter()
             .filter(|attr| attr.name.as_ref().is_some_and(|name| name == "animate"))
         {
-            let result = if transitions.is_some() {
-                Err(syn::Error::new(
-                    attr.value.span(),
-                    "duplicate `animate` attribute",
-                ))
-            } else if attr.reactive {
-                Err(syn::Error::new(
-                    attr.value.span(),
-                    "`animate` requires static declarations",
-                ))
-            } else {
+            let result = check_animate_declaration(seen_animate, attr).and_then(|()| {
                 crate::anim::parse_transitions(
                     &attr.value,
                     widget_id.is_none() && kind == UiWidgetKind::Component,
                 )
-            };
+            });
+            seen_animate = true;
             match result {
                 Ok(value) => transitions = Some(value),
                 Err(error) => self.record_error(error),

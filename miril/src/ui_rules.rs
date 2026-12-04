@@ -178,3 +178,14 @@ impl<'widget> AttributeRules<'widget> {
         Ok(())
     }
 }
+
+/// A widget takes at most one `animate` attribute, and it is static.
+pub fn check_animate_declaration(seen: bool, attr: &DsAttr) -> syn::Result<()> {
+    if seen || attr.reactive {
+        return Err(syn::Error::new_spanned(
+            &attr.value,
+            "expected a single static `animate` declaration",
+        ));
+    }
+    Ok(())
+}

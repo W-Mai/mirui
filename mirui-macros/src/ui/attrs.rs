@@ -1,6 +1,6 @@
 use super::*;
 use crate::style::StyleFieldCodegen as _;
-use miril::ui_rules::AttributeRules;
+use miril::ui_rules::{AttributeRules, check_animate_declaration};
 
 impl MiruiRune {
     pub(crate) fn parse_attrs(
@@ -42,12 +42,7 @@ impl MiruiRune {
             .iter()
             .filter(|attr| attr.name.as_ref().is_some_and(|name| name == "animate"))
         {
-            let result = if seen_animate || attr.reactive {
-                Err(syn::Error::new_spanned(
-                    &attr.value,
-                    "expected a single static `animate` declaration",
-                ))
-            } else {
+            let result = check_animate_declaration(seen_animate, attr).and_then(|()| {
                 let mut value = attr.value.clone();
                 syn::visit_mut::VisitMut::visit_expr_mut(
                     &mut crate::visit_id::IdRewriter {
@@ -56,7 +51,7 @@ impl MiruiRune {
                     &mut value,
                 );
                 miril::anim::parse_transitions(&value, widget_kind == WidgetKind::Component)
-            };
+            });
             seen_animate = true;
             match result {
                 Ok(entries) => {

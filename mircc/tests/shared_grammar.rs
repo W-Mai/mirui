@@ -232,6 +232,10 @@ fn ui_attribute_rules() {
             "Text (\"a\", \"b\")",
             "Text accepts only one positional argument",
         ),
+        (
+            "View (animate: $ n)",
+            "expected a single static `animate` declaration",
+        ),
     ] {
         rejects(&[(&module(widget), expected)]);
     }
