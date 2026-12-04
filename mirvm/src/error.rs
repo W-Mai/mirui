@@ -194,6 +194,8 @@ pub enum VmError {
     ImportNotLinked {
         index: u16,
     },
+    /// A staged command was rejected when the callback's commands committed.
+    Command(mirui::ecs::CommandError),
     /// Native dependency `index` names a namespace that is not registered, or
     /// one registered with a different version or fingerprint.
     NativeDependencyMismatch {
@@ -294,6 +296,7 @@ impl fmt::Display for VmError {
             Self::FunctionNotFound => f.write_str("VM function or compose entry not found"),
             Self::ModelSlotNotFound => f.write_str("VM model slot not found"),
             Self::ImportNotLinked { index } => write!(f, "unlinked import at index {index}"),
+            Self::Command(error) => write!(f, "staged command rejected: {error:?}"),
             Self::NativeDependencyMismatch { index } => {
                 write!(
                     f,

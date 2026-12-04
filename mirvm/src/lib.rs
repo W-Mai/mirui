@@ -19,6 +19,7 @@ pub mod error;
 pub mod exec;
 pub mod format;
 mod frames;
+mod handles;
 pub mod heap;
 pub mod linker;
 pub mod model;

@@ -1,0 +1,181 @@
+//! Opaque native objects (`Signal<T>`, `Theme`, …) referenced from VM slots.
+//!
+//! A handle is `Val::Handle(Opaque)` with the entry index in `data` and a
+//! generation in `flags`, so a handle to a freed entry is rejected. Entries
+//! belong to the module whose native call created them and are freed like
+//! strings: when the scoped frame that received them returns without moving
+//! them out, by `Drop`, with an owning vector, when a reload finds them
+//! unreachable, or when the module unloads. An entry a native call creates
+//! but does not return is freed when the call ends.
+
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::any::Any;
+
+use crate::native::{NativeHandles, Trap};
+use crate::runtime::ModuleId;
+use crate::val::{HandleKind, Val, ValTag};
+
+/// Marks a handle index in the runtime's scope list.
+pub const HANDLE_SCOPE_BIT: u32 = 1 << 30;
+
+/// Most live handles a runtime holds at once.
+pub const MAX_LIVE_HANDLES: usize = 4096;
+
+struct Entry {
+    owner: ModuleId,
+    generation: u16,
+    value: Option<Box<dyn Any>>,
+}
+
+#[derive(Default)]
+pub(crate) struct VmHandles {
+    entries: Vec<Entry>,
+    free: Vec<u32>,
+    live: usize,
+    /// Module of the native call in progress.
+    module: Option<ModuleId>,
+    /// Entries the native call in progress created.
+    created: Vec<u32>,
+}
+
+/// `(index, generation)` of an opaque handle value.
+pub(crate) fn decode(value: Val) -> Option<(u32, u16)> {
+    (value.tag == ValTag::Handle as u8 && value.aux == HandleKind::Opaque as u8)
+        .then_some((value.data, value.flags))
+}
+
+fn encode(index: u32, generation: u16) -> Val {
+    let mut value = Val::handle(HandleKind::Opaque, index);
+    value.flags = generation;
+    value
+}
+
+impl VmHandles {
+    pub fn begin_call(&mut self, module: ModuleId) {
+        self.module = Some(module);
+        self.created.clear();
+    }
+
+    /// Free what the call created and did not return (all of it on failure).
+    pub fn end_call(&mut self, out: &[Val], ok: bool) {
+        let Some(owner) = self.module.take() else {
+            return;
+        };
+        let mut index = 0;
+        while index < self.created.len() {
+            let id = self.created[index];
+            let returned = ok
+                && out
+                    .iter()
+                    .any(|&value| decode(value).is_some_and(|(i, _)| i == id));
+            if returned {
+                index += 1;
+            } else {
+                self.free_index(owner, id);
+                self.created.swap_remove(index);
+            }
+        }
+    }
+
+    /// Whether `value` is a handle the last native call created and returned.
+    pub fn created_in_call(&self, value: Val) -> bool {
+        decode(value).is_some_and(|(id, generation)| {
+            self.created.contains(&id) && self.is_live(id, generation)
+        })
+    }
+
+    fn is_live(&self, id: u32, generation: u16) -> bool {
+        self.entries
+            .get(id as usize)
+            .is_some_and(|entry| entry.value.is_some() && entry.generation == generation)
+    }
+
+    fn free_index(&mut self, owner: ModuleId, id: u32) -> bool {
+        match self.entries.get_mut(id as usize) {
+            Some(entry) if entry.value.is_some() && entry.owner == owner => {
+                entry.value = None;
+                entry.generation = entry.generation.wrapping_add(1);
+                self.free.push(id);
+                self.live -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Free the entry `value` names, if `owner` holds it.
+    pub fn free(&mut self, owner: ModuleId, value: Val) -> bool {
+        match decode(value) {
+            Some((id, generation)) if self.is_live(id, generation) => self.free_index(owner, id),
+            _ => false,
+        }
+    }
+
+    /// Owner and current handle of a live entry.
+    pub fn live_handle(&self, id: u32) -> Option<(ModuleId, Val)> {
+        let entry = self.entries.get(id as usize)?;
+        entry
+            .value
+            .is_some()
+            .then(|| (entry.owner, encode(id, entry.generation)))
+    }
+
+    pub fn live_count(&self) -> usize {
+        self.live
+    }
+
+    /// Entries allocated, live or free.
+    pub fn slot_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Free the entries of `owner` that `keep` does not mark.
+    pub fn retain_module(&mut self, owner: ModuleId, keep: impl Fn(u32) -> bool) {
+        for id in 0..self.entries.len() as u32 {
+            if self.entries[id as usize].owner == owner && !keep(id) {
+                self.free_index(owner, id);
+            }
+        }
+    }
+
+    /// Free every entry of an unloaded module.
+    pub fn release_module(&mut self, owner: ModuleId) {
+        self.retain_module(owner, |_| false);
+    }
+}
+
+impl NativeHandles for VmHandles {
+    fn get(&self, slot: Val) -> Result<&dyn Any, Trap> {
+        let (id, generation) = decode(slot).ok_or(Trap::InvalidHandle)?;
+        let entry = self.entries.get(id as usize).ok_or(Trap::InvalidHandle)?;
+        if entry.generation != generation || Some(entry.owner) != self.module {
+            return Err(Trap::InvalidHandle);
+        }
+        entry.value.as_deref().ok_or(Trap::InvalidHandle)
+    }
+
+    fn put(&mut self, value: Box<dyn Any>) -> Result<Val, Trap> {
+        let owner = self.module.ok_or(Trap::InvalidHandle)?;
+        if self.live >= MAX_LIVE_HANDLES {
+            return Err(Trap::OutOfBounds);
+        }
+        let id = if let Some(id) = self.free.pop() {
+            let entry = &mut self.entries[id as usize];
+            entry.owner = owner;
+            entry.value = Some(value);
+            id
+        } else {
+            let id = u32::try_from(self.entries.len()).map_err(|_| Trap::OutOfBounds)?;
+            self.entries.push(Entry {
+                owner,
+                generation: 0,
+                value: Some(value),
+            });
+            id
+        };
+        self.live += 1;
+        self.created.push(id);
+        Ok(encode(id, self.entries[id as usize].generation))
+    }
+}

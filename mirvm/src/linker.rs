@@ -329,6 +329,17 @@ impl ModuleRegistry {
         self.natives.register::<N>()
     }
 
+    /// Register a description with an explicit thunk table (tests and hosts
+    /// that wrap generated thunks).
+    #[doc(hidden)]
+    pub fn register_native_parts(
+        &mut self,
+        desc: &'static mirui::api::ApiDescription,
+        thunks: alloc::vec::Vec<crate::native::NativeThunk>,
+    ) -> Result<(), crate::native::NativeLinkError> {
+        self.natives.register_parts(desc, thunks)
+    }
+
     /// Registered native descriptions and thunks; also the compiler-facing
     /// [`mirui::api::ApiCatalog`].
     pub fn natives(&self) -> &crate::native::NativeRegistry {

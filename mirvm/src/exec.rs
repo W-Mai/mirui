@@ -1385,6 +1385,12 @@ fn exec_function_inner(
                 // so the string store can borrow it.
                 let mut stack = core::mem::take(&mut rt.vstack);
                 let mut handles = core::mem::take(&mut rt.native_handles);
+                let mut commands = core::mem::take(&mut rt.native_commands);
+                let staging = rt.ecs_call_active;
+                // SAFETY: `current_event` is set only while the event handler
+                // that owns the event runs, and this call ends inside it.
+                let event = rt.current_event.map(|event| unsafe { &*event });
+                handles.begin_call(module_id);
                 let result = {
                     let (lower, upper) = stack.split_at_mut(out_start);
                     let out = &mut upper[..rets];
@@ -1401,10 +1407,28 @@ fn exec_function_inner(
                     if let Some(entity) = ctx.self_entity {
                         cx = cx.with_entity(entity);
                     }
-                    thunk(&mut cx, &lower[start..], out)
+                    if let Some(event) = event {
+                        cx = cx.with_event(event);
+                    }
+                    if staging {
+                        cx = cx.with_commands(commands.commands());
+                    }
+                    let result = thunk(&mut cx, &lower[start..], out);
+                    handles.end_call(out, result.is_ok());
+                    result
                 };
                 rt.vstack = stack;
                 rt.native_handles = handles;
+                rt.native_commands = commands;
+                if scoped && result.is_ok() {
+                    for idx in out_start..out_start + rets {
+                        let value = rt.vstack[idx];
+                        if rt.native_handles.created_in_call(value) {
+                            rt.string_scope
+                                .push(crate::handles::HANDLE_SCOPE_BIT | value.data);
+                        }
+                    }
+                }
                 match result {
                     Ok(()) => {}
                     Err(crate::native::Trap::StringBudget) => trap!(TrapCode::StringBudget),

@@ -535,8 +535,11 @@ pub struct VmRuntime {
     mounts: Vec<ActiveMount>,
     pending_effects: Vec<PendingEffect>,
     pub(crate) query_cursors: Vec<Option<crate::exec::QueryCursor>>,
-    ecs_call_active: bool,
+    pub(crate) ecs_call_active: bool,
     staged_commands: Vec<VmDeferredCmd>,
+    /// Commands native calls staged during the running callback; committed
+    /// with [`Self::staged_commands`] in program order, dropped on a trap.
+    pub(crate) native_commands: mirui::ecs::StagedCommands,
     pub(crate) pending_install: Option<crate::scheduled::PendingInstall>,
     staged_values: Vec<Val>,
     staged_strings: Option<ScratchBuf>,
@@ -559,7 +562,10 @@ pub struct VmRuntime {
     pub(crate) string_tmp: String,
     native_links: Vec<(ModuleId, Vec<u32>)>,
     /// Opaque native objects (`Signal<T>`, `Theme`, …) referenced from slots.
-    pub(crate) native_handles: crate::native::HandleTable,
+    pub(crate) native_handles: crate::handles::VmHandles,
+    /// The event an event-handler callback is dispatching, for native calls;
+    /// set only while that handler runs.
+    pub(crate) current_event: Option<*const dyn core::any::Any>,
 }
 
 /// Host-configurable execution limits.
@@ -573,8 +579,30 @@ pub struct VmLimits {
     pub value_stack_slots: u32,
     /// Bytes all string slots of one module may hold together.
     pub string_bytes: u32,
-    /// Bytes of module heap objects (reserved for growable collections).
+    /// Bytes of each module's heap vectors (`Vec<T>`).
     pub heap_bytes: u32,
+}
+
+impl VmLimits {
+    /// Starting budgets for an ESP32-class board, where the VM shares about
+    /// 300 KiB of SRAM with the UI: 8 KiB of value stack (enough for 12
+    /// frames of 40 slots), 8 KiB of strings and 8 KiB of heap per module.
+    /// Not yet measured on hardware.
+    pub const ESP32: Self = Self {
+        fuel_per_callback: 4096,
+        max_call_depth: 12,
+        value_stack_slots: 1024,
+        string_bytes: 8 * 1024,
+        heap_bytes: 8 * 1024,
+    };
+
+    /// RAM the value stack and one module's string and heap budgets can
+    /// occupy at their limits, in bytes.
+    pub const fn ram_bytes(&self) -> usize {
+        self.value_stack_slots as usize * core::mem::size_of::<Val>()
+            + self.string_bytes as usize
+            + self.heap_bytes as usize
+    }
 }
 
 impl Default for VmLimits {
@@ -713,6 +741,8 @@ pub(crate) struct VmDeferredCmd {
     kind: DeferredKind,
     start: usize,
     count: usize,
+    /// Native commands staged before this one; they commit first.
+    native_mark: usize,
 }
 
 fn owns_subtree(world: &World, module: ModuleId, entity: Entity, depth: u8) -> bool {
@@ -764,6 +794,7 @@ impl VmRuntime {
     /// Clear all staged effects while retaining their storage for future ticks.
     pub(crate) fn discard_staged_commands(&mut self) {
         self.staged_commands.clear();
+        self.native_commands.discard();
         self.staged_values.clear();
         self.motions.release_pending();
         if let Some(scratch) = &mut self.staged_strings {
@@ -883,6 +914,7 @@ impl VmRuntime {
             kind,
             start,
             count: values.len(),
+            native_mark: self.native_commands.len(),
         });
         Ok(())
     }
@@ -914,6 +946,7 @@ impl VmRuntime {
             kind,
             start,
             count: self.staged_values.len() - start,
+            native_mark: self.native_commands.len(),
         });
     }
 
@@ -1048,6 +1081,9 @@ impl VmRuntime {
     fn apply_staged_commands(&mut self, world: &mut World) -> Result<(), VmError> {
         for index in 0..self.staged_commands.len() {
             let command = self.staged_commands[index];
+            self.native_commands
+                .commit_through(world, command.native_mark)
+                .map_err(VmError::Command)?;
             if matches!(
                 command.kind,
                 DeferredKind::SetThemeId | DeferredKind::SetTheme
@@ -1061,6 +1097,7 @@ impl VmRuntime {
                 kind,
                 start,
                 count,
+                ..
             } = command;
             if !world.is_alive(entity) {
                 continue;
@@ -1167,7 +1204,9 @@ impl VmRuntime {
                 }
             }
         }
-        Ok(())
+        self.native_commands
+            .commit_through(world, usize::MAX)
+            .map_err(VmError::Command)
     }
 }
 
@@ -1210,6 +1249,7 @@ impl VmRuntime {
             query_cursors: Vec::new(),
             ecs_call_active: false,
             staged_commands: Vec::new(),
+            native_commands: mirui::ecs::StagedCommands::begin(),
             pending_install: None,
             staged_values: Vec::new(),
             staged_strings: None,
@@ -1222,7 +1262,8 @@ impl VmRuntime {
             last_trap: None,
             string_tmp: String::new(),
             native_links: Vec::new(),
-            native_handles: crate::native::HandleTable::new(),
+            native_handles: crate::handles::VmHandles::default(),
+            current_event: None,
             next_module_id: 1,
             next_mount_id: 1,
             next_asset_revision: 1,
@@ -1556,6 +1597,61 @@ impl VmRuntime {
         (signals, strings, motions)
     }
 
+    /// Free the module's heap vectors and native handles that no model field,
+    /// mount argument, local component field or `extra_roots` value reaches.
+    /// Runs during reload migration, outside any callback.
+    fn reclaim_unreachable(
+        &mut self,
+        world: &World,
+        module_id: ModuleId,
+        slots: &[ModelSlotId],
+        extra_roots: &[Val],
+    ) {
+        if self.heap.object_count() == 0 && self.native_handles.slot_count() == 0 {
+            return;
+        }
+        let mut work: Vec<Val> = extra_roots.to_vec();
+        for &sid in slots {
+            if let Some(model) = self.model_slots.get(sid.0 as usize) {
+                work.extend(model.fields.iter().map(|field| field.value));
+            }
+        }
+        for mount in &self.mounts {
+            if mount.module_id == module_id {
+                work.extend_from_slice(&mount.args);
+            }
+        }
+        if let Some(index) = world.resource::<VmComponentIndex>() {
+            for (type_id, entities) in index.module_entities(module_id).iter().enumerate() {
+                for &entity in entities {
+                    if let Some(instance) = world
+                        .get::<VmLocalComponents>(entity)
+                        .and_then(|components| components.get(module_id, type_id as u16))
+                    {
+                        work.extend_from_slice(instance.fields.as_slice());
+                    }
+                }
+            }
+        }
+        let mut heap_keep = alloc::vec![false; self.heap.object_count()];
+        let mut handle_keep = alloc::vec![false; self.native_handles.slot_count()];
+        while let Some(value) = work.pop() {
+            if let Some((idx, elements)) = self.heap.live_elements(module_id, value) {
+                if !heap_keep[idx] {
+                    heap_keep[idx] = true;
+                    work.extend_from_slice(elements);
+                }
+            } else if let Some((id, _)) = crate::handles::decode(value)
+                && let Some(keep) = handle_keep.get_mut(id as usize)
+            {
+                *keep = true;
+            }
+        }
+        self.heap.retain_module(module_id, |idx| heap_keep[idx]);
+        self.native_handles
+            .retain_module(module_id, |id| handle_keep[id as usize]);
+    }
+
     /// Read a module's pooled dynamic string slot (for host inspection & tests).
     pub fn read_string_slot(&self, slot_id: u32) -> Option<&str> {
         self.string_slots
@@ -1808,10 +1904,12 @@ impl VmRuntime {
         }
     }
 
-    /// The scope entry naming an owned string or heap vector.
+    /// The scope entry naming an owned string, heap vector or native handle.
     pub(crate) fn scope_entry(value: Val) -> Option<u32> {
         if let Ok(slot) = value.as_string_slot() {
             Some(slot)
+        } else if let Some((id, _)) = crate::handles::decode(value) {
+            (id < crate::handles::HANDLE_SCOPE_BIT).then_some(crate::handles::HANDLE_SCOPE_BIT | id)
         } else {
             value
                 .as_vec_handle()
@@ -1866,6 +1964,8 @@ impl VmRuntime {
                 && let Some(idx) = self.heap.free(owner, value)
             {
                 work.push(idx);
+            } else {
+                self.native_handles.free(owner, value);
             }
         }
     }
@@ -1883,6 +1983,14 @@ impl VmRuntime {
     /// Elements of a heap vector owned by `module`, as raw slots.
     pub fn vec_slots(&self, module: ModuleId, handle: Val) -> Option<&[Val]> {
         self.heap.elements(module, handle)
+    }
+
+    /// Live opaque native handles, and entries allocated for them.
+    pub fn native_handle_counts(&self) -> (usize, usize) {
+        (
+            self.native_handles.live_count(),
+            self.native_handles.slot_count(),
+        )
     }
 
     /// Heap bytes charged to `module` against `VmLimits::heap_bytes`.
@@ -1915,6 +2023,11 @@ impl VmRuntime {
                 if parent_scoped {
                     self.string_scope[kept] = id;
                     kept += 1;
+                }
+            } else if id & HEAP_SCOPE_BIT == 0 && id & crate::handles::HANDLE_SCOPE_BIT != 0 {
+                let index = id & !crate::handles::HANDLE_SCOPE_BIT;
+                if let Some((owner, handle)) = self.native_handles.live_handle(index) {
+                    self.native_handles.free(owner, handle);
                 }
             } else if id & HEAP_SCOPE_BIT != 0 {
                 if let Some((owner, handle)) = self.heap.live_handle((id & 0xffff) as u16) {
@@ -2743,6 +2856,17 @@ impl VmRuntime {
                 }
             }
         }
+        let snapshot_roots: Vec<Val> = old_slots_snapshot
+            .iter()
+            .flat_map(|(_, snap)| snap.fields.iter().map(|field| field.value))
+            .chain(
+                old_local_components_snapshot
+                    .iter()
+                    .flat_map(|(_, instances)| instances.iter())
+                    .flat_map(|instance| instance.fields.as_slice().iter().copied()),
+            )
+            .collect();
+        self.reclaim_unreachable(world, module_id, &retained_slots, &snapshot_roots);
         self.release_module_signals(module_id, &keep_signals);
         self.release_module_strings(module_id, &keep_strings);
         if let Some(queue) = world.resource_mut::<DespawnedMotions>() {
@@ -2834,6 +2958,7 @@ impl VmRuntime {
             let restored_slots = self.modules[mod_pos].model_slots.clone();
             let (keep_sig, keep_str, keep_mot) =
                 self.collect_retained_handles(world, module_id, &restored_slots);
+            self.reclaim_unreachable(world, module_id, &restored_slots, &[]);
             self.release_module_signals(module_id, &keep_sig);
             self.release_module_strings(module_id, &keep_str);
             self.release_documents(module_id, &restored_slots);
@@ -3114,7 +3239,7 @@ impl VmRuntime {
     }
 
     pub(crate) fn has_staged_commands(&self) -> bool {
-        !self.staged_commands.is_empty()
+        !self.staged_commands.is_empty() || !self.native_commands.is_empty()
     }
 
     fn unmount_inner(&mut self, world: &mut World, mount_id: MountId) -> bool {
@@ -3166,6 +3291,7 @@ impl VmRuntime {
         remove_module_local_components(world, module_id);
         self.release_module_signals(module_id, &[]);
         self.heap.release_module(module_id);
+        self.native_handles.release_module(module_id);
         self.release_module_strings(module_id, &[]);
         self.release_documents(module_id, &[]);
         self.motions.release_module(module_id, &[]);

@@ -560,6 +560,7 @@ fn invoke_event_fn(
     event_fields: [Val; 4],
     event_origin: Option<Entity>,
     commands: Option<DeferredCommands<'_>>,
+    event: &dyn core::any::Any,
 ) {
     let ctx = ExecContext {
         event_fields,
@@ -569,7 +570,7 @@ fn invoke_event_fn(
         default_model_slot: bind.default_model_slot,
         ..ExecContext::default()
     };
-    run_event(world, bind, commands, |rt, world| {
+    run_event(world, bind, commands, event, |rt, world| {
         rt.run_staged(world, bind.module_id, bind.fn_id, &[], ctx)
     });
 }
@@ -578,10 +579,15 @@ fn run_event(
     world: &mut World,
     bind: EventBindTarget,
     commands: Option<DeferredCommands<'_>>,
+    event: &dyn core::any::Any,
     run: impl FnOnce(&mut VmRuntime, &mut World) -> Result<Val, VmError>,
 ) {
     let result = VmRuntime::with_runtime_checked(world, false, |rt, world| {
-        if let Err(error) = run(rt, world) {
+        // Native calls in the handler read the event; it outlives the run.
+        rt.current_event = Some(event as *const dyn core::any::Any);
+        let result = run(rt, world);
+        rt.current_event = None;
+        if let Err(error) = result {
             rt.discard_staged_commands();
             return Err(error);
         }
@@ -643,6 +649,7 @@ fn bind_tap(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<
                 ],
                 Some(event.target),
                 commands,
+                event,
             );
         },
     );
@@ -672,6 +679,7 @@ fn bind_long_press(
                 ],
                 Some(event.target),
                 commands,
+                event,
             );
         },
     );
@@ -697,6 +705,7 @@ fn bind_pressed(world: &mut World, entity: Entity, bind: EventBindTarget) -> Res
                 ],
                 None,
                 commands,
+                event,
             );
         },
     );
@@ -722,6 +731,7 @@ fn bind_released(world: &mut World, entity: Entity, bind: EventBindTarget) -> Re
                 ],
                 None,
                 commands,
+                event,
             );
         },
     );
@@ -751,6 +761,7 @@ fn bind_press_cancelled(
                 ],
                 None,
                 commands,
+                event,
             );
         },
     );
@@ -780,6 +791,7 @@ fn bind_hover_changed(
                 ],
                 None,
                 commands,
+                event,
             );
         },
     );
@@ -809,6 +821,7 @@ fn bind_focus_changed(
                 ],
                 None,
                 commands,
+                event,
             );
         },
     );
@@ -840,6 +853,7 @@ fn bind_value_changed(
                         ],
                         None,
                         commands,
+                        event,
                     );
                 },
             );
@@ -870,6 +884,7 @@ fn bind_toggled(world: &mut World, entity: Entity, bind: EventBindTarget) -> Res
                     [Val::bool(event.now), Val::UNIT, Val::UNIT, Val::UNIT],
                     None,
                     commands,
+                    event,
                 );
             },
         );
@@ -888,6 +903,7 @@ fn bind_toggled(world: &mut World, entity: Entity, bind: EventBindTarget) -> Res
                     [Val::bool(event.now), Val::UNIT, Val::UNIT, Val::UNIT],
                     None,
                     commands,
+                    event,
                 );
             },
         );
@@ -1035,6 +1051,7 @@ fn bind_counted_tap(
                 ],
                 Some(event.target),
                 commands,
+                event,
             );
         },
     );
@@ -1060,6 +1077,7 @@ fn bind_pinch(world: &mut World, entity: Entity, bind: EventBindTarget) -> Resul
                 ],
                 Some(event.target),
                 commands,
+                event,
             );
         },
     );
@@ -1085,6 +1103,7 @@ fn bind_rotate(world: &mut World, entity: Entity, bind: EventBindTarget) -> Resu
                 ],
                 Some(event.target),
                 commands,
+                event,
             );
         },
     );
@@ -1114,6 +1133,7 @@ fn bind_drag_start(
                 ],
                 Some(event.target),
                 commands,
+                event,
             );
         },
     );
@@ -1139,6 +1159,7 @@ fn bind_drag_move(world: &mut World, entity: Entity, bind: EventBindTarget) -> R
                 ],
                 Some(event.target),
                 commands,
+                event,
             );
         },
     );
@@ -1164,6 +1185,7 @@ fn bind_drag_end(world: &mut World, entity: Entity, bind: EventBindTarget) -> Re
                 ],
                 Some(event.target),
                 commands,
+                event,
             );
         },
     );
@@ -1193,6 +1215,7 @@ fn bind_drag_cancel(
                 ],
                 Some(event.target),
                 commands,
+                event,
             );
         },
     );
@@ -1207,8 +1230,9 @@ fn invoke_text_event_fn(
     bind: EventBindTarget,
     len: u32,
     commands: Option<DeferredCommands<'_>>,
+    event: &dyn core::any::Any,
 ) {
-    run_event(world, bind, commands, |rt, world| {
+    run_event(world, bind, commands, event, |rt, world| {
         rt.scratch.clear();
         rt.arena.reset();
         let ctx = ExecContext {
@@ -1230,8 +1254,8 @@ fn bind_submitted(world: &mut World, entity: Entity, bind: EventBindTarget) -> R
     let cb = TextEditing::Submitted.__bind_world_commands::<NodeContext, _>(
         "mirvm::Submitted",
         event_command_capacity(bind),
-        move |world, _event, target, commands| {
-            invoke_text_event_fn(world, target, bind, 0, commands);
+        move |world, event, target, commands| {
+            invoke_text_event_fn(world, target, bind, 0, commands, event);
         },
     );
     install_entity_event(world, entity, TextEditing::Submitted, cb);
@@ -1250,7 +1274,7 @@ fn bind_text_changed(
         "mirvm::TextChanged",
         event_command_capacity(bind),
         move |world, event, target, commands| {
-            invoke_text_event_fn(world, target, bind, event.len, commands);
+            invoke_text_event_fn(world, target, bind, event.len, commands, event);
         },
     );
     install_entity_event(world, entity, TextEditing::Changed, cb);
@@ -1285,6 +1309,7 @@ fn bind_scroll_started(
                 ],
                 None,
                 commands,
+                event,
             );
         },
     );
@@ -1314,6 +1339,7 @@ fn bind_scroll_changed(
                 ],
                 None,
                 commands,
+                event,
             );
         },
     );
@@ -1344,6 +1370,7 @@ fn bind_scroll_ended(
                 ],
                 None,
                 commands,
+                event,
             );
         },
     );
@@ -1359,9 +1386,9 @@ fn bind_app_started(
     let cb = Started::EVENT.__bind_world_commands::<AppContext, _>(
         "mirvm::Started",
         event_command_capacity(bind),
-        move |world, _event, _target, commands| {
+        move |world, event, _target, commands| {
             if world.is_alive(entity) {
-                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands);
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands, event);
             }
         },
     );
@@ -1379,9 +1406,9 @@ fn bind_app_resumed(
     let cb = Resumed::EVENT.__bind_world_commands::<AppContext, _>(
         "mirvm::Resumed",
         event_command_capacity(bind),
-        move |world, _event, _target, commands| {
+        move |world, event, _target, commands| {
             if world.is_alive(entity) {
-                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands);
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands, event);
             }
         },
     );
@@ -1399,9 +1426,9 @@ fn bind_app_suspended(
     let cb = Suspended::EVENT.__bind_world_commands::<AppContext, _>(
         "mirvm::Suspended",
         event_command_capacity(bind),
-        move |world, _event, _target, commands| {
+        move |world, event, _target, commands| {
             if world.is_alive(entity) {
-                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands);
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands, event);
             }
         },
     );
@@ -1419,9 +1446,9 @@ fn bind_app_quitting(
     let cb = Quit::EVENT.__bind_world_commands::<AppContext, _>(
         "mirvm::Quit",
         event_command_capacity(bind),
-        move |world, _event, _target, commands| {
+        move |world, event, _target, commands| {
             if world.is_alive(entity) {
-                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands);
+                invoke_event_fn(world, entity, bind, [Val::UNIT; 4], None, commands, event);
             }
         },
     );
@@ -1455,6 +1482,7 @@ fn bind_selection_changed(
                 ],
                 None,
                 commands,
+                event,
             );
         },
     );
@@ -1473,8 +1501,8 @@ fn bind_drag_started(
     let cb = Slider::DragStarted.__bind_world_commands::<NodeContext, _>(
         "mirvm::Slider::DragStarted",
         event_command_capacity(bind),
-        move |world, _event, target, commands| {
-            invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands);
+        move |world, event, target, commands| {
+            invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands, event);
         },
     );
     install_entity_event(world, entity, Slider::DragStarted, cb);
@@ -1492,8 +1520,8 @@ fn bind_drag_ended(
     let cb = Slider::DragEnded.__bind_world_commands::<NodeContext, _>(
         "mirvm::Slider::DragEnded",
         event_command_capacity(bind),
-        move |world, _event, target, commands| {
-            invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands);
+        move |world, event, target, commands| {
+            invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands, event);
         },
     );
     install_entity_event(world, entity, Slider::DragEnded, cb);
@@ -1516,7 +1544,15 @@ fn bind_key(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<
             "mirvm::Key",
             event_command_capacity(bind),
             move |world, event, target, commands| {
-                invoke_event_fn(world, target, bind, key_fields(event), None, commands);
+                invoke_event_fn(
+                    world,
+                    target,
+                    bind,
+                    key_fields(event),
+                    None,
+                    commands,
+                    event,
+                );
             },
         );
         install_entity_event(world, entity, Key::EVENT, cb);
@@ -1527,7 +1563,15 @@ fn bind_key(world: &mut World, entity: Entity, bind: EventBindTarget) -> Result<
         event_command_capacity(bind),
         move |world, event, _target, commands| {
             if world.is_alive(entity) {
-                invoke_event_fn(world, entity, bind, key_fields(event), None, commands);
+                invoke_event_fn(
+                    world,
+                    entity,
+                    bind,
+                    key_fields(event),
+                    None,
+                    commands,
+                    event,
+                );
             }
         },
     );

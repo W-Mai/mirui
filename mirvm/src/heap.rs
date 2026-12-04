@@ -353,6 +353,31 @@ impl Heap {
             .then(|| (object.owner, Val::vec_handle(idx, object.generation)))
     }
 
+    /// Objects allocated, live or free.
+    pub fn object_count(&self) -> usize {
+        self.objects.len()
+    }
+
+    /// Index and elements of a live vector of `owner`.
+    pub fn live_elements(&self, owner: ModuleId, handle: Val) -> Option<(usize, &[Val])> {
+        let idx = self.index_of(owner, handle).ok()?;
+        Some((idx, &self.objects[idx].data))
+    }
+
+    /// Free the live objects of `owner` that `keep` does not mark; their
+    /// buffers are dropped too.
+    pub fn retain_module(&mut self, owner: ModuleId, keep: impl Fn(usize) -> bool) {
+        for (idx, object) in self.objects.iter_mut().enumerate() {
+            if object.owner == owner && object.live && !keep(idx) {
+                object.live = false;
+                object.generation = object.generation.wrapping_add(1);
+                object.len = 0;
+                object.data = Vec::new();
+                self.free.push(idx as u16);
+            }
+        }
+    }
+
     /// Free every object of an unloaded module.
     pub fn release_module(&mut self, owner: ModuleId) {
         for (idx, object) in self.objects.iter_mut().enumerate() {
