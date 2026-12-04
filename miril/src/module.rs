@@ -9,6 +9,7 @@ use syn::{
 use crate::animate::{AnimateArgs, reject_motion_component_alias};
 use crate::binding::BindingSpec;
 use crate::compose::{ComposeFnIr, ComposeParamIr, parse_compose_fn};
+use crate::compose_decl::{parse_compose_export, validate_compose_declaration};
 use crate::event::{parse_event_parameters, reject_event_arguments, validate_event_signature};
 use crate::install::{parse_install_export, validate_install_captures, validate_install_signature};
 use crate::model::{ModelImplIr, ModelStructIr, parse_model_impl, parse_model_struct};
@@ -224,16 +225,6 @@ fn attr_is(attr: &Attribute, expected: &str) -> bool {
         .is_some_and(|seg| seg.ident == expected)
 }
 
-/// Parse an attribute that accepts nothing but an optional bare `export`.
-fn parse_bare_export(attr: &Attribute) -> syn::Result<bool> {
-    match &attr.meta {
-        Meta::Path(_) => Ok(false),
-        Meta::List(list) if list.tokens.is_empty() => Ok(false),
-        _ if attr.parse_args::<Ident>().is_ok_and(|arg| arg == "export") => Ok(true),
-        _ => Err(syn::Error::new_spanned(attr, "expected bare `export`")),
-    }
-}
-
 fn attr_has_export(attr: &Attribute) -> bool {
     let Meta::List(list) = &attr.meta else {
         return false;
@@ -305,7 +296,8 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
             }
             Item::Fn(item_fn) => {
                 if let Some(compose_attr) = item_fn.attrs.iter().find(|a| attr_is(a, "compose")) {
-                    let exported = parse_bare_export(compose_attr)?;
+                    let exported = parse_compose_export(&attribute_arguments(compose_attr))?;
+                    validate_compose_declaration(item_fn)?;
                     module.composes.push(parse_compose_fn(item_fn, exported)?);
                 } else if let Some(timer_attr) = item_fn.attrs.iter().find(|a| attr_is(a, "timer"))
                 {
@@ -362,12 +354,15 @@ pub fn parse_module_items(items: &[Item]) -> syn::Result<ModuleIr> {
 mod tests {
     use super::*;
 
+    fn roles(source: &str) -> syn::Result<crate::compose::ComposeFnIr> {
+        crate::compose::parse_compose_fn(&syn::parse_str(source)?, false)
+    }
+
     #[test]
     fn parses_ecs_roles_and_canonical_query_filters() {
         use crate::compose::{ComposeParamKind, QueryItemIr};
 
         let source = r#"
-            #[compose]
             fn sample(
                 rows: query!(Entity, Spin, mut TransformState, optional UserState;
                     with HitTarget; with Focusable; without Hidden;),
@@ -377,8 +372,7 @@ mod tests {
                 canonical: query!(optional Text, mut Style; with Active; without Hidden;),
             ) {}
         "#;
-        let module = parse_module_str(source).unwrap();
-        let params = &module.composes[0].params;
+        let params = &roles(source).unwrap().params;
         let ComposeParamKind::Query(query) = &params[0].kind else {
             panic!("missing query")
         };
@@ -446,8 +440,8 @@ mod tests {
             "c: commands!(Text)",
             "e: entity!(Entity)",
         ] {
-            let src = format!("#[compose] fn invalid({params}) {{}}");
-            assert!(parse_module_str(&src).is_err(), "{src}");
+            let src = format!("fn invalid({params}) {{}}");
+            assert!(roles(&src).is_err(), "{src}");
         }
     }
 

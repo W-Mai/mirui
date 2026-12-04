@@ -136,3 +136,26 @@ fn install_declarations() {
         ),
     ]);
 }
+
+#[test]
+fn compose_declarations() {
+    rejects(&[
+        (
+            "#[compose(once)]\nfn panel() {}",
+            "`#[compose]` only accepts `export`",
+        ),
+        (
+            "#[compose]\nfn panel(cx: i32) {}",
+            "cannot have a parameter named `cx`",
+        ),
+        ("#[compose]\nfn panel(c: commands!()) {}", "commands!"),
+        (
+            "#[compose]\nfn panel(ref title: prop!(i32)) {}",
+            "Prop parameters must use an identifier",
+        ),
+        (
+            "#[compose]\nfn panel(mut state: model!(State)) {}",
+            "Compose Model parameters must use a plain identifier",
+        ),
+    ]);
+}

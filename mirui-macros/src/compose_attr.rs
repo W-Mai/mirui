@@ -1,6 +1,8 @@
 use miril::binding::{
-    BindingAccess, BindingCardinality, BindingSource, BindingSpec, COMPOSE_ROLES,
-    ComposeResourceExpression, LogicalType, ModelSource, RoleKind,
+    BindingAccess, BindingCardinality, BindingSource, BindingSpec, ComposeResourceExpression,
+};
+use miril::compose_decl::{
+    ComposeInput, parse_compose_export, parse_compose_input, validate_compose_signature,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
@@ -8,20 +10,9 @@ use syn::spanned::Spanned;
 use syn::visit_mut::VisitMut;
 
 pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let is_export = if !attr.is_empty() {
-        let is_export = syn::parse2::<syn::Ident>(attr.clone())
-            .map(|ident| ident == "export")
-            .unwrap_or(false);
-        if !is_export {
-            return syn::Error::new_spanned(
-                attr,
-                "`#[compose]` only accepts `export`; declare Model parameters as `name: model!(T)`",
-            )
-            .to_compile_error();
-        }
-        true
-    } else {
-        false
+    let is_export = match parse_compose_export(&attr) {
+        Ok(is_export) => is_export,
+        Err(error) => return error.to_compile_error(),
     };
 
     let parsed: syn::Item = match syn::parse2(item) {
@@ -39,12 +30,8 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     };
 
-    if function.sig.asyncness.is_some() {
-        return syn::Error::new(
-            function.sig.asyncness.span(),
-            "`#[compose]` does not support async functions",
-        )
-        .to_compile_error();
+    if let Err(error) = validate_compose_signature(&function) {
+        return error.to_compile_error();
     }
     for (index, parameter) in function.sig.inputs.iter_mut().enumerate() {
         if let syn::FnArg::Typed(parameter) = parameter {
@@ -61,131 +48,32 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut models = Vec::new();
     let mut props = Vec::new();
     for (index, input) in function.sig.inputs.iter_mut().enumerate() {
-        let syn::FnArg::Typed(parameter) = input else {
-            return syn::Error::new_spanned(
-                input,
-                "`#[compose]` functions cannot have a receiver; use a named parameter",
-            )
-            .to_compile_error();
-        };
-
-        if let syn::Pat::Ident(pattern) = &*parameter.pat
-            && pattern.ident == "cx"
-        {
-            return syn::Error::new(
-                pattern.ident.span(),
-                "`#[compose]` cannot have a parameter named `cx`; the attribute provides it",
-            )
-            .to_compile_error();
-        }
-
-        let role = match COMPOSE_ROLES.classify(&parameter.ty, "#[compose]") {
+        let role = match parse_compose_input(input) {
             Ok(role) => role,
             Err(error) => return error.to_compile_error(),
         };
-        let Some((role, type_role)) = role else {
-            continue;
+        let syn::FnArg::Typed(parameter) = input else {
+            unreachable!("receivers are rejected");
         };
-        if role == RoleKind::Prop {
-            let ty = match syn::parse2::<syn::Type>(type_role.mac.tokens) {
-                Ok(ty) => ty,
-                Err(error) => return error.to_compile_error(),
-            };
-            let syn::Pat::Ident(pattern) = &*parameter.pat else {
-                return syn::Error::new_spanned(
-                    &parameter.pat,
-                    "Prop parameters must use an identifier",
-                )
-                .to_compile_error();
-            };
-            if pattern.by_ref.is_some() || pattern.subpat.is_some() {
-                return syn::Error::new_spanned(
-                    &parameter.pat,
-                    "Prop parameters must use an identifier",
-                )
-                .to_compile_error();
+        match role {
+            ComposeInput::Plain => {}
+            ComposeInput::Prop { name, ty } => {
+                *parameter.ty = syn::parse_quote!(::mirui::ui::Prop<#ty>);
+                props.push(index);
+                captures.push(name);
             }
-            *parameter.ty = syn::parse_quote!(::mirui::ui::Prop<#ty>);
-            props.push(index);
-            captures.push(pattern.ident.clone());
-            continue;
+            ComposeInput::Model { name, ty, optional } => {
+                *parameter.ty = if optional {
+                    syn::parse_quote!(
+                        ::core::option::Option<<#ty as ::mirui::core::model::BindType>::Shared>
+                    )
+                } else {
+                    syn::parse_quote!(<#ty as ::mirui::core::model::BindType>::Shared)
+                };
+                models.push(name.clone());
+                captures.push(name);
+            }
         }
-        debug_assert_eq!(role, RoleKind::Model);
-
-        if let Some(attribute) = parameter.attrs.first() {
-            return syn::Error::new_spanned(
-                attribute,
-                "Compose Model parameters do not accept attributes",
-            )
-            .to_compile_error();
-        }
-        let syn::Pat::Ident(pattern) = &*parameter.pat else {
-            return syn::Error::new_spanned(
-                &parameter.pat,
-                "Compose Model parameters must use a plain identifier",
-            )
-            .to_compile_error();
-        };
-        if pattern.by_ref.is_some() || pattern.mutability.is_some() || pattern.subpat.is_some() {
-            return syn::Error::new_spanned(
-                &parameter.pat,
-                "Compose Model parameters must use a plain identifier",
-            )
-            .to_compile_error();
-        }
-
-        let binding = match BindingSpec::parse_model_type_role(pattern.ident.clone(), &parameter.ty)
-        {
-            Ok(Some(binding)) => binding,
-            Ok(None) => {
-                return syn::Error::new_spanned(
-                    &parameter.ty,
-                    "Compose Model parameters must use a direct `model!(...)` role",
-                )
-                .to_compile_error();
-            }
-            Err(error) => return error.to_compile_error(),
-        };
-        let model_type = match (&binding.source, &binding.logical_type) {
-            (
-                BindingSource::Model(ModelSource::Registered { .. }),
-                LogicalType::Explicit(model_type),
-            ) => model_type.clone(),
-            (BindingSource::Model(ModelSource::ViewComponentField { .. }), _) => {
-                return syn::Error::new(
-                    binding.syntax.span(),
-                    "`#[compose]` Model parameters select registered instances; use `model!(T)` or `model!(optional T)`",
-                )
-                .to_compile_error();
-            }
-            _ => {
-                return syn::Error::new(
-                    binding.syntax.span(),
-                    "Compose Model parameters must use `model!(T)` or `model!(optional T)`",
-                )
-                .to_compile_error();
-            }
-        };
-
-        *parameter.ty = match binding.cardinality {
-            BindingCardinality::Required => syn::parse_quote!(
-                <#model_type as ::mirui::core::model::BindType>::Shared
-            ),
-            BindingCardinality::Optional => syn::parse_quote!(
-                ::core::option::Option<
-                    <#model_type as ::mirui::core::model::BindType>::Shared
-                >
-            ),
-            BindingCardinality::Many => {
-                return syn::Error::new(
-                    binding.syntax.span(),
-                    "`#[compose]` Model parameters cannot have many cardinality",
-                )
-                .to_compile_error();
-            }
-        };
-        models.push(binding.name.clone());
-        captures.push(binding.name);
     }
 
     if !captures.is_empty() {
