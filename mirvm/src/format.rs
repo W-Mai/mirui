@@ -638,7 +638,7 @@ pub struct SystemDesc {
     pub install: bool,
     pub init_param_count: u8,
     pub init_param_types: [u8; 4],
-    /// Model or import index, or the enum type ID for an enum parameter.
+    /// Model or import index, or the enum type ID for an installer's enum value.
     pub init_param_models: [u16; 4],
     pub required_builtin_count: u8,
     pub required_builtins: [u8; 8],
@@ -2758,7 +2758,8 @@ pub fn verify_module<'a>(
                 INIT_HOST_MODEL => view
                     .get_import(idx)
                     .is_some_and(|import| import.kind == ImportKind::HostModel),
-                tag => SystemDesc::scalar_param(tag),
+                // Only installers take values; systems and timers take models.
+                tag => desc.install && SystemDesc::scalar_param(tag),
             };
             if !valid {
                 return Err(invalid);
@@ -5212,6 +5213,27 @@ mod local_component_format_tests {
                 Err(VerifyError::InvalidSystem { index: 0 })
             ));
         }
+        // A system or timer takes no value parameter, even one its function accepts.
+        for timer in [false, true] {
+            let mut builder = scheduled_builder();
+            let takes_value = builder.add_function(
+                "takes_value",
+                FunctionFlags::NONE,
+                1,
+                1,
+                1,
+                vec![Inst::op(Op::PushUnit), Inst::op(Op::Return)],
+            );
+            let desc = &mut builder.systems[usize::from(timer)];
+            desc.fn_idx = takes_value;
+            desc.init_param_count = 1;
+            desc.init_param_types[0] = crate::val::ValTag::I32 as u8;
+            assert!(matches!(
+                verify_module(&builder.encode(), &limits),
+                Err(VerifyError::InvalidSystem { index }) if index == u16::from(timer)
+            ));
+        }
+
         let mut builder = scheduled_builder();
         builder.exports[0].name_str_idx = builder.add_str("wrong");
         assert!(matches!(

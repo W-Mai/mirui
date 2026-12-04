@@ -3957,11 +3957,6 @@ impl VmRuntime {
                 }
             }
         }
-        for export in &self.modules[mod_pos].installed_exports {
-            for text in export.captured_strings() {
-                push_unique(text);
-            }
-        }
         retained
     }
 }

@@ -430,20 +430,10 @@ fn resolve(
                     .filter(|v| v.tag == tag)
                     .ok_or(VmError::TypeMismatch)?;
                 if tag == ValTag::ConstStr as u8 {
-                    if let Some(binding) = previous {
-                        let text = binding.init_strings[i]
-                            .as_deref()
-                            .ok_or(VmError::TypeMismatch)?;
-                        let index = (0..view.string_count())
-                            .find(|&idx| view.get_str(idx) == Some(text))
-                            .ok_or(VmError::TypeMismatch)?;
-                        *arg = Val::const_str(index);
-                        continue;
-                    }
                     view.get_str(provided.flags).ok_or(VmError::TypeMismatch)?;
                 }
                 if tag == ValTag::Enum as u8 {
-                    if previous.is_none() && provided.flags != index {
+                    if provided.flags != index {
                         return Err(VmError::TypeMismatch);
                     }
                     Val::enum_val(index, provided.data)
@@ -473,7 +463,6 @@ pub(crate) struct DynamicBinding {
     init_param_count: u8,
     init_types: [u8; 4],
     init_names: [Option<Box<str>>; 4],
-    init_strings: [Option<Box<str>>; 4],
     signature: u64,
     private: bool,
     module_position: Cell<Option<usize>>,
@@ -567,13 +556,6 @@ impl DynamicBinding {
             init_param_count: desc.init_param_count,
             init_types: desc.init_param_types,
             init_names: core::array::from_fn(|i| parameter_name(view, desc, i).map(Box::from)),
-            init_strings: resolved.args.map(|arg| {
-                if arg.tag == ValTag::ConstStr as u8 {
-                    view.get_str(arg.flags).map(Box::from)
-                } else {
-                    None
-                }
-            }),
             signature,
             private: !desc.exported,
             module_position: Cell::new(location.map(|(position, _)| position)),
@@ -1119,7 +1101,6 @@ pub(crate) fn cleanup_unloaded_module(world: &mut World, loaded: &mut LoadedModu
 #[derive(PartialEq, Eq)]
 enum InstalledArg {
     Value(Val),
-    String(Box<str>),
     HostModel(Box<str>),
 }
 
@@ -1134,25 +1115,6 @@ pub(crate) struct InstalledExport {
     system_id: Option<SystemId>,
     timer_entity: Option<Entity>,
     binding: Weak<DynamicBinding>,
-}
-
-impl InstalledExport {
-    pub(crate) fn captured_strings(&self) -> impl Iterator<Item = &str> {
-        self.args[..usize::from(self.len)]
-            .iter()
-            .filter_map(|arg| match arg {
-                InstalledArg::String(text) => Some(text.as_ref()),
-                _ => None,
-            })
-    }
-}
-
-// Scalar enum captures use the discriminant. Their table index can move on reload.
-fn installation_value(mut value: Val) -> Val {
-    if value.tag_enum() == Some(ValTag::Enum) {
-        value.flags = 0;
-    }
-    value
 }
 
 impl DynamicBinding {
@@ -1174,11 +1136,8 @@ impl DynamicBinding {
             && export.len == len
             && (0..usize::from(len)).all(|i| match &export.args[i] {
                 InstalledArg::Value(value) => {
-                    *value == installation_value(resolved.args[i])
-                        && self.init_strings[i].is_none()
-                        && self.init_types[i] != INIT_HOST_MODEL
+                    *value == resolved.args[i] && self.init_types[i] != INIT_HOST_MODEL
                 }
-                InstalledArg::String(text) => self.init_strings[i].as_deref() == Some(text),
                 InstalledArg::HostModel(name) => {
                     self.init_types[i] == INIT_HOST_MODEL
                         && self.init_names[i].as_deref() == Some(name)
@@ -1193,18 +1152,16 @@ impl DynamicBinding {
         system_id: Option<SystemId>,
         timer_entity: Option<Entity>,
     ) -> InstalledExport {
-        // String and host-import indexes may move on reload.
+        // Host-import indexes may move on reload.
         let argument = |i: usize| {
             if i >= usize::from(self.init_param_count) {
                 InstalledArg::Value(Val::UNIT)
-            } else if let Some(text) = self.init_strings[i].as_deref() {
-                InstalledArg::String(Box::from(text))
             } else if self.init_types[i] == INIT_HOST_MODEL {
                 InstalledArg::HostModel(Box::from(
                     self.init_names[i].as_deref().expect("resolved host model"),
                 ))
             } else {
-                InstalledArg::Value(installation_value(resolved.args[i]))
+                InstalledArg::Value(resolved.args[i])
             }
         };
         InstalledExport {
