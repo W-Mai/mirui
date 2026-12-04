@@ -1,6 +1,7 @@
 use std::process::Command;
 
 mod ci;
+mod dyn_corpus;
 mod gen_mirx;
 mod mirx;
 mod schema;
@@ -38,9 +39,10 @@ fn run() -> Result {
         "size-gate" => cmd_size_gate(args.get(1).map(|s| s.as_str())),
         "gen-mirx" => gen_mirx::cmd_gen_mirx(&args[1..]),
         "mirx" => mirx::run(&args[1..]),
+        "dyn-corpus" => dyn_corpus::run(&args[1..]),
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci [<check>...|--list]|schema <sync|check>|cha|build|test|lint|size|wasm-check|wasm-build|web-serve|bump <major|minor|patch>|publish [--dry-run]|release|templates-bump|size-gate <binary>|gen-mirx <subcmd> ...|mirx <subcmd> ...>"
+                "usage: cargo xtask <ci [<check>...|--list]|schema <sync|check>|cha|build|test|lint|size|wasm-check|wasm-build|web-serve|bump <major|minor|patch>|publish [--dry-run]|release|templates-bump|size-gate <binary>|gen-mirx <subcmd> ...|mirx <subcmd> ...|dyn-corpus [--templates <dir>] [--examples <dir>] [--potato <dir>] [--failures] [--errors]>"
             );
             std::process::exit(1);
         }

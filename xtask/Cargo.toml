@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 crc32fast = "1"
+mircc = { path = "../mircc", default-features = false }
 miril = { path = "../miril" }
 mirx = { path = "../mirx" }
 mirui = { path = "..", default-features = false, features = ["std"] }

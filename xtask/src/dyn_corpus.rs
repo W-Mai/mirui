@@ -1,0 +1,241 @@
+//! `cargo xtask dyn-corpus`: run `mircc check` over the dynamic-module corpus.
+//!
+//! Every corpus file is compiled on its own (`mod name;` files next to it are
+//! loaded as its submodules) and the counts are printed per group. Host entry
+//! points (`lib.rs`, `main.rs`, `web.rs`, `build.rs`, generated `*.bind.rs`)
+//! are not modules and are skipped. Corpus files are only parsed and compiled
+//! by `mircc`; nothing in them is built or run.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::Result;
+
+const USAGE: &str = "usage: cargo xtask dyn-corpus [--templates <dir>] [--examples <dir>] \
+                     [--potato <dir>] [--failures] [--errors]";
+
+const HOST_FILES: &[&str] = &["lib.rs", "main.rs", "web.rs", "build.rs"];
+
+struct Group {
+    name: &'static str,
+    files: Vec<PathBuf>,
+    /// Why the group has no files, when it was not found.
+    missing: Option<String>,
+}
+
+struct Outcome {
+    file: PathBuf,
+    error: Option<String>,
+}
+
+pub fn run(args: &[String]) -> Result {
+    let mut templates = None;
+    let mut examples = None;
+    let mut potato = None;
+    let mut failures = false;
+    let mut errors = false;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--templates" => templates = args.next().map(PathBuf::from),
+            "--examples" => examples = args.next().map(PathBuf::from),
+            "--potato" => potato = args.next().map(PathBuf::from),
+            "--failures" => failures = true,
+            "--errors" => errors = true,
+            _ => return Err(USAGE.into()),
+        }
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("xtask has no parent directory")?
+        .to_path_buf();
+    let groups = [
+        Group::top_level("gallery", &root.join("src/gallery/demos")),
+        Group::recursive("docs", Some(root.join("docs/examples")), "src"),
+        Group::recursive("templates", templates.map(|dir| dir.join("templates")), ""),
+        Group::recursive(
+            "examples",
+            examples.map(|dir| dir.join("examples")),
+            "modules",
+        ),
+        Group::recursive("potato-bro", potato, ""),
+    ];
+
+    let compiler = mircc::Compiler::new();
+    let mut total = (0, 0);
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    println!("{:<12} {:>6} {:>6} {:>6}", "group", "pass", "fail", "total");
+    for group in &groups {
+        if let Some(reason) = &group.missing {
+            println!("{:<12} skipped ({reason})", group.name);
+            continue;
+        }
+        let outcomes: Vec<Outcome> = group
+            .files
+            .iter()
+            .map(|file| Outcome {
+                file: file.clone(),
+                error: check(&compiler, file),
+            })
+            .collect();
+        let pass = outcomes.iter().filter(|o| o.error.is_none()).count();
+        let fail = outcomes.len() - pass;
+        total.0 += pass;
+        total.1 += fail;
+        println!(
+            "{:<12} {:>6} {:>6} {:>6}",
+            group.name,
+            pass,
+            fail,
+            outcomes.len()
+        );
+        for outcome in &outcomes {
+            let Some(error) = &outcome.error else {
+                continue;
+            };
+            *kinds.entry(kind(error)).or_default() += 1;
+            if failures {
+                let shown = outcome
+                    .file
+                    .strip_prefix(&root)
+                    .unwrap_or(&outcome.file)
+                    .display();
+                println!("  FAIL {shown}: {error}");
+            }
+        }
+    }
+    println!(
+        "{:<12} {:>6} {:>6} {:>6}",
+        "total",
+        total.0,
+        total.1,
+        total.0 + total.1
+    );
+    if errors {
+        let mut kinds: Vec<_> = kinds.into_iter().collect();
+        kinds.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        println!("\nfirst errors by kind:");
+        for (kind, count) in kinds {
+            println!("{count:>5}  {kind}");
+        }
+    }
+    Ok(())
+}
+
+impl Group {
+    /// The `.rs` files directly inside `dir`; their submodules load through `mod`.
+    fn top_level(name: &'static str, dir: &Path) -> Self {
+        let mut files = Vec::new();
+        let missing = match std::fs::read_dir(dir) {
+            Ok(entries) => {
+                files.extend(
+                    entries
+                        .flatten()
+                        .map(|entry| entry.path())
+                        .filter(|path| is_module_file(path)),
+                );
+                None
+            }
+            Err(error) => Some(format!("{}: {error}", dir.display())),
+        };
+        files.sort();
+        Self {
+            name,
+            files,
+            missing,
+        }
+    }
+
+    /// Every module file under `dir`, or only those below a directory named
+    /// `within` when it is not empty.
+    fn recursive(name: &'static str, dir: Option<PathBuf>, within: &str) -> Self {
+        let Some(dir) = dir else {
+            return Self {
+                name,
+                files: Vec::new(),
+                missing: Some("no directory given".into()),
+            };
+        };
+        if !dir.is_dir() {
+            return Self {
+                name,
+                files: Vec::new(),
+                missing: Some(format!("{} not found", dir.display())),
+            };
+        }
+        let mut files = Vec::new();
+        collect(&dir, within, within.is_empty(), &mut files);
+        files.sort();
+        Self {
+            name,
+            files,
+            missing: None,
+        }
+    }
+}
+
+fn collect(dir: &Path, within: &str, inside: bool, files: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            let name = entry.file_name();
+            if name == "target" || name == "node_modules" || name.to_string_lossy().starts_with('.')
+            {
+                continue;
+            }
+            collect(&path, within, inside || name == within, files);
+        } else if kind.is_file() && inside && is_module_file(&path) {
+            files.push(path);
+        }
+    }
+}
+
+fn is_module_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    name.ends_with(".rs") && !name.ends_with(".bind.rs") && !HOST_FILES.contains(&name)
+}
+
+/// The first error `mircc` reports for `file`, on one line.
+fn check(compiler: &mircc::Compiler, file: &Path) -> Option<String> {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        compiler.check_file(file).map(drop)
+    }));
+    match result {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(one_line(&error.to_string())),
+        Err(_) => Some("mircc panicked".into()),
+    }
+}
+
+fn one_line(message: &str) -> String {
+    message.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// An error message with positions, names and literals removed, for grouping.
+fn kind(error: &str) -> String {
+    let without_position = error.split(" (line ").next().unwrap_or(error);
+    let mut out = String::new();
+    let mut quoted = false;
+    for ch in without_position.chars() {
+        if ch == '`' {
+            quoted = !quoted;
+            if quoted {
+                out.push_str("`_");
+            } else {
+                out.push('`');
+            }
+        } else if !quoted {
+            out.push(ch);
+        }
+    }
+    out.chars().take(110).collect()
+}
