@@ -2743,6 +2743,8 @@ impl VmRuntime {
             self.unload_inner(world, id);
             return Err(error);
         }
+        #[cfg(feature = "persistence")]
+        self.sync_persistence(world, id);
         Ok(id)
     }
 
@@ -3240,6 +3242,8 @@ impl VmRuntime {
         let committed_slots = self.modules[mod_pos].model_slots.clone();
         self.release_documents(module_id, &committed_slots);
         old_assets.unload_except(world, Some(&self.modules[mod_pos].assets));
+        #[cfg(feature = "persistence")]
+        self.sync_persistence(world, module_id);
 
         Ok(())
     }

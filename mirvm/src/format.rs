@@ -14,7 +14,7 @@ use crate::val::{Val, ValTag};
 /// Revision of the MRVM layout inside major [`MODULE_FORMAT_MAJOR`]. Modules
 /// with any other revision are rejected: revision 1 introduced slot-width
 /// function headers, typed numeric instructions, constant data, references
-/// and native calls; revision 2 added Model initialisers.
+/// and native calls; revision 2 added Model initialisers and persistence.
 pub const MRVM_FORMAT_MINOR: u16 = 2;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
@@ -115,6 +115,9 @@ pub enum SectionKind {
     /// Native API descriptions the module was compiled against, see
     /// [`NativeDep`].
     NativeDeps = 16,
+    /// Storage keys and archive fields of persistent Models, see
+    /// [`ModelPersistSchema`].
+    ModelPersist = 17,
 }
 
 impl SectionKind {
@@ -137,6 +140,7 @@ impl SectionKind {
             14 => Self::ConstData,
             15 => Self::NativeImports,
             16 => Self::NativeDeps,
+            17 => Self::ModelPersist,
             _ => return None,
         })
     }
@@ -678,6 +682,162 @@ impl ModelSchema {
     pub const NO_INIT: u16 = u16::MAX;
 }
 
+/// How a Model holds one persisted field.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersistForm {
+    /// One schema entry holding the whole value; `Option` is its payload or
+    /// `None`.
+    Value = 0,
+    /// Consecutive schema entries in slot layout, starting at the field's
+    /// first entry.
+    Slots = 1,
+}
+
+/// Type codes of persisted fields, in prefix order: an archive scalar tag
+/// (`0..=17` but the 128-bit ones), or one of the compound codes below
+/// followed by its operands and item type.
+pub mod persist_ty {
+    /// `u16` model index: an owned child Model saved as a nested record.
+    /// Only a whole field has this type.
+    pub const RECORD: u8 = 32;
+    pub const OPTION: u8 = 33;
+    /// `Vec<item>`.
+    pub const SEQUENCE: u8 = 34;
+    /// `u32` length, then the item type.
+    pub const ARRAY: u8 = 35;
+    pub const BOOL: u8 = 1;
+    pub const U8: u8 = 2;
+    pub const U16: u8 = 3;
+    pub const U32: u8 = 4;
+    pub const U64: u8 = 5;
+    pub const I8: u8 = 7;
+    pub const I16: u8 = 8;
+    pub const I32: u8 = 9;
+    pub const I64: u8 = 10;
+    pub const USIZE: u8 = 12;
+    pub const ISIZE: u8 = 13;
+    pub const F32: u8 = 14;
+    pub const F64: u8 = 15;
+    pub const CHAR: u8 = 16;
+    pub const STRING: u8 = 17;
+    /// Deepest nesting of compound codes.
+    pub const MAX_DEPTH: usize = 16;
+
+    /// Slots a value takes in slot layout, and the code's byte length; `None`
+    /// for an invalid code.
+    pub fn slots(ty: &[u8]) -> Option<(u32, usize)> {
+        walk(ty, 0)
+    }
+
+    fn walk(ty: &[u8], depth: usize) -> Option<(u32, usize)> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        Some(match *ty.first()? {
+            0 => (0, 1),
+            U64 | I64 | F64 => (2, 1),
+            1..=17 if !matches!(ty[0], 6 | 11) => (1, 1),
+            RECORD => (0, 3),
+            OPTION => {
+                let (slots, len) = item(ty.get(1..)?, depth)?;
+                (slots.checked_add(1)?, len + 1)
+            }
+            SEQUENCE => {
+                let (_, len) = item(ty.get(1..)?, depth)?;
+                (1, len + 1)
+            }
+            ARRAY => {
+                let count = u32::from_le_bytes(ty.get(1..5)?.try_into().ok()?);
+                let (slots, len) = item(ty.get(5..)?, depth)?;
+                (slots.checked_mul(count)?, len + 5)
+            }
+            _ => return None,
+        })
+    }
+
+    fn item(ty: &[u8], depth: usize) -> Option<(u32, usize)> {
+        (ty.first() != Some(&RECORD))
+            .then(|| walk(ty, depth + 1))
+            .flatten()
+    }
+}
+
+/// One persisted field: its stored name, first schema entry, form and
+/// [`persist_ty`] type code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersistFieldSchema {
+    pub name_str_idx: u16,
+    pub slot: u16,
+    pub form: PersistForm,
+    pub ty: Vec<u8>,
+}
+
+/// The archive of one Model: its storage key, whether it is a root (owned by
+/// no other Model) and its persisted fields ordered by name bytes. A root
+/// with a key is registered when the module loads; an owned child is saved
+/// inside its owner's record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelPersistSchema {
+    pub model: u16,
+    pub key_str_idx: u16,
+    pub root: bool,
+    pub fields: Vec<PersistFieldSchema>,
+}
+
+impl ModelPersistSchema {
+    pub const NO_KEY: u16 = u16::MAX;
+}
+
+/// A verified [`ModelPersistSchema`].
+#[derive(Clone, Copy, Debug)]
+pub struct ModelPersistView<'a> {
+    pub model: u16,
+    pub key_str_idx: u16,
+    pub root: bool,
+    pub field_count: u16,
+    fields: &'a [u8],
+}
+
+/// A verified [`PersistFieldSchema`].
+#[derive(Clone, Copy, Debug)]
+pub struct PersistFieldView<'a> {
+    pub name_str_idx: u16,
+    pub slot: u16,
+    pub form: PersistForm,
+    pub ty: &'a [u8],
+}
+
+impl<'a> ModelPersistView<'a> {
+    pub fn fields(self) -> impl Iterator<Item = Option<PersistFieldView<'a>>> {
+        let mut bytes = self.fields;
+        (0..self.field_count).map(move |_| {
+            let len = usize::from(*bytes.get(5)?);
+            let ty = bytes.get(6..6 + len)?;
+            let field = PersistFieldView {
+                name_str_idx: read_u16(bytes, 0)?,
+                slot: read_u16(bytes, 2)?,
+                form: match bytes[4] {
+                    0 => PersistForm::Value,
+                    1 => PersistForm::Slots,
+                    _ => return None,
+                },
+                ty,
+            };
+            bytes = &bytes[6 + len..];
+            Some(field)
+        })
+    }
+
+    fn byte_len(self) -> Option<usize> {
+        let mut len = 0usize;
+        for _ in 0..self.field_count {
+            len += 6 + usize::from(*self.fields.get(len + 5)?);
+        }
+        (len <= self.fields.len()).then_some(len)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormatPart {
     Literal {
@@ -1145,6 +1305,7 @@ pub struct ModuleView<'a> {
     const_data: &'a [u8],
     native_imports: &'a [u8],
     native_deps: &'a [u8],
+    model_persist: &'a [u8],
 }
 
 /// The high bit of a component field's type tag represents `Option<scalar>`.
@@ -1386,6 +1547,25 @@ impl<'a> ModuleView<'a> {
             local_id: read_u16(slice, 2)?,
             param_slots: read_u16(slice, 4)?,
             ret_slots: read_u16(slice, 6)?,
+        })
+    }
+
+    /// Persistent Models; an entry that does not parse is `None`.
+    pub fn iter_model_persist(&self) -> impl Iterator<Item = Option<ModelPersistView<'a>>> {
+        let count = read_u16(self.model_persist, 0).unwrap_or(0);
+        let mut rest = self.model_persist.get(2..).unwrap_or(&[]);
+        (0..count).map(move |_| {
+            let mut view = ModelPersistView {
+                model: read_u16(rest, 0)?,
+                key_str_idx: read_u16(rest, 2)?,
+                root: read_u16(rest, 4)? & 1 != 0,
+                field_count: read_u16(rest, 6)?,
+                fields: rest.get(8..)?,
+            };
+            let len = view.byte_len()?;
+            view.fields = &view.fields[..len];
+            rest = &rest[8 + len..];
+            Some(view)
         })
     }
 
@@ -2137,6 +2317,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
     let mut const_data: &[u8] = &[];
     let mut native_imports: &[u8] = &[];
     let mut native_deps: &[u8] = &[];
+    let mut model_persist: &[u8] = &[];
 
     for idx in 0..section_count {
         let entry_off = MRVM_HEADER_LEN + (idx as usize) * SECTION_ENTRY_LEN;
@@ -2161,6 +2342,7 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
             14 => const_data = slice,
             15 => native_imports = slice,
             16 => native_deps = slice,
+            17 => model_persist = slice,
             _ => {}
         }
     }
@@ -2187,7 +2369,58 @@ pub(crate) fn verify_module_unchecked_slice(bytes: &[u8]) -> ModuleView<'_> {
         const_data,
         native_imports,
         native_deps,
+        model_persist,
     }
+}
+
+/// Each persistent Model is listed once; its fields are sorted, unique and
+/// lie inside its schema, and nested records name listed Models.
+fn verify_model_persist(view: &ModuleView<'_>, field_counts: &[u16]) -> Result<(), VerifyError> {
+    let mut listed = Vec::new();
+    for (index, entry) in view.iter_model_persist().enumerate() {
+        let invalid = VerifyError::InvalidModelPersist {
+            index: index as u16,
+        };
+        let entry = entry.ok_or(invalid)?;
+        let count = *field_counts.get(usize::from(entry.model)).ok_or(invalid)?;
+        if listed.contains(&entry.model)
+            || (entry.key_str_idx != ModelPersistSchema::NO_KEY
+                && view.get_str(entry.key_str_idx).is_none())
+        {
+            return Err(invalid);
+        }
+        listed.push(entry.model);
+        let mut previous: Option<&str> = None;
+        for field in entry.fields() {
+            let field = field.ok_or(invalid)?;
+            let name = view.get_str(field.name_str_idx).ok_or(invalid)?;
+            let (slots, len) = persist_ty::slots(field.ty).ok_or(invalid)?;
+            let slots = match (field.form, field.ty[0]) {
+                (_, persist_ty::RECORD) => 0,
+                (PersistForm::Value, _) => 1,
+                (PersistForm::Slots, _) => slots,
+            };
+            if previous.is_some_and(|previous| previous.as_bytes() >= name.as_bytes())
+                || len != field.ty.len()
+                || u32::from(field.slot) + slots > u32::from(count)
+            {
+                return Err(invalid);
+            }
+            previous = Some(name);
+        }
+    }
+    // Nested records name listed Models.
+    for entry in view.iter_model_persist().flatten() {
+        for field in entry.fields().flatten() {
+            if field.ty[0] == persist_ty::RECORD {
+                let child = u16::from_le_bytes([field.ty[1], field.ty[2]]);
+                if !listed.contains(&child) || child == entry.model {
+                    return Err(VerifyError::InvalidModelPersist { index: entry.model });
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn is_class_field(field: mirui_schema::style::StyleFieldId) -> bool {
@@ -2835,6 +3068,7 @@ pub fn verify_module<'a>(
     let mut const_data: &'a [u8] = &[];
     let mut native_imports: &'a [u8] = &[];
     let mut native_deps: &'a [u8] = &[];
+    let mut model_persist: &'a [u8] = &[];
     let mut seen_sections: u32 = 0;
 
     for idx in 0..section_count {
@@ -2881,6 +3115,7 @@ pub fn verify_module<'a>(
             14 => const_data = slice,
             15 => native_imports = slice,
             16 => native_deps = slice,
+            17 => model_persist = slice,
             _ => unreachable!(),
         }
     }
@@ -2949,6 +3184,7 @@ pub fn verify_module<'a>(
         const_data,
         native_imports,
         native_deps,
+        model_persist,
     };
 
     let mut required_caps = CapabilityMask::NONE;
@@ -3128,6 +3364,7 @@ pub fn verify_module<'a>(
         }
         model_field_counts.push(model.field_count);
     }
+    verify_model_persist(&view, &model_field_counts)?;
 
     // 4. Validate Imports.
     let import_count = view.import_count();
@@ -4452,6 +4689,7 @@ pub struct ModuleBuilder {
     const_data: Vec<Val>,
     native_imports: Vec<NativeImport>,
     native_deps: Vec<NativeDep>,
+    model_persist: Vec<ModelPersistSchema>,
 }
 
 impl Default for ModuleBuilder {
@@ -4474,6 +4712,7 @@ impl Default for ModuleBuilder {
             const_data: Vec::new(),
             native_imports: Vec::new(),
             native_deps: Vec::new(),
+            model_persist: Vec::new(),
         }
     }
 }
@@ -4587,6 +4826,30 @@ impl ModuleBuilder {
             fields,
         });
         idx
+    }
+
+    /// Persist model `schema.model` under its key; see [`ModelPersistSchema`].
+    pub fn add_model_persist(&mut self, schema: ModelPersistSchema) {
+        self.model_persist.push(schema);
+    }
+
+    fn encode_model_persist(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(self.model_persist.len() as u16).to_le_bytes());
+        for model in &self.model_persist {
+            out.extend_from_slice(&model.model.to_le_bytes());
+            out.extend_from_slice(&model.key_str_idx.to_le_bytes());
+            out.extend_from_slice(&u16::from(model.root).to_le_bytes());
+            out.extend_from_slice(&(model.fields.len() as u16).to_le_bytes());
+            for field in &model.fields {
+                out.extend_from_slice(&field.name_str_idx.to_le_bytes());
+                out.extend_from_slice(&field.slot.to_le_bytes());
+                out.push(field.form as u8);
+                out.push(u8::try_from(field.ty.len()).expect("persisted type code length"));
+                out.extend_from_slice(&field.ty);
+            }
+        }
+        out
     }
 
     /// Run `fn_idx` (no parameters, no results) on every new instance of
@@ -4819,6 +5082,7 @@ impl ModuleBuilder {
             (SectionKind::ConstData, &const_data_sec),
             (SectionKind::NativeImports, &native_sec),
             (SectionKind::NativeDeps, &deps_sec),
+            (SectionKind::ModelPersist, &self.encode_model_persist()),
         ];
 
         let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;
@@ -5388,6 +5652,7 @@ fn reencode_module_sections(
         (SectionKind::ConstData, view.const_data),
         (SectionKind::NativeImports, view.native_imports),
         (SectionKind::NativeDeps, view.native_deps),
+        (SectionKind::ModelPersist, view.model_persist),
     ];
 
     let dir_end = MRVM_HEADER_LEN + sections.len() * SECTION_ENTRY_LEN;

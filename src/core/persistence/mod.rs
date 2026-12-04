@@ -22,7 +22,7 @@ use autosave::Autosave;
 pub use autosave::IntoDuration;
 pub use commands::PersistenceCommands;
 #[doc(hidden)]
-pub use dynamic::{DynamicModel, register_dynamic_model};
+pub use dynamic::{DynamicModel, DynamicRestore, register_dynamic_model};
 pub use error::PersistenceError;
 #[doc(hidden)]
 pub use model_codec::FieldCodec;

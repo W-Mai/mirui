@@ -27,6 +27,8 @@ pub mod model;
 pub mod native;
 pub mod num;
 pub mod package;
+#[cfg(feature = "persistence")]
+mod persist;
 pub mod resources;
 pub mod runtime;
 mod scheduled;

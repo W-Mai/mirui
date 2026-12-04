@@ -40,6 +40,9 @@ pub struct DynamicModelSlot {
     pub fields: Vec<DynamicField>,
     dirty_low: u64,
     dirty_overflow: Vec<u64>,
+    /// The save candidate of the persistent root this instance belongs to.
+    #[cfg(feature = "persistence")]
+    pub(crate) persistence: Option<crate::persist::SlotPersistence>,
 }
 
 impl DynamicModelSlot {
@@ -65,6 +68,8 @@ impl DynamicModelSlot {
             fields,
             dirty_low: 0,
             dirty_overflow: alloc::vec![0u64; overflow_words],
+            #[cfg(feature = "persistence")]
+            persistence: None,
         }
     }
 
@@ -136,8 +141,13 @@ impl DynamicModelSlot {
         self.dirty_overflow.fill(0);
     }
 
-    /// Flush dirty bits to field `Signal`s with zero heap allocations.
+    /// Flush dirty bits to field `Signal`s with zero heap allocations. A
+    /// commit ends a mutation, which makes a persistent root a save candidate.
     pub fn commit(&mut self) -> u32 {
+        #[cfg(feature = "persistence")]
+        if let Some(persistence) = &self.persistence {
+            mirui::core::model::PersistenceState::changed(&*persistence.candidate);
+        }
         let mut notified = 0u32;
         let mut mask = self.dirty_low;
         self.dirty_low = 0;
@@ -228,6 +238,10 @@ impl DynamicModelSlot {
         self.fields = Vec::new();
         self.dirty_low = 0;
         self.dirty_overflow = Vec::new();
+        #[cfg(feature = "persistence")]
+        {
+            self.persistence = None;
+        }
     }
 }
 

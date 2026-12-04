@@ -21,11 +21,12 @@ pub trait DynamicModel: 'static {
 
     /// Encode the complete record into `output`, which the caller cleared.
     fn encode(&self, world: &World, output: &mut Vec<u8>) -> Result<(), PersistenceError>;
-
-    /// Apply a stored record. The complete record must validate before the
-    /// Model changes.
-    fn restore(&self, world: &mut World, bytes: &[u8]) -> Result<(), PersistenceError>;
 }
+
+/// Applies a stored record to a dynamic root. The complete record must
+/// validate before the Model changes.
+#[doc(hidden)]
+pub type DynamicRestore<'a> = dyn FnMut(&[u8]) -> Result<(), PersistenceError> + 'a;
 
 struct DynamicEndpoint(Box<dyn DynamicModel>);
 
@@ -88,8 +89,8 @@ impl ModelEndpoint for DynamicEndpoint {
 }
 
 /// Register a dynamic root under `key`, restoring a stored record through
-/// [`DynamicModel::restore`] first, as [`App::add_model`](crate::app::App)
-/// does for generated Models. Registration ends when
+/// `restore` first, as [`App::add_model`](crate::app::App) does for
+/// generated Models. Registration ends when
 /// [`DynamicModel::candidate`] returns `None`.
 ///
 /// A rejected key, a failed read or an invalid record is returned and logged;
@@ -100,10 +101,11 @@ pub fn register_dynamic_model(
     world: &mut World,
     key: Cow<'static, str>,
     model: Box<dyn DynamicModel>,
+    restore: &mut DynamicRestore<'_>,
 ) -> Result<(), PersistenceError> {
     world
-        .with_resource_box::<PersistenceRegistry, _>(|registry, world| {
-            registry.register_dynamic(world, key, model)
+        .with_resource_box::<PersistenceRegistry, _>(|registry, _| {
+            registry.register_dynamic(key, model, restore)
         })
         .ok_or(PersistenceError::Unavailable)?
 }
@@ -111,9 +113,9 @@ pub fn register_dynamic_model(
 impl PersistenceRegistry {
     fn register_dynamic(
         &mut self,
-        world: &mut World,
         key: Cow<'static, str>,
         model: Box<dyn DynamicModel>,
+        restore: &mut DynamicRestore<'_>,
     ) -> Result<(), PersistenceError> {
         if let Err(error) = self.check_key(&key) {
             crate::warn!(target: "mirui::persistence", "model persistence registration failed: {error}");
@@ -125,7 +127,7 @@ impl PersistenceRegistry {
                 .read(&key)
                 .map_err(Into::into)
                 .and_then(|bytes| match bytes {
-                    Some(bytes) => model.restore(world, &bytes).map(|()| true),
+                    Some(bytes) => restore(&bytes).map(|()| true),
                     None => Ok(false),
                 })
         } else {
