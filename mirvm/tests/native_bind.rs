@@ -442,6 +442,68 @@ fn wrapper_commands_and_feature_namespaces_link() {
 }
 
 #[test]
+fn animation_and_theme_values_through_thunks() {
+    let r = registry();
+    // Transition::spring(300, 0): tag 1, then the SpringConfig payload.
+    let spring = call(
+        &r,
+        method(&r, "mirui", "Transition", "spring"),
+        &[Val::u32(300), Val::fixed(Fixed::ZERO)],
+        3,
+    );
+    assert_eq!(spring[0].as_u32().unwrap(), 1);
+    let duration = call(
+        &r,
+        method(&r, "mirui", "Transition", "duration_ms"),
+        &spring,
+        1,
+    );
+    assert_eq!(duration[0].as_u32().unwrap(), 300);
+
+    // Tween::ease_to(0, 10, 100), ticked halfway, reads between the ends.
+    // The easing curve crosses as a handle.
+    let mut handles = HandleTable::new();
+    let mut cx = NativeCx::pure().with_handles(&mut handles);
+    let ease_to = method(&r, "mirui", "Tween", "ease_to");
+    let tick = method(&r, "mirui", "Tween", "tick");
+    let value = method(&r, "mirui", "Tween", "value");
+    let mut tween = vec![Val::UNIT; 6];
+    r.call(
+        ease_to,
+        &mut cx,
+        &[
+            Val::fixed(Fixed::ZERO),
+            Val::fixed(Fixed::from_int(10)),
+            Val::u32(100),
+        ],
+        &mut tween,
+    )
+    .unwrap();
+    let mut args = tween.clone();
+    args.push(Val::u32(50));
+    let mut ticked = vec![Val::UNIT; 6];
+    r.call(tick, &mut cx, &args, &mut ticked).unwrap();
+    let mut out = [Val::UNIT];
+    r.call(value, &mut cx, &ticked, &mut out).unwrap();
+    let v = out[0].as_fixed().unwrap();
+    assert!(v > Fixed::ZERO && v < Fixed::from_int(10), "{v:?}");
+
+    let desc = mirui::api::Mirui::description();
+    for name in [
+        "ThemedColor",
+        "ColorToken",
+        "ThemeCatalog",
+        "Locale",
+        "Easing",
+    ] {
+        assert!(desc.find_type(name).is_some(), "{name}");
+    }
+    assert!(r.find_resource("mirui", "ThemeCatalog").is_some());
+    assert!(r.find_fn("mirui", "locale").is_some());
+    assert!(r.find_method("mirui", "Theme", "with").is_some());
+}
+
+#[test]
 fn mirui_events_carry_routes_and_unique_names() {
     use mirui::api::RouteKind;
     let desc = mirui::api::Mirui::description();

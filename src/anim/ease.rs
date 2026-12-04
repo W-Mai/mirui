@@ -3,6 +3,7 @@ use crate::types::Fixed;
 pub type EaseFn = fn(Fixed) -> Fixed;
 
 /// An immutable easing curve. Reuse a `static` descriptor to retain its identity across configuration updates.
+#[mirui::native(opaque, ty_only)]
 pub struct Easing {
     sample: EaseFn,
 }

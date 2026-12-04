@@ -174,6 +174,15 @@ fn is_str_ref(ty: &Type) -> bool {
     false
 }
 
+/// `&'static T` (other than `str`) is a value with its own codec, such as an
+/// easing curve descriptor, not a borrow of a decoded `T`.
+fn is_static_ref(ty: &Type) -> bool {
+    matches!(ty, Type::Reference(r)
+        if r.mutability.is_none()
+            && r.lifetime.as_ref().is_some_and(|l| l.ident == "static")
+            && !is_str_ref(ty))
+}
+
 fn last_ident(ty: &Type) -> Option<&Ident> {
     match ty {
         Type::Path(tp) => tp.path.segments.last().map(|s| &s.ident),
@@ -205,6 +214,9 @@ fn ty_ref(ty: &Type) -> Result<TokenStream> {
     }
     if let Some(t) = into_target(ty) {
         return ty_ref(&t);
+    }
+    if is_static_ref(ty) {
+        return Ok(quote!(<#ty as #p::ApiType>::TY));
     }
     match ty {
         Type::Reference(r) => {
@@ -242,6 +254,9 @@ fn classify(ty: &Type) -> Result<Param> {
     }
     if let Some(t) = into_target(ty) {
         return Ok(Param::ByValue(t));
+    }
+    if is_static_ref(ty) {
+        return Ok(Param::ByValue(ty.clone()));
     }
     if let Type::Reference(r) = ty {
         if last_ident(&r.elem).is_some_and(|i| i == "World") {
@@ -449,7 +464,7 @@ fn slots_of(t: &Type, deferred: bool) -> TokenStream {
 
 fn ty_ref_of(t: &Type, deferred: bool) -> Result<TokenStream> {
     let p = p();
-    if !deferred || is_str_ref(t) {
+    if !deferred || is_str_ref(t) || is_static_ref(t) {
         return ty_ref(t);
     }
     if let Type::Reference(r) = t {

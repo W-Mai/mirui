@@ -12,10 +12,13 @@ use crate::types::{Color, Fixed};
 
 /// Stable 64-bit key for custom colour tokens so dynamic modules can address
 /// custom theme entries without holding `&'static str` or losing `Copy`.
+#[mirui::native(opaque)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ColorTokenKey(u64);
 
+#[mirui::native]
 impl ColorTokenKey {
+    #[native(no_panic = "the loop bound `i < bytes.len()` guards the index")]
     /// Compute the deterministic FNV-1a key for a custom colour token name.
     pub const fn from_str(name: &str) -> Self {
         let bytes = name.as_bytes();
@@ -36,6 +39,7 @@ impl ColorTokenKey {
 
 /// Token = role. State modifiers (Disabled / Hovered / …) belong on
 /// [`WidgetState`], not in this enum.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColorToken {
     Primary,
@@ -55,6 +59,7 @@ pub enum ColorToken {
     Custom(ColorTokenKey),
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WidgetState {
     #[default]
@@ -65,6 +70,7 @@ pub enum WidgetState {
     Error,
 }
 
+#[mirui::native]
 impl ColorToken {
     /// Address a custom theme colour by any compile-time or runtime string
     /// without requiring `'static` or allocating.
@@ -127,12 +133,14 @@ impl TryFrom<ColorToken> for mirui_schema::color::ColorTokenId {
 /// A colour value that's either fixed or routed through a
 /// [`ColorToken`]. Built-in widgets and `Style` carry `ThemedColor`
 /// fields so user code mixes literals and tokens freely.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemedColor {
     Raw(Color),
     Token(ColorToken),
 }
 
+#[mirui::native]
 impl ThemedColor {
     pub fn resolve(self, theme: &Theme) -> Color {
         match self {
@@ -242,6 +250,7 @@ impl From<&ThemeId> for ThemeId {
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThemeInfo {
     pub id: ThemeId,
@@ -249,7 +258,9 @@ pub struct ThemeInfo {
     pub description: Cow<'static, str>,
 }
 
+#[mirui::native]
 impl ThemeInfo {
+    #[native(skip)]
     pub const fn new(id: &'static str, name: &'static str, description: &'static str) -> Self {
         Self {
             id: ThemeId::new(id),
@@ -303,6 +314,7 @@ pub struct Theme {
     extras: BTreeMap<ColorTokenKey, Color>,
 }
 
+#[mirui::native]
 impl Theme {
     /// Dark palette; the default for `App::new`.
     pub fn dark() -> Self {
@@ -371,18 +383,22 @@ impl Theme {
         }
     }
 
+    #[native(skip)]
     pub fn info(&self) -> &ThemeInfo {
         &self.info
     }
 
+    #[native(skip)]
     pub fn id(&self) -> &ThemeId {
         &self.info.id
     }
 
+    #[native(skip)]
     pub fn name(&self) -> &str {
         self.info.name.as_ref()
     }
 
+    #[native(skip)]
     pub fn description(&self) -> &str {
         self.info.description.as_ref()
     }
@@ -422,7 +438,9 @@ impl Theme {
     }
 }
 
+#[mirui::native(name = "Theme_builders")]
 impl Theme {
+    #[native(skip)]
     pub fn set_info(&mut self, info: ThemeInfo) -> &mut Self {
         self.info = info;
         self
@@ -434,6 +452,7 @@ impl Theme {
     }
 
     /// Bind a colour to a token, builtin or custom.
+    #[native(skip)]
     pub fn set(&mut self, token: ColorToken, color: Color) -> &mut Self {
         match token {
             ColorToken::Primary => self.primary = color,
@@ -458,6 +477,7 @@ impl Theme {
     }
 
     /// Drop a `Custom` token. No-op for builtins (which always have a value).
+    #[native(skip)]
     pub fn unset(&mut self, token: ColorToken) -> &mut Self {
         if let ColorToken::Custom(key) = token {
             self.extras.remove(&key);
@@ -466,6 +486,7 @@ impl Theme {
     }
 
     /// Bind a custom colour token using any runtime string name.
+    #[native(skip)]
     pub fn set_custom(&mut self, name: &str, color: Color) -> &mut Self {
         self.extras.insert(ColorTokenKey::from_str(name), color);
         self
@@ -477,6 +498,7 @@ impl Theme {
         self
     }
 
+    #[native(skip)]
     pub fn with_many<I>(mut self, pairs: I) -> Self
     where
         I: IntoIterator<Item = (ColorToken, Color)>,
@@ -494,11 +516,13 @@ impl Default for Theme {
     }
 }
 
+#[mirui::native(opaque, resource)]
 #[derive(Clone, Debug)]
 pub struct ThemeCatalog {
     themes: Vec<Theme>,
 }
 
+#[mirui::native]
 impl ThemeCatalog {
     pub fn new() -> Self {
         Self { themes: Vec::new() }
@@ -509,11 +533,13 @@ impl ThemeCatalog {
         Self { themes }
     }
 
+    #[native(skip)]
     pub fn get(&self, id: impl AsRef<str>) -> Option<&Theme> {
         let id = id.as_ref();
         self.themes.iter().find(|theme| theme.id().as_str() == id)
     }
 
+    #[native(skip)]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Theme> {
         self.themes.iter()
     }

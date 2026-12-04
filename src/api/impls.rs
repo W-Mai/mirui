@@ -343,3 +343,23 @@ impl<T: ApiValue, const N: usize> ApiValue for crate::core::BoundedVec<T, N> {
         Ok(())
     }
 }
+
+/// A `'static` easing curve crosses as an opaque handle to the descriptor.
+impl ApiType for &'static crate::anim::Easing {
+    const TY: TyRef = <crate::anim::Easing as ApiType>::TY;
+    const SLOTS: usize = 1;
+}
+
+impl ApiValue for &'static crate::anim::Easing {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        _base: usize,
+    ) -> Result<Self, A::Trap> {
+        A::get_handle::<Self>(cx, slots[0])
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        out[0] = A::put_handle::<Self>(cx, self)?;
+        Ok(())
+    }
+}

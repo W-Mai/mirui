@@ -16,6 +16,7 @@ struct TranslationOverlay {
     entries: Vec<(Locale, Cow<'static, str>, Cow<'static, str>)>,
 }
 
+#[mirui::native(opaque)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Locale {
     EnUs,
@@ -23,7 +24,9 @@ pub enum Locale {
     Custom(&'static str),
 }
 
+#[mirui::native]
 impl Locale {
+    #[native(skip)]
     pub fn code(self) -> &'static str {
         match self {
             Locale::EnUs => "en-US",
@@ -249,6 +252,7 @@ impl core::fmt::Display for Localized {
 /// The locale of the World's `I18n` resource, observed by the running reactive
 /// binding. Outside a World scope, or with no `I18n` installed, it is
 /// [`Locale::EnUs`].
+#[mirui::native]
 pub fn locale() -> Locale {
     crate::core::reactive::with_world(|world| {
         world

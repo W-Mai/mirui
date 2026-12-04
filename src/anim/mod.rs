@@ -113,6 +113,7 @@ pub use ease::{EaseFn, Easing};
 /// integrators; motion freezes and resumes instead of taking one huge step.
 pub const MAX_FRAME_DT_MS: u16 = 100;
 
+#[mirui::native]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PlayMode {
     Once,
@@ -120,6 +121,7 @@ pub enum PlayMode {
     PingPong,
 }
 
+#[mirui::native]
 #[derive(Clone, Copy)]
 pub struct Tween {
     pub from: Fixed,
@@ -130,6 +132,7 @@ pub struct Tween {
     pub mode: PlayMode,
 }
 
+#[mirui::native]
 impl Tween {
     pub fn new(
         from: Fixed,
@@ -194,6 +197,7 @@ impl Tween {
         *self = Self::preset(self.value(), target, config);
     }
 
+    #[native(no_panic = "is_finished() returns early when duration_ms is 0")]
     pub fn tick(&mut self, dt_ms: u16) {
         if self.is_finished() {
             return;
@@ -211,6 +215,7 @@ impl Tween {
         }
     }
 
+    #[native(no_panic = "is_finished() returns early when duration_ms is 0")]
     pub fn value(&self) -> Fixed {
         if self.is_finished() {
             return self.to;
@@ -227,18 +232,21 @@ impl Tween {
 }
 
 /// Duration and easing for a finite tween, independent of its endpoints and progress.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TweenConfig {
     pub duration_ms: u16,
     pub ease: &'static Easing,
 }
 
+#[mirui::native]
 impl TweenConfig {
     pub const fn new(duration_ms: u16, ease: &'static Easing) -> Self {
         Self { duration_ms, ease }
     }
 }
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpringConfig {
     pub duration_ms: u16,
@@ -246,12 +254,14 @@ pub struct SpringConfig {
 }
 
 /// Configuration for motion between changing values.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transition {
     Tween(TweenConfig),
     Spring(SpringConfig),
 }
 
+#[mirui::native]
 impl Transition {
     pub const fn spring(duration_ms: u16, bounce: Fixed) -> Self {
         Self::Spring(SpringConfig {
@@ -292,6 +302,7 @@ impl Transition {
     }
 
     /// Create motion advanced by the existing animation system.
+    #[native(skip)]
     pub fn motion(self, from: Fixed, to: Fixed) -> Motion {
         let from = if self.is_immediate() { to } else { from };
         match self {
@@ -301,6 +312,7 @@ impl Transition {
     }
 
     /// Redirect finite motion from its displayed value. Matching springs retain velocity; unchanged tween targets and configurations retain progress. Switching kinds starts new motion without inheriting velocity.
+    #[native(skip)]
     pub fn retarget(self, motion: &mut Motion, target: Fixed) {
         if self.is_immediate() {
             *motion = self.motion(target, target);
@@ -340,6 +352,7 @@ pub enum SpringMode {
     Repeat,
 }
 
+#[mirui::native(opaque)]
 #[derive(Clone, Copy)]
 pub struct Spring {
     stiffness: Fixed,
@@ -354,6 +367,7 @@ pub struct Spring {
     integrated_velocity: Fixed64,
 }
 
+#[mirui::native]
 impl Spring {
     pub fn new(from: Fixed, to: Fixed, duration_ms: u16, bounce: Fixed) -> Self {
         Self::preset(
@@ -429,6 +443,7 @@ impl Spring {
         }
     }
 
+    #[native(no_panic = "divisors are the constant 1000 and a substep count clamped to 1..=32")]
     pub fn tick(&mut self, dt_ms: u16) {
         // Guard direct callers: an unbounded dt would diverge the
         // semi-implicit Euler step (ω₀·sub_dt < 2) and overflow Fixed64.
@@ -479,6 +494,7 @@ impl Spring {
         }
     }
 
+    #[native(no_panic = "the divisor is the constant 200")]
     pub fn is_settled(&self) -> bool {
         let span = (self.target - self.origin).abs().max(Fixed::ONE);
         let span = Fixed64::from_fixed(span);
