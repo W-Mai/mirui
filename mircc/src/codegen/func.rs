@@ -21,6 +21,9 @@ pub(super) enum Place {
     /// A reference value is on top of the stack; the place is at this extra
     /// slot offset from it.
     Ref(u16),
+    /// Field slots of a module model: `selector` as in `ModelLoadField`,
+    /// `field` the schema index (one schema field per slot).
+    Model { selector: u8, field: u16 },
 }
 
 impl Place {
@@ -33,8 +36,22 @@ impl Place {
             Place::Local(o) => Place::Local(add(o)?),
             Place::Const(o) => Place::Const(add(o)?),
             Place::Ref(o) => Place::Ref(add(o)?),
+            Place::Model { selector, field } => Place::Model {
+                selector,
+                field: add(field)?,
+            },
         })
     }
+}
+
+/// The receiver of a method of a `#[model]` struct the role lowering
+/// registered: it takes no slot; its fields are the model's fields.
+#[derive(Clone, Copy)]
+struct ModelSelf {
+    local: LocalId,
+    adt: miril::hir::DefId,
+    selector: u8,
+    mutable: bool,
 }
 
 struct LoopCx {
@@ -57,6 +74,7 @@ pub(super) struct FnCx<'m, 'p> {
     pub reachable: bool,
     ret_slots: u16,
     locals_ty: Vec<Ty>,
+    model_self: Option<ModelSelf>,
 }
 
 pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
@@ -64,6 +82,14 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
     let body = &def.body;
     let mut local_off = vec![u16::MAX; body.locals.len()];
     let mut next: u32 = 0;
+    let model_self = m
+        .model_receiver(def)
+        .map(|(adt, selector, mutable)| ModelSelf {
+            local: body.params[0],
+            adt,
+            selector,
+            mutable,
+        });
     let mut order: Vec<LocalId> = body.params.clone();
     for i in 0..body.locals.len() as u32 {
         if !body.params.contains(&LocalId(i)) {
@@ -76,7 +102,11 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
             .locals
             .get(l.0 as usize)
             .ok_or_else(|| format!("unknown local #{}", l.0))?;
-        let s = u32::from(m.slots(&decl.ty)?);
+        let s = if model_self.is_some_and(|ms| ms.local == *l) {
+            0
+        } else {
+            u32::from(m.slots(&decl.ty)?)
+        };
         local_off[l.0 as usize] =
             u16::try_from(next).map_err(|_| "more than 65535 local slots".to_string())?;
         next += s;
@@ -96,10 +126,11 @@ pub(super) fn compile_fn(m: &mut ModCx<'_>, id: FnId) -> R<CodegenFn> {
         reachable: true,
         ret_slots,
         locals_ty: body.locals.iter().map(|l| l.ty.clone()).collect(),
+        model_self,
     };
     cx.expr_n(&body.value, ret_slots)?;
     if cx.reachable {
-        cx.emit(Inst::op(Op::Ret), u32::from(ret_slots), 0)?;
+        cx.ret()?;
     }
     let local_slots =
         u16::try_from(cx.next_local).map_err(|_| "more than 65535 local slots".to_string())?;
@@ -276,12 +307,9 @@ impl FnCx<'_, '_> {
     // ---- places ----------------------------------------------------------------
 
     /// Add `k` slots to the reference on top of the stack.
-    pub fn ref_add(&mut self, mut k: u16) -> R {
-        while k > 0 {
-            let step = k.min(255);
-            self.push_small(1)?;
-            self.emit(Inst::new(Op::IndexRef, step as u8, 2), 2, 1)?;
-            k -= step;
+    pub fn ref_add(&mut self, k: u16) -> R {
+        if k > 0 {
+            self.emit(Inst::new(Op::RefOffset, 0, k), 1, 1)?;
         }
         Ok(())
     }
@@ -292,6 +320,40 @@ impl FnCx<'_, '_> {
             Place::Local(o) => self.emit(Inst::new(Op::LocalRef, 0, o), 0, 1),
             Place::Const(o) => self.emit(Inst::new(Op::ConstRef, 0, o), 0, 1),
             Place::Ref(k) => self.ref_add(k),
+            Place::Model { selector, field } => {
+                self.emit(Inst::new(Op::ModelRef, selector, field), 0, 1)
+            }
+        }
+    }
+
+    /// Return the `ret_slots` on top of the stack; a `&mut self` model
+    /// method publishes its field writes first.
+    fn ret(&mut self) -> R {
+        if let Some(ms) = self.model_self
+            && ms.mutable
+        {
+            self.emit(Inst::new(Op::ModelCommit, ms.selector, 0), 0, 0)?;
+        }
+        self.emit(Inst::op(Op::Ret), u32::from(self.ret_slots), 0)
+    }
+
+    /// The `#[model]` struct an expression denotes: the receiver of a model
+    /// method, or an owned child model reached through its fields.
+    fn model_of(&self, e: &Expr) -> Option<miril::hir::DefId> {
+        match &e.kind {
+            ExprKind::Local(id) => self
+                .model_self
+                .filter(|ms| ms.local == *id)
+                .map(|ms| ms.adt),
+            ExprKind::Deref(x) | ExprKind::Ref(_, x) => self.model_of(x),
+            ExprKind::Field(base, i) => {
+                let parent = self.model_of(base)?;
+                match self.m.adt_field_ty(parent, *i)? {
+                    Ty::Adt(child) if self.m.model_slots(child).is_some() => Some(child),
+                    _ => None,
+                }
+            }
+            _ => None,
         }
     }
 
@@ -303,6 +365,17 @@ impl FnCx<'_, '_> {
             Place::Const(o) => self.const_load(o, n),
             Place::Ref(x) if n <= 255 => {
                 self.emit(Inst::new(Op::RefLoad, n as u8, x), 1, u32::from(n))
+            }
+            Place::Model { selector, field } => {
+                let op = if self.model_self.is_some_and(|ms| ms.mutable) {
+                    Op::ModelLoadFieldUntracked
+                } else {
+                    Op::ModelLoadField
+                };
+                for j in 0..n {
+                    self.emit(Inst::new(op, selector, field + j), 0, 1)?;
+                }
+                Ok(())
             }
             Place::Ref(x) => {
                 let t = self.alloc_temp(1)?;
@@ -325,6 +398,12 @@ impl FnCx<'_, '_> {
         match p {
             Place::Local(o) => self.store_local(o, n),
             Place::Const(_) => Err("assignment to a constant or static place".into()),
+            Place::Model { selector, field } => {
+                for j in (0..n).rev() {
+                    self.emit(Inst::new(Op::ModelStoreField, selector, field + j), 1, 0)?;
+                }
+                Ok(())
+            }
             Place::Ref(x) => {
                 let c = u8_count(n)?;
                 self.emit(Inst::new(Op::RefStore, c, x), 1 + u32::from(n), 0)
@@ -335,6 +414,22 @@ impl FnCx<'_, '_> {
     /// Emit the address computation of `e`. A non-place operand is evaluated
     /// into a temporary.
     pub fn place(&mut self, e: &Expr) -> R<Place> {
+        if let ExprKind::Field(base, i) = &e.kind
+            && let Some(adt) = self.model_of(base)
+        {
+            let slots = self.m.model_slots(adt).ok_or("model without a schema")?;
+            let selector = slots.selector;
+            return match slots.fields.get(*i as usize).copied().flatten() {
+                Some(field) => Ok(Place::Model { selector, field }),
+                None => Err(format!(
+                    "field #{i} of model `{}` is an owned model, not a value",
+                    self.m.adt_name(adt)
+                )),
+            };
+        }
+        if self.model_of(e).is_some() {
+            return Err("a model is not a value; use its fields and methods".into());
+        }
         match &e.kind {
             ExprKind::Local(id) => Ok(Place::Local(self.local(*id)?.0)),
             ExprKind::Static(def) => Ok(Place::Const(self.m.item_data(*def)?)),
@@ -740,7 +835,7 @@ impl FnCx<'_, '_> {
                 } else if self.ret_slots != 0 {
                     return Err("`return` without value in a function returning a value".into());
                 }
-                self.emit(Inst::op(Op::Ret), u32::from(self.ret_slots), 0)
+                self.ret()
             }
             ExprKind::Trap(kind, msg) => {
                 let code = match kind {
@@ -1004,8 +1099,15 @@ impl FnCx<'_, '_> {
         if let Callee::Indirect(f) = callee {
             self.expr_n(f, 1)?;
         }
+        // A model method's receiver names a module model; it is not passed.
+        let skip = match callee {
+            Callee::Fn(id) => {
+                usize::from(self.m.model_receiver(self.m.program().func(*id)).is_some())
+            }
+            _ => 0,
+        };
         let mut params = 0u32;
-        for a in args {
+        for a in &args[skip.min(args.len())..] {
             let n = self.slots(&a.ty)?;
             self.expr_n(a, n)?;
             params += u32::from(n);
@@ -1016,7 +1118,7 @@ impl FnCx<'_, '_> {
                 let i = self.m.fn_index(*id)?;
                 let def = self.m.program().func(*id);
                 let mut want = 0u32;
-                for t in &def.params {
+                for t in &def.params[skip..] {
                     want += u32::from(self.slots(t)?);
                 }
                 if want != params {

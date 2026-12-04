@@ -97,17 +97,24 @@ pub struct LowerResult {
     pub summary: CompiledSummary,
 }
 
-/// Functions and constants already compiled by the typed pipeline; the
-/// lowerer places them in its module and calls them from `ui!` code.
+/// The typed program whose plain functions, constants and model methods
+/// the lowerer compiles through [`crate::codegen`] into its module, and
+/// calls from `ui!` code.
 pub struct Typed<'a> {
     pub program: &'a miril::thir::Program,
-    pub module: &'a crate::codegen::CodegenModule,
+    pub apis: &'a [&'static mirui_schema::api::ApiDescription],
 }
 
 struct Lowerer {
     builder: ModuleBuilder,
-    /// Present when the typed pipeline owns plain functions and constants.
-    typed: Option<(miril::thir::Program, crate::codegen::CodegenModule)>,
+    /// Present when the typed pipeline owns plain functions, constants and
+    /// model methods.
+    typed: Option<(
+        miril::thir::Program,
+        Vec<&'static mirui_schema::api::ApiDescription>,
+    )>,
+    /// Code generated from `typed`, once the model layouts are known.
+    typed_module: Option<crate::codegen::CodegenModule>,
     capabilities: CapabilityMask,
     extensions: Vec<&'static ExtensionSchema>,
     consts: BTreeMap<String, ConstValue>,
@@ -141,6 +148,7 @@ impl Lowerer {
         Self {
             builder: ModuleBuilder::new(),
             typed: None,
+            typed_module: None,
             capabilities: CapabilityMask::NONE,
             extensions: extensions.to_vec(),
             consts: BTreeMap::new(),
@@ -570,12 +578,8 @@ impl Lowerer {
                 detail: "module exceeds maximum function count".into(),
             })?;
         let typed_base = next_reserved_fn;
-        if let Some((_, module)) = &self.typed {
-            let module = module.clone();
-            module
-                .emit_into(&mut self.builder, typed_base)
-                .map_err(|detail| CompileError::Unsupported { detail })?;
-            self.fn_count += module.functions.len();
+        if self.typed.is_some() {
+            self.emit_typed(program, typed_base)?;
             next_reserved_fn =
                 u16::try_from(self.fn_count).map_err(|_| CompileError::Unsupported {
                     detail: "module exceeds maximum function count".into(),
@@ -583,7 +587,7 @@ impl Lowerer {
         }
         for (prefix, func) in &program.helper_fns {
             let short = func.sig.ident.to_string();
-            if let Some((tp, module)) = &self.typed {
+            if let (Some((tp, _)), Some(module)) = (&self.typed, &self.typed_module) {
                 let full = if prefix.is_empty() {
                     short.clone()
                 } else {
@@ -669,6 +673,33 @@ impl Lowerer {
                 let ret_ty_name = return_type_short_name(&method.return_ty);
                 let ret_ty = self.resolve_expr_ty(&ret_ty_name);
                 let full_name = format!("{mname}::{method_name}");
+                if let Some(fn_idx) = self.typed_fn(&full_name, true, typed_base)? {
+                    let params = method
+                        .params
+                        .iter()
+                        .map(|param| self.resolve_syn_ty(&param.ty))
+                        .collect();
+                    self.fn_params.insert(fn_idx, params);
+                    if let Some(meta) = self.models.get_mut(&mname) {
+                        meta.methods
+                            .insert(method_name.clone(), (fn_idx, method.mut_self, ret_ty));
+                    }
+                    if let Some(info) = self.compiled_models.iter_mut().find(|m| m.name == mname) {
+                        info.methods.push(CompiledMethodInfo {
+                            name: method_name,
+                            fn_idx,
+                            mut_self: method.mut_self,
+                            is_effects: method.is_effects,
+                            params: method
+                                .params
+                                .iter()
+                                .map(|p| (p.name.to_string(), type_short_name(&p.ty)))
+                                .collect(),
+                            ret_ty_name,
+                        });
+                    }
+                    continue;
+                }
                 let fn_idx = next_reserved_fn;
                 next_reserved_fn =
                     next_reserved_fn
@@ -888,6 +919,7 @@ impl Lowerer {
             arity,
             locals,
             max_stack,
+            slots: None,
             code,
         })
     }
@@ -895,14 +927,22 @@ impl Lowerer {
     /// Add a function without rewriting its code, recording it for untracked copies.
     fn add_function_as_is(&mut self, record: untracked::FunctionRecord) -> u16 {
         self.fn_count += 1;
-        let index = self.builder.add_function(
-            &record.name,
-            record.flags,
-            record.arity,
-            record.locals,
-            record.max_stack,
-            record.code.clone(),
-        );
+        let index = match record.slots {
+            Some(slots) => self.builder.add_function_slots(
+                &record.name,
+                record.flags,
+                slots,
+                record.code.clone(),
+            ),
+            None => self.builder.add_function(
+                &record.name,
+                record.flags,
+                record.arity,
+                record.locals,
+                record.max_stack,
+                record.code.clone(),
+            ),
+        };
         self.record_function(index, record);
         index
     }
@@ -1207,6 +1247,95 @@ fn reject_persistence(model: &miril::model::ModelStructIr) -> Result<(), Compile
     Ok(())
 }
 
+impl Lowerer {
+    /// Generate the typed program with this module's model layouts and
+    /// place its functions at `base`.
+    fn emit_typed(&mut self, program: &ProgramIr, base: u16) -> Result<(), CompileError> {
+        let Some((tp, apis)) = &self.typed else {
+            return Ok(());
+        };
+        let mut models = crate::codegen::Models::new();
+        for adt in tp.adts.iter().filter(|a| a.is_model) {
+            let Some(meta) = self.models.get(&adt.name) else {
+                continue;
+            };
+            let fields = adt
+                .variants
+                .first()
+                .map(|v| {
+                    v.fields
+                        .iter()
+                        .map(|f| meta.fields.get(&f.name).map(|(index, _)| *index))
+                        .collect()
+                })
+                .unwrap_or_default();
+            models.insert(
+                adt.name.clone(),
+                crate::codegen::ModelSlots {
+                    selector: meta.slot_index,
+                    fields,
+                },
+            );
+        }
+        let mut module = crate::new_pipeline::codegen_with_models(tp, apis, &models)?;
+        let effects: BTreeSet<String> = program
+            .model_impls
+            .iter()
+            .flat_map(|imp| {
+                let mname = type_short_name(&imp.self_ty);
+                imp.methods
+                    .iter()
+                    .filter(|m| m.is_effects)
+                    .map(move |m| format!("{mname}::{}", m.name))
+            })
+            .collect();
+        for f in &mut module.functions {
+            if tp.func(f.source).model.is_some() && effects.contains(&f.name) {
+                f.flags |= FunctionFlags::EFFECT.0;
+            }
+        }
+        let emitted = module
+            .emit_into(&mut self.builder, base)
+            .map_err(|detail| CompileError::Unsupported { detail })?;
+        for (n, f) in emitted.into_iter().enumerate() {
+            self.fn_count += 1;
+            self.record_function(
+                base + n as u16,
+                untracked::FunctionRecord {
+                    name: f.name,
+                    flags: FunctionFlags(f.flags),
+                    arity: 0,
+                    locals: 0,
+                    max_stack: 0,
+                    slots: Some(f.slots),
+                    code: f.code,
+                },
+            );
+        }
+        self.typed_module = Some(module);
+        Ok(())
+    }
+
+    /// Index of the typed function `name` (a model method when `method`),
+    /// `None` when the typed pipeline is not in use.
+    fn typed_fn(&self, name: &str, method: bool, base: u16) -> Result<Option<u16>, CompileError> {
+        let (Some((tp, _)), Some(module)) = (&self.typed, &self.typed_module) else {
+            return Ok(None);
+        };
+        let index = tp
+            .fns
+            .iter()
+            .position(|f| !f.prelude && f.model.is_some() == method && f.name == name)
+            .and_then(|i| module.function_index(miril::thir::FnId(i as u32)));
+        match index {
+            Some(index) => Ok(Some(base + index)),
+            None => Err(CompileError::Unsupported {
+                detail: format!("typed pipeline did not compile `{name}`"),
+            }),
+        }
+    }
+}
+
 fn module_of(qualified: &str) -> &str {
     qualified.rsplit_once("::").map_or("", |(module, _)| module)
 }
@@ -1230,7 +1359,7 @@ pub fn lower_program_typed(
     typed: Typed<'_>,
 ) -> Result<LowerResult, CompileError> {
     let mut lowerer = Lowerer::new(extensions);
-    lowerer.typed = Some((typed.program.clone(), typed.module.clone()));
+    lowerer.typed = Some((typed.program.clone(), typed.apis.to_vec()));
     lowerer.lower_program(program)
 }
 

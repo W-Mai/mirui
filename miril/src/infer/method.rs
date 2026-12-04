@@ -123,6 +123,15 @@ impl FnCx<'_, '_> {
                 {
                     return self.finish_method(cur, item, t.clone(), args, span);
                 }
+                // A model handle or owned child reads a field through its getter.
+                if let Ty::Adt(id) = &t
+                    && args.is_empty()
+                    && let Some(adt) = self.cx.adt(*id).filter(|a| a.is_model).cloned()
+                    && let Some(i) = adt.variants[0].fields.iter().position(|f| f.name == name)
+                {
+                    let ty = adt.variants[0].fields[i].ty.clone();
+                    return mk(ExprKind::Field(Box::new(cur), i as u32), ty, span);
+                }
                 if let Ty::Extern(x) = &t
                     && let Some(entry) = self.cx.catalog.find_method(x.namespace, x.desc.name, name)
                 {

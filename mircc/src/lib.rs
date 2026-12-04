@@ -184,13 +184,12 @@ impl Compiler {
         let lowered = if self.new_pipeline {
             let apis = new_pipeline::catalog_apis(&self.native_apis);
             let typed = new_pipeline::program(&input, &apis)?;
-            let module = new_pipeline::codegen(&typed, &apis)?;
             lower::lower_program_typed(
                 program,
                 &self.extensions,
                 lower::Typed {
                     program: &typed,
-                    module: &module,
+                    apis: &apis,
                 },
             )?
         } else {

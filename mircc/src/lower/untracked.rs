@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use mirvm::format::{FunctionFlags, Inst, Op};
+use mirvm::format::{FunctionFlags, FunctionSlots, Inst, Op};
 
 use super::Lowerer;
 
@@ -19,6 +19,8 @@ pub(super) struct FunctionRecord {
     pub(super) arity: u8,
     pub(super) locals: u8,
     pub(super) max_stack: u8,
+    /// Slot-model function (`CallN` calling convention) when set.
+    pub(super) slots: Option<FunctionSlots>,
     pub(super) code: Vec<Inst>,
 }
 
@@ -51,7 +53,7 @@ impl Lowerer {
             match inst.op {
                 Op::ModelLoadField => inst.op = Op::ModelLoadFieldUntracked,
                 Op::SignalGet => inst.aux = 1,
-                Op::Call => inst.imm = self.untracked_copy(inst.imm),
+                Op::Call | Op::CallN => inst.imm = self.untracked_copy(inst.imm),
                 _ => {}
             }
         }

@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use miril::hir::DefId;
-use miril::thir::{Callee, ConstValue, Expr, ExprKind, FnId, Program, Stmt, Ty};
+use miril::thir::{Callee, ConstValue, Expr, ExprKind, FnDef, FnId, Program, Stmt, Ty};
 use mirui_schema::api::ApiCatalog;
 use mirvm::format::{FunctionFlags, FunctionSlots, ModuleBuilder};
 use mirvm::val::{RefRegion, Val};
@@ -97,22 +97,62 @@ pub struct CodegenModule {
 
 pub const SCOPED_STRINGS: u16 = 1 << 8;
 
+/// A function as [`CodegenModule::emit_into`] added it, operands relocated
+/// to the builder's tables.
+#[derive(Clone, Debug)]
+pub struct EmittedFn {
+    pub name: String,
+    pub flags: u16,
+    pub slots: FunctionSlots,
+    pub code: Vec<Inst>,
+}
+
 /// Generate code for every function reachable from a non-prelude function.
 pub fn generate(program: &Program) -> Result<CodegenModule, Vec<String>> {
-    generate_with(Layout::new(program))
+    generate_with(Layout::new(program), &Models::new())
 }
+
+/// Where the role lowering keeps one `#[model]` struct.
+#[derive(Clone, Debug, Default)]
+pub struct ModelSlots {
+    /// Model selector of `ModelLoadField` / `ModelRef` (the module model index).
+    pub selector: u8,
+    /// Per declared field, the schema index of its first slot; `None` for a
+    /// field without schema slots (an owned child model).
+    pub fields: Vec<Option<u16>>,
+}
+
+/// Model layouts by struct name. A method of a listed model takes no
+/// receiver slot and reads and writes the module model's fields.
+pub type Models = std::collections::BTreeMap<String, ModelSlots>;
 
 /// [`generate`] resolving named native types through `catalog`.
 pub fn generate_with_catalog(
     program: &Program,
     catalog: &dyn ApiCatalog,
 ) -> Result<CodegenModule, Vec<String>> {
-    generate_with(Layout::new(program).with_catalog(catalog))
+    generate_with(Layout::new(program).with_catalog(catalog), &Models::new())
 }
 
-fn generate_with(layout: Layout<'_>) -> Result<CodegenModule, Vec<String>> {
+/// [`generate_with_catalog`] for a module whose `#[model]` structs the role
+/// lowering lays out as `models`.
+pub fn generate_with_models(
+    program: &Program,
+    catalog: &dyn ApiCatalog,
+    models: &Models,
+) -> Result<CodegenModule, Vec<String>> {
+    generate_with(Layout::new(program).with_catalog(catalog), models)
+}
+
+fn generate_with(layout: Layout<'_>, models: &Models) -> Result<CodegenModule, Vec<String>> {
     let program = layout.program();
-    let order = reachable_fns(program);
+    let models: HashMap<DefId, ModelSlots> = program
+        .adts
+        .iter()
+        .filter(|a| a.is_model)
+        .filter_map(|a| Some((a.def, models.get(&a.name)?.clone())))
+        .collect();
+    let order = reachable_fns(program, &models);
     let mut fn_index = vec![None; program.fns.len()];
     for (i, id) in order.iter().enumerate() {
         match u16::try_from(i) {
@@ -126,6 +166,7 @@ fn generate_with(layout: Layout<'_>) -> Result<CodegenModule, Vec<String>> {
             fn_index,
             ..CodegenModule::default()
         },
+        models,
         const_cache: HashMap::new(),
         data_cache: HashMap::new(),
         pool_cache: HashMap::new(),
@@ -150,6 +191,7 @@ fn generate_with(layout: Layout<'_>) -> Result<CodegenModule, Vec<String>> {
 pub(crate) struct ModCx<'p> {
     pub layout: Layout<'p>,
     pub module: CodegenModule,
+    models: HashMap<DefId, ModelSlots>,
     /// Const data offset of a `const` / `static` item.
     const_cache: HashMap<DefId, u16>,
     data_cache: HashMap<Vec<ConstSlot>, u16>,
@@ -164,6 +206,24 @@ impl<'p> ModCx<'p> {
 
     pub fn slots(&self, ty: &Ty) -> Result<u16, String> {
         self.layout.slots(ty)
+    }
+
+    pub fn model_slots(&self, adt: DefId) -> Option<&ModelSlots> {
+        self.models.get(&adt)
+    }
+
+    /// `(model, selector, &mut self)` of a method of a laid-out model.
+    pub fn model_receiver(&self, def: &FnDef) -> Option<(DefId, u8, bool)> {
+        model_receiver(&self.models, def)
+    }
+
+    pub fn adt_field_ty(&self, adt: DefId, field: u32) -> Option<Ty> {
+        let def = self.program().adt(adt)?;
+        Some(def.variants.first()?.fields.get(field as usize)?.ty.clone())
+    }
+
+    pub fn adt_name(&self, adt: DefId) -> &str {
+        self.program().adt(adt).map_or("?", |a| a.name.as_str())
     }
 
     pub fn fn_index(&self, id: FnId) -> Result<u16, String> {
@@ -380,11 +440,27 @@ impl<'p> ModCx<'p> {
 }
 
 /// Functions reachable from the non-prelude functions, in `FnId` order.
-fn reachable_fns(program: &Program) -> Vec<FnId> {
+fn model_receiver(models: &HashMap<DefId, ModelSlots>, def: &FnDef) -> Option<(DefId, u8, bool)> {
+    let adt = def.model?;
+    let slots = models.get(&adt)?;
+    match def.params.first()? {
+        Ty::Ref(mutable, inner) if **inner == Ty::Adt(adt) => Some((adt, slots.selector, *mutable)),
+        _ => None,
+    }
+}
+
+fn reachable_fns(program: &Program, models: &HashMap<DefId, ModelSlots>) -> Vec<FnId> {
     let mut seen = vec![false; program.fns.len()];
+    // Associated functions of a laid-out model (its `new`) build the model
+    // as a value; the role lowering reads them for defaults instead.
     let mut work: Vec<FnId> = program
         .fn_ids()
-        .filter(|id| !program.func(*id).prelude)
+        .filter(|id| {
+            let f = program.func(*id);
+            !f.prelude
+                && !(f.model.is_some_and(|m| models.contains_key(&m))
+                    && model_receiver(models, f).is_none())
+        })
         .collect();
     for id in &work {
         seen[id.0 as usize] = true;
@@ -590,7 +666,11 @@ impl CodegenModule {
     /// functions the builder already holds (function operands are shifted by
     /// it); constant data, constant pool, string and import operands are
     /// remapped to the builder's own tables.
-    pub fn emit_into(&self, builder: &mut ModuleBuilder, fn_base: u16) -> Result<(), String> {
+    pub fn emit_into(
+        &self,
+        builder: &mut ModuleBuilder,
+        fn_base: u16,
+    ) -> Result<Vec<EmittedFn>, String> {
         let strings: Vec<u16> = self.strings.iter().map(|s| builder.add_str(s)).collect();
         let fn_of = |i: u16| {
             fn_base
@@ -626,6 +706,7 @@ impl CodegenModule {
                 builder.add_native_import(dep, i.local_id, i.param_slots, i.ret_slots)
             })
             .collect();
+        let mut emitted = Vec::with_capacity(self.functions.len());
         for (n, f) in self.functions.iter().enumerate() {
             let mut code = f.code.clone();
             for inst in &mut code {
@@ -642,25 +723,28 @@ impl CodegenModule {
                     _ => {}
                 }
             }
-            let idx = builder.add_function_slots(
-                &f.name,
-                FunctionFlags(f.flags),
-                FunctionSlots {
-                    param_slots: f.param_slots,
-                    ret_slots: f.ret_slots,
-                    local_slots: f.local_slots,
-                    max_stack: f.max_stack,
-                },
-                code,
-            );
+            let slots = FunctionSlots {
+                param_slots: f.param_slots,
+                ret_slots: f.ret_slots,
+                local_slots: f.local_slots,
+                max_stack: f.max_stack,
+            };
+            let idx =
+                builder.add_function_slots(&f.name, FunctionFlags(f.flags), slots, code.clone());
             if usize::from(idx) != usize::from(fn_base) + n {
                 return Err(format!(
                     "builder assigned function index {idx}, expected {}",
                     usize::from(fn_base) + n
                 ));
             }
+            emitted.push(EmittedFn {
+                name: f.name.clone(),
+                flags: f.flags,
+                slots,
+                code,
+            });
         }
-        Ok(())
+        Ok(emitted)
     }
 
     fn slot_val(

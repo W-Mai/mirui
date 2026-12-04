@@ -20,6 +20,10 @@ pub(super) enum Loc {
         local: u16,
         extra: u16,
     },
+    Model {
+        selector: u8,
+        field: u16,
+    },
 }
 
 impl Loc {
@@ -34,6 +38,10 @@ impl Loc {
             Loc::Ref { local, extra } => Loc::Ref {
                 local,
                 extra: add(extra)?,
+            },
+            Loc::Model { selector, field } => Loc::Model {
+                selector,
+                field: add(field)?,
             },
         })
     }
@@ -50,6 +58,7 @@ impl FnCx<'_, '_> {
                 self.store_local(t, 1)?;
                 Loc::Ref { local: t, extra }
             }
+            Place::Model { selector, field } => Loc::Model { selector, field },
         })
     }
 
@@ -61,6 +70,7 @@ impl FnCx<'_, '_> {
                 self.load_local(local, 1)?;
                 self.load(Place::Ref(extra), n, 0)
             }
+            Loc::Model { selector, field } => self.load(Place::Model { selector, field }, n, 0),
         }
     }
 
@@ -72,6 +82,7 @@ impl FnCx<'_, '_> {
                 self.load_local(local, 1)?;
                 self.ref_add(extra)
             }
+            Loc::Model { selector, field } => self.place_ref(Place::Model { selector, field }),
         }
     }
 

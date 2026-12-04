@@ -32,19 +32,43 @@ mod helpers {
             total + wrap.wrapping_add(10) as i32
         }
 
+        #[model]
+        pub struct Tally {
+            #[observe]
+            pub n: u8,
+        }
+
+        #[model]
+        impl Tally {
+            pub fn new() -> Self {
+                Self { n: 250 }
+            }
+            pub fn step(&mut self) {
+                self.n = self.n.wrapping_add(7);
+            }
+        }
+
         #[model(export)]
         pub struct P {
             #[observe]
             pub v: i32,
+            pub tally: model!(owned Tally),
         }
 
         #[model]
         impl P {
             pub fn new() -> Self {
-                Self { v: 0 }
+                Self {
+                    v: 0,
+                    tally: Tally::new().into(),
+                }
+            }
+            fn base(&self) -> i32 {
+                self.v + self.tally.n() as i32
             }
             pub fn run(&mut self) {
-                self.v = probe(4) + self.v;
+                self.tally.step();
+                self.v = probe(4) + self.base();
             }
         }
 
@@ -74,6 +98,6 @@ mod helpers {
         );
         dual.tap("go");
         dual.tap("go");
-        assert_eq!(dual.same_text("out"), "52");
+        assert_eq!(dual.same_text("out"), "61");
     }
 }

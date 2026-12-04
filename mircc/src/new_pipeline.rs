@@ -14,7 +14,7 @@ use miril::thir::Program;
 use mirui::api::{ApiDescription, NativeApi, SliceCatalog};
 
 use crate::CompileError;
-use crate::codegen::{CodegenModule, generate_with_catalog};
+use crate::codegen::{CodegenModule, Models, generate_with_catalog, generate_with_models};
 
 /// Where the module source comes from.
 pub enum Input<'a> {
@@ -89,5 +89,18 @@ pub fn codegen(
 ) -> Result<CodegenModule, CompileError> {
     generate_with_catalog(program, &SliceCatalog(apis)).map_err(|errs| CompileError::Unsupported {
         detail: errs.join("; "),
+    })
+}
+
+/// [`codegen`] with the role lowering's model layouts.
+pub fn codegen_with_models(
+    program: &Program,
+    apis: &[&'static ApiDescription],
+    models: &Models,
+) -> Result<CodegenModule, CompileError> {
+    generate_with_models(program, &SliceCatalog(apis), models).map_err(|errs| {
+        CompileError::Unsupported {
+            detail: errs.join("; "),
+        }
     })
 }

@@ -406,14 +406,19 @@ fn collect(program: &ProgramIr) -> Items {
     items
 }
 
-/// Check every item the role lowering compiles. With `typed`, constants and
-/// plain functions were already checked by the typed front end.
+/// Check every item the role lowering compiles. With `typed`, constants,
+/// plain functions and model methods were already checked by the typed
+/// front end.
 pub(super) fn check_program(program: &ProgramIr, typed: bool) -> Result<(), CompileError> {
     let items = collect(program);
-    let (consts, helper_fns) = if typed {
-        (&[][..], &[][..])
+    let (consts, helper_fns, model_impls) = if typed {
+        (&[][..], &[][..], &[][..])
     } else {
-        (&program.consts[..], &program.helper_fns[..])
+        (
+            &program.consts[..],
+            &program.helper_fns[..],
+            &program.model_impls[..],
+        )
     };
     for (module, item) in consts {
         let mut checker = Checker::new(&items, module);
@@ -432,7 +437,7 @@ pub(super) fn check_program(program: &ProgramIr, typed: bool) -> Result<(), Comp
         checker.body(&item.block, returned(&items, &item.sig.output))?;
         checker.finish()?;
     }
-    for block in &program.model_impls {
+    for block in model_impls {
         let owner = written(&items, &block.self_ty);
         for method in &block.methods {
             let mut checker = Checker::new(&items, "");
