@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** dynamic modules reject type errors that were previously compiled, including `i32 * Fixed` and assigning `&str` to a `String`.
 - **Breaking:** dynamic modules reject transform attributes on extension widgets that do not declare them.
 - **Breaking:** `ThemeId`, `ThemeInfo` and `ThemeError` are no longer `Copy`; `ThemeInfo::name` / `description` are `Cow<'static, str>`, `Theme::info` and `Theme::id` return references, and `ThemeCatalog::get` takes `impl AsRef<str>`.
+- **Breaking:** dynamic modules reject a component property written twice, as native builds do.
+- **Breaking:** `miril::ui::WidgetAttrIr` and `AttrExprIr` are removed, and `WidgetNodeIr` no longer has `id`, `style_preset` or `classes`.
 
 ### Fixed
 
@@ -66,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mircc` reports expressions with type errors, with their line and column.
 - In dynamic modules, a widget placed by `left` / `top` stays absolute when one of its classes sets `position`.
 - In dynamic modules, an authored `[IgnoreHitTest]` is kept on a widget that handles events, and a `Spacer` with an `on Key` handler takes part in hit testing as in native builds.
+- Extension widgets in dynamic modules accept properties named like `Button` or text style fields, such as `normal_color`.
 
 ## [0.59.0] - 2026-12-02
 
