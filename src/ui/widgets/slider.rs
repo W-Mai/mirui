@@ -110,6 +110,12 @@ impl<P, B> SliderBuilder<P, B> {
         self
     }
 
+    /// Clamped to the builder's range.
+    pub fn value(mut self, value: impl Into<Fixed>) -> Self {
+        self.slider.update_value(value.into());
+        self
+    }
+
     pub fn track_color(mut self, color: impl Into<ThemedColor>) -> Self {
         self.slider.track_color = color.into();
         self

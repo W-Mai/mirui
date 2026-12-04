@@ -78,6 +78,11 @@ impl<P, B> SwitchBuilder<P, B> {
         self
     }
 
+    pub fn on(mut self, on: bool) -> Self {
+        self.switch.on = on;
+        self
+    }
+
     pub fn on_color(mut self, color: impl Into<ThemedColor>) -> Self {
         self.switch.on_color = color.into();
         self

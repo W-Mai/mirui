@@ -29,6 +29,14 @@ impl<R: Clone + 'static> Default for NavigationStack<R> {
 impl<R: Clone + 'static> NavigationStack<R> {
     #[allow(non_upper_case_globals)]
     pub const CreatePage: EventKey<CreatePage<R>> = CreatePage::<R>::EVENT;
+
+    /// A stack driven by a registered path.
+    pub fn new(path: <NavigationPath<R> as crate::core::model::Model>::Handle) -> Self {
+        Self {
+            path: Some(path),
+            ..Self::default()
+        }
+    }
 }
 
 /// Constructs the page for one distinct path entry.

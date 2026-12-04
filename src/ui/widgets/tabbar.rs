@@ -87,6 +87,14 @@ impl<P, B> TabBarBuilder<P, B> {
         self
     }
 
+    /// Initially selected tab, clamped to the tab count.
+    pub fn selected(mut self, index: u8) -> Self {
+        let index = index.min(self.tab_bar.count.saturating_sub(1));
+        self.tab_bar.selected = index;
+        self.tab_bar.indicator_offset = Fixed::from_int(i32::from(index));
+        self
+    }
+
     pub fn indicator_color(mut self, color: impl Into<ThemedColor>) -> Self {
         self.tab_bar.indicator_color = color.into();
         self

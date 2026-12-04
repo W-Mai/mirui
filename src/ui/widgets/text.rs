@@ -784,6 +784,12 @@ impl From<Localized> for Text {
     }
 }
 
+impl Default for Text {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
 pub struct TextBuilder<P = (), B = (), S = (), C = ()> {
     text: Text,
     style: Option<crate::ui::Style>,

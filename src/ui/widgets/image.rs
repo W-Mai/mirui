@@ -309,6 +309,21 @@ impl<P, B> ImageBuilder<P, B> {
         self.image.radius = radius.into();
         self
     }
+
+    pub fn color(mut self, color: impl Into<ThemedColor>) -> Self {
+        self.image.color = color.into();
+        self
+    }
+
+    pub fn viewbox(mut self, viewbox: impl Into<Fixed>) -> Self {
+        self.image.viewbox = viewbox.into();
+        self
+    }
+
+    pub fn scale(mut self, scale: impl Into<Fixed>) -> Self {
+        self.image.scale = scale.into();
+        self
+    }
 }
 
 crate::ui::recipe::widget_builder_bindings!(ImageBuilder, Image, image, style);
