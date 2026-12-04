@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ui::widgets` exports `NavigationError`, `NavigationPath`, `NavigationStack`, `PageDirection`, `PageTransition` and `PageView`.
 - `Text` implements `Default`, `NavigationStack::new` constructs a stack from a path handle, and builders gain `SliderBuilder::value`, `SwitchBuilder::on`, `TabBarBuilder::selected` and `ImageBuilder::{color, viewbox, scale}`.
 - `mirui-schema` defines the tables for icons, system slots, composite modes, built-in font tokens, physical keys, play modes, easing names, layout, state and input enums, and the string forms of paragraph, page transition and presence properties. `AnimTransitionSpec` and `PresenceSpec` implement `Display` and `FromStr`.
+- `$` arguments to local compositions stay live in dynamic modules, static style values can be computed from runtime composition parameters, and `Motion::from` is available.
 
 ### Changed
 
@@ -31,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Integer constants for unsigned properties are converted at compile time in dynamic modules; negative values become 0.
 - `commands.set_theme` in a dynamic module applies after the callback succeeds.
 - `cargo xtask schema check` rejects restated schema tables.
+- **Breaking:** dynamic modules read `prop!` values with `.get()` or `${ name }`; bare use is rejected.
+- **Breaking:** dynamic query bindings offer `get(entity)` and by-value `for row in query`; `get_mut`, `iter`, `iter_mut`, `len`, `is_empty` and iteration by reference are rejected, and the `QueryMeasure` opcode is removed.
+- **Breaking:** a dynamic model `new()` ends with a struct literal of compile-time constants; other statements are rejected, apart from owned `TextDocument` setup.
+- **Breaking:** `mircc` rejects float literals on style values whose native setters take none, events on widgets that do not declare them, and declaration attributes on the wrong item kind.
+- `ui!` reports `gap`, `id`, `style`, `class` and `capacity` binding errors with the same messages in native and dynamic builds.
 
 ### Fixed
 
@@ -46,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dynamic `query!(mut T)` rows obtained with `get` are mutable.
 - Playground presets compile as native Rust, and editor completion lists only native symbols.
 - The porting guide samples compile, its low-power loop stays awake during animation, and widget, event and recipe pages match the implementation.
+- A dynamic `set_theme` value registers in `ThemeCatalog` under its own id, so the host reads its id, name and description and `set_theme("<id>")` switches back to it. Each runtime retains up to 32 distinct ids, names and descriptions.
+- Reactive `walk` rows in dynamic modules are placed as in native builds.
+- Compile errors for declarations and for constructs outside the dynamic subset carry a source position.
 
 ## [0.59.0] - 2026-12-02
 
