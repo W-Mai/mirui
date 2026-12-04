@@ -254,24 +254,18 @@ impl Lowerer {
                 UiNodeIr::Widget(w) => self.lower_widget_node(w, env, ops)?,
                 UiNodeIr::Compose(call) => {
                     let fname = call.function.to_string();
-                    if let Some(target_compose) = self.composes_by_name.get(&fname).cloned() {
-                        self.lower_local_compose(
-                            &fname,
-                            &target_compose,
-                            &call.args,
-                            &call.children,
-                            env,
-                            ops,
-                        )
-                        .map_err(|error| error.at(call.function.span(), &env.module_path))?;
-                    } else {
-                        if !call.children.is_empty() {
-                            return Err(CompileError::Unsupported {
-                                detail: format!(
-                                    "cross-module compose `{fname}` does not support slot/child blocks"
-                                ),
-                            });
+                    if !call.children.is_empty() {
+                        return Err(CompileError::Unsupported {
+                            detail: format!(
+                                "compose call `{fname}` takes no children; pass arguments or place them inside `{fname}`"
+                            ),
                         }
+                        .at(call.function.span(), &env.module_path));
+                    }
+                    if let Some(target_compose) = self.composes_by_name.get(&fname).cloned() {
+                        self.lower_local_compose(&fname, &target_compose, &call.args, env, ops)
+                            .map_err(|error| error.at(call.function.span(), &env.module_path))?;
+                    } else {
                         if call.args.len() > 4 {
                             return Err(CompileError::Unsupported {
                                 detail: format!(
@@ -324,16 +318,10 @@ impl Lowerer {
                     self.lower_match_node(m, env, ops)?;
                 }
                 UiNodeIr::Niche(n) => {
-                    let slot_name = n.name.to_string();
-                    if n.is_declaration {
-                        if let Some(override_body) = env.niche_overrides.get(&slot_name).cloned() {
-                            self.lower_ui_nodes(&override_body, env, ops)?;
-                        } else {
-                            self.lower_ui_nodes(&n.body, env, ops)?;
-                        }
-                    } else {
-                        self.lower_ui_nodes(&n.body, env, ops)?;
+                    return Err(CompileError::Unsupported {
+                        detail: format!("slot `{}` is not supported in dynamic modules", n.name),
                     }
+                    .at(n.name.span(), &env.module_path));
                 }
                 UiNodeIr::CodeBlock(_) => {
                     return Err(CompileError::Unsupported {
@@ -606,7 +594,6 @@ impl Lowerer {
         name: &str,
         compose: &ComposeFnIr,
         args: &[Expr],
-        children: &[UiNodeIr],
         env: &ComposeEnv,
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
@@ -637,11 +624,6 @@ impl Lowerer {
             .clone()
             .any(|(_, arg)| self.eval_const_with_env(arg, env).is_err());
         if has_prologue || has_dynamic_args {
-            if !children.is_empty() {
-                return Err(CompileError::Unsupported {
-                    detail: "composition with runtime bindings cannot accept inline slot overrides in a dynamic module".into(),
-                });
-            }
             let mut arg_fns = [0; 4];
             let mut arg_count = 0;
             for (ty, expr) in value_args {
@@ -691,15 +673,6 @@ impl Lowerer {
                     });
                 }
             }
-            for child in children {
-                if let UiNodeIr::Niche(n) = child
-                    && !n.is_declaration
-                {
-                    sub_env
-                        .niche_overrides
-                        .insert(n.name.to_string(), n.body.clone());
-                }
-            }
             if let Some(tree) = find_ui_macro_in_block(&compose.body)? {
                 self.lower_ui_nodes(&tree.nodes, &sub_env, ops)?;
             }
@@ -714,36 +687,6 @@ impl Lowerer {
         ops: &mut Vec<BlueprintOp>,
     ) -> Result<(), CompileError> {
         let node_name = node.name.to_string();
-        if node.widget_id.is_none()
-            && let Some(target_compose) = self.composes_by_name.get(&node_name).cloned()
-        {
-            if node.id.is_some()
-                || node.style_preset.is_some()
-                || node.classes.is_some()
-                || node.is_container
-                || node.enter.is_some()
-                || node.exit.is_some()
-                || !node.transitions.is_empty()
-                || !node.attrs.is_empty()
-                || !node.events.is_empty()
-                || !node.enchants.is_empty()
-            {
-                return Err(CompileError::Unsupported {
-                    detail: format!(
-                        "compose `{node_name}` accepts no attributes, handlers, or attachments"
-                    ),
-                }
-                .at(node.name.span(), &env.module_path));
-            }
-            return self.lower_local_compose(
-                &node_name,
-                &target_compose,
-                &[],
-                &node.children,
-                env,
-                ops,
-            );
-        }
         let (widget_id_raw, builtin_wid, ext_widget) = if let Some(wid) = node.widget_id {
             (wid as u16, Some(wid), None)
         } else if let Some((ext_id, desc)) = self.find_ext_widget(&node_name) {
@@ -751,7 +694,8 @@ impl Lowerer {
         } else {
             return Err(CompileError::Unsupported {
                 detail: format!("unknown widget `{}` in ui! blueprint", node.name),
-            });
+            }
+            .at(node.name.span(), &env.module_path));
         };
         self.check_widget_attrs(node, builtin_wid, &env.module_path)?;
         ops.push(BlueprintOp::SpawnWidget {

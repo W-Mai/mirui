@@ -206,7 +206,7 @@ fn compose_calls_and_presets_reject_what_they_cannot_apply() {
     rejected(
         "#[compose] fn Card() { ui! { View } }\n\
          #[compose(export)] fn panel() { ui! { Column { Card (width: 4) } } }",
-        "accepts no attributes",
+        "unknown widget `Card`",
     );
 }
 

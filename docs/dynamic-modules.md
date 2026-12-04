@@ -115,7 +115,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
 Bind `enter:` and `exit:` to `Presence` poses built from transition chains. Use `[OffscreenRender::new()]` on the animated node when its pose includes opacity. `PageView` and `NavigationStack` accept `PageTransition::custom(enter, exit)` for page pairs. See [single-node presence](./learn/motion#presence) and [page transitions](./navigation#page-transitions).
 
-Give nested `#[compose]` functions an explicit widget root when assigning presence to that root or attaching an `animated!` projection. A nested compose with a prologue or runtime value arguments is mounted as a separate blueprint and can take up to four value arguments. Put its children inside that composition or pass values as arguments. Inline niche overrides at the call site are available only for inlined compose calls.
+Give nested `#[compose]` functions an explicit widget root when assigning presence to that root or attaching an `animated!` projection. A nested compose with a prologue or runtime value arguments is mounted as a separate blueprint and can take up to four value arguments. A compose call takes no children block and dynamic modules have no slots: put children inside the composition or pass values as arguments.
 
 ### Supported Rust subset and fail-fast denylist {#subset-denylist}
 

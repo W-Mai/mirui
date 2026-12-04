@@ -115,7 +115,7 @@ pub fn panel(state: model!(Telemetry)) -> Entity {
 
 `enter:` 和 `exit:` 接受由过渡方法链构造的 `Presence` 姿态。姿态包含透明度时，在动效节点上挂载 `[OffscreenRender::new()]`。`PageView` 和 `NavigationStack` 接受 `PageTransition::custom(enter, exit)`，用于一对页面的转场。参见[单节点进退场](./learn/motion#presence)和[页面转场](./navigation#page-transitions)。
 
-嵌套的 `#[compose]` 若要在根节点上声明进退场或挂载 `animated!` 投影，请写出明确的控件根节点。带局部变量声明或运行时值参数的嵌套组合会作为独立蓝图挂载，最多接受四个值参数。子节点写在组合内部，所需值通过参数传入。调用处的内联 niche 覆盖仅用于可内联的组合调用。
+嵌套的 `#[compose]` 若要在根节点上声明进退场或挂载 `animated!` 投影，请写出明确的控件根节点。带局部变量声明或运行时值参数的嵌套组合会作为独立蓝图挂载，最多接受四个值参数。组合调用不带子节点块，动态模块没有插槽：子节点写在组合内部，所需值通过参数传入。
 
 ### 支持的 Rust 子集与编译期拦截清单 {#subset-denylist}
 

@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 use miril::layout::{Axis, Dependency, Source};
 use miril::style::StyleIr;
-use miril::ui::UiNodeIr;
 use mirui::types::{Color, Fixed};
 use mirui_schema::color::ColorTokenId;
 use mirui_schema::font::BuiltinFontToken;
@@ -138,7 +137,6 @@ pub(super) struct ComposeEnv {
     pub(super) plain_params: Vec<(String, ExprTy)>,
     pub(super) animated_params: BTreeMap<String, (u8, ExprTy)>,
     pub(super) const_overrides: BTreeMap<String, ConstValue>,
-    pub(super) niche_overrides: BTreeMap<String, Vec<UiNodeIr>>,
 }
 
 pub(super) struct LoopTarget {

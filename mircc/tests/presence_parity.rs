@@ -341,7 +341,7 @@ fn nested_compose_samples_animated_arguments_after_the_parent_prologue() {
     }
 
     #[compose]
-    fn Upper() -> Entity {
+    fn second() -> Entity {
         let value = 5 + 7;
         ui! {
             View (id: "upper", width: value, height: 12)
@@ -356,7 +356,7 @@ fn nested_compose_samples_animated_arguments_after_the_parent_prologue() {
         ui! {
             Column () {
                 child (smooth.get() + extra)
-                Upper ()
+                second ()
             }
         }
     }

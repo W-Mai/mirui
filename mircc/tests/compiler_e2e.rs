@@ -1529,55 +1529,6 @@ fn page_view_create_page_event_and_paragraph_style_work_end_to_end() {
 }
 
 #[test]
-fn niche_slot_declaration_and_override_in_local_compose() {
-    use mirvm::runtime::MirvmAppExt;
-
-    let src = r#"
-        #[compose]
-        fn card_shell() {
-            ui! {
-                Column () {
-                    @@header {
-                        Text (id: "hdr", "DEFAULT_HDR")
-                    }
-                    @@body {
-                        Text (id: "bdy", "DEFAULT_BODY")
-                    }
-                }
-            }
-        }
-
-        #[compose(export)]
-        pub fn niche_demo() {
-            ui! {
-                Column () {
-                    card_shell () {
-                        @header {
-                            Text (id: "hdr", "CUSTOM_HDR")
-                        }
-                    }
-                }
-            }
-        }
-    "#;
-
-    let out = Compiler::new()
-        .compile_str(src)
-        .expect("compile Niche slots");
-    let mut app = App::headless(240, 120);
-    let root = app.spawn_root().id();
-    let mod_id = app
-        .load_module(&load_mrvm_mod(out.mrvm_bytes))
-        .expect("load")
-        .id();
-    VmRuntime::mount(&mut app.world, root, mod_id, "niche_demo", &[]).expect("mount");
-    app.step();
-
-    assert_eq!(text_of(&app.world, "hdr").as_deref(), Some("CUSTOM_HDR"));
-    assert_eq!(text_of(&app.world, "bdy").as_deref(), Some("DEFAULT_BODY"));
-}
-
-#[test]
 fn unsupported_constructs_fail_fast_with_compile_error() {
     // 1. Unsupported non-scalar #[model] field type (Vec<i32>)
     let bad_model = r#"

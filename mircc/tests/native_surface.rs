@@ -50,6 +50,17 @@ fn dynamic_only_spellings_report_their_position() {
             .into(),
     );
 
+    for widget in [
+        "Column () { card () { Text (\"a\") } }",
+        "Column () { @@header { Text (\"a\") } }",
+        "Column () { @header { Text (\"a\") } }",
+    ] {
+        sources.push(format!(
+            "#[compose]\nfn card() {{ ui! {{ View () }} }}\n{}",
+            panel(&format!("    ui! {{ {widget} }}"))
+        ));
+    }
+
     let mut failures = Vec::new();
     for source in &sources {
         match mircc::Compiler::new().compile_str(source) {
