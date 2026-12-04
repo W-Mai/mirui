@@ -86,7 +86,7 @@ Toggle the `Switch` and `Checkbox`, drag the `Slider` to update the `ProgressBar
 
 </MiruiSnippet>
 
-Built-in controls emit typed `Changed` / `ValueChanged` events that mutate observed model fields; sibling indicators subscribe automatically with zero manual invalidation.
+Built-in controls emit typed `Toggled` / `ValueChanged` events that mutate observed model fields; sibling indicators subscribe automatically with zero manual invalidation.
 
 ---
 

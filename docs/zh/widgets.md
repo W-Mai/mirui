@@ -1,6 +1,6 @@
 # 内置控件总览 {#widgets}
 
-在应用初始化时调用一次 `app.with_default_widgets()` 即可注册全部标准控件（在 Flash 极度紧张的嵌入式设备上也可按需调用 `app.register_widget(...)` 单独注册）。所有内置控件默认使用 `ColorToken` 语义配色，支持在 `ui!` 中直接绑定 `${ ... }` 响应式属性，并无缝嵌套于 Flexbox 布局容器内。
+在应用初始化时调用一次 `app.with_default_widgets()` 即可注册全部标准控件（在 Flash 极度紧张的嵌入式设备上也可按需调用 `app.with_widget(...)` 单独注册）。所有内置控件默认使用 `ColorToken` 语义配色，支持在 `ui!` 中直接绑定 `${ ... }` 响应式属性，并无缝嵌套于 Flexbox 布局容器内。
 
 <MiruiSnippet recipe="controls-gallery" label="Button、Switch、Checkbox、Slider 与 ProgressBar" file="recipes.rs" height="230px">
 
@@ -18,12 +18,12 @@
 
 | 控件 | 默认布局行为 | 常见用途 |
 | --- | --- | --- |
-| **`View`** | `FlexDirection::Stack`、`AlignItems::Stretch` | 通用容器、卡片背景、自定义 `#[view]` 宿主或叠层节点。 |
-| **`Column`** | `FlexDirection::Column`、`AlignItems::Stretch` | 纵向列表、表单与页面主体，支持 `gap`、`padding`、`justify`、`align`。 |
-| **`Row`** | `FlexDirection::Row`、`AlignItems::Stretch` | 工具栏、水平操作条与状态栏。 |
+| **`View`** | `FlexDirection::Row` | 通用容器、卡片背景或自定义 `#[view]` 宿主。 |
+| **`Column`** | `FlexDirection::Column` | 纵向列表、表单与页面主体，支持 `gap`、`padding`、`justify`、`align`。 |
+| **`Row`** | `FlexDirection::Row` | 工具栏、水平操作条与状态栏。 |
 | **`Stack`** | `FlexDirection::Stack`，子节点按声明顺序层叠 | 角标、叠层卡片、`DropShadow` + 前景面板与悬浮 HUD 覆盖层。 |
-| **`Spacer`** | `grow: 1.0`，零绘制开销 | 在 `Row` 或 `Column` 中撑开相邻控件间距。 |
-| **`Scroll`** | `clip_children: true` + `ScrollConfig` / `ScrollOffset` | 带惯性回弹与自动隐藏滚动条的可滚视口（详见 [滚动容器与惯性控制](scrolling.md)）。 |
+| **`Spacer`** | `grow: 1`、`min_width: 0`、`min_height: 0`、`IgnoreHitTest` | 在 `Row` 或 `Column` 中撑开相邻控件间距。 |
+| **`Scroll`** | `FlexDirection::Column`、`grow: 1`、`min_width: 0`、`min_height: 0`、`clip_children: true`、`ScrollOffset` + `ScrollConfig { elastic: false }` | 带惯性的可滚视口（详见 [滚动容器与惯性控制](scrolling.md)）。 |
 
 注：`App::spawn_root()` 默认采用 `FlexDirection::Stack` + `AlignItems::Stretch`，便于顶层页面与弹窗层共用完整视口；若需根节点直接纵排子控件，可调用 `app.spawn_root().direction(FlexDirection::Column).id()`。
 
@@ -33,7 +33,7 @@
 | --- | --- | --- |
 | **`Text`** | `text`、`capacity`、`font_size`、`text_color`、`text_align`、`overflow`、`max_lines`、`paragraph` | 双向段落整形、省略号截断、CJK 字体回退以及 `TextPath` 曲线排字（详见 [字体栈与曲线排字](typography.md)）。 |
 | **`Icon`** | `path`、`frame` / `size`、`color`、`viewbox`、`scale` | 绘制期直接通过变换矩阵缩放编译期 `path!` 图标，零逐帧分配（详见 [矢量绘制、渐变着色与图标](vector-drawing.md)）。 |
-| **`Image`** | `ImageSource`（静态 MIRX `Texture` 或托管 `Handle<Texture>`） | 支持等比缩放与圆角裁剪（详见 [MIRX 媒体资产与编解码](mirx-media.md)）。 |
+| **`Image`** | `ImageSource`（纹理标识、矢量 `Path` 或 `Handle<Texture>`）、`composite`、`radius` | 纹理拉伸到控件矩形，支持圆角裁剪（详见 [MIRX 媒体资产与编解码](mirx-media.md)）。 |
 | **`ProgressBar`** | `value`（`0.0..=1.0`）、`border_radius`、`frame`、主题配色 | 线性进度指示条，支持绑定状态或补间动画驱动。 |
 | **`Canvas`** | `clear`、`fill_rect`、`fill_rounded_rect`、`stroke_rect`、`fill_circle`、`stroke_circle`、`line`、`arc` | 保留式 `#![no_std]` 2D 绘图画布，自动裁剪到控件边界并遵循 `WidgetTransform`；通过 `clear()` 复用内部操作缓冲实现稳态零分配，原生 Rust 与 `mirvm` 动态模块使用同一套 API。 |
 
@@ -102,6 +102,6 @@ ui! {
 | **`TabBar` 与 `TabContent`** | 分段标签栏与索引切换面板，可配合 `FollowBounds` 实现滑块指示条。 | [页面导航与物理动效](navigation.md) |
 | **`NavigationStack`** | 由 `NavigationPath` 驱动的入栈/出栈式页面导航与 `PageTransition` 转场动画。 | [页面导航与物理动效](navigation.md) |
 | **`PageView`** | 支持横向滑动吸附物理效果的分页视口。 | [页面导航与物理动效](navigation.md) |
-| **`LazyList`** | 基于 `ListItems` / `ListItem` 的窗口化虚拟列表，仅实例化当前可见行。 | [有界列表与键值复用](model-collections.md) |
+| **`LazyList`** | 基于 `ListItems` / `ListItem` 的窗口化虚拟列表，仅实例化当前可见行；列表自身即滚动视口。 | [有界列表与键值复用](model-collections.md) |
 
 如需从零封装带强类型事件与自定义 `#[view]` 绘制逻辑的新控件，请参考 [自定义控件与绘制](widget-events.md)。

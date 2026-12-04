@@ -90,13 +90,13 @@ Typical `Cargo.toml` profiles by target class:
 
 ```toml
 # 1. Bare-metal MCU (ESP32-C3 / Cortex-M, smallest Flash & zero log strings)
-mirui = { version = "0.58", default-features = false, features = ["log-max-level-off"] }
+mirui = { version = "0.59", default-features = false, features = ["log-max-level-off"] }
 
 # 2. Desktop development with GPU acceleration, profiling, and audio
-mirui = { version = "0.58", features = ["wgpu", "perf", "persistence", "audio", "sdl-audio"] }
+mirui = { version = "0.59", features = ["wgpu", "perf", "persistence", "audio", "sdl-audio"] }
 
 # 3. Browser WASM build (Canvas 2D + Web Audio + console logger)
-mirui = { version = "0.58", default-features = false, features = ["web-canvas", "web-audio", "quad-aa", "persistence"] }
+mirui = { version = "0.59", default-features = false, features = ["web-canvas", "web-audio", "quad-aa", "persistence"] }
 ```
 
 ## Embedded size-budget rules {#embedded-budgets}

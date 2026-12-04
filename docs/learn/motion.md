@@ -21,7 +21,7 @@ const CARD: StylePreset = style! {
 };
 
 #[compose]
-fn card(model: model!(CardModel)) {
+fn card(model: model!(CardModel)) -> Entity {
     ui! {
         View (
             style: CARD,
@@ -39,7 +39,7 @@ A `StyleSheet` class can supply transitions through a `style!` preset or a `Clas
 
 Colors, border widths, and corner radii update paint. Transform channels update geometry without recomputing layout. Setting a transition on `width`, `height`, or another layout property opts into layout work on each update. A `Dimension` interpolates within pixels or within percentages and snaps when the units change. Animating inherited `text_color` or `font_size` on a container can also invalidate descendants.
 
-For custom widgets, declare a bare `#[property]` field on a `#[component]`. A field whose type implements `Animatable` can use the same declaration, for example `Canvas (yaw: ${ model.yaw() }, animate: (yaw = SNAPPY))` for a `yaw: Fixed` field. Bare properties invalidate paint by default. Use `#[property(layout)]` or `#[property(transform)]` when the field affects layout or transforms.
+For custom widgets, declare a bare `#[property]` field on a `#[component]`. A field whose type implements `Animatable` can use the same declaration, for example `Turntable (yaw: ${ model.yaw() }, animate: (yaw = SNAPPY))` for a `yaw: Fixed` field. Bare properties invalidate paint by default. Use `#[property(layout)]` or `#[property(transform)]` when the field affects layout or transforms.
 
 ## Shared animated values {#animated-values}
 
@@ -47,7 +47,7 @@ Use `animated!` in a `#[compose]` prologue when several consumers need the same 
 
 ```rust,ignore
 #[compose]
-fn gauge(model: model!(GaugeModel)) {
+fn gauge(model: model!(GaugeModel)) -> Entity {
     let smooth = animated!(SNAPPY, model.percent());
     ui! {
         Column () {

@@ -1,6 +1,6 @@
 # Built-in widgets catalog {#widgets}
 
-Register all standard widgets once with `app.with_default_widgets()` (or register individual views via `app.register_widget(...)` on tight flash targets). Every built-in widget uses semantic `ColorToken` defaults, supports reactive `${ ... }` attributes inside `ui!`, and composes cleanly inside flexbox containers.
+Register all standard widgets once with `app.with_default_widgets()` (or register individual views via `app.with_widget(...)` on tight flash targets). Every built-in widget uses semantic `ColorToken` defaults, supports reactive `${ ... }` attributes inside `ui!`, and composes cleanly inside flexbox containers.
 
 <MiruiSnippet recipe="controls-gallery" label="Button, Switch, Checkbox, Slider & ProgressBar" file="recipes.rs" height="230px">
 
@@ -18,12 +18,12 @@ Toggle `Switch` and `Checkbox`, drag `Slider`, and click `Button` to observe how
 
 | Widget | Layout Defaults | Typical Use |
 | --- | --- | --- |
-| **`View`** | `FlexDirection::Stack`, `AlignItems::Stretch` | Generic box, card background, custom `#[view]` host, or overlay layer. |
-| **`Column`** | `FlexDirection::Column`, `AlignItems::Stretch` | Vertical lists, forms, and page stacks. Supports `gap`, `padding`, `justify`, `align`. |
-| **`Row`** | `FlexDirection::Row`, `AlignItems::Stretch` | Toolbars, inline action rows, and status bars. |
+| **`View`** | `FlexDirection::Row` | Generic box, card background, or custom `#[view]` host. |
+| **`Column`** | `FlexDirection::Column` | Vertical lists, forms, and page stacks. Supports `gap`, `padding`, `justify`, `align`. |
+| **`Row`** | `FlexDirection::Row` | Toolbars, inline action rows, and status bars. |
 | **`Stack`** | `FlexDirection::Stack`, children overlap in declaration order | Badges, layered cards, `DropShadow` + foreground panels, and floating HUD overlays. |
-| **`Spacer`** | `grow: 1.0`, zero paint cost | Pushes sibling items apart inside a `Row` or `Column`. |
-| **`Scroll`** | `clip_children: true` + `ScrollConfig` / `ScrollOffset` | Inertia-scrollable viewport with optional scrollbar fade (see [Scrolling](scrolling.md)). |
+| **`Spacer`** | `grow: 1`, `min_width: 0`, `min_height: 0`, `IgnoreHitTest` | Pushes sibling items apart inside a `Row` or `Column`. |
+| **`Scroll`** | `FlexDirection::Column`, `grow: 1`, `min_width: 0`, `min_height: 0`, `clip_children: true`, `ScrollOffset` + `ScrollConfig { elastic: false }` | Scrollable viewport with inertia (see [Scrolling](scrolling.md)). |
 
 Note that `App::spawn_root()` uses `FlexDirection::Stack` + `AlignItems::Stretch` so top-level content and modal overlays share the full viewport; call `app.spawn_root().direction(FlexDirection::Column).id()` if a single-column root is preferred.
 
@@ -33,7 +33,7 @@ Note that `App::spawn_root()` uses `FlexDirection::Stack` + `AlignItems::Stretch
 | --- | --- | --- |
 | **`Text`** | `text`, `capacity`, `font_size`, `text_color`, `text_align`, `overflow`, `max_lines`, `paragraph` | Shaped paragraphs, ellipsis truncation, CJK fallback, and `TextPath` curved layout (see [Typography](typography.md)). |
 | **`Icon`** | `path`, `frame` / `size`, `color`, `viewbox`, `scale` | Renders compile-time `path!` vector icons via draw transform with zero per-frame allocation (see [Vector drawing](vector-drawing.md)). |
-| **`Image`** | `ImageSource` (static MIRX `Texture` or `Handle<Texture>`) | Supports aspect fit/fill and rounded clipping (see [MIRX media assets](mirx-media.md)). |
+| **`Image`** | `ImageSource` (texture token, vector `Path`, or `Handle<Texture>`), `composite`, `radius` | Textures stretch to the widget rect with optional rounded clipping (see [MIRX media assets](mirx-media.md)). |
 | **`ProgressBar`** | `value` (`0.0..=1.0`), `border_radius`, `frame`, theme colors | Smooth animated or direct linear progress indicator. |
 | **`Canvas`** | `clear`, `fill_rect`, `fill_rounded_rect`, `stroke_rect`, `fill_circle`, `stroke_circle`, `line`, `arc` | Retained `#![no_std]` 2D drawing surface clipped to widget bounds; reuses its internal op buffer across frames via `clear()` and works identically in native Rust and `mirvm` dynamic modules. |
 
@@ -102,6 +102,6 @@ ui! {
 | **`TabBar` & `TabContent`** | Segmented tab strip paired with indexed content panels and optional `FollowBounds` sliding indicator. | [Navigation and motion](navigation.md) |
 | **`NavigationStack`** | Push/pop hierarchical page stack driven by `NavigationPath` with configurable `PageTransition`. | [Navigation and motion](navigation.md) |
 | **`PageView`** | Horizontal swipeable pager with snap physics and page index binding. | [Navigation and motion](navigation.md) |
-| **`LazyList`** | Windowed virtualized list (`ListItems` / `ListItem`) that materializes only visible rows inside a `Scroll` viewport. | [Model collections](model-collections.md) |
+| **`LazyList`** | Windowed virtualized list (`ListItems` / `ListItem`) that materializes only visible rows; the list is its own scroll viewport. | [Model collections](model-collections.md) |
 
 For building custom interactive controls with typed events and custom `#[view]` draw code, see [Building custom widgets](widget-events.md).

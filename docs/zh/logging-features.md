@@ -90,13 +90,13 @@ Mirui 的默认特性为 `default = ["quad-aa", "log-stderr"]`（会自动引入
 
 ```toml
 # 1. 裸机 MCU（ESP32-C3 / Cortex-M，最小 Flash 且零日志字符串）
-mirui = { version = "0.58", default-features = false, features = ["log-max-level-off"] }
+mirui = { version = "0.59", default-features = false, features = ["log-max-level-off"] }
 
 # 2. 桌面开发（GPU 加速、性能剖析、持久化与音频）
-mirui = { version = "0.58", features = ["wgpu", "perf", "persistence", "audio", "sdl-audio"] }
+mirui = { version = "0.59", features = ["wgpu", "perf", "persistence", "audio", "sdl-audio"] }
 
 # 3. 浏览器 WASM 构建（Canvas 2D + Web Audio + 控制台日志）
-mirui = { version = "0.58", default-features = false, features = ["web-canvas", "web-audio", "quad-aa", "persistence"] }
+mirui = { version = "0.59", default-features = false, features = ["web-canvas", "web-audio", "quad-aa", "persistence"] }
 ```
 
 ## 嵌入式体积与内存预算守则 {#embedded-budgets}

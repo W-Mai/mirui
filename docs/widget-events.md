@@ -305,7 +305,7 @@ Toggle the `Switch` (`on Toggled`) or `Checkbox` (`Limiter`) and drag the `Slide
 | **`Switch`** | `Toggled { now: bool }` | User taps the switch (`WidgetSource<Switch>`) |
 | **`Checkbox`** | `Toggled { now: bool }` | User taps the checkbox (`WidgetSource<Checkbox>`) |
 | **`ProgressBar`** | `ValueChanged { new: f32, old: f32 }` | Interactive scrub changes normalized progress (`0.0..=1.0`) |
-| **`TabBar`** | `SelectionChanged { index: usize }` | User selects a different tab index |
+| **`TabBar`** | `SelectionChanged { new: u8, old: u8 }` | User selects a different tab index |
 | **`TextEditing`** | `Changed { len }`, `SelectionChanged { anchor, cursor }`, `Submitted` | User commits/deletes text, moves caret/selection, or presses Return |
 
 Slider reports `DragStarted`, `ValueChanged`, and either `DragEnded` or `DragCancelled`. Cancellation preserves the last value and does not also report a normal end.

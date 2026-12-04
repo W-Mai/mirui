@@ -21,7 +21,7 @@ const CARD: StylePreset = style! {
 };
 
 #[compose]
-fn card(model: model!(CardModel)) {
+fn card(model: model!(CardModel)) -> Entity {
     ui! {
         View (
             style: CARD,
@@ -39,7 +39,7 @@ fn card(model: model!(CardModel)) {
 
 颜色、边框宽度和圆角只更新绘制。变换通道更新几何，不会重算布局。对 `width`、`height` 等布局属性声明过渡时，每次更新都会触发布局工作。`Dimension` 只在相同单位的像素值或百分比值之间插值，单位变化时立即取目标值。容器上可继承的 `text_color` 和 `font_size` 也可能使后代失效。
 
-自定义控件可以在 `#[component]` 上声明裸 `#[property]` 字段。字段类型实现 `Animatable` 后，即可用相同语法声明过渡，例如对 `yaw: Fixed` 使用 `Canvas (yaw: ${ model.yaw() }, animate: (yaw = SNAPPY))`。裸属性默认使绘制失效。需要更新布局或变换时，使用 `#[property(layout)]` 或 `#[property(transform)]`。
+自定义控件可以在 `#[component]` 上声明裸 `#[property]` 字段。字段类型实现 `Animatable` 后，即可用相同语法声明过渡，例如对 `yaw: Fixed` 使用 `Turntable (yaw: ${ model.yaw() }, animate: (yaw = SNAPPY))`。裸属性默认使绘制失效。需要更新布局或变换时，使用 `#[property(layout)]` 或 `#[property(transform)]`。
 
 ## 共享动画值 {#animated-values}
 
@@ -47,7 +47,7 @@ fn card(model: model!(CardModel)) {
 
 ```rust,ignore
 #[compose]
-fn gauge(model: model!(GaugeModel)) {
+fn gauge(model: model!(GaugeModel)) -> Entity {
     let smooth = animated!(SNAPPY, model.percent());
     ui! {
         Column () {
