@@ -377,10 +377,25 @@ impl FnCx<'_, '_> {
                 value
             };
             // Narrow integers are formatted through their 32-bit counterpart.
+            // `x`, `X`, `b` and `o` show a signed value's own bits, so a
+            // narrow signed one is first reinterpreted as unsigned.
             if let Ty::Int(k) = self.shallow(&value.ty)
                 && (k.bits() < 32 || matches!(k, IntTy::Usize | IntTy::Isize))
             {
-                let wide = if k.signed() { IntTy::I32 } else { IntTy::U32 };
+                let radix = matches!(spec.flags >> 5, 2..=5);
+                let bits = match k {
+                    IntTy::I8 if radix => Some(IntTy::U8),
+                    IntTy::I16 if radix => Some(IntTy::U16),
+                    _ => None,
+                };
+                if let Some(bits) = bits {
+                    value = mk(ExprKind::Cast(Box::new(value)), Ty::Int(bits), span);
+                }
+                let wide = if k.signed() && bits.is_none() {
+                    IntTy::I32
+                } else {
+                    IntTy::U32
+                };
                 name = wide.name().to_string();
                 value = mk(ExprKind::Cast(Box::new(value)), Ty::Int(wide), span);
             }
