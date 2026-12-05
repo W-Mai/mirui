@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 17;
+pub const API_FORMAT_VERSION: u16 = 18;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -87,6 +87,11 @@ pub enum TyRef {
     /// fixed by each call. The native side runs one erased instantiation
     /// for every argument; see [`ParamKind`].
     Param(u8),
+    /// An `impl IntoIterator<Item = T>` parameter, or a type parameter
+    /// bounded only by it: a caller passes an array or a `Vec` of `T` by
+    /// value. It crosses as a slice (a reference and a length slot), and
+    /// the callee receives the elements as a `Vec<T>`.
+    IntoIter(&'static TyRef),
 }
 
 /// `(namespace, name)` of a native type, plus generic arguments.

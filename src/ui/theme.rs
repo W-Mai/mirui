@@ -504,7 +504,6 @@ impl Theme {
         self
     }
 
-    #[native(skip)]
     pub fn with_many<I>(mut self, pairs: I) -> Self
     where
         I: IntoIterator<Item = (ColorToken, Color)>,

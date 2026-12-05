@@ -1213,6 +1213,11 @@ impl FnCx<'_, '_> {
                         self.expr_n(x, 1)?;
                         self.push_u32(*n)
                     }
+                    // The elements in the vector's storage and their count.
+                    Ty::Vec(_) => {
+                        self.handle(x)?;
+                        self.emit(Inst::op(Op::VecData), 1, 2)
+                    }
                     t => Err(format!("unsizing `&{t}` is not supported")),
                 },
                 t => Err(format!("unsizing `{t}` is not supported")),

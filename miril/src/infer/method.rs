@@ -544,6 +544,11 @@ impl FnCx<'_, '_> {
                 lowered.push(self.native_into_arg(a, target, span));
                 continue;
             }
+            if let TyRef::IntoIter(elem) = p.ty {
+                let elem = self.native_ty(&closures, elem, span);
+                lowered.push(self.native_into_iter_arg(a, elem, span));
+                continue;
+            }
             let t = self.native_ty(&closures, &p.ty, span);
             let value = self.expr_coerce(a, &t);
             lowered.push(match p.ty {

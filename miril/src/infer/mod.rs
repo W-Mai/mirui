@@ -918,6 +918,9 @@ impl<'a> Cx<'a> {
             TyRef::String => Ty::String,
             // The callee receives the target; callers convert into it.
             TyRef::Into(t) => self.ty_from_ref(t, span),
+            // The callee receives the elements; callers pass an array or a
+            // `Vec` of them.
+            TyRef::IntoIter(t) => Ty::Vec(Box::new(self.ty_from_ref(t, span))),
             TyRef::Named(p) if p.namespace == "core" => match self.core_type(p.name) {
                 Some(d) => Ty::Adt(d),
                 None => {

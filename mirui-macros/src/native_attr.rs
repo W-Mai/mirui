@@ -399,6 +399,126 @@ fn into_target(ty: &Type) -> Option<Type> {
     None
 }
 
+/// `impl IntoIterator<Item = T>` → `T`.
+fn into_iter_item(ty: &Type) -> Option<Type> {
+    let Type::ImplTrait(it) = ty else {
+        return None;
+    };
+    let [TypeParamBound::Trait(tb)] = &it.bounds.iter().collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    iter_item_of_bound(tb)
+}
+
+/// The `T` of an `IntoIterator<Item = T>` bound.
+fn iter_item_of_bound(tb: &syn::TraitBound) -> Option<Type> {
+    let seg = tb.path.segments.last()?;
+    if seg.ident != "IntoIterator" {
+        return None;
+    }
+    let PathArguments::AngleBracketed(ab) = &seg.arguments else {
+        return None;
+    };
+    ab.args.iter().find_map(|a| match a {
+        GenericArgument::AssocType(at) if at.ident == "Item" => Some(at.ty.clone()),
+        _ => None,
+    })
+}
+
+/// A type parameter bounded only by `IntoIterator<Item = T>` and used only
+/// as the type of one parameter is that parameter's `impl IntoIterator<Item
+/// = T>`: the thunk instantiates it with the `Vec<T>` it collects.
+fn desugar_into_iter_generics(sig: &mut syn::Signature) {
+    let mut found = Vec::new();
+    for gp in &sig.generics.params {
+        let syn::GenericParam::Type(tp) = gp else {
+            continue;
+        };
+        let mut bounds: Vec<&TypeParamBound> = tp.bounds.iter().collect();
+        if let Some(w) = &sig.generics.where_clause {
+            for pred in &w.predicates {
+                if let syn::WherePredicate::Type(pt) = pred
+                    && matches!(&pt.bounded_ty, Type::Path(p) if p.qself.is_none() && p.path.is_ident(&tp.ident))
+                {
+                    bounds.extend(pt.bounds.iter());
+                }
+            }
+        }
+        let [TypeParamBound::Trait(tb)] = bounds[..] else {
+            continue;
+        };
+        let Some(item) = iter_item_of_bound(tb) else {
+            continue;
+        };
+        let is_param = |t: &Type| matches!(t, Type::Path(p) if p.qself.is_none() && p.path.is_ident(&tp.ident));
+        let uses = sig
+            .inputs
+            .iter()
+            .filter(|a| matches!(a, FnArg::Typed(pt) if is_param(&pt.ty)))
+            .count();
+        let mentioned = count_ident(quote!(#sig), &tp.ident);
+        // The declaration, its bound and the one parameter type.
+        let declared = 1 + usize::from(sig.generics.where_clause.as_ref().is_some_and(|w| {
+            w.predicates
+                .iter()
+                .any(|p| matches!(p, syn::WherePredicate::Type(pt) if is_param(&pt.bounded_ty)))
+        }));
+        if uses == 1 && mentioned == declared + 1 {
+            found.push((tp.ident.clone(), item));
+        }
+    }
+    for (ident, item) in found {
+        let is_param =
+            |t: &Type| matches!(t, Type::Path(p) if p.qself.is_none() && p.path.is_ident(&ident));
+        for a in sig.inputs.iter_mut() {
+            if let FnArg::Typed(pt) = a
+                && is_param(&pt.ty)
+            {
+                *pt.ty = syn::parse_quote!(impl IntoIterator<Item = #item>);
+            }
+        }
+        sig.generics.params = sig
+            .generics
+            .params
+            .iter()
+            .filter(|gp| !matches!(gp, syn::GenericParam::Type(tp) if tp.ident == ident))
+            .cloned()
+            .collect();
+        if let Some(w) = &mut sig.generics.where_clause {
+            w.predicates = w
+                .predicates
+                .iter()
+                .filter(|p| !matches!(p, syn::WherePredicate::Type(pt) if is_param(&pt.bounded_ty)))
+                .cloned()
+                .collect();
+        }
+        if sig
+            .generics
+            .where_clause
+            .as_ref()
+            .is_some_and(|w| w.predicates.is_empty())
+        {
+            sig.generics.where_clause = None;
+        }
+        if sig.generics.params.is_empty() {
+            sig.generics.lt_token = None;
+            sig.generics.gt_token = None;
+        }
+    }
+}
+
+/// How many times `ident` occurs in `tokens`.
+fn count_ident(tokens: TokenStream, ident: &Ident) -> usize {
+    tokens
+        .into_iter()
+        .map(|t| match t {
+            proc_macro2::TokenTree::Ident(i) => usize::from(&i == ident),
+            proc_macro2::TokenTree::Group(g) => count_ident(g.stream(), ident),
+            _ => 0,
+        })
+        .sum()
+}
+
 fn ty_ref(ty: &Type) -> Result<TokenStream> {
     let p = p();
     if is_str_ref(ty) {
@@ -406,6 +526,10 @@ fn ty_ref(ty: &Type) -> Result<TokenStream> {
     }
     if let Some(t) = into_target(ty) {
         return ty_ref(&t);
+    }
+    if let Some(t) = into_iter_item(ty) {
+        let inner = ty_ref(&t)?;
+        return Ok(quote!(#p::TyRef::IntoIter(&#inner)));
     }
     if is_static_ref(ty) {
         return Ok(quote!(<#ty as #p::ApiType>::TY));
@@ -451,6 +575,9 @@ enum Param {
     /// A non-escaping closure (`impl FnOnce(A..) -> R`, `FnMut`, `Fn`): its
     /// argument types and return type.
     Closure(Vec<Type>, Type),
+    /// `impl IntoIterator<Item = T>`: a slice of the caller's array or
+    /// `Vec`, decoded into the `Vec<T>` the callee receives.
+    IntoIter(Type),
 }
 
 /// The arguments and return type of `impl FnOnce(A..) -> R` (or `FnMut`,
@@ -505,6 +632,9 @@ fn classify(ty: &Type) -> Result<Param> {
     if let Some(t) = into_target(ty) {
         return Ok(Param::ByValue(t));
     }
+    if let Some(t) = into_iter_item(ty) {
+        return Ok(Param::IntoIter(t));
+    }
     if is_static_ref(ty) {
         return Ok(Param::ByValue(ty.clone()));
     }
@@ -541,7 +671,7 @@ fn classify(ty: &Type) -> Result<Param> {
     if matches!(ty, Type::ImplTrait(_)) {
         return Err(Error::new(
             ty.span(),
-            "only `impl Into<T>` and non-escaping `impl FnOnce`/`FnMut`/`Fn` parameters can be described",
+            "only `impl Into<T>`, `impl IntoIterator<Item = T>` and non-escaping `impl FnOnce`/`FnMut`/`Fn` parameters can be described",
         ));
     }
     Ok(Param::ByValue(ty.clone()))
@@ -704,6 +834,9 @@ fn analyze_sig(
     assoc: &[(Ident, Type)],
     extra_caps: u8,
 ) -> Result<Callable> {
+    let mut desugared = sig.clone();
+    desugar_into_iter_generics(&mut desugared);
+    let sig = &desugared;
     let generic = closure_generic(sig)?;
     let declared_into: Vec<bool> = sig
         .inputs
@@ -822,6 +955,10 @@ fn ty_ref_of(t: &Type, deferred: bool) -> Result<TokenStream> {
     }
     if let Some(inner) = into_target(t) {
         return ty_ref_of(&inner, deferred);
+    }
+    if let Some(item) = into_iter_item(t) {
+        let inner = ty_ref_of(&item, deferred)?;
+        return Ok(quote!(#p::TyRef::IntoIter(&#inner)));
     }
     Ok(quote!(<#p::__private::Defer<__G, #t> as #p::__private::Deferred>::TY))
 }
@@ -1096,6 +1233,21 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                 decode.push(quote! {
                     let #var: &'static str = __A::get_static_str(__cx, __args[__at], __at)?;
                     __at += 1;
+                });
+                call_args.push(quote!(#var));
+            }
+            Param::IntoIter(t) => {
+                if d {
+                    return Err(Error::new(
+                        t.span(),
+                        "`impl IntoIterator` parameters are described only for non-generic callables",
+                    ));
+                }
+                arg_slots.push(quote!(2usize));
+                decode.push(quote! {
+                    let #var: ::mirui::__alloc::vec::Vec<#t> =
+                        #p::__private::read_slice::<__A, #t>(__cx, &__args[__at..__at + 2], __at)?;
+                    __at += 2;
                 });
                 call_args.push(quote!(#var));
             }
@@ -3921,7 +4073,9 @@ pub(crate) fn model_export(name: &Ident, handle: &Ident, fields: &[(String, Type
 fn push_param_types(c: &Callable, types: &mut Vec<Type>) {
     for param in &c.call_params {
         match param {
-            Param::ByRef(t) | Param::ByValue(t) | Param::Slice(t, _) => types.push(t.clone()),
+            Param::ByRef(t) | Param::ByValue(t) | Param::Slice(t, _) | Param::IntoIter(t) => {
+                types.push(t.clone())
+            }
             Param::Closure(args, ret) => {
                 for arg in args {
                     match arg {

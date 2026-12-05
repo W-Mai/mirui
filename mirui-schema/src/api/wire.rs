@@ -162,6 +162,10 @@ impl W {
                 self.u8(31);
                 self.u8(*n);
             }
+            TyRef::IntoIter(t) => {
+                self.u8(32);
+                self.ty(t);
+            }
         }
     }
 
@@ -474,6 +478,7 @@ impl R<'_> {
             29 => TyRef::Generic(self.u8()?),
             30 => TyRef::Into(leak_one(self.ty()?)),
             31 => TyRef::Param(self.u8()?),
+            32 => TyRef::IntoIter(leak_one(self.ty()?)),
             tag => return Err(WireError::BadTag { what: "type", tag }),
         })
     }

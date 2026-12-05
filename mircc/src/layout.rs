@@ -249,6 +249,8 @@ impl<'a> Layout<'a> {
             TyRef::Str => Ty::Ref(false, Box::new(Ty::Str)),
             TyRef::String => Ty::String,
             TyRef::Into(t) => return self.ty_of_ref(t),
+            // Crosses as a slice of the caller's array or `Vec`.
+            TyRef::IntoIter(t) => Ty::Ref(false, Box::new(Ty::Slice(boxed(t)?))),
             // `core::num::NonZero*`, which the prelude defines.
             TyRef::Named(p) if p.namespace == "core" => {
                 let adt = self
@@ -416,6 +418,7 @@ impl<'a> Layout<'a> {
                 TyRef::Slice(_) => 2,
                 _ => 1,
             },
+            TyRef::IntoIter(_) => 2,
             TyRef::BoundedVec(t, n) => 1 + self.tyref_slots_at(t, d)? * n,
             TyRef::Closure(..) => 2,
             TyRef::Generic(_) => {

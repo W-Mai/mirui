@@ -110,6 +110,58 @@ impl FnCx<'_, '_> {
         self.described_into(value, &x, span)
     }
 
+    /// An argument of an `impl IntoIterator<Item = T>` parameter: an array
+    /// or a `Vec` of `T`, moved into a temporary and passed as a slice of
+    /// it, which the callee collects.
+    pub(crate) fn native_into_iter_arg(&mut self, a: &syn::Expr, elem: Ty, span: Span) -> Expr {
+        let value = self.expr(a, None);
+        let vt = self.shallow(&value.ty);
+        if vt.contains_error() {
+            return value;
+        }
+        let ok = match &vt {
+            Ty::Array(t, _) | Ty::Vec(t) => self.vars.unify(t, &elem),
+            _ => false,
+        };
+        if !ok {
+            let (want, got) = (self.show(&elem), self.show(&vt));
+            self.error(
+                codes::TYPE_MISMATCH,
+                span,
+                format!("expected an array or a `Vec` of `{want}`, found `{got}`"),
+            );
+            return err_expr(span);
+        }
+        // `{ let tmp = value; &tmp[..] }`: the value moves into the call.
+        let tmp = self.new_local("<elements>", vt.clone(), false, span);
+        let bind = Pat {
+            kind: PatKind::Binding {
+                local: tmp,
+                by_ref: None,
+                sub: None,
+            },
+            ty: vt.clone(),
+            span,
+        };
+        let local = mk(ExprKind::Local(tmp), vt, span);
+        let borrowed = self.autoref(local, false);
+        let slice = Ty::Ref(false, Box::new(Ty::Slice(Box::new(elem))));
+        let tail = self.coerce(borrowed, &slice);
+        mk(
+            ExprKind::Block(Block {
+                stmts: vec![Stmt::Let {
+                    pat: bind,
+                    init: Some(value),
+                    otherwise: None,
+                    span,
+                }],
+                tail: Some(Box::new(tail)),
+            }),
+            slice,
+            span,
+        )
+    }
+
     /// Convert `value` into the described type `x` through its `From` impls.
     pub(crate) fn described_into(&mut self, value: Expr, x: &ExternTy, span: Span) -> Expr {
         let impls = self.described_from(x, span);
