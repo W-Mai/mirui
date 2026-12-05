@@ -6,6 +6,7 @@ use core::sync::atomic::{AtomicU8, Ordering};
 
 pub mod sinks;
 
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum Level {
@@ -34,7 +35,7 @@ pub struct Metadata {
 }
 
 pub struct Event<'a> {
-    pub meta: &'static Metadata,
+    pub meta: &'a Metadata,
     pub time_ns: u64,
     pub args: &'a core::fmt::Arguments<'a>,
 }
@@ -101,6 +102,32 @@ const fn static_max_level() -> u8 {
 #[inline]
 pub fn level_enabled(level: Level, _target: &'static str) -> bool {
     (level as u8) <= MAX_LEVEL.load(Ordering::Relaxed)
+}
+
+/// The logging entries of the framework's macros: the gate and the record
+/// a log macro expansion uses, for expansions that cannot form
+/// `format_args!` in place.
+pub mod generated {
+    use super::{Level, Metadata, STATIC_MAX_LEVEL, dispatch, level_enabled};
+
+    /// Whether a record of `level` for `target` reaches the sinks: the
+    /// compile-time `log-max-level-*` ceiling and the runtime level, as a
+    /// log macro checks before formatting.
+    #[inline]
+    #[mirui::native(path = "__macro_support")]
+    // Without a `log-max-level-*` feature the ceiling is `u8::MAX`.
+    #[allow(clippy::absurd_extreme_comparisons)]
+    pub fn log_enabled(level: Level, target: &'static str) -> bool {
+        (level as u8) <= STATIC_MAX_LEVEL && level_enabled(level, target)
+    }
+
+    /// Record `message` at `level` for `target`, as a log macro does.
+    #[mirui::native(path = "__macro_support")]
+    pub fn log(level: Level, target: &'static str, message: &str) {
+        if log_enabled(level, target) {
+            dispatch(&Metadata { level, target }, format_args!("{message}"));
+        }
+    }
 }
 
 #[cfg(feature = "std")]
@@ -193,7 +220,7 @@ pub fn clear_sinks() {
     registry::clear();
 }
 
-pub fn dispatch(meta: &'static Metadata, args: core::fmt::Arguments<'_>) {
+pub fn dispatch(meta: &Metadata, args: core::fmt::Arguments<'_>) {
     let event = Event {
         meta,
         time_ns: clock_now_ns(),
@@ -217,9 +244,7 @@ macro_rules! __mirui_log {
             level: $lvl,
             target: $target,
         };
-        if (META.level as u8) <= $crate::core::log::STATIC_MAX_LEVEL
-            && $crate::core::log::level_enabled(META.level, META.target)
-        {
+        if $crate::core::log::generated::log_enabled(META.level, META.target) {
             $crate::core::log::dispatch(&META, ::core::format_args!($($arg)+));
         }
     }};
@@ -228,9 +253,7 @@ macro_rules! __mirui_log {
             level: $lvl,
             target: ::core::module_path!(),
         };
-        if (META.level as u8) <= $crate::core::log::STATIC_MAX_LEVEL
-            && $crate::core::log::level_enabled(META.level, META.target)
-        {
+        if $crate::core::log::generated::log_enabled(META.level, META.target) {
             $crate::core::log::dispatch(&META, ::core::format_args!($($arg)+));
         }
     }};

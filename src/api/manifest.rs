@@ -93,6 +93,7 @@ crate::native_manifest! {
         crate::anim::property::MotionPolicy,
         crate::ui::WidgetRoot,
         crate::core::storage::StorageError,
+        crate::core::log::Level,
         crate::types::transform::Transform,
         crate::types::transform::TransformClass,
         crate::anim::property::presence::Presence,
@@ -395,6 +396,8 @@ crate::native_manifest! {
         crate::anim::property::without_animation,
         crate::anim::property::with_transition,
         crate::anim::generated::step_motion,
+        crate::core::log::generated::log_enabled,
+        crate::core::log::generated::log,
     ];
     consts: [
         crate::anim::ease::LINEAR,

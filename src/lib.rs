@@ -202,6 +202,7 @@ pub mod __macro_support {
 
     pub use crate::anim::MotionComponent;
     pub use crate::anim::generated::{MotionFrame, step_motion};
+    pub use crate::core::log::generated::{log, log_enabled};
     pub use crate::core::model::{BindingOwner, ModelOwnerError};
     pub use crate::core::reactive::{
         BindingRole, OwnedEffects, effect_with_role, with_owned_effects,
