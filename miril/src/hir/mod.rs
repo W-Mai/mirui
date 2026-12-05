@@ -6,6 +6,7 @@
 
 pub mod blocks;
 pub mod derive;
+mod impl_trait;
 pub mod macros;
 pub mod prelude;
 pub mod system;
@@ -638,7 +639,11 @@ impl Builder<'_> {
                     is_public(&f.vis),
                     attrs,
                     ItemNode::Fn {
-                        sig: Box::new(f.sig),
+                        sig: Box::new({
+                            let mut sig = f.sig;
+                            impl_trait::desugar_impl_args(&mut sig);
+                            sig
+                        }),
                         body: Some(f.block),
                     },
                 );
@@ -755,7 +760,11 @@ impl Builder<'_> {
                                 true,
                                 attrs,
                                 ItemNode::Fn {
-                                    sig: Box::new(f.sig),
+                                    sig: Box::new({
+                                        let mut sig = f.sig;
+                                        impl_trait::desugar_impl_args(&mut sig);
+                                        sig
+                                    }),
                                     body: f.default.map(Box::new),
                                 },
                             );
@@ -870,7 +879,11 @@ impl Builder<'_> {
                                 is_public(&f.vis),
                                 attrs,
                                 ItemNode::Fn {
-                                    sig: Box::new(f.sig),
+                                    sig: Box::new({
+                                        let mut sig = f.sig;
+                                        impl_trait::desugar_impl_args(&mut sig);
+                                        sig
+                                    }),
                                     body: Some(Box::new(f.block)),
                                 },
                             );
