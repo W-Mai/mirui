@@ -339,6 +339,9 @@ pub struct WidgetNode {
     /// builder steps, the layout, the construction steps, the component
     /// inserts, then attaching it to `parent`.
     pub build: Vec<Expr>,
+    /// The run of a `class: $ ..` binding, in an effect on `entity`:
+    /// replacing its class list with the value read.
+    pub class_bind: Option<Expr>,
     pub props: Vec<UiProp>,
     /// `on E(..)` bindings, in source order.
     pub events: Vec<UiEvent>,
@@ -420,6 +423,7 @@ impl UiTree {
                 match node {
                     UiNode::Widget(w) => {
                         out.extend(&w.build);
+                        out.extend(&w.class_bind);
                         out.extend(w.props.iter().map(|p| &p.value));
                         out.extend(
                             w.events
@@ -448,6 +452,7 @@ impl UiTree {
                 match node {
                     UiNode::Widget(w) => {
                         out.extend(&mut w.build);
+                        out.extend(&mut w.class_bind);
                         out.extend(w.props.iter_mut().map(|p| &mut p.value));
                         out.extend(
                             w.events

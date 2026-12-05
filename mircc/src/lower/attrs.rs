@@ -1,12 +1,12 @@
 //! `ui!` attribute validation and the lowering rules shared by several attributes.
 
-use miril::anim::{transform_attr_rejects_float, transform_fields};
+use miril::anim::transform_attr_rejects_float;
 use miril::resolve::{Authored, Class, PARAGRAPH_OVERRIDES, WidgetPlan};
 use miril::style::{StyleEntryIr, TransformStyleEntry};
 use miril::ui::WidgetNodeIr;
 use mirui::types::{Dimension, Fixed};
 use mirui_schema::prop::PropId;
-use mirui_schema::style::{STYLE_FIELDS, StyleFieldId, StyleTarget, fields_by_name};
+use mirui_schema::style::{StyleFieldId, StyleTarget, fields_by_name};
 use mirui_schema::text::{ParagraphBase, ParagraphKey};
 use mirui_schema::widget::{WidgetDescriptor, WidgetId, widget_by_id};
 use mirvm::format::BlueprintOp;
@@ -137,14 +137,9 @@ pub(super) fn attr_span(attr: &Authored<'_>) -> proc_macro2::Span {
     }
 }
 
-/// `StyleField` bits named by a field or shorthand. Transform channels follow
-/// `miril::anim::TRANSFORM_CHANNELS`.
+/// `StyleField` bits named by a field or shorthand.
 pub(super) fn style_bits(name: &str) -> u64 {
-    let transforms = transform_fields(name)
-        .iter()
-        .filter_map(|field| miril::anim::transform_channel_index(field))
-        .fold(0, |mask, index| mask | 1 << (STYLE_FIELDS.len() + index));
-    fields_by_name(name).fold(transforms, |mask, field| mask | field.id.raw_bit())
+    miril::resolve::style_bits(name)
 }
 
 pub(super) fn has_paragraph_override(plan: &WidgetPlan<'_>) -> bool {

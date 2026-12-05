@@ -207,6 +207,27 @@ impl<'a> WidgetPlan<'a> {
             })
             .collect()
     }
+
+    /// The `StyleField` mask of [`Self::explicit_fields`], the `explicit`
+    /// argument of the style calls the native expansion makes.
+    pub fn explicit_mask(&self) -> u64 {
+        self.explicit_fields()
+            .into_iter()
+            .fold(0, |mask, name| mask | style_bits(name))
+    }
+}
+
+/// `StyleField` bits named by a field or shorthand. Transform channels
+/// follow the style fields, in [`crate::anim::transform_channel_index`]
+/// order.
+pub fn style_bits(name: &str) -> u64 {
+    let transforms = crate::anim::transform_fields(name)
+        .iter()
+        .filter_map(|field| crate::anim::transform_channel_index(field))
+        .fold(0, |mask, index| {
+            mask | 1 << (mirui_schema::style::STYLE_FIELDS.len() + index)
+        });
+    fields_by_name(name).fold(transforms, |mask, field| mask | field.id.raw_bit())
 }
 
 /// Paragraph sub-attributes accepted on text-capable widgets, in application order.

@@ -166,8 +166,15 @@ fn push_blueprints(m: &mut ModCx<'_>, blueprints: Vec<Vec<BlueprintOp>>) -> R<u1
 fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<BlueprintOp>) -> R {
     let fn_idx = spawn_fn(m, id, w)?;
     ops.push(BlueprintOp::SpawnNative { fn_idx });
-    // Static values first, then the `$` effects, as the native expansion
-    // applies them.
+    // A `class: $ ..` binding first, then static values and the `$`
+    // effects, as the native expansion applies them.
+    if let Some(bind) = &w.class_bind {
+        let fn_idx = class_fn(m, id, w.entity, bind)?;
+        ops.push(BlueprintOp::BindNativeProp {
+            fn_idx,
+            role: mirui_schema::prop::PropertyEffectRole::Display,
+        });
+    }
     for prop in w.props.iter().filter(|p| !p.reactive) {
         let fn_idx = prop_fn(m, id, prop)?;
         ops.push(BlueprintOp::SetNativeProp { fn_idx });
@@ -212,6 +219,20 @@ fn spawn_fn(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode) -> R<u16> {
     cx.load_local(entity, 1)?;
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
+    push(m, f)
+}
+
+/// `fn(widget, mode)`: the run of a `class: $ ..` binding, `bind` with
+/// the widget as `entity`.
+fn class_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, bind: &Expr) -> R<u16> {
+    let name = format!("{}#class", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 2)?;
+    cx.load_local(0, 1)?;
+    let (off, _) = cx.local(entity)?;
+    cx.store_local(off, 1)?;
+    cx.expr_n(bind, 0)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 2)?;
     push(m, f)
 }
 

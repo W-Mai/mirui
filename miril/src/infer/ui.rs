@@ -13,7 +13,7 @@ use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::diag::{Diagnostic, Span, codes};
 use crate::hir::ItemNode;
 use crate::hir::compose::reactive_control;
-use crate::resolve::{Class, Inferred, Kind, WidgetDefault, WidgetPlan};
+use crate::resolve::{Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
     Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Pat, PatKind, Stmt, Ty, UiBind,
@@ -203,6 +203,7 @@ impl FnCx<'_, '_> {
         let parent = self.new_local("__mirui_parent", entity_ty.clone(), false, span);
         let entity = self.new_local("__mirui_widget", entity_ty, true, span);
         let build = self.ui_build(w, &plan, parent, entity, span);
+        let class_bind = self.class_bind(&plan, parent, entity, span);
         let mut props = Vec::new();
         for (authored, at) in plan.authored() {
             let at = Span::of(self.file, at);
@@ -246,6 +247,7 @@ impl FnCx<'_, '_> {
             parent,
             entity,
             build,
+            class_bind,
             props,
             events,
             children,
@@ -420,13 +422,93 @@ impl FnCx<'_, '_> {
         for component in inserts {
             out.extend(self.attach(component, entity, span));
         }
+        // A static `style:` applies before the widget is attached, its
+        // `class:` list after, over the fields written so far.
+        let authored = |class: fn(&Class<'_>) -> bool| {
+            plan.authored().map(|(a, _)| a).find(|a| class(&a.class))
+        };
+        let preset = authored(|c| matches!(c, Class::Preset));
+        let classes = authored(|c| matches!(c, Class::Classes));
+        let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
+        let mut fields = StepArg::Value(Box::new(syn::parse_quote!(#explicit)));
+        if let Some(preset) = preset
+            && let Some(applied) = self.native_step(
+                "ui::style::apply_preset_common",
+                vec![
+                    StepArg::Widget,
+                    StepArg::Into(preset.value),
+                    StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
+                ],
+                &[parent, entity],
+                span,
+            )
+        {
+            if classes.is_some() {
+                let ty = applied.ty.clone();
+                let local = self.new_local("__mirui_style_fields", ty.clone(), false, span);
+                let place = mk(ExprKind::Local(local), ty, span);
+                out.push(mk(
+                    ExprKind::Assign(Box::new(place.clone()), Box::new(applied)),
+                    Ty::Unit,
+                    span,
+                ));
+                fields = StepArg::Typed(place);
+            } else {
+                out.push(applied);
+            }
+        }
         out.extend(self.native_step(
             "__macro_support::finish_widget_static",
             vec![StepArg::Parent, StepArg::Widget],
             &[parent, entity],
             span,
         ));
+        if let Some(classes) = classes {
+            let (direction, clips) = crate::resolve::style_defaults(&w.name.to_string());
+            let direction = format_ident!("{direction:?}");
+            let defaults: syn::Expr = syn::parse_quote!(::mirui::ui::style::StyleDefaults {
+                direction: ::mirui::ui::layout::FlexDirection::#direction,
+                clip_children: #clips,
+            });
+            let names = match classes.binding {
+                Binding::Static | Binding::Responsive => StepArg::Into(classes.value),
+                Binding::Reactive => StepArg::Value(Box::new(syn::parse_quote!(
+                    ::mirui::ui::ClassList::default()
+                ))),
+            };
+            out.extend(self.native_step(
+                "ui::style::install_classes",
+                vec![
+                    StepArg::Widget,
+                    names,
+                    fields,
+                    StepArg::Value(Box::new(defaults)),
+                ],
+                &[parent, entity],
+                span,
+            ));
+        }
         out
+    }
+
+    /// The run of a `class: $ ..` binding: replacing the widget's class
+    /// list with the value read.
+    fn class_bind(
+        &mut self,
+        plan: &WidgetPlan<'_>,
+        parent: LocalId,
+        entity: LocalId,
+        span: Span,
+    ) -> Option<Expr> {
+        let (classes, _) = plan
+            .authored()
+            .find(|(a, _)| matches!(a.class, Class::Classes) && a.binding == Binding::Reactive)?;
+        self.native_step(
+            "ui::style::replace_classes",
+            vec![StepArg::Widget, StepArg::Into(classes.value)],
+            &[parent, entity],
+            span,
+        )
     }
 
     /// A call of the framework function at `path` with `args`;
@@ -471,6 +553,7 @@ impl FnCx<'_, '_> {
                     let e = self.expr(&value, Some(&ty));
                     self.coerce(e, &ty)
                 }
+                StepArg::Typed(e) => e,
             };
             lowered.push(value);
         }
@@ -785,6 +868,22 @@ impl FnCx<'_, '_> {
             && found != target
         {
             let span = e.span;
+            // A `&'static str` the native expansion converts borrowed goes
+            // through `String` when only that impl is described: a VM
+            // string does not outlive the call.
+            let str_ref = |t: &Ty| matches!(t, Ty::Ref(_, inner) if **inner == Ty::Str);
+            if str_ref(&found) {
+                let impls = self.described_from(x, span);
+                if !impls.iter().any(|(_, src)| str_ref(src))
+                    && impls.iter().any(|(_, src)| *src == Ty::String)
+                {
+                    let v = self.fresh_ident("text");
+                    let body: syn::Expr = syn::parse_quote!(#v.to_string());
+                    let owned =
+                        self.with_bindings(vec![(v, e, false)], &body, Some(&Ty::String), span);
+                    return self.described_into(owned, x, span);
+                }
+            }
             return self.described_into(e, x, span);
         }
         self.coerce(e, ty)
@@ -844,6 +943,8 @@ enum StepArg<'a> {
     Into(&'a syn::Expr),
     /// A value as the native expansion spells it, of the parameter's type.
     Value(Box<syn::Expr>),
+    /// A value already typed as the parameter.
+    Typed(Expr),
 }
 
 /// The `prop!` parameters of a `#[compose]`.
