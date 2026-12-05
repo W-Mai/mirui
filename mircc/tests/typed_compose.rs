@@ -46,7 +46,7 @@ fn text() {
 #[compose]
 fn binding(counter: model!(Counter)) {
     ui! {
-        match counter.count {
+        match $ counter.count {
             0 => { Row }
             n => { Spacer (width: n) }
         }
@@ -177,8 +177,8 @@ fn static_styles_are_built_by_described_calls() {
     );
 }
 
-/// What typed code does not lower yet (a widget's text, a `match` arm whose
-/// pattern binds, an inline handler staging commands) keeps the compose
+/// What typed code does not lower yet (a widget's text, a `$ match` arm
+/// whose pattern binds, an inline handler staging commands) keeps the compose
 /// with the role lowering.
 #[test]
 fn undescribed_lowerings_stay_with_the_role_lowering() {

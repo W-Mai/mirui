@@ -139,12 +139,13 @@ impl<'a> Cx<'a> {
                     && (!i.reactive || !reactive_control(&b.body))
                     && self.nodes(&b.body)
             }),
-            // As `if`, for patterns that bind nothing: an arm whose pattern
-            // binds builds with the values it introduces.
+            // As `if`. An arm whose pattern binds builds with the values it
+            // introduces, which an inline handler running later would not
+            // see as they were.
             UiNodeIr::Match(m) => {
                 (!m.reactive || !matches!(m.scrutinee, syn::Expr::Path(_)))
                     && m.arms.iter().all(|a| {
-                        !pattern_binds(&a.pat)
+                        (!pattern_binds(&a.pat) || (!m.reactive && !inline_handlers(&a.body)))
                             && (!m.reactive || !reactive_control(&a.body))
                             && self.nodes(&a.body)
                     })
@@ -272,9 +273,24 @@ pub fn model_arg(arg: &syn::Expr) -> Option<String> {
     }
 }
 
+/// Whether a widget of `nodes` has an inline event closure.
+fn inline_handlers(nodes: &[UiNodeIr]) -> bool {
+    nodes.iter().any(|node| match node {
+        UiNodeIr::Widget(w) => {
+            w.events
+                .iter()
+                .any(|e| inline_closure(&e.callback).is_some())
+                || inline_handlers(&w.children)
+        }
+        UiNodeIr::If(i) => i.branches.iter().any(|b| inline_handlers(&b.body)),
+        UiNodeIr::Match(m) => m.arms.iter().any(|a| inline_handlers(&a.body)),
+        _ => true,
+    })
+}
+
 /// Whether `pat` introduces a binding, as the native expansion decides it:
 /// unknown forms count as binding.
-fn pattern_binds(pat: &syn::Pat) -> bool {
+pub(crate) fn pattern_binds(pat: &syn::Pat) -> bool {
     match pat {
         syn::Pat::Const(_)
         | syn::Pat::Lit(_)

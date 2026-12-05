@@ -80,12 +80,14 @@ impl FnCx<'_, '_> {
             reactive: i.reactive,
             select,
             arms,
+            binds: vec![None; i.branches.len()],
         }
     }
 
-    /// A `match` whose patterns bind nothing: the scrutinee matched against
-    /// the arms' patterns in source order, giving the index of the arm that
-    /// matches.
+    /// A `match`: the scrutinee matched against the arms' patterns in
+    /// source order, giving the index of the arm that matches. An arm whose
+    /// pattern binds matches the scrutinee again, irrefutably, to give the
+    /// bindings their values.
     fn ui_match(&mut self, m: &MatchNodeIr) -> UiBranches {
         let scrutinee = &m.scrutinee;
         let arms = m.arms.iter().enumerate().map(|(index, arm)| {
@@ -96,11 +98,36 @@ impl FnCx<'_, '_> {
         let select: syn::Expr = syn::parse_quote!(match #scrutinee { #(#arms)* });
         let select = self.expr(&select, Some(&Ty::Int(IntTy::I32)));
         let select = self.coerce(select, &Ty::Int(IntTy::I32));
-        let arms = m.arms.iter().map(|a| self.ui_nodes(&a.body)).collect();
+        let mut arms = Vec::with_capacity(m.arms.len());
+        let mut binds = Vec::with_capacity(m.arms.len());
+        for arm in &m.arms {
+            if !crate::hir::compose::pattern_binds(&arm.pat) {
+                arms.push(self.ui_nodes(&arm.body));
+                binds.push(None);
+                continue;
+            }
+            let pat = &arm.pat;
+            let local: syn::Stmt =
+                syn::parse_quote!(let #pat = #scrutinee else { unreachable!() };);
+            let syn::Stmt::Local(local) = local else {
+                unreachable!("a `let` parses as a local");
+            };
+            let span = self.span(&arm.pat);
+            self.scopes.push(Vec::new());
+            let bind = self.let_stmt(&local);
+            let bind = Block {
+                stmts: vec![bind],
+                tail: None,
+            };
+            binds.push(Some(mk(ExprKind::Block(bind), Ty::Unit, span)));
+            arms.push(self.ui_nodes(&arm.body));
+            self.scopes.pop();
+        }
         UiBranches {
             reactive: m.reactive,
             select,
             arms,
+            binds,
         }
     }
 

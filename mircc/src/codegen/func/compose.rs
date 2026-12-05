@@ -106,11 +106,15 @@ fn node_ops(m: &mut ModCx<'_>, id: FnId, node: &UiNode, ops: &mut Vec<BlueprintO
 fn branch_ops(m: &mut ModCx<'_>, id: FnId, b: &UiBranches, ops: &mut Vec<BlueprintOp>) -> R {
     let select_fn = select_fn(m, id, &b.select)?;
     let mut arms = Vec::with_capacity(b.arms.len());
-    for arm in &b.arms {
+    for (arm, bind) in b.arms.iter().zip(&b.binds) {
+        let depth = m.compose_binds.len();
+        m.compose_binds.extend(bind.clone());
         let mut arm_ops = Vec::new();
-        for node in arm {
-            node_ops(m, id, node, &mut arm_ops)?;
-        }
+        let built = arm
+            .iter()
+            .try_for_each(|node| node_ops(m, id, node, &mut arm_ops));
+        m.compose_binds.truncate(depth);
+        built?;
         arm_ops.push(BlueprintOp::End);
         arms.push(arm_ops);
     }
@@ -424,6 +428,9 @@ impl<'m, 'p> FnCx<'m, 'p> {
             }
             let (off, _) = cx.local(local)?;
             cx.store_local(off, n)?;
+        }
+        for bind in cx.m.compose_binds.clone() {
+            cx.expr_n(&bind, 0)?;
         }
         Ok(cx)
     }

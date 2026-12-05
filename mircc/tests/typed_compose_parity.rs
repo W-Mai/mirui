@@ -140,6 +140,49 @@ crate::dual_module!(module {
         }
     }
 
+    #[compose(export)]
+    pub fn binding(k: i32, wide: bool) -> Entity {
+        ui! {
+            Column {
+                match (wide, k) {
+                    (true, n @ 0..=3) => {
+                        Row (transform: Transform::translate(Fixed::from_int(n), Fixed::ZERO))
+                    }
+                    (w, 4) => {
+                        if w {
+                            Stack
+                        } else {
+                            View
+                        }
+                    }
+                    (_, n) => {
+                        Row (padding: (n, 1)) {
+                            Spacer (width: n + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[compose(export)]
+    pub fn pressing_bound(m: model!(Meter), by: i32) {
+        ui! {
+            match (by, by > 1) {
+                (0, _) => {
+                    Row
+                }
+                (n @ 1..=9, true) => {
+                    Column (transform: $ Transform::translate(Fixed::from_int(m.n() + n), Fixed::ZERO))
+                        on Pressed(hit::callback(m.clone(), n * 2))
+                }
+                (n, _) => {
+                    Column on Pressed(hit::callback(m.clone(), n))
+                }
+            }
+        }
+    }
+
     /// Consumes the tap only when `by` is over 2; otherwise it bubbles on.
     #[event]
     fn inner(m: model!(Meter), by: i32) -> bool {
@@ -542,6 +585,40 @@ fn matches_follow_the_model_like_native() {
         assert_ne!(shown[0], shown[1]);
         assert_ne!(shown[1], shown[2]);
     }
+}
+
+#[test]
+fn bound_patterns_build_like_native() {
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    assert!(has_function(&module, "binding#select"));
+    for (k, wide) in [(2, true), (2, false), (4, true), (4, false), (7, true)] {
+        let mut native: Headless = App::headless(80, 40);
+        native.with_default_widgets().with_default_systems();
+        let native_root = native.spawn_root().id();
+        native.compose(native_root, module::binding(k, wide));
+
+        let mut vm: Headless = App::headless(80, 40);
+        vm.with_default_widgets().with_default_systems();
+        let vm_root = vm.spawn_root().id();
+        let id = vm.load_module(&module).unwrap().id();
+        let args = [Val::i32(k), Val::bool(wide)];
+        VmRuntime::mount(&mut vm.world, vm_root, id, "binding", &args).unwrap();
+        native.step();
+        vm.step();
+        let at = format!("{k} {wide}");
+        assert_eq!(
+            dump_tree(&native.world, native_root),
+            dump_tree(&vm.world, vm_root),
+            "{at}"
+        );
+        assert_eq!(
+            transforms(&native.world, native_root),
+            transforms(&vm.world, vm_root),
+            "{at}"
+        );
+    }
+    assert!(has_function(&module, "pressing_bound#select"));
+    presses_match_native("pressing_bound", module::pressing_bound, 4);
 }
 
 /// Whether each widget under `root` is drawn, depth first.

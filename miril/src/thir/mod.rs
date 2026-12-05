@@ -319,6 +319,10 @@ pub struct UiBranches {
     pub reactive: bool,
     pub select: Expr,
     pub arms: Vec<Vec<UiNode>>,
+    /// Per arm, what gives its pattern's bindings their values (a block of
+    /// one `let pat = scrutinee else { unreachable!() };`, whose locals
+    /// stay assigned): run before each value of the arm is evaluated.
+    pub binds: Vec<Option<Expr>>,
 }
 
 /// A widget the catalog describes: built under the enclosing node, then
@@ -426,6 +430,7 @@ impl UiTree {
                     }
                     UiNode::Branches(b) => {
                         out.push(&b.select);
+                        out.extend(b.binds.iter().flatten());
                         b.arms.iter().for_each(|arm| go(arm, out));
                     }
                 }
@@ -453,6 +458,7 @@ impl UiTree {
                     }
                     UiNode::Branches(b) => {
                         out.push(&mut b.select);
+                        out.extend(b.binds.iter_mut().flatten());
                         b.arms.iter_mut().for_each(|arm| go(arm, out));
                     }
                 }

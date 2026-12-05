@@ -238,6 +238,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         data_cache: HashMap::new(),
         pool_cache: HashMap::new(),
         import_cache: HashMap::new(),
+        compose_binds: Vec::new(),
     };
     let mut errors = Vec::new();
     let mut composes = Vec::new();
@@ -350,6 +351,9 @@ pub(crate) struct ModCx<'p> {
     data_cache: HashMap<Vec<ConstSlot>, u16>,
     pool_cache: HashMap<ConstSlot, u16>,
     import_cache: HashMap<NativeImport, u16>,
+    /// The bindings of the `match` arms a typed compose's blueprint is in,
+    /// outermost first: each value evaluated there runs them first.
+    pub(crate) compose_binds: Vec<miril::thir::Expr>,
 }
 
 impl<'p> ModCx<'p> {

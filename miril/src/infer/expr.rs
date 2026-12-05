@@ -872,7 +872,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         mk(ExprKind::Block(Block { stmts: out, tail }), ty, span)
     }
 
-    fn let_stmt(&mut self, local: &syn::Local) -> Stmt {
+    pub(super) fn let_stmt(&mut self, local: &syn::Local) -> Stmt {
         let span = self.span(local);
         let (pat_syn, ty) = match &local.pat {
             syn::Pat::Type(pt) => {
