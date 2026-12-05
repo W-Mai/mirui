@@ -19,7 +19,7 @@ use crate::thir::*;
 pub(crate) struct QueryBinding {
     /// Per item, the component and whether it is borrowed mutably; `None`
     /// for `Entity`.
-    items: Vec<Option<(DefId, bool)>>,
+    items: Vec<Option<(CompRef, bool)>>,
     filter: QueryFilter,
 }
 
@@ -27,7 +27,7 @@ pub(crate) struct QueryBinding {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RowAlias {
     entity: LocalId,
-    comp: DefId,
+    comp: CompRef,
     mutable: bool,
 }
 
@@ -256,7 +256,7 @@ impl FnCx<'_, '_> {
         let args: Vec<&syn::Expr> = m.args.iter().collect();
         let op = match (method.as_str(), args.as_slice(), turbofish.as_slice()) {
             ("despawn", [_], []) => CommandOp::Despawn,
-            ("remove", [_], [ty]) => match self.component(ty) {
+            ("remove", [_], [ty]) => match self.local_component(ty) {
                 Some(comp) => CommandOp::Remove(comp),
                 None => return Some(err_expr(span)),
             },
@@ -319,11 +319,46 @@ impl FnCx<'_, '_> {
     }
 
     /// The `#[component]` struct `ty` names.
-    fn component(&mut self, ty: &syn::Type) -> Option<DefId> {
+    fn local_component(&mut self, ty: &syn::Type) -> Option<DefId> {
+        match self.component(ty)? {
+            CompRef::Local(id) => Some(id),
+            CompRef::Native(c) => {
+                let span = self.span(ty);
+                self.error(
+                    codes::UNSUPPORTED_ITEM,
+                    span,
+                    format!(
+                        "`{}` is a described component; typed code queries it but does not stage it",
+                        c.desc.name
+                    ),
+                );
+                None
+            }
+        }
+    }
+
+    /// The component `ty` names: a `#[component]` struct of the module or a
+    /// component a native API describes.
+    fn component(&mut self, ty: &syn::Type) -> Option<CompRef> {
         let span = self.span(ty);
         let t = self.lower_ty(ty);
         match t {
-            Ty::Adt(id) if self.cx.def(id).attrs.component => Some(id),
+            Ty::Adt(id) if self.cx.def(id).attrs.component => Some(CompRef::Local(id)),
+            Ty::Extern(x) => match self.cx.catalog.find_component(x.namespace, x.desc.name) {
+                Some(entry) => Some(CompRef::Native(NativeComp {
+                    namespace: entry.namespace,
+                    id: entry.id.unwrap_or(0),
+                    desc: entry.item,
+                })),
+                None => {
+                    self.error(
+                        codes::UNSUPPORTED_ITEM,
+                        span,
+                        format!("`{}` is not a described component", x.desc.name),
+                    );
+                    None
+                }
+            },
             Ty::Error => None,
             other => {
                 let shown = self.show(&other);
@@ -334,6 +369,17 @@ impl FnCx<'_, '_> {
                 );
                 None
             }
+        }
+    }
+
+    /// The type a row of component `comp` refers to.
+    fn component_ty(&self, comp: CompRef) -> Ty {
+        match comp {
+            CompRef::Local(id) => Ty::Adt(id),
+            CompRef::Native(c) => match self.cx.catalog.find_type(c.namespace, c.desc.name) {
+                Some(desc) => self.cx.extern_ty(c.namespace, desc),
+                None => Ty::Error,
+            },
         }
     }
 
@@ -394,7 +440,7 @@ impl FnCx<'_, '_> {
 
     /// Bind the names of a query row pattern: `Entity` items to the
     /// entity, component items to the component on it.
-    fn bind_row(&mut self, pat: &syn::Pat, items: &[Option<(DefId, bool)>], entity: LocalId) {
+    fn bind_row(&mut self, pat: &syn::Pat, items: &[Option<(CompRef, bool)>], entity: LocalId) {
         let span = self.span(pat);
         match (pat, items) {
             (syn::Pat::Wild(_), _) => {}
@@ -408,7 +454,7 @@ impl FnCx<'_, '_> {
                 match item {
                     None => self.bind_name(&name, entity),
                     Some((comp, mutable)) => {
-                        let ty = Ty::Ref(*mutable, Box::new(Ty::Adt(*comp)));
+                        let ty = Ty::Ref(*mutable, Box::new(self.component_ty(*comp)));
                         let id = self.new_local(&name, ty, false, span);
                         self.rows.insert(
                             id,
@@ -438,7 +484,7 @@ impl FnCx<'_, '_> {
                 entity: row.entity,
                 comp: row.comp,
             },
-            Ty::Ref(row.mutable, Box::new(Ty::Adt(row.comp))),
+            Ty::Ref(row.mutable, Box::new(self.component_ty(row.comp))),
             span,
         ))
     }

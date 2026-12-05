@@ -1,6 +1,10 @@
 //! Built-in components and resources available to dynamic ECS queries.
 
 pub const BUILTIN_COMP_BIT: u16 = 0x8000;
+/// A query operand `NATIVE_COMP_BIT | i` names the described component whose
+/// `ComponentQuery` callable is the module's native import `i`; module-local
+/// component IDs stay below it.
+pub const NATIVE_COMP_BIT: u16 = 0x4000;
 pub const MAX_QUERY_CURSORS: u8 = 8;
 pub const MAX_QUERY_FILTERS: usize = 16;
 

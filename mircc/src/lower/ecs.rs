@@ -67,6 +67,9 @@ pub(super) struct EcsBindings {
     accesses: BTreeMap<QueryCompRef, bool>,
     pub(super) cursor_depth: u8,
     setup: Option<String>,
+    /// The typed pipeline holds the body: a query over components only it
+    /// knows (described ones) needs no role-side binding.
+    typed: bool,
 }
 
 enum EcsFnContext {
@@ -239,6 +242,18 @@ impl FnCompiler<'_> {
             ComposeParamKind::Event(_) => {
                 return Err(invalid("event bindings require an event callback"));
             }
+            ComposeParamKind::Query(query)
+                if self.ecs.typed
+                    && query
+                        .items
+                        .iter()
+                        .filter_map(|item| match item {
+                            QueryItemIr::Component { ty, .. } => Some(&**ty),
+                            QueryItemIr::Entity(_) => None,
+                        })
+                        .chain(query.with_types())
+                        .chain(query.without_types())
+                        .any(|ty| self.component_ref(ty).is_err()) => {}
             ComposeParamKind::Query(query) => {
                 let mut meta = QueryParamMeta {
                     items: Vec::new(),
@@ -1462,6 +1477,7 @@ impl super::Lowerer {
         };
         let mut fc = FnCompiler::new(self, None, false, ExprTy::Unit);
         fc.module_path = prefix.into();
+        fc.ecs.typed = typed.is_some() || typed_handler.is_some();
         let mut env = ComposeEnv {
             module_path: fc.module_path.clone(),
             ..Default::default()

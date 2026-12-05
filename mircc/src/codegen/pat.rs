@@ -60,7 +60,7 @@ impl FnCx<'_, '_> {
             }
             Place::Model { selector, field } => Loc::Model { selector, field },
             p @ Place::Boxed { .. } => Loc::Local(self.unbox_field(p)?),
-            p @ Place::Component { .. } => {
+            p @ (Place::Component { .. } | Place::NativeComp { .. }) => {
                 let n = self.slots(&e.ty)?;
                 self.load(p, n, 0)?;
                 let t = self.alloc_temp(n)?;

@@ -119,6 +119,12 @@ pub fn check_source(
             .flat_map(|d| d.events)
             .map(|e| e.name.to_string())
             .collect(),
+        components: catalog
+            .descriptions()
+            .iter()
+            .flat_map(|d| d.components)
+            .map(|c| c.name.to_string())
+            .collect(),
     };
     let krate = Crate::build(root_path, root_text, loader, described, &mut diagnostics);
     let program = check_crate(&krate, catalog, &mut diagnostics);

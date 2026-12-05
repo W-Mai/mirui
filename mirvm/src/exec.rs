@@ -54,6 +54,7 @@ fn instruction_at(code: &[u8], pc: usize) -> Option<Inst> {
 fn query_matches(
     world: &World,
     module: ModuleId,
+    natives: &[Option<core::any::TypeId>],
     code: &[u8],
     descriptor: usize,
     entity: Entity,
@@ -62,7 +63,7 @@ fn query_matches(
     let Some(open) = instruction_at(code, descriptor) else {
         return false;
     };
-    if !has_component(world, module, entity, open.imm) {
+    if !has_component(world, module, entity, open.imm, natives) {
         return false;
     }
     for pc in descriptor + 1.. {
@@ -70,8 +71,12 @@ fn query_matches(
             break;
         };
         match filter.op {
-            Op::QueryWith if !has_component(world, module, entity, filter.imm) => return false,
-            Op::QueryWithout if has_component(world, module, entity, filter.imm) => return false,
+            Op::QueryWith if !has_component(world, module, entity, filter.imm, natives) => {
+                return false;
+            }
+            Op::QueryWithout if has_component(world, module, entity, filter.imm, natives) => {
+                return false;
+            }
             Op::QueryWith | Op::QueryWithout => {}
             _ => break,
         }
@@ -85,6 +90,7 @@ impl QueryCursor {
         &mut self,
         world: &World,
         module: ModuleId,
+        natives: &[Option<core::any::TypeId>],
         code: &[u8],
         fuel: &mut u32,
     ) -> Result<Option<Entity>, VmError> {
@@ -93,14 +99,17 @@ impl QueryCursor {
             .imm;
         let entities = match BuiltinCompId::from_wire(driver) {
             Some(comp) => world.component_entities(crate::ecs_bridge::component_type_id(comp)),
-            None => world
-                .resource::<crate::runtime::VmComponentIndex>()
-                .map_or(&[][..], |index| index.entities(module, driver)),
+            None => match crate::ecs_bridge::native_component(driver, natives) {
+                Some(ty) => world.component_entities(ty),
+                None => world
+                    .resource::<crate::runtime::VmComponentIndex>()
+                    .map_or(&[][..], |index| index.entities(module, driver)),
+            },
         };
         for &entity in &entities[self.next.min(entities.len())..] {
             *fuel = fuel.checked_sub(1).ok_or(VmError::OutOfFuel)?;
             self.next += 1;
-            if query_matches(world, module, code, self.descriptor, entity) {
+            if query_matches(world, module, natives, code, self.descriptor, entity) {
                 return Ok(Some(entity));
             }
         }
@@ -1509,11 +1518,12 @@ fn exec_data(
             });
         }
         Op::QueryNext => {
+            let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
             let slot = &mut rt.query_cursors[cursor_base + usize::from(inst.aux)];
             let next = slot
                 .as_mut()
                 .ok_or(VmError::TypeMismatch)?
-                .next(world, module_id, code, fuel)?;
+                .next(world, module_id, natives, code, fuel)?;
             if next.is_none() {
                 *slot = None;
             }
@@ -1795,8 +1805,17 @@ fn op_query_test(
         };
     }
     let value = pop!()?;
-    let matches = decode_entity_with_ctx(value, ctx)
-        .is_ok_and(|entity| query_matches(world, module_id, code, usize::from(inst.imm), entity));
+    let matches = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
+        let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
+        query_matches(
+            world,
+            module_id,
+            natives,
+            code,
+            usize::from(inst.imm),
+            entity,
+        )
+    });
     push!(Val::bool(matches))?;
     Ok(())
 }
@@ -1823,8 +1842,10 @@ fn op_has_component(
         };
     }
     let value = pop!()?;
-    let has = decode_entity_with_ctx(value, ctx)
-        .is_ok_and(|entity| crate::ecs_bridge::has_component(world, module_id, entity, inst.imm));
+    let has = decode_entity_with_ctx(value, ctx).is_ok_and(|entity| {
+        let natives = crate::ecs_bridge::module_natives(&rt.component_types, module_id);
+        crate::ecs_bridge::has_component(world, module_id, entity, inst.imm, natives)
+    });
     push!(Val::bool(has))?;
     Ok(())
 }

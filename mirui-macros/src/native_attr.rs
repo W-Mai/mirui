@@ -2142,7 +2142,20 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         out.extend(common_props_fragment(ident, &args)?);
     }
     if args.component || args.enchant {
-        out.extend(component_fragment(ident, &name, &args, &fields)?);
+        let mut in_place = Vec::new();
+        if let Data::Struct(s) = &input.data
+            && matches!(s.fields, Fields::Named(_))
+        {
+            for f in &s.fields {
+                let mut attrs = f.attrs.clone();
+                if !is_pub(&f.vis) || strip_native_attrs(&mut attrs)?.skip {
+                    continue;
+                }
+                let id = f.ident.as_ref().expect("named field");
+                in_place.push((id.to_string(), f.ty.clone(), quote!(#id)));
+            }
+        }
+        out.extend(component_fragment(ident, &name, &args, &fields, &in_place)?);
     }
 
     let mut item = input;
@@ -2795,6 +2808,7 @@ fn component_fragment(
     name: &str,
     args: &Args,
     fields: &[(String, Type, TokenStream, bool)],
+    in_place: &[FieldInfo],
 ) -> Result<TokenStream> {
     let p = p();
     if !args.builders && fields.iter().any(|f| !f.3) {
@@ -2903,6 +2917,48 @@ fn component_fragment(
             Ok(())
         },
     ));
+    thunks.push((
+        format_ident!("__query"),
+        quote! {
+            #p::__check_slots::<__A>(0, __args.len())?;
+            #p::__check_slots::<__A>(0, __out.len())?;
+            __A::component_type(__cx, ::core::any::TypeId::of::<#ident>())
+        },
+    ));
+    let mut field_descs = Vec::new();
+    for (fname, ty, access) in in_place {
+        let tr = ty_ref(ty)?;
+        field_descs.push(quote!(#p::FieldDesc { name: #fname, ty: #tr }));
+        thunks.push((
+            format_ident!("__field_{}", fname),
+            quote! {
+                #p::__check_slots::<__A>(1, __args.len())?;
+                #p::__check_slots::<__A>(<#ty as #p::ApiType>::SLOTS, __out.len())?;
+                let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
+                let __v: #ty = ::core::clone::Clone::clone(
+                    &__A::world(__cx)?
+                        .get::<#ident>(__e)
+                        .ok_or_else(|| __A::trap(#p::NativeTrap::MissingComponent))?
+                        .#access,
+                );
+                <#ty as #p::ApiValue>::write::<__A>(__v, __cx, __out)
+            },
+        ));
+        thunks.push((
+            format_ident!("__set_field_{}", fname),
+            quote! {
+                #p::__check_slots::<__A>(1 + <#ty as #p::ApiType>::SLOTS, __args.len())?;
+                #p::__check_slots::<__A>(0, __out.len())?;
+                let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
+                let __v: #ty = <#ty as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
+                __A::world_mut(__cx)?
+                    .get_mut::<#ident>(__e)
+                    .ok_or_else(|| __A::trap(#p::NativeTrap::MissingComponent))?
+                    .#access = __v;
+                Ok(())
+            },
+        ));
+    }
     let marker = format_ident!("__native_component_{}", ident);
     Ok(fragment_with(
         &marker,
@@ -2915,6 +2971,7 @@ fn component_fragment(
             builders: #builders,
             supports_id_ref: #id_ref,
             run_before_props: #before_props,
+            fields: &[#(#field_descs),*],
         }),
         thunks,
         extra,

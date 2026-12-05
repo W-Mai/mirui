@@ -260,7 +260,10 @@ const fn component(h: u64, c: &ComponentDesc) -> u64 {
     let h = byte(h, c.kind as u8);
     let h = params(h, c.params);
     let h = fn_list(h, c.builders);
-    bool_(bool_(h, c.supports_id_ref), c.run_before_props)
+    fields(
+        bool_(bool_(h, c.supports_id_ref), c.run_before_props),
+        c.fields,
+    )
 }
 
 const fn model(h: u64, m: &ModelDesc) -> u64 {

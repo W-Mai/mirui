@@ -103,6 +103,10 @@ pub trait NativeAbi: Sized + 'static {
 
     /// The handler a binding call installs (`CallableRef::EventBind`).
     fn event_handler(cx: &mut Self::Cx<'_>) -> Result<EventHandler, Self::Trap>;
+
+    /// Report the native type of a component (`CallableRef::ComponentQuery`),
+    /// so that the VM iterates and filters on it directly.
+    fn component_type(cx: &mut Self::Cx<'_>, ty: core::any::TypeId) -> Result<(), Self::Trap>;
 }
 
 /// Most argument or result slots one call of a closure argument passes.

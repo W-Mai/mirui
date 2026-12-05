@@ -296,6 +296,7 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
         w.fns(c.builders);
         w.bool(c.supports_id_ref);
         w.bool(c.run_before_props);
+        w.fields(c.fields);
     });
     w.list(d.models, |w, m| {
         w.str(m.name);
@@ -676,6 +677,7 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
                 builders: r.fns()?,
                 supports_id_ref: r.bool()?,
                 run_before_props: r.bool()?,
+                fields: r.fields()?,
             })
         })?,
         models: r.list(|r| {

@@ -2204,6 +2204,27 @@ impl<'c, 'a> FnCx<'c, 'a> {
             syn::Member::Named(n) => (n.unraw().to_string(), None),
             syn::Member::Unnamed(i) => (i.index.to_string(), Some(i.index)),
         };
+        // A row of a described component reads and writes its fields in
+        // place, whatever form its value crosses in.
+        if let Some(comp) = native_row(&base) {
+            return match comp.desc.fields.iter().position(|fd| fd.name == name) {
+                Some(i) => {
+                    let ty = self.cx.ty_from_ref(&comp.desc.fields[i].ty, span);
+                    mk(ExprKind::Field(Box::new(base), i as u32), ty, span)
+                }
+                None => {
+                    self.error(
+                        codes::NO_FIELD,
+                        span,
+                        format!(
+                            "component `{}` has no field `{name}` typed code reaches",
+                            comp.desc.name
+                        ),
+                    );
+                    err_expr(span)
+                }
+            };
+        }
         match &bt {
             Ty::Error => err_expr(span),
             // `Range` has public `start` / `end`; the hidden names serve
@@ -4235,5 +4256,17 @@ fn peel_paren(e: &syn::Expr) -> &syn::Expr {
         syn::Expr::Paren(p) => peel_paren(&p.expr),
         syn::Expr::Group(g) => peel_paren(&g.expr),
         other => other,
+    }
+}
+
+/// The described component a query row expression names.
+pub(crate) fn native_row(e: &Expr) -> Option<NativeComp> {
+    match &e.kind {
+        ExprKind::ComponentRow {
+            comp: CompRef::Native(c),
+            ..
+        } => Some(*c),
+        ExprKind::Deref(x) => native_row(x),
+        _ => None,
     }
 }

@@ -1,8 +1,8 @@
 //! Expression code generation for one function.
 
 use miril::thir::{
-    AdtKind, BinOp, Block, Callee, ConstValue, Expr, ExprKind, FnId, LabelId, Lit, LocalId,
-    LogicOp, Stmt, TrapKind, Ty, UnOp,
+    AdtKind, BinOp, Block, Callee, CompRef, ConstValue, Expr, ExprKind, FnId, LabelId, Lit,
+    LocalId, LogicOp, NativeComp, Stmt, TrapKind, Ty, UnOp,
 };
 
 use super::intrinsics::{LANG_NAMESPACE, intrinsic_id};
@@ -35,6 +35,18 @@ pub(super) enum Place {
     /// Field `field` of the module-local component `comp` on the entity in
     /// the local at slot offset `entity` (one schema field per field).
     Component { entity: u16, comp: u16, field: u8 },
+    /// A field (or the whole value) of a described component on the entity
+    /// in the local at slot offset `entity`: native callable `get` reads its
+    /// `slots` slots and `set` replaces them in place; the place is `off`
+    /// slots into them.
+    NativeComp {
+        entity: u16,
+        namespace: &'static str,
+        get: u16,
+        set: u16,
+        slots: u16,
+        off: u16,
+    },
 }
 
 impl Place {
@@ -48,6 +60,21 @@ impl Place {
             Place::Component { .. } => {
                 return Err("a component field is read and written as a whole".into());
             }
+            Place::NativeComp {
+                entity,
+                namespace,
+                get,
+                set,
+                slots,
+                off,
+            } => Place::NativeComp {
+                entity,
+                namespace,
+                get,
+                set,
+                slots,
+                off: add(off)?,
+            },
             Place::Local(o) => Place::Local(add(o)?),
             Place::Const(o) => Place::Const(add(o)?),
             Place::Ref(o) => Place::Ref(add(o)?),
@@ -516,7 +543,7 @@ impl FnCx<'_, '_> {
                 let o = self.unbox_field(p)?;
                 self.emit(Inst::new(Op::LocalRef, 0, o), 0, 1)
             }
-            Place::Component { .. } => {
+            Place::Component { .. } | Place::NativeComp { .. } => {
                 Err("a component field is not borrowed; copy it into a local first".into())
             }
         }
@@ -621,6 +648,22 @@ impl FnCx<'_, '_> {
                 self.load_local(entity, 1)?;
                 self.emit(Inst::new(Op::LocalCompLoadField, field, comp), 1, 1)
             }
+            Place::NativeComp {
+                entity,
+                namespace,
+                get,
+                slots,
+                off,
+                ..
+            } => {
+                self.native_comp_get(entity, namespace, get, slots)?;
+                if off == 0 && n == slots {
+                    return Ok(());
+                }
+                let t = self.alloc_temp(slots)?;
+                self.store_local(t, slots)?;
+                self.load_local(t + off, n)
+            }
             Place::Ref(x) => {
                 let t = self.alloc_temp(1)?;
                 self.store_local(t, 1)?;
@@ -686,17 +729,100 @@ impl FnCx<'_, '_> {
                 self.load_local(t, 1)?;
                 self.emit(Inst::new(Op::LocalCompStoreField, field, comp), 2, 0)
             }
+            Place::NativeComp {
+                entity,
+                namespace,
+                get,
+                set,
+                slots,
+                off,
+            } => {
+                let v = self.alloc_temp(n)?;
+                self.store_local(v, n)?;
+                let whole = if off == 0 && n == slots {
+                    v
+                } else {
+                    // Part of the field: read it, patch the part, write it.
+                    self.native_comp_get(entity, namespace, get, slots)?;
+                    let f = self.alloc_temp(slots)?;
+                    self.store_local(f, slots)?;
+                    self.load_local(v, n)?;
+                    self.store_local(f + off, n)?;
+                    f
+                };
+                self.load_local(entity, 1)?;
+                self.load_local(whole, slots)?;
+                let i = self.m.import(namespace, set, 1 + slots, 0)?;
+                self.emit(Inst::new(Op::NativeCall, 0, i), 1 + u32::from(slots), 0)
+            }
         }
     }
 
-    /// The component a query row expression names: the entity local and
-    /// the component struct.
+    /// Push the `slots` slots native callable `get` reads from the
+    /// component on the entity in local `entity`.
+    fn native_comp_get(&mut self, entity: u16, namespace: &str, get: u16, slots: u16) -> R {
+        self.load_local(entity, 1)?;
+        let i = self.m.import(namespace, get, 1, slots)?;
+        self.emit(Inst::new(Op::NativeCall, 0, i), 1, u32::from(slots))
+    }
+
+    /// The module-local component a query row expression names: the entity
+    /// local and the component struct.
     fn component_of(&self, e: &Expr) -> Option<(LocalId, miril::hir::DefId)> {
         match &e.kind {
-            ExprKind::ComponentRow { entity, comp } => Some((*entity, *comp)),
+            ExprKind::ComponentRow {
+                entity,
+                comp: CompRef::Local(comp),
+            } => Some((*entity, *comp)),
             ExprKind::Deref(x) => self.component_of(x),
             _ => None,
         }
+    }
+
+    /// The described component a query row expression names: the entity
+    /// local and the component.
+    fn native_component_of(&self, e: &Expr) -> Option<(LocalId, NativeComp)> {
+        match &e.kind {
+            ExprKind::ComponentRow {
+                entity,
+                comp: CompRef::Native(comp),
+            } => Some((*entity, *comp)),
+            ExprKind::Deref(x) => self.native_component_of(x),
+            _ => None,
+        }
+    }
+
+    /// A field of a described component row, or the whole row, as a place.
+    fn native_component_place(&mut self, e: &Expr) -> R<Option<Place>> {
+        if let ExprKind::Field(base, i) = &e.kind
+            && let Some((entity, comp)) = self.native_component_of(base)
+        {
+            let index = u16::try_from(*i).map_err(|_| "component field index")?;
+            let get = comp.id + comp.desc.field_offset(index);
+            return Ok(Some(Place::NativeComp {
+                entity: self.local(entity)?.0,
+                namespace: comp.namespace,
+                get,
+                set: get + 1,
+                slots: self.slots(&e.ty)?,
+                off: 0,
+            }));
+        }
+        let Some((entity, comp)) = self.native_component_of(e) else {
+            return Ok(None);
+        };
+        let value_ty = match &e.ty {
+            Ty::Ref(_, inner) => (**inner).clone(),
+            t => t.clone(),
+        };
+        Ok(Some(Place::NativeComp {
+            entity: self.local(entity)?.0,
+            namespace: comp.namespace,
+            get: comp.id + comp.desc.get_offset(),
+            set: comp.id + comp.desc.write_offset(),
+            slots: self.slots(&value_ty)?,
+            off: 0,
+        }))
     }
 
     /// Emit the address computation of `e`. A non-place operand is evaluated
@@ -732,6 +858,9 @@ impl FnCx<'_, '_> {
         }
         if self.model_of(e).is_some() {
             return Err("a model is not a value; use its fields and methods".into());
+        }
+        if let Some(p) = self.native_component_place(e)? {
+            return Ok(p);
         }
         if let ExprKind::Field(base, i) = &e.kind
             && let Some((entity, adt)) = self.component_of(base)
@@ -1534,6 +1663,7 @@ impl FnCx<'_, '_> {
         let n = self.slots(&inner_ty)?;
         let p = match &recv.kind {
             ExprKind::Ref(_, inner) => self.place(inner)?,
+            ExprKind::ComponentRow { .. } => self.place(recv)?,
             _ => {
                 self.expr(recv)?;
                 Place::Ref(0)
@@ -1829,6 +1959,24 @@ impl FnCx<'_, '_> {
         Ok(())
     }
 
+    /// The query operand naming a component: a module-local component ID,
+    /// or `NATIVE_COMP_BIT` with the native import of a described
+    /// component's `ComponentQuery`.
+    fn query_operand(&mut self, comp: CompRef) -> R<u16> {
+        match comp {
+            CompRef::Local(adt) => self.m.component_id(adt),
+            CompRef::Native(c) => {
+                let i = self
+                    .m
+                    .import(c.namespace, c.id + c.desc.query_offset(), 0, 0)?;
+                if i >= mirui_schema::ecs::NATIVE_COMP_BIT {
+                    return Err("too many native imports for a query operand".into());
+                }
+                Ok(mirui_schema::ecs::NATIVE_COMP_BIT | i)
+            }
+        }
+    }
+
     /// `for row in query`: open a cursor, then run `body` with each
     /// matching entity in `entity` until the cursor yields none.
     fn query_loop(
@@ -1846,14 +1994,14 @@ impl FnCx<'_, '_> {
             .required
             .split_first()
             .ok_or("a query without a required component")?;
-        let driver = self.m.component_id(*driver)?;
+        let driver = self.query_operand(*driver)?;
         self.emit(Inst::new(Op::QueryOpen, slot, driver), 0, 0)?;
         for comp in with {
-            let id = self.m.component_id(*comp)?;
+            let id = self.query_operand(*comp)?;
             self.emit(Inst::new(Op::QueryWith, slot, id), 0, 0)?;
         }
         for comp in &filter.excluded {
-            let id = self.m.component_id(*comp)?;
+            let id = self.query_operand(*comp)?;
             self.emit(Inst::new(Op::QueryWithout, slot, id), 0, 0)?;
         }
         self.queries += 1;

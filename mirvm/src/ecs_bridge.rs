@@ -114,14 +114,46 @@ pub(crate) fn in_query_scope(world: &World, module: ModuleId, entity: Entity) ->
         }
 }
 
-pub(crate) fn has_component(world: &World, module: ModuleId, entity: Entity, id: u16) -> bool {
+pub(crate) fn has_component(
+    world: &World,
+    module: ModuleId,
+    entity: Entity,
+    id: u16,
+    natives: &[Option<TypeId>],
+) -> bool {
     in_query_scope(world, module, entity)
         && match BuiltinCompId::from_wire(id) {
             Some(comp) => world.has_type(entity, component_type_id(comp)),
-            None => world
-                .get::<VmLocalComponents>(entity)
-                .is_some_and(|cs| cs.get(module, id).is_some()),
+            None => match native_component(id, natives) {
+                Some(ty) => world.has_type(entity, ty),
+                None => world
+                    .get::<VmLocalComponents>(entity)
+                    .is_some_and(|cs| cs.get(module, id).is_some()),
+            },
         }
+}
+
+/// The native type a query operand in the described-component range names
+/// (see [`mirui_schema::ecs::NATIVE_COMP_BIT`]).
+pub(crate) fn native_component(id: u16, natives: &[Option<TypeId>]) -> Option<TypeId> {
+    use mirui_schema::ecs::{BUILTIN_COMP_BIT, NATIVE_COMP_BIT};
+    if id & BUILTIN_COMP_BIT != 0 || id & NATIVE_COMP_BIT == 0 {
+        return None;
+    }
+    natives
+        .get(usize::from(id & !NATIVE_COMP_BIT))
+        .copied()
+        .flatten()
+}
+
+/// The `ComponentQuery` types of a module's native imports.
+pub(crate) fn module_natives(
+    list: &[(ModuleId, alloc::vec::Vec<Option<TypeId>>)],
+    module: ModuleId,
+) -> &[Option<TypeId>] {
+    list.iter()
+        .find(|(id, _)| *id == module)
+        .map_or(&[], |(_, types)| types)
 }
 
 fn read_color(value: &Option<ThemedColor>, view: ModuleView<'_>) -> Result<Val, VmError> {

@@ -1,6 +1,6 @@
 //! Which `#[system]` and `#[event]` functions the typed pipeline owns:
 //! those whose parameters are queries over components declared in the same
-//! file, models declared there, described resources and events, commands on
+//! file or described by a native API, models declared there, described resources and events, commands on
 //! those components and, for an event handler, its entity and scalar
 //! installation parameters. The role lowering keeps the others.
 
@@ -56,11 +56,12 @@ pub fn locals(items: &[Item]) -> Locals {
 pub struct Described {
     pub resources: BTreeSet<String>,
     pub events: BTreeSet<String>,
+    pub components: BTreeSet<String>,
 }
 
 /// Whether `f` is a `#[system]` or `#[event]` typed code compiles: no
-/// generics, no result, and every parameter a `query!` over local
-/// components, a `model!` of a local model, a `res!` the API catalog
+/// generics, no result, and every parameter a `query!` over local or
+/// described components, a `model!` of a local model, a `res!` the API catalog
 /// describes or a `commands!` used only for local components; an event
 /// handler may also take its described `event!`, its `entity!()` and
 /// scalar installation parameters.
@@ -81,6 +82,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
             && set.contains(&p.path.segments[0].ident.to_string()))
     };
     let local = |ty: &syn::Type| named(ty, &locals.components);
+    let queried = |ty: &syn::Type| local(ty) || last(ty, &described.components);
     super::has_attr(&f.attrs, role)
         && super::ROLE_ATTRS
             .iter()
@@ -96,8 +98,8 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                 Ok(ComposeParamKind::Query(q)) => {
                     q.items.iter().all(|item| match item {
                         QueryItemIr::Entity(_) => true,
-                        QueryItemIr::Component { ty, optional, .. } => !optional && local(ty),
-                    }) && q.filters.iter().all(|f| local(&f.ty))
+                        QueryItemIr::Component { ty, optional, .. } => !optional && queried(ty),
+                    }) && q.filters.iter().all(|f| queried(&f.ty))
                 }
                 Ok(ComposeParamKind::ModelRead(ty)) => named(&ty, &locals.models),
                 Ok(ComposeParamKind::ResourceRead(ty)) => last(&ty, &described.resources),

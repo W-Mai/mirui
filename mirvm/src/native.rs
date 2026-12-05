@@ -205,6 +205,7 @@ pub struct NativeCx<'w> {
     commands: Option<DeferredCommands<'w>>,
     vm: Option<&'w mut dyn NativeVm>,
     handler: Option<mirui::api::EventHandler>,
+    component_type: Option<core::any::TypeId>,
 }
 
 impl<'w> NativeCx<'w> {
@@ -220,6 +221,7 @@ impl<'w> NativeCx<'w> {
             commands: None,
             vm: None,
             handler: None,
+            component_type: None,
         }
     }
 
@@ -276,6 +278,16 @@ impl<'w> NativeCx<'w> {
     pub fn event_handler(&mut self) -> Result<mirui::api::EventHandler, Trap> {
         self.check(Caps::WRITE_WORLD)?;
         self.handler.take().ok_or(Trap::Unsupported)
+    }
+
+    /// Record the native type a `CallableRef::ComponentQuery` call names.
+    pub fn report_component_type(&mut self, ty: core::any::TypeId) {
+        self.component_type = Some(ty);
+    }
+
+    /// The type a `ComponentQuery` call reported.
+    pub fn component_type(&self) -> Option<core::any::TypeId> {
+        self.component_type
     }
 
     pub fn granted(&self) -> Caps {
@@ -512,6 +524,10 @@ impl NativeAbi for VmAbi {
     fn event_handler(cx: &mut NativeCx<'_>) -> Result<mirui::api::EventHandler, Trap> {
         NativeCx::event_handler(cx)
     }
+    fn component_type(cx: &mut NativeCx<'_>, ty: core::any::TypeId) -> Result<(), Trap> {
+        cx.report_component_type(ty);
+        Ok(())
+    }
 }
 
 const _: fn(Thunk<VmAbi>) -> NativeThunk = |t| t;
@@ -572,6 +588,8 @@ pub struct NativeRegistry {
     registered: Vec<Registered>,
     descriptions: Vec<&'static ApiDescription>,
     thunks: Vec<NativeThunk>,
+    /// Native type of every `ComponentQuery` callable, by thunk index.
+    component_types: Vec<(u32, core::any::TypeId)>,
 }
 
 impl NativeRegistry {
@@ -620,6 +638,17 @@ impl NativeRegistry {
             });
         }
         let base = self.thunks.len() as u32;
+        for (id, callable) in desc.callables() {
+            if let mirui_schema::api::CallableRef::ComponentQuery(_) = callable {
+                let mut cx = NativeCx::pure();
+                let reported = thunks[usize::from(id)](&mut cx, &[], &mut [])
+                    .ok()
+                    .and(cx.component_type());
+                if let Some(ty) = reported {
+                    self.component_types.push((base + u32::from(id), ty));
+                }
+            }
+        }
         self.thunks.extend(thunks);
         self.registered.push(Registered { desc, base });
         self.descriptions.push(desc);
@@ -683,6 +712,15 @@ impl NativeRegistry {
             version: d.version,
             fingerprint: d.fingerprint,
         })
+    }
+
+    /// The native type of the `ComponentQuery` callable at a linked runtime
+    /// index.
+    pub fn component_type(&self, index: u32) -> Option<core::any::TypeId> {
+        self.component_types
+            .iter()
+            .find(|(at, _)| *at == index)
+            .map(|(_, ty)| *ty)
     }
 
     pub fn thunk(&self, index: u32) -> Option<NativeThunk> {

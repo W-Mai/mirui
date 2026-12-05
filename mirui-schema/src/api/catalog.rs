@@ -76,6 +76,19 @@ pub enum CallableRef {
     /// right after the call makes the change visible as native in-place
     /// mutation is.
     ComponentWrite(&'static ComponentDesc),
+    /// Names the component's native type for queries; it does no work per
+    /// row. Called once when the runtime registers the description, it
+    /// reports the type through `NativeAbi::component_type`.
+    ComponentQuery(&'static ComponentDesc),
+    /// Reads (`write: false`; argument is the entity, result is the field)
+    /// or replaces in place (`write: true`; arguments are the entity and the
+    /// value) one field of the component on an entity. Traps when the entity
+    /// has none.
+    ComponentField {
+        component: &'static ComponentDesc,
+        field: &'static FieldDesc,
+        write: bool,
+    },
     /// Reads a field of an exported model; the argument is the model handle.
     /// Writes go through the model's methods so that observers see them.
     ModelGet {
@@ -162,7 +175,15 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
                 CallableRef::ComponentRemove(component),
                 CallableRef::ComponentGet(component),
                 CallableRef::ComponentWrite(component),
+                CallableRef::ComponentQuery(component),
             ])
+            .chain(component.fields.iter().flat_map(move |field| {
+                [false, true].map(move |write| CallableRef::ComponentField {
+                    component,
+                    field,
+                    write,
+                })
+            }))
     });
     let models = d.models.iter().flat_map(|model| {
         model

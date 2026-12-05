@@ -3425,7 +3425,7 @@ pub fn verify_module<'a>(
         return Err(VerifyError::Truncated);
     }
     let component_count = view.component_count();
-    if component_count >= mirui_schema::ecs::BUILTIN_COMP_BIT {
+    if component_count >= mirui_schema::ecs::NATIVE_COMP_BIT {
         return Err(VerifyError::LimitExceeded("component ID range"));
     }
     if component_count > limits.max_components {
@@ -3860,8 +3860,14 @@ pub fn verify_module<'a>(
             use mirui_schema::ecs::{
                 BuiltinCompId, BuiltinResId, MAX_QUERY_CURSORS, MAX_QUERY_FILTERS,
             };
-            let valid_comp =
-                |id: u16| id < component_count || BuiltinCompId::from_wire(id).is_some();
+            let native_comp = mirui_schema::ecs::NATIVE_COMP_BIT;
+            let valid_comp = |id: u16| {
+                id < component_count
+                    || BuiltinCompId::from_wire(id).is_some()
+                    || (id & mirui_schema::ecs::BUILTIN_COMP_BIT == 0
+                        && id & native_comp != 0
+                        && id & !native_comp < view.native_import_count())
+            };
             let valid_descriptor = || {
                 let start = usize::from(inst.imm) * 4;
                 fn_code

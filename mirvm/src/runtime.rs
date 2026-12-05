@@ -735,6 +735,8 @@ pub struct VmRuntime {
     /// Reusable buffer for copying a string between slots.
     pub(crate) string_tmp: String,
     native_links: Vec<(ModuleId, Vec<u32>)>,
+    /// Per module and native import, the type a `ComponentQuery` import names.
+    pub(crate) component_types: Vec<(ModuleId, Vec<Option<core::any::TypeId>>)>,
     /// Opaque native objects (`Signal<T>`, `Theme`, …) referenced from slots.
     pub(crate) native_handles: crate::handles::VmHandles,
     /// The event an event-handler callback is dispatching, for native calls;
@@ -1436,6 +1438,7 @@ impl VmRuntime {
             last_trap: None,
             string_tmp: String::new(),
             native_links: Vec::new(),
+            component_types: Vec::new(),
             native_handles: crate::handles::VmHandles::default(),
             current_event: None,
             event_payloads: alloc::rc::Rc::default(),
@@ -2026,7 +2029,8 @@ impl VmRuntime {
                 local_id: import.local_id,
             });
         }
-        self.registry
+        let links = self
+            .registry
             .natives()
             .link(&deps, &imports)
             .map_err(|error| match error {
@@ -2044,7 +2048,46 @@ impl VmRuntime {
                     index: imports.iter().position(|i| *i == bad).unwrap_or(0) as u16,
                 },
                 _ => VmError::NativeDependencyMismatch { index: 0 },
-            })
+            })?;
+        self.check_native_components(view, &links)?;
+        Ok(links)
+    }
+
+    /// Every native component a query names must be a `ComponentQuery`
+    /// import.
+    fn check_native_components(&self, view: ModuleView<'_>, links: &[u32]) -> Result<(), VmError> {
+        use crate::format::{Inst, Op};
+        use mirui_schema::ecs::{BUILTIN_COMP_BIT, NATIVE_COMP_BIT};
+        let natives = self.registry.natives();
+        for index in 0..view.function_count() {
+            let Some(code) = view
+                .get_function(index)
+                .and_then(|hdr| view.function_code(hdr))
+            else {
+                continue;
+            };
+            for bytes in code.chunks_exact(4) {
+                let Some(inst) = bytes.try_into().ok().and_then(Inst::from_bytes) else {
+                    continue;
+                };
+                if !matches!(
+                    inst.op,
+                    Op::QueryOpen | Op::QueryWith | Op::QueryWithout | Op::HasComponent
+                ) || inst.imm & BUILTIN_COMP_BIT != 0
+                    || inst.imm & NATIVE_COMP_BIT == 0
+                {
+                    continue;
+                }
+                let import = inst.imm & !NATIVE_COMP_BIT;
+                let named = links
+                    .get(usize::from(import))
+                    .and_then(|&l| natives.component_type(l));
+                if named.is_none() {
+                    return Err(VmError::ImportNotLinked { index: import });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Fresh runtime keys for the events a module revision declares.
@@ -2078,6 +2121,18 @@ impl VmRuntime {
             .position(|(id, _)| *id == module_id)
             .map(|pos| self.native_links.swap_remove(pos).1)
             .unwrap_or_default();
+        if let Some(pos) = self
+            .component_types
+            .iter()
+            .position(|(id, _)| *id == module_id)
+        {
+            self.component_types.swap_remove(pos);
+        }
+        let natives = self.registry.natives();
+        let types: Vec<_> = links.iter().map(|&l| natives.component_type(l)).collect();
+        if types.iter().any(Option::is_some) {
+            self.component_types.push((module_id, types));
+        }
         if !links.is_empty() {
             self.native_links.push((module_id, links));
         }

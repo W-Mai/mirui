@@ -256,11 +256,11 @@ pub enum ExprKind {
         label: LabelId,
         body: Box<Expr>,
     },
-    /// The `#[component]` struct `comp` on the entity in local `entity`, as
-    /// the reference the expression's type names.
+    /// The component `comp` on the entity in local `entity`, as the
+    /// reference the expression's type names.
     ComponentRow {
         entity: LocalId,
-        comp: DefId,
+        comp: CompRef,
     },
     /// The payload of the `#[event]` struct an `#[event]` handler is
     /// running for.
@@ -292,8 +292,27 @@ pub enum CommandOp {
 /// first drives the iteration) and none of the `excluded` ones.
 #[derive(Clone, Debug)]
 pub struct QueryFilter {
-    pub required: Vec<DefId>,
-    pub excluded: Vec<DefId>,
+    pub required: Vec<CompRef>,
+    pub excluded: Vec<CompRef>,
+}
+
+/// A component a query names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompRef {
+    /// A `#[component]` struct of the module.
+    Local(DefId),
+    /// A component a native API describes.
+    Native(NativeComp),
+}
+
+/// A described component: its namespace, the ID of its
+/// `CallableRef::ComponentNew` (the other callables are at
+/// [`mirui_schema::api::ComponentDesc`] offsets from it) and its entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NativeComp {
+    pub namespace: &'static str,
+    pub id: u16,
+    pub desc: &'static mirui_schema::api::ComponentDesc,
 }
 
 #[derive(Clone, Debug)]

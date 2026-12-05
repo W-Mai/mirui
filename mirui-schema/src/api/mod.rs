@@ -426,6 +426,33 @@ pub struct ComponentDesc {
     pub builders: &'static [FnDesc],
     pub supports_id_ref: bool,
     pub run_before_props: bool,
+    /// Fields typed code reads and writes on the component in place, by
+    /// entity, without copying the whole component.
+    pub fields: &'static [FieldDesc],
+}
+
+impl ComponentDesc {
+    /// Offset of [`CallableRef::ComponentGet`] from the component's
+    /// [`CallableRef::ComponentNew`] ID.
+    pub const fn get_offset(&self) -> u16 {
+        self.builders.len() as u16 + 3
+    }
+
+    /// Offset of [`CallableRef::ComponentWrite`] from `ComponentNew`.
+    pub const fn write_offset(&self) -> u16 {
+        self.get_offset() + 1
+    }
+
+    /// Offset of [`CallableRef::ComponentQuery`] from `ComponentNew`.
+    pub const fn query_offset(&self) -> u16 {
+        self.get_offset() + 2
+    }
+
+    /// Offset of the [`CallableRef::ComponentField`] reader of field
+    /// `index` from `ComponentNew`; its writer follows it.
+    pub const fn field_offset(&self, index: u16) -> u16 {
+        self.query_offset() + 1 + 2 * index
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
