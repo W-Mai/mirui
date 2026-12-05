@@ -50,7 +50,7 @@ pub enum Position {
     Absolute,
 }
 
-#[mirui::native(opaque(fields))]
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LayoutStyle {
     pub direction: FlexDirection,

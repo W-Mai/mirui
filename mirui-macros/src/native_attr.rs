@@ -2155,20 +2155,31 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         out.extend(common_props_fragment(ident, &args)?);
     }
     if args.component || args.enchant {
+        // The `pub` fields not marked `#[native(skip)]`: typed code reads
+        // and writes them in place, and the constructor takes them.
         let mut in_place = Vec::new();
-        if let Data::Struct(s) = &input.data
-            && matches!(s.fields, Fields::Named(_))
-        {
-            for f in &s.fields {
+        let mut partial = false;
+        if let Data::Struct(s) = &input.data {
+            for (i, f) in s.fields.iter().enumerate() {
                 let mut attrs = f.attrs.clone();
                 if !is_pub(&f.vis) || strip_native_attrs(&mut attrs)?.skip {
+                    partial = true;
                     continue;
                 }
-                let id = f.ident.as_ref().expect("named field");
-                in_place.push((id.to_string(), f.ty.clone(), quote!(#id)));
+                let (name, access) = match &f.ident {
+                    Some(id) => (id.to_string(), quote!(#id)),
+                    None => {
+                        let idx = syn::Index::from(i);
+                        (i.to_string(), quote!(#idx))
+                    }
+                };
+                in_place.push((name, f.ty.clone(), access));
             }
         }
-        out.extend(component_fragment(ident, &name, &args, &fields, &in_place)?);
+        let is_enum = matches!(input.data, Data::Enum(_));
+        out.extend(component_fragment(
+            ident, &name, &args, &in_place, partial, is_enum,
+        )?);
     }
 
     let mut item = input;
@@ -2833,16 +2844,11 @@ fn component_fragment(
     ident: &Ident,
     name: &str,
     args: &Args,
-    fields: &[(String, Type, TokenStream, bool)],
     in_place: &[FieldInfo],
+    partial: bool,
+    is_enum: bool,
 ) -> Result<TokenStream> {
     let p = p();
-    if !args.builders && fields.iter().any(|f| !f.3) {
-        return Err(Error::new(
-            ident.span(),
-            "an exported component without `builders` constructs from all of its fields, so every field must be `pub`",
-        ));
-    }
     let kind = if args.enchant {
         quote!(Enchant)
     } else {
@@ -2851,7 +2857,7 @@ fn component_fragment(
     let id_ref = args.id_ref;
     let before_props = args.before_props;
     let mut thunks = Vec::new();
-    let (params, builders, extra) = if args.builders {
+    let (mut params, builders, extra) = if args.builders {
         let b = format_ident!("__native_builders_{}", ident);
         (
             quote!(<#b as #p::NativeFragment>::DESC.ctor),
@@ -2870,7 +2876,13 @@ fn component_fragment(
         let mut decode = Vec::new();
         let mut slots = vec![quote!(0usize)];
         let mut inits = Vec::new();
-        for (fname, ty, access, _) in fields {
+        // Fields the constructor does not take keep their defaults.
+        let rest = if partial {
+            quote!(..::core::default::Default::default())
+        } else {
+            TokenStream::new()
+        };
+        for (fname, ty, access) in in_place {
             let tr = ty_ref(ty)?;
             params.push(quote!(#p::ParamDesc { name: #fname, ty: #tr }));
             slots.push(quote!(<#ty as #p::ApiType>::SLOTS));
@@ -2890,11 +2902,26 @@ fn component_fragment(
                 #[allow(unused_mut, unused_assignments)]
                 let mut __at = 0usize;
                 #(#decode)*
-                <#ident as #p::ApiValue>::write::<__A>(#ident { #(#inits),* }, __cx, __out)
+                <#ident as #p::ApiValue>::write::<__A>(#ident { #(#inits,)* #rest }, __cx, __out)
             },
         ));
         (quote!(&[#(#params),*]), quote!(&[]), TokenStream::new())
     };
+    if is_enum && !args.builders {
+        // An enum component is built from its value.
+        let self_ty: Type = syn::parse_quote!(#ident);
+        let tr = ty_ref(&self_ty)?;
+        thunks[0] = (
+            format_ident!("__new"),
+            quote! {
+                #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __args.len())?;
+                #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
+                __out.copy_from_slice(__args);
+                Ok(())
+            },
+        );
+        params = quote!(&[#p::ParamDesc { name: "value", ty: #tr }]);
+    }
     thunks.push((
         format_ident!("__insert"),
         quote! {

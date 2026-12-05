@@ -3,7 +3,7 @@
 mod pool;
 pub(crate) mod presence;
 mod projection;
-mod slots;
+pub(crate) mod slots;
 
 use super::{AnimSlot, Transition};
 use crate::core::reactive::TransitionOverrideGuard;
@@ -96,6 +96,7 @@ impl Animatable for FontSize {
     }
 }
 
+#[mirui::native(resource)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MotionPolicy {
     #[default]

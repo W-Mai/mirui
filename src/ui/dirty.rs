@@ -19,6 +19,8 @@ mod traversal_tests;
 pub(crate) use coverage::PaintCoverage;
 
 /// Dirty flag component — marks an entity as needing redraw.
+#[mirui::native(component)]
+#[derive(Clone, Copy)]
 pub struct Dirty;
 
 impl crate::ecs::Component for Dirty {}

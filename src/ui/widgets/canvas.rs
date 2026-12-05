@@ -62,8 +62,10 @@ pub enum CanvasOp {
 /// dynamic modules. Reuses its internal `Vec<CanvasOp>` across frames via
 /// [`Canvas::clear`] to keep steady-state heap allocations at zero.
 #[crate::component]
-#[derive(Default)]
+#[mirui::native(opaque, component)]
+#[derive(Clone, Default)]
 pub struct Canvas {
+    #[native(skip)]
     pub ops: Vec<CanvasOp>,
 }
 

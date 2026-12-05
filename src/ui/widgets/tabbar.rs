@@ -29,6 +29,8 @@ impl crate::ecs::Component for TabBarPrev {}
 /// `selected` is the discrete tab index; `indicator_offset` is the
 /// continuous (0.0 .. count) position the renderer reads.
 #[crate::component]
+#[mirui::native(component)]
+#[derive(Clone, Copy)]
 pub struct TabBar {
     pub selected: u8,
     pub count: u8,

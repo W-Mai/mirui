@@ -78,6 +78,7 @@ impl EntityTransitions {
 }
 
 /// Local affine channels composed in translate, rotate, scale order.
+#[mirui::native(component)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TransformState {
     pub tx: Fixed,

@@ -43,6 +43,7 @@ fn cursor_snapshot(world: &World) -> PointerSnapshot {
 }
 
 /// User-set state. `Disabled` propagates to descendants; `Errored` is self-only.
+#[mirui::native(component)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UserState {
     Disabled,
@@ -52,6 +53,7 @@ pub enum UserState {
 impl crate::ecs::Component for UserState {}
 
 /// Driven by `hover_system` / `press_system`; user shouldn't write directly.
+#[mirui::native(component)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InteractionState {
     Hovered,

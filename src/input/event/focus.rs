@@ -123,6 +123,8 @@ impl FocusObserver {
 }
 
 /// Marker component: this entity can receive keyboard/char input.
+#[mirui::native(component)]
+#[derive(Clone, Copy)]
 pub struct Focusable;
 impl crate::ecs::Component for Focusable {}
 
@@ -138,7 +140,8 @@ pub enum PointerFocus {
 }
 
 /// World resource tracking which entity currently has keyboard focus.
-#[derive(Default)]
+#[mirui::native(resource)]
+#[derive(Clone, Copy, Default)]
 pub struct FocusState {
     pub focused: Option<Entity>,
 }

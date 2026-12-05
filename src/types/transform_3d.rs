@@ -3,6 +3,7 @@ use super::{Fixed, Fixed64, Point, Rect, fixed::storage};
 /// 3×3 homography for 2.5D widget warping. Uses [`Fixed64`] (Q48.16)
 /// instead of [`Fixed`] (Q24.8) because Q24.8 can't represent the small
 /// values in the bottom row — e.g. `1/800 ≈ 0.00125` rounds to zero.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Transform3D {
     pub m00: Fixed64,

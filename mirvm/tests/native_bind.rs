@@ -3164,8 +3164,9 @@ fn widget_steps_build_like_the_native_builder() {
     )
     .unwrap();
     run(step("font_size"), [&[e][..], &size].concat(), &mut cx);
-    let style_handle = cx.handles().unwrap().put(Box::new(layout_style)).unwrap();
-    run(step("layout"), vec![e, style_handle], &mut cx);
+    let mut style = vec![Val::UNIT; <LayoutStyle as mirui::api::ApiType>::SLOTS];
+    mirui::api::ApiValue::write::<mirvm::native::VmAbi>(layout_style, &mut cx, &mut style).unwrap();
+    run(step("layout"), [&[e][..], &style].concat(), &mut cx);
     let named = r.find_component("mirui", "NamedId").unwrap().id.unwrap();
     let mut id = [Val::UNIT; 1];
     r.call(link(&r, "mirui", named), &mut cx, &[name], &mut id)

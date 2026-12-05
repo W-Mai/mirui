@@ -98,10 +98,12 @@ pub struct RespectSafeArea;
 pub struct RenderKey(pub u64);
 
 /// Active root resource maintained by `App::set_root`. Typed callbacks can read `res!(WidgetRoot)` and retrieve its laid-out rectangle with `query!(ComputedRect)`.
+#[mirui::native(resource)]
 #[derive(Clone, Copy)]
 pub struct WidgetRoot(pub crate::ecs::Entity);
 
 #[crate::component]
+#[mirui::native(opaque, component)]
 #[derive(Clone, Debug)]
 pub struct Style {
     pub bg_color: Option<ThemedColor>,
@@ -265,6 +267,8 @@ impl crate::ecs::Component for Children {}
 #[crate::view(component = Children, name = "Children", invalidation = Layout)]
 fn children_view() {}
 
+#[mirui::native(component)]
+#[derive(Clone, Copy)]
 pub struct Parent(pub crate::ecs::Entity);
 
 impl crate::ecs::Component for Parent {}
@@ -354,6 +358,8 @@ mod construction_tests {
 }
 
 /// Resolved post-layout rect (cf. `Style.layout` declarations).
+#[mirui::native(component)]
+#[derive(Clone, Copy)]
 pub struct ComputedRect(pub crate::types::Rect);
 
 impl crate::ecs::Component for ComputedRect {}

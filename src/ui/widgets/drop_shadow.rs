@@ -10,6 +10,8 @@ use crate::ui::theme::{ColorToken, ThemedColor};
 use crate::ui::view::{PaintCtx, PaintMeasurement, SourceGeometry, View};
 
 #[crate::component]
+#[mirui::native(component)]
+#[derive(Clone, Copy)]
 pub struct DropShadow {
     #[depends_on(WidgetTexture)]
     pub source: Entity,
@@ -291,6 +293,8 @@ fn render_drop_effect(
 }
 
 #[crate::component]
+#[mirui::native(component)]
+#[derive(Clone, Copy)]
 pub struct DropGlow {
     #[depends_on(WidgetTexture)]
     pub source: Entity,

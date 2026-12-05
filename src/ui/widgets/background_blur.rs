@@ -3,6 +3,8 @@ use crate::render::sw::blur::{alpha_for_radius, iir_blur_inplace};
 use crate::types::{Fixed, Point, Transform};
 
 #[crate::component]
+#[mirui::native(component)]
+#[derive(Clone, Copy)]
 pub struct BackgroundBlur {
     pub radius: Fixed,
     pub spread: Fixed,

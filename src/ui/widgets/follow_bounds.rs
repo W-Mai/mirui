@@ -19,6 +19,7 @@ mod motion;
 ///
 /// Attach with `View(...) [FollowBounds::new(target)]`. The widget does not participate in flex sizing; its children still use normal layout. Missing, hidden, or cyclic targets hide the follower. Removing the component restores the authored layout style.
 #[crate::component]
+#[mirui::native(component)]
 #[derive(Clone, Copy)]
 pub struct FollowBounds {
     /// Source widget whose prepared geometry determines the follower's bounds.

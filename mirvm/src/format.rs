@@ -1360,7 +1360,7 @@ pub const MAX_ANIM_OVERRIDE_DEPTH: u8 = 8;
 /// Argument and result slots of one foreign native call together; a module
 /// importing a wider callable is rejected. Calls into the VM's own `lang`
 /// namespace are not limited.
-pub const MAX_NATIVE_CALL_SLOTS: usize = 32;
+pub const MAX_NATIVE_CALL_SLOTS: usize = 64;
 const BP_TAG_BIND_ANIMATED_SIGNAL: u8 = 20;
 const BP_TAG_BIND_BRANCH_VISIBILITY: u8 = 21;
 const BP_TAG_MOUNT_LOCAL_COMPOSE: u8 = 22;

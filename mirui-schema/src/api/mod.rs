@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 11;
+pub const API_FORMAT_VERSION: u16 = 12;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///

@@ -1,5 +1,7 @@
 /// Marker that hides the entity (and its descendants) from layout,
 /// rendering, and hit-test. Toggle by inserting / removing.
+#[mirui::native(component)]
+#[derive(Clone, Copy)]
 pub struct Hidden;
 
 impl crate::ecs::Component for Hidden {}
@@ -8,6 +10,7 @@ impl crate::ecs::Component for Hidden {}
 ///
 /// Layout and clipping still traverse widgets without this marker; only the
 /// deepest marked widget under the pointer becomes the event target.
+#[mirui::native(component)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HitTarget;
 impl crate::ecs::Component for HitTarget {}
@@ -17,6 +20,7 @@ impl crate::ecs::Component for HitTarget {}
 /// Event delegation and visual feedback are separate: layout containers may
 /// receive gestures through [`HitTarget`] without changing their appearance.
 #[crate::component]
+#[mirui::native(component)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InteractionFeedback;
 

@@ -56,6 +56,7 @@ use crate::types::{Fixed, Fixed64, Rect};
 /// caching. `with_scale(Fixed::HALF)` renders at half resolution and
 /// upscales on present. `with_opacity(128)` blends the cached subtree
 /// onto the outer surface at the chosen alpha.
+#[mirui::native(component)]
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct OffscreenRender {

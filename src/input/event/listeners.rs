@@ -244,6 +244,8 @@ enum DispatchStep {
 }
 
 /// Excludes a widget and its descendants from input routing.
+#[mirui::native(component)]
+#[derive(Clone, Copy)]
 pub struct InputBlocked;
 impl crate::ecs::Component for InputBlocked {}
 
