@@ -15,7 +15,7 @@ use crate::val::{Val, ValTag};
 /// with any other revision are rejected: revision 1 introduced slot-width
 /// function headers, typed numeric instructions, constant data, references
 /// and native calls; revision 2 added Model initialisers and persistence.
-pub const MRVM_FORMAT_MINOR: u16 = 3;
+pub const MRVM_FORMAT_MINOR: u16 = 4;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -1332,6 +1332,25 @@ pub enum BlueprintOp {
         fn_idx: u16,
         role: mirui_schema::prop::PropertyEffectRole,
     },
+    /// Run function `select_fn` (no parameters, an `i32` result) once and,
+    /// when it returns `i` in `0..count`, mount blueprint `first_bp + i`
+    /// in place under the current parent: a `ui!` `if` or `match` without
+    /// `$`, which runs the chosen body where it stands.
+    MountBranch {
+        select_fn: u16,
+        first_bp: u16,
+        count: u8,
+    },
+    /// Mount every blueprint of `first_bp..first_bp + count` under the
+    /// current parent, keep each one's roots as a cached branch, and show
+    /// the branch function `select_fn` (no parameters, an `i32` result; one
+    /// outside `0..count` shows none) selects, in a maintenance effect of
+    /// the parent: a `$ if` or `$ match`.
+    BindBranches {
+        select_fn: u16,
+        first_bp: u16,
+        count: u8,
+    },
     /// End of blueprint stream.
     End,
 }
@@ -1386,6 +1405,8 @@ const BP_TAG_BIND_TEXT_EDITING: u8 = 32;
 const BP_TAG_SPAWN_NATIVE: u8 = 33;
 const BP_TAG_SET_NATIVE_PROP: u8 = 34;
 const BP_TAG_BIND_NATIVE_PROP: u8 = 35;
+const BP_TAG_MOUNT_BRANCH: u8 = 38;
+const BP_TAG_BIND_BRANCHES: u8 = 39;
 const BP_TAG_END: u8 = 255;
 
 /// Zero-copy borrowed view of a verified `MRVM` binary module.
@@ -2466,6 +2487,27 @@ impl Iterator for BlueprintIter<'_> {
                 BlueprintOp::BindNativeProp {
                     fn_idx: u16::from_le_bytes(index),
                     role,
+                }
+            }
+            tag @ (BP_TAG_MOUNT_BRANCH | BP_TAG_BIND_BRANCHES) => {
+                let (Some(select), Some(first), Some([count])) =
+                    (self.take(), self.take(), self.take())
+                else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                let (select_fn, first_bp) = (u16::from_le_bytes(select), u16::from_le_bytes(first));
+                if tag == BP_TAG_MOUNT_BRANCH {
+                    BlueprintOp::MountBranch {
+                        select_fn,
+                        first_bp,
+                        count,
+                    }
+                } else {
+                    BlueprintOp::BindBranches {
+                        select_fn,
+                        first_bp,
+                        count,
+                    }
                 }
             }
             BP_TAG_END => BlueprintOp::End,
@@ -4613,6 +4655,30 @@ pub fn verify_module<'a>(
                 BlueprintOp::PopWidget => {
                     depth = depth.checked_sub(1).ok_or(VerifyError::InvalidBlueprint)?;
                 }
+                BlueprintOp::MountBranch {
+                    select_fn,
+                    first_bp,
+                    count,
+                }
+                | BlueprintOp::BindBranches {
+                    select_fn,
+                    first_bp,
+                    count,
+                } => {
+                    let selects = view.get_function(select_fn).is_some_and(|function| {
+                        function.param_slots == 0 && function.ret_slots == 1
+                    });
+                    let end = first_bp.checked_add(u16::from(count));
+                    if !selects || count == 0 || end.is_none_or(|end| end > bp_count) {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    for bp in first_bp..first_bp + u16::from(count) {
+                        if is_style_class(bp) {
+                            return Err(VerifyError::InvalidBlueprint);
+                        }
+                        edges.push(bp);
+                    }
+                }
                 BlueprintOp::BindBranchVisibility { fn_idx } => {
                     if depth == 0
                         || !view
@@ -5372,6 +5438,11 @@ impl ModuleBuilder {
         idx
     }
 
+    /// The index the next [`Self::add_blueprint`] returns.
+    pub fn next_blueprint(&self) -> u16 {
+        self.blueprints.len() as u16
+    }
+
     pub fn add_blueprint(&mut self, ops: Vec<BlueprintOp>) -> u16 {
         let idx = self.blueprints.len() as u16;
         self.blueprints.push(ops);
@@ -5657,6 +5728,25 @@ impl ModuleBuilder {
                         data.push(BP_TAG_BIND_NATIVE_PROP);
                         data.extend_from_slice(&fn_idx.to_le_bytes());
                         data.push(role as u8);
+                    }
+                    BlueprintOp::MountBranch {
+                        select_fn,
+                        first_bp,
+                        count,
+                    }
+                    | BlueprintOp::BindBranches {
+                        select_fn,
+                        first_bp,
+                        count,
+                    } => {
+                        data.push(if matches!(op, BlueprintOp::MountBranch { .. }) {
+                            BP_TAG_MOUNT_BRANCH
+                        } else {
+                            BP_TAG_BIND_BRANCHES
+                        });
+                        data.extend_from_slice(&select_fn.to_le_bytes());
+                        data.extend_from_slice(&first_bp.to_le_bytes());
+                        data.push(count);
                     }
                     BlueprintOp::SetConstProp { prop_id, const_idx } => {
                         data.push(BP_TAG_SET_CONST_PROP);

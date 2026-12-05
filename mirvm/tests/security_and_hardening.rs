@@ -1135,3 +1135,53 @@ fn verifier_checks_native_widget_ops() {
         ));
     }
 }
+
+#[test]
+fn verifier_checks_branch_ops() {
+    let limits = VerifyLimits {
+        allowed_capabilities: CapabilityMask::ALL,
+        ..VerifyLimits::default()
+    };
+    // Function 0: fn() -> i32; 1: fn(widget). Blueprint 0 holds the op and
+    // blueprints 1 and 2 are the bodies.
+    let verify = |op: BlueprintOp| {
+        let mut builder = ModuleBuilder::new().with_capabilities(CapabilityMask::UI_TREE);
+        let select = vec![Inst::new(Op::PushSmallI32, 0, 0), Inst::op(Op::ReturnVal)];
+        builder.add_function("select", FunctionFlags::NONE, 0, 0, 1, select);
+        let set = mirvm::format::FunctionSlots {
+            param_slots: 1,
+            ret_slots: 0,
+            local_slots: 1,
+            max_stack: 1,
+        };
+        builder.add_function_slots("set", FunctionFlags::NONE, set, vec![Inst::op(Op::Return)]);
+        builder.add_blueprint(vec![op, BlueprintOp::End]);
+        builder.add_blueprint(vec![BlueprintOp::End]);
+        builder.add_blueprint(vec![BlueprintOp::End]);
+        verify_module(&builder.encode(), &limits).map(|_| ())
+    };
+    let ops = |select_fn: u16, first_bp: u16, count: u8| {
+        [
+            BlueprintOp::MountBranch {
+                select_fn,
+                first_bp,
+                count,
+            },
+            BlueprintOp::BindBranches {
+                select_fn,
+                first_bp,
+                count,
+            },
+        ]
+    };
+    for op in ops(0, 1, 2) {
+        assert_eq!(verify(op), Ok(()));
+    }
+    // A selector with a parameter; an empty range, one past the last
+    // blueprint, and one holding the op's own blueprint.
+    for (select_fn, first_bp, count) in [(1, 1, 2), (0, 1, 0), (0, 2, 2), (0, 0, 1)] {
+        for op in ops(select_fn, first_bp, count) {
+            assert!(verify(op).is_err(), "{select_fn} {first_bp} {count}");
+        }
+    }
+}

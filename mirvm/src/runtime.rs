@@ -519,6 +519,13 @@ enum PendingEffectKind {
         fn_id: FnId,
         role: BindingRole,
     },
+    /// The selection effect of cached branches; `set` indexes the branch
+    /// roots pending beside the effects.
+    Branches {
+        select_fn: FnId,
+        count: u8,
+        set: u16,
+    },
     Text {
         fn_id: FnId,
     },
@@ -713,6 +720,8 @@ pub struct VmRuntime {
     pub(crate) documents: DocumentSlots,
     mounts: Vec<ActiveMount>,
     pending_effects: Vec<PendingEffect>,
+    /// The roots of each branch of a pending `Branches` effect.
+    pending_branches: Vec<Vec<Vec<Entity>>>,
     pub(crate) query_cursors: Vec<Option<crate::exec::QueryCursor>>,
     pub(crate) ecs_call_active: bool,
     staged_commands: Vec<VmDeferredCmd>,
@@ -1427,6 +1436,7 @@ impl VmRuntime {
             documents: DocumentSlots::default(),
             mounts: Vec::new(),
             pending_effects: Vec::new(),
+            pending_branches: Vec::new(),
             query_cursors: Vec::new(),
             ecs_call_active: false,
             staged_commands: Vec::new(),
@@ -3915,6 +3925,20 @@ impl VmRuntime {
                 BlueprintOp::SpawnNative { fn_idx } => {
                     self.mount_native_widget(world, &mut st, current, fn_idx, fuel)?
                 }
+                BlueprintOp::MountBranch {
+                    select_fn,
+                    first_bp,
+                    count,
+                } => {
+                    self.mount_branch(world, &mut st, current, select_fn, first_bp, count, fuel)?
+                }
+                BlueprintOp::BindBranches {
+                    select_fn,
+                    first_bp,
+                    count,
+                } => {
+                    self.mount_branches(world, &mut st, current, select_fn, first_bp, count, fuel)?
+                }
                 BlueprintOp::SetNativeProp { fn_idx } => {
                     st.require_widget()?;
                     st.enter(current);
@@ -4209,6 +4233,120 @@ impl VmRuntime {
         }
         st.parent_stack[st.bp_depth] = entity;
         st.bp_depth += 1;
+        Ok(())
+    }
+
+    /// Mount blueprint `bp` in place under `current`, the way the blueprint
+    /// itself mounts: the same compose arguments, one level deeper.
+    fn mount_in_place(
+        &mut self,
+        world: &mut World,
+        st: &mut MountState<'_>,
+        current: Entity,
+        bp: u16,
+        fuel: &mut u32,
+    ) -> Result<(), VmError> {
+        let before = world.get::<Children>(current).map_or(0, |c| c.0.len());
+        let compose_args = st.compose_args;
+        let first = self.mount_blueprint_ops(
+            world,
+            st.module_id,
+            current,
+            bp,
+            &compose_args,
+            fuel,
+            st.depth + 1,
+        )?;
+        if st.first_spawned.is_none()
+            && world.get::<Children>(current).map_or(0, |c| c.0.len()) > before
+        {
+            st.first_spawned = Some(first);
+        }
+        Ok(())
+    }
+
+    /// The branch `select_fn` selects among `count`.
+    fn select_branch(
+        &mut self,
+        world: &mut World,
+        st: &mut MountState<'_>,
+        current: Entity,
+        select_fn: u16,
+        count: u8,
+        fuel: &mut u32,
+    ) -> Result<Option<u16>, VmError> {
+        st.enter(current);
+        let selected = exec_function(
+            self,
+            world,
+            st.module_id,
+            select_fn,
+            &[],
+            &st.ctx,
+            fuel,
+            st.depth + 1,
+        )?
+        .as_i32()
+        .map_err(|_| VmError::TypeMismatch)?;
+        Ok(u16::try_from(selected)
+            .ok()
+            .filter(|&i| i < u16::from(count)))
+    }
+
+    /// `MountBranch`: mount the selected body in place, once.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn mount_branch(
+        &mut self,
+        world: &mut World,
+        st: &mut MountState<'_>,
+        current: Entity,
+        select_fn: u16,
+        first_bp: u16,
+        count: u8,
+        fuel: &mut u32,
+    ) -> Result<(), VmError> {
+        if let Some(i) = self.select_branch(world, st, current, select_fn, count, fuel)? {
+            self.mount_in_place(world, st, current, first_bp + i, fuel)?;
+        }
+        Ok(())
+    }
+
+    /// `BindBranches`: build every body, as cached branches of `current`,
+    /// then show the selected one from an effect.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn mount_branches(
+        &mut self,
+        world: &mut World,
+        st: &mut MountState<'_>,
+        current: Entity,
+        select_fn: u16,
+        first_bp: u16,
+        count: u8,
+        fuel: &mut u32,
+    ) -> Result<(), VmError> {
+        let mut branches = Vec::with_capacity(usize::from(count));
+        for i in 0..u16::from(count) {
+            let start = world.get::<Children>(current).map_or(0, |c| c.0.len());
+            self.mount_in_place(world, st, current, first_bp + i, fuel)?;
+            branches.push(
+                world
+                    .get::<Children>(current)
+                    .map_or_else(Vec::new, |c| c.0[start..].to_vec()),
+            );
+        }
+        mirui::ui::branch::prepare(world, current, &branches);
+        let set = u16::try_from(self.pending_branches.len()).map_err(|_| VmError::StackOverflow)?;
+        self.pending_branches.push(branches);
+        self.pending_effects.push(st.effect(
+            current,
+            PendingEffectKind::Branches {
+                select_fn: FnId(select_fn),
+                count,
+                set,
+            },
+        ));
         Ok(())
     }
 
@@ -4790,6 +4928,8 @@ impl VmRuntime {
             | BlueprintOp::SetAnimSlotDynamic { .. }
             | BlueprintOp::BindTextEditing { .. }
             | BlueprintOp::SpawnNative { .. }
+            | BlueprintOp::MountBranch { .. }
+            | BlueprintOp::BindBranches { .. }
             | BlueprintOp::SetNativeProp { .. }
             | BlueprintOp::BindEvent { .. } => unreachable!("handled by mount_blueprint_ops"),
         }
@@ -5272,8 +5412,12 @@ pub(crate) fn install_pending_effects(world: &mut World) {
         if rt.pending_effects.is_empty() {
             return;
         }
-        core::mem::take(&mut rt.pending_effects)
+        (
+            core::mem::take(&mut rt.pending_effects),
+            core::mem::take(&mut rt.pending_branches),
+        )
     };
+    let (pending, mut branch_sets) = pending;
     with_world_scope(world, || {
         for pe in &pending {
             let entity = pe.entity;
@@ -5592,6 +5736,48 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                             }
                             if let Ok(mut guard) = mounted_items.try_borrow_mut() {
                                 *guard = items;
+                            }
+                        });
+                    });
+                }
+                PendingEffectKind::Branches {
+                    select_fn,
+                    count,
+                    set,
+                } => {
+                    let branches = core::mem::take(&mut branch_sets[usize::from(set)]);
+                    let selected = core::cell::Cell::new(None::<usize>);
+                    let mounted = core::cell::Cell::new(false);
+                    effect_with_role(entity, BindingRole::Maintenance, move || {
+                        with_world(|world| {
+                            if !world.is_alive(entity) {
+                                return;
+                            }
+                            let next =
+                                VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                    let ctx = ExecContext {
+                                        compose_args,
+                                        self_entity: Some(entity),
+                                        default_model_slot,
+                                        ..ExecContext::default()
+                                    };
+                                    rt.call_inner(world, module_id, select_fn, &[], ctx)
+                                });
+                            let Ok(next) =
+                                next.and_then(|v| v.as_i32().map_err(|_| VmError::TypeMismatch))
+                            else {
+                                return;
+                            };
+                            let next = usize::try_from(next)
+                                .ok()
+                                .filter(|&i| i < usize::from(count));
+                            let previous = selected.get();
+                            let initial = !mounted.replace(true);
+                            if previous != next {
+                                mirui::ui::branch::select(
+                                    world, &branches, previous, next, initial,
+                                );
+                                selected.set(next);
                             }
                         });
                     });
