@@ -1402,6 +1402,16 @@ impl FnCx<'_, '_> {
                         }
                     }
                 }
+                let at = syn::spanned::Spanned::span(&mac.path);
+                if let Some(expansion) = framework_macro(&name, &mac.tokens, at) {
+                    return match expansion {
+                        Ok(e) => self.expr(&e, expected),
+                        Err(msg) => {
+                            self.error(codes::MACRO_EXPANSION, span, msg);
+                            err_expr(span)
+                        }
+                    };
+                }
                 self.push_diag(
                     Diagnostic::error(
                         codes::UNSUPPORTED_EXPR,
@@ -1493,4 +1503,59 @@ fn respan_generated(tokens: TokenStream, at: PSpan) -> TokenStream {
             tt
         })
         .collect()
+}
+
+/// The expression a framework macro expands to, as its native definition
+/// expands it: `tr!` builds a `Phrase`, `path!` and `scene!` fold their
+/// geometry to constant data through the expansion the procedural macros
+/// use. `None` for a name that is not one of them.
+fn framework_macro(
+    name: &str,
+    tokens: &TokenStream,
+    at: PSpan,
+) -> Option<Result<syn::Expr, String>> {
+    let expansion = match name {
+        "tr" => tr_macro(tokens),
+        // The native expansions name their data through a block `const`;
+        // a borrowed array of the same constants is the same `'static` data.
+        "path" => crate::vector::path_commands(tokens.clone())
+            .map(|cmds| quote::quote!(::mirui::render::path::Path::from_static(&[#(#cmds),*]))),
+        "scene" => crate::vector::scene_ops(tokens.clone()).map(|ops| quote::quote!(&[#(#ops),*])),
+        _ => return None,
+    };
+    Some(
+        expansion
+            .and_then(|tokens| syn::parse2::<syn::Expr>(respan_generated(tokens, at)))
+            .map_err(|e| format!("`{name}!`: {e}")),
+    )
+}
+
+/// `tr!(en: $en:expr, zh: $zh:expr $(,)?)` =>
+/// `$crate::core::i18n::Phrase::new($en, $zh)`.
+fn tr_macro(tokens: &TokenStream) -> syn::Result<TokenStream> {
+    let parse = |input: syn::parse::ParseStream| -> syn::Result<(syn::Expr, syn::Expr)> {
+        let mut words = Vec::with_capacity(2);
+        for (i, key) in ["en", "zh"].into_iter().enumerate() {
+            if i > 0 {
+                input.parse::<syn::Token![,]>()?;
+            }
+            let ident: syn::Ident = input.parse()?;
+            if ident != key {
+                return Err(syn::Error::new(
+                    ident.span(),
+                    format!("expected `{key}:`, as in `tr!(en: \"..\", zh: \"..\")`"),
+                ));
+            }
+            input.parse::<syn::Token![:]>()?;
+            words.push(input.parse::<syn::Expr>()?);
+        }
+        if input.peek(syn::Token![,]) {
+            input.parse::<syn::Token![,]>()?;
+        }
+        let zh = words.pop().expect("two words");
+        let en = words.pop().expect("two words");
+        Ok((en, zh))
+    };
+    let (en, zh) = parse.parse2(tokens.clone())?;
+    Ok(quote::quote!(::mirui::core::i18n::Phrase::new(#en, #zh)))
 }

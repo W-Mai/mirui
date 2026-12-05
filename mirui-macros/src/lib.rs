@@ -27,7 +27,6 @@ use ui::{WidgetKind, binding_role, classify_widget_name, expand_ui_fn_call};
 use xrune::ds_node::DsTree;
 #[cfg(test)]
 use xrune::ds_rune::{DsRune, decipher::decipher};
-mod vector;
 mod view_attr;
 mod visit_id;
 
@@ -254,12 +253,12 @@ pub fn compose_backend(input: TokenStream) -> TokenStream {
 
 #[proc_macro]
 pub fn path(input: TokenStream) -> TokenStream {
-    vector::expand_path(input.into()).into()
+    miril::vector::expand_path(input.into()).into()
 }
 
 #[proc_macro]
 pub fn scene(input: TokenStream) -> TokenStream {
-    vector::expand_scene(input.into()).into()
+    miril::vector::expand_scene(input.into()).into()
 }
 
 /// Declares a timer body and its schedule.

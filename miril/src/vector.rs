@@ -1,4 +1,6 @@
-//! `path!` and `scene!` — compile-time vector geometry.
+//! `path!` and `scene!` — compile-time vector geometry. The procedural
+//! macros and the typed front end of dynamic modules both expand them here,
+//! so a dynamic module builds the same constant data as native code.
 //!
 //! Numeric literals are folded to exact Q24.8 ratios at expansion time, so
 //! both macros emit `&'static` slices usable in `const` / `static` with no
@@ -722,17 +724,24 @@ fn svg_err_with_offset(
 }
 
 pub fn expand_path(input: TokenStream) -> TokenStream {
-    let parsed = match parse2::<PathMacroInput>(input) {
-        Ok(p) => p,
-        Err(e) => return e.to_compile_error(),
-    };
-    let cmds = parsed.steps.iter().map(path_step_tokens);
-    quote! {
+    try_expand_path(input).unwrap_or_else(|e| e.to_compile_error())
+}
+
+/// The expression `path!(input)` expands to, or the error that rejects it.
+pub fn try_expand_path(input: TokenStream) -> syn::Result<TokenStream> {
+    let cmds = path_commands(input)?;
+    Ok(quote! {
         ::mirui::render::path::Path::from_static({
             const CMDS: &[::mirui::render::path::PathCmd] = &[#(#cmds),*];
             CMDS
         })
-    }
+    })
+}
+
+/// The `PathCmd` expressions of `path!(input)`, in order.
+pub fn path_commands(input: TokenStream) -> syn::Result<Vec<TokenStream>> {
+    let parsed = parse2::<PathMacroInput>(input)?;
+    Ok(parsed.steps.iter().map(path_step_tokens).collect())
 }
 
 // ---- scene! ----
@@ -1655,15 +1664,22 @@ fn scene_stmt_tokens(stmt: &SceneStmt) -> TokenStream {
 }
 
 pub fn expand_scene(input: TokenStream) -> TokenStream {
-    let parsed = match parse2::<SceneInput>(input) {
-        Ok(p) => p,
-        Err(e) => return e.to_compile_error(),
-    };
-    let ops = parsed.stmts.iter().map(scene_stmt_tokens);
-    quote! {
+    try_expand_scene(input).unwrap_or_else(|e| e.to_compile_error())
+}
+
+/// The expression `scene!(input)` expands to, or the error that rejects it.
+pub fn try_expand_scene(input: TokenStream) -> syn::Result<TokenStream> {
+    let ops = scene_ops(input)?;
+    Ok(quote! {
         {
             const OPS: &[::mirui::render::scene::SceneOp] = &[#(#ops),*];
             OPS
         }
-    }
+    })
+}
+
+/// The `SceneOp` expressions of `scene!(input)`, in order.
+pub fn scene_ops(input: TokenStream) -> syn::Result<Vec<TokenStream>> {
+    let parsed = parse2::<SceneInput>(input)?;
+    Ok(parsed.stmts.iter().map(scene_stmt_tokens).collect())
 }
