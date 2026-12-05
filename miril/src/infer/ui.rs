@@ -902,6 +902,12 @@ impl FnCx<'_, '_> {
                 span,
             ));
         }
+        // Its `id:`, inserted before it is attached as natively.
+        if let Some(id) = authored(|c| matches!(c, Class::Id))
+            && let Some(value) = self.named_id(id.value, span)
+        {
+            out.extend(self.attach_value("NamedId", value, entity, span));
+        }
         out.extend(self.native_step(
             "__macro_support::finish_widget_static",
             vec![StepArg::Parent, StepArg::Widget],
@@ -1274,6 +1280,41 @@ impl FnCx<'_, '_> {
     ) -> Option<Expr> {
         let value = self.expr(value, None);
         self.attach_value(name, value, entity, span)
+    }
+
+    /// The `NamedId` of `id: name`, through its described constructor.
+    fn named_id(&mut self, name: &syn::Expr, span: Span) -> Option<Expr> {
+        let catalog = self.cx.catalog;
+        let found = catalog
+            .find_component(FRAMEWORK, "NamedId")
+            .zip(catalog.find_type(FRAMEWORK, "NamedId"));
+        let Some((entry, ty)) = found else {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                "`NamedId` is missing from the API catalog",
+            );
+            return None;
+        };
+        let [param] = entry.item.params else {
+            return None;
+        };
+        let pty = self.cx.ty_from_ref(&param.ty, span);
+        // `NamedId::new(impl Into<Cow<'static, str>>)`: the literal, as
+        // a `String` value converts it.
+        let value = self.ui_value(name, &pty);
+        Some(mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace: entry.namespace,
+                    id: entry.id?,
+                    item: CallableRef::ComponentNew(entry.item),
+                },
+                args: vec![value],
+            },
+            self.cx.extern_ty(entry.namespace, ty),
+            span,
+        ))
     }
 
     /// [`Self::attach`] of a value already lowered.

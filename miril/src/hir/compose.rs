@@ -656,6 +656,14 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                             && (a.name == "page" || a.name == "transition"))
                 }
                 (Binding::Static, Class::Frame { .. } | Class::Gap | Class::Border { .. }) => true,
+                // `id: "name"`, the widget's `NamedId`.
+                (Binding::Static, Class::Id) => matches!(
+                    a.value,
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(_),
+                        ..
+                    })
+                ),
                 // A widget's `style:` preset and `class:` list.
                 (Binding::Static, Class::Preset) => true,
                 (Binding::Reactive, Class::Preset) => cx.reactive_read(a.value),

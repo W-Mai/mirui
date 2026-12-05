@@ -208,20 +208,29 @@ fn typed_animations_advance_render_and_retire_like_native() {
     }
 }
 
-/// A role-lowered compose (one with `id:`) attaching the motion component
-/// keeps the whole animation with the role lowering, which holds the
-/// `Motion` its own way.
+/// An animation body that returns early keeps the animation with the role
+/// lowering, compose and all; the original fixture, `id:`s included, is
+/// typed.
 #[test]
-fn role_composes_keep_the_animation_role_lowered() {
-    let compiled = Compiler::new()
-        .with_new_pipeline()
-        .compile_str(include_str!("fixtures/animate_parity.rs"))
-        .unwrap_or_else(|e| panic!("{e}"));
-    let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
-    let view = module.view().unwrap();
-    assert!(view.find_function("PulseX").is_some());
-    assert!(
-        view.find_function("__mirui_animate_system_apply_pulse")
-            .is_none()
+fn early_returns_keep_the_animation_role_lowered() {
+    let source = include_str!("fixtures/animate_parity.rs");
+    let early = source.replace(
+        "    style.layout.width = Dimension::Px(value);",
+        "    if value < Fixed::ZERO {\n        return;\n    }\n    style.layout.width = Dimension::Px(value);",
     );
+    assert_ne!(source, early);
+    for (source, typed) in [(source, true), (early.as_str(), false)] {
+        let compiled = Compiler::new()
+            .with_new_pipeline()
+            .compile_str(source)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let module = Module::from_mrvm(compiled.mrvm_bytes).unwrap();
+        let view = module.view().unwrap();
+        assert!(view.find_function("PulseX").is_some() != typed);
+        assert_eq!(
+            view.find_function("__mirui_animate_system_apply_pulse")
+                .is_some(),
+            typed
+        );
+    }
 }
