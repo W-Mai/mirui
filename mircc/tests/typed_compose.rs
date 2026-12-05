@@ -178,12 +178,19 @@ fn static_styles_are_built_by_described_calls() {
 }
 
 /// What typed code does not lower yet (a widget's text, an inline handler
-/// keeping more than four values, an inline handler staging commands)
-/// keeps the compose with the role lowering.
+/// staging commands) keeps the compose with the role lowering.
 #[test]
 fn undescribed_lowerings_stay_with_the_role_lowering() {
     let program = program();
-    for name in ["text", "binding", "staging"] {
+    for name in ["text", "staging"] {
         assert!(program.fns.iter().all(|f| f.name != name), "{name}");
     }
+}
+
+/// An inline handler keeping more than four values (four parameters and
+/// the binding of its arm) is typed: they go into a capture record.
+#[test]
+fn an_inline_handler_keeping_many_values_is_typed() {
+    let program = program();
+    assert!(program.fns.iter().any(|f| f.name == "binding"));
 }

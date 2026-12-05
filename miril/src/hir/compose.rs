@@ -74,9 +74,6 @@ struct Cx<'a> {
     props: BTreeSet<String>,
     /// Its `model!` parameters and the model each names.
     models: BTreeMap<String, String>,
-    /// How many names the binding `match` arms around the node being
-    /// checked introduce.
-    bound: std::cell::Cell<usize>,
 }
 
 /// The tokens of the single `ui!` the block consists of.
@@ -123,7 +120,6 @@ impl<'a> Cx<'a> {
             params,
             props,
             models,
-            bound: std::cell::Cell::new(0),
         }
     }
 
@@ -155,13 +151,7 @@ impl<'a> Cx<'a> {
             // introduces; an inline handler under it keeps them as captures.
             UiNodeIr::Match(m) => {
                 (!m.reactive || self.reactive_read(&m.scrutinee))
-                    && m.arms.iter().all(|a| {
-                        let names = pattern_names(&a.pat);
-                        self.bound.set(self.bound.get() + names);
-                        let ok = self.nodes(&a.body);
-                        self.bound.set(self.bound.get() - names);
-                        ok
-                    })
+                    && m.arms.iter().all(|a| self.nodes(&a.body))
             }
             _ => false,
         })
@@ -218,8 +208,8 @@ impl Cx<'_> {
     /// An inline event closure, `on E { .. }` or `on E(|event| ..)`: one
     /// plain parameter borrowing the payload, a body of typed code that
     /// stages no commands, mounts nothing and leaves the native callback's
-    /// context alone, and at most four parameters of the compose to keep
-    /// for it.
+    /// context alone. The compose's parameters and the bindings of the
+    /// arms around are kept for it.
     fn inline(&self, c: &syn::ExprClosure) -> bool {
         let [input] = c.inputs.iter().collect::<Vec<_>>()[..] else {
             return false;
@@ -238,12 +228,8 @@ impl Cx<'_> {
             && c.lifetimes.is_none()
             && matches!(c.output, syn::ReturnType::Default)
             && !body.foreign
-            && self.params.len() - self.models.len() + self.bound.get() <= MAX_CAPTURES
     }
 }
-
-/// Most installation arguments an event binding keeps.
-const MAX_CAPTURES: usize = 4;
 
 /// What an inline event body uses that typed code does not lower: macros
 /// (`commands!()`, `ui!`) and the native callback's `cx`.
@@ -284,34 +270,6 @@ pub fn model_arg(arg: &syn::Expr) -> Option<String> {
         syn::Expr::Path(p) => p.path.get_ident().map(ToString::to_string),
         _ => None,
     }
-}
-
-/// How many names `pat` binds, as the native expansion reads bindings.
-fn pattern_names(pat: &syn::Pat) -> usize {
-    let mut names = BTreeSet::new();
-    fn go(pat: &syn::Pat, names: &mut BTreeSet<String>) {
-        match pat {
-            syn::Pat::Ident(p) => {
-                if pattern_binds(pat) {
-                    names.insert(p.ident.to_string());
-                }
-                if let Some((_, sub)) = &p.subpat {
-                    go(sub, names);
-                }
-            }
-            syn::Pat::Or(p) => p.cases.iter().for_each(|c| go(c, names)),
-            syn::Pat::Paren(p) => go(&p.pat, names),
-            syn::Pat::Reference(p) => go(&p.pat, names),
-            syn::Pat::Slice(p) => p.elems.iter().for_each(|e| go(e, names)),
-            syn::Pat::Struct(p) => p.fields.iter().for_each(|f| go(&f.pat, names)),
-            syn::Pat::Tuple(p) => p.elems.iter().for_each(|e| go(e, names)),
-            syn::Pat::TupleStruct(p) => p.elems.iter().for_each(|e| go(e, names)),
-            syn::Pat::Type(p) => go(&p.pat, names),
-            _ => {}
-        }
-    }
-    go(pat, &mut names);
-    names.len()
 }
 
 /// Whether `pat` introduces a binding, as the native expansion decides it:

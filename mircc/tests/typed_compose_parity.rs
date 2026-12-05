@@ -251,6 +251,37 @@ crate::dual_module!(module {
         }
     }
 
+    /// Six values kept by an inline handler: five parameters and the
+    /// binding of its arm, rebuilt with each `n`.
+    #[compose(export)]
+    pub fn tapping_many(m: model!(Meter), a: i32, b: i32, c: i32, d: i32, e: i32) -> Entity {
+        ui! {
+            Column (width: 80, height: 40) {
+                match $ m.n() {
+                    n => {
+                        View (width: 80, height: 40)
+                            on Tap(|_e| m.record(a + b * 10 + c * 100 + d * 1000 + e * 10000 + n * 100000))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Six installation arguments of a named handler.
+    #[compose(export)]
+    pub fn tapping_named(m: model!(Meter), a: i32, b: i32, c: i32, d: i32, e: i32) -> Entity {
+        ui! {
+            Column (width: 80, height: 40) {
+                View (width: 80, height: 40) on Tap(six::callback(m.clone(), a, b, c, d, e))
+            }
+        }
+    }
+
+    #[event]
+    fn six(m: model!(Meter), a: i32, b: i32, c: i32, d: i32, e: i32) {
+        m.record(a * 2 + b * 20 + c * 200 + d * 2000 + e * 20000 + m.n() * 200000);
+    }
+
     /// Consumes the tap only when `by` is over 2; otherwise it bubbles on.
     #[event]
     fn inner(m: model!(Meter), by: i32) -> bool {
@@ -820,6 +851,74 @@ fn inline_handlers_keep_match_bindings_like_native() {
         );
     }
     assert_eq!(seen, [2, 8, 9, 10]);
+}
+
+#[test]
+fn six_captures_reach_their_handler_like_native() {
+    taps_record_like_native("tapping_many", module::tapping_many);
+    taps_record_like_native("tapping_named", module::tapping_named);
+}
+
+/// Mounts `name` with five values, taps it between changes of the meter
+/// from outside, and compares what the handler records.
+fn taps_record_like_native<F, R>(
+    name: &str,
+    compose: impl FnOnce(
+        <module::Meter as mirui::core::model::Model>::Handle,
+        i32,
+        i32,
+        i32,
+        i32,
+        i32,
+    ) -> F,
+) where
+    F: FnOnce(&mut mirui::ui::UiScope<'_>) -> R,
+{
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    assert!(has_function(&module, &format!("{name}#capture")), "{name}");
+    let values = [1, 2, 3, 4, 5];
+    let mut native: Headless = App::headless(80, 40);
+    native.with_default_widgets().with_default_systems();
+    native.add_resource(mirui::ecs::MonoClock::manual(0));
+    let native_root = native.spawn_root().id();
+    let meter = native.add_model(module::Meter::new()).finish();
+    let [a, b, c, d, e] = values;
+    native.compose(native_root, compose(meter.clone(), a, b, c, d, e));
+    native.step();
+
+    let mut vm: Headless = App::headless(80, 40);
+    vm.with_default_widgets().with_default_systems();
+    vm.add_resource(mirui::ecs::MonoClock::manual(0));
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    let args = values.map(Val::i32);
+    VmRuntime::mount(&mut vm.world, vm_root, id, name, &args).unwrap();
+    vm.step();
+
+    let slot = vm.module_model_slot(id, "Meter").unwrap();
+    let mut seen = Vec::new();
+    for round in 1..=3 {
+        if round > 1 {
+            mirui::__macro_support::with_world_scope(&mut native.world, || meter.bump());
+            vm.call_model_method(id, slot, "bump", &[]).unwrap();
+            native.step();
+            vm.step();
+        }
+        let (x, y) = inner_centre(&native, native_root);
+        assert_eq!((x, y), inner_centre(&vm, vm_root));
+        let at = round * 1000;
+        let tap = [
+            (at, PointerStep::Down, x, y),
+            (at + 50, PointerStep::Up, x, y),
+        ];
+        pointer(&mut native, native_root, &tap);
+        pointer(&mut vm, vm_root, &tap);
+        let hits = mirui::__macro_support::with_world_scope(&mut native.world, || meter.hits());
+        let vm_hits = VmRuntime::read_model_field_named(&vm.world, slot, "hits").unwrap();
+        assert_eq!(vm_hits.data as i32, hits, "{name} round {round}");
+        seen.push(hits);
+    }
+    assert!(seen.windows(2).all(|w| w[0] < w[1]), "{name}: {seen:?}");
 }
 
 /// Whether each widget under `root` is drawn, depth first.

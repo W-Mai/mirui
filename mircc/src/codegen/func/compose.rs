@@ -246,47 +246,70 @@ fn prop_fn(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<u16> {
 /// compose's forwarded parameters as its captures.
 fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
     let mut functions = [0u16; 4];
+    // Captures beyond four one-slot values go into one capture record the
+    // handler takes as its parameters.
+    let mut record = None;
     let (fn_idx, count) = match &event.handler {
         UiHandler::Fn { handler, args } => {
-            if args.len() > functions.len() {
-                return Err("an event handler takes at most four installation arguments".into());
+            let slots = args
+                .iter()
+                .map(|a| capture_slots(m, a))
+                .collect::<R<Vec<_>>>()?;
+            if args.len() <= functions.len() && slots.iter().all(|&n| n == 1) {
+                for (arg, slot) in args.iter().zip(&mut functions) {
+                    *slot = capture_fn(m, id, arg)?;
+                }
+                (handler_fn(m, id, *handler, None)?, args.len())
+            } else {
+                let total = slots.iter().sum::<u16>();
+                record = Some((args_record_fn(m, id, args, total)?, total));
+                (handler_fn(m, id, *handler, Some(&slots))?, 0)
             }
-            for (arg, slot) in args.iter().zip(&mut functions) {
-                *slot = capture_fn(m, id, arg)?;
-            }
-            (handler_fn(m, id, *handler)?, args.len())
         }
         UiHandler::Inline(body) => {
             let forwarded = forwarded(m, id)?;
             let bound = bound_locals(m);
             let count = forwarded.len() + bound.len();
-            let one_slot = bound
+            let bound_slots = bound
                 .iter()
                 .map(|l| m.slots(&m.program().func(id).body.locals[l.0 as usize].ty))
-                .collect::<R<Vec<_>>>()?
-                .into_iter()
+                .collect::<R<Vec<_>>>()?;
+            let one_slot = bound_slots
+                .iter()
+                .copied()
                 .chain(forwarded.iter().map(|(_, _, n)| *n))
                 .all(|n| n == 1);
-            if count > functions.len() || !one_slot {
-                return Err(
-                    "an inline event handler keeps at most four one-slot values: \
-                     the compose parameters and the bindings of its `match` arms"
-                        .into(),
-                );
+            if count <= functions.len() && one_slot {
+                for ((_, arg, _), slot) in forwarded.iter().zip(&mut functions) {
+                    *slot = forward_fn(m, id, *arg)?;
+                }
+                for (local, slot) in bound.iter().zip(&mut functions[forwarded.len()..]) {
+                    *slot = binding_fn(m, id, *local)?;
+                }
+                (inline_fn(m, id, body, &bound, forwarded.len())?, count)
+            } else {
+                let kept: Vec<(LocalId, u16)> = forwarded
+                    .iter()
+                    .map(|(l, _, n)| (*l, *n))
+                    .chain(bound.iter().copied().zip(bound_slots))
+                    .collect();
+                let total = kept.iter().map(|(_, n)| n).sum::<u16>();
+                record = Some((locals_record_fn(m, id, &kept, total)?, total));
+                (inline_record_fn(m, id, body, &kept, total)?, 0)
             }
-            for ((_, arg, _), slot) in forwarded.iter().zip(&mut functions) {
-                *slot = forward_fn(m, id, *arg)?;
-            }
-            for (local, slot) in bound.iter().zip(&mut functions[forwarded.len()..]) {
-                *slot = binding_fn(m, id, *local)?;
-            }
-            (inline_fn(m, id, body, &bound, forwarded.len())?, count)
         }
     };
     if event.options.len() > mirui_schema::api::MAX_EVENT_OPTION_SLOTS {
         return Err("an event takes at most eight option arguments".into());
     }
     let mut captures = EventCaptures::new(event.deferred, count as u8, functions);
+    if let Some((record_fn, slots)) = record {
+        captures.record_fn = record_fn;
+        captures.record_slots = u8::try_from(slots)
+            .ok()
+            .filter(|&n| n <= mirvm::format::MAX_EVENT_RECORD_SLOTS)
+            .ok_or("an event handler keeps at most 64 slots of captures")?;
+    }
     captures.option_count = event.options.len() as u8;
     for (arg, slot) in event.options.iter().zip(&mut captures.options) {
         *slot = capture_fn(m, id, arg)?;
@@ -386,6 +409,86 @@ fn inline_body(
     cx.finish(name, id, FunctionFlags::EVENT.0 | SCOPED_STRINGS, 0)
 }
 
+/// The slots of installation argument `arg`: a model's binding is one.
+fn capture_slots(m: &ModCx<'_>, arg: &Expr) -> R<u16> {
+    match &arg.ty {
+        Ty::Ref(_, inner) if matches!(**inner, Ty::Adt(adt) if m.model_slots(adt).is_some()) => {
+            Ok(1)
+        }
+        t => m.slots(t),
+    }
+}
+
+/// `fn() -> record`: the installation arguments of a handler, in order,
+/// `total` slots, evaluated once at mount.
+fn args_record_fn(m: &mut ModCx<'_>, id: FnId, args: &[Expr], total: u16) -> R<u16> {
+    let name = format!("{}#capture", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 0)?;
+    cx.ret_slots = total;
+    for arg in args {
+        if let Some(adt) = cx.model_of(arg) {
+            let selector = cx.m.model_slots(adt).ok_or("not a module model")?.selector;
+            cx.emit(
+                Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
+                0,
+                1,
+            )?;
+        } else {
+            let n = cx.slots(&arg.ty)?;
+            cx.expr_n(arg, n)?;
+        }
+    }
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+    push(m, f)
+}
+
+/// `fn() -> record`: the values of the compose's `kept` locals (its
+/// forwarded parameters, then the bindings of the arms around), `total`
+/// slots, evaluated once at mount for an inline handler.
+fn locals_record_fn(m: &mut ModCx<'_>, id: FnId, kept: &[(LocalId, u16)], total: u16) -> R<u16> {
+    let name = format!("{}#capture", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 0)?;
+    cx.ret_slots = total;
+    for &(local, n) in kept {
+        let (off, _) = cx.local(local)?;
+        cx.load_local(off, n)?;
+    }
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 0)?;
+    push(m, f)
+}
+
+/// The function an inline handler with a capture record runs: the record,
+/// its `total` parameter slots, stored back into the `kept` locals, then
+/// the body, whose value it returns.
+fn inline_record_fn(
+    m: &mut ModCx<'_>,
+    id: FnId,
+    body: &Expr,
+    kept: &[(LocalId, u16)],
+    total: u16,
+) -> R<u16> {
+    let binds = std::mem::take(&mut m.compose_binds);
+    let f = (|| {
+        let name = format!("{}#on", m.program().func(id).name);
+        let mut cx = FnCx::compose_frame(m, id, total)?;
+        let mut param = 0u16;
+        for &(local, n) in kept {
+            cx.load_local(param, n)?;
+            let (off, _) = cx.local(local)?;
+            cx.store_local(off, n)?;
+            param += n;
+        }
+        cx.ret_slots = cx.slots(&body.ty)?;
+        cx.expr_n(body, cx.ret_slots)?;
+        cx.ret()?;
+        cx.finish(name, id, FunctionFlags::EVENT.0 | SCOPED_STRINGS, total)
+    })();
+    m.compose_binds = binds;
+    push(m, f?)
+}
+
 /// `fn() -> value`: one installation argument; a model is passed as the
 /// module model's binding.
 fn capture_fn(m: &mut ModCx<'_>, id: FnId, arg: &Expr) -> R<u16> {
@@ -411,25 +514,38 @@ fn capture_fn(m: &mut ModCx<'_>, id: FnId, arg: &Expr) -> R<u16> {
 /// installation arguments and, for its `entity!()`, the widget. A `bool`
 /// handler's result is returned: on a bubbling route it decides whether the
 /// event is consumed, as a native `bool` callback's does.
-fn handler_fn(m: &mut ModCx<'_>, id: FnId, handler: FnId) -> R<u16> {
+/// With a capture `record` (the slots of each installation argument), the
+/// arguments are the function's parameters rather than compose arguments.
+fn handler_fn(m: &mut ModCx<'_>, id: FnId, handler: FnId, record: Option<&[u16]>) -> R<u16> {
     let name = format!("{}#on", m.program().func(id).name);
     let params = m.program().func(handler).params.clone();
     let rets = u16::from(m.program().func(handler).ret == Ty::Bool);
     let target = m.fn_index(handler)?;
-    let mut cx = FnCx::bare(m, 0, rets);
-    let mut arg = 0u8;
+    let param_slots = record.map_or(0, |slots| slots.iter().sum());
+    let mut cx = FnCx::bare(m, param_slots, rets);
+    let mut arg = 0usize;
+    let mut slot = 0u16;
+    let mut pushed = 0u32;
     for t in &params {
         if is_entity(t) {
             cx.emit(Inst::op(Op::ReadSelfEntity), 0, 1)?;
-        } else {
-            cx.emit(Inst::new(Op::LoadComposeArg, arg, 0), 0, 1)?;
+            pushed += 1;
+        } else if let Some(slots) = record {
+            let n = slots[arg];
+            cx.load_local(slot, n)?;
+            slot += n;
             arg += 1;
+            pushed += u32::from(n);
+        } else {
+            let index = u8::try_from(arg).map_err(|_| "too many handler parameters")?;
+            cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
+            arg += 1;
+            pushed += 1;
         }
     }
-    let argc = u32::try_from(params.len()).map_err(|_| "too many handler parameters")?;
-    cx.emit(Inst::new(Op::CallN, 0, target), argc, u32::from(rets))?;
+    cx.emit(Inst::new(Op::CallN, 0, target), pushed, u32::from(rets))?;
     cx.ret()?;
-    let f = cx.finish(name, id, FunctionFlags::EVENT.0, 0)?;
+    let f = cx.finish(name, id, FunctionFlags::EVENT.0, param_slots)?;
     push(m, f)
 }
 
@@ -469,6 +585,24 @@ impl<'m, 'p> FnCx<'m, 'p> {
     /// loaded from the compose arguments.
     fn compose_value(m: &'m mut ModCx<'p>, id: FnId, params: u16) -> R<Self> {
         let forwarded = forwarded(m, id)?;
+        let mut cx = Self::compose_frame(m, id, params)?;
+        for (local, arg, n) in forwarded {
+            for k in 0..n {
+                let index = u8::try_from(arg + k).map_err(|_| "compose argument out of range")?;
+                cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
+            }
+            let (off, _) = cx.local(local)?;
+            cx.store_local(off, n)?;
+        }
+        for bind in cx.m.compose_binds.clone() {
+            cx.expr_n(&bind, 0)?;
+        }
+        Ok(cx)
+    }
+
+    /// A function with `params` parameter slots and the locals of compose
+    /// `id` after them, none of them loaded yet.
+    fn compose_frame(m: &'m mut ModCx<'p>, id: FnId, params: u16) -> R<Self> {
         let model_params = model_params(m, id);
         let body = &m.program().func(id).body;
         let mut local_off = vec![u16::MAX; body.locals.len()];
@@ -478,7 +612,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
             next += u32::from(m.slots(&decl.ty)?);
         }
         let locals_ty = body.locals.iter().map(|l| l.ty.clone()).collect();
-        let mut cx = FnCx {
+        Ok(FnCx {
             m,
             code: Vec::new(),
             depth: 0,
@@ -492,19 +626,7 @@ impl<'m, 'p> FnCx<'m, 'p> {
             model_self: None,
             queries: 0,
             model_params,
-        };
-        for (local, arg, n) in forwarded {
-            for k in 0..n {
-                let index = u8::try_from(arg + k).map_err(|_| "compose argument out of range")?;
-                cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
-            }
-            let (off, _) = cx.local(local)?;
-            cx.store_local(off, n)?;
-        }
-        for bind in cx.m.compose_binds.clone() {
-            cx.expr_n(&bind, 0)?;
-        }
-        Ok(cx)
+        })
     }
 
     fn finish(self, name: String, source: FnId, flags: u16, param_slots: u16) -> R<CodegenFn> {
