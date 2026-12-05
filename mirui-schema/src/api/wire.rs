@@ -12,8 +12,8 @@ use alloc::vec::Vec;
 use super::{
     AliasDesc, ApiDescription, Caps, ChildRule, ComponentDesc, ComponentKind, ComposeDesc,
     ConstDesc, Derives, EventDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ModuleDesc, ParamDesc,
-    PropDesc, Receiver, ResourceDesc, RouteKind, Shape, TyRef, TypeDesc, TypeKind, TypePath,
-    VariantDesc, WidgetDesc,
+    PropDesc, Receiver, ResourceDesc, RouteKind, Shape, TyRef, TypeAliasDesc, TypeDesc, TypeKind,
+    TypePath, VariantDesc, WidgetDesc,
 };
 use crate::widget::DefaultDirection;
 
@@ -258,6 +258,12 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
     w.list(d.aliases, |w, a| {
         w.str(a.path);
         w.str(a.target);
+    });
+    w.list(d.type_aliases, |w, a| {
+        w.str(a.module);
+        w.str(a.name);
+        w.list(a.params, |w, p| w.str(p));
+        w.ty(&a.target);
     });
     w.list(d.resources, |w, r| {
         w.ty(&r.ty);
@@ -590,6 +596,14 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
             Ok(AliasDesc {
                 path: r.str()?,
                 target: r.str()?,
+            })
+        })?,
+        type_aliases: r.list(|r| {
+            Ok(TypeAliasDesc {
+                module: r.str()?,
+                name: r.str()?,
+                params: r.list(|r| r.str())?,
+                target: r.ty()?,
             })
         })?,
         resources: r.list(|r| {

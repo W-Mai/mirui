@@ -68,6 +68,20 @@ const DESC: ApiDescription = ApiDescription {
             target: "geo",
         },
     ],
+    type_aliases: &[
+        TypeAliasDesc {
+            module: "geo",
+            name: "Coord",
+            params: &[],
+            target: TyRef::I32,
+        },
+        TypeAliasDesc {
+            module: "",
+            name: "Pair",
+            params: &["T"],
+            target: TyRef::Tuple(&[TyRef::Generic(0), TyRef::Generic(0)]),
+        },
+    ],
     resources: &[ResourceDesc {
         ty: POINT,
         writable: true,
@@ -169,6 +183,18 @@ fn callable_ids_follow_section_order() {
         Some(10)
     );
     assert!(catalog.find_prop("demo", "Nope", "tint").is_none());
+    assert_eq!(
+        catalog
+            .find_type_alias("demo", "geo::Coord")
+            .unwrap()
+            .target,
+        TyRef::I32
+    );
+    assert_eq!(
+        catalog.find_type_alias("demo", "Pair").unwrap().params,
+        &["T"]
+    );
+    assert!(catalog.find_type_alias("demo", "Coord").is_none());
 }
 
 #[test]
@@ -178,4 +204,12 @@ fn fingerprint_tracks_contents() {
     changed.version = 2;
     assert!(!changed.is_sealed());
     assert_ne!(changed.sealed().fingerprint, DESC.fingerprint);
+}
+
+#[cfg(feature = "alloc")]
+#[test]
+fn wire_form_keeps_type_aliases() {
+    let decoded = wire::decode(&wire::encode(&DESC)).unwrap();
+    assert_eq!(decoded.type_aliases, DESC.type_aliases);
+    assert_eq!(*decoded, DESC);
 }

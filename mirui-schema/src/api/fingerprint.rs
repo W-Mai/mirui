@@ -3,7 +3,7 @@
 use super::{
     API_FORMAT_VERSION, AliasDesc, ApiDescription, ComponentDesc, ComposeDesc, ConstDesc,
     EventDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ModuleDesc, ParamDesc, PropDesc,
-    ResourceDesc, TyRef, TypeDesc, TypeKind, TypePath, VariantDesc, WidgetDesc,
+    ResourceDesc, TyRef, TypeAliasDesc, TypeDesc, TypeKind, TypePath, VariantDesc, WidgetDesc,
 };
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
@@ -203,6 +203,17 @@ const fn alias(h: u64, a: &AliasDesc) -> u64 {
     str_(str_(h, a.path), a.target)
 }
 
+const fn type_alias(h: u64, a: &TypeAliasDesc) -> u64 {
+    let mut h = str_(str_(h, a.module), a.name);
+    h = u32_(h, a.params.len() as u32);
+    let mut i = 0;
+    while i < a.params.len() {
+        h = str_(h, a.params[i]);
+        i += 1;
+    }
+    ty(h, &a.target)
+}
+
 const fn resource(h: u64, r: &ResourceDesc) -> u64 {
     bool_(bool_(ty(h, &r.ty), r.writable), r.notify)
 }
@@ -286,6 +297,7 @@ pub const fn description_fingerprint(d: &ApiDescription) -> u64 {
     each!(h, d.impls, impl_desc);
     each!(h, d.modules, module);
     each!(h, d.aliases, alias);
+    each!(h, d.type_aliases, type_alias);
     each!(h, d.resources, resource);
     h = fn_list(h, d.commands);
     each!(h, d.events, event);

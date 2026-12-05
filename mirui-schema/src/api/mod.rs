@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 8;
+pub const API_FORMAT_VERSION: u16 = 9;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -252,6 +252,19 @@ pub struct AliasDesc {
     pub target: &'static str,
 }
 
+/// A public `type` alias: `module::name` names `target`. A generic alias
+/// lists its type parameters in `params`, and `TyRef::Generic(i)` in
+/// `target` stands for `params[i]`: `type LruCache<K, V> = Cache<K, V, ..>`
+/// has `params: ["K", "V"]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TypeAliasDesc {
+    /// Defining module inside the crate, without the crate name.
+    pub module: &'static str,
+    pub name: &'static str,
+    pub params: &'static [&'static str],
+    pub target: TyRef,
+}
+
 /// Free functions and module-level constants of one module.
 ///
 /// `path` is the module's path inside the crate, without the crate name:
@@ -462,6 +475,7 @@ pub struct ApiDescription {
     pub modules: &'static [ModuleDesc],
     /// Re-export paths of module items and modules.
     pub aliases: &'static [AliasDesc],
+    pub type_aliases: &'static [TypeAliasDesc],
     pub resources: &'static [ResourceDesc],
     pub commands: &'static [FnDesc],
     pub events: &'static [EventDesc],
@@ -484,6 +498,7 @@ impl ApiDescription {
         impls: &[],
         modules: &[],
         aliases: &[],
+        type_aliases: &[],
         resources: &[],
         commands: &[],
         events: &[],

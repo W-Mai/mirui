@@ -2,6 +2,7 @@ use core::borrow::Borrow;
 use core::hash::Hash;
 use rustc_hash::FxBuildHasher;
 
+#[mirui::native]
 pub type NodeId = usize;
 
 pub trait Lookup<K> {

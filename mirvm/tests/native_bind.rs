@@ -23,6 +23,13 @@ mod ext_a {
     use mirui::native;
     use mirui::types::{Color, Fixed};
 
+    /// A generic alias: `Pair<T>` names `(T, T)`.
+    #[native(namespace = "ext_a")]
+    pub type Pair<T> = (T, T);
+
+    #[native(namespace = "ext_a")]
+    pub type Path2 = Option<Vec2>;
+
     #[native(namespace = "ext_a")]
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
     pub struct Vec2 {
@@ -291,6 +298,7 @@ mod ext_a {
         types: [Vec2, Shape, Score, Pinged, Poked, Gauge, Dial, ExtCommon, Speed, Trail];
         impls: [Vec2, Add_for_Vec2, Shape, mirui::core::bounded_vec::BoundedVec<i32, 3>];
         fns: [dot, score_value, read_sensor, greet, wide_step, wide_u64, wide_f64];
+        type_aliases: [Pair, Path2];
         resources: [Score];
         commands: [ScoreCommands_for_DeferredCommands];
         events: [Pinged, Poked];
@@ -2963,4 +2971,37 @@ fn enums_with_payload_compare_through_derived_eq() {
         r.call(ne, &mut cx, &args, &mut out).unwrap();
         assert_eq!(out[0].as_bool().unwrap(), a != b, "{a:?} != {b:?}");
     }
+}
+
+#[test]
+fn type_aliases_describe_their_targets() {
+    use mirui::api::{ApiType, TyRef, TypePath};
+    let r = registry();
+    const VEC2: TyRef = TyRef::Named(TypePath::new("ext_a", "Vec2"));
+    let pair = r.find_type_alias("ext_a", "ext_a::Pair").unwrap();
+    assert_eq!(pair.params, &["T"]);
+    assert_eq!(
+        pair.target,
+        TyRef::Tuple(&[TyRef::Generic(0), TyRef::Generic(0)])
+    );
+    let path = r.find_type_alias("ext_a", "ext_a::Path2").unwrap();
+    assert!(path.params.is_empty());
+    assert_eq!(path.target, TyRef::Option(&VEC2));
+
+    assert_eq!(
+        r.find_type_alias("mirui", "types::Opa").unwrap().target,
+        <u8 as ApiType>::TY
+    );
+    assert_eq!(
+        r.find_type_alias("mirui", "core::cache::lookup::NodeId")
+            .unwrap()
+            .target,
+        TyRef::Usize
+    );
+    assert_eq!(
+        r.find_type_alias("mirui", "core::i18n::Translation")
+            .unwrap()
+            .target,
+        <(mirui::core::i18n::Locale, &'static str, &'static str) as ApiType>::TY
+    );
 }

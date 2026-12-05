@@ -310,6 +310,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
                 false,
                 Item::Const(c),
             ),
+            Item::Type(t) => expand_type_alias(args, t),
             Item::Static(s) => {
                 if !matches!(s.mutability, syn::StaticMutability::None) {
                     return Err(Error::new(s.span(), "a `static mut` cannot be exported"));
@@ -324,7 +325,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
             }
             other => Err(Error::new(
                 other.span(),
-                "`#[native]` applies to a struct, enum, impl block, function, const or static",
+                "`#[native]` applies to a struct, enum, impl block, function, const, static or type alias",
             )),
         }
     });
@@ -1672,6 +1673,61 @@ fn module_path_tokens(args: &Args) -> TokenStream {
     }
 }
 
+/// A public `type` alias. The target is described with each type parameter
+/// standing in as `TyRef::Generic(i)`.
+fn expand_type_alias(args: Args, item: syn::ItemType) -> Result<TokenStream> {
+    let p = p();
+    if !is_pub(&item.vis) {
+        return Err(Error::new(
+            item.ident.span(),
+            "only a `pub` type alias can be described",
+        ));
+    }
+    let name = args.name.clone().unwrap_or_else(|| item.ident.to_string());
+    // `Alias<'static, AliasParam<0>, ..>`: naming the alias keeps it used and
+    // resolves its target with the parameters standing in.
+    let mut params = Vec::new();
+    let mut alias_args = Vec::new();
+    for g in &item.generics.params {
+        match g {
+            syn::GenericParam::Lifetime(_) => alias_args.push(quote!('static)),
+            syn::GenericParam::Type(t) => {
+                let i = params.len() as u8;
+                params.push(t.ident.clone());
+                alias_args.push(quote!(#p::__private::AliasParam<#i>));
+            }
+            syn::GenericParam::Const(c) => {
+                return Err(Error::new(
+                    c.span(),
+                    "a type alias with const parameters cannot be described",
+                ));
+            }
+        }
+    }
+    let ident = &item.ident;
+    let target = if alias_args.is_empty() {
+        quote!(<#ident as #p::ApiType>::TY)
+    } else {
+        quote!(<#ident<#(#alias_args),*> as #p::ApiType>::TY)
+    };
+    let names = params.iter().map(|p| p.to_string());
+    let path = module_path_tokens(&args);
+    let marker = format_ident!("__native_type_alias_{}", item.ident);
+    let frag = fragment(
+        &marker,
+        &syn::Generics::default(),
+        quote!(#p::TypeAliasDesc),
+        quote!(#p::TypeAliasDesc {
+            module: #path,
+            name: #name,
+            params: &[#(#names),*],
+            target: #target,
+        }),
+        Vec::new(),
+    );
+    Ok(quote! { #item #frag })
+}
+
 /// A module-level `const` (its value) or `static` (its address, `&'static T`).
 fn expand_module_const(
     args: Args,
@@ -2922,7 +2978,8 @@ impl Parse for Manifest {
                     }
                 }
                 "types" | "impls" | "fns" | "consts" | "resources" | "commands" | "events"
-                | "widgets" | "common_props" | "components" | "models" | "composes" => {
+                | "widgets" | "common_props" | "components" | "models" | "composes"
+                | "type_aliases" => {
                     input.parse::<Token![:]>()?;
                     let content;
                     syn::bracketed!(content in input);
@@ -2999,6 +3056,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         let models = markers("models", "model")?;
         let model_methods = markers("models", "model_methods")?;
         let composes = markers("composes", "compose")?;
+        let type_aliases = markers("type_aliases", "type_alias")?;
 
         let desc = |list: &[Type]| quote!(&[#(<#list as #p::NativeFragment>::DESC),*]);
         let types_d = desc(&types);
@@ -3032,6 +3090,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
         let widgets_d = desc(&widgets);
         let components_d = desc(&components);
         let composes_d = desc(&composes);
+        let type_aliases_d = desc(&type_aliases);
         let models_d = models.iter().zip(&model_methods).map(|(f, mm)| {
             quote!(#p::ModelDesc {
                 methods: <#mm as #p::NativeFragment>::DESC.methods,
@@ -3142,6 +3201,7 @@ pub fn expand_manifest(input: TokenStream) -> TokenStream {
                     impls: &IMPLS,
                     modules: #modules_d,
                     aliases: &[#(#alias_d),*],
+                    type_aliases: #type_aliases_d,
                     resources: #resources_d,
                     commands: &COMMANDS,
                     events: #events_d,

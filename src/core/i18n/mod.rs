@@ -48,6 +48,7 @@ impl Locale {
     }
 }
 
+#[mirui::native]
 pub type Translation = (Locale, &'static str, &'static str);
 
 pub struct I18n {

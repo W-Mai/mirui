@@ -139,6 +139,11 @@ crate::native_manifest! {
         crate::ui::style::StyleFields,
         crate::ui::style::ButtonStyleFields,
     ];
+    type_aliases: [
+        crate::types::Opa,
+        crate::core::cache::lookup::NodeId,
+        crate::core::i18n::Translation,
+    ];
     impls: [
         crate::types::fixed::Fixed,
         crate::types::fixed::Add_for_Fixed,

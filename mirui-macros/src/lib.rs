@@ -455,8 +455,9 @@ pub fn install(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[path = "../tests/unit/ui_expansion_snapshot.rs"]
 mod ui_expansion_snapshot;
 
-/// Describe a native type, impl block, function, resource, event, widget or
-/// component for dynamic modules and generate its VM thunks.
+/// Describe a native type, impl block, function, resource, event, widget,
+/// component or public type alias for dynamic modules and generate its VM
+/// thunks.
 ///
 /// Arguments:
 /// - at most one role, with its own options in parentheses:

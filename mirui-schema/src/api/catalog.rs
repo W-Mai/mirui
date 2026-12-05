@@ -2,7 +2,7 @@
 
 use super::{
     ApiDescription, ComponentDesc, ComposeDesc, ConstDesc, EventDesc, FieldDesc, FnDesc, ImplDesc,
-    ModelDesc, ModuleDesc, PropDesc, ResourceDesc, TyRef, TypeDesc, WidgetDesc,
+    ModelDesc, ModuleDesc, PropDesc, ResourceDesc, TyRef, TypeAliasDesc, TypeDesc, WidgetDesc,
 };
 
 /// One callable entry of a description. Its position in
@@ -336,6 +336,16 @@ pub trait ApiCatalog {
                 _ => None,
             })
         })
+    }
+
+    /// Public `type` alias at `path` inside `namespace`: `"types::Opa"`, or
+    /// `"Opa"` for one at the crate root.
+    fn find_type_alias(&self, namespace: &str, path: &str) -> Option<&'static TypeAliasDesc> {
+        let (module, name) = path.rsplit_once("::").unwrap_or(("", path));
+        self.description(namespace)?
+            .type_aliases
+            .iter()
+            .find(|a| a.module == module && a.name == name)
     }
 
     /// Method or associated function `name` whose impl is for exactly

@@ -83,6 +83,15 @@ pub mod __private {
 
     use super::{Caps, FnDesc, ImplDesc, ParamDesc, PropDesc, Receiver, TyRef};
 
+    /// Stands for a type alias's `N`th type parameter in its described
+    /// target.
+    pub struct AliasParam<const N: u8>;
+
+    impl<const N: u8> super::ApiType for AliasParam<N> {
+        const TY: TyRef = TyRef::Generic(N);
+        const SLOTS: usize = 0;
+    }
+
     /// Methods, framework constructors and prepared-local methods of an
     /// exported model, from its `#[model]` impl.
     #[derive(Clone, Copy)]

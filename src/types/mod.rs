@@ -220,6 +220,7 @@ impl Color {
 }
 
 /// 0 = fully transparent, 255 = fully opaque.
+#[mirui::native]
 pub type Opa = u8;
 
 #[derive(Clone, Copy, Debug)]
