@@ -91,7 +91,7 @@ transform_style_fields! {
     opacity: u8 => Opacity = u8::MAX,
 }
 
-mod binding;
+pub(crate) mod binding;
 pub(crate) use binding::StyleBinding;
 pub use binding::{StyleDefaults, prepare_style_binding};
 
@@ -311,6 +311,7 @@ pub(super) struct ExplicitButtonLayout(pub(super) u64);
 impl crate::ecs::Component for ExplicitButtonLayout {}
 
 #[doc(hidden)]
+#[mirui::native(path = "ui::style", no_panic = "World::insert skips a dead entity")]
 pub fn mark_button_layout(world: &mut World, entity: Entity, fields: u64) {
     let layout = fields
         & (StyleField::padding.bit()
@@ -1173,7 +1174,11 @@ fn update_paragraph(
     declared
 }
 
+/// The layout defaults of a greedy-viewport component (what
+/// [`apply_component_layout_defaults`] applies when
+/// `C::DEFAULT_GREEDY_VIEWPORT` holds) for the fields not in `explicit`.
 #[doc(hidden)]
+#[mirui::native(path = "ui::style")]
 pub fn apply_greedy_viewport_defaults(world: &mut World, entity: Entity, explicit: u64) {
     let explicit = StyleFieldMask::from_raw(explicit);
     let Some(style) = world.get_mut::<Style>(entity) else {
@@ -1201,6 +1206,43 @@ pub fn apply_component_layout_defaults<C: crate::ecs::Component>(
     if C::DEFAULT_GREEDY_VIEWPORT {
         apply_greedy_viewport_defaults(world, entity, explicit);
     }
+}
+
+/// [`apply_preset`] with a common preset; the widget type does not matter,
+/// as a common preset has no widget fields.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn apply_preset_common(
+    world: &mut World,
+    entity: Entity,
+    preset: StylePreset,
+    explicit: u64,
+) -> u64 {
+    apply_preset::<(), _>(world, entity, preset, explicit)
+}
+
+/// [`apply_preset`] with a text preset on a `Text` widget.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn apply_preset_text(
+    world: &mut World,
+    entity: Entity,
+    preset: StylePreset<Text>,
+    explicit: u64,
+) -> u64 {
+    apply_preset::<Text, _>(world, entity, preset, explicit)
+}
+
+/// [`apply_preset`] with a button preset on a `Button` widget.
+#[doc(hidden)]
+#[mirui::native(path = "ui::style")]
+pub fn apply_preset_button(
+    world: &mut World,
+    entity: Entity,
+    preset: StylePreset<Button>,
+    explicit: u64,
+) -> u64 {
+    apply_preset::<Button, _>(world, entity, preset, explicit)
 }
 
 #[doc(hidden)]

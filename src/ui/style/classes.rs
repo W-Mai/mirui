@@ -441,6 +441,10 @@ fn queue_member(world: &mut World, entity: Entity) {
 
 /// Install a class list alongside the widget's direct and inline declarations.
 #[doc(hidden)]
+#[mirui::native(
+    path = "ui::style",
+    no_panic = "World::insert skips a dead entity, and queue_member expects the membership only after reading it"
+)]
 pub fn install_classes(
     world: &mut World,
     entity: Entity,

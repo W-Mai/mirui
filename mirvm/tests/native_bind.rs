@@ -3286,3 +3286,141 @@ fn paired_transform_props_apply_like_native() {
         }
     );
 }
+
+/// The plain construction callables `ui!` output calls run the native
+/// functions: scroll container state, greedy-viewport defaults, button
+/// layout marks, class installation and the preset applications.
+#[test]
+fn construction_callables_run_like_native() {
+    use mirui::api::ApiValue;
+    use mirui::prelude::*;
+    use mirui::ui::layout::FlexDirection;
+    use mirui::ui::style::{
+        ButtonStyleFields, StyleDefaults, StyleFields, StylePreset, apply_greedy_viewport_defaults,
+        apply_preset, install_classes, mark_button_layout,
+    };
+    use mirui::ui::widgets::{Button, ParagraphStyle, Text};
+    use mirui::ui::{ClassList, Style};
+    use mirvm::native::VmAbi;
+
+    let r = registry();
+    let ns = "mirui";
+    let f = |path: &str| {
+        let entry = r.find_fn(ns, path).unwrap_or_else(|| panic!("{path}"));
+        link(&r, ns, entry.id.unwrap())
+    };
+    let defaults = StyleDefaults {
+        direction: FlexDirection::Column,
+        clip_children: true,
+    };
+    let common = StylePreset::FILL;
+    let text = StylePreset::<Text>::from_text(StyleFields::EMPTY, ParagraphStyle::label());
+    let button = StylePreset::<Button>::from_button(
+        StyleFields::EMPTY,
+        ButtonStyleFields {
+            pressed_color: Some(Color::rgb(1, 2, 3).into()),
+            ..ButtonStyleFields::EMPTY
+        },
+    );
+    let explicit = mirui::ui::style::StyleField::width.bit();
+
+    let mut app = App::headless(16, 16);
+    let widgets = |world: &mut World| {
+        let [a, b, c] = [(); 3].map(|_| mirui::__macro_support::WidgetBuilder::new(world).id());
+        world.insert(b, Text::new("x"));
+        world.insert(c, Button::default());
+        [a, b, c]
+    };
+    let native = widgets(&mut app.world);
+    let dynamic = widgets(&mut app.world);
+
+    // Native: the calls `ui!` output makes.
+    {
+        let w = &mut app.world;
+        mirui::__macro_support::init_scroll_container(w, native[0]);
+        apply_greedy_viewport_defaults(w, native[0], explicit);
+        mark_button_layout(w, native[2], explicit);
+        install_classes(w, native[0], "card", explicit, defaults);
+    }
+    let native_applied = [
+        apply_preset::<(), _>(&mut app.world, native[0], common.clone(), explicit),
+        apply_preset::<Text, _>(&mut app.world, native[1], text.clone(), explicit),
+        apply_preset::<Button, _>(&mut app.world, native[2], button.clone(), explicit),
+    ];
+
+    let mut handles = HandleTable::new();
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+    let e = dynamic.map(Val::from_entity);
+    let bits = [
+        Val::word(explicit as u32),
+        Val::word((explicit >> 32) as u32),
+    ];
+    let run = |cx: &mut NativeCx, path: &str, args: Vec<Val>, out: usize| {
+        let mut o = vec![Val::UNIT; out];
+        r.call(f(path), cx, &args, &mut o).unwrap();
+        o
+    };
+    run(
+        &mut cx,
+        "__macro_support::init_scroll_container",
+        vec![e[0]],
+        0,
+    );
+    run(
+        &mut cx,
+        "ui::style::apply_greedy_viewport_defaults",
+        [&[e[0]][..], &bits].concat(),
+        0,
+    );
+    run(
+        &mut cx,
+        "ui::style::mark_button_layout",
+        [&[e[2]][..], &bits].concat(),
+        0,
+    );
+    let classes = cx
+        .handles()
+        .unwrap()
+        .put(Box::new(ClassList::from(String::from("card"))))
+        .unwrap();
+    let mut base = vec![Val::UNIT; <StyleDefaults as mirui::api::ApiType>::SLOTS];
+    defaults.write::<VmAbi>(&mut cx, &mut base).unwrap();
+    run(
+        &mut cx,
+        "ui::style::install_classes",
+        [&[e[0], classes][..], &bits, &base].concat(),
+        0,
+    );
+    let mut dynamic_applied = Vec::new();
+    for (i, (path, preset)) in [
+        ("ui::style::apply_preset_common", Box::new(common) as Box<_>),
+        ("ui::style::apply_preset_text", Box::new(text) as Box<_>),
+        ("ui::style::apply_preset_button", Box::new(button) as Box<_>),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let preset: Box<dyn core::any::Any> = preset;
+        let handle = cx.handles().unwrap().put(preset).unwrap();
+        let out = run(&mut cx, path, [&[e[i], handle][..], &bits].concat(), 2);
+        dynamic_applied.push(u64::from(out[0].data) | (u64::from(out[1].data) << 32));
+    }
+    assert_eq!(dynamic_applied, native_applied);
+
+    app.step();
+    let world = &app.world;
+    let show = |e: Entity| {
+        format!(
+            "{:?} {:?} {:?} {:?}",
+            world.get::<Style>(e),
+            world.get::<Text>(e).map(|t| t.paragraph().clone()),
+            world
+                .get::<Button>(e)
+                .map(|b| (b.normal_color, b.pressed_color)),
+            world.get::<mirui::input::event::scroll::ScrollOffset>(e),
+        )
+    };
+    for i in 0..3 {
+        assert_eq!(show(dynamic[i]), show(native[i]), "widget {i}");
+    }
+}

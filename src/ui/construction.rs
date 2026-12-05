@@ -6,6 +6,10 @@ use super::{Children, IdMap, NamedId, Parent, Style, Widget};
 /// The runtime state `ui!` gives a scroll container. An authored `ScrollConfig`
 /// attachment replaces the default one.
 #[doc(hidden)]
+#[mirui::native(
+    path = "__macro_support",
+    no_panic = "World::insert skips a dead entity"
+)]
 pub fn init_scroll_container(world: &mut World, entity: Entity) {
     world.insert(entity, ScrollOffset::default());
     world.insert(

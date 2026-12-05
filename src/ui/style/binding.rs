@@ -11,7 +11,8 @@ use crate::ui::recipe::PropertyBindings;
 use super::{Button, Dimension, FlexDirection, Style, StyleField, StyleInput, metrics_changed};
 
 #[doc(hidden)]
-#[derive(Clone, Copy, Default)]
+#[mirui::native]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct StyleDefaults {
     pub direction: FlexDirection,
     pub clip_children: bool,
