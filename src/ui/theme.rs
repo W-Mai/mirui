@@ -229,6 +229,7 @@ impl PartialEq<&str> for ThemeId {
     }
 }
 
+#[mirui::native]
 impl From<&'static str> for ThemeId {
     fn from(value: &'static str) -> Self {
         Self::new(value)
@@ -266,7 +267,7 @@ pub struct ThemeInfo {
 
 #[mirui::native]
 impl ThemeInfo {
-    #[native(skip)]
+    /// Info naming a palette with text of the calling code: string literals.
     pub const fn new(id: &'static str, name: &'static str, description: &'static str) -> Self {
         Self {
             id: ThemeId::new(id),

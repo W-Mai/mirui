@@ -280,6 +280,7 @@ crate::native_manifest! {
         crate::ui::theme::From_String_for_ThemeId,
         crate::ui::theme::From_Cow_str_for_ThemeId,
         crate::ui::theme::From_ref_ThemeId_for_ThemeId,
+        crate::ui::theme::From_ref_str_for_ThemeId,
         crate::ui::theme::From_Theme_for_ThemeSource,
         crate::ui::theme::From_ThemeId_for_ThemeSource,
         crate::ui::theme::From_ref_ThemeId_for_ThemeSource,
