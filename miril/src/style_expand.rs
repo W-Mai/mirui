@@ -80,7 +80,7 @@ pub fn expand(input: TokenStream) -> syn::Result<TokenStream> {
 
 /// [`expand`] for dynamic modules: the preset is built with the described
 /// constructors (`from_common`, `from_text`, `from_button`) and one
-/// `with_transition` per animated slot (the slot as its `u8` id), then
+/// `with_transition` per animated slot (the slot as its `AnimSlot`), then
 /// `with_enter` / `with_exit`, which native code checks to build the same
 /// preset as the `'static` lists of [`expand`].
 pub fn expand_dynamic(input: TokenStream) -> syn::Result<TokenStream> {
@@ -227,8 +227,8 @@ fn expand_with(input: TokenStream, dynamic: bool) -> syn::Result<TokenStream> {
             let value = &entry.value;
             locals.push((name.clone(), quote!(#value)));
             for &slot in &entry.slots {
-                let id = slot as u8;
-                calls.push(quote!(.with_transition(#id, #name)));
+                let variant = format_ident!("{slot:?}");
+                calls.push(quote!(.with_transition(::mirui::anim::AnimSlot::#variant, #name)));
             }
         }
         if let Some(enter) = &ir.enter {
