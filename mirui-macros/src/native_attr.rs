@@ -975,29 +975,19 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
     };
     let decoded_recv =
         matches!(target, Target::Path(_) | Target::Handle(_)) && c.recv != Recv::None;
-    // Borrowed arguments handed back after the call: (variable, slot
-    // index variable, codec, slots).
-    let mut lent = Vec::new();
     // Statements after the call: `&mut [T]` write-backs.
     let mut after_call: Vec<TokenStream> = Vec::new();
     // A `&self` / `&mut self` receiver the call borrows where it lives
     // (`ApiValue::__with_ref` / `__with_mut`), when nothing else in the call
     // needs the context and no check reads the receiver first.
-    // A call that runs inside the VM's shared access to its opaque
-    // objects: its `&T` arguments are read where they live
-    // (`ApiValue::__lend`), so shared borrows of one object alias as in
-    // Rust. A call that needs the context itself (a World parameter, a
-    // closure calling back into the VM) or checks its arguments first
-    // lends them instead (`ApiValue::lend`).
-    let shared_call = !d
+    let borrowed = decoded_recv
+        && !d
         && c.checks.is_empty()
-        && matches!(target, Target::Path(_) | Target::Free)
+        && matches!(target, Target::Path(_))
+        && matches!(c.recv, Recv::Ref | Recv::RefMut)
         && c.call_params
             .iter()
             .all(|p| !matches!(p, Param::Ctx(_) | Param::Closure(..)));
-    let borrowed = decoded_recv && shared_call && matches!(c.recv, Recv::Ref | Recv::RefMut);
-    // The `&T` arguments of a shared call: (variable, type).
-    let mut shared_args: Vec<(Ident, Type)> = Vec::new();
     if borrowed {
         let st = recv_ty.as_ref().expect("receiver type");
         let sl = slots_of(st, d);
@@ -1012,11 +1002,9 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
         arg_slots.push(sl.clone());
         if c.recv == Recv::Ref && !d && matches!(target, Target::Path(_)) {
             decode.push(quote! {
-                let __recv_at = __at;
-                let __recv: #st = #cd::lend::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                let __recv: #p::__Lent<#st> = #cd::__lend::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
                 __at += #sl;
             });
-            lent.push((quote!(__recv), quote!(__recv_at), cd, sl));
         } else {
             decode.push(quote! {
                 #[allow(unused_mut)]
@@ -1104,28 +1092,14 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
                     call_args.push(quote!(&#var[..]));
                 }
             }
-            Param::ByRef(t) if shared_call => {
-                let (cd, sl) = (codec(t, d), slots_of(t, d));
-                arg_slots.push(sl.clone());
-                decode.push(quote! {
-                    let #var: #p::__Lent<#t, __A::Slot> =
-                        #cd::__lend::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
-                    __at += #sl;
-                });
-                call_args.push(quote!(#var));
-                shared_args.push((var, t.clone()));
-            }
             Param::ByRef(t) if !d => {
                 let (cd, sl) = (codec(t, d), slots_of(t, d));
                 arg_slots.push(sl.clone());
-                let at = format_ident!("__p{}_at", i);
                 decode.push(quote! {
-                    let #at = __at;
-                    let #var: #t = #cd::lend::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
+                    let #var: #p::__Lent<#t> = #cd::__lend::<__A>(__cx, &__args[__at..__at + #sl], __at)?;
                     __at += #sl;
                 });
-                call_args.push(quote!(&#var));
-                lent.push((quote!(#var), quote!(#at), cd, sl));
+                call_args.push(quote!(&*#var));
             }
             Param::ByRef(t) | Param::ByValue(t) => {
                 let (cd, sl) = (codec(t, d), slots_of(t, d));
@@ -1151,60 +1125,36 @@ fn thunk_body(c: &Callable, target: &Target, self_ty: Option<&Type>) -> Result<T
             }
         }
     }
-    let give_back = lent.iter().map(
-        |(var, at, cd, sl)| quote!(#cd::give_back::<__A>(#var, __cx, &__args[#at..#at + #sl])?;),
-    );
-    let give_back = quote!(#(#give_back)* #(#after_call)*);
+    let give_back = quote!(#(#after_call)*);
     let checks = precheck_tokens(c, target)?;
     let name = format_ident!("{}", c.name);
     let ret = &c.ret;
-    // Inside the shared access: each `&T` argument borrowed, then the call.
-    let shared_body = |params: TokenStream, call: TokenStream| {
-        let gets = shared_args
-            .iter()
-            .map(|(var, t)| quote!(let #var: &#t = #var.get::<__A>(__shared)?;));
-        quote! {
-            #[allow(unused_variables)]
-            |#params| -> ::core::result::Result<_, __A::Trap> {
-                #(#gets)*
-                ::core::result::Result::Ok(#call)
-            }
-        }
-    };
     let call = match target {
         Target::Path(path) if borrowed => {
             let st = recv_ty.as_ref().expect("receiver type");
             let (cd, sl) = (codec(st, d), slots_of(st, d));
             let all = core::iter::once(quote!(__recv)).chain(call_args);
             let args = quote!(&__args[__recv_at..__recv_at + #sl]);
-            let body = shared_body(quote!(__recv, __shared), quote!(#path::#name(#(#all),*)));
             if c.recv == Recv::RefMut {
                 quote! {
-                    #cd::__with_mut::<__A, _>(__cx, #args, __recv_at, &mut __out[..#sl], #body)??
+                    #cd::__with_mut::<__A, _>(__cx, #args, __recv_at, &mut __out[..#sl], |__recv| {
+                        #path::#name(#(#all),*)
+                    })?
                 }
             } else {
                 quote! {
-                    #cd::__with_ref::<__A, _>(__cx, #args, __recv_at, #body)??
+                    #cd::__with_ref::<__A, _>(__cx, #args, __recv_at, |__recv| {
+                        #path::#name(#(#all),*)
+                    })?
                 }
             }
-        }
-        Target::Path(_) | Target::Free if !shared_args.is_empty() => {
-            let recv = match c.recv {
-                Recv::Value => Some(quote!(__recv)),
-                _ => None,
-            };
-            let all = recv.into_iter().chain(call_args);
-            let call = match target {
-                Target::Path(path) => quote!(#path::#name(#(#all),*)),
-                _ => quote!(#name(#(#all),*)),
-            };
-            let body = shared_body(quote!(__shared), call);
-            quote!(__A::with_shared(__cx, #body)??)
         }
         Target::Path(path) => {
             let recv = match c.recv {
                 Recv::None => None,
                 Recv::Value => Some(quote!(__recv)),
+                // A lent receiver derefs to the object.
+                Recv::Ref if !d => Some(quote!(&*__recv)),
                 Recv::Ref => Some(quote!(&__recv)),
                 Recv::RefMut => Some(quote!(&mut __recv)),
             };
@@ -2104,41 +2054,27 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
                             __out[0] = __A::put_handle::<Self>(__cx, self)?;
                             Ok(())
                         }
-                        fn lend<__A: #p::NativeAbi>(
-                            __cx: &mut __A::Cx<'_>,
-                            __slots: &[__A::Slot],
-                            _base: usize,
-                        ) -> ::core::result::Result<Self, __A::Trap> {
-                            __A::take_handle::<Self>(__cx, __slots[0])
-                        }
-                        fn give_back<__A: #p::NativeAbi>(
-                            self,
-                            __cx: &mut __A::Cx<'_>,
-                            __slots: &[__A::Slot],
-                        ) -> ::core::result::Result<(), __A::Trap> {
-                            __A::restore_handle::<Self>(__cx, __slots[0], self)
-                        }
                         fn __with_ref<__A: #p::NativeAbi, __R>(
                             __cx: &mut __A::Cx<'_>,
                             __slots: &[__A::Slot],
                             _base: usize,
-                            __f: impl FnOnce(&Self, &__A::Shared<'_>) -> __R,
+                            __f: impl FnOnce(&Self) -> __R,
                         ) -> ::core::result::Result<__R, __A::Trap> {
                             __A::with_receiver::<Self, __R>(__cx, __slots[0], __f)
                         }
                         fn __lend<__A: #p::NativeAbi>(
-                            _cx: &mut __A::Cx<'_>,
+                            __cx: &mut __A::Cx<'_>,
                             __slots: &[__A::Slot],
                             _base: usize,
-                        ) -> ::core::result::Result<#p::__Lent<Self, __A::Slot>, __A::Trap> {
-                            Ok(#p::__Lent::Handle(__slots[0]))
+                        ) -> ::core::result::Result<#p::__Lent<Self>, __A::Trap> {
+                            __A::share_handle::<Self>(__cx, __slots[0]).map(#p::__Lent::Shared)
                         }
                         fn __with_mut<__A: #p::NativeAbi, __R>(
                             __cx: &mut __A::Cx<'_>,
                             __slots: &[__A::Slot],
                             _base: usize,
                             __out: &mut [__A::Slot],
-                            __f: impl FnOnce(&mut Self, &__A::Shared<'_>) -> __R,
+                            __f: impl FnOnce(&mut Self) -> __R,
                         ) -> ::core::result::Result<__R, __A::Trap> {
                             let __r = __A::with_receiver_mut::<Self, __R>(__cx, __slots[0], __f)?;
                             __out[0] = __slots[0];
@@ -2168,23 +2104,23 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
                             __cx: &mut __A::Cx<'_>,
                             __slots: &[__A::Slot],
                             _base: usize,
-                            __f: impl FnOnce(&Self, &__A::Shared<'_>) -> __R,
+                            __f: impl FnOnce(&Self) -> __R,
                         ) -> ::core::result::Result<__R, __A::Trap> {
                             __A::with_receiver::<Self, __R>(__cx, __slots[0], __f)
                         }
                         fn __lend<__A: #p::NativeAbi>(
-                            _cx: &mut __A::Cx<'_>,
+                            __cx: &mut __A::Cx<'_>,
                             __slots: &[__A::Slot],
                             _base: usize,
-                        ) -> ::core::result::Result<#p::__Lent<Self, __A::Slot>, __A::Trap> {
-                            Ok(#p::__Lent::Handle(__slots[0]))
+                        ) -> ::core::result::Result<#p::__Lent<Self>, __A::Trap> {
+                            __A::share_handle::<Self>(__cx, __slots[0]).map(#p::__Lent::Shared)
                         }
                         fn __with_mut<__A: #p::NativeAbi, __R>(
                             __cx: &mut __A::Cx<'_>,
                             __slots: &[__A::Slot],
                             _base: usize,
                             __out: &mut [__A::Slot],
-                            __f: impl FnOnce(&mut Self, &__A::Shared<'_>) -> __R,
+                            __f: impl FnOnce(&mut Self) -> __R,
                         ) -> ::core::result::Result<__R, __A::Trap> {
                             let __r = __A::with_receiver_mut::<Self, __R>(__cx, __slots[0], __f)?;
                             __out[0] = __slots[0];
@@ -2762,7 +2698,7 @@ fn field_accessors(ident: &Ident, list: &[FieldInfo], getter: TokenStream) -> Re
             quote! {
                 #p::__check_slots::<__A>(1, __args.len())?;
                 #p::__check_slots::<__A>(<#ty as #p::ApiType>::SLOTS, __out.len())?;
-                let __f: #ty = <#ident as #p::ApiValue>::__with_ref::<__A, _>(__cx, __args, 0, |__v, _| {
+                let __f: #ty = <#ident as #p::ApiValue>::__with_ref::<__A, _>(__cx, __args, 0, |__v| {
                     ::core::clone::Clone::clone(&__v.#access)
                 })?;
                 <#ty as #p::ApiValue>::write::<__A>(__f, __cx, __out)
@@ -2774,7 +2710,7 @@ fn field_accessors(ident: &Ident, list: &[FieldInfo], getter: TokenStream) -> Re
                 #p::__check_slots::<__A>(1 + <#ty as #p::ApiType>::SLOTS, __args.len())?;
                 #p::__check_slots::<__A>(1, __out.len())?;
                 let __f: #ty = <#ty as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
-                <#ident as #p::ApiValue>::__with_mut::<__A, _>(__cx, &__args[..1], 0, __out, |__v, _| {
+                <#ident as #p::ApiValue>::__with_mut::<__A, _>(__cx, &__args[..1], 0, __out, |__v| {
                     __v.#access = __f;
                 })
             },

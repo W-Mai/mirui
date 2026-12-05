@@ -8,7 +8,7 @@
 //! unreachable, or when the module unloads. An entry a native call creates
 //! but does not return is freed when the call ends.
 
-use alloc::boxed::Box;
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::any::Any;
 
@@ -25,7 +25,7 @@ pub const MAX_LIVE_HANDLES: usize = 4096;
 struct Entry {
     owner: ModuleId,
     generation: u16,
-    value: Option<Box<dyn Any>>,
+    value: Option<Rc<dyn Any>>,
     /// The value was moved out by a by-value native argument; the entry
     /// stays allocated until it is released.
     moved: bool,
@@ -201,11 +201,12 @@ impl NativeHandles for VmHandles {
     fn get_mut(&mut self, slot: Val) -> Result<&mut dyn Any, Trap> {
         self.entry_mut(slot)?
             .value
-            .as_deref_mut()
+            .as_mut()
+            .and_then(Rc::get_mut)
             .ok_or(Trap::InvalidHandle)
     }
 
-    fn put(&mut self, value: Box<dyn Any>) -> Result<Val, Trap> {
+    fn put(&mut self, value: Rc<dyn Any>) -> Result<Val, Trap> {
         let owner = self.module.ok_or(Trap::InvalidHandle)?;
         if self.live >= MAX_LIVE_HANDLES {
             return Err(Trap::OutOfBounds);
@@ -231,21 +232,24 @@ impl NativeHandles for VmHandles {
         Ok(encode(id, self.entries[id as usize].generation))
     }
 
-    fn take(&mut self, slot: Val) -> Result<Box<dyn Any>, Trap> {
+    fn share(&self, slot: Val) -> Result<Rc<dyn Any>, Trap> {
+        let (id, generation) = decode(slot).ok_or(Trap::InvalidHandle)?;
+        let entry = self.entries.get(id as usize).ok_or(Trap::InvalidHandle)?;
+        if entry.generation != generation || Some(entry.owner) != self.module {
+            return Err(Trap::InvalidHandle);
+        }
+        entry.value.clone().ok_or(Trap::InvalidHandle)
+    }
+
+    fn take(&mut self, slot: Val) -> Result<Rc<dyn Any>, Trap> {
         let entry = self.entry_mut(slot)?;
+        match &entry.value {
+            Some(value) if Rc::strong_count(value) == 1 => {}
+            _ => return Err(Trap::InvalidHandle),
+        }
         let value = entry.value.take().ok_or(Trap::InvalidHandle)?;
         entry.moved = true;
         Ok(value)
-    }
-
-    fn restore(&mut self, slot: Val, value: Box<dyn Any>) -> Result<(), Trap> {
-        let entry = self.entry_mut(slot)?;
-        if !entry.moved {
-            return Err(Trap::InvalidHandle);
-        }
-        entry.value = Some(value);
-        entry.moved = false;
-        Ok(())
     }
 }
 
@@ -254,31 +258,31 @@ mod tests {
     use super::*;
 
     /// A taken value leaves its entry allocated: still counted live and
-    /// freed by the usual release, but unreadable until it is restored.
+    /// freed by the usual release, but unreadable. A shared value is
+    /// neither taken nor changed until the call sharing it lets go.
     #[test]
     fn taken_entries_stay_allocated_until_released() {
         let module = ModuleId(1);
         let mut handles = VmHandles::default();
         let call = handles.begin_call(module);
-        let slot = handles.put(Box::new(7u32)).unwrap();
+        let slot = handles.put(Rc::new(7u32)).unwrap();
         handles.end_call(call, &[slot], true);
         handles.finish_call(call);
 
         let call = handles.begin_call(module);
+        let shared = handles.share(slot).unwrap();
+        assert_eq!(handles.take(slot).err(), Some(Trap::InvalidHandle));
+        assert_eq!(handles.get_mut(slot).err(), Some(Trap::InvalidHandle));
+        assert_eq!(handles.get(slot).unwrap().downcast_ref(), Some(&7u32));
+        drop(shared);
+        assert!(handles.get_mut(slot).is_ok());
+
         let value = handles.take(slot).unwrap();
+        assert_eq!(value.downcast_ref(), Some(&7u32));
         assert_eq!(handles.get(slot).err(), Some(Trap::InvalidHandle));
         assert_eq!(handles.take(slot).err(), Some(Trap::InvalidHandle));
         assert_eq!(handles.live_count(), 1);
         assert!(handles.live_handle(0).is_some());
-        handles.restore(slot, value).unwrap();
-        assert_eq!(handles.get(slot).unwrap().downcast_ref(), Some(&7u32));
-        assert_eq!(
-            handles.restore(slot, Box::new(8u32)).err(),
-            Some(Trap::InvalidHandle),
-            "only a taken entry is restored"
-        );
-
-        drop(handles.take(slot).unwrap());
         assert!(handles.free(module, slot));
         assert_eq!(handles.live_count(), 0);
         handles.finish_call(call);

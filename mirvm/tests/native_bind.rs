@@ -1650,7 +1650,8 @@ fn signal_get_set_through_handles() {
     let r = registry();
     let mut handles = HandleTable::new();
     let signal = mirui::core::reactive::Signal::new(5i32);
-    let slot = mirvm::native::NativeHandles::put(&mut handles, Box::new(signal.clone())).unwrap();
+    let slot =
+        mirvm::native::NativeHandles::put(&mut handles, std::rc::Rc::new(signal.clone())).unwrap();
     let set = r
         .find_callable("mirui", &mut |c| {
             matches!(c, CallableRef::Method { owner, item }
@@ -2141,7 +2142,7 @@ fn builtin_opaque_prop_values_apply_like_native() {
     let native = mirui::ui::widgets::builtin::spawn_text(&mut world, parent);
     let style = ParagraphStyle::label_end().with_wrap(TextWrap::NoWrap);
     let mut handles = HandleTable::new();
-    let handle = handles.put(Box::new(style.clone())).unwrap();
+    let handle = handles.put(std::rc::Rc::new(style.clone())).unwrap();
     let p = r.find_prop("mirui", "Text", "paragraph").unwrap();
     assert!(p.item.responsive);
     r.call(
@@ -2686,7 +2687,7 @@ fn exported_models_and_composes_share_the_export_annotations() {
         .finish();
     let mut handles = HandleTable::new();
     let handle =
-        mirvm::native::NativeHandles::put(&mut handles, Box::new(counter.clone())).unwrap();
+        mirvm::native::NativeHandles::put(&mut handles, std::rc::Rc::new(counter.clone())).unwrap();
     let method = |name: &str| {
         let entry = r
             .find_callable(
@@ -2921,8 +2922,8 @@ fn closure_arguments_call_back_like_native_closures() {
     let signal = Signal::new(21i32);
     let native = signal.with(|x| x * 2);
     let mut vm = Closures::default();
-    let slot =
-        mirvm::native::NativeHandles::put(&mut vm.handles, Box::new(signal.clone())).unwrap();
+    let slot = mirvm::native::NativeHandles::put(&mut vm.handles, std::rc::Rc::new(signal.clone()))
+        .unwrap();
     let [f, env] = callable(2);
     let mut out = [Val::UNIT];
     {
@@ -3547,7 +3548,7 @@ fn construction_callables_run_like_native() {
     let classes = cx
         .handles()
         .unwrap()
-        .put(Box::new(ClassList::from(String::from("card"))))
+        .put(std::rc::Rc::new(ClassList::from(String::from("card"))))
         .unwrap();
     let mut base = vec![Val::UNIT; <StyleDefaults as mirui::api::ApiType>::SLOTS];
     defaults.write::<VmAbi>(&mut cx, &mut base).unwrap();
@@ -3559,14 +3560,23 @@ fn construction_callables_run_like_native() {
     );
     let mut dynamic_applied = Vec::new();
     for (i, (path, preset)) in [
-        ("ui::style::apply_preset_common", Box::new(common) as Box<_>),
-        ("ui::style::apply_preset_text", Box::new(text) as Box<_>),
-        ("ui::style::apply_preset_button", Box::new(button) as Box<_>),
+        (
+            "ui::style::apply_preset_common",
+            std::rc::Rc::new(common) as std::rc::Rc<_>,
+        ),
+        (
+            "ui::style::apply_preset_text",
+            std::rc::Rc::new(text) as std::rc::Rc<_>,
+        ),
+        (
+            "ui::style::apply_preset_button",
+            std::rc::Rc::new(button) as std::rc::Rc<_>,
+        ),
     ]
     .into_iter()
     .enumerate()
     {
-        let preset: Box<dyn core::any::Any> = preset;
+        let preset: std::rc::Rc<dyn core::any::Any> = preset;
         let handle = cx.handles().unwrap().put(preset).unwrap();
         let out = run(&mut cx, path, [&[e[i], handle][..], &bits].concat(), 2);
         dynamic_applied.push(u64::from(out[0].data) | (u64::from(out[1].data) << 32));
@@ -3635,15 +3645,14 @@ fn receivers_borrow_in_place() {
     let mut handles = HandleTable::new();
     let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
     let handle = VmAbi::put_handle(&mut cx, Style::default()).unwrap();
-    VmAbi::with_receiver_mut::<Style, _>(&mut cx, handle, |s, _| s.border_width = Fixed::ONE)
-        .unwrap();
+    VmAbi::with_receiver_mut::<Style, _>(&mut cx, handle, |s| s.border_width = Fixed::ONE).unwrap();
     let row = Val::from_entity(e);
-    VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s, _| s.clip_children = true).unwrap();
-    let width = VmAbi::with_receiver::<Style, _>(&mut cx, handle, |s, _| s.border_width).unwrap();
+    VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s| s.clip_children = true).unwrap();
+    let width = VmAbi::with_receiver::<Style, _>(&mut cx, handle, |s| s.border_width).unwrap();
     assert_eq!(width, Fixed::ONE);
-    assert!(VmAbi::with_receiver::<Style, _>(&mut cx, row, |s, _| s.clip_children).unwrap());
+    assert!(VmAbi::with_receiver::<Style, _>(&mut cx, row, |s| s.clip_children).unwrap());
     assert_eq!(
-        VmAbi::with_receiver::<Style, _>(&mut cx, Val::from_entity(bare), |_, _| ()),
+        VmAbi::with_receiver::<Style, _>(&mut cx, Val::from_entity(bare), |_| ()),
         Err(Trap::MissingComponent)
     );
     drop(cx);
@@ -3653,9 +3662,9 @@ fn receivers_borrow_in_place() {
 
     // A row receiver changes the World only with write access to it.
     let mut cx = NativeCx::new(&mut app.world, Caps::READ_WORLD).with_handles(&mut handles);
-    assert!(VmAbi::with_receiver::<Style, _>(&mut cx, row, |s, _| s.clip_children).unwrap());
+    assert!(VmAbi::with_receiver::<Style, _>(&mut cx, row, |s| s.clip_children).unwrap());
     assert!(
-        VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s, _| s.clip_children = false).is_err()
+        VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s| s.clip_children = false).is_err()
     );
 }
 

@@ -1,3 +1,4 @@
+use alloc::rc::Rc;
 use core::any::Any;
 
 use mirui_schema::api::TyRef;
@@ -86,39 +87,20 @@ pub trait NativeAbi: Sized + 'static {
     ) -> Result<T, Self::Trap>;
     /// Store a native object and return its opaque handle slot.
     fn put_handle<T: 'static>(cx: &mut Self::Cx<'_>, value: T) -> Result<Self::Slot, Self::Trap>;
-    /// Shared access to the opaque objects one native call borrows, while
-    /// its receiver is borrowed too: handed to the call by
-    /// [`Self::with_shared`] and the `with_receiver` methods.
-    type Shared<'c>;
-    /// The object of type `T` an opaque handle slot names, borrowed
-    /// through `shared`: a `&T` argument that is read where it lives, so
-    /// that two shared borrows of one object (`a.m(&a)`) both succeed.
-    fn shared<'s, T: 'static>(
-        shared: &'s Self::Shared<'_>,
-        slot: Self::Slot,
-    ) -> Result<&'s T, Self::Trap>;
-    /// Run `f` with shared access to the opaque objects of the call.
-    fn with_shared<R>(
-        cx: &mut Self::Cx<'_>,
-        f: impl FnOnce(&Self::Shared<'_>) -> R,
-    ) -> Result<R, Self::Trap>;
     /// Run `f` on a method receiver of an opaque type where it lives,
     /// without copying it: the object an opaque handle slot names, or, for
     /// an entity slot (a query row), the component `T` on that entity.
-    /// `f` also gets shared access to the call's other opaque arguments.
     fn with_receiver<T: 'static, R>(
         cx: &mut Self::Cx<'_>,
         slot: Self::Slot,
-        f: impl FnOnce(&T, &Self::Shared<'_>) -> R,
+        f: impl FnOnce(&T) -> R,
     ) -> Result<R, Self::Trap>;
     /// [`Self::with_receiver`] for a `&mut self` method: the change lands
-    /// in the handle or the component itself. A shared argument naming the
-    /// receiver's own handle traps; typed code rejects that alias at
-    /// compile time, as Rust does.
+    /// in the handle or the component itself.
     fn with_receiver_mut<T: 'static, R>(
         cx: &mut Self::Cx<'_>,
         slot: Self::Slot,
-        f: impl FnOnce(&mut T, &Self::Shared<'_>) -> R,
+        f: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Self::Trap>;
     /// Read slot `extra` past `reference`, the reference slot of a `&[T]`
     /// argument (its elements' slots in order).
@@ -136,14 +118,17 @@ pub trait NativeAbi: Sized + 'static {
     ) -> Result<(), Self::Trap>;
     /// Move the native object out of an opaque handle slot: a by-value
     /// argument of an `opaque(owned)` type. The handle stays allocated,
-    /// empty, until it is released; using it again traps.
+    /// empty, until it is released; using it again traps, and so does
+    /// moving an object a running call still borrows.
     fn take_handle<T: 'static>(cx: &mut Self::Cx<'_>, slot: Self::Slot) -> Result<T, Self::Trap>;
-    /// Put an object lent by [`Self::take_handle`] back into its slot.
-    fn restore_handle<T: 'static>(
+    /// Share the native object an opaque handle slot names: a `&T`
+    /// argument, borrowed for the call. The object stays in its handle, so
+    /// other shared borrows of it (`a.m(&a)`, a closure argument reading
+    /// it) succeed while an exclusive one traps, as Rust's borrows allow.
+    fn share_handle<T: 'static>(
         cx: &mut Self::Cx<'_>,
         slot: Self::Slot,
-        value: T,
-    ) -> Result<(), Self::Trap>;
+    ) -> Result<Rc<T>, Self::Trap>;
 
     fn world<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c World, Self::Trap>;
     fn world_mut<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c mut World, Self::Trap>;
@@ -195,56 +180,33 @@ pub trait ApiValue: ApiType + Sized {
     /// Encode into exactly [`ApiType::SLOTS`] slots.
     fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap>;
 
-    /// Decode a value a `&T` argument or `&self` receiver borrows, to be
-    /// handed back with [`Self::give_back`] after the call. Values decode a
-    /// copy; an `opaque(owned)` object is moved out of its handle and back.
-    #[inline]
-    fn lend<A: NativeAbi>(
-        cx: &mut A::Cx<'_>,
-        slots: &[A::Slot],
-        base: usize,
-    ) -> Result<Self, A::Trap> {
-        Self::read::<A>(cx, slots, base)
-    }
-
-    /// Return a value decoded by [`Self::lend`] to the slots it came from.
-    #[inline]
-    fn give_back<A: NativeAbi>(
-        self,
-        _cx: &mut A::Cx<'_>,
-        _slots: &[A::Slot],
-    ) -> Result<(), A::Trap> {
-        Ok(())
-    }
-
-    /// Decode a `&T` argument of a call that borrows its opaque objects
-    /// where they live: a value decodes a copy, an opaque object keeps its
-    /// handle slot, read through [`NativeAbi::shared`] during the call.
+    /// Decode a `&T` argument or a `&self` receiver the call borrows:
+    /// values decode a copy, an opaque object is shared where it lives
+    /// ([`NativeAbi::share_handle`]).
     #[doc(hidden)]
     #[inline]
     fn __lend<A: NativeAbi>(
         cx: &mut A::Cx<'_>,
         slots: &[A::Slot],
         base: usize,
-    ) -> Result<Lent<Self, A::Slot>, A::Trap> {
+    ) -> Result<Lent<Self>, A::Trap> {
         Self::read::<A>(cx, slots, base).map(Lent::Value)
     }
 
     /// Run `f` on the receiver of a `&self` method or a field getter.
     /// Values decode a copy; an opaque object is borrowed where it lives
     /// ([`NativeAbi::with_receiver`]): in its handle, or on the entity of
-    /// a query row slot. `f` also gets shared access to the call's
-    /// [`Lent`] arguments.
+    /// a query row slot.
     #[doc(hidden)]
     #[inline]
     fn __with_ref<A: NativeAbi, R>(
         cx: &mut A::Cx<'_>,
         slots: &[A::Slot],
         base: usize,
-        f: impl FnOnce(&Self, &A::Shared<'_>) -> R,
+        f: impl FnOnce(&Self) -> R,
     ) -> Result<R, A::Trap> {
         let value = Self::read::<A>(cx, slots, base)?;
-        A::with_shared(cx, |shared| f(&value, shared))
+        Ok(f(&value))
     }
 
     /// Run `f` on the receiver of a `&mut self` method or a field setter
@@ -257,33 +219,31 @@ pub trait ApiValue: ApiType + Sized {
         slots: &[A::Slot],
         base: usize,
         out: &mut [A::Slot],
-        f: impl FnOnce(&mut Self, &A::Shared<'_>) -> R,
+        f: impl FnOnce(&mut Self) -> R,
     ) -> Result<R, A::Trap> {
         let mut value = Self::read::<A>(cx, slots, base)?;
-        let result = A::with_shared(cx, |shared| f(&mut value, shared))?;
+        let result = f(&mut value);
         value.write::<A>(cx, out)?;
         Ok(result)
     }
 }
 
-/// A `&T` argument decoded by [`ApiValue::__lend`]: a value's copy, or the
-/// handle slot of an opaque object borrowed during the call.
+/// A `&T` argument decoded by [`ApiValue::__lend`]: a value's copy, or an
+/// opaque object shared with its handle for the call.
 #[doc(hidden)]
-pub enum Lent<T, S> {
+pub enum Lent<T> {
     Value(T),
-    Handle(S),
+    Shared(Rc<T>),
 }
 
-impl<T: 'static, S: Copy> Lent<T, S> {
-    /// The borrowed argument, through the call's shared access.
+impl<T> core::ops::Deref for Lent<T> {
+    type Target = T;
+
     #[inline]
-    pub fn get<'s, A: NativeAbi<Slot = S>>(
-        &'s self,
-        shared: &'s A::Shared<'_>,
-    ) -> Result<&'s T, A::Trap> {
+    fn deref(&self) -> &T {
         match self {
-            Self::Value(value) => Ok(value),
-            Self::Handle(slot) => A::shared::<T>(shared, *slot),
+            Self::Value(value) => value,
+            Self::Shared(shared) => shared,
         }
     }
 }

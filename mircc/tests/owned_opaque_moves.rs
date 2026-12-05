@@ -9,7 +9,7 @@ use std::rc::Rc;
 use mircc::new_pipeline::{self, Input};
 use mirui::api::NativeApi;
 use mirui::app::App;
-use mirvm::format::ModuleBuilder;
+use mirvm::format::{CapabilityMask, ModuleBuilder};
 use mirvm::runtime::{FnId, VmRuntime};
 use mirvm::val::Val;
 
@@ -37,6 +37,23 @@ mod ext_own {
 
         pub fn id(&self) -> u32 {
             self.id
+        }
+
+        /// Takes the World as well, so its thunk needs the context.
+        pub fn stamp(&self, world: &mirui::ecs::World, other: &Ticket) -> u32 {
+            let _ = world;
+            self.id * 10 + other.id
+        }
+
+        /// Calls back into the module.
+        pub fn visit(&self, f: impl FnOnce(u32) -> u32) -> u32 {
+            f(self.id)
+        }
+
+        /// Checks its argument first.
+        #[native(check = "other.id > 0", trap = OutOfBounds)]
+        pub fn ratio(&self, other: &Ticket) -> u32 {
+            self.id / other.id
         }
     }
 
@@ -82,7 +99,11 @@ fn run_probe(text: &str) -> i32 {
         .iter()
         .position(|f| f.name == "probe" || f.name.ends_with("::probe"))
         .expect("probe");
-    let mut builder = ModuleBuilder::new().with_module_name("owned");
+    // The World read `Ticket::stamp` needs, as the compiler grants it to a
+    // module importing a callable that reads the World.
+    let mut builder = ModuleBuilder::new()
+        .with_module_name("owned")
+        .with_capabilities(CapabilityMask::HOST_READ);
     module.emit_into(&mut builder, 0).unwrap();
     let mut app = App::headless(16, 16);
     app.world
@@ -190,6 +211,33 @@ fn shared_borrows_of_one_ticket_run_like_native() {
         }
     "#;
     assert_eq!(run_probe(source), native());
+}
+
+/// The calls whose thunks need the context itself (a World parameter, a
+/// closure argument) or check their arguments first alias shared borrows
+/// as in Rust too.
+#[test]
+fn shared_borrows_beside_the_world_closures_and_checks_run_like_native() {
+    fn native(world: &mirui::ecs::World) -> i32 {
+        let t = Ticket::new(7);
+        let stamped = t.stamp(world, &t);
+        let visited = t.visit(|x| x + t.id());
+        let ratio = t.ratio(&t);
+        (stamped + visited * 100 + ratio * 10000) as i32
+    }
+    let source = r#"
+        use ext_own::Ticket;
+
+        fn probe() -> i32 {
+            let t = Ticket::new(7);
+            let stamped = t.stamp(&t);
+            let visited = t.visit(|x| x + t.id());
+            let ratio = t.ratio(&t);
+            (stamped + visited * 100 + ratio * 10000) as i32
+        }
+    "#;
+    let app = App::headless(16, 16);
+    assert_eq!(run_probe(source), native(&app.world));
 }
 
 /// `t.absorb(&t)` borrows `t` mutably and shared at once, which rustc
