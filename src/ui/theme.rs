@@ -157,12 +157,14 @@ impl ThemedColor {
     }
 }
 
+#[mirui::native]
 impl From<Color> for ThemedColor {
     fn from(c: Color) -> Self {
         Self::Raw(c)
     }
 }
 
+#[mirui::native]
 impl From<ColorToken> for ThemedColor {
     fn from(t: ColorToken) -> Self {
         Self::Token(t)
@@ -214,6 +216,7 @@ impl AsRef<str> for ThemeId {
     }
 }
 
+#[mirui::native]
 impl PartialEq<str> for ThemeId {
     fn eq(&self, other: &str) -> bool {
         self.as_str() == other
@@ -232,18 +235,21 @@ impl From<&'static str> for ThemeId {
     }
 }
 
+#[mirui::native]
 impl From<String> for ThemeId {
     fn from(value: String) -> Self {
         Self(Cow::Owned(value))
     }
 }
 
+#[mirui::native]
 impl From<Cow<'static, str>> for ThemeId {
     fn from(value: Cow<'static, str>) -> Self {
         Self(value)
     }
 }
 
+#[mirui::native]
 impl From<&ThemeId> for ThemeId {
     fn from(value: &ThemeId) -> Self {
         value.clone()
@@ -585,18 +591,21 @@ pub enum ThemeSource {
     Id(ThemeId),
 }
 
+#[mirui::native]
 impl From<Theme> for ThemeSource {
     fn from(theme: Theme) -> Self {
         Self::Theme(theme)
     }
 }
 
+#[mirui::native]
 impl From<ThemeId> for ThemeSource {
     fn from(id: ThemeId) -> Self {
         Self::Id(id)
     }
 }
 
+#[mirui::native]
 impl From<&ThemeId> for ThemeSource {
     fn from(id: &ThemeId) -> Self {
         Self::Id(id.clone())
@@ -609,12 +618,14 @@ impl From<&'static str> for ThemeSource {
     }
 }
 
+#[mirui::native]
 impl From<String> for ThemeSource {
     fn from(id: String) -> Self {
         Self::Id(id.into())
     }
 }
 
+#[mirui::native]
 impl From<Cow<'static, str>> for ThemeSource {
     fn from(id: Cow<'static, str>) -> Self {
         Self::Id(id.into())

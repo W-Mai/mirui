@@ -23,6 +23,7 @@ pub enum ImageSource {
     Handle(Handle<Texture<'static>>),
 }
 
+#[mirui::native]
 impl PartialEq for ImageSource {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -63,12 +64,14 @@ impl From<Texture<'static>> for ImageSource {
     }
 }
 
+#[mirui::native]
 impl Default for ImageSource {
     fn default() -> Self {
         Self::Texture(Cow::Borrowed(""))
     }
 }
 
+#[mirui::native]
 impl From<Cow<'static, str>> for ImageSource {
     fn from(value: Cow<'static, str>) -> Self {
         Self::Texture(value)
@@ -81,12 +84,14 @@ impl From<&'static str> for ImageSource {
     }
 }
 
+#[mirui::native]
 impl From<alloc::string::String> for ImageSource {
     fn from(value: alloc::string::String) -> Self {
         Self::Texture(Cow::Owned(value))
     }
 }
 
+#[mirui::native]
 impl From<Path> for ImageSource {
     fn from(value: Path) -> Self {
         Self::Vector(value)

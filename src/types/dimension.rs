@@ -58,6 +58,7 @@ impl Dimension {
     }
 }
 
+#[mirui::native]
 impl From<i32> for Dimension {
     #[inline]
     fn from(v: i32) -> Self {
@@ -65,6 +66,7 @@ impl From<i32> for Dimension {
     }
 }
 
+#[mirui::native]
 impl From<u16> for Dimension {
     #[inline]
     fn from(v: u16) -> Self {
@@ -72,6 +74,7 @@ impl From<u16> for Dimension {
     }
 }
 
+#[mirui::native]
 impl From<Fixed> for Dimension {
     #[inline]
     fn from(v: Fixed) -> Self {
@@ -79,6 +82,7 @@ impl From<Fixed> for Dimension {
     }
 }
 
+#[mirui::native]
 impl core::ops::Add for Dimension {
     type Output = Self;
     /// Px + Px = Px, Percent + Percent = Percent, otherwise panics.
@@ -92,6 +96,7 @@ impl core::ops::Add for Dimension {
     }
 }
 
+#[mirui::native]
 impl core::ops::Sub for Dimension {
     type Output = Self;
     #[inline]
@@ -104,6 +109,7 @@ impl core::ops::Sub for Dimension {
     }
 }
 
+#[mirui::native]
 impl core::ops::Mul<Fixed> for Dimension {
     type Output = Self;
     #[inline]
@@ -116,9 +122,11 @@ impl core::ops::Mul<Fixed> for Dimension {
     }
 }
 
+#[mirui::native]
 impl core::ops::Div<Fixed> for Dimension {
     type Output = Self;
     #[inline]
+    #[native(check = "rhs != Fixed::ZERO", trap = DivideByZero)]
     fn div(self, rhs: Fixed) -> Self {
         match self {
             Self::Px(v) => Self::Px(v / rhs),

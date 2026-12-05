@@ -40,6 +40,7 @@ impl TransformOrigin {
     }
 }
 
+#[mirui::native]
 impl Default for TransformOrigin {
     fn default() -> Self {
         Self::CENTRE

@@ -38,6 +38,7 @@ impl ClassList {
     }
 }
 
+#[mirui::native]
 impl PartialEq for ClassList {
     fn eq(&self, other: &Self) -> bool {
         self.len() == other.len() && self.iter().eq(other.iter())
@@ -76,12 +77,14 @@ impl From<&'static str> for ClassList {
     }
 }
 
+#[mirui::native]
 impl From<String> for ClassList {
     fn from(name: String) -> Self {
         [name].into()
     }
 }
 
+#[mirui::native]
 impl From<Cow<'static, str>> for ClassList {
     fn from(name: Cow<'static, str>) -> Self {
         [name].into()

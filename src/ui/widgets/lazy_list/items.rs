@@ -115,12 +115,14 @@ impl core::fmt::Display for SourceError {
     }
 }
 
+#[mirui::native]
 impl Default for ListItems {
     fn default() -> Self {
         0_u32.into()
     }
 }
 
+#[mirui::native]
 impl From<u32> for ListItems {
     fn from(count: u32) -> Self {
         Self(Source::Count(count))
@@ -139,6 +141,7 @@ impl<K: Ord + 'static, M: Model> From<ModelMapHandle<K, M>> for ListItems {
     }
 }
 
+#[mirui::native]
 impl PartialEq for ListItems {
     fn eq(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {

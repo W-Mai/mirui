@@ -173,12 +173,14 @@ impl FontSize {
     }
 }
 
+#[mirui::native]
 impl From<u16> for FontSize {
     fn from(size: u16) -> Self {
         Self::pixels(size)
     }
 }
 
+#[mirui::native]
 impl From<i32> for FontSize {
     fn from(size: i32) -> Self {
         Self::pixels(size.clamp(1, i32::from(u16::MAX)) as u16)

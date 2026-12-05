@@ -329,12 +329,14 @@ impl Transition {
     }
 }
 
+#[mirui::native]
 impl From<TweenConfig> for Transition {
     fn from(config: TweenConfig) -> Self {
         Self::Tween(config)
     }
 }
 
+#[mirui::native]
 impl From<SpringConfig> for Transition {
     fn from(config: SpringConfig) -> Self {
         Self::Spring(config)

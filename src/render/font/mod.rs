@@ -1106,6 +1106,7 @@ impl FontStack {
     }
 }
 
+#[mirui::native]
 impl Default for FontStack {
     fn default() -> Self {
         Self::new(FontToken::Default)

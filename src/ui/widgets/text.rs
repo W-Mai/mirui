@@ -168,6 +168,7 @@ pub struct ParagraphStyle {
     pub features: FontFeatures,
 }
 
+#[mirui::native]
 impl Default for ParagraphStyle {
     fn default() -> Self {
         Self::new()

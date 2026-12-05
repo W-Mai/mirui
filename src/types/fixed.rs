@@ -436,6 +436,7 @@ impl Div<i32> for Fixed {
     }
 }
 
+#[mirui::native]
 impl From<i32> for Fixed {
     #[inline]
     fn from(v: i32) -> Self {
@@ -443,6 +444,7 @@ impl From<i32> for Fixed {
     }
 }
 
+#[mirui::native]
 impl From<u16> for Fixed {
     #[inline]
     fn from(v: u16) -> Self {
@@ -450,6 +452,7 @@ impl From<u16> for Fixed {
     }
 }
 
+#[mirui::native]
 impl From<u32> for Fixed {
     #[inline]
     fn from(v: u32) -> Self {
@@ -457,6 +460,7 @@ impl From<u32> for Fixed {
     }
 }
 
+#[mirui::native]
 impl From<f32> for Fixed {
     #[inline]
     fn from(v: f32) -> Self {
@@ -464,6 +468,7 @@ impl From<f32> for Fixed {
     }
 }
 
+#[mirui::native]
 impl PartialEq<i32> for Fixed {
     #[inline]
     fn eq(&self, other: &i32) -> bool {
@@ -471,6 +476,7 @@ impl PartialEq<i32> for Fixed {
     }
 }
 
+#[mirui::native]
 impl PartialEq<Fixed> for i32 {
     #[inline]
     fn eq(&self, other: &Fixed) -> bool {
@@ -478,6 +484,7 @@ impl PartialEq<Fixed> for i32 {
     }
 }
 
+#[mirui::native]
 impl PartialOrd<i32> for Fixed {
     #[inline]
     fn partial_cmp(&self, other: &i32) -> Option<core::cmp::Ordering> {
@@ -485,6 +492,7 @@ impl PartialOrd<i32> for Fixed {
     }
 }
 
+#[mirui::native]
 impl PartialOrd<Fixed> for i32 {
     #[inline]
     fn partial_cmp(&self, other: &Fixed) -> Option<core::cmp::Ordering> {

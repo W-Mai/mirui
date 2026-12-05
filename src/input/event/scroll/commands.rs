@@ -20,17 +20,20 @@ pub enum ScrollTarget {
     Item { list: Entity, id: ModelItemId },
 }
 
+#[mirui::native]
 impl From<(Entity, u32)> for ScrollTarget {
     fn from((list, index): (Entity, u32)) -> Self {
         Self::Index { list, index }
     }
 }
+#[mirui::native]
 impl From<(Entity, ModelItemId)> for ScrollTarget {
     fn from((list, id): (Entity, ModelItemId)) -> Self {
         Self::Item { list, id }
     }
 }
 
+#[mirui::native]
 impl From<Entity> for ScrollTarget {
     fn from(entity: Entity) -> Self {
         Self::Node(entity)
@@ -47,22 +50,26 @@ pub enum ScrollPosition {
     Item(ModelItemId),
 }
 
+#[mirui::native]
 impl From<u32> for ScrollPosition {
     fn from(index: u32) -> Self {
         Self::Index(index)
     }
 }
+#[mirui::native]
 impl From<ModelItemId> for ScrollPosition {
     fn from(id: ModelItemId) -> Self {
         Self::Item(id)
     }
 }
 
+#[mirui::native]
 impl From<Entity> for ScrollPosition {
     fn from(entity: Entity) -> Self {
         Self::Node(entity)
     }
 }
+#[mirui::native]
 impl From<ScrollOffset> for ScrollPosition {
     fn from(offset: ScrollOffset) -> Self {
         Self::Offset(offset)

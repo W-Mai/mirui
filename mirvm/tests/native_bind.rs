@@ -991,9 +991,19 @@ fn refmut_calls_on_a_component_write_back_like_native_mutation() {
 fn derived_trait_methods_call_the_native_impls() {
     let r = registry();
     let (a, b) = (Fixed::from_int(3), Fixed::HALF);
+    use mirui::api::{ApiType, TyRef};
+    const FIXED: TyRef = <Fixed as ApiType>::TY;
+    // `Fixed` also compares with `i32`; pick the `Self` overloads.
     let fx = |name: &str, args: &[Fixed]| {
+        let index = match name {
+            "eq" | "ne" => impl_fn(&r, FIXED, "PartialEq", name, Some(TyRef::Ref(&FIXED))),
+            "lt" | "le" | "gt" | "ge" => {
+                impl_fn(&r, FIXED, "PartialOrd", name, Some(TyRef::Ref(&FIXED)))
+            }
+            _ => method(&r, "mirui", "Fixed", name),
+        };
         let args: Vec<Val> = args.iter().map(|v| Val::fixed(*v)).collect();
-        call(&r, method(&r, "mirui", "Fixed", name), &args, 1)[0]
+        call(&r, index, &args, 1)[0]
     };
     assert_eq!(fx("max", &[a, b]).as_fixed().unwrap(), a.max(b));
     assert_eq!(fx("min", &[a, b]).as_fixed().unwrap(), a.min(b));
@@ -1063,6 +1073,146 @@ fn trait_method(r: &NativeRegistry, ns: &str, ty: &str, trait_name: &str, name: 
         })
         .unwrap_or_else(|| panic!("<{ty} as {trait_name}>::{name}"));
     link(r, ns, id)
+}
+
+/// `<self_ty as trait_name>::name` whose first non-receiver parameter has
+/// type `param` (or that has none, for `None`).
+fn impl_fn(
+    r: &NativeRegistry,
+    self_ty: mirui::api::TyRef,
+    trait_name: &str,
+    name: &str,
+    param: Option<mirui::api::TyRef>,
+) -> u32 {
+    let d = r
+        .descriptions()
+        .iter()
+        .find(|d| d.namespace == "mirui")
+        .unwrap();
+    let id = d
+        .callables()
+        .find_map(|(id, c)| match c {
+            CallableRef::Method { owner, item }
+                if item.name == name
+                    && owner.trait_name == Some(trait_name)
+                    && owner.self_ty == self_ty
+                    && item.params.first().map(|p| p.ty) == param =>
+            {
+                Some(id)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("<{self_ty:?} as {trait_name}>::{name}({param:?})"));
+    link(r, "mirui", id)
+}
+
+#[test]
+fn trait_impls_between_described_types_call_the_native_impls() {
+    use mirui::api::{ApiType, TyRef};
+    use mirui::input::event::scroll::ScrollTarget;
+    use mirui::types::Dimension;
+    use mirui::ui::theme::ThemeId;
+    let r = registry();
+    let fixed = <Fixed as ApiType>::TY;
+    let dim = <Dimension as ApiType>::TY;
+
+    // Fixed::from(7), Fixed::from(3u16) and the comparisons with i32 both ways.
+    let from_i32 = impl_fn(&r, fixed, "From", "from", Some(TyRef::I32));
+    assert_eq!(
+        call(&r, from_i32, &[Val::i32(7)], 1)[0].as_fixed().unwrap(),
+        Fixed::from(7)
+    );
+    let from_u16 = impl_fn(&r, fixed, "From", "from", Some(TyRef::U16));
+    assert_eq!(
+        call(&r, from_u16, &[Val::u32(3)], 1)[0].as_fixed().unwrap(),
+        Fixed::from(3u16)
+    );
+    let half = Fixed::HALF;
+    let lt = impl_fn(&r, fixed, "PartialOrd", "lt", Some(TyRef::Ref(&TyRef::I32)));
+    assert_eq!(
+        call(&r, lt, &[Val::fixed(half), Val::i32(1)], 1)[0]
+            .as_bool()
+            .unwrap(),
+        half < 1
+    );
+    const FIXED: TyRef = <Fixed as ApiType>::TY;
+    let ge = impl_fn(&r, TyRef::I32, "PartialOrd", "ge", Some(TyRef::Ref(&FIXED)));
+    assert_eq!(
+        call(&r, ge, &[Val::i32(1), Val::fixed(half)], 1)[0]
+            .as_bool()
+            .unwrap(),
+        1 >= half
+    );
+    let eq = impl_fn(&r, fixed, "PartialEq", "eq", Some(TyRef::Ref(&TyRef::I32)));
+    assert!(
+        call(&r, eq, &[Val::fixed(Fixed::from_int(2)), Val::i32(2)], 1)[0]
+            .as_bool()
+            .unwrap()
+    );
+
+    // Dimension arithmetic: px(10) * 1.5 and / 0 trapping like a checked divide.
+    let slots = <Dimension as ApiType>::SLOTS;
+    let mut handles = HandleTable::new();
+    let mut cx = NativeCx::pure().with_handles(&mut handles);
+    let mut px = vec![Val::UNIT; slots];
+    mirui::api::ApiValue::write::<mirvm::native::VmAbi>(Dimension::px(10), &mut cx, &mut px)
+        .unwrap();
+    let mul = impl_fn(&r, dim, "Mul", "mul", Some(fixed));
+    let mut out = vec![Val::UNIT; slots];
+    let args = [px.clone(), vec![Val::fixed(Fixed::from_f32(1.5))]].concat();
+    r.call(mul, &mut cx, &args, &mut out).unwrap();
+    let got: Dimension =
+        mirui::api::ApiValue::read::<mirvm::native::VmAbi>(&mut cx, &out, 0).unwrap();
+    assert_eq!(got, Dimension::px(10) * Fixed::from_f32(1.5));
+    let div = impl_fn(&r, dim, "Div", "div", Some(fixed));
+    let args = [px, vec![Val::fixed(Fixed::ZERO)]].concat();
+    assert!(r.call(div, &mut cx, &args, &mut out).is_err());
+
+    // ScrollTarget::from((entity, 3)) and ThemeId == "dark".
+    let mut world = World::new();
+    let e = world.spawn_empty();
+    let target = <ScrollTarget as ApiType>::TY;
+    let tuple = <(mirui::ecs::Entity, u32) as ApiType>::TY;
+    let from_tuple = impl_fn(&r, target, "From", "from", Some(tuple));
+    let mut out = vec![Val::UNIT; <ScrollTarget as ApiType>::SLOTS];
+    r.call(
+        from_tuple,
+        &mut cx,
+        &[Val::from_entity(e), Val::u32(3)],
+        &mut out,
+    )
+    .unwrap();
+    let mut native = vec![Val::UNIT; out.len()];
+    mirui::api::ApiValue::write::<mirvm::native::VmAbi>(
+        ScrollTarget::from((e, 3u32)),
+        &mut cx,
+        &mut native,
+    )
+    .unwrap();
+    assert_eq!(out, native);
+
+    let mut strings = Strings::default();
+    let dark = strings.alloc("dark").unwrap();
+    let mut cx = NativeCx::pure()
+        .with_handles(&mut handles)
+        .with_strings(&mut strings);
+    let mut id = [Val::UNIT];
+    mirui::api::ApiValue::write::<mirvm::native::VmAbi>(
+        ThemeId::from_owned("dark"),
+        &mut cx,
+        &mut id,
+    )
+    .unwrap();
+    let eq = impl_fn(
+        &r,
+        <ThemeId as ApiType>::TY,
+        "PartialEq",
+        "eq",
+        Some(TyRef::Str),
+    );
+    let mut out = [Val::UNIT];
+    r.call(eq, &mut cx, &[id[0], dark], &mut out).unwrap();
+    assert!(out[0].as_bool().unwrap());
 }
 
 #[test]

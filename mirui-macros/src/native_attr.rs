@@ -1283,14 +1283,21 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
     let accessor = args.commands.as_ref().map(|a| format_ident!("{}", a));
     let trait_path: Option<Path> = item.trait_.as_ref().map(|(_, path, _)| path.clone());
     let marker_name = args.name.clone().unwrap_or_else(|| match &trait_path {
-        Some(tp) => format!(
-            "{}_for_{}",
-            tp.segments
-                .last()
-                .map(|s| s.ident.to_string())
-                .unwrap_or_default(),
-            self_ident
-        ),
+        Some(tp) => {
+            let last = tp.segments.last();
+            let mut name = last.map(|s| s.ident.to_string()).unwrap_or_default();
+            // `From<i32> for Fixed` is `From_i32_for_Fixed`, apart from
+            // `From<u16> for Fixed`.
+            if let Some(syn::PathArguments::AngleBracketed(a)) = last.map(|s| &s.arguments) {
+                for arg in &a.args {
+                    if let syn::GenericArgument::Type(t) = arg {
+                        name.push('_');
+                        name.push_str(&type_slug(t));
+                    }
+                }
+            }
+            format!("{name}_for_{self_ident}")
+        }
         None => self_ident.to_string(),
     });
     let section = if is_commands {
@@ -1306,6 +1313,17 @@ fn expand_impl(args: Args, mut item: ItemImpl) -> Result<TokenStream> {
         .and_then(|tp| tp.segments.last())
         .map(|s| s.ident.to_string())
         .filter(|n| n == "Debug" || n == "Display");
+    if let Some(cmp) = trait_path
+        .as_ref()
+        .and_then(|tp| tp.segments.last())
+        .filter(|s| s.ident == "PartialEq" || s.ident == "PartialOrd")
+    {
+        let frag = cmp_impl(&marker, &self_ty, cmp, &item.generics)?;
+        return Ok(quote! {
+            #item
+            #frag
+        });
+    }
     if let Some(name) = fmt_trait {
         let (desc, thunk) = fmt_impl(&self_ty, &name)?;
         let frag = fragment(
@@ -1970,6 +1988,97 @@ fn expand_type(args: Args, input: DeriveInput) -> Result<TokenStream> {
         #item
         #out
     })
+}
+
+/// A type as an identifier fragment: `i32`, `ref_ThemeId`, `Option_u8`.
+fn type_slug(t: &Type) -> String {
+    match t {
+        Type::Reference(r) => format!("ref_{}", type_slug(&r.elem)),
+        Type::Tuple(tuple) => {
+            let parts: Vec<_> = tuple.elems.iter().map(type_slug).collect();
+            format!("tuple_{}", parts.join("_"))
+        }
+        Type::Path(tp) => {
+            let Some(last) = tp.path.segments.last() else {
+                return String::new();
+            };
+            let mut out = last.ident.to_string();
+            if let syn::PathArguments::AngleBracketed(a) = &last.arguments {
+                for arg in &a.args {
+                    if let syn::GenericArgument::Type(t) = arg {
+                        out.push('_');
+                        out.push_str(&type_slug(t));
+                    }
+                }
+            }
+            out
+        }
+        other => quote!(#other)
+            .to_string()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect(),
+    }
+}
+
+/// An explicit `PartialEq<Rhs>` / `PartialOrd<Rhs>` impl as the comparison
+/// methods it provides (`eq`, `ne` / `lt`, `le`, `gt`, `ge`), each taking
+/// `other: &Rhs`; `Rhs` defaults to `Self`.
+fn cmp_impl(
+    marker: &Ident,
+    self_ty: &Type,
+    segment: &syn::PathSegment,
+    generics: &syn::Generics,
+) -> Result<TokenStream> {
+    let p = p();
+    let rhs: Type = match &segment.arguments {
+        syn::PathArguments::AngleBracketed(a) => a
+            .args
+            .iter()
+            .find_map(|arg| match arg {
+                syn::GenericArgument::Type(t) => Some(t.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| self_ty.clone()),
+        _ => self_ty.clone(),
+    };
+    let trait_name = segment.ident.to_string();
+    let methods: &[&str] = if trait_name == "PartialEq" {
+        &["eq", "ne"]
+    } else {
+        &["lt", "le", "gt", "ge"]
+    };
+    let trait_path = if trait_name == "PartialEq" {
+        quote!(::core::cmp::PartialEq<#rhs>)
+    } else {
+        quote!(::core::cmp::PartialOrd<#rhs>)
+    };
+    let target = Target::Path(quote!(<#self_ty as #trait_path>));
+    let self_tr = ty_ref(self_ty)?;
+    let mut fns = Vec::new();
+    let mut thunks = Vec::new();
+    for m in methods {
+        let ident = format_ident!("{}", m);
+        let sig: syn::Signature = syn::parse_quote!(fn #ident(&self, other: &#rhs) -> bool);
+        let c = analyze_sig(&sig, Some(self_ty), &[], 0)?;
+        fns.push(fn_desc(&c)?);
+        thunks.push((
+            format_ident!("__{}", m),
+            thunk_body(&c, &target, Some(self_ty))?,
+        ));
+    }
+    Ok(fragment(
+        marker,
+        &fragment_generics(generics),
+        quote!(#p::ImplDesc),
+        quote!(#p::ImplDesc {
+            self_ty: #self_tr,
+            trait_name: Some(#trait_name),
+            consts: &[],
+            fns: &[#(#fns),*],
+        }),
+        thunks,
+    ))
 }
 
 /// `Debug` / `Display` as `fmt(&self, fill: char, flags: u32, width: u32,

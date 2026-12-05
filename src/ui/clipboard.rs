@@ -34,6 +34,7 @@ pub enum ClipboardError {
     Platform,
     Request(RequestError),
 }
+#[mirui::native]
 impl From<RequestError> for ClipboardError {
     fn from(error: RequestError) -> Self {
         Self::Request(error)
