@@ -983,6 +983,15 @@ impl FnCx<'_, '_> {
                     }
                 }
             }
+            // `Option::is_some(&x)` / `Vec::len(&v)`: a method called by its
+            // path, the first argument its receiver.
+            (Ty::Option(_) | Ty::Vec(_), _) if !args.is_empty() => {
+                let recv = args[0];
+                let rest = &args[1..];
+                let method = syn::Ident::new(name, syn::spanned::Spanned::span(recv));
+                let call: syn::Expr = syn::parse_quote!((#recv).#method(#(#rest),*));
+                self.expr(&call, expected)
+            }
             _ => {
                 let shown = self.show(&owner);
                 self.error(
