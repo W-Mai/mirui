@@ -76,6 +76,10 @@ pub enum TyRef {
     /// The method's `n`th type parameter, fixed by each call site (the
     /// return type of a closure argument, for example).
     Generic(u8),
+    /// An `impl Into<T>` parameter: the callee receives a `T`, and a caller
+    /// may pass any type with a `From` conversion into `T` the API
+    /// describes, converted before the call.
+    Into(&'static TyRef),
 }
 
 /// `(namespace, name)` of a native type, plus generic arguments.

@@ -1,6 +1,6 @@
 //! Method calls: receiver auto-deref / auto-ref and static dispatch.
 
-use mirui_schema::api::{CallableRef, Receiver};
+use mirui_schema::api::{CallableRef, Receiver, TyRef};
 use syn::ext::IdentExt;
 
 use super::RecvKind;
@@ -499,6 +499,10 @@ impl FnCx<'_, '_> {
         for (a, p) in args.iter().zip(desc.params.iter()) {
             if let Some(c) = self.native_closure_arg(&mut closures, a, &p.ty, span) {
                 lowered.push(c);
+                continue;
+            }
+            if let TyRef::Into(target) = p.ty {
+                lowered.push(self.native_into_arg(a, target, span));
                 continue;
             }
             let t = self.native_ty(&closures, &p.ty, span);

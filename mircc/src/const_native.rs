@@ -241,6 +241,7 @@ impl<'a> ConstCatalog<'a> {
                 TypeKind::Packed { slots, .. } => usize::from(slots),
                 _ => return None,
             },
+            TyRef::Into(t) => return self.width(t),
             _ => return None,
         })
     }
@@ -248,6 +249,7 @@ impl<'a> ConstCatalog<'a> {
     /// Encode one argument as `ty`.
     fn put(&self, cx: &mut ConstCx, ty: &TyRef, v: &ConstNative, out: &mut Vec<Val>) -> Option<()> {
         let slot = match (ty, v) {
+            (TyRef::Into(t), v) => return self.put(cx, t, v, out),
             (TyRef::Bool, ConstNative::Bool(b)) => Val::bool(*b),
             (TyRef::Char, ConstNative::Char(c)) => Val::u32(*c as u32),
             (TyRef::I8 | TyRef::I16 | TyRef::I32 | TyRef::Isize, ConstNative::Int(n)) => {

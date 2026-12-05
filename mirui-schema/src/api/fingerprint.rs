@@ -103,6 +103,7 @@ const fn ty(h: u64, t: &TyRef) -> u64 {
         TyRef::FnPtr(args, ret) => ty(tys(byte(h, 27), args), ret),
         TyRef::Closure(args, ret) => ty(tys(byte(h, 28), args), ret),
         TyRef::Generic(n) => byte(byte(h, 29), *n),
+        TyRef::Into(t) => ty(byte(h, 30), t),
     }
 }
 

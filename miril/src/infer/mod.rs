@@ -874,6 +874,8 @@ impl<'a> Cx<'a> {
             TyRef::F64 => Ty::Float(FloatTy::F64),
             TyRef::Str => Ty::Ref(false, Box::new(Ty::Str)),
             TyRef::String => Ty::String,
+            // The callee receives the target; callers convert into it.
+            TyRef::Into(t) => self.ty_from_ref(t, span),
             TyRef::Named(p) => {
                 if let Some(desc) = self.catalog.find_type(p.namespace, p.name) {
                     Ty::Extern(ExternTy {

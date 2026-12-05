@@ -597,6 +597,8 @@ struct Callable {
     recv: Recv,
     /// Decoded (non-context) params in order: (name, original type).
     params: Vec<(String, Type)>,
+    /// Which of `params` the source declares `impl Into<T>`.
+    into: Vec<bool>,
     /// Every param in call order.
     call_params: Vec<Param>,
     /// Source name of every param in call order.
@@ -672,11 +674,17 @@ fn analyze_sig(
     extra_caps: u8,
 ) -> Result<Callable> {
     let generic = closure_generic(sig)?;
+    let declared_into: Vec<bool> = sig
+        .inputs
+        .iter()
+        .map(|a| matches!(a, FnArg::Typed(pt) if into_target(&pt.ty).is_some()))
+        .collect();
     let mut sig = sig.clone();
     let placeholder: Type = syn::parse_quote!(Self);
     ReplaceSelf(self_ty.unwrap_or(&placeholder), assoc).visit_signature_mut(&mut sig);
     let mut recv = Recv::None;
     let mut params = Vec::new();
+    let mut into = Vec::new();
     let mut call_params = Vec::new();
     let mut call_names = Vec::new();
     let mut caps = extra_caps;
@@ -698,7 +706,10 @@ fn analyze_sig(
                 match &param {
                     Param::Ctx(Ctx::World) => caps |= READ,
                     Param::Ctx(Ctx::WorldMut) => caps |= READ | WRITE,
-                    _ => params.push((name.clone(), (*pt.ty).clone())),
+                    _ => {
+                        params.push((name.clone(), (*pt.ty).clone()));
+                        into.push(declared_into[i]);
+                    }
                 }
                 call_params.push(param);
                 call_names.push(name);
@@ -729,6 +740,7 @@ fn analyze_sig(
         name: sig.ident.to_string(),
         recv,
         params,
+        into,
         call_params,
         call_names,
         checks: Vec::new(),
@@ -793,8 +805,12 @@ fn fn_desc(c: &Callable) -> Result<TokenStream> {
     let params = c
         .params
         .iter()
-        .map(|(n, t)| {
-            let tr = desc_ty_ref(c, t)?;
+        .zip(c.into.iter().chain(std::iter::repeat(&false)))
+        .map(|((n, t), into)| {
+            let mut tr = desc_ty_ref(c, t)?;
+            if *into {
+                tr = quote!(#p::TyRef::Into(&#tr));
+            }
             Ok(quote!(#p::ParamDesc { name: #n, ty: #tr }))
         })
         .collect::<Result<Vec<_>>>()?;

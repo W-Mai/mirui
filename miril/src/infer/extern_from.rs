@@ -93,6 +93,23 @@ impl FnCx<'_, '_> {
         Some(self.described_into(value, x, span))
     }
 
+    /// An argument for an `impl Into<T>` parameter: a `T` as it is, anything
+    /// else through the `From` impls of `T` the catalog describes.
+    pub(crate) fn native_into_arg(&mut self, a: &syn::Expr, target: &TyRef, span: Span) -> Expr {
+        let t = self.cx.ty_from_ref(target, span);
+        let Ty::Extern(x) = &t else {
+            return self.expr_coerce(a, &t);
+        };
+        let x = *x;
+        let value = self.expr(a, None);
+        let vt = self.shallow(&value.ty);
+        let numeric = self.vars.is_int_var(&vt) || self.vars.is_float_var(&vt);
+        if !numeric && (vt == t || matches!(vt, Ty::Infer(_)) || vt.contains_error()) {
+            return self.coerce(value, &t);
+        }
+        self.described_into(value, &x, span)
+    }
+
     /// Convert `value` into the described type `x` through its `From` impls.
     pub(crate) fn described_into(&mut self, value: Expr, x: &ExternTy, span: Span) -> Expr {
         let impls = self.described_from(x, span);

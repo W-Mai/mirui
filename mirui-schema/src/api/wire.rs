@@ -154,6 +154,10 @@ impl W {
                 self.u8(29);
                 self.u8(*n);
             }
+            TyRef::Into(t) => {
+                self.u8(30);
+                self.ty(t);
+            }
         }
     }
 
@@ -444,6 +448,7 @@ impl R<'_> {
                 TyRef::Closure(args, leak_one(self.ty()?))
             }
             29 => TyRef::Generic(self.u8()?),
+            30 => TyRef::Into(leak_one(self.ty()?)),
             tag => return Err(WireError::BadTag { what: "type", tag }),
         })
     }

@@ -220,6 +220,7 @@ impl<'a> Layout<'a> {
             TyRef::F64 => Ty::Float(FloatTy::F64),
             TyRef::Str => Ty::Ref(false, Box::new(Ty::Str)),
             TyRef::String => Ty::String,
+            TyRef::Into(t) => return self.ty_of_ref(t),
             TyRef::Named(p) => {
                 let desc = self
                     .catalog
@@ -349,6 +350,7 @@ impl<'a> Layout<'a> {
             | TyRef::String
             | TyRef::Vec(_)
             | TyRef::FnPtr(..) => 1,
+            TyRef::Into(t) => self.tyref_slots_at(t, d)?,
             TyRef::Named(path) => {
                 let desc = self
                     .catalog
