@@ -896,6 +896,89 @@ fn text_editing_binds_the_framework_document_handle_like_native() {
 }
 
 #[test]
+fn refmut_calls_on_a_component_write_back_like_native_mutation() {
+    use mirui::prelude::*;
+    use mirui::ui::widgets::{TextDocument, TextEditing, TextSelection};
+
+    let r = registry();
+    let editing = r.find_component("mirui", "TextEditing").unwrap();
+    let id = editing.id.unwrap();
+    assert!(matches!(
+        r.callable("mirui", id + 3),
+        Some(CallableRef::ComponentGet(c)) if c.name == "TextEditing"
+    ));
+    assert!(matches!(
+        r.callable("mirui", id + 4),
+        Some(CallableRef::ComponentWrite(c)) if c.name == "TextEditing"
+    ));
+    let (get, write) = (link(&r, "mirui", id + 3), link(&r, "mirui", id + 4));
+    let set_text = method(&r, "mirui", "TextEditing", "set_text");
+    let set_selection = method(&r, "mirui", "TextEditing", "set_selection");
+
+    // Two worlds with the same editor; one is mutated in place natively,
+    // the other through query get -> RefMut method -> write.
+    let mut native = App::headless(16, 16);
+    let mut thunk = App::headless(16, 16);
+    let mut entities = Vec::new();
+    for app in [&mut native, &mut thunk] {
+        let doc = app.add_model(TextDocument::new()).finish();
+        let e = app.world.spawn_empty();
+        app.world.insert(e, TextEditing::new(doc));
+        entities.push(e);
+    }
+    {
+        let editor = native.world.get_mut::<TextEditing>(entities[0]).unwrap();
+        editor.set_text("Draft").unwrap();
+        editor
+            .set_selection(TextSelection {
+                anchor: 1,
+                cursor: 3,
+            })
+            .unwrap();
+    }
+
+    let e = entities[1];
+    let bare = Val::from_entity(thunk.world.spawn_empty());
+    let mut handles = HandleTable::new();
+    let mut strings = Strings::default();
+    let draft = strings.alloc("Draft").unwrap();
+    let mut cx = NativeCx::new(&mut thunk.world, Caps::ALL)
+        .with_handles(&mut handles)
+        .with_strings(&mut strings);
+    let mut recv = [Val::UNIT];
+    r.call(get, &mut cx, &[Val::from_entity(e)], &mut recv)
+        .unwrap();
+    let mut out = [Val::UNIT; 5];
+    r.call(set_text, &mut cx, &[recv[0], draft], &mut out)
+        .unwrap();
+    r.call(write, &mut cx, &[Val::from_entity(e), out[0]], &mut [])
+        .unwrap();
+    r.call(get, &mut cx, &[Val::from_entity(e)], &mut recv)
+        .unwrap();
+    use mirui::ui::widgets::text_document::TextEditError;
+    let slots = <Result<bool, TextEditError> as mirui::api::ApiType>::SLOTS;
+    let mut out = vec![Val::UNIT; 1 + slots];
+    r.call(
+        set_selection,
+        &mut cx,
+        &[recv[0], Val::u32(1), Val::u32(3)],
+        &mut out,
+    )
+    .unwrap();
+    r.call(write, &mut cx, &[Val::from_entity(e), out[0]], &mut [])
+        .unwrap();
+    // No component on the entity: get and write trap.
+    assert!(r.call(get, &mut cx, &[bare], &mut recv).is_err());
+    assert!(r.call(write, &mut cx, &[bare, out[0]], &mut []).is_err());
+
+    let a = native.world.get::<TextEditing>(entities[0]).unwrap();
+    let b = thunk.world.get::<TextEditing>(e).unwrap();
+    assert_eq!(b.selection(), a.selection());
+    assert_eq!(b.len(), a.len());
+    assert_eq!(b.read(|t| t.to_owned()), a.read(|t| t.to_owned()));
+}
+
+#[test]
 fn derived_trait_methods_call_the_native_impls() {
     let r = registry();
     let (a, b) = (Fixed::from_int(3), Fixed::HALF);

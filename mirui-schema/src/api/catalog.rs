@@ -63,6 +63,16 @@ pub enum CallableRef {
     ComponentInsert(&'static ComponentDesc),
     /// Removes the component; argument is the entity.
     ComponentRemove(&'static ComponentDesc),
+    /// Reads the component on an entity; argument is the entity, result is
+    /// a copy of the value. Traps when the entity has none.
+    ComponentGet(&'static ComponentDesc),
+    /// Replaces the component on an entity in place, immediately (unlike the
+    /// deferred insert); arguments are the entity and the value. Traps when
+    /// the entity has none. A `RefMut` method called on a value read from
+    /// a component returns the updated receiver first; writing it back here
+    /// right after the call makes the change visible as native in-place
+    /// mutation is.
+    ComponentWrite(&'static ComponentDesc),
     /// Reads a field of an exported model; the argument is the model handle.
     /// Writes go through the model's methods so that observers see them.
     ModelGet {
@@ -146,6 +156,8 @@ pub(super) fn callables(d: &ApiDescription) -> impl Iterator<Item = (u16, Callab
             .chain([
                 CallableRef::ComponentInsert(component),
                 CallableRef::ComponentRemove(component),
+                CallableRef::ComponentGet(component),
+                CallableRef::ComponentWrite(component),
             ])
     });
     let models = d.models.iter().flat_map(|model| {

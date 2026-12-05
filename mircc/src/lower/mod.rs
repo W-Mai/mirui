@@ -1595,7 +1595,9 @@ fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
         | C::ModelNew { item, .. }
         | C::ModelPrepared { item, .. } => item.caps,
         C::Const { .. } | C::ModuleConst { .. } | C::ComponentNew(_) => Caps::PURE,
-        C::ResourceGet(_) | C::EventPayload(_) | C::ModelGet { .. } => Caps::READ_WORLD,
+        C::ResourceGet(_) | C::EventPayload(_) | C::ModelGet { .. } | C::ComponentGet(_) => {
+            Caps::READ_WORLD
+        }
         C::ResourceSet(_)
         | C::EventEmit(_)
         | C::WidgetSpawn(_)
@@ -1603,6 +1605,7 @@ fn callable_caps(c: &mirui_schema::api::CallableRef) -> Caps {
         | C::CommonPropApply(_)
         | C::ComponentInsert(_)
         | C::ComponentRemove(_)
+        | C::ComponentWrite(_)
         | C::ModelAdopt(_)
         | C::ComposeMount(_) => Caps::READ_WORLD.union(Caps::WRITE_WORLD),
     }

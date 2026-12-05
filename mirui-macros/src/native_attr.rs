@@ -2292,6 +2292,33 @@ fn component_fragment(
             Ok(())
         },
     ));
+    thunks.push((
+        format_ident!("__get"),
+        quote! {
+            #p::__check_slots::<__A>(1, __args.len())?;
+            #p::__check_slots::<__A>(<#ident as #p::ApiType>::SLOTS, __out.len())?;
+            let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, __args, 0)?;
+            let __v: #ident = __A::world(__cx)?
+                .get::<#ident>(__e)
+                .cloned()
+                .ok_or_else(|| __A::trap(#p::NativeTrap::MissingComponent))?;
+            <#ident as #p::ApiValue>::write::<__A>(__v, __cx, __out)
+        },
+    ));
+    thunks.push((
+        format_ident!("__write"),
+        quote! {
+            #p::__check_slots::<__A>(1 + <#ident as #p::ApiType>::SLOTS, __args.len())?;
+            #p::__check_slots::<__A>(0, __out.len())?;
+            let __e = <#p::__private::Entity as #p::ApiValue>::read::<__A>(__cx, &__args[..1], 0)?;
+            let __v = <#ident as #p::ApiValue>::read::<__A>(__cx, &__args[1..], 1)?;
+            let __c = __A::world_mut(__cx)?
+                .get_mut::<#ident>(__e)
+                .ok_or_else(|| __A::trap(#p::NativeTrap::MissingComponent))?;
+            *__c = __v;
+            Ok(())
+        },
+    ));
     let marker = format_ident!("__native_component_{}", ident);
     Ok(fragment_with(
         &marker,
