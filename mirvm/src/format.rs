@@ -16,8 +16,9 @@ use crate::val::{Val, ValTag};
 /// function headers, typed numeric instructions, constant data, references
 /// and native calls; revision 2 added Model initialisers and persistence;
 /// revision 5 added the option arguments of a described event binding;
-/// revision 6 added `RebuildBranch`.
-pub const MRVM_FORMAT_MINOR: u16 = 6;
+/// revision 6 added `RebuildBranch`; revision 7 the capture record of an
+/// event binding.
+pub const MRVM_FORMAT_MINOR: u16 = 7;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -1157,6 +1158,12 @@ pub struct EventCaptures {
     pub functions: [u16; 4],
     pub option_count: u8,
     pub options: [u16; mirui_schema::api::MAX_EVENT_OPTION_SLOTS],
+    /// With `record_slots > 0` and no installation argument functions:
+    /// function `record_fn` (no parameters, `record_slots` results) runs
+    /// once at mount, and the handler takes its results as its parameters
+    /// on every run.
+    pub record_fn: u16,
+    pub record_slots: u8,
 }
 
 impl EventCaptures {
@@ -1168,6 +1175,8 @@ impl EventCaptures {
             functions,
             option_count: 0,
             options: [0; mirui_schema::api::MAX_EVENT_OPTION_SLOTS],
+            record_fn: 0,
+            record_slots: 0,
         }
     }
 
@@ -1184,6 +1193,11 @@ impl EventCaptures {
 
 /// Header bit of a named event binding: option argument functions follow.
 const EVENT_OPTIONS_FLAG: u8 = 0x40;
+/// Header bit of a named event binding: a capture record function and its
+/// slot count follow the other functions.
+const EVENT_RECORD_FLAG: u8 = 0x20;
+/// Most slots of an event binding's capture record.
+pub const MAX_EVENT_RECORD_SLOTS: u8 = 64;
 
 /// Compact UI tree blueprint operation encoded flat in the `Blueprints` section
 /// so `mirvm` mounts widgets directly from `&[u8]` with zero intermediate AST allocation.
@@ -2337,7 +2351,7 @@ impl Iterator for BlueprintIter<'_> {
                         return Some(Err(VerifyError::InvalidBlueprint));
                     };
                     self.pos += 1;
-                    let count = header & 0x3f;
+                    let count = header & 0x1f;
                     if count > 4 {
                         return Some(Err(VerifyError::InvalidBlueprint));
                     }
@@ -2364,6 +2378,19 @@ impl Iterator for BlueprintIter<'_> {
                         };
                         *function = index;
                         self.pos += 2;
+                    }
+                    if header & EVENT_RECORD_FLAG != 0 {
+                        let (Some(record_fn), Some(&slots)) =
+                            (read_u16(self.bytes, self.pos), self.bytes.get(self.pos + 2))
+                        else {
+                            return Some(Err(VerifyError::InvalidBlueprint));
+                        };
+                        self.pos += 3;
+                        if count != 0 || slots == 0 || slots > MAX_EVENT_RECORD_SLOTS {
+                            return Some(Err(VerifyError::InvalidBlueprint));
+                        }
+                        captures.record_fn = record_fn;
+                        captures.record_slots = slots;
                     }
                     Some(captures)
                 } else {
@@ -4917,8 +4944,21 @@ pub fn verify_module<'a>(
                         view.get_function(idx)
                             .is_some_and(|function| function.param_slots == 0)
                     };
+                    // A handler with a capture record takes the record's
+                    // slots, which its function returns.
+                    let slots = u16::from(captures.record_slots);
+                    let record_ok = slots == 0
+                        || view
+                            .get_function(captures.record_fn)
+                            .is_some_and(|function| {
+                                function.param_slots == 0 && function.ret_slots == slots
+                            });
+                    let handler_ok = view
+                        .get_function(fn_idx)
+                        .is_some_and(|function| function.param_slots == slots);
                     if depth == 0
-                        || !arity_is_zero(fn_idx)
+                        || !handler_ok
+                        || !record_ok
                         || captures
                             .functions()
                             .iter()
@@ -5911,17 +5951,24 @@ impl ModuleBuilder {
                         data.extend_from_slice(&fn_idx.to_le_bytes());
                         if let Some(captures) = captures {
                             let options = captures.options();
-                            let flag = if options.is_empty() {
+                            let mut flag = if options.is_empty() {
                                 0
                             } else {
                                 EVENT_OPTIONS_FLAG
                             };
+                            if captures.record_slots > 0 {
+                                flag |= EVENT_RECORD_FLAG;
+                            }
                             data.push(captures.count | flag | (u8::from(captures.deferred) << 7));
                             if !options.is_empty() {
                                 data.push(captures.option_count);
                             }
                             for index in captures.functions().iter().chain(options) {
                                 data.extend_from_slice(&index.to_le_bytes());
+                            }
+                            if captures.record_slots > 0 {
+                                data.extend_from_slice(&captures.record_fn.to_le_bytes());
+                                data.push(captures.record_slots);
                             }
                         }
                     }
@@ -6410,6 +6457,65 @@ mod presence_blueprint_tests {
         assert_eq!(read, Some(captures()));
         assert_eq!(read.unwrap().options(), &[0, 0]);
         assert!(verify_module(&build(EventId::Tap as u16), &VerifyLimits::default()).is_err());
+    }
+
+    /// A capture record follows an event binding's other functions; the
+    /// verifier holds its function's results and the handler's parameters
+    /// to the record's slot count.
+    #[test]
+    fn event_capture_records_round_trip_and_match_their_handler() {
+        let captures = |slots: u8| {
+            let mut captures = EventCaptures::new(false, 0, [0; 4]);
+            captures.record_fn = 1;
+            captures.record_slots = slots;
+            captures
+        };
+        let build = |record_rets: u16, handler_params: u16| {
+            let mut builder = ModuleBuilder::new();
+            let slots = |param_slots, ret_slots| FunctionSlots {
+                param_slots,
+                ret_slots,
+                local_slots: param_slots,
+                max_stack: ret_slots.max(1),
+            };
+            let code = |n: u16| {
+                let mut code = vec![Inst::op(Op::PushUnit); usize::from(n)];
+                code.push(Inst::op(Op::Return));
+                code
+            };
+            builder.add_function_slots(
+                "on",
+                FunctionFlags::EVENT,
+                slots(handler_params, 0),
+                code(0),
+            );
+            builder.add_function_slots(
+                "record",
+                FunctionFlags::NONE,
+                slots(0, record_rets),
+                code(record_rets),
+            );
+            builder.add_blueprint(widget(BlueprintOp::BindEvent {
+                event_id: ModuleEventSchema::NATIVE_BIND_BASE,
+                fn_idx: 0,
+                captures: Some(captures(6)),
+            }));
+            let dep = builder.add_native_dependency("mirui", 0, 0);
+            builder.add_native_import(dep, 3, 1, 0);
+            builder.encode()
+        };
+        let bytes = build(6, 6);
+        let view = verify_module(&bytes, &VerifyLimits::default()).unwrap();
+        let mut stream = view.blueprint_stream(0).unwrap();
+        stream.next().unwrap().unwrap();
+        let Some(Ok(BlueprintOp::BindEvent { captures: read, .. })) = stream.next() else {
+            panic!("expected an event binding")
+        };
+        assert_eq!(read, Some(captures(6)));
+        // The record function returns other than six slots; the handler
+        // takes other than six.
+        assert!(verify_module(&build(5, 6), &VerifyLimits::default()).is_err());
+        assert!(verify_module(&build(6, 0), &VerifyLimits::default()).is_err());
     }
 
     #[test]

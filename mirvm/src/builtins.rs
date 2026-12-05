@@ -562,6 +562,31 @@ fn invoke_event_fn(
     commands: Option<DeferredCommands<'_>>,
     event: &dyn core::any::Any,
 ) -> bool {
+    invoke_event_fn_with(
+        world,
+        target_entity,
+        bind,
+        event_fields,
+        event_origin,
+        commands,
+        event,
+        &[],
+    )
+}
+
+/// [`invoke_event_fn`] whose handler takes `args`: the binding's capture
+/// record.
+#[allow(clippy::too_many_arguments)]
+fn invoke_event_fn_with(
+    world: &mut World,
+    target_entity: Entity,
+    bind: EventBindTarget,
+    event_fields: [Val; 4],
+    event_origin: Option<Entity>,
+    commands: Option<DeferredCommands<'_>>,
+    event: &dyn core::any::Any,
+    args: &[Val],
+) -> bool {
     let ctx = ExecContext {
         event_fields,
         event_origin,
@@ -571,7 +596,7 @@ fn invoke_event_fn(
         ..ExecContext::default()
     };
     run_event(world, bind, commands, event, |rt, world| {
-        rt.run_staged(world, bind.module_id, bind.fn_id, &[], ctx)
+        rt.run_staged(world, bind.module_id, bind.fn_id, args, ctx)
     })
 }
 
@@ -651,13 +676,24 @@ pub(crate) fn bind_module_event(
     entity: Entity,
     key: u32,
     bind: EventBindTarget,
+    record: Option<alloc::rc::Rc<[Val]>>,
 ) -> Result<(), VmError> {
     let cb = crate::ModuleNotification::EVENT.__bind_world_commands::<NodeContext, _>(
         "mirvm::ModuleEvent",
         event_command_capacity(bind),
         move |world, event, target, commands| {
             if event.key() == key {
-                invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands, event);
+                let args = record.as_deref().unwrap_or(&[]);
+                invoke_event_fn_with(
+                    world,
+                    target,
+                    bind,
+                    [Val::UNIT; 4],
+                    None,
+                    commands,
+                    event,
+                    args,
+                );
             }
         },
     );
@@ -666,14 +702,27 @@ pub(crate) fn bind_module_event(
 }
 
 /// The handler a described event's binding callable installs: it runs
-/// `bind` like any other event callback; the payload is read through the
-/// event's payload callable.
-pub(crate) fn event_handler(bind: EventBindTarget) -> mirui::api::EventHandler {
+/// `bind` like any other event callback, with the capture `record` as its
+/// arguments; the payload is read through the event's payload callable.
+pub(crate) fn event_handler(
+    bind: EventBindTarget,
+    record: Option<alloc::rc::Rc<[Val]>>,
+) -> mirui::api::EventHandler {
     mirui::api::EventHandler {
         name: "mirvm::DescribedEvent",
         capacity: event_command_capacity(bind),
         run: alloc::rc::Rc::new(move |world, target, event, commands| {
-            invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands, event)
+            let args = record.as_deref().unwrap_or(&[]);
+            invoke_event_fn_with(
+                world,
+                target,
+                bind,
+                [Val::UNIT; 4],
+                None,
+                commands,
+                event,
+                args,
+            )
         }),
     }
 }

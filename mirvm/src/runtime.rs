@@ -4576,6 +4576,10 @@ impl VmRuntime {
         } else {
             st.compose_args
         };
+        let record = match captures.filter(|c| c.record_slots > 0) {
+            Some(captures) => Some(self.capture_record(world, st, current, captures, fuel)?),
+            None => None,
+        };
         let deferred = captures.is_some_and(|captures| captures.deferred);
         self.bind_event(
             world,
@@ -4586,7 +4590,44 @@ impl VmRuntime {
             compose_args,
             deferred,
             &options[..option_count],
+            record,
         )
+    }
+
+    /// The capture record of an event binding: its function's results,
+    /// evaluated once at mount, each a scalar or a model handle as an
+    /// installation argument is. The handler takes them as its parameters.
+    #[inline(never)]
+    fn capture_record(
+        &mut self,
+        world: &mut World,
+        st: &mut MountState<'_>,
+        current: Entity,
+        captures: EventCaptures,
+        fuel: &mut u32,
+    ) -> Result<Rc<[Val]>, VmError> {
+        st.enter(current);
+        let mut values = alloc::vec![Val::UNIT; usize::from(captures.record_slots)];
+        crate::exec::exec_function_slots(
+            self,
+            world,
+            st.module_id,
+            captures.record_fn,
+            &[],
+            &mut values,
+            &st.ctx,
+            fuel,
+            st.depth + 1,
+        )?;
+        for value in &values {
+            let model = value.tag == ValTag::Handle as u8
+                && (value.aux == HandleKind::ModelSlot as u8
+                    || value.aux == HandleKind::HostModel as u8);
+            if !model && !crate::format::SystemDesc::scalar_param(value.tag) {
+                return Err(VmError::TypeMismatch);
+            }
+        }
+        Ok(Rc::from(values))
     }
 
     #[inline(never)]
@@ -4601,6 +4642,7 @@ impl VmRuntime {
         compose_args: [Val; 8],
         deferred: bool,
         options: &[Val],
+        record: Option<Rc<[Val]>>,
     ) -> Result<(), VmError> {
         use crate::format::ModuleEventSchema;
         let target = EventBindTarget {
@@ -4616,7 +4658,7 @@ impl VmRuntime {
             let key = self
                 .module_event_key(st.module_id, event_id - ModuleEventSchema::BIND_BASE)
                 .ok_or(VmError::TypeMismatch)?;
-            return bind_module_event(world, current, key, target);
+            return bind_module_event(world, current, key, target, record);
         }
         if (ModuleEventSchema::NATIVE_BIND_BASE..ModuleEventSchema::BIND_BASE).contains(&event_id) {
             return self.bind_described_event(
@@ -4625,9 +4667,10 @@ impl VmRuntime {
                 event_id - ModuleEventSchema::NATIVE_BIND_BASE,
                 target,
                 options,
+                record,
             );
         }
-        if !options.is_empty() {
+        if !options.is_empty() || record.is_some() {
             return Err(VmError::TypeMismatch);
         }
         let binder = self
@@ -4648,6 +4691,7 @@ impl VmRuntime {
         index: u16,
         target: EventBindTarget,
         options: &[Val],
+        record: Option<Rc<[Val]>>,
     ) -> Result<(), VmError> {
         let thunk = self
             .native_thunk(target.module_id, index)
@@ -4657,7 +4701,7 @@ impl VmRuntime {
             .and_then(|loaded| loaded.module.view())
             .map(|view| crate::exec::native_caps(view.capabilities))
             .ok_or(VmError::ModuleNotFound)?;
-        let handler = described_event_handler(target).ok_or(VmError::TypeMismatch)?;
+        let handler = described_event_handler(target, record).ok_or(VmError::TypeMismatch)?;
         let mut cx = crate::native::NativeCx::new(world, caps).with_handler(handler);
         let mut args = [Val::UNIT; 1 + mirui_schema::api::MAX_EVENT_OPTION_SLOTS];
         args[0] = Val::from_entity(entity);
@@ -6399,8 +6443,9 @@ fn bind_module_event(
     entity: Entity,
     key: u32,
     target: EventBindTarget,
+    record: Option<Rc<[Val]>>,
 ) -> Result<(), VmError> {
-    crate::builtins::bind_module_event(world, entity, key, target)
+    crate::builtins::bind_module_event(world, entity, key, target, record)
 }
 
 #[cfg(not(feature = "builtins"))]
@@ -6409,17 +6454,24 @@ fn bind_module_event(
     _entity: Entity,
     _key: u32,
     _target: EventBindTarget,
+    _record: Option<Rc<[Val]>>,
 ) -> Result<(), VmError> {
     Err(VmError::TypeMismatch)
 }
 
 #[cfg(feature = "builtins")]
-fn described_event_handler(target: EventBindTarget) -> Option<mirui::api::EventHandler> {
-    Some(crate::builtins::event_handler(target))
+fn described_event_handler(
+    target: EventBindTarget,
+    record: Option<Rc<[Val]>>,
+) -> Option<mirui::api::EventHandler> {
+    Some(crate::builtins::event_handler(target, record))
 }
 
 #[cfg(not(feature = "builtins"))]
-fn described_event_handler(_target: EventBindTarget) -> Option<mirui::api::EventHandler> {
+fn described_event_handler(
+    _target: EventBindTarget,
+    _record: Option<Rc<[Val]>>,
+) -> Option<mirui::api::EventHandler> {
     None
 }
 
