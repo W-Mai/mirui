@@ -1,8 +1,9 @@
 //! `Button` widgets in a typed `#[compose]`: the `Button` and its label
 //! are inserted as the native expansion inserts them (static text, a
 //! reserved capacity, a paragraph, none until a `$` text first runs), its
-//! explicit layout fields are marked, and a `$` label is formatted and
-//! applied on each change.
+//! explicit layout fields are marked, its static fields are written over
+//! `Button::default()`, a `$` `normal_color` follows its binding and a `$`
+//! label is formatted and applied on each change.
 
 mod support;
 
@@ -20,7 +21,7 @@ use support::conformance::{compile_with, dump_tree};
 
 crate::dual_module!(module {
     use mirui::ui::style::StylePreset;
-    use mirui::ui::widgets::ParagraphStyle;
+    use mirui::ui::widgets::{ButtonSize, ParagraphStyle};
 
     const KEY: StylePreset<Button> = style!(pressed_color: Color::rgb(9, 8, 7), padding: 6);
     const SOFT: StylePreset<Button> = style!(normal_color: Color::rgb(1, 2, 3), height: 40);
@@ -61,6 +62,12 @@ crate::dual_module!(module {
                 Button ("classy", class: "hero")
                 Button (text: $ m.n() + k, class: $ if m.n() > 2 { "hero" } else { "card" })
                 Button
+                Button ("tinted", normal_color: Color::rgb(5, 6, 7), pressed_color: Color::rgb(1, 1, 1))
+                Button ("lit", pressed_text_color: Color::rgb(2, 3, 4), size: ButtonSize::Compact)
+                Button ("bare", size: ButtonSize::Custom, padding: 2)
+                Button ("keyed", style: SOFT, pressed_color: Color::rgb(3, 3, 3), class: "card")
+                Button (text: $ m.n(), normal_color: Color::rgb(8, 8, 8), style: $ if m.n() > 2 { SOFT } else { KEY })
+                Button ("dyn", normal_color: $ if m.n() > 2 { Color::rgb(1, 1, 1) } else { Color::rgb(2, 2, 2) })
             }
         }
     }
@@ -72,9 +79,12 @@ fn texts(world: &World, root: Entity) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(entity) = stack.pop() {
-        let button = world
-            .get::<Button>(entity)
-            .map(|b| format!("{:?} {:?}", b.normal_color, b.pressed_color));
+        let button = world.get::<Button>(entity).map(|b| {
+            format!(
+                "{:?} {:?} {:?} {:?}",
+                b.normal_color, b.pressed_color, b.pressed_text_color, b.size
+            )
+        });
         let text = world.get::<Text>(entity).map(|t| {
             (
                 t.resolve(None).into_owned(),

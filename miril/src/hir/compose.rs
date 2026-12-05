@@ -327,12 +327,13 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                             || crate::style_expand::padding(a.value).is_ok()
                     }
                     StyleTarget::Common => true,
-                    _ => false,
+                    // A `Button` field, written over its default.
+                    StyleTarget::Button => has_label(w),
+                    StyleTarget::Text => false,
                 },
+                (Binding::Static, Class::Field) => has_label(w),
                 (Binding::Static, Class::Frame { .. } | Class::Gap | Class::Border { .. }) => true,
-                // A layout widget's `style:` preset and `class:` list.
-                // A text widget's preset is a `StylePreset<Text>` (or
-                // `<Button>`), which the role lowering owns.
+                // A widget's `style:` preset and `class:` list.
                 (Binding::Static, Class::Preset) => true,
                 (Binding::Reactive, Class::Preset) => cx.reactive_read(a.value),
                 (Binding::Static, Class::Classes) => true,
@@ -368,6 +369,13 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
 fn text_widget(name: &str) -> bool {
     mirui_schema::widget::widget_by_name(name)
         .is_some_and(|desc| desc.default_paragraph().is_some())
+}
+
+/// Whether widget `w` keeps a component of its own beside its label
+/// (`Button`), whose fields its attributes write.
+fn has_label(w: &WidgetNodeIr) -> bool {
+    mirui_schema::widget::widget_by_name(&w.name.to_string())
+        .is_some_and(mirui_schema::widget::WidgetDescriptor::has_label)
 }
 
 fn bound(property: &str, value: &syn::Expr, cx: &Cx<'_>) -> bool {

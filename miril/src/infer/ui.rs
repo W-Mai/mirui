@@ -13,7 +13,7 @@ use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::diag::{Diagnostic, Span, codes};
 use crate::hir::ItemNode;
 use crate::hir::compose::reactive_control;
-use crate::resolve::{Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
+use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
     Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Pat, PatKind, Stmt, StyleBind, Ty,
@@ -309,7 +309,11 @@ impl FnCx<'_, '_> {
                         StyleTarget::Common => {
                             steps.push((a.name.clone(), vec![StepArg::Into(a.value)]));
                         }
-                        _ => unreachable!("the typed `#[compose]` predicate admits these targets"),
+                        // Written over the `Button` before it is inserted.
+                        StyleTarget::Button => {}
+                        StyleTarget::Text => {
+                            unreachable!("the typed `#[compose]` predicate admits these targets")
+                        }
                     },
                     Class::Frame {
                         shared: false,
@@ -575,7 +579,25 @@ impl FnCx<'_, '_> {
             let name = w.name.to_string();
             let ident = quote::format_ident!("{name}");
             let value: syn::Expr = syn::parse_quote!(::mirui::ui::widgets::#ident::default());
-            out.extend(self.attach(&name, &value, entity, span));
+            let mut value = self.expr(&value, None);
+            // Its static fields are written over the default, as the
+            // native expansion writes them before inserting it.
+            let fields: Vec<_> = plan
+                .authored()
+                .map(|(a, _)| a)
+                .filter(|a| {
+                    a.binding == Binding::Static
+                        && match &a.class {
+                            Class::Field => true,
+                            Class::Style(spec) => spec.target == StyleTarget::Button,
+                            _ => false,
+                        }
+                })
+                .collect();
+            if !fields.is_empty() {
+                value = self.write_fields(value, &fields, span);
+            }
+            out.extend(self.attach_value(&name, value, entity, span));
         }
         if let Some(capacity) = find(|c| matches!(c, Class::Capacity { preedit: false })) {
             let capacity = capacity.value;
@@ -819,6 +841,18 @@ impl FnCx<'_, '_> {
         entity: LocalId,
         span: Span,
     ) -> Option<Expr> {
+        let value = self.expr(value, None);
+        self.attach_value(name, value, entity, span)
+    }
+
+    /// [`Self::attach`] of a value already lowered.
+    fn attach_value(
+        &mut self,
+        name: &str,
+        value: Expr,
+        entity: LocalId,
+        span: Span,
+    ) -> Option<Expr> {
         let catalog = self.cx.catalog;
         let found = catalog.find_callable(
             FRAMEWORK,
@@ -833,7 +867,6 @@ impl FnCx<'_, '_> {
             );
             return None;
         };
-        let value = self.expr(value, None);
         let entity_ty = self.locals[entity.0 as usize].ty.clone();
         Some(mk(
             ExprKind::Call {
@@ -847,6 +880,49 @@ impl FnCx<'_, '_> {
             Ty::Unit,
             span,
         ))
+    }
+
+    /// `value`, a described component struct, with the static `fields`
+    /// written over it: each value converts into its field's type as the
+    /// native `__c.field = (value).into()` does.
+    fn write_fields(&mut self, value: Expr, fields: &[&Authored<'_>], span: Span) -> Expr {
+        let ty = self.shallow(&value.ty);
+        let Ty::Extern(x) = &ty else {
+            return value;
+        };
+        let mirui_schema::api::TypeKind::Struct {
+            fields: described, ..
+        } = x.desc.kind
+        else {
+            return value;
+        };
+        let component = self.fresh_ident("component");
+        let mut bindings = vec![(component.clone(), value, true)];
+        let mut writes = Vec::new();
+        for a in fields {
+            let Some(field) = described.iter().find(|fd| fd.name == a.name) else {
+                self.error(
+                    codes::NO_FIELD,
+                    span,
+                    format!(
+                        "component `{}` has no field `{}` typed code reaches",
+                        x.desc.name, a.name
+                    ),
+                );
+                continue;
+            };
+            let field_ty = self.cx.ty_from_ref(&field.ty, span);
+            let v = self.fresh_ident("field");
+            let converted = self.ui_value(a.value, &field_ty);
+            bindings.push((v.clone(), converted, false));
+            let name = quote::format_ident!("{}", a.name);
+            writes.push(quote::quote!(#component.#name = #v;));
+        }
+        let body: syn::Expr = syn::parse_quote!({
+            #(#writes)*
+            #component
+        });
+        self.with_bindings(bindings, &body, Some(&ty), span)
     }
 
     /// `on E(handler::callback(args))`, `on E { .. }` or `on E(|event| ..)`
@@ -1110,6 +1186,18 @@ impl FnCx<'_, '_> {
             let v = self.fresh_ident("text");
             let body: syn::Expr = syn::parse_quote!(#v.to_string());
             return self.with_bindings(vec![(v, e, false)], &body, Some(ty), span);
+        }
+        // `Option<T>` from a value converting into `T` (`Color` into
+        // `Option<ThemedColor>`): the framework's `From` impls wrap it.
+        if let Ty::Option(inner) = &target
+            && matches!(**inner, Ty::Extern(_))
+            && !matches!(found, Ty::Option(_) | Ty::Error)
+        {
+            let span = e.span;
+            let inner = self.ui_value_of(e, inner);
+            let v = self.fresh_ident("some");
+            let body: syn::Expr = syn::parse_quote!(Some(#v));
+            return self.with_bindings(vec![(v, inner, false)], &body, Some(ty), span);
         }
         if let Ty::Extern(x) = &target
             && found != target
