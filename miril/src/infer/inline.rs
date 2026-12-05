@@ -1,5 +1,5 @@
-//! Closures that never become values: arguments of calls that already
-//! failed, and other front-end recovery around closure literals.
+//! Error recovery in function bodies: what is not reported again once an
+//! error was.
 
 use super::expr::FnCx;
 
@@ -14,5 +14,12 @@ impl FnCx<'_, '_> {
             }
             let _ = self.expr(a, None);
         }
+    }
+
+    /// `true` once this body reported an error. As in rustc, a type left
+    /// unknown is then not reported again as "type annotations needed": it
+    /// is almost always the error's consequence.
+    pub(crate) fn tainted(&self) -> bool {
+        self.cx.diags.error_count() > self.errors_before
     }
 }

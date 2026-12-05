@@ -56,6 +56,9 @@ pub(crate) struct FnCx<'c, 'a> {
     pub rows: std::collections::HashMap<LocalId, super::system::RowAlias>,
     /// `commands!` parameters of a `#[system]`, by name.
     pub commands: Vec<String>,
+    /// Errors reported before this body was lowered (see
+    /// [`Self::tainted`]).
+    pub errors_before: usize,
 }
 
 /// First placeholder id of a generic call (see [`FnCx::generic_calls`]).
@@ -191,6 +194,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         self_ty: Option<Ty>,
         ret_ty: Ty,
     ) -> Self {
+        let errors_before = cx.diags.error_count();
         Self {
             cx,
             module,
@@ -212,6 +216,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             queries: Vec::new(),
             rows: std::collections::HashMap::new(),
             commands: Vec::new(),
+            errors_before,
         }
     }
 
@@ -435,7 +440,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
         for mut l in locals {
             let mut unresolved = false;
             l.ty = self.vars.resolve(&l.ty, &mut unresolved);
-            if unresolved && reported.insert(l.span) {
+            if unresolved && !self.tainted() && reported.insert(l.span) {
                 self.cx.diags.push(Diagnostic::error(
                     codes::TYPE_ANNOTATIONS_NEEDED,
                     l.span,
@@ -493,7 +498,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             .map(|t| self.vars.resolve(t, &mut unresolved))
             .collect();
         if unresolved || args.iter().any(Ty::contains_error) {
-            if unresolved && reported.insert(span) {
+            if unresolved && !self.tainted() && reported.insert(span) {
                 self.cx.diags.push(Diagnostic::error(
                     codes::TYPE_ANNOTATIONS_NEEDED,
                     span,
@@ -520,7 +525,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
     ) {
         let mut unresolved = false;
         let r = self.vars.resolve(ty, &mut unresolved);
-        if unresolved && reported.insert(span) {
+        if unresolved && !self.tainted() && reported.insert(span) {
             self.cx.diags.push(Diagnostic::error(
                 codes::TYPE_ANNOTATIONS_NEEDED,
                 span,

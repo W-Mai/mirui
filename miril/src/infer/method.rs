@@ -100,7 +100,7 @@ impl FnCx<'_, '_> {
                                 self.show(&t)
                             ),
                         );
-                    } else {
+                    } else if !self.tainted() {
                         self.error(
                             codes::TYPE_ANNOTATIONS_NEEDED,
                             span,
