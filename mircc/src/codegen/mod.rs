@@ -925,6 +925,13 @@ fn relocate_blueprint(
                         captures,
                     }
                 }
+                BlueprintOp::AttachLocalComponent {
+                    type_id,
+                    init_fn_idx,
+                } => BlueprintOp::AttachLocalComponent {
+                    type_id,
+                    init_fn_idx: fn_of(init_fn_idx)?,
+                },
                 BlueprintOp::PopWidget => BlueprintOp::PopWidget,
                 BlueprintOp::End => BlueprintOp::End,
                 _ => return Err("a typed blueprint holds only native widget ops".into()),

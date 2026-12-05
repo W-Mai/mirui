@@ -2223,7 +2223,7 @@ impl FnCx<'_, '_> {
     /// The schema value count of a component or event struct: one per
     /// field the VM holds as one value, and for a component one per slot
     /// of a multi-slot plain field (see `component_field_offset`).
-    fn one_slot_fields(&mut self, adt: miril::hir::DefId, what: &str) -> R<u8> {
+    pub(super) fn one_slot_fields(&mut self, adt: miril::hir::DefId, what: &str) -> R<u8> {
         let fields = self.m.adt_field_count(adt);
         let mut count = 0u16;
         for i in 0..fields {

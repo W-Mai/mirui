@@ -15,7 +15,7 @@ use crate::hir::compose::{
     PageRoute, create_page, page_closure, page_route, page_widget, prop_reads, reactive_control,
     route_call,
 };
-use crate::hir::{ItemNode, NicheDef};
+use crate::hir::{DefId, ItemNode, NicheDef};
 use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
@@ -387,7 +387,16 @@ impl FnCx<'_, '_> {
         let route = page_widget(&name)
             .then(|| self.page_route(w, &plan, span))
             .flatten();
-        let build = self.ui_build(w, &plan, parent, entity, route.as_ref().map(|r| &r.0), span);
+        let mut components = Vec::new();
+        let build = self.ui_build(
+            w,
+            &plan,
+            parent,
+            entity,
+            route.as_ref().map(|r| &r.0),
+            &mut components,
+            span,
+        );
         let class_bind = self.class_bind(&plan, parent, entity, span).map(Box::new);
         let style_bind = self.style_bind(w, &plan, parent, entity, span);
         let text_bind = self.text_bind(w, &plan, parent, entity, span).map(Box::new);
@@ -471,6 +480,7 @@ impl FnCx<'_, '_> {
             parent,
             entity,
             build,
+            components,
             class_bind,
             style_bind,
             text_bind,
@@ -619,6 +629,7 @@ impl FnCx<'_, '_> {
         parent: LocalId,
         entity: LocalId,
         route: Option<&Ty>,
+        components: &mut Vec<(DefId, Expr)>,
         span: Span,
     ) -> Vec<Expr> {
         use crate::style_expand::StyleFieldCodegen as _;
@@ -813,6 +824,35 @@ impl FnCx<'_, '_> {
                 &[parent, entity],
                 span,
             ));
+        }
+        // Its `[..]` list, which the native expansion inserts before
+        // applying its style: a described component through its attach
+        // callable, a `#[component]` struct of the module where the
+        // blueprint attaches it.
+        for value in &w.enchants {
+            let value = self.expr(value, None);
+            match self.shallow(&value.ty) {
+                Ty::Adt(id) if self.cx.def(id).attrs.component => components.push((id, value)),
+                Ty::Extern(x)
+                    if self
+                        .cx
+                        .catalog
+                        .find_component(x.namespace, x.desc.name)
+                        .is_some() =>
+                {
+                    let name = x.desc.name;
+                    out.extend(self.attach_value(name, value, entity, span));
+                }
+                Ty::Error => {}
+                other => {
+                    let shown = self.show(&other);
+                    self.error(
+                        codes::UNSUPPORTED_ITEM,
+                        value.span,
+                        format!("`{shown}` is not a component"),
+                    );
+                }
+            }
         }
         // A static `style:` applies before the widget is attached, its
         // `class:` list after, over the fields written so far.

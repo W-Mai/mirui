@@ -79,6 +79,8 @@ struct Cx<'a> {
     widgets: &'a BTreeMap<String, WidgetShape>,
     handlers: &'a BTreeMap<String, Handler>,
     bindable: &'a BTreeSet<String>,
+    /// The components the API catalog describes.
+    components: &'a BTreeSet<String>,
     /// The compose's parameters.
     params: BTreeSet<String>,
     /// Its `prop!` parameters.
@@ -137,6 +139,7 @@ impl<'a> Cx<'a> {
             widgets: &described.widgets,
             handlers: &locals.handlers,
             bindable: &described.bindable_events,
+            components: &described.components,
             params,
             props,
             models,
@@ -146,6 +149,44 @@ impl<'a> Cx<'a> {
             slots: None,
             in_arm: std::cell::Cell::new(0),
         }
+    }
+
+    /// Whether `[..]` entry `e` makes a component of the module or one the
+    /// API catalog describes: a constructor call, struct literal or unit
+    /// path naming one, a call of one of its associated functions or of a
+    /// function of the module, without an `id(..)` lookup the native expansion rewrites.
+    fn component(&self, e: &syn::Expr) -> bool {
+        let mut ids = Vec::new();
+        syn::visit_mut::VisitMut::visit_expr_mut(
+            &mut crate::visit_id::IdRewriter { captured: &mut ids },
+            &mut e.clone(),
+        );
+        if !ids.is_empty() {
+            return false;
+        }
+        let path = match e {
+            syn::Expr::Call(c) => match c.func.as_ref() {
+                syn::Expr::Path(p) if p.qself.is_none() => &p.path,
+                _ => return false,
+            },
+            syn::Expr::Struct(s) if s.qself.is_none() => &s.path,
+            syn::Expr::Path(p) if p.qself.is_none() => &p.path,
+            _ => return false,
+        };
+        let names = |name: &syn::PathSegment| {
+            let name = name.ident.to_string();
+            self.locals.is_component(&name) || self.components.contains(&name)
+        };
+        // A function of the module making one, whose result typed code
+        // checks.
+        let helper = matches!(e, syn::Expr::Call(_))
+            && path
+                .get_ident()
+                .is_some_and(|i| i.to_string().starts_with(|c: char| c.is_ascii_lowercase()));
+        let mut segments = path.segments.iter().rev();
+        helper
+            || segments.next().is_some_and(names)
+            || matches!(e, syn::Expr::Call(_)) && segments.next().is_some_and(names)
     }
 
     /// An instance of declaration `w.name` (see [`niche_declaration`]):
@@ -206,6 +247,7 @@ impl<'a> Cx<'a> {
             widgets: self.widgets,
             handlers: &locals.handlers,
             bindable: self.bindable,
+            components: self.components,
             params: decl.params.iter().map(|p| p.name.to_string()).collect(),
             props: decl
                 .params
@@ -258,7 +300,7 @@ impl<'a> Cx<'a> {
                         None => !self.in_page.get() && self.event(e),
                     })
                     && (!page || page_route(w).is_some())
-                    && w.enchants.is_empty()
+                    && w.enchants.iter().all(|e| self.component(e))
                     // A transition keyed by a component field goes with
                     // that field's `$` binding.
                     && w.transitions.iter().all(|t| !t.slots.is_empty())

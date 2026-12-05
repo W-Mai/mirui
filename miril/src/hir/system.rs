@@ -72,6 +72,11 @@ impl Locals {
         self.events.contains(name)
     }
 
+    /// Whether `name` is a `#[component]` struct these items declare.
+    pub fn is_component(&self, name: &str) -> bool {
+        self.components.contains(name)
+    }
+
     /// Whether `name` is a model these items declare.
     pub fn is_model(&self, name: &str) -> bool {
         self.models.contains(name)

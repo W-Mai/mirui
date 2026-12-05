@@ -167,6 +167,16 @@ fn push_blueprints(m: &mut ModCx<'_>, blueprints: Vec<Vec<BlueprintOp>>) -> R<u1
 fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<BlueprintOp>) -> R {
     let fn_idx = spawn_fn(m, id, w)?;
     ops.push(BlueprintOp::SpawnNative { fn_idx });
+    // Its `[..]` components of the module, which the native expansion
+    // inserts as it builds the widget.
+    for (adt, value) in &w.components {
+        let type_id = m.component_id(*adt)?;
+        let init_fn_idx = component_fn(m, id, *adt, type_id, value)?;
+        ops.push(BlueprintOp::AttachLocalComponent {
+            type_id,
+            init_fn_idx,
+        });
+    }
     // A `class: $ ..` binding first, then static values and the `$`
     // effects, as the native expansion applies them.
     if let Some(bind) = &w.class_bind {
@@ -244,6 +254,32 @@ fn spawn_fn(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode) -> R<u16> {
     }
     let (entity, _) = cx.local(w.entity)?;
     cx.load_local(entity, 1)?;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
+    push(m, f)
+}
+
+/// `fn(widget)`: write `value`, a `#[component]` struct of the module, into
+/// the component the blueprint attached to the widget, slot by slot.
+fn component_fn(
+    m: &mut ModCx<'_>,
+    id: FnId,
+    adt: miril::hir::DefId,
+    type_id: u16,
+    value: &Expr,
+) -> R<u16> {
+    let name = format!("{}#component", m.program().func(id).name);
+    let mut cx = FnCx::compose_value(m, id, 1)?;
+    let n = u16::from(cx.one_slot_fields(adt, "component")?);
+    cx.expr_n(value, n)?;
+    let temp = cx.alloc_temp(n)?;
+    cx.store_local(temp, n)?;
+    for j in 0..n {
+        cx.load_local(0, 1)?;
+        cx.load_local(temp + j, 1)?;
+        let field = u8::try_from(j).map_err(|_| "component field index")?;
+        cx.emit(Inst::new(Op::LocalCompStoreField, field, type_id), 2, 0)?;
+    }
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
     push(m, f)

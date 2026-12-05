@@ -339,6 +339,9 @@ pub struct WidgetNode {
     /// builder steps, the layout, the construction steps, the component
     /// inserts, then attaching it to `parent`.
     pub build: Vec<Expr>,
+    /// The `#[component]` structs of the module its `[..]` list attaches,
+    /// each with its value.
+    pub components: Vec<(DefId, Expr)>,
     /// The run of a `class: $ ..` binding, in an effect on `entity`:
     /// replacing its class list with the value read.
     pub class_bind: Option<Box<Expr>>,
@@ -461,6 +464,7 @@ impl UiTree {
                 match node {
                     UiNode::Widget(w) => {
                         out.extend(&w.build);
+                        out.extend(w.components.iter().map(|(_, e)| e));
                         out.extend(w.class_bind.as_deref());
                         out.extend(w.style_bind.as_ref().map(|b| &b.apply));
                         out.extend(w.text_bind.as_deref());
@@ -495,6 +499,7 @@ impl UiTree {
                 match node {
                     UiNode::Widget(w) => {
                         out.extend(&mut w.build);
+                        out.extend(w.components.iter_mut().map(|(_, e)| e));
                         out.extend(w.class_bind.as_deref_mut());
                         out.extend(w.style_bind.as_mut().map(|b| &mut b.apply));
                         out.extend(w.text_bind.as_deref_mut());
