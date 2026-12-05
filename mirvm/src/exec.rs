@@ -331,6 +331,8 @@ enum Exit {
 /// runs in the same dispatch loop.
 #[derive(Clone, Copy)]
 pub(crate) struct CallRecord {
+    /// The module the caller runs in.
+    module: ModuleId,
     caller: Activation,
     caller_scoped: bool,
     /// Start of the callee's entries in the string scope.
@@ -878,6 +880,7 @@ fn interpret(
                 let callee_frame =
                     enter_frame(rt, &view, module_id, callee, Args::Stack(start, argc))?;
                 rt.call_stack.push(CallRecord {
+                    module: module_id,
                     caller: Activation {
                         fn_idx,
                         pc,
@@ -2843,6 +2846,11 @@ fn op_model_commit(
     let module_id = at.module_id;
     let ctx = *at.ctx;
     let slot_id = resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
+    if enclosing_transaction(rt, at, slot_id) {
+        // A method called from a method of the same instance is plain code
+        // inside the caller's transaction, which publishes its writes.
+        return Ok(());
+    }
     if inst.imm & Inst::COMMIT_RESULT != 0 && returns_err(rt, at, frame)? {
         // `Err` publishes nothing: no field, revision or event.
         rt.get_model_slot_mut(slot_id)
@@ -2861,6 +2869,35 @@ fn op_model_commit(
     Ok(())
 }
 
+/// Whether a caller on the call stack commits `slot_id`: it is then a
+/// mutating method of the same instance, and its transaction encloses the
+/// running one, as a Model handle's update encloses the methods it calls.
+fn enclosing_transaction(rt: &VmRuntime, at: &At<'_>, slot_id: ModelSlotId) -> bool {
+    rt.call_stack.iter().any(|record| {
+        if record.module != at.module_id {
+            return false;
+        }
+        let Some(code) = at
+            .view
+            .get_function(record.caller.fn_idx)
+            .and_then(|hdr| at.view.function_code(hdr))
+        else {
+            return false;
+        };
+        let locals = rt
+            .vstack
+            .get(record.caller.frame.locals())
+            .unwrap_or_default();
+        code.chunks_exact(4)
+            .filter_map(|bytes| Inst::from_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+            .filter(|inst| inst.op == Op::ModelCommit)
+            .any(|inst| {
+                resolve_model_slot(rt, at.module_id, locals, inst.aux, *at.ctx)
+                    .is_ok_and(|slot| slot == slot_id)
+            })
+    })
+}
+
 /// Whether the `Result` on top of the stack is an `Err`: a wrapped value in
 /// the one-slot form, a non-zero variant tag otherwise.
 fn returns_err(rt: &VmRuntime, at: &At<'_>, frame: &Frame) -> Result<bool, VmError> {
@@ -2875,7 +2912,7 @@ fn returns_err(rt: &VmRuntime, at: &At<'_>, frame: &Frame) -> Result<bool, VmErr
 
 /// The watches a returning mutating method selects: its Model's index and
 /// the predicate's mask over the change on top of the stack. Only the
-/// outermost transaction records a change, as a Model handle does.
+/// outermost transaction reaches here, as only a Model handle records one.
 fn watch_selection(
     rt: &mut VmRuntime,
     world: &mut World,
@@ -2902,17 +2939,9 @@ fn watch_selection(
     let Some(method) = entry.methods().find(|method| method.function == at.fn_idx) else {
         return Ok(None);
     };
-    let nested = rt.call_stack.iter().any(|record| {
-        entry
-            .methods()
-            .any(|method| method.function == record.caller.fn_idx)
-    });
     let Some(predicate) = at.view.get_function(entry.predicate) else {
         return Ok(None);
     };
-    if nested {
-        return Ok(None);
-    }
     let ret = usize::from(at.hdr.ret_slots);
     let start = frame.sp.checked_sub(ret).ok_or(VmError::StackUnderflow)?;
     let mut change = &rt.vstack[start..frame.sp];

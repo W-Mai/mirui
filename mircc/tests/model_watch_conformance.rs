@@ -51,6 +51,14 @@ crate::dual_module!(meter {
             Change::NONE
         }
 
+        /// An inner call's writes belong to the caller's transaction, so an
+        /// `Err` from the caller publishes them neither.
+        pub fn nested(&mut self, ok: bool) -> Result<Change, u8> {
+            self.bump();
+            self.n += 1000;
+            if ok { Ok(Change::NONE) } else { Err(2) }
+        }
+
         pub fn store(&mut self, ok: bool) -> Result<Change, u8> {
             self.n += 100;
             if ok { Ok(Change::SAVE) } else { Err(1) }
@@ -69,6 +77,8 @@ crate::dual_module!(meter {
                 Button (id: "twice", "twice") on Tap { m.twice(); }
                 Button (id: "ok", "ok") on Tap { let _ = m.store(true); }
                 Button (id: "err", "err") on Tap { let _ = m.store(false); }
+                Button (id: "nested_ok", "nested_ok") on Tap { let _ = m.nested(true); }
+                Button (id: "nested_err", "nested_err") on Tap { let _ = m.nested(false); }
             }
         }
     }
@@ -127,4 +137,27 @@ fn an_err_publishes_nothing() {
     assert_eq!(state(&dual), texts("0", "0", "0"));
     dual.tap("ok");
     assert_eq!(state(&dual), texts("200", "0", "1"));
+}
+
+/// How often the readers of `n` were notified on the VM side.
+fn vm_publishes(dual: &Dual) -> u32 {
+    use mirvm::runtime::VmRuntime;
+    let rt = dual.vm.world.resource::<VmRuntime>().unwrap();
+    let slot = rt
+        .get_model_slot(rt.module_model_slots(dual.module).unwrap()[0])
+        .unwrap();
+    let n = slot.field_index("n").unwrap();
+    slot.fields[usize::from(n)].signal.get_untracked()
+}
+
+#[test]
+fn an_inner_method_belongs_to_its_callers_transaction() {
+    let mut dual = dual();
+    dual.tap("nested_err");
+    assert_eq!(state(&dual), texts("0", "0", "0"), "the inner writes too");
+    assert_eq!(vm_publishes(&dual), 0);
+
+    dual.tap("nested_ok");
+    assert_eq!(state(&dual), texts("2002", "0", "0"));
+    assert_eq!(vm_publishes(&dual), 1, "one publish for both writes");
 }
