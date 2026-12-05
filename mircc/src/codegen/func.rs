@@ -2037,6 +2037,18 @@ impl FnCx<'_, '_> {
                 self.push_u32(*n)?;
                 (**t).clone()
             }
+            // The elements in the vector's storage and their count.
+            Ty::Vec(t) => {
+                self.handle(base)?;
+                self.emit(Inst::op(Op::VecData), 1, 2)?;
+                (**t).clone()
+            }
+            Ty::Ref(_, inner) if matches!(**inner, Ty::Vec(_)) => {
+                let Ty::Vec(t) = &**inner else { unreachable!() };
+                self.handle(base)?;
+                self.emit(Inst::op(Op::VecData), 1, 2)?;
+                (**t).clone()
+            }
             _ => self
                 .slice_parts(base)?
                 .ok_or_else(|| format!("cannot slice `{}` (result `{ty}`)", base.ty))?,

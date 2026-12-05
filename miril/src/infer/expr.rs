@@ -1577,7 +1577,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             );
         }
         if op.is_comparison() {
-            let l = self.expr(&b.left, None);
+            let l = self.compared(&b.left, None);
             let lt = self.shallow(&l.ty);
             // A literal on the right takes the referenced type (`*x > 5` with `x: &&i32`).
             let is_lit = matches!(peel_paren(&b.right), syn::Expr::Lit(_))
@@ -1591,7 +1591,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             } else {
                 lt
             };
-            let r = self.expr(&b.right, Some(&exp));
+            let r = self.compared(&b.right, Some(&exp));
             return self.comparison(op, l, r, span);
         }
         let exp = expected
@@ -1849,6 +1849,24 @@ impl<'c, 'a> FnCx<'c, 'a> {
                 span,
             );
         }
+        // A slice equals a slice, an array or a `Vec` of the same elements.
+        let seq = |t: &Ty| match t {
+            Ty::Ref(_, t) => matches!(**t, Ty::Slice(_) | Ty::Array(..) | Ty::Vec(_)),
+            t => matches!(t, Ty::Slice(_) | Ty::Array(..) | Ty::Vec(_)),
+        };
+        let slice = |t: &Ty| match t {
+            Ty::Ref(_, t) => matches!(**t, Ty::Slice(_)),
+            t => matches!(t, Ty::Slice(_)),
+        };
+        if matches!(op, BinOp::Eq | BinOp::Ne) && seq(&lt) && seq(&rt) && (slice(&lt) || slice(&rt))
+        {
+            let eq = self.slice_eq(l, r, span);
+            return if op == BinOp::Ne {
+                mk(ExprKind::Unary(UnOp::Not, Box::new(eq)), Ty::Bool, span)
+            } else {
+                eq
+            };
+        }
         // Peel equal reference depth.
         let (l, r) = self.peel_pair(l, r);
         let r = self.coerce(r, &l.ty.clone());
@@ -2046,6 +2064,57 @@ impl<'c, 'a> FnCx<'c, 'a> {
     }
 
     /// Element-wise `==` for `Option`, `Result`, tuples and arrays.
+    /// An operand of a comparison: `a[lo..hi]` compares the sub-slice it
+    /// borrows.
+    fn compared(&mut self, e: &syn::Expr, expected: Option<&Ty>) -> Expr {
+        match peel_paren(e) {
+            syn::Expr::Index(ix) if matches!(ix.index.as_ref(), syn::Expr::Range(_)) => {
+                let syn::Expr::Range(range) = ix.index.as_ref() else {
+                    unreachable!()
+                };
+                let span = self.span(ix);
+                self.sub_slice(&ix.expr, range, false, span)
+            }
+            _ => self.expr(e, expected),
+        }
+    }
+
+    /// `l == r` for a slice and a slice, an array or a `Vec`: the same
+    /// length and equal elements.
+    fn slice_eq(&mut self, l: Expr, r: Expr, span: Span) -> Expr {
+        let a = self.fresh_ident("l");
+        let b = self.fresh_ident("r");
+        self.scopes.push(Vec::new());
+        let by_ref = |cx: &mut Self, e: Expr| match cx.shallow(&e.ty) {
+            Ty::Ref(..) => e,
+            _ => cx.autoref(e, false),
+        };
+        let lr = by_ref(self, l);
+        let rr = by_ref(self, r);
+        let (s1, _) = self.temp_stmt(&a, lr, false);
+        let (s2, _) = self.temp_stmt(&b, rr, false);
+        let sp = proc_macro2::Span::call_site();
+        let body: syn::Expr = syn::parse_quote_spanned!(sp=> {
+            let mut eq = (*#a).len() == (*#b).len();
+            let mut i = 0usize;
+            while eq && i < (*#a).len() {
+                if (*#a)[i] != (*#b)[i] { eq = false; }
+                i += 1;
+            }
+            eq
+        });
+        let v = self.expr(&body, Some(&Ty::Bool));
+        self.scopes.pop();
+        mk(
+            ExprKind::Block(Block {
+                stmts: vec![s1, s2],
+                tail: Some(Box::new(v)),
+            }),
+            Ty::Bool,
+            span,
+        )
+    }
+
     fn structural_eq(&mut self, l: Expr, r: Expr, span: Span) -> Expr {
         let t = self.shallow(&l.ty);
         let a = self.fresh_ident("l");
