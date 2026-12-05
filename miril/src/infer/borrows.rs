@@ -253,6 +253,8 @@ impl<'h> Liveness<'h> {
             | ExprKind::Static(_)
             | ExprKind::FnPtr(_)
             | ExprKind::ComponentRow { .. }
+            | ExprKind::ResourceRow { .. }
+            | ExprKind::HasComponent { .. }
             | ExprKind::ModuleEvent(_)
             | ExprKind::Error => after,
         }

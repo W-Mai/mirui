@@ -446,6 +446,8 @@ impl Checker<'_, '_> {
             | ExprKind::Static(_)
             | ExprKind::FnPtr(_)
             | ExprKind::ComponentRow { .. }
+            | ExprKind::ResourceRow { .. }
+            | ExprKind::HasComponent { .. }
             | ExprKind::ModuleEvent(_)
             | ExprKind::Error => {}
         }
