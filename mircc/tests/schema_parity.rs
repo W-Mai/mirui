@@ -274,7 +274,9 @@ fn compiler_accepts_every_physical_key() {
 fn compiler_accepts_every_easing_constant() {
     for &(_, name) in BUILTIN_EASES {
         let constant = name.strip_prefix("ease_").unwrap_or(name).to_uppercase();
-        let source = format!("const T: Transition = Transition::tween(100, &ease::{constant});");
+        let source = format!(
+            "use mirui::anim::ease;\nconst T: Transition = Transition::tween(100, &ease::{constant});"
+        );
         mircc::Compiler::new()
             .compile_str(&source)
             .unwrap_or_else(|err| panic!("{constant}: {err}"));

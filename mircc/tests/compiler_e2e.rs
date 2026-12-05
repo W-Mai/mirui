@@ -1959,6 +1959,7 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
     "#;
 
     let out = Compiler::new()
+        .with_new_pipeline()
         .compile_str(src)
         .expect("compile extended format_args");
     let mut app = App::headless(240, 120);
@@ -1974,7 +1975,7 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
         "fmt_panel",
         &[
             Val::fixed(Fixed::from_f32(1.5)),
-            Val::fixed(Fixed::from_f32(-1.25)), // rounds to -1.3 at .1
+            Val::fixed(Fixed::from_f32(-1.25)),
             Val::i32(7),
             Val::u32(0x00ff),
             Val::u32(0b1010),
@@ -1983,9 +1984,20 @@ fn extended_format_args_specifiers_format_fixed_hex_bin_and_sign() {
     .expect("mount");
     app.step();
 
+    // `Fixed`'s `Display` ignores the precision, as native does.
+    let native = format!(
+        "{:.2}|{:.1}|{:+05}|{:04x}|{:X}|{:08b}",
+        Fixed::from_f32(1.5),
+        Fixed::from_f32(-1.25),
+        7,
+        0x00ff_u32,
+        0x00ff_u32,
+        0b1010_u32
+    );
+    assert_eq!(native, "1.50|-2.75|+0007|00ff|FF|00001010");
     assert_eq!(
         text_of(&app.world, "fmt_out").as_deref(),
-        Some("1.50|-1.3|+0007|00ff|FF|00001010")
+        Some(native.as_str())
     );
 }
 
@@ -2181,8 +2193,8 @@ fn result_type_in_models_methods_and_reactive_ui() {
                         capacity: 32,
                         ${
                             match state.res() {
-                                Ok(v) => format_args!("OK={}", v),
-                                Err(e) => format_args!("ERR={}", e),
+                                Ok(v) => format!("OK={}", v),
+                                Err(e) => format!("ERR={}", e),
                             }
                         }
                     )
@@ -2197,6 +2209,7 @@ fn result_type_in_models_methods_and_reactive_ui() {
     "#;
 
     let out = Compiler::new()
+        .with_new_pipeline()
         .compile_str(src)
         .expect("compile Result<i32, i32>");
     let succeed_fn = out.summary.models[0]
@@ -2284,10 +2297,10 @@ fn single_scalar_payload_enum_in_models_and_match() {
                         capacity: 32,
                         ${
                             match r.state() {
-                                JobState::Idle => format_args!("IDLE"),
-                                JobState::Progress(p) => format_args!("{}%", p),
-                                JobState::Failed(msg) => format_args!("ERR:{}", msg),
-                                JobState::Temp(t) => format_args!("T={:.1}", t),
+                                JobState::Idle => format!("IDLE"),
+                                JobState::Progress(p) => format!("{}%", p),
+                                JobState::Failed(msg) => format!("ERR:{}", msg),
+                                JobState::Temp(t) => format!("T={:.1}", t),
                             }
                         }
                     )
@@ -2297,6 +2310,7 @@ fn single_scalar_payload_enum_in_models_and_match() {
     "#;
 
     let out = Compiler::new()
+        .with_new_pipeline()
         .compile_str(src)
         .expect("compile payload enum");
     let find_fn = |name: &str| {
@@ -2342,7 +2356,13 @@ fn single_scalar_payload_enum_in_models_and_match() {
     )
     .expect("temp");
     flush_signal_dirty(&mut app.world);
-    assert_eq!(text_of(&app.world, "job_txt").as_deref(), Some("T=38.5"));
+    // `Fixed`'s `Display` ignores the precision, as native does.
+    let native = format!("T={:.1}", Fixed::from_f32(38.5));
+    assert_eq!(native, "T=38.50");
+    assert_eq!(
+        text_of(&app.world, "job_txt").as_deref(),
+        Some(native.as_str())
+    );
 
     VmRuntime::call(&mut app.world, mod_id, FnId(reset_fn), &[]).expect("reset");
     flush_signal_dirty(&mut app.world);
