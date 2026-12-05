@@ -309,6 +309,18 @@ impl ApiCatalog for ConstCatalog<'_> {
         {
             return Some(Err(needs_app(name)));
         }
+        // A `&mut self` method writes its updated receiver to the first
+        // result slots; with no result of its own that is the value returned.
+        let write_back = match item {
+            CallableRef::Method { owner, item } if item.receiver == Receiver::RefMut => {
+                if ret != TyRef::Unit {
+                    return None;
+                }
+                Some(owner.self_ty)
+            }
+            _ => None,
+        };
+        let ret = write_back.unwrap_or(ret);
         let rets = self.width(&ret)?;
         let mut cx = ConstCx {
             strings: Vec::new(),

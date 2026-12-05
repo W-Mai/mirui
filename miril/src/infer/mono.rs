@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use crate::diag::{FileId, Span, codes};
 use crate::hir::{DefId, DefKind, ItemNode};
 use crate::thir::{
-    AdtDef, Arm, Block, Callee, Expr, ExprKind, FnId, Lit, Pat, PatKind, Program, Stmt, Ty,
+    AdtDef, Arm, Block, Callee, Expr, ExprKind, FnId, Lit, LocalId, Pat, PatKind, Program, Stmt, Ty,
 };
 
 use super::Cx;
@@ -442,7 +442,11 @@ impl Cx<'_> {
             for l in &mut f.body.locals {
                 names.rename(&mut l.ty);
             }
-            walk_expr(&mut f.body.value, &mut |t| names.rename(t));
+            walk_expr(&mut f.body.value, &mut |n| {
+                if let Node::Ty(t) = n {
+                    names.rename(t)
+                }
+            });
         }
         for c in &mut program.consts {
             names.rename(&mut c.ty);
@@ -525,10 +529,31 @@ fn rename_ty(
     }
 }
 
-fn walk_pat(p: &mut Pat, f: &mut impl FnMut(&mut Ty)) {
-    f(&mut p.ty);
+/// A node [`walk_expr`] visits.
+pub(crate) enum Node<'a> {
+    Ty(&'a mut Ty),
+    Local(&'a mut LocalId),
+}
+
+/// Renumber the locals of `e` by `by`, for an expression moved into a body
+/// whose locals it is appended to.
+pub(crate) fn shift_locals(e: &mut Expr, by: u32) {
+    walk_expr(e, &mut |n| {
+        if let Node::Local(l) = n {
+            l.0 += by;
+        }
+    });
+}
+
+fn walk_pat(p: &mut Pat, f: &mut impl FnMut(Node<'_>)) {
+    f(Node::Ty(&mut p.ty));
     match &mut p.kind {
-        PatKind::Binding { sub: Some(s), .. } => walk_pat(s, f),
+        PatKind::Binding { local, sub, .. } => {
+            f(Node::Local(local));
+            if let Some(s) = sub {
+                walk_pat(s, f);
+            }
+        }
         PatKind::Tuple(ps) | PatKind::Or(ps) => ps.iter_mut().for_each(|q| walk_pat(q, f)),
         PatKind::Adt { fields, .. } => fields.iter_mut().for_each(|(_, q)| walk_pat(q, f)),
         PatKind::LangVariant { value: Some(v), .. } | PatKind::Deref(v) => walk_pat(v, f),
@@ -547,7 +572,7 @@ fn walk_pat(p: &mut Pat, f: &mut impl FnMut(&mut Ty)) {
     }
 }
 
-fn walk_block(b: &mut Block, f: &mut impl FnMut(&mut Ty)) {
+fn walk_block(b: &mut Block, f: &mut impl FnMut(Node<'_>)) {
     for s in &mut b.stmts {
         match s {
             Stmt::Let {
@@ -572,9 +597,9 @@ fn walk_block(b: &mut Block, f: &mut impl FnMut(&mut Ty)) {
     }
 }
 
-/// Visit every type in an expression tree.
-fn walk_expr(e: &mut Expr, f: &mut impl FnMut(&mut Ty)) {
-    f(&mut e.ty);
+/// Visit every type and local in an expression tree.
+fn walk_expr(e: &mut Expr, f: &mut impl FnMut(Node<'_>)) {
+    f(Node::Ty(&mut e.ty));
     match &mut e.kind {
         ExprKind::Unary(_, a)
         | ExprKind::Cast(a)
@@ -610,7 +635,7 @@ fn walk_expr(e: &mut Expr, f: &mut impl FnMut(&mut Ty)) {
             }
         }
         ExprKind::Adt { ty, fields, .. } => {
-            f(ty);
+            f(Node::Ty(ty));
             fields.iter_mut().for_each(|a| walk_expr(a, f));
         }
         ExprKind::LangVariant { value, .. } => {
@@ -648,8 +673,8 @@ fn walk_expr(e: &mut Expr, f: &mut impl FnMut(&mut Ty)) {
                 walk_expr(v, f);
             }
         }
+        ExprKind::Local(l) => f(Node::Local(l)),
         ExprKind::Lit(_)
-        | ExprKind::Local(_)
         | ExprKind::Const(_)
         | ExprKind::Static(_)
         | ExprKind::FnPtr(_)

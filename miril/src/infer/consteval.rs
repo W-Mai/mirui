@@ -1033,6 +1033,16 @@ impl Interp<'_, '_> {
         args: Vec<Val>,
         sp: Span,
     ) -> R<Val> {
+        // A `&mut self` method returns the updated receiver, which is
+        // written back to the place the receiver borrows.
+        let write_back = match (item, args.first()) {
+            (CallableRef::Method { item, .. }, Some(Val::Ptr(p)))
+                if item.receiver == mirui_schema::api::Receiver::RefMut =>
+            {
+                Some(p.clone())
+            }
+            _ => None,
+        };
         let mut native = Vec::with_capacity(args.len());
         for a in args {
             match self.to_native(a) {
@@ -1043,15 +1053,24 @@ impl Interp<'_, '_> {
         match self.cx.catalog.const_call(namespace, id, item, &native) {
             None => fail(sp, NATIVE_CALL),
             Some(Err(message)) => fail(sp, message),
-            Some(Ok(v)) => Ok(match v {
-                ConstNative::Unit => Val::Unit,
-                ConstNative::Bool(b) => Val::Bool(b),
-                ConstNative::Int(n) => Val::Int(n),
-                ConstNative::Float(f) => Val::Float(f),
-                ConstNative::Char(c) => Val::Char(c),
-                ConstNative::Str(s) => Val::Str(s),
-                ConstNative::Raw(slots) => Val::Native(slots),
-            }),
+            Some(Ok(v)) => {
+                let v = match v {
+                    ConstNative::Unit => Val::Unit,
+                    ConstNative::Bool(b) => Val::Bool(b),
+                    ConstNative::Int(n) => Val::Int(n),
+                    ConstNative::Float(f) => Val::Float(f),
+                    ConstNative::Char(c) => Val::Char(c),
+                    ConstNative::Str(s) => Val::Str(s),
+                    ConstNative::Raw(slots) => Val::Native(slots),
+                };
+                match write_back {
+                    Some(p) => {
+                        *self.place_mut(&p, sp)? = v;
+                        Ok(Val::Unit)
+                    }
+                    None => Ok(v),
+                }
+            }
         }
     }
 

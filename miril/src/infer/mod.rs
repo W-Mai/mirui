@@ -74,8 +74,9 @@ enum ConstState {
     InProgress,
     Done(Option<(Ty, ConstValue)>),
     /// A `const` whose initializer calls framework functions: it is
-    /// substituted at each use, as Rust substitutes every `const`.
-    Inline(Ty, crate::thir::Expr),
+    /// substituted at each use, as Rust substitutes every `const`, with
+    /// its locals.
+    Inline(crate::thir::Body),
 }
 
 /// Result of running the front end over one module tree.
@@ -1359,7 +1360,7 @@ impl<'a> Cx<'a> {
             && let Some(e) = expr
             && let Some(inline) = self.inline_const(def.module, self_ty.as_ref(), e, def.file, &ty)
         {
-            self.consts.insert(id, ConstState::Inline(ty, inline));
+            self.consts.insert(id, ConstState::Inline(inline));
             return None;
         }
         let def = self.krate.def(id);
@@ -1383,13 +1384,13 @@ impl<'a> Cx<'a> {
     }
 
     /// The initializer of a `const` substituted at its uses, when it calls
-    /// framework functions and uses no bindings of its own.
-    pub(crate) fn const_inline(&mut self, id: DefId) -> Option<(Ty, crate::thir::Expr)> {
+    /// framework functions.
+    pub(crate) fn const_inline(&mut self, id: DefId) -> Option<crate::thir::Body> {
         if !self.consts.contains_key(&id) {
             self.const_value(id);
         }
         match self.consts.get(&id) {
-            Some(ConstState::Inline(ty, e)) => Some((ty.clone(), e.clone())),
+            Some(ConstState::Inline(body)) => Some(body.clone()),
             _ => None,
         }
     }
@@ -1401,7 +1402,7 @@ impl<'a> Cx<'a> {
         expr: &syn::Expr,
         file: FileId,
         ty: &Ty,
-    ) -> Option<crate::thir::Expr> {
+    ) -> Option<crate::thir::Body> {
         let mut probe = Diagnostics::default();
         std::mem::swap(&mut probe, &mut self.diags);
         let body =
@@ -1409,9 +1410,7 @@ impl<'a> Cx<'a> {
         std::mem::swap(&mut probe, &mut self.diags);
         let body = body?;
         match consteval::eval_body(self, &body, Vec::new()) {
-            Err(err) if err.message == consteval::NATIVE_CALL && body.locals.is_empty() => {
-                Some(body.value)
-            }
+            Err(err) if err.message == consteval::NATIVE_CALL => Some(body),
             _ => None,
         }
     }

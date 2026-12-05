@@ -240,6 +240,18 @@ impl<'c, 'a> FnCx<'c, 'a> {
             .map(|(_, id)| *id)
     }
 
+    /// The value of a substituted `const` body, its locals appended to
+    /// this body's.
+    fn inline_body(&mut self, body: crate::thir::Body) -> Expr {
+        let mut value = body.value;
+        if !body.locals.is_empty() {
+            let base = self.locals.len() as u32;
+            self.locals.extend(body.locals);
+            super::mono::shift_locals(&mut value, base);
+        }
+        value
+    }
+
     pub fn fresh_ident(&mut self, hint: &str) -> Ident {
         self.tmp += 1;
         format_ident!("__mir_{}{}", hint, self.tmp)
@@ -3095,7 +3107,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     DefKind::Const => match self.cx.const_value(id) {
                         Some((ty, _)) => mk(ExprKind::Const(id), ty, span),
                         None => match self.cx.const_inline(id) {
-                            Some((_, e)) => e,
+                            Some(body) => self.inline_body(body),
                             None => err_expr(span),
                         },
                     },
@@ -3162,7 +3174,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     DefKind::Const => match self.cx.const_value(item) {
                         Some((ty, _)) => mk(ExprKind::Const(item), ty, span),
                         None => match self.cx.const_inline(item) {
-                            Some((_, e)) => e,
+                            Some(body) => self.inline_body(body),
                             None => err_expr(span),
                         },
                     },
