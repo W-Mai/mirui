@@ -3859,6 +3859,15 @@ impl<'c, 'a> FnCx<'c, 'a> {
         if let Some((item, _)) = self.cx.trait_item(&owner, name) {
             return Some(ValueTarget::Assoc(owner, item));
         }
+        // `Option::None` / `Option::Some` reached through the type's full
+        // path (`core::option::Option::None`): its variants.
+        if matches!(owner, Ty::Option(_)) {
+            match name {
+                "None" => return Some(ValueTarget::Res(Res::Lang(Lang::None))),
+                "Some" => return Some(ValueTarget::Res(Res::Lang(Lang::Some))),
+                _ => {}
+            }
+        }
         if matches!(owner, Ty::Vec(_) | Ty::Option(_))
             || matches!(owner, Ty::Int(_)) && matches!(name, "from" | "try_from")
             || matches!(owner, Ty::Float(_)) && name == "from"
