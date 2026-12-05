@@ -4,7 +4,7 @@ use alloc::string::String;
 
 use crate::ecs::{Entity, World};
 
-#[mirui::native(component(builders))]
+#[mirui::native(opaque, component(builders))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedId(pub Cow<'static, str>);
 

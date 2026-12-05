@@ -173,6 +173,7 @@ crate::native_manifest! {
         crate::ui::style::StylePreset,
         crate::ui::widgets::text_editing::TextSelection,
         crate::ui::widgets::text_editing::TextEditing,
+        crate::ui::id::NamedId,
         crate::ui::layout::node::FlexWrap,
         crate::ui::layout::node::LayoutStyle,
         crate::ui::layout::node::JustifyContent,

@@ -1170,6 +1170,49 @@ fn component_attach_inserts_like_a_native_insert() {
     assert_eq!(y.selection(), x.selection());
 }
 
+/// `id: "name"` in a typed compose: `NamedId::new` returns a described
+/// value, which attaches as native code inserts `NamedId::new(lit)`.
+#[test]
+fn a_named_id_is_a_typed_value_attached_like_native() {
+    use mirui::prelude::*;
+    use mirui::ui::NamedId;
+
+    let r = registry();
+    let ns = "mirui";
+    assert!(r.find_type(ns, "NamedId").is_some());
+    let named = r.find_component(ns, "NamedId").unwrap();
+    assert_eq!(named.item.params.len(), 1);
+    let new = link(&r, ns, named.id.unwrap());
+    let attach = r
+        .find_callable(
+            ns,
+            &mut |c| matches!(c, CallableRef::ComponentAttach(c) if c.name == "NamedId"),
+        )
+        .unwrap();
+    let attach = link(&r, ns, attach.id.unwrap());
+
+    let mut native = App::headless(16, 16);
+    let a = native.world.spawn_empty();
+    native.world.insert(a, NamedId::new("panel"));
+
+    let mut thunk = App::headless(16, 16);
+    let b = thunk.world.spawn_empty();
+    let mut handles = HandleTable::new();
+    let mut strings = Strings::default();
+    let panel = strings.alloc("panel").unwrap();
+    let mut cx = NativeCx::new(&mut thunk.world, Caps::ALL)
+        .with_handles(&mut handles)
+        .with_strings(&mut strings);
+    let mut value = [Val::UNIT];
+    r.call(new, &mut cx, &[panel], &mut value).unwrap();
+    r.call(attach, &mut cx, &[Val::from_entity(b), value[0]], &mut [])
+        .unwrap();
+    assert_eq!(
+        thunk.world.get::<NamedId>(b),
+        native.world.get::<NamedId>(a)
+    );
+}
+
 #[test]
 fn derived_trait_methods_call_the_native_impls() {
     let r = registry();
