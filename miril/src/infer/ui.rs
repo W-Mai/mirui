@@ -6,15 +6,16 @@ use std::collections::BTreeSet;
 
 use mirui_schema::api::{CallableRef, RouteKind};
 use mirui_schema::style::{StyleFieldId, StyleTarget};
-use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
+use proc_macro2::{Group, TokenStream, TokenTree};
 
 use super::expr::{FnCx, ValueTarget, err_expr, mk};
 use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::diag::{Diagnostic, Span, codes};
-use crate::hir::ItemNode;
 use crate::hir::compose::{
-    PageRoute, create_page, page_closure, page_route, page_widget, reactive_control, route_call,
+    PageRoute, create_page, page_closure, page_route, page_widget, prop_reads, reactive_control,
+    route_call,
 };
+use crate::hir::{ItemNode, NicheDef};
 use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
@@ -23,6 +24,17 @@ use crate::thir::{
     WidgetNode,
 };
 use crate::ui::{EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WidgetNodeIr};
+
+/// A `ui!(compose ..)` instance whose template is being expanded: its
+/// `@slot` fills and the scope they are written in.
+pub(crate) struct NicheFrame {
+    fills: std::collections::BTreeMap<String, Vec<UiNodeIr>>,
+    module: crate::hir::DefId,
+    file: crate::diag::FileId,
+    scopes: Vec<Vec<(String, LocalId)>>,
+    /// The frames outside the instance.
+    depth: usize,
+}
 
 impl FnCx<'_, '_> {
     /// The value of a `#[compose]` body (a single `ui!`), of type `ret`.
@@ -54,7 +66,21 @@ impl FnCx<'_, '_> {
         for node in nodes {
             match node {
                 UiNodeIr::Widget(w) => {
-                    if let Some(w) = self.ui_widget(w) {
+                    let name = w.name.to_string();
+                    let niche = (!self.find_widget(&name))
+                        .then(|| self.cx.krate.niches.iter().find(|n| n.name == name))
+                        .flatten()
+                        .cloned();
+                    let built = match niche {
+                        Some(niche) => self.ui_niche(w, &niche),
+                        None => self.ui_widget(w),
+                    };
+                    if let Some(w) = built {
+                        out.push(UiNode::Widget(w));
+                    }
+                }
+                UiNodeIr::Niche(slot) => {
+                    if let Some(w) = self.ui_slot(slot) {
                         out.push(UiNode::Widget(w));
                     }
                 }
@@ -179,6 +205,159 @@ impl FnCx<'_, '_> {
             )
             .help("put the inner `$` control flow inside a widget of the arm, e.g. `Column { if $ .. { .. } }`"),
         );
+    }
+
+    /// An instance of a `ui!(compose ..)` declaration, as the native
+    /// expansion builds it: a `View` with the instance's other attributes,
+    /// holding the template, then the instance's other children. The
+    /// template is the declaration module's code: its parameters are
+    /// locals given the arguments (or their type's default), read again
+    /// by each value of the template; each `@@slot` is a `View` holding
+    /// the instance's `@slot` fill, which is the caller's code, or the
+    /// slot's own default.
+    fn ui_niche(&mut self, w: &WidgetNodeIr, niche: &NicheDef) -> Option<WidgetNode> {
+        let decl = crate::hir::compose::niche_declaration(&niche.item)?;
+        let span = self.span(&w.name);
+        let param = |n: &str| decl.params.iter().any(|p| p.name == n);
+        let mut view = w.clone();
+        view.name = syn::Ident::new("View", w.name.span());
+        view.widget_id = Some(mirui_schema::widget::WidgetId::View);
+        view.kind = crate::ui::UiWidgetKind::Layout;
+        view.children = Vec::new();
+        view.remove_attrs(param);
+        let mut node = self.ui_widget(&view)?;
+        let plan = w.resolve();
+        let arguments: Vec<(String, &syn::Expr)> = plan
+            .authored()
+            .filter(|(a, _)| param(&a.name))
+            .map(|(a, _)| (a.name.clone(), a.value))
+            .collect();
+        let mut stmts = Vec::new();
+        let mut bound = Vec::new();
+        for p in &decl.params {
+            let ty = self.in_niche_scope(niche, |f| f.lower_ty(&p.ty));
+            let value = match arguments.iter().find(|(n, _)| p.name == n) {
+                Some((_, arg)) => {
+                    let v = self.expr(arg, Some(&ty));
+                    self.coerce(v, &ty)
+                }
+                None => {
+                    let pty = &p.ty;
+                    let default: syn::Expr =
+                        syn::parse_quote!(<#pty as ::core::default::Default>::default());
+                    self.in_niche_scope(niche, |f| {
+                        let v = f.expr(&default, Some(&ty));
+                        f.coerce(v, &ty)
+                    })
+                }
+            };
+            let name = p.name.to_string();
+            let local = self.new_local(&name, ty.clone(), false, span);
+            bound.push((name, local));
+            stmts.push(Stmt::Let {
+                pat: Pat {
+                    kind: PatKind::Binding {
+                        local,
+                        by_ref: None,
+                        sub: None,
+                    },
+                    ty,
+                    span,
+                },
+                init: Some(value),
+                otherwise: None,
+                span,
+            });
+        }
+        let mut fills = std::collections::BTreeMap::new();
+        let mut appended = Vec::new();
+        for child in &w.children {
+            match child {
+                UiNodeIr::Niche(fill) if !fill.is_declaration => {
+                    fills.insert(fill.name.to_string(), fill.body.clone());
+                }
+                other => appended.push(other.clone()),
+            }
+        }
+        self.niche_frames.push(NicheFrame {
+            fills,
+            module: self.module,
+            file: self.file,
+            scopes: self.scopes.clone(),
+            depth: self.niche_frames.len(),
+        });
+        let module = std::mem::replace(&mut self.module, niche.module);
+        let file = std::mem::replace(&mut self.file, niche.file);
+        let scopes = std::mem::replace(&mut self.scopes, vec![bound]);
+        let template = self.ui_nodes(&decl.nodes);
+        self.module = module;
+        self.file = file;
+        self.scopes = scopes;
+        self.niche_frames.pop();
+        let mut children = if stmts.is_empty() {
+            template
+        } else {
+            let select: syn::Expr = syn::parse_quote!(0);
+            let select = self.expr(&select, Some(&Ty::Int(IntTy::I32)));
+            let select = self.coerce(select, &Ty::Int(IntTy::I32));
+            let binds = Block { stmts, tail: None };
+            vec![UiNode::Branches(UiBranches {
+                reactive: false,
+                select,
+                arms: vec![template],
+                binds: vec![Some(mk(ExprKind::Block(binds), Ty::Unit, span))],
+            })]
+        };
+        children.extend(self.ui_nodes(&appended));
+        node.children = children;
+        Some(node)
+    }
+
+    /// `@@name` in a template: a `View` holding the fill of the instance
+    /// being expanded, in the caller's scope, or the slot's default.
+    fn ui_slot(&mut self, slot: &crate::ui::NicheNodeIr) -> Option<WidgetNode> {
+        let view = match crate::ui::parse_ui(quote::quote!(View {})).map(|t| t.nodes) {
+            Ok(nodes) => match nodes.into_iter().next() {
+                Some(UiNodeIr::Widget(w)) => w,
+                _ => return None,
+            },
+            Err(_) => return None,
+        };
+        let mut node = self.ui_widget(&view)?;
+        let fill = self
+            .niche_frames
+            .last()
+            .and_then(|f| f.fills.get(&slot.name.to_string()).cloned());
+        node.children = match fill {
+            Some(body) => {
+                let frame = self.niche_frames.pop().expect("a fill has its frame");
+                let inner = self.niche_frames.split_off(frame.depth);
+                let module = std::mem::replace(&mut self.module, frame.module);
+                let file = std::mem::replace(&mut self.file, frame.file);
+                let scopes = std::mem::replace(&mut self.scopes, frame.scopes.clone());
+                let children = self.ui_nodes(&body);
+                self.module = module;
+                self.file = file;
+                self.scopes = scopes;
+                self.niche_frames.extend(inner);
+                self.niche_frames.push(frame);
+                children
+            }
+            None => self.ui_nodes(&slot.body),
+        };
+        Some(node)
+    }
+
+    /// `f` run in the scope of the module declaring `niche`.
+    fn in_niche_scope<R>(&mut self, niche: &NicheDef, f: impl FnOnce(&mut Self) -> R) -> R {
+        let module = std::mem::replace(&mut self.module, niche.module);
+        let file = std::mem::replace(&mut self.file, niche.file);
+        let scopes = std::mem::take(&mut self.scopes);
+        let out = f(self);
+        self.module = module;
+        self.file = file;
+        self.scopes = scopes;
+        out
     }
 
     /// Whether the catalog describes widget `name`.
@@ -1571,43 +1750,6 @@ pub(super) fn prop_params(sig: &syn::Signature) -> BTreeSet<String> {
             syn::FnArg::Receiver(_) => None,
         })
         .collect()
-}
-
-/// `tokens` with each `p.get()` of a `prop!` parameter `p` read as `p`:
-/// typed code holds a parameter's value, which `get` reads natively.
-fn prop_reads(tokens: TokenStream, props: &BTreeSet<String>) -> TokenStream {
-    if props.is_empty() {
-        return tokens;
-    }
-    let tts: Vec<TokenTree> = tokens.into_iter().collect();
-    let mut out: Vec<TokenTree> = Vec::with_capacity(tts.len());
-    let punct =
-        |t: Option<&TokenTree>, c: char| matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == c);
-    let mut i = 0;
-    while i < tts.len() {
-        match &tts[i] {
-            TokenTree::Group(g) => {
-                let mut group = Group::new(g.delimiter(), prop_reads(g.stream(), props));
-                group.set_span(g.span());
-                out.push(TokenTree::Group(group));
-            }
-            TokenTree::Ident(name)
-                if props.contains(&name.to_string())
-                    && !punct(out.last(), '.')
-                    && !punct(out.last(), ':')
-                    && punct(tts.get(i + 1), '.')
-                    && matches!(tts.get(i + 2), Some(TokenTree::Ident(m)) if m == "get")
-                    && matches!(tts.get(i + 3), Some(TokenTree::Group(g))
-                        if g.delimiter() == Delimiter::Parenthesis && g.stream().is_empty()) =>
-            {
-                out.push(tts[i].clone());
-                i += 3;
-            }
-            other => out.push(other.clone()),
-        }
-        i += 1;
-    }
-    out.into_iter().collect()
 }
 
 /// `tokens` with each `param.route()` read as `(&__mirui_route)`.

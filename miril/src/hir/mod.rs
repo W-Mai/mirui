@@ -221,6 +221,17 @@ pub struct Crate {
     pub blocks: blocks::BlockScopes,
     /// Files read by `include_str!` / `include_bytes!`.
     pub includes: include::Includes,
+    /// The `ui!(compose Name ..)` declarations.
+    pub niches: Vec<NicheDef>,
+}
+
+/// A `ui!(compose Name ..)` declaration and the module that wrote it.
+#[derive(Clone)]
+pub struct NicheDef {
+    pub name: String,
+    pub module: DefId,
+    pub file: FileId,
+    pub item: Box<syn::ItemMacro>,
 }
 
 impl Crate {
@@ -266,6 +277,9 @@ impl Crate {
             rejected_generics: std::collections::BTreeSet::new(),
             components: Vec::new(),
             includes: include::Includes::new(),
+            niches: compose::Niches::default(),
+            niche_defs: Vec::new(),
+            deferred: Vec::new(),
         };
         let root = builder.new_def(Def {
             kind: DefKind::Mod,
@@ -301,6 +315,7 @@ impl Crate {
                 format!("parse error: {err}"),
             ),
         }
+        builder.expand_deferred();
 
         let mut blocks = blocks::BlockScopes::default();
         builder.collect_block_items(0, &mut blocks);
@@ -334,6 +349,7 @@ impl Crate {
             rejected_generics: builder.rejected_generics,
             blocks,
             includes: builder.includes,
+            niches: builder.niche_defs,
         }
     }
 }
@@ -352,6 +368,13 @@ struct Builder<'a> {
     /// What the API catalog describes for typed systems and handlers.
     described: system::Described,
     includes: include::Includes,
+    /// The declarations and registrations of `ui!(compose ..)` seen so far.
+    niches: compose::Niches,
+    niche_defs: Vec<NicheDef>,
+    /// The `#[compose]` functions left to the role lowering while not
+    /// every declaration was seen, with the declarations of their file:
+    /// decided again once the crate is collected.
+    deferred: Vec<(DefId, syn::ItemFn, system::Locals)>,
 }
 
 fn has_attr(attrs: &[Attribute], name: &str) -> bool {
@@ -459,6 +482,36 @@ impl Builder<'_> {
         });
         self.push_child(parent, id);
         id
+    }
+
+    /// Decide again, now that every `ui!(compose ..)` declaration and
+    /// registration is known, the `#[compose]` functions left to the role
+    /// lowering: one typed code compiles becomes a function.
+    fn expand_deferred(&mut self) {
+        if self.niches.decls.is_empty() {
+            return;
+        }
+        for (id, f, locals) in std::mem::take(&mut self.deferred) {
+            if !compose::typed(&f, &locals, &self.described, &self.niches) {
+                continue;
+            }
+            let file = self.defs[id.0 as usize].file;
+            self.check_fn_sig(file, &f.sig);
+            let def = &mut self.defs[id.0 as usize];
+            def.kind = DefKind::Fn;
+            def.attrs = DefAttrs {
+                compose: true,
+                ..fn_attrs(&f.attrs, &f.sig)
+            };
+            def.node = ItemNode::Fn {
+                sig: Box::new({
+                    let mut sig = f.sig;
+                    impl_trait::desugar_impl_args(&mut sig);
+                    sig
+                }),
+                body: Some(f.block),
+            };
+        }
     }
 
     /// Lifetime parameters are annotations and accepted everywhere; type
@@ -688,8 +741,17 @@ impl Builder<'_> {
                 let compose = self
                     .components
                     .last()
-                    .is_some_and(|c| compose::typed(&f, c, &self.described));
+                    .is_some_and(|c| compose::typed(&f, c, &self.described, &self.niches));
+                if has_attr(&f.attrs, "install") {
+                    compose::registered_niches(&f.block, &mut self.niches.installed);
+                }
                 if !system && !compose && ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
+                    if has_attr(&f.attrs, "compose")
+                        && let Some(locals) = self.components.last()
+                    {
+                        let id = DefId(self.defs.len() as u32);
+                        self.deferred.push((id, f.clone(), locals.clone()));
+                    }
                     self.add(
                         module,
                         module,
@@ -1050,7 +1112,26 @@ impl Builder<'_> {
                         Err(msg) => self.diags.error(codes::MACRO_EXPANSION, span, msg),
                     }
                 }
-                // Other item macros belong to the DSL path (`ui!`, `style_sheet!`, ...).
+                // A `ui!(compose ..)` declaration expands where typed code
+                // uses it; other item macros belong to the DSL path
+                // (`style_sheet!`, ...).
+                if m.mac.path.is_ident("ui")
+                    && let Some(decl) = compose::niche_declaration(&m)
+                {
+                    let name = decl.name.to_string();
+                    let locals = self.components.last().cloned().unwrap_or_default();
+                    self.niches
+                        .decls
+                        .entry(name.clone())
+                        .or_default()
+                        .push((decl, locals));
+                    self.niche_defs.push(NicheDef {
+                        name,
+                        module,
+                        file,
+                        item: Box::new(m),
+                    });
+                }
             }
             Item::Union(_) => self.diags.error(
                 codes::UNION,

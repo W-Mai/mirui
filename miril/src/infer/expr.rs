@@ -37,6 +37,9 @@ pub(crate) struct FnCx<'c, 'a> {
     pub next_label: u32,
     pub tmp: u32,
     pub in_const: bool,
+    /// The `ui!(compose ..)` instances whose templates are being expanded,
+    /// innermost last.
+    pub niche_frames: Vec<super::ui::NicheFrame>,
     /// Bindings of the first alternative of each enclosing or-pattern; the
     /// other alternatives bind the same locals.
     pub or_binds: Vec<Vec<(String, LocalId)>>,
@@ -300,6 +303,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             next_label: 0,
             tmp: 0,
             in_const: false,
+            niche_frames: Vec::new(),
             or_binds: Vec::new(),
             deferred: Vec::new(),
             exit_cleanups: Vec::new(),

@@ -1,9 +1,10 @@
 //! Which `#[compose]` functions the typed pipeline owns: those whose
 //! parameters are models declared in the same file, scalars and `prop!`
 //! scalars, and whose body is one `ui!` tree of layout widgets the API
-//! catalog describes, `if`s and `match`es, where every entry the shared
-//! resolver gives a widget lowers to a described native call. The role
-//! lowering keeps the others.
+//! catalog describes, `if`s, `match`es and instances of registered
+//! `ui!(compose ..)` declarations whose templates are such trees, where
+//! every entry the shared resolver gives a widget lowers to a described
+//! native call. The role lowering keeps the others.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,8 +12,9 @@ use syn::ItemFn;
 
 use super::system::{Described, Handler, Locals};
 use crate::compose::{ComposeParamKind, parse_role_type};
+use crate::niche::NicheDeclIr;
 use crate::resolve::{Binding, Class, Kind, WidgetPlan};
-use crate::ui::{EventHandlerIr, UiNodeIr, UiWidgetKind, WidgetNodeIr};
+use crate::ui::{EventHandlerIr, NicheNodeIr, UiNodeIr, UiWidgetKind, WidgetNodeIr};
 use mirui_schema::style::{StyleFieldId, StyleTarget};
 
 /// A widget as typed `ui!` code sees it.
@@ -22,8 +24,17 @@ pub struct WidgetShape {
     pub props: BTreeSet<String>,
 }
 
+/// The `ui!(compose Name ..)` declarations of the crate, by name, each with
+/// what its module declares, and the names an `#[install]` registers with
+/// `with_widget(ui!(compose Name))`.
+#[derive(Default)]
+pub struct Niches {
+    pub decls: BTreeMap<String, Vec<(NicheDeclIr, Locals)>>,
+    pub installed: BTreeSet<String>,
+}
+
 /// Whether `f` is a `#[compose]` typed code compiles (see the module docs).
-pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
+pub fn typed(f: &ItemFn, locals: &Locals, described: &Described, niches: &Niches) -> bool {
     let scalar = |ty: &syn::Type| {
         matches!(ty, syn::Type::Path(p) if p.qself.is_none()
             && p.path.get_ident().is_some_and(|i| ["bool", "i32", "u32", "Fixed"].iter().any(|s| i == s)))
@@ -56,7 +67,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
                 }
         })
         && ui_body(&f.block).is_some_and(|tokens| {
-            let cx = Cx::new(f, locals, described);
+            let cx = Cx::new(f, locals, described, niches);
             crate::ui::parse_ui(tokens)
                 .is_ok_and(|tree| tree.root.is_none() && cx.nodes(&tree.nodes))
         })
@@ -76,6 +87,13 @@ struct Cx<'a> {
     models: BTreeMap<String, String>,
     /// Inside the pages a page widget builds.
     in_page: std::cell::Cell<bool>,
+    niches: &'a Niches,
+    /// The declarations being expanded, outermost first.
+    expanding: Vec<String>,
+    /// In a declaration's template, the slots it declares so far.
+    slots: Option<std::cell::RefCell<BTreeSet<String>>>,
+    /// Inside an `if` or `match` arm.
+    in_arm: std::cell::Cell<u32>,
 }
 
 /// The tokens of the single `ui!` the block consists of.
@@ -92,7 +110,7 @@ pub fn ui_body(block: &syn::Block) -> Option<proc_macro2::TokenStream> {
 }
 
 impl<'a> Cx<'a> {
-    fn new(f: &ItemFn, locals: &'a Locals, described: &'a Described) -> Self {
+    fn new(f: &ItemFn, locals: &'a Locals, described: &'a Described, niches: &'a Niches) -> Self {
         let mut params = BTreeSet::new();
         let mut props = BTreeSet::new();
         let mut models = BTreeMap::new();
@@ -123,14 +141,112 @@ impl<'a> Cx<'a> {
             props,
             models,
             in_page: std::cell::Cell::new(false),
+            niches,
+            expanding: Vec::new(),
+            slots: None,
+            in_arm: std::cell::Cell::new(0),
         }
+    }
+
+    /// An instance of declaration `w.name` (see [`niche_declaration`]):
+    /// registered, not inside its own expansion, its arguments the
+    /// declaration's parameters (a `$` one for a `prop!` parameter), its
+    /// other attributes those of a `View`, and its children `@slot` fills
+    /// of declared slots and nodes appended after the template, which the
+    /// declaration's module expands as typed code.
+    fn niche(&self, w: &WidgetNodeIr) -> bool {
+        let name = w.name.to_string();
+        let Some([(decl, locals)]) = self.niches.decls.get(&name).map(Vec::as_slice) else {
+            return false;
+        };
+        let Some(view_shape) = self.widgets.get("View") else {
+            return false;
+        };
+        if !self.niches.installed.contains(&name)
+            || self.expanding.contains(&name)
+            || !w.events.is_empty()
+            || !w.enchants.is_empty()
+            || !w.transitions.is_empty()
+            || w.enter.is_some()
+            || w.exit.is_some()
+            || !decl.params.iter().all(|p| niche_param_ty(&p.ty))
+        {
+            return false;
+        }
+        let param = |n: &str| decl.params.iter().find(|p| p.name == n);
+        let arguments = w.resolve().authored().all(|(a, _)| match param(&a.name) {
+            Some(p) => match a.binding {
+                Binding::Reactive => p.prop && self.reactive_read(a.value),
+                Binding::Static => plain_argument(a.value),
+                _ => false,
+            },
+            None => true,
+        });
+        let mut view = w.clone();
+        view.name = syn::Ident::new("View", w.name.span());
+        view.widget_id = Some(mirui_schema::widget::WidgetId::View);
+        view.kind = UiWidgetKind::Layout;
+        view.children = Vec::new();
+        view.remove_attrs(|n| param(n).is_some());
+        let mut declared = BTreeSet::new();
+        declared_slots(&decl.nodes, &mut declared);
+        let children = w.children.iter().all(|child| match child {
+            UiNodeIr::Niche(fill) if !fill.is_declaration => {
+                declared.contains(&fill.name.to_string()) && self.nodes(&fill.body)
+            }
+            other => self.nodes(std::slice::from_ref(other)),
+        });
+        if !(arguments && lowered(&view, &view.resolve(), view_shape, self) && children) {
+            return false;
+        }
+        let mut expanding = self.expanding.clone();
+        expanding.push(name);
+        let template = Cx {
+            locals,
+            widgets: self.widgets,
+            handlers: &locals.handlers,
+            bindable: self.bindable,
+            params: decl.params.iter().map(|p| p.name.to_string()).collect(),
+            props: decl
+                .params
+                .iter()
+                .filter(|p| p.prop)
+                .map(|p| p.name.to_string())
+                .collect(),
+            models: BTreeMap::new(),
+            in_page: std::cell::Cell::new(self.in_page.get()),
+            niches: self.niches,
+            expanding,
+            slots: Some(Default::default()),
+            in_arm: std::cell::Cell::new(0),
+        };
+        template.nodes(&decl.nodes)
+    }
+
+    /// `@@name { default }` in a template: declared once, not under an
+    /// `if` or `match`, which would place it more than once.
+    fn slot(&self, slot: &NicheNodeIr) -> bool {
+        slot.is_declaration
+            && self.in_arm.get() == 0
+            && self
+                .slots
+                .as_ref()
+                .is_some_and(|s| s.borrow_mut().insert(slot.name.to_string()))
+            && self.nodes(&slot.body)
+    }
+
+    fn arm(&self, body: &[UiNodeIr]) -> bool {
+        self.in_arm.set(self.in_arm.get() + 1);
+        let ok = self.nodes(body);
+        self.in_arm.set(self.in_arm.get() - 1);
+        ok
     }
 
     fn nodes(&self, nodes: &[UiNodeIr]) -> bool {
         nodes.iter().all(|node| match node {
             UiNodeIr::Widget(w) => {
                 let Some(shape) = self.widgets.get(&w.name.to_string()) else {
-                    return false;
+                    return self.niche(w);
                 };
                 let name = w.name.to_string();
                 let page = page_widget(&name);
@@ -156,14 +272,15 @@ impl<'a> Cx<'a> {
                 b.condition
                     .as_ref()
                     .is_none_or(|c| !i.reactive || self.reactive_read(c))
-                    && self.nodes(&b.body)
+                    && self.arm(&b.body)
             }),
             // As `if`. An arm whose pattern binds builds with the values it
             // introduces; an inline handler under it keeps them as captures.
             UiNodeIr::Match(m) => {
                 (!m.reactive || self.reactive_read(&m.scrutinee))
-                    && m.arms.iter().all(|a| self.nodes(&a.body))
+                    && m.arms.iter().all(|a| self.arm(&a.body))
             }
+            UiNodeIr::Niche(slot) => self.slot(slot),
             _ => false,
         })
     }
@@ -583,4 +700,129 @@ fn direct_param(value: &syn::Expr, params: &BTreeSet<String>) -> bool {
         },
         _ => false,
     }
+}
+
+/// A `ui!(compose Name ..)` item as typed code expands it: each
+/// `p.get()` of a `prop!` parameter `p` read as `p`, which holds the
+/// parameter's value.
+pub fn niche_declaration(item: &syn::ItemMacro) -> Option<NicheDeclIr> {
+    let decl = crate::niche::parse_declaration(item).ok()?;
+    let props: BTreeSet<String> = decl
+        .params
+        .iter()
+        .filter(|p| p.prop)
+        .map(|p| p.name.to_string())
+        .collect();
+    let mut item = item.clone();
+    item.mac.tokens = prop_reads(item.mac.tokens, &props);
+    crate::niche::parse_declaration(&item).ok()
+}
+
+/// A parameter type typed code gives an instance's argument or its
+/// default.
+fn niche_param_ty(ty: &syn::Type) -> bool {
+    let named = |ty: &syn::Type, names: &[&str]| {
+        matches!(ty, syn::Type::Path(p) if p.qself.is_none()
+            && p.path.get_ident().is_some_and(|i| names.iter().any(|n| i == n)))
+    };
+    match ty {
+        syn::Type::Reference(r) => r.mutability.is_none() && named(&r.elem, &["str"]),
+        ty => named(ty, &["bool", "i32", "u32", "Fixed", "String"]),
+    }
+}
+
+/// An argument read again wherever the template reads its parameter: no
+/// method call or macro, so nothing it reads can change in between.
+fn plain_argument(value: &syn::Expr) -> bool {
+    #[derive(Default)]
+    struct Reads(bool);
+    impl<'ast> syn::visit::Visit<'ast> for Reads {
+        fn visit_expr_method_call(&mut self, _: &'ast syn::ExprMethodCall) {
+            self.0 = true;
+        }
+        fn visit_macro(&mut self, _: &'ast syn::Macro) {
+            self.0 = true;
+        }
+        fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {
+            self.0 = true;
+        }
+    }
+    let mut reads = Reads::default();
+    syn::visit::Visit::visit_expr(&mut reads, value);
+    !reads.0
+}
+
+/// The slots `nodes` declare.
+fn declared_slots(nodes: &[UiNodeIr], out: &mut BTreeSet<String>) {
+    for node in nodes {
+        match node {
+            UiNodeIr::Niche(slot) => {
+                if slot.is_declaration {
+                    out.insert(slot.name.to_string());
+                }
+                declared_slots(&slot.body, out);
+            }
+            UiNodeIr::Widget(w) => declared_slots(&w.children, out),
+            UiNodeIr::If(i) => i.branches.iter().for_each(|b| declared_slots(&b.body, out)),
+            UiNodeIr::Match(m) => m.arms.iter().for_each(|a| declared_slots(&a.body, out)),
+            _ => {}
+        }
+    }
+}
+
+/// `tokens` with each `p.get()` of a `prop!` parameter `p` read as `p`:
+/// typed code holds a parameter's value, which `get` reads natively.
+pub(crate) fn prop_reads(
+    tokens: proc_macro2::TokenStream,
+    props: &BTreeSet<String>,
+) -> proc_macro2::TokenStream {
+    use proc_macro2::{Delimiter, Group, TokenTree};
+    if props.is_empty() {
+        return tokens;
+    }
+    let tts: Vec<TokenTree> = tokens.into_iter().collect();
+    let mut out: Vec<TokenTree> = Vec::with_capacity(tts.len());
+    let punct =
+        |t: Option<&TokenTree>, c: char| matches!(t, Some(TokenTree::Punct(p)) if p.as_char() == c);
+    let mut i = 0;
+    while i < tts.len() {
+        match &tts[i] {
+            TokenTree::Group(g) => {
+                let mut group = Group::new(g.delimiter(), prop_reads(g.stream(), props));
+                group.set_span(g.span());
+                out.push(TokenTree::Group(group));
+            }
+            TokenTree::Ident(name)
+                if props.contains(&name.to_string())
+                    && !punct(out.last(), '.')
+                    && !punct(out.last(), ':')
+                    && punct(tts.get(i + 1), '.')
+                    && matches!(tts.get(i + 2), Some(TokenTree::Ident(m)) if m == "get")
+                    && matches!(tts.get(i + 3), Some(TokenTree::Group(g))
+                        if g.delimiter() == Delimiter::Parenthesis && g.stream().is_empty()) =>
+            {
+                out.push(tts[i].clone());
+                i += 3;
+            }
+            other => out.push(other.clone()),
+        }
+        i += 1;
+    }
+    out.into_iter().collect()
+}
+
+/// The declarations `block` registers, `with_widget(ui!(compose Name))`.
+pub fn registered_niches(block: &syn::Block, out: &mut BTreeSet<String>) {
+    struct Calls<'o>(&'o mut BTreeSet<String>);
+    impl<'ast> syn::visit::Visit<'ast> for Calls<'_> {
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            if mac.path.is_ident("ui")
+                && let Some(rest) = crate::niche::strip_compose_keyword(&mac.tokens)
+                && let Ok(name) = syn::parse2::<syn::Ident>(rest)
+            {
+                self.0.insert(name.to_string());
+            }
+        }
+    }
+    syn::visit::Visit::visit_block(&mut Calls(out), block);
 }

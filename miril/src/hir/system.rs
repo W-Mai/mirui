@@ -11,7 +11,7 @@ use syn::{Item, ItemFn};
 use crate::compose::{ComposeParamKind, QueryItemIr, parse_role_type};
 
 /// The `#[component]` and `#[model]` structs of one file, by name.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Locals {
     components: BTreeSet<String>,
     models: BTreeSet<String>,
