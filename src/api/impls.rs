@@ -59,6 +59,41 @@ scalar! {
     Entity => TyRef::Named(mirui_schema::api::TypePath::new("mirui", "Entity")), get_entity, put_entity, |v| v, |w| w;
 }
 
+/// `core::num::NonZero*`: one slot holding a value other than zero. Dynamic
+/// modules name it as the `core` type, which their prelude defines.
+macro_rules! non_zero {
+    ($($t:ident => $name:literal;)*) => {$(
+        impl ApiType for core::num::$t {
+            const TY: TyRef = TyRef::Named(mirui_schema::api::TypePath::new("core", $name));
+            const SLOTS: usize = 1;
+        }
+        impl ApiValue for core::num::$t {
+            fn read<A: NativeAbi>(
+                _cx: &mut A::Cx<'_>,
+                slots: &[A::Slot],
+                base: usize,
+            ) -> Result<Self, A::Trap> {
+                let w = A::get_u32(slots[0]).ok_or_else(|| bad::<A>(base))?;
+                Self::new(w.try_into().map_err(|_| bad::<A>(base))?).ok_or_else(|| bad::<A>(base))
+            }
+            fn write<A: NativeAbi>(
+                self,
+                _cx: &mut A::Cx<'_>,
+                out: &mut [A::Slot],
+            ) -> Result<(), A::Trap> {
+                out[0] = A::put_u32(u32::from(self.get()));
+                Ok(())
+            }
+        }
+    )*};
+}
+
+non_zero! {
+    NonZeroU8 => "NonZeroU8";
+    NonZeroU16 => "NonZeroU16";
+    NonZeroU32 => "NonZeroU32";
+}
+
 macro_rules! wide {
     ($($t:ty => $ty:ident, |$v:ident| $to:expr, |$w:ident| $from:expr;)*) => {$(
         impl ApiType for $t {

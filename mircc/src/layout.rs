@@ -221,6 +221,16 @@ impl<'a> Layout<'a> {
             TyRef::Str => Ty::Ref(false, Box::new(Ty::Str)),
             TyRef::String => Ty::String,
             TyRef::Into(t) => return self.ty_of_ref(t),
+            // `core::num::NonZero*`, which the prelude defines.
+            TyRef::Named(p) if p.namespace == "core" => {
+                let adt = self
+                    .program
+                    .adts
+                    .iter()
+                    .find(|a| a.name == p.name)
+                    .ok_or_else(|| format!("type `core::{}` is not in the program", p.name))?;
+                Ty::Adt(adt.def)
+            }
             TyRef::Named(p) => {
                 let desc = self
                     .catalog
@@ -351,6 +361,8 @@ impl<'a> Layout<'a> {
             | TyRef::Vec(_)
             | TyRef::FnPtr(..) => 1,
             TyRef::Into(t) => self.tyref_slots_at(t, d)?,
+            // `core::num::NonZero*`: one integer.
+            TyRef::Named(path) if path.namespace == "core" => 1,
             TyRef::Named(path) => {
                 let desc = self
                     .catalog

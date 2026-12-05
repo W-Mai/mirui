@@ -439,6 +439,15 @@ impl<'a> Cx<'a> {
             })
     }
 
+    /// A `core` type the API describes by name (`NonZeroU16`), as the
+    /// prelude defines it.
+    fn core_type(&self, name: &str) -> Option<DefId> {
+        self.prelude_items().into_iter().find(|&d| {
+            let def = self.krate.def(d);
+            def.kind == crate::hir::DefKind::Struct && def.name == name
+        })
+    }
+
     fn prelude_items(&self) -> Vec<DefId> {
         match &self.krate.def(self.krate.prelude).node {
             ItemNode::Mod { items, .. } => items.clone(),
@@ -876,6 +885,20 @@ impl<'a> Cx<'a> {
             TyRef::String => Ty::String,
             // The callee receives the target; callers convert into it.
             TyRef::Into(t) => self.ty_from_ref(t, span),
+            TyRef::Named(p) if p.namespace == "core" => match self.core_type(p.name) {
+                Some(d) => Ty::Adt(d),
+                None => {
+                    self.error(
+                        codes::UNKNOWN_EXTERN,
+                        span,
+                        format!(
+                            "type `core::{}` is not available to dynamic modules",
+                            p.name
+                        ),
+                    );
+                    Ty::Error
+                }
+            },
             TyRef::Named(p) => {
                 if let Some(desc) = self.catalog.find_type(p.namespace, p.name) {
                     Ty::Extern(ExternTy {
