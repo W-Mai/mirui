@@ -234,6 +234,7 @@ const fn props(h: u64, list: &[PropDesc]) -> u64 {
         let p = &list[i];
         h = ty(str_(h, p.name), &p.ty);
         h = bool_(bool_(bool_(h, p.reactive), p.responsive), p.apply_first);
+        h = byte(h, p.effect_role as u8);
         i += 1;
     }
     h

@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 9;
+pub const API_FORMAT_VERSION: u16 = 10;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -362,6 +362,9 @@ pub struct PropDesc {
     /// Applied before the widget's other props (e.g. a slider's range
     /// before its value).
     pub apply_first: bool,
+    /// Ordering of a reactive binding's effect among the widget's effects,
+    /// as native bindings order them.
+    pub effect_role: crate::prop::PropertyEffectRole,
 }
 
 /// Trailing `u8` argument of every prop apply callable.

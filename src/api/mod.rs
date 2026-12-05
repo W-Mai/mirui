@@ -79,6 +79,7 @@ pub mod __private {
     pub use crate::input::event::contract::{Event, EventSource};
     pub use ::core::any::Any;
     pub use ::core::result::Result::{self, Err, Ok};
+    pub use mirui_schema::prop::PropertyEffectRole;
     pub use mirui_schema::widget::DefaultDirection;
 
     use super::{Caps, FnDesc, ImplDesc, ParamDesc, PropDesc, Receiver, TyRef};
@@ -128,6 +129,7 @@ pub mod __private {
         reactive: false,
         responsive: false,
         apply_first: false,
+        effect_role: mirui_schema::prop::PropertyEffectRole::Ordinary,
     };
 
     /// Filler for `const` array assembly in `native_manifest!`.

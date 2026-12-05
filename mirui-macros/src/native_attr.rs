@@ -2620,6 +2620,16 @@ fn prop_fields(
 /// Named thunk bodies of one fragment.
 type Thunks = Vec<(Ident, TokenStream)>;
 
+/// Effect role of a binding to `marker`, named by its last path segment as
+/// native `ui!` names it (`prop::Visible` → `Maintenance`).
+fn marker_role(marker: &Type) -> Ident {
+    let name = last_ident(marker).map(Ident::to_string).unwrap_or_default();
+    format_ident!(
+        "{}",
+        mirui_schema::prop::effect_role_for_marker(&name).as_rust_ident()
+    )
+}
+
 fn marker_props(args: &Args) -> Result<(Vec<TokenStream>, Thunks)> {
     let p = p();
     let names: Vec<&str> = args.props.iter().map(|(n, _)| n.as_str()).collect();
@@ -2643,12 +2653,14 @@ fn marker_props(args: &Args) -> Result<(Vec<TokenStream>, Thunks)> {
         let reactive = !args.static_props.contains(name);
         let responsive = args.responsive.contains(name);
         let first = args.apply_first.contains(name);
+        let role = marker_role(marker);
         descs.push(quote!(#p::PropDesc {
             name: #name,
             ty: <#value as #p::ApiType>::TY,
             reactive: #reactive,
             responsive: #responsive,
             apply_first: #first,
+            effect_role: #p::__private::PropertyEffectRole::#role,
         }));
         thunks.push((
             format_ident!("__prop_{}", name),
@@ -2766,6 +2778,7 @@ fn widget_fragment(
             reactive: true,
             responsive: false,
             apply_first: false,
+            effect_role: #p::__private::PropertyEffectRole::Ordinary,
         }));
         thunks.push((
             format_ident!("__prop_{}", fname),

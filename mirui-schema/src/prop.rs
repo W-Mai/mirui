@@ -41,6 +41,15 @@ impl PropertyEffectRole {
             Self::Maintenance => "Maintenance",
         }
     }
+
+    pub const fn from_u8(tag: u8) -> Option<Self> {
+        match tag {
+            0 => Some(Self::Ordinary),
+            1 => Some(Self::Display),
+            2 => Some(Self::Maintenance),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -726,4 +735,14 @@ pub fn style_prop(attr: &str) -> Option<PropId> {
 
 pub fn effect_role_for_property(rust_name: &str) -> PropertyEffectRole {
     prop_by_rust_name(rust_name).map_or(Ordinary, |desc| desc.effect_role)
+}
+
+/// Effect role of a binding to the `prop::<rust_name>` marker: the table's
+/// role, and `Display` for the composite transform markers (`Translate`,
+/// `Scale`, `Origin`) that have no table entry of their own.
+pub fn effect_role_for_marker(rust_name: &str) -> PropertyEffectRole {
+    match rust_name {
+        "Scale" | "Translate" | "Origin" => PropertyEffectRole::Display,
+        _ => effect_role_for_property(rust_name),
+    }
 }

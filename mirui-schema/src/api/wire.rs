@@ -178,6 +178,7 @@ impl W {
             w.bool(p.reactive);
             w.bool(p.responsive);
             w.bool(p.apply_first);
+            w.u8(p.effect_role as u8);
         });
     }
 
@@ -473,6 +474,13 @@ impl R<'_> {
                 reactive: r.bool()?,
                 responsive: r.bool()?,
                 apply_first: r.bool()?,
+                effect_role: {
+                    let tag = r.u8()?;
+                    crate::prop::PropertyEffectRole::from_u8(tag).ok_or(WireError::BadTag {
+                        what: "effect role",
+                        tag,
+                    })?
+                },
             })
         })
     }

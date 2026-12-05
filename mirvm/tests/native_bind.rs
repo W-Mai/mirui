@@ -3005,3 +3005,40 @@ fn type_aliases_describe_their_targets() {
         <(mirui::core::i18n::Locale, &'static str, &'static str) as ApiType>::TY
     );
 }
+
+#[test]
+fn props_carry_the_effect_role_native_bindings_order_by() {
+    use mirui_schema::prop::{BUILTIN_PROPS, PropertyEffectRole, effect_role_for_marker};
+    let r = registry();
+    let desc = mirui::api::Mirui::description();
+    let pairs = desc
+        .widgets
+        .iter()
+        .flat_map(|w| w.props.iter().map(move |p| (Some(w.name), p)))
+        .chain(desc.common_props.iter().map(|p| (None, p)));
+    let mut checked = 0;
+    for (widget, prop) in pairs {
+        // The native attribute of the same name on that widget.
+        let Some(native) = BUILTIN_PROPS.iter().find(|n| {
+            n.attr_name == prop.name
+                && (n.widgets.is_empty() || widget.is_some_and(|w| n.widgets.contains(&w)))
+        }) else {
+            continue;
+        };
+        assert_eq!(
+            prop.effect_role,
+            effect_role_for_marker(native.rust_name),
+            "{widget:?}.{}",
+            prop.name
+        );
+        checked += 1;
+    }
+    assert!(checked > 30, "{checked}");
+    let visible = r.find_prop("mirui", "Text", "visible").unwrap().item;
+    assert_eq!(visible.effect_role, PropertyEffectRole::Maintenance);
+    let text = r.find_prop("mirui", "Text", "text").unwrap().item;
+    assert_eq!(text.effect_role, PropertyEffectRole::Display);
+    // Field props of an extension widget bind as ordinary effects.
+    let level = r.find_prop("ext_a", "Gauge", "level").unwrap().item;
+    assert_eq!(level.effect_role, PropertyEffectRole::Ordinary);
+}

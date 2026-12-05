@@ -2,7 +2,6 @@ use crate::capture::{FreeCaptureUse, capture_output, strip_bound_captures};
 use crate::{compose_input, mold, style};
 use miril::ui::EventHandlerIr;
 pub(super) use miril::ui::{UiWidgetKind as WidgetKind, classify_widget_name};
-use mirui_schema::prop::effect_role_for_property;
 use mirui_schema::widget::RESERVED_LAYOUT_NAMES;
 use quote::quote;
 
@@ -108,10 +107,7 @@ fn direct_format_args_call(
 pub(super) fn binding_role(property: &syn::Ident) -> proc_macro2::TokenStream {
     let name = property.to_string();
     let role = syn::Ident::new(
-        match name.as_str() {
-            "Scale" | "Translate" | "Origin" => "Display",
-            _ => effect_role_for_property(&name).as_rust_ident(),
-        },
+        mirui_schema::prop::effect_role_for_marker(&name).as_rust_ident(),
         property.span(),
     );
     quote! { ::mirui::__macro_support::BindingRole::#role }
