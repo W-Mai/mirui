@@ -391,9 +391,10 @@ pub(crate) struct LoadedModule {
     pub(crate) installed_classes: Vec<(String, alloc::boxed::Box<str>)>,
     pub(crate) timer_bindings: Vec<alloc::rc::Weak<crate::scheduled::DynamicBinding>>,
     pub(crate) model_slots: Vec<ModelSlotId>,
-    /// Per function, the selector of the Model instance its `ModelCommit`
-    /// addresses: set for the mutating methods of a Model.
-    pub(crate) commit_selectors: Vec<Option<u8>>,
+    /// Per function, the instance its `ModelCommit` addresses: set for the
+    /// mutating methods of a Model, which run as an update of that
+    /// instance's native root.
+    pub(crate) commit_selectors: Vec<Option<CommitSite>>,
     /// Runtime key of each event the module declares, fresh per revision.
     pub(crate) event_keys: Vec<u32>,
     app_listeners: Vec<(Entity, ListenerId)>,
@@ -406,9 +407,18 @@ impl Drop for LoadedModule {
     }
 }
 
+/// How a mutating method addresses its instance and ends its update.
+#[derive(Clone, Copy)]
+pub(crate) struct CommitSite {
+    /// The `model_local_or_slot` selector of the instance.
+    pub(crate) selector: u8,
+    /// The method returns a `Result`, whose `Err` rejects the update.
+    pub(crate) result: bool,
+}
+
 /// [`LoadedModule::commit_selectors`] of `view`. A function's commits all
 /// address its own instance, so the first one tells.
-fn commit_selectors(view: ModuleView<'_>) -> Vec<Option<u8>> {
+fn commit_selectors(view: ModuleView<'_>) -> Vec<Option<CommitSite>> {
     (0..view.function_count())
         .map(|index| {
             let code = view
@@ -417,7 +427,10 @@ fn commit_selectors(view: ModuleView<'_>) -> Vec<Option<u8>> {
             code.chunks_exact(4)
                 .filter_map(|b| crate::format::Inst::from_bytes([b[0], b[1], b[2], b[3]]))
                 .find(|inst| inst.op == crate::format::Op::ModelCommit)
-                .map(|inst| inst.aux)
+                .map(|inst| CommitSite {
+                    selector: inst.aux,
+                    result: inst.imm & crate::format::Inst::COMMIT_RESULT != 0,
+                })
         })
         .collect()
 }
@@ -2871,7 +2884,8 @@ impl VmRuntime {
                 let fname = view.get_str(field.name_str_idx).expect("verified str");
                 fields.push((fname, field.default_val, field.flags));
             }
-            let slot_id = self.alloc_model_slot(DynamicModelSlot::new(id, name, &fields));
+            let slot_id =
+                self.alloc_model_slot(DynamicModelSlot::new(id, name, &fields).registered(world));
             model_slots.push(slot_id);
         }
         self.install_documents(world, id, view, &model_slots);
@@ -3184,8 +3198,9 @@ impl VmRuntime {
                 }
                 updated_slots.push(slot_id);
             } else {
-                let slot_id =
-                    self.alloc_model_slot(DynamicModelSlot::new(module_id, name, &new_fields));
+                let slot_id = self.alloc_model_slot(
+                    DynamicModelSlot::new(module_id, name, &new_fields).registered(world),
+                );
                 newly_allocated_slots.push(slot_id);
                 created.push((idx as u16, slot_id));
                 updated_slots.push(slot_id);
@@ -3431,6 +3446,9 @@ impl VmRuntime {
                 self.release_model_slot(sid);
             }
             for (sid, snapshot) in old_slots_snapshot {
+                // The snapshot shares the instance's root and publisher, which
+                // the migration rebound to the new fields.
+                snapshot.rebind();
                 self.model_slots[sid.0 as usize] = snapshot;
             }
             let mut failed_assets =

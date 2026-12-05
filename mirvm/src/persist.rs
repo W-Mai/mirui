@@ -473,8 +473,15 @@ impl VmRuntime {
             }
         }
         for slot in changed {
-            if let Some(instance) = self.get_model_slot_mut(slot) {
-                instance.commit();
+            if let Some(instance) = self.get_model_slot(slot) {
+                instance.mark_candidate();
+                // The restored values reach their observers through the
+                // instance's root, as an accepted update's do.
+                if let Some(model) = instance.model.clone()
+                    && model.ready(true)
+                {
+                    model.update(|| true);
+                }
             }
         }
         Ok(())

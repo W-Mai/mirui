@@ -556,8 +556,8 @@ impl Inst {
         Self::new(op, 0, 0)
     }
 
-    /// `ModelCommit` immediate of a method returning `Result`: the returned
-    /// value is on top of the stack, and an `Err` discards the transaction.
+    /// `ModelCommit` immediate of a method returning `Result`: an `Err`
+    /// rejects the method's update.
     pub const COMMIT_RESULT: u16 = 1;
 
     pub const fn to_bytes(self) -> [u8; 4] {
@@ -816,7 +816,7 @@ impl ModelPersistSchema {
 /// A mutating method of a watched Model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WatchedMethod {
-    /// The function that runs `ModelCommit` when the method returns.
+    /// The method's function, whose code holds `ModelCommit`.
     pub function: u16,
     /// The method returns `Result<Change, E>`: an `Err` publishes nothing.
     pub result: bool,

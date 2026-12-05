@@ -221,7 +221,7 @@ impl<M: Model> ModelMetadata<M> {
         let OwnerState::Bound(world) = owner.0 else {
             panic!("model metadata requires a registered owner");
         };
-        let sources = M::sources();
+        let sources = M::instance_sources(value.as_deref());
         let derived_sources = M::derived_sources();
         let watches = M::watches();
         let lifetime = super::identity::ModelLifetime::new();

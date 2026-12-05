@@ -316,6 +316,10 @@ pub enum TrapCode {
     StackExhausted,
     /// A native call stopped.
     Native(crate::native::Trap),
+    /// A mutating Model method was called where its instance cannot be
+    /// updated: in a read-only callback, from another App, or on a retired
+    /// or poisoned instance. Nothing was written.
+    ModelNotWritable,
 }
 
 impl fmt::Display for TrapCode {
@@ -333,6 +337,7 @@ impl fmt::Display for TrapCode {
             Self::HeapBudget => f.write_str("heap byte budget exhausted"),
             Self::StackExhausted => f.write_str("value stack exhausted"),
             Self::Native(trap) => write!(f, "native call failed: {trap:?}"),
+            Self::ModelNotWritable => f.write_str("model cannot be updated here"),
         }
     }
 }

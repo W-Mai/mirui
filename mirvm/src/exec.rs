@@ -345,8 +345,6 @@ enum Exit {
 /// runs in the same dispatch loop.
 #[derive(Clone, Copy)]
 pub(crate) struct CallRecord {
-    /// The module the caller runs in.
-    module: ModuleId,
     caller: Activation,
     caller_scoped: bool,
     /// Start of the callee's entries in the string scope.
@@ -361,6 +359,9 @@ pub(crate) struct CallRecord {
 /// `rt.vstack[base..base + count]`, just above the value-stack top, until the
 /// next call overwrites them. Strings and vectors the function returns pass
 /// to the caller's string scope when `parent_scoped`, else they persist.
+///
+/// A mutating Model method runs as an update of its instance's native root
+/// unless one is already open: then it is plain code inside that update.
 #[allow(clippy::too_many_arguments)]
 fn call_frame(
     rt: &mut VmRuntime,
@@ -373,6 +374,171 @@ fn call_frame(
     depth: usize,
     parent_scoped: bool,
 ) -> Result<(usize, usize), VmError> {
+    let call = Call {
+        module_id,
+        fn_idx,
+        args,
+        ctx,
+        depth,
+        parent_scoped,
+    };
+    match opening_update(rt, &call)? {
+        Some(update) => call_in_update(rt, world, call, fuel, update, (fn_idx, 0)),
+        None => call_frame_plain(rt, world, call, fuel),
+    }
+}
+
+/// One call [`call_frame`] makes.
+#[derive(Clone, Copy)]
+struct Call<'a> {
+    module_id: ModuleId,
+    fn_idx: u16,
+    args: Args<'a>,
+    ctx: &'a ExecContext,
+    depth: usize,
+    parent_scoped: bool,
+}
+
+/// The update a call of a mutating method opens: its instance and the root
+/// that runs the update.
+struct OpenUpdate {
+    slot: ModelSlotId,
+    site: crate::runtime::CommitSite,
+    model: alloc::rc::Rc<mirui::core::model::DynModel>,
+}
+
+/// The update `call` must run inside: set when it calls a mutating method
+/// of an instance with a root and no update of that root is running.
+fn opening_update(rt: &VmRuntime, call: &Call<'_>) -> Result<Option<OpenUpdate>, VmError> {
+    let Some(&Some(site)) = rt
+        .get_module(call.module_id)
+        .and_then(|loaded| loaded.commit_selectors.get(usize::from(call.fn_idx)))
+    else {
+        return Ok(None);
+    };
+    let slot = resolve_model_slot_by(
+        rt,
+        call.module_id,
+        |index| arg_slot(rt, call.args, index),
+        site.selector,
+        *call.ctx,
+    )?;
+    let Some(model) = rt.get_model_slot(slot).and_then(|slot| slot.model.clone()) else {
+        return Ok(None);
+    };
+    if model.is_updating() {
+        return Ok(None);
+    }
+    Ok(Some(OpenUpdate { slot, site, model }))
+}
+
+/// Argument slot `index` of `args`, as the callee's local `index` holds it.
+fn arg_slot(rt: &VmRuntime, args: Args<'_>, index: usize) -> Option<Val> {
+    match args {
+        Args::Slice(args) => args.get(index).copied(),
+        Args::Stack(start, len) => (index < len)
+            .then(|| rt.vstack.get(start + index).copied())
+            .flatten(),
+        Args::Env(env, args) => match index {
+            0 => Some(env),
+            _ => args.get(index - 1).copied(),
+        },
+    }
+}
+
+/// Run `call` as the update `update` opens. The method's writes publish
+/// when it returns, unless it returned `Err` or trapped: the update is then
+/// rejected, its writes stay and no observer hears of them. Where the root
+/// cannot take an update (a read-only callback, another App, a retired
+/// instance) the call traps before it runs, at `trap_at` (function, pc).
+fn call_in_update(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    call: Call<'_>,
+    fuel: &mut u32,
+    update: OpenUpdate,
+    trap_at: (u16, u16),
+) -> Result<(usize, usize), VmError> {
+    let OpenUpdate { slot, site, model } = update;
+    if !model.ready(true) {
+        let error = trap_error(
+            call.module_id.0,
+            trap_at.0,
+            trap_at.1,
+            TrapCode::ModelNotWritable,
+            None,
+        );
+        if let VmError::Trap(info) = &error {
+            rt.last_trap = Some(TrapInfo::clone(info));
+        }
+        return Err(error);
+    }
+    let mut outcome = None;
+    model.update(|| {
+        let result = call_frame_plain(rt, world, call, fuel).and_then(|(base, count)| {
+            let accepted = finish_update(rt, world, &call, fuel, slot, site, base, count)?;
+            Ok(((base, count), accepted))
+        });
+        let accepted = matches!(result, Ok((_, true)));
+        if let Some(instance) = rt.get_model_slot_mut(slot) {
+            instance.mark_candidate();
+            if !accepted {
+                instance.clear_dirty();
+            }
+        }
+        outcome = Some(result.map(|(results, _)| results));
+        accepted
+    });
+    outcome.expect("the model root ran the update")
+}
+
+/// Whether a mutating method's update, its results at
+/// `rt.vstack[base..base + count]`, is accepted; an accepted one advances
+/// the revisions of the watches its change selects.
+#[allow(clippy::too_many_arguments)]
+fn finish_update(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    call: &Call<'_>,
+    fuel: &mut u32,
+    slot: ModelSlotId,
+    site: crate::runtime::CommitSite,
+    base: usize,
+    count: usize,
+) -> Result<bool, VmError> {
+    if site.result && is_err(&rt.vstack[base..base + count]) {
+        return Ok(false);
+    }
+    let module = rt
+        .get_module(call.module_id)
+        .ok_or(VmError::ModuleNotFound)?
+        .module
+        .clone();
+    let view = module.view().ok_or(VmError::ModuleNotFound)?;
+    if view.has_model_watch()
+        && let Some((model, mask)) =
+            watch_selection(rt, world, &view, call, fuel, slot, base, count)?
+    {
+        rt.bump_revisions(&view, slot, model, mask)?;
+    }
+    Ok(true)
+}
+
+/// [`call_frame`] without opening an update.
+fn call_frame_plain(
+    rt: &mut VmRuntime,
+    world: &mut World,
+    call: Call<'_>,
+    fuel: &mut u32,
+) -> Result<(usize, usize), VmError> {
+    let Call {
+        module_id,
+        fn_idx,
+        args,
+        ctx,
+        depth,
+        parent_scoped,
+    } = call;
     let depth = depth.max(rt.reentry_depth);
     let max_depth = usize::from(rt.vm_limits.max_call_depth);
     if depth >= max_depth {
@@ -849,7 +1015,8 @@ fn interpret(
                     op_model_load_field_untracked(rt, &at, &mut frame, inst)
                 }
                 Op::ModelStoreField => op_model_store_field(rt, &at, &mut frame, inst),
-                Op::ModelCommit => op_model_commit(rt, world, &at, &mut frame, inst, fuel),
+                // Marks a mutating method; its call runs the update.
+                Op::ModelCommit => Ok(()),
                 Op::HostModelGetField => op_host_model_get_field(rt, world, &at, &mut frame, inst),
                 Op::HostModelCallMethod => {
                     op_host_model_call_method(rt, world, &at, &mut frame, inst)
@@ -890,13 +1057,50 @@ fn interpret(
                 if depth + 1 >= usize::from(rt.vm_limits.max_call_depth) {
                     return Err(VmError::CallDepthExceeded);
                 }
+                let call = Call {
+                    module_id,
+                    fn_idx: callee,
+                    args: Args::Stack(start, argc),
+                    ctx,
+                    depth: depth + 1,
+                    parent_scoped: scoped,
+                };
+                if let Some(update) = opening_update(rt, &call)? {
+                    // The update encloses the whole method, so it runs to its
+                    // return here, before the caller continues.
+                    let trap_at = (fn_idx, pc.saturating_sub(1) as u16);
+                    let (from, count) = call_in_update(rt, world, call, fuel, update, trap_at)?;
+                    match results {
+                        ResultsTo::First => {
+                            let result = if count > 0 {
+                                rt.vstack[from]
+                            } else {
+                                Val::UNIT
+                            };
+                            frame.push(&mut rt.vstack, result)?;
+                        }
+                        ResultsTo::Slots(dest) => {
+                            frame.sp = dest;
+                            frame.reserve(count)?;
+                            rt.vstack.copy_within(from..from + count, dest);
+                        }
+                    }
+                    act = Activation {
+                        fn_idx,
+                        pc,
+                        frame,
+                        depth,
+                        cursor_base,
+                        override_base,
+                    };
+                    continue;
+                }
                 let string_base = rt.string_scope.len();
                 let callee_cursor_base = rt.query_cursors.len();
                 let callee_override_base = rt.anim_guards.len();
                 let callee_frame =
                     enter_frame(rt, &view, module_id, callee, Args::Stack(start, argc))?;
                 rt.call_stack.push(CallRecord {
-                    module: module_id,
                     caller: Activation {
                         fn_idx,
                         pc,
@@ -2908,141 +3112,90 @@ fn op_model_store_field(
     Ok(())
 }
 
-#[inline(never)]
-fn op_model_commit(
-    rt: &mut VmRuntime,
-    world: &mut World,
-    at: &At<'_>,
-    frame: &mut Frame,
-    inst: Inst,
-    fuel: &mut u32,
-) -> Result<(), VmError> {
-    let module_id = at.module_id;
-    let ctx = *at.ctx;
-    let slot_id = resolve_model_slot(rt, module_id, &rt.vstack[frame.locals()], inst.aux, ctx)?;
-    if enclosing_transaction(rt, at, slot_id) {
-        // A method called from a method of the same instance is plain code
-        // inside the caller's transaction, which publishes its writes.
-        return Ok(());
-    }
-    if inst.imm & Inst::COMMIT_RESULT != 0 && returns_err(rt, at, frame)? {
-        // `Err` publishes nothing: no field, revision or event.
-        rt.get_model_slot_mut(slot_id)
-            .ok_or(VmError::ModelSlotNotFound)?
-            .discard();
-        return Ok(());
-    }
-    if at.view.has_model_watch()
-        && let Some((model, mask)) = watch_selection(rt, world, at, frame, slot_id, fuel)?
-    {
-        rt.bump_revisions(at.view, slot_id, model, mask)?;
-    }
-    rt.get_model_slot_mut(slot_id)
-        .ok_or(VmError::ModelSlotNotFound)?
-        .commit();
-    Ok(())
-}
-
-/// Whether a caller on the call stack commits `slot_id`: it is then a
-/// mutating method of the same instance, and its transaction encloses the
-/// running one, as a Model handle's update encloses the methods it calls.
-/// One lookup per caller, at most `max_call_depth` of them.
-fn enclosing_transaction(rt: &VmRuntime, at: &At<'_>, slot_id: ModelSlotId) -> bool {
-    let Some(selectors) = rt
-        .get_module(at.module_id)
-        .map(|loaded| &loaded.commit_selectors)
-    else {
-        return false;
-    };
-    rt.call_stack.iter().any(|record| {
-        let Some(&Some(selector)) = selectors.get(usize::from(record.caller.fn_idx)) else {
-            return false;
-        };
-        if record.module != at.module_id {
-            return false;
-        }
-        let locals = rt
-            .vstack
-            .get(record.caller.frame.locals())
-            .unwrap_or_default();
-        resolve_model_slot(rt, at.module_id, locals, selector, *at.ctx)
-            .is_ok_and(|slot| slot == slot_id)
-    })
-}
-
-/// Whether the `Result` on top of the stack is an `Err`: a wrapped value in
+/// Whether `results`, a returned `Result`, is an `Err`: a wrapped value in
 /// the one-slot form, a non-zero variant tag otherwise.
-fn returns_err(rt: &VmRuntime, at: &At<'_>, frame: &Frame) -> Result<bool, VmError> {
-    let ret = usize::from(at.hdr.ret_slots);
-    let start = frame.sp.checked_sub(ret).ok_or(VmError::StackUnderflow)?;
-    Ok(match rt.vstack.get(start) {
-        Some(tag) if ret == 1 => tag.is_err(),
-        Some(tag) => tag.data != 0,
-        None => false,
-    })
+fn is_err(results: &[Val]) -> bool {
+    match results {
+        [tag] => tag.is_err(),
+        [tag, ..] => tag.data != 0,
+        [] => false,
+    }
 }
 
-/// The watches a returning mutating method selects: its Model's index and
-/// the predicate's mask over the change on top of the stack. Only the
-/// outermost transaction reaches here, as only a Model handle records one.
+/// The watches an accepted mutating method selects: its Model's index and
+/// the predicate's mask over the change it returned, at
+/// `rt.vstack[base..base + count]`.
+#[allow(clippy::too_many_arguments)]
 fn watch_selection(
     rt: &mut VmRuntime,
     world: &mut World,
-    at: &At<'_>,
-    frame: &Frame,
-    slot_id: ModelSlotId,
+    view: &ModuleView<'_>,
+    call: &Call<'_>,
     fuel: &mut u32,
+    slot_id: ModelSlotId,
+    base: usize,
+    count: usize,
 ) -> Result<Option<(u16, u32)>, VmError> {
     let Some(model) = rt
-        .get_module(at.module_id)
+        .get_module(call.module_id)
         .and_then(|loaded| loaded.model_slots.iter().position(|&s| s == slot_id))
     else {
         return Ok(None);
     };
     let model = model as u16;
-    let Some(entry) = at
-        .view
+    let Some(entry) = view
         .iter_model_watch()
         .flatten()
         .find(|entry| entry.model == model)
     else {
         return Ok(None);
     };
-    let Some(method) = entry.methods().find(|method| method.function == at.fn_idx) else {
+    let Some(method) = entry
+        .methods()
+        .find(|method| method.function == call.fn_idx)
+    else {
         return Ok(None);
     };
-    let Some(predicate) = at.view.get_function(entry.predicate) else {
+    let Some(predicate) = view.get_function(entry.predicate) else {
         return Ok(None);
     };
-    let ret = usize::from(at.hdr.ret_slots);
-    let start = frame.sp.checked_sub(ret).ok_or(VmError::StackUnderflow)?;
-    let mut change = &rt.vstack[start..frame.sp];
-    if method.result {
-        if returns_err(rt, at, frame)? {
-            return Ok(None);
-        }
-        // An `Ok` is its payload in the one-slot form, after the tag otherwise.
-        if ret > 1 {
-            change = &change[1..];
-        }
+    if method.result && is_err(&rt.vstack[base..base + count]) {
+        return Ok(None);
     }
+    // An `Ok` is its payload in the one-slot form, after the tag otherwise.
+    let change = if method.result && count > 1 {
+        base + 1
+    } else {
+        base
+    };
     let width = usize::from(predicate.param_slots);
-    let args: alloc::vec::Vec<Val> = change.iter().copied().take(width).collect();
-    if args.len() != width {
+    if change + width > base + count {
         return Ok(None);
     }
-    let (base, count) = call_frame(
+    // The predicate's frame goes above the method's results, which it reads
+    // as its arguments.
+    let saved_top = rt.vstack_top;
+    rt.vstack_top = base + count;
+    let ran = call_frame_plain(
         rt,
         world,
-        at.module_id,
-        entry.predicate,
-        Args::Slice(&args),
-        at.ctx,
+        Call {
+            module_id: call.module_id,
+            fn_idx: entry.predicate,
+            args: Args::Stack(change, width),
+            ctx: call.ctx,
+            depth: call.depth + 1,
+            parent_scoped: false,
+        },
         fuel,
-        at.depth + 1,
-        false,
-    )?;
-    let mask = if count > 0 { rt.vstack[base].data } else { 0 };
+    );
+    rt.vstack_top = saved_top;
+    let (mask_at, mask_count) = ran?;
+    let mask = if mask_count > 0 {
+        rt.vstack[mask_at].data
+    } else {
+        0
+    };
     Ok((mask != 0).then_some((model, mask)))
 }
 
@@ -4450,6 +4603,17 @@ fn resolve_model_slot(
     aux: u8,
     ctx: ExecContext,
 ) -> Result<ModelSlotId, VmError> {
+    resolve_model_slot_by(rt, module_id, |index| locals.get(index).copied(), aux, ctx)
+}
+
+/// [`resolve_model_slot`] with the locals read by `local`.
+fn resolve_model_slot_by(
+    rt: &VmRuntime,
+    module_id: ModuleId,
+    local: impl FnOnce(usize) -> Option<Val>,
+    aux: u8,
+    ctx: ExecContext,
+) -> Result<ModelSlotId, VmError> {
     let slot_id = if aux == 0xff {
         if let Some(slot) = ctx.default_model_slot {
             slot
@@ -4460,7 +4624,7 @@ fn resolve_model_slot(
         }
     } else if aux >= 0x80 {
         let local_idx = usize::from(aux & 0x7f);
-        if let Some(&local) = locals.get(local_idx) {
+        if let Some(local) = local(local_idx) {
             if local.tag == ValTag::Handle as u8 && local.aux == HandleKind::ModelSlot as u8 {
                 ModelSlotId(local.data)
             } else {

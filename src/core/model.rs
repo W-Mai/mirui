@@ -7,6 +7,7 @@ use core::cell::{Cell, RefCell};
 use crate::ecs::world::WorldId;
 
 pub(crate) mod collection;
+mod dynamic;
 mod identity;
 mod list;
 mod map;
@@ -27,6 +28,8 @@ pub use set::ModelSet;
 #[doc(hidden)]
 pub use set::{ModelSetHandle, ModelSetOwned};
 
+#[doc(hidden)]
+pub use dynamic::{DynModel, ErasedModelHost};
 #[doc(hidden)]
 pub use identity::ModelRef;
 #[doc(hidden)]
@@ -203,6 +206,15 @@ pub trait Model: ModelMethods + Sized + 'static {
 
     #[doc(hidden)]
     fn sources() -> Self::Sources;
+
+    /// The sources of the instance `value`, or of a member not yet active
+    /// when `None`. An instance whose observers live with its value (a
+    /// dynamic model's host) overrides it.
+    #[doc(hidden)]
+    fn instance_sources(value: Option<&Self>) -> Self::Sources {
+        let _ = value;
+        Self::sources()
+    }
 
     #[doc(hidden)]
     fn publish(sources: &Self::Sources, changes: Self::ObservationChanges);

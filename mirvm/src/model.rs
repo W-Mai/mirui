@@ -1,8 +1,12 @@
-//! `ModelSlotId` indirection and zero-allocation bitmask-dirty `DynamicModelSlot`.
+//! `ModelSlotId` indirection and `DynamicModelSlot`, whose updates run on a
+//! native model root that publishes its zero-allocation bitmask-dirty fields.
 
+use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::{Cell, RefCell};
 
+use mirui::core::model::DynModel;
 use mirui::core::reactive::Signal;
 
 use crate::error::VmError;
@@ -33,13 +37,94 @@ pub struct DynamicField {
     pub schema_flags: u16,
 }
 
+/// The written fields of one instance and the `Signal`s that tell their
+/// observers, shared with the instance's native root: the root publishes
+/// them when it accepts an update, so publication never touches the
+/// runtime.
+#[derive(Default)]
+pub(crate) struct DynPublish {
+    dirty_low: Cell<u64>,
+    dirty_overflow: RefCell<Vec<u64>>,
+    /// Per field, the `Signal` of an observed field.
+    signals: RefCell<Vec<Option<Signal<u32>>>>,
+}
+
+impl DynPublish {
+    /// Take `fields`' signals and forget pending writes, after the fields
+    /// were created, migrated or restored by a rollback.
+    fn rebind(&self, fields: &[DynamicField]) {
+        let mut signals = self.signals.borrow_mut();
+        signals.clear();
+        signals.extend(
+            fields
+                .iter()
+                .map(|field| field.observed.then(|| field.signal.clone())),
+        );
+        let mut overflow = self.dirty_overflow.borrow_mut();
+        overflow.clear();
+        overflow.resize(fields.len().saturating_sub(64).div_ceil(64), 0);
+        self.dirty_low.set(0);
+    }
+
+    fn mark(&self, idx: usize) {
+        if idx < 64 {
+            self.dirty_low.set(self.dirty_low.get() | 1u64 << idx);
+        } else if let Some(word) = self.dirty_overflow.borrow_mut().get_mut((idx - 64) / 64) {
+            *word |= 1u64 << ((idx - 64) % 64);
+        }
+    }
+
+    fn clear(&self) {
+        self.dirty_low.set(0);
+        self.dirty_overflow.borrow_mut().fill(0);
+    }
+
+    fn notify(&self, idx: usize) {
+        let signal = self.signals.borrow().get(idx).cloned().flatten();
+        if let Some(signal) = signal {
+            signal.update(|rev| *rev = rev.wrapping_add(1));
+        }
+    }
+}
+
+impl mirui::core::model::ErasedModelHost for DynPublish {
+    /// Flush the dirty bits to the field `Signal`s with zero heap
+    /// allocations.
+    fn publish(&self) {
+        let mut mask = self.dirty_low.replace(0);
+        while mask != 0 {
+            let bit = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            self.notify(bit);
+        }
+        let words = self.dirty_overflow.borrow().len();
+        for word_idx in 0..words {
+            let Some(mut w) = self
+                .dirty_overflow
+                .borrow_mut()
+                .get_mut(word_idx)
+                .map(core::mem::take)
+            else {
+                break;
+            };
+            while w != 0 {
+                let bit = w.trailing_zeros() as usize;
+                w &= w - 1;
+                self.notify(64 + word_idx * 64 + bit);
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DynamicModelSlot {
     pub owner_module: Option<ModuleId>,
     pub name: String,
     pub fields: Vec<DynamicField>,
-    dirty_low: u64,
-    dirty_overflow: Vec<u64>,
+    pub(crate) publish: Rc<DynPublish>,
+    /// The native root that runs this instance's updates; none on a
+    /// temporary instance standing in for one.
+    pub(crate) model: Option<Rc<DynModel>>,
     /// The save candidate of the persistent root this instance belongs to.
     #[cfg(feature = "persistence")]
     pub(crate) persistence: Option<crate::persist::SlotPersistence>,
@@ -61,16 +146,24 @@ impl DynamicModelSlot {
                 schema_flags,
             });
         }
-        let overflow_words = fields.len().saturating_sub(64).div_ceil(64);
+        let publish = Rc::new(DynPublish::default());
+        publish.rebind(&fields);
         Self {
             owner_module: Some(owner_module),
             name: name.into(),
             fields,
-            dirty_low: 0,
-            dirty_overflow: alloc::vec![0u64; overflow_words],
+            publish,
+            model: None,
             #[cfg(feature = "persistence")]
             persistence: None,
         }
+    }
+
+    /// Register the instance's native root in `world`.
+    pub(crate) fn registered(mut self, world: &mut mirui::ecs::World) -> Self {
+        let host: Rc<dyn mirui::core::model::ErasedModelHost> = self.publish.clone();
+        self.model = Some(Rc::new(DynModel::register(world, host)));
+        self
     }
 
     pub fn field_index(&self, name: &str) -> Option<u16> {
@@ -122,72 +215,30 @@ impl DynamicModelSlot {
         if idx >= self.fields.len() {
             return Err(VmError::InvalidField { index });
         }
-        if idx < 64 {
-            self.dirty_low |= 1u64 << idx;
-        } else {
-            let word = (idx - 64) / 64;
-            let bit = (idx - 64) % 64;
-            if let Some(slot) = self.dirty_overflow.get_mut(word) {
-                *slot |= 1u64 << bit;
-            }
-        }
+        self.publish.mark(idx);
         Ok(())
     }
 
-    /// Forget pending changes without notifying observers, after a Model
-    /// initialiser wrote the first values of a new instance.
+    /// Forget pending changes without notifying observers: a Model
+    /// initialiser wrote the first values of a new instance, or the update
+    /// that wrote them was rejected.
     pub fn clear_dirty(&mut self) {
-        self.dirty_low = 0;
-        self.dirty_overflow.fill(0);
+        self.publish.clear();
     }
 
-    /// End a rejected mutation: its writes stay but notify no reader. The
-    /// record is still a save candidate, as `ModelRoot::update_path`
-    /// marks it before learning the update was rejected.
-    pub fn discard(&mut self) {
+    /// Make the persistent root this instance belongs to a save candidate:
+    /// an update ended, accepted or not, as `ModelRoot::update_path` marks
+    /// it before learning whether the update was rejected.
+    pub(crate) fn mark_candidate(&self) {
         #[cfg(feature = "persistence")]
         if let Some(persistence) = &self.persistence {
             mirui::core::model::PersistenceState::changed(&*persistence.candidate);
         }
-        self.clear_dirty();
     }
 
-    /// Flush dirty bits to field `Signal`s with zero heap allocations. A
-    /// commit ends a mutation, which makes a persistent root a save candidate.
-    pub fn commit(&mut self) -> u32 {
-        #[cfg(feature = "persistence")]
-        if let Some(persistence) = &self.persistence {
-            mirui::core::model::PersistenceState::changed(&*persistence.candidate);
-        }
-        let mut notified = 0u32;
-        let mut mask = self.dirty_low;
-        self.dirty_low = 0;
-        while mask != 0 {
-            let bit = mask.trailing_zeros() as usize;
-            mask &= mask - 1;
-            if let Some(field) = self.fields.get(bit)
-                && field.observed
-            {
-                field.signal.update(|rev| *rev = rev.wrapping_add(1));
-                notified += 1;
-            }
-        }
-        for (word_idx, word) in self.dirty_overflow.iter_mut().enumerate() {
-            let mut w = *word;
-            *word = 0;
-            while w != 0 {
-                let bit = w.trailing_zeros() as usize;
-                w &= w - 1;
-                let idx = 64 + word_idx * 64 + bit;
-                if let Some(field) = self.fields.get(idx)
-                    && field.observed
-                {
-                    field.signal.update(|rev| *rev = rev.wrapping_add(1));
-                    notified += 1;
-                }
-            }
-        }
-        notified
+    /// Take the fields' signals again after a rollback restored them.
+    pub(crate) fn rebind(&self) {
+        self.publish.rebind(&self.fields);
     }
 
     /// In-place schema migration during hot-reload: preserves both live `Val` state and
@@ -237,11 +288,8 @@ impl DynamicModelSlot {
                 });
             }
         }
-        let overflow_words = migrated.len().saturating_sub(64).div_ceil(64);
         self.fields = migrated;
-        self.dirty_low = 0;
-        self.dirty_overflow.clear();
-        self.dirty_overflow.resize(overflow_words, 0);
+        self.publish.rebind(&self.fields);
         fresh
     }
 
@@ -251,8 +299,8 @@ impl DynamicModelSlot {
         self.owner_module = None;
         self.name = String::new();
         self.fields = Vec::new();
-        self.dirty_low = 0;
-        self.dirty_overflow = Vec::new();
+        self.publish.rebind(&[]);
+        self.model = None;
         #[cfg(feature = "persistence")]
         {
             self.persistence = None;
