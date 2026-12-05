@@ -243,6 +243,7 @@ fn generate_with(layout: Layout<'_>, role: Option<&Models>) -> Result<CodegenMod
         pool_cache: HashMap::new(),
         import_cache: HashMap::new(),
         compose_binds: Vec::new(),
+        compose_routes: Vec::new(),
     };
     let mut errors = Vec::new();
     let mut composes = Vec::new();
@@ -358,6 +359,9 @@ pub(crate) struct ModCx<'p> {
     /// The bindings of the `match` arms a typed compose's blueprint is in,
     /// outermost first: each value evaluated there runs them first.
     pub(crate) compose_binds: Vec<miril::thir::Expr>,
+    /// The route locals of the pages a typed compose's blueprint is in,
+    /// with the compose argument each is forwarded as.
+    pub(crate) compose_routes: Vec<(miril::thir::LocalId, u16)>,
 }
 
 impl<'p> ModCx<'p> {
@@ -889,9 +893,13 @@ fn relocate_blueprint(
                     fn_idx,
                     captures,
                 } => {
-                    // The module's own events keep their ids; a described
-                    // one names its binding callable's import.
-                    let event_id = if event_id >= ModuleEventSchema::BIND_BASE {
+                    // The module's own events and the built-in
+                    // `CreatePage` keep their ids; a described one names
+                    // its binding callable's import.
+                    let event_id = if !(ModuleEventSchema::NATIVE_BIND_BASE
+                        ..ModuleEventSchema::BIND_BASE)
+                        .contains(&event_id)
+                    {
                         event_id
                     } else {
                         let import = event_id

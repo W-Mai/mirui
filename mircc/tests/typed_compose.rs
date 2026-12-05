@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use mircc::new_pipeline::{self, Input};
-use miril::thir::{Callee, ExprKind, Program, UiNode, WidgetNode};
+use miril::thir::{Callee, ExprKind, Program, PropApply, UiNode, WidgetNode};
 use mirui_schema::api::CallableRef;
 
 const SOURCE: &str = r#"
@@ -84,10 +84,13 @@ fn spawned(w: &WidgetNode) -> &str {
 fn props(w: &WidgetNode) -> Vec<(&'static str, bool)> {
     w.props
         .iter()
-        .map(|p| match p.apply.item {
-            CallableRef::PropApply { prop, .. } => (prop.name, true),
-            CallableRef::CommonPropApply(prop) => (prop.name, false),
-            _ => panic!("not a prop apply"),
+        .map(|p| match &p.apply {
+            PropApply::Prop(apply) => match apply.item {
+                CallableRef::PropApply { prop, .. } => (prop.name, true),
+                CallableRef::CommonPropApply(prop) => (prop.name, false),
+                _ => panic!("not a prop apply"),
+            },
+            PropApply::Call(_) => panic!("not a prop apply"),
         })
         .collect()
 }

@@ -74,6 +74,8 @@ struct Cx<'a> {
     props: BTreeSet<String>,
     /// Its `model!` parameters and the model each names.
     models: BTreeMap<String, String>,
+    /// Inside the pages a page widget builds.
+    in_page: std::cell::Cell<bool>,
 }
 
 /// The tokens of the single `ui!` the block consists of.
@@ -120,6 +122,7 @@ impl<'a> Cx<'a> {
             params,
             props,
             models,
+            in_page: std::cell::Cell::new(false),
         }
     }
 
@@ -129,8 +132,16 @@ impl<'a> Cx<'a> {
                 let Some(shape) = self.widgets.get(&w.name.to_string()) else {
                     return false;
                 };
-                (w.kind == UiWidgetKind::Layout || text_widget(&w.name.to_string()))
-                    && w.events.iter().all(|e| self.event(e))
+                let name = w.name.to_string();
+                let page = page_widget(&name);
+                (w.kind == UiWidgetKind::Layout || text_widget(&name) || page)
+                    && w.events.iter().all(|e| match create_page(e) {
+                        Some(c) => page && !self.in_page.get() && self.pages(c),
+                        // A page has no event handlers yet: an inline one
+                        // would not keep the route.
+                        None => !self.in_page.get() && self.event(e),
+                    })
+                    && (!page || page_route(w).is_some())
                     && w.enchants.is_empty()
                     // A transition keyed by a component field goes with
                     // that field's `$` binding.
@@ -205,6 +216,27 @@ impl<'a> Cx<'a> {
 }
 
 impl Cx<'_> {
+    /// `on CreatePage(|ev| ui!(..))`: a closure of at most one parameter
+    /// whose body is one `ui!` tree typed code builds, reading the
+    /// parameter only as `ev.route()`.
+    fn pages(&self, c: &syn::ExprClosure) -> bool {
+        let Some((param, tokens)) = page_closure(c) else {
+            return false;
+        };
+        let Ok(tree) = crate::ui::parse_ui(tokens.clone()) else {
+            return false;
+        };
+        if let Some((param, _)) = &param
+            && !reads_only_route(&tokens, param)
+        {
+            return false;
+        }
+        self.in_page.set(true);
+        let built = self.nodes(&tree.nodes);
+        self.in_page.set(false);
+        built
+    }
+
     /// An inline event closure, `on E { .. }` or `on E(|event| ..)`: one
     /// plain parameter borrowing the payload, a body of typed code that
     /// stages no commands, mounts nothing and leaves the native callback's
@@ -257,6 +289,134 @@ pub fn inline_closure(callback: &syn::Expr) -> Option<&syn::ExprClosure> {
         syn::Expr::Group(g) if g.attrs.is_empty() => inline_closure(&g.expr),
         _ => None,
     }
+}
+
+/// Whether widget `name` shows pages it builds on `CreatePage`.
+/// `NavigationStack`, whose route type the native expansion takes from
+/// elsewhere, keeps its compose on the role lowering.
+pub fn page_widget(name: &str) -> bool {
+    name == "PageView"
+}
+
+/// The closure of `on CreatePage(..)`.
+pub fn create_page(e: &EventHandlerIr) -> Option<&syn::ExprClosure> {
+    if e.qualifier.is_some() || e.name != "CreatePage" || !e.options.is_empty() {
+        return None;
+    }
+    inline_closure(&e.callback)
+}
+
+/// The parameter of a `CreatePage` closure, with the route type its
+/// `event!(CreatePage<R>)` annotation names, and the tokens of the one
+/// `ui!` its body is.
+pub fn page_closure(c: &syn::ExprClosure) -> Option<(Option<PageParam>, proc_macro2::TokenStream)> {
+    if c.asyncness.is_some()
+        || c.constness.is_some()
+        || c.movability.is_some()
+        || c.lifetimes.is_some()
+        || !matches!(c.output, syn::ReturnType::Default)
+    {
+        return None;
+    }
+    let param = match c.inputs.iter().collect::<Vec<_>>()[..] {
+        [] | [syn::Pat::Wild(_)] => None,
+        [syn::Pat::Ident(pi)] if pi.by_ref.is_none() && pi.subpat.is_none() => {
+            Some((pi.ident.clone(), None))
+        }
+        [syn::Pat::Type(pt)] => {
+            let syn::Pat::Ident(pi) = pt.pat.as_ref() else {
+                return None;
+            };
+            Some((pi.ident.clone(), Some(page_route_type(&pt.ty)?)))
+        }
+        _ => return None,
+    };
+    let body = match c.body.as_ref() {
+        syn::Expr::Block(b) if b.attrs.is_empty() => match b.block.stmts.as_slice() {
+            [syn::Stmt::Expr(e, None)] => e,
+            [syn::Stmt::Macro(m)] if m.mac.path.is_ident("ui") => {
+                return Some((param, m.mac.tokens.clone()));
+            }
+            _ => return None,
+        },
+        other => other,
+    };
+    match body {
+        syn::Expr::Macro(m) if m.mac.path.is_ident("ui") => Some((param, m.mac.tokens.clone())),
+        _ => None,
+    }
+}
+
+/// The parameter of a `CreatePage` closure and the route type its
+/// annotation names.
+pub type PageParam = (syn::Ident, Option<syn::Type>);
+
+/// `R` of an `event!(CreatePage<R>)` annotation.
+fn page_route_type(ty: &syn::Type) -> Option<syn::Type> {
+    let syn::Type::Macro(m) = ty else {
+        return None;
+    };
+    if !m.mac.path.is_ident("event") {
+        return None;
+    }
+    let syn::Type::Path(p) = syn::parse2::<syn::Type>(m.mac.tokens.clone()).ok()? else {
+        return None;
+    };
+    let last = p.path.segments.last()?;
+    if last.ident != "CreatePage" {
+        return None;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+        return None;
+    };
+    match args.args.iter().collect::<Vec<_>>()[..] {
+        [syn::GenericArgument::Type(t)] => Some(t.clone()),
+        _ => None,
+    }
+}
+
+/// What gives the pages of page widget `w` their route type: its `page:`
+/// value, or the annotation of its `CreatePage` closure.
+pub fn page_route(w: &WidgetNodeIr) -> Option<PageRoute<'_>> {
+    let annotated = w
+        .events
+        .iter()
+        .filter_map(create_page)
+        .find_map(|c| page_closure(c).and_then(|(param, _)| param?.1));
+    if let Some(ty) = annotated {
+        return Some(PageRoute::Annotated(Box::new(ty)));
+    }
+    w.attrs
+        .iter()
+        .find(|a| a.name.as_ref().is_some_and(|n| n == "page"))
+        .map(|a| PageRoute::Page(&a.value))
+}
+
+/// See [`page_route`].
+pub enum PageRoute<'a> {
+    Annotated(Box<syn::Type>),
+    /// The `page:` value, a route or an `Option` of one.
+    Page(&'a syn::Expr),
+}
+
+/// Whether `tokens` read closure parameter `param` only as
+/// `param.route()`.
+pub fn reads_only_route(tokens: &proc_macro2::TokenStream, param: &syn::Ident) -> bool {
+    use proc_macro2::TokenTree;
+    let tokens: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    tokens.iter().enumerate().all(|(i, t)| match t {
+        TokenTree::Ident(id) if id == param => route_call(&tokens[i + 1..]),
+        TokenTree::Group(g) => reads_only_route(&g.stream(), param),
+        _ => true,
+    })
+}
+
+/// Whether `rest` starts with `.route()`.
+pub fn route_call(rest: &[proc_macro2::TokenTree]) -> bool {
+    use proc_macro2::{Delimiter, TokenTree};
+    matches!(rest, [TokenTree::Punct(dot), TokenTree::Ident(route), TokenTree::Group(args), ..]
+        if dot.as_char() == '.' && route == "route"
+            && args.delimiter() == Delimiter::Parenthesis && args.stream().is_empty())
 }
 
 /// The parameter a `model!` installation argument passes, as `m` or
@@ -331,7 +491,11 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                     StyleTarget::Button => has_label(w),
                     StyleTarget::Text => false,
                 },
-                (Binding::Static, Class::Field) => has_label(w),
+                (Binding::Static, Class::Field) => {
+                    has_label(w)
+                        || (page_widget(&w.name.to_string())
+                            && (a.name == "page" || a.name == "transition"))
+                }
                 (Binding::Static, Class::Frame { .. } | Class::Gap | Class::Border { .. }) => true,
                 // A widget's `style:` preset and `class:` list.
                 (Binding::Static, Class::Preset) => true,
@@ -358,6 +522,11 @@ fn lowered(w: &WidgetNodeIr, plan: &WidgetPlan<'_>, shape: &WidgetShape, cx: &Cx
                 (Binding::Static, Class::Transform(t)) => shape.props.contains(t.prop_name()),
                 (Binding::Reactive, Class::Transform(t)) => {
                     shape.props.contains(t.prop_name()) && cx.reactive_read(a.value)
+                }
+                (Binding::Reactive, Class::Bound(prop))
+                    if ["Page", "PageTransition"].contains(&prop.rust_name) =>
+                {
+                    page_widget(&w.name.to_string()) && cx.reactive_read(a.value)
                 }
                 (Binding::Reactive, Class::Bound(prop)) => {
                     shape.props.contains(&a.name) && bound(prop.rust_name, a.value, cx)

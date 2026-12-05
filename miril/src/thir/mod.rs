@@ -349,8 +349,30 @@ pub struct WidgetNode {
     pub props: Vec<UiProp>,
     /// `on E(..)` bindings, in source order.
     pub events: Vec<UiEvent>,
+    /// `on CreatePage(|ev| ui!(..))` of a page widget.
+    pub pages: Option<Box<PageBuild>>,
     pub children: Vec<UiNode>,
     pub span: Span,
+}
+
+/// How a [`UiProp`] applies its value.
+#[derive(Clone, Debug)]
+pub enum PropApply {
+    /// Through the prop's apply callable.
+    Prop(NativeRef),
+    /// The value is the described call, run with the bind role given
+    /// (`page:` and `transition:` of a page widget, through their erased
+    /// setters).
+    Call(mirui_schema::prop::PropertyEffectRole),
+}
+
+/// The pages a page widget builds on `CreatePage`: `nodes`, built with
+/// local `route` holding the route of the page, under the page root the
+/// widget asks for.
+#[derive(Clone, Debug)]
+pub struct PageBuild {
+    pub route: LocalId,
+    pub nodes: Vec<UiNode>,
 }
 
 /// The run of a `style: $ ..` binding, in an effect on the widget: `apply`
@@ -419,11 +441,12 @@ impl UiHandler {
     }
 }
 
-/// One prop value: `apply` is its `PropApply` or `CommonPropApply`
-/// callable and `value` has the prop's type.
+/// One prop value: applied through its `PropApply` or `CommonPropApply`
+/// callable with `value` of the prop's type, or a unit `value` making the
+/// call itself.
 #[derive(Clone, Debug)]
 pub struct UiProp {
-    pub apply: NativeRef,
+    pub apply: PropApply,
     pub value: Expr,
     /// A `$` value: applied in an effect that re-runs when what it read
     /// changes.
@@ -447,6 +470,9 @@ impl UiTree {
                                 .iter()
                                 .flat_map(|e| e.handler.exprs().chain(&e.options)),
                         );
+                        if let Some(pages) = &w.pages {
+                            go(&pages.nodes, out);
+                        }
                         go(&w.children, out);
                     }
                     UiNode::Branches(b) => {
@@ -478,6 +504,9 @@ impl UiTree {
                                 .iter_mut()
                                 .flat_map(|e| e.handler.exprs_mut().chain(&mut e.options)),
                         );
+                        if let Some(pages) = &mut w.pages {
+                            go(&mut pages.nodes, out);
+                        }
                         go(&mut w.children, out);
                     }
                     UiNode::Branches(b) => {

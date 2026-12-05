@@ -12,12 +12,15 @@ use super::expr::{FnCx, ValueTarget, err_expr, mk};
 use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::diag::{Diagnostic, Span, codes};
 use crate::hir::ItemNode;
-use crate::hir::compose::reactive_control;
+use crate::hir::compose::{
+    PageRoute, create_page, page_closure, page_route, page_widget, reactive_control, route_call,
+};
 use crate::resolve::{Authored, Binding, Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
-    Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Pat, PatKind, Stmt, StyleBind, Ty,
-    UiBind, UiBranches, UiEvent, UiHandler, UiNode, UiProp, UiTree, WidgetNode,
+    Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, PageBuild, Pat, PatKind, PropApply,
+    Stmt, StyleBind, Ty, UiBind, UiBranches, UiEvent, UiHandler, UiNode, UiProp, UiTree,
+    WidgetNode,
 };
 use crate::ui::{EventHandlerIr, IfNodeIr, MatchNodeIr, UiNodeIr, WidgetNodeIr};
 
@@ -202,13 +205,42 @@ impl FnCx<'_, '_> {
         let plan = w.resolve();
         let parent = self.new_local("__mirui_parent", entity_ty.clone(), false, span);
         let entity = self.new_local("__mirui_widget", entity_ty, true, span);
-        let build = self.ui_build(w, &plan, parent, entity, span);
+        let route = page_widget(&name)
+            .then(|| self.page_route(w, &plan, span))
+            .flatten();
+        let build = self.ui_build(w, &plan, parent, entity, route.as_ref().map(|r| &r.0), span);
         let class_bind = self.class_bind(&plan, parent, entity, span).map(Box::new);
         let style_bind = self.style_bind(w, &plan, parent, entity, span);
         let text_bind = self.text_bind(w, &plan, parent, entity, span).map(Box::new);
         let mut props = Vec::new();
         for (authored, at) in plan.authored() {
             let at = Span::of(self.file, at);
+            // `page:` and `transition:` of a `PageView`, through the
+            // setters of its route type.
+            if let Some((route, page_value)) = &route {
+                let setter = match authored.name.as_str() {
+                    "page" => Some("set_page"),
+                    "transition" => Some("set_page_transition"),
+                    _ => None,
+                };
+                if let Some(setter) = setter {
+                    let value = match (setter, page_value) {
+                        ("set_page", Some(value)) => value.clone(),
+                        _ => self.expr(authored.value, None),
+                    };
+                    let reactive = authored.binding == Binding::Reactive;
+                    if let Some(call) = self.erased_call(setter, entity, Some(value), route, at) {
+                        props.push(UiProp {
+                            apply: PropApply::Call(
+                                mirui_schema::prop::PropertyEffectRole::Maintenance,
+                            ),
+                            value: call,
+                            reactive,
+                        });
+                    }
+                    continue;
+                }
+            }
             let (reactive, prop) = match &authored.class {
                 Class::Property(_) => (false, authored.name.as_str()),
                 // The text binding.
@@ -235,16 +267,25 @@ impl FnCx<'_, '_> {
             let ty = self.cx.ty_from_ref(&entry.item.ty, at);
             let value = self.ui_value(authored.value, &ty);
             props.push(UiProp {
-                apply: NativeRef {
+                apply: PropApply::Prop(NativeRef {
                     namespace: entry.namespace,
                     id: entry.id.expect("callable has an id"),
                     item,
-                },
+                }),
                 value,
                 reactive,
             });
         }
-        let events = w.events.iter().filter_map(|e| self.ui_event(e)).collect();
+        let events = w
+            .events
+            .iter()
+            .filter(|e| create_page(e).is_none())
+            .filter_map(|e| self.ui_event(e))
+            .collect();
+        let pages = match (&route, w.events.iter().find_map(create_page)) {
+            (Some((route, _)), Some(c)) => self.page_build(c, route, span).map(Box::new),
+            _ => None,
+        };
         let children = self.ui_nodes(&w.children);
         Some(WidgetNode {
             name,
@@ -256,8 +297,133 @@ impl FnCx<'_, '_> {
             text_bind,
             props,
             events,
+            pages,
             children,
             span,
+        })
+    }
+
+    /// The route type of page widget `w`, from the annotation of its
+    /// `CreatePage` closure or its `page:` value (a route or an `Option` of
+    /// one), with that value lowered as an `Option` of the route.
+    fn page_route(
+        &mut self,
+        w: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
+        span: Span,
+    ) -> Option<(Ty, Option<Expr>)> {
+        let page = plan.authored().map(|(a, _)| a).find(|a| a.name == "page");
+        let annotated = match page_route(w)? {
+            PageRoute::Annotated(ty) => Some(self.lower_ty(&ty)),
+            PageRoute::Page(_) => None,
+        };
+        let Some(page) = page else {
+            return annotated.map(|ty| (ty, None));
+        };
+        let value = self.expr(page.value, None);
+        let found = self.shallow(&value.ty);
+        let (route, value) = match found {
+            Ty::Option(inner) => ((*inner).clone(), value),
+            route => {
+                let v = self.fresh_ident("page");
+                let some: syn::Expr = syn::parse_quote!(Some(#v));
+                let ty = Ty::Option(Box::new(route.clone()));
+                let at = value.span;
+                (
+                    route,
+                    self.with_bindings(vec![(v, value, false)], &some, Some(&ty), at),
+                )
+            }
+        };
+        let route = match annotated {
+            Some(ty) => {
+                let want = Ty::Option(Box::new(ty.clone()));
+                let value = self.coerce(value, &want);
+                return Some((ty, Some(value)));
+            }
+            None => route,
+        };
+        let _ = span;
+        Some((route, Some(value)))
+    }
+
+    /// `name::<route>(widget, value)` (or `name::<route>(widget)`), a
+    /// described erased step of a page widget.
+    fn erased_call(
+        &mut self,
+        name: &str,
+        entity: LocalId,
+        value: Option<Expr>,
+        route: &Ty,
+        span: Span,
+    ) -> Option<Expr> {
+        let catalog = self.cx.catalog;
+        let path = format!("ui::widgets::{name}");
+        let Some((namespace, id, item)) = catalog
+            .find_fn(FRAMEWORK, &path)
+            .and_then(|e| Some((e.namespace, e.id?, e.item)))
+        else {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                format!("`{path}` is missing from the API catalog"),
+            );
+            return None;
+        };
+        self.scopes.push(Vec::new());
+        self.bind_name("__mirui_page_widget", entity);
+        let mut stmts = Vec::new();
+        let mut args: Vec<syn::Expr> = vec![syn::parse_quote!(__mirui_page_widget)];
+        if let Some(value) = value {
+            let v = self.new_local("__mirui_page_value", value.ty.clone(), false, span);
+            stmts.push(let_local(v, value, span));
+            self.bind_name("__mirui_page_value", v);
+            args.push(syn::parse_quote!(__mirui_page_value));
+        }
+        let args: Vec<&syn::Expr> = args.iter().collect();
+        let call = self.native_call_with(
+            namespace,
+            id,
+            item,
+            None,
+            &args,
+            Some(vec![route.clone()]),
+            span,
+        );
+        self.scopes.pop();
+        Some(mk(
+            ExprKind::Block(Block {
+                stmts,
+                tail: Some(Box::new(call)),
+            }),
+            Ty::Unit,
+            span,
+        ))
+    }
+
+    /// The pages of `on CreatePage(|ev| ui!(..))`: the tree, with
+    /// `ev.route()` read as a borrow of the route local.
+    fn page_build(&mut self, c: &syn::ExprClosure, route: &Ty, span: Span) -> Option<PageBuild> {
+        let (param, tokens) = page_closure(c)?;
+        let tokens = match &param {
+            Some((param, _)) => route_reads(tokens, param),
+            None => tokens,
+        };
+        let tree = match crate::ui::parse_ui(tokens) {
+            Ok(tree) => tree,
+            Err(e) => {
+                self.error(codes::MACRO_EXPANSION, span, e.to_string());
+                return None;
+            }
+        };
+        self.scopes.push(Vec::new());
+        let local = self.new_local("__mirui_route", route.clone(), false, span);
+        self.bind_name("__mirui_route", local);
+        let nodes = self.ui_nodes(&tree.nodes);
+        self.scopes.pop();
+        Some(PageBuild {
+            route: local,
+            nodes,
         })
     }
 
@@ -273,6 +439,7 @@ impl FnCx<'_, '_> {
         plan: &WidgetPlan<'_>,
         parent: LocalId,
         entity: LocalId,
+        route: Option<&Ty>,
         span: Span,
     ) -> Vec<Expr> {
         use crate::style_expand::StyleFieldCodegen as _;
@@ -430,6 +597,11 @@ impl FnCx<'_, '_> {
             out.extend(self.native_step(&path, args, &[parent, entity], span));
         }
         out.extend(self.text_insert(w, plan, parent, entity, span));
+        // A `PageView`'s component, for its route type.
+        if let Some(route) = route {
+            out.extend(self.erased_call("insert_page_view", entity, None, route, span));
+            out.extend(self.component_defaults(w, plan, &[parent, entity], span));
+        }
         for component in inserts {
             let ident = quote::format_ident!("{component}");
             let value: syn::Expr = syn::parse_quote!(::mirui::ui::#ident::default());
@@ -701,7 +873,19 @@ impl FnCx<'_, '_> {
                 span,
             ));
         }
-        // A component that fills the viewport by default.
+        out.extend(self.component_defaults(w, plan, &locals, span));
+        out
+    }
+
+    /// The layout defaults of a component that fills the viewport by
+    /// default, applied after it is inserted.
+    fn component_defaults(
+        &mut self,
+        w: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
+        locals: &[LocalId],
+        span: Span,
+    ) -> Option<Expr> {
         let name = w.name.to_string();
         let catalog = self.cx.catalog;
         let greedy = !text_widget(w)
@@ -710,19 +894,19 @@ impl FnCx<'_, '_> {
                 .iter()
                 .find_map(|d| catalog.find_widget(d.namespace, &name))
                 .is_some_and(|desc| desc.item.greedy_viewport);
-        if greedy {
-            let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
-            out.extend(self.native_step(
-                "ui::style::apply_greedy_viewport_defaults",
-                vec![
-                    StepArg::Widget,
-                    StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
-                ],
-                &locals,
-                span,
-            ));
+        if !greedy {
+            return None;
         }
-        out
+        let explicit = proc_macro2::Literal::u64_suffixed(plan.explicit_mask());
+        self.native_step(
+            "ui::style::apply_greedy_viewport_defaults",
+            vec![
+                StepArg::Widget,
+                StepArg::Value(Box::new(syn::parse_quote!(#explicit))),
+            ],
+            locals,
+            span,
+        )
     }
 
     /// The run of a `$` text binding: the value formatted and applied to
@@ -1417,6 +1601,31 @@ fn prop_reads(tokens: TokenStream, props: &BTreeSet<String>) -> TokenStream {
                         if g.delimiter() == Delimiter::Parenthesis && g.stream().is_empty()) =>
             {
                 out.push(tts[i].clone());
+                i += 3;
+            }
+            other => out.push(other.clone()),
+        }
+        i += 1;
+    }
+    out.into_iter().collect()
+}
+
+/// `tokens` with each `param.route()` read as `(&__mirui_route)`.
+fn route_reads(tokens: TokenStream, param: &syn::Ident) -> TokenStream {
+    let tts: Vec<TokenTree> = tokens.into_iter().collect();
+    let mut out: Vec<TokenTree> = Vec::with_capacity(tts.len());
+    let mut i = 0;
+    while i < tts.len() {
+        match &tts[i] {
+            TokenTree::Group(g) => {
+                let mut group = Group::new(g.delimiter(), route_reads(g.stream(), param));
+                group.set_span(g.span());
+                out.push(TokenTree::Group(group));
+            }
+            TokenTree::Ident(name) if name == param && route_call(&tts[i + 1..]) => {
+                let span = name.span();
+                let read: TokenStream = quote::quote_spanned!(span=> (&__mirui_route));
+                out.extend(read);
                 i += 3;
             }
             other => out.push(other.clone()),

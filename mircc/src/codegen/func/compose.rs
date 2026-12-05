@@ -7,8 +7,8 @@
 //! loads them back into the compose's own locals before evaluating a value.
 
 use miril::thir::{
-    Expr, FnId, LocalId, StyleBind, Ty, UiBind, UiBranches, UiEvent, UiHandler, UiNode, UiProp,
-    WidgetNode,
+    Expr, FnId, LocalId, PageBuild, PropApply, StyleBind, Ty, UiBind, UiBranches, UiEvent,
+    UiHandler, UiNode, UiProp, WidgetNode,
 };
 use mirui_schema::api::{CallableRef, PropMode};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, ModuleEventSchema};
@@ -185,7 +185,7 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
         });
     }
     for prop in w.props.iter().filter(|p| !p.reactive) {
-        let fn_idx = prop_fn(m, id, prop)?;
+        let fn_idx = prop_fn(m, id, w.entity, prop)?;
         ops.push(BlueprintOp::SetNativeProp { fn_idx });
     }
     if let Some(bind) = &w.text_bind {
@@ -196,19 +196,30 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
         });
     }
     for prop in w.props.iter().filter(|p| p.reactive) {
-        let role = match prop.apply.item {
-            CallableRef::PropApply { prop, .. } | CallableRef::CommonPropApply(prop) => {
-                prop.effect_role
-            }
-            _ => return Err("a bound value is not applied through a prop".into()),
+        let role = match &prop.apply {
+            PropApply::Call(role) => *role,
+            PropApply::Prop(apply) => match apply.item {
+                CallableRef::PropApply { prop, .. } | CallableRef::CommonPropApply(prop) => {
+                    prop.effect_role
+                }
+                _ => return Err("a bound value is not applied through a prop".into()),
+            },
         };
-        let fn_idx = prop_fn(m, id, prop)?;
+        let fn_idx = prop_fn(m, id, w.entity, prop)?;
         ops.push(BlueprintOp::BindNativeProp { fn_idx, role });
     }
     // Event handlers after the bindings, as the native expansion installs
     // them.
     for event in &w.events {
         ops.push(event_op(m, id, event)?);
+    }
+    if let Some(pages) = &w.pages {
+        let fn_idx = page_fn(m, id, pages)?;
+        ops.push(BlueprintOp::BindEvent {
+            event_id: mirui_schema::event::EventId::CreatePage as u16,
+            fn_idx,
+            captures: None,
+        });
     }
     for child in &w.children {
         node_ops(m, id, child, ops)?;
@@ -282,11 +293,24 @@ fn style_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, bind: &StyleBind) -> R
 /// Apply one value to the widget through the prop's apply callable:
 /// `fn(widget)` setting a static value, or `fn(widget, mode)` the effect
 /// of a `$` value runs with its bind mode.
-fn prop_fn(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<u16> {
+fn prop_fn(m: &mut ModCx<'_>, id: FnId, entity: LocalId, prop: &UiProp) -> R<u16> {
     let bound = prop.reactive;
     let (suffix, params) = if bound { ("bind", 2) } else { ("prop", 1) };
     let name = format!("{}#{suffix}", m.program().func(id).name);
     let mut cx = FnCx::compose_value(m, id, params)?;
+    let apply = match &prop.apply {
+        PropApply::Prop(apply) => apply,
+        // The value makes the call, on the widget it is given.
+        PropApply::Call(_) => {
+            cx.load_local(0, 1)?;
+            let (off, _) = cx.local(entity)?;
+            cx.store_local(off, 1)?;
+            cx.expr_n(&prop.value, 0)?;
+            cx.ret()?;
+            let f = cx.finish(name, id, SCOPED_STRINGS, params)?;
+            return push(m, f);
+        }
+    };
     cx.load_local(0, 1)?;
     let n = cx.slots(&prop.value.ty)?;
     cx.expr_n(&prop.value, n)?;
@@ -296,10 +320,56 @@ fn prop_fn(m: &mut ModCx<'_>, id: FnId, prop: &UiProp) -> R<u16> {
         cx.push_u32(PropMode::Set as u32)?;
     }
     let args = 2 + n;
-    let import = cx.m.import(prop.apply.namespace, prop.apply.id, args, 0)?;
+    let import = cx.m.import(apply.namespace, apply.id, args, 0)?;
     cx.emit(Inst::new(Op::NativeCall, 0, import), u32::from(args), 0)?;
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, params)?;
+    push(m, f)
+}
+
+/// `fn(page root) -> Entity`, the `CreatePage` handler of a page widget:
+/// it mounts the pages' blueprint under the root it is given, forwarding
+/// the compose's arguments and, after them, the route of the page.
+fn page_fn(m: &mut ModCx<'_>, id: FnId, pages: &PageBuild) -> R<u16> {
+    let forwarded: u16 = forwarded(m, id)?.iter().map(|(_, _, n)| n).sum();
+    let route_ty = &m.program().func(id).body.locals[pages.route.0 as usize].ty;
+    if m.slots(route_ty)? != 1 {
+        return Err(
+            "a page route is a value of one slot (a number, a `bool` or a plain enum)".into(),
+        );
+    }
+    let args = forwarded + 1;
+    if args > MAX_FORWARDED {
+        return Err(format!(
+            "pages take at most {MAX_FORWARDED} argument slots with their route, `{}` forwards {forwarded}",
+            m.program().func(id).name
+        ));
+    }
+    m.compose_routes.push((pages.route, forwarded));
+    let mut ops = Vec::new();
+    let built = pages
+        .nodes
+        .iter()
+        .try_for_each(|node| node_ops(m, id, node, &mut ops));
+    m.compose_routes.pop();
+    built?;
+    ops.push(BlueprintOp::End);
+    let bp = push_blueprints(m, vec![ops])?;
+    let name = format!("{}#page", m.program().func(id).name);
+    // The root, then the arguments `MountBlueprint` forwards.
+    let mut cx = FnCx::compose_frame(m, id, 1 + args)?;
+    for i in 0..forwarded {
+        let index = u8::try_from(i).map_err(|_| "compose argument out of range")?;
+        cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
+        cx.store_local(1 + i, 1)?;
+    }
+    cx.emit(Inst::new(Op::LoadEventField, 0, 0), 0, 1)?;
+    cx.store_local(1 + forwarded, 1)?;
+    cx.load_local(0, 1)?;
+    cx.emit(Inst::new(Op::MountBlueprint, args as u8, bp), 1, 1)?;
+    cx.ret_slots = 1;
+    cx.ret()?;
+    let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
     push(m, f)
 }
 
@@ -657,6 +727,12 @@ impl<'m, 'p> FnCx<'m, 'p> {
             }
             let (off, _) = cx.local(local)?;
             cx.store_local(off, n)?;
+        }
+        for (local, arg) in cx.m.compose_routes.clone() {
+            let index = u8::try_from(arg).map_err(|_| "compose argument out of range")?;
+            cx.emit(Inst::new(Op::LoadComposeArg, index, 0), 0, 1)?;
+            let (off, _) = cx.local(local)?;
+            cx.store_local(off, 1)?;
         }
         for bind in cx.m.compose_binds.clone() {
             cx.expr_n(&bind, 0)?;
