@@ -173,6 +173,19 @@ impl NativeHandles for VmHandles {
         entry.value.as_deref().ok_or(Trap::InvalidHandle)
     }
 
+    fn get_mut(&mut self, slot: Val) -> Result<&mut dyn Any, Trap> {
+        let (id, generation) = decode(slot).ok_or(Trap::InvalidHandle)?;
+        let module = self.module;
+        let entry = self
+            .entries
+            .get_mut(id as usize)
+            .ok_or(Trap::InvalidHandle)?;
+        if entry.generation != generation || Some(entry.owner) != module {
+            return Err(Trap::InvalidHandle);
+        }
+        entry.value.as_deref_mut().ok_or(Trap::InvalidHandle)
+    }
+
     fn put(&mut self, value: Box<dyn Any>) -> Result<Val, Trap> {
         let owner = self.module.ok_or(Trap::InvalidHandle)?;
         if self.live >= MAX_LIVE_HANDLES {

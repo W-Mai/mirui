@@ -82,6 +82,21 @@ pub trait NativeAbi: Sized + 'static {
     ) -> Result<T, Self::Trap>;
     /// Store a native object and return its opaque handle slot.
     fn put_handle<T: 'static>(cx: &mut Self::Cx<'_>, value: T) -> Result<Self::Slot, Self::Trap>;
+    /// Run `f` on a method receiver of an opaque type where it lives,
+    /// without copying it: the object an opaque handle slot names, or, for
+    /// an entity slot (a query row), the component `T` on that entity.
+    fn with_receiver<T: 'static, R>(
+        cx: &mut Self::Cx<'_>,
+        slot: Self::Slot,
+        f: impl FnOnce(&T) -> R,
+    ) -> Result<R, Self::Trap>;
+    /// [`Self::with_receiver`] for a `&mut self` method: the change lands
+    /// in the handle or the component itself.
+    fn with_receiver_mut<T: 'static, R>(
+        cx: &mut Self::Cx<'_>,
+        slot: Self::Slot,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Result<R, Self::Trap>;
 
     fn world<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c World, Self::Trap>;
     fn world_mut<'c>(cx: &'c mut Self::Cx<'_>) -> Result<&'c mut World, Self::Trap>;

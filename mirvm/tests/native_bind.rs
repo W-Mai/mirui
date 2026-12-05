@@ -3456,3 +3456,41 @@ fn components_describe_their_greedy_viewport_const() {
         <NamedId as Component>::DEFAULT_GREEDY_VIEWPORT
     );
 }
+
+/// A method receiver of an opaque type is borrowed where it lives: in its
+/// handle, or as the component on a query row's entity.
+#[test]
+fn receivers_borrow_in_place() {
+    use mirui::api::NativeAbi;
+    use mirui::ui::Style;
+    use mirvm::native::VmAbi;
+
+    let mut app = mirui::app::App::headless(16, 16);
+    let e = app.world.spawn_empty();
+    app.world.insert(e, Style::default());
+    let bare = app.world.spawn_empty();
+    let mut handles = HandleTable::new();
+    let mut cx = NativeCx::new(&mut app.world, Caps::ALL).with_handles(&mut handles);
+    let handle = VmAbi::put_handle(&mut cx, Style::default()).unwrap();
+    VmAbi::with_receiver_mut::<Style, _>(&mut cx, handle, |s| s.border_width = Fixed::ONE).unwrap();
+    let row = Val::from_entity(e);
+    VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s| s.clip_children = true).unwrap();
+    let width = VmAbi::with_receiver::<Style, _>(&mut cx, handle, |s| s.border_width).unwrap();
+    assert_eq!(width, Fixed::ONE);
+    assert!(VmAbi::with_receiver::<Style, _>(&mut cx, row, |s| s.clip_children).unwrap());
+    assert_eq!(
+        VmAbi::with_receiver::<Style, _>(&mut cx, Val::from_entity(bare), |_| ()),
+        Err(Trap::MissingComponent)
+    );
+    drop(cx);
+    // The change landed in place; no handle was added.
+    assert!(app.world.get::<Style>(e).unwrap().clip_children);
+    assert_eq!(handles.len(), 1);
+
+    // A row receiver changes the World only with write access to it.
+    let mut cx = NativeCx::new(&mut app.world, Caps::READ_WORLD).with_handles(&mut handles);
+    assert!(VmAbi::with_receiver::<Style, _>(&mut cx, row, |s| s.clip_children).unwrap());
+    assert!(
+        VmAbi::with_receiver_mut::<Style, _>(&mut cx, row, |s| s.clip_children = false).is_err()
+    );
+}

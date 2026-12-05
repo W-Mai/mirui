@@ -120,6 +120,20 @@ impl NativeAbi for ConstAbi {
     fn put_handle<T: 'static>(_cx: &mut ConstCx, _value: T) -> Result<Val, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }
+    fn with_receiver<T: 'static, R>(
+        _cx: &mut ConstCx,
+        _slot: Val,
+        _f: impl FnOnce(&T) -> R,
+    ) -> Result<R, ConstTrap> {
+        Err(ConstTrap::NeedsApp)
+    }
+    fn with_receiver_mut<T: 'static, R>(
+        _cx: &mut ConstCx,
+        _slot: Val,
+        _f: impl FnOnce(&mut T) -> R,
+    ) -> Result<R, ConstTrap> {
+        Err(ConstTrap::NeedsApp)
+    }
     fn world(_cx: &mut ConstCx) -> Result<&World, ConstTrap> {
         Err(ConstTrap::NeedsApp)
     }

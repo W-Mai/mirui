@@ -88,6 +88,8 @@ pub trait NativeStrings {
 /// referenced from VM slots.
 pub trait NativeHandles {
     fn get(&self, slot: Val) -> Result<&dyn Any, Trap>;
+    /// The object a handle names, to change in place.
+    fn get_mut(&mut self, slot: Val) -> Result<&mut dyn Any, Trap>;
     fn put(&mut self, value: Box<dyn Any>) -> Result<Val, Trap>;
 }
 
@@ -184,6 +186,16 @@ impl NativeHandles for HandleTable {
         self.items
             .get(slot.data as usize)
             .map(|b| b.as_ref())
+            .ok_or(Trap::InvalidHandle)
+    }
+
+    fn get_mut(&mut self, slot: Val) -> Result<&mut dyn Any, Trap> {
+        if slot.tag != ValTag::Handle as u8 || slot.aux != HandleKind::Opaque as u8 {
+            return Err(Trap::InvalidHandle);
+        }
+        self.items
+            .get_mut(slot.data as usize)
+            .map(|b| b.as_mut())
             .ok_or(Trap::InvalidHandle)
     }
 
@@ -493,6 +505,40 @@ impl NativeAbi for VmAbi {
     }
     fn put_handle<T: 'static>(cx: &mut NativeCx<'_>, value: T) -> Result<Val, Trap> {
         cx.handles()?.put(Box::new(value))
+    }
+    fn with_receiver<T: 'static, R>(
+        cx: &mut NativeCx<'_>,
+        slot: Val,
+        f: impl FnOnce(&T) -> R,
+    ) -> Result<R, Trap> {
+        let recv = match slot.as_entity() {
+            Some(entity) => NativeCx::world(cx)?
+                .get::<T>(entity)
+                .ok_or(Trap::MissingComponent)?,
+            None => cx
+                .handles()?
+                .get(slot)?
+                .downcast_ref::<T>()
+                .ok_or(Trap::InvalidHandle)?,
+        };
+        Ok(f(recv))
+    }
+    fn with_receiver_mut<T: 'static, R>(
+        cx: &mut NativeCx<'_>,
+        slot: Val,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Result<R, Trap> {
+        let recv = match slot.as_entity() {
+            Some(entity) => NativeCx::world_mut(cx)?
+                .get_mut::<T>(entity)
+                .ok_or(Trap::MissingComponent)?,
+            None => cx
+                .handles()?
+                .get_mut(slot)?
+                .downcast_mut::<T>()
+                .ok_or(Trap::InvalidHandle)?,
+        };
+        Ok(f(recv))
     }
 
     fn world<'c>(cx: &'c mut NativeCx<'_>) -> Result<&'c World, Trap> {
