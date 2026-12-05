@@ -183,6 +183,15 @@ mod ext_a {
             name: "min",
             ty: mirui::api::TyRef::U32,
         }];
+        const SLOTS: usize = 1;
+
+        fn __configure<A: mirui::api::NativeAbi>(
+            cx: &mut A::Cx<'_>,
+            args: &[A::Slot],
+        ) -> Result<Result<Self, ()>, A::Trap> {
+            let min = <u32 as mirui::api::ApiValue>::read::<A>(cx, args, 1)?;
+            Ok(Self::from_arguments((min,)))
+        }
     }
 
     impl Event for Poked {
@@ -455,6 +464,89 @@ fn method(registry: &NativeRegistry, ns: &str, ty: &str, name: &str) -> u32 {
         .find_method(ns, ty, name)
         .unwrap_or_else(|| panic!("{ns}::{ty}::{name}"));
     link(registry, entry.namespace, entry.id.unwrap())
+}
+
+/// A gesture's binding callable makes the entity a hit target and takes
+/// the options as native `.configure(..)` does: none for the default, the
+/// declared slots otherwise; options native code rejects skip the binding.
+#[test]
+fn gesture_binding_takes_options_like_native() {
+    use std::rc::Rc;
+
+    use mirui::app::App;
+    use mirui::ui::HitTarget;
+
+    let r = registry();
+    let tap = r.find_event("mirui", "Tap").unwrap();
+    assert_eq!(tap.item.options.len(), 1);
+    let bind = link(&r, "mirui", tap.id.unwrap() + 1);
+    assert!(matches!(
+        r.callable("mirui", tap.id.unwrap() + 1),
+        Some(CallableRef::EventBind(_))
+    ));
+    let handler = || mirui::api::EventHandler {
+        name: "test",
+        capacity: None,
+        run: Rc::new(|_, _, _, _| true),
+    };
+    let all = Caps::READ_WORLD.union(Caps::WRITE_WORLD);
+    let mut app = App::headless(16, 16);
+    let mut bind_with = |args: &[Val]| {
+        let target = app.world.spawn_empty();
+        let mut full = vec![Val::from_entity(target)];
+        full.extend_from_slice(args);
+        let mut cx = NativeCx::new(&mut app.world, all).with_handler(handler());
+        let result = r.call(bind, &mut cx, &full, &mut []);
+        (result, app.world.has::<HitTarget>(target))
+    };
+    assert_eq!(bind_with(&[]), (Ok(()), true));
+    assert_eq!(bind_with(&[Val::u32(2)]), (Ok(()), true));
+    // `Tap(0)`: native warns and skips the binding.
+    assert_eq!(bind_with(&[Val::u32(0)]), (Ok(()), false));
+    assert!(!bind_with(&[Val::bool(true)]).1);
+    assert!(matches!(
+        bind_with(&[Val::u32(2), Val::u32(3)]).0,
+        Err(Trap::SlotCount { .. })
+    ));
+}
+
+/// Each event says which hosts accept it, as native `EntitySourceFor`.
+#[test]
+fn events_describe_their_source() {
+    use mirui::api::EventSourceDesc;
+
+    let r = registry();
+    let source = |name| r.find_event("mirui", name).unwrap().item.source;
+    assert_eq!(source("Tap"), EventSourceDesc::Entity);
+    assert_eq!(source("Pressed"), EventSourceDesc::Entity);
+    assert_eq!(source("SizeChanged"), EventSourceDesc::Layout);
+    assert_eq!(source("ScrollChanged"), EventSourceDesc::Scroll);
+    assert_eq!(source("Key"), EventSourceDesc::Input);
+    assert_eq!(source("Started"), EventSourceDesc::App);
+    let slider = source("SliderValueChanged");
+    assert_eq!(slider, EventSourceDesc::Widget("Slider"));
+    assert!(slider.accepts("Slider") && !slider.accepts("Column"));
+    assert!(!EventSourceDesc::App.accepts("Column"));
+    assert!(EventSourceDesc::Entity.accepts("Column"));
+    // Every widget's events come from that widget, any widget, or a
+    // component it carries (`on TextEditing::Submitted` on a `TextInput`).
+    let desc = mirui::api::Mirui::description();
+    for widget in desc.widgets {
+        for event in widget.events {
+            let source = source(event);
+            let component = matches!(source, EventSourceDesc::Widget(name)
+                if desc.components.iter().any(|c| c.name == name));
+            assert!(
+                source.accepts(widget.name) || component,
+                "{} {event}",
+                widget.name
+            );
+        }
+    }
+    assert_eq!(
+        source("TextEditingSubmitted"),
+        EventSourceDesc::Widget("TextEditing")
+    );
 }
 
 fn call(registry: &NativeRegistry, index: u32, args: &[Val], out_len: usize) -> Vec<Val> {
@@ -2871,6 +2963,7 @@ fn event_binding_installs_the_supplied_handler() {
             run: Rc::new(move |_world, _target, event, _commands| {
                 let event = event.downcast_ref::<ext_a::Pinged>().unwrap();
                 seen.borrow_mut().push((tag, event.count));
+                true
             }),
         }
     };
@@ -2917,7 +3010,7 @@ fn event_binding_installs_the_supplied_handler() {
     app.step();
     assert_eq!(*seen.borrow(), [(1, 7), (2, 7), (1, 8), (2, 8)]);
 
-    // Native code installs no handler for a consumable event with options.
+    // Native code installs a consumable event only for a gesture payload.
     let poked = r.find_event("ext_a", "Poked").unwrap();
     let mut cx = NativeCx::new(&mut app.world, all).with_handler(handler(3));
     assert_eq!(

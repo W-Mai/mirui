@@ -11,9 +11,9 @@ use alloc::vec::Vec;
 
 use super::{
     AliasDesc, ApiDescription, Caps, ChildRule, ComponentDesc, ComponentKind, ComposeDesc,
-    ConstDesc, Derives, EventDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc, ModuleDesc, ParamDesc,
-    PropDesc, Receiver, ResourceDesc, RouteKind, Shape, TyRef, TypeAliasDesc, TypeDesc, TypeKind,
-    TypePath, VariantDesc, WidgetDesc,
+    ConstDesc, Derives, EventDesc, EventSourceDesc, FieldDesc, FnDesc, ImplDesc, ModelDesc,
+    ModuleDesc, ParamDesc, PropDesc, Receiver, ResourceDesc, RouteKind, Shape, TyRef,
+    TypeAliasDesc, TypeDesc, TypeKind, TypePath, VariantDesc, WidgetDesc,
 };
 use crate::widget::DefaultDirection;
 
@@ -283,6 +283,10 @@ pub fn encode(d: &ApiDescription) -> Vec<u8> {
         w.ty(&e.result);
         w.params(e.options);
         w.bool(e.emittable);
+        w.u8(e.source.tag());
+        if let EventSourceDesc::Widget(name) = e.source {
+            w.str(name);
+        }
     });
     w.list(d.widgets, |w, x| {
         w.str(x.name);
@@ -639,6 +643,20 @@ pub fn decode(bytes: &[u8]) -> Result<&'static ApiDescription, WireError> {
                 result: r.ty()?,
                 options: r.params()?,
                 emittable: r.bool()?,
+                source: match r.u8()? {
+                    0 => EventSourceDesc::Entity,
+                    1 => EventSourceDesc::Layout,
+                    2 => EventSourceDesc::Scroll,
+                    3 => EventSourceDesc::Input,
+                    4 => EventSourceDesc::App,
+                    5 => EventSourceDesc::Widget(r.str()?),
+                    tag => {
+                        return Err(WireError::BadTag {
+                            what: "event source",
+                            tag,
+                        });
+                    }
+                },
             })
         })?,
         widgets: r.list(|r| {

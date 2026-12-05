@@ -225,7 +225,12 @@ const fn event(h: u64, e: &EventDesc) -> u64 {
     let h = byte(h, e.route as u8);
     let h = ty(h, &e.result);
     let h = params(h, e.options);
-    bool_(h, e.emittable)
+    let h = bool_(h, e.emittable);
+    let h = byte(h, e.source.tag());
+    match e.source {
+        super::EventSourceDesc::Widget(name) => str_(h, name),
+        _ => h,
+    }
 }
 
 const fn props(h: u64, list: &[PropDesc]) -> u64 {

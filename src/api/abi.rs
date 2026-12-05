@@ -32,14 +32,18 @@ pub enum NativeTrap {
 
 /// A handler the VM supplies for an event binding: it runs the bound
 /// callback for the event being dispatched to `target`, staging commands in
-/// `commands` when the callback has a capacity.
+/// `commands` when the callback has a capacity. It returns whether the
+/// callback consumed the event, which a consumable route turns into its
+/// [`BubbleControl`](crate::input::event::BubbleControl) as a native `bool`
+/// result would; other routes ignore it.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct EventHandler {
     pub name: &'static str,
     pub capacity: Option<crate::ecs::CommandCapacity>,
     #[allow(clippy::type_complexity)]
-    pub run: alloc::rc::Rc<dyn Fn(&mut World, Entity, &dyn Any, Option<DeferredCommands<'_>>)>,
+    pub run:
+        alloc::rc::Rc<dyn Fn(&mut World, Entity, &dyn Any, Option<DeferredCommands<'_>>) -> bool>,
 }
 
 /// Concrete slot, context and trap types supplied by a VM.

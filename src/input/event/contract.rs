@@ -20,6 +20,13 @@ pub trait Event: Sized + 'static {
     type Options: EventOptions;
 
     const EVENT: EventKey<Self> = EventKey::new();
+
+    /// How a gesture payload matches its options against the recognizer's
+    /// tap count; `None` for every other event. Only gesture payloads
+    /// install on [`EntityBubble`], so a VM handler installs there only
+    /// when this is set.
+    #[doc(hidden)]
+    const __GESTURE: Option<fn(Self::Options, u8) -> bool> = None;
 }
 
 /// The callback decision required by an event route.
@@ -130,6 +137,7 @@ pub trait EventSource<R: EventRoute>: sealed::Source + 'static {
     fn __install_handler<E: Event<Route = R, Source = Self>>(
         _world: &mut World,
         _entity: Entity,
+        _key: EventKey<E>,
         _handler: crate::api::EventHandler,
     ) -> bool {
         false
@@ -141,6 +149,7 @@ pub trait EventSource<R: EventRoute>: sealed::Source + 'static {
 fn install_notification_handler<E>(
     world: &mut World,
     entity: Entity,
+    key: EventKey<E>,
     handler: crate::api::EventHandler,
 ) -> bool
 where
@@ -151,18 +160,50 @@ where
         return false;
     }
     let run = handler.run;
-    let callback = E::EVENT.__bind_world_commands::<super::callback::NodeContext, _>(
+    let callback = key.__bind_world_commands::<super::callback::NodeContext, _>(
         handler.name,
         handler.capacity,
-        move |world, event, target, commands| run(world, target, event, commands),
+        move |world, event, target, commands| {
+            run(world, target, event, commands);
+        },
     );
     super::runtime::install_listener(
         world,
         entity,
-        super::listeners::ListenerSelector::new(E::EVENT, |_, _| true),
+        super::listeners::ListenerSelector::new(key, |_, _| true),
         callback,
     )
     .is_ok()
+}
+
+/// Native `on E` installs a bubbling event only for a gesture payload
+/// (`EntityInstallRoute for EntityBubble`), as a listener matching the
+/// key's options; the listener makes `entity` a hit target. The handler's
+/// `bool` becomes the decision a native `bool` result gives.
+impl EventSource<EntityBubble> for EntitySource {
+    fn __install_handler<E: Event<Route = EntityBubble, Source = Self>>(
+        world: &mut World,
+        entity: Entity,
+        key: EventKey<E>,
+        handler: crate::api::EventHandler,
+    ) -> bool {
+        let Some(matches) = E::__GESTURE else {
+            return false;
+        };
+        let run = handler.run;
+        let callback = key.__bind_world_commands::<super::callback::NodeContext, _>(
+            handler.name,
+            handler.capacity,
+            move |world, event, target, commands| run(world, target, event, commands),
+        );
+        super::runtime::install_listener(
+            world,
+            entity,
+            super::listeners::ListenerSelector::__gesture(key, matches),
+            callback,
+        )
+        .is_ok()
+    }
 }
 
 macro_rules! notification_sources {
@@ -171,9 +212,10 @@ macro_rules! notification_sources {
             fn __install_handler<E: Event<Route = EntityNotification, Source = Self>>(
                 world: &mut World,
                 entity: Entity,
+                key: EventKey<E>,
                 handler: crate::api::EventHandler,
             ) -> bool {
-                install_notification_handler::<E>(world, entity, handler)
+                install_notification_handler::<E>(world, entity, key, handler)
             }
         }
     )+};
@@ -199,7 +241,6 @@ impl sealed::Source for InputSource {}
 impl sealed::Source for AppSource {}
 impl<W: Component> sealed::Source for WidgetSource<W> {}
 
-impl EventSource<EntityBubble> for EntitySource {}
 notification_sources! {
     EntitySource;
     ScrollSource;
@@ -325,6 +366,15 @@ impl<E: Event> EventKey<E> {
         }
     }
 
+    /// A key with already validated options.
+    #[doc(hidden)]
+    pub const fn __from_options(options: E::Options) -> Self {
+        Self {
+            options,
+            payload: PhantomData,
+        }
+    }
+
     pub const fn options(&self) -> E::Options {
         self.options
     }
@@ -431,6 +481,10 @@ macro_rules! widget_events {
                 type Options = ();
             }
         )+
+
+        impl $crate::api::ApiEventHost for $widget {
+            const NAME: &'static str = stringify!($widget);
+        }
 
         impl $widget {
             $(

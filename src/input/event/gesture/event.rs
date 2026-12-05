@@ -111,6 +111,9 @@ macro_rules! gestures {
                 type Route = EntityBubble;
                 type Source = EntitySource;
                 type Options = $options;
+
+                const __GESTURE: Option<fn(Self::Options, u8) -> bool> =
+                    Some(<Self as GesturePayload>::matches_options);
             }
 
             impl sealed::GesturePayload for $kind {}

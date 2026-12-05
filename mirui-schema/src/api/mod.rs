@@ -27,7 +27,7 @@ pub use fingerprint::description_fingerprint;
 use crate::widget::DefaultDirection;
 
 /// Wire version of the description format and of the generated thunk ABI.
-pub const API_FORMAT_VERSION: u16 = 12;
+pub const API_FORMAT_VERSION: u16 = 13;
 
 /// Reference to a type from a signature, a field, or a payload.
 ///
@@ -314,6 +314,60 @@ pub struct EventDesc {
     /// Modules may emit this event (`commands.emit`); the description then
     /// has an emit callable after the payload reader.
     pub emittable: bool,
+    /// Where the event comes from, which decides the hosts a handler may
+    /// be written on.
+    pub source: EventSourceDesc,
+}
+
+/// The most argument slots an event's options take; the binding callable
+/// takes the entity and then these.
+pub const MAX_EVENT_OPTION_SLOTS: usize = 8;
+
+/// The source of an event (its native `Event::Source`). A native `on E`
+/// written on widget `W` type-checks exactly when the source accepts `W`:
+/// every source but [`App`](Self::App) accepts every widget, except
+/// [`Widget`](Self::Widget), which accepts only its own widget. `App`
+/// events are handled only at App level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum EventSourceDesc {
+    /// A gesture or state of any widget (`EntitySource`).
+    Entity,
+    /// Layout geometry of any widget (`LayoutSource`).
+    Layout,
+    /// Scrolling of a widget with a scroll offset (`ScrollSource`).
+    Scroll,
+    /// Focused keyboard input of any widget, with an App fallback
+    /// (`InputSource`).
+    Input,
+    /// The App itself, never a widget (`AppSource`).
+    App,
+    /// The widget or widget component of this name, e.g. `Slider` or
+    /// `TextEditing` (`WidgetSource<W>`).
+    Widget(&'static str),
+}
+
+impl EventSourceDesc {
+    /// The wire tag of the source kind.
+    pub const fn tag(self) -> u8 {
+        match self {
+            Self::Entity => 0,
+            Self::Layout => 1,
+            Self::Scroll => 2,
+            Self::Input => 3,
+            Self::App => 4,
+            Self::Widget(_) => 5,
+        }
+    }
+
+    /// Whether a handler of the event may be written on widget `widget`,
+    /// or on a widget carrying component `widget` (`on TextEditing::E`).
+    pub fn accepts(self, widget: &str) -> bool {
+        match self {
+            Self::App => false,
+            Self::Widget(name) => name == widget,
+            _ => true,
+        }
+    }
 }
 
 /// How an event travels from its source to handlers.

@@ -48,7 +48,9 @@ pub use manifest::MiruiAudio;
 #[cfg(feature = "persistence")]
 pub use manifest::MiruiPersistence;
 pub use mirui_schema::api::*;
-pub use route::{ApiEventOptions, ApiRoute};
+pub use route::{
+    ApiEventHost, ApiEventOptions, ApiEventSource, ApiRoute, bind_event as __bind_event,
+};
 
 /// One crate's native API: its description and its thunk table in callable
 /// order. Implemented by [`native_manifest!`](crate::native_manifest).

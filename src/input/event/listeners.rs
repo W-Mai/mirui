@@ -172,9 +172,18 @@ impl<E: Event> ListenerSelector<E> {
 
 impl<E: GesturePayload> ListenerSelector<E> {
     pub fn gesture(key: EventKey<E>) -> Self {
+        Self::__gesture(key, E::matches_options)
+    }
+}
+
+impl<E: Event> ListenerSelector<E> {
+    /// A gesture selector from the payload's option matcher, for an event
+    /// known to be a gesture only through `Event::__GESTURE`.
+    #[doc(hidden)]
+    pub(crate) fn __gesture(key: EventKey<E>, matches: fn(E::Options, u8) -> bool) -> Self {
         Self {
             key,
-            matcher: OptionMatcher::Gesture(E::matches_options),
+            matcher: OptionMatcher::Gesture(matches),
         }
     }
 }

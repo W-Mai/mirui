@@ -97,6 +97,7 @@ const DESC: ApiDescription = ApiDescription {
             ty: TyRef::U32,
         }],
         emittable: false,
+        source: EventSourceDesc::Widget("Dot"),
     }],
     widgets: &[WidgetDesc {
         name: "Dot",

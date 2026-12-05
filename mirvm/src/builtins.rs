@@ -58,7 +58,7 @@ use crate::exec::ExecContext;
 use crate::format::ModuleView;
 use crate::linker::{EventBindTarget, ModuleRegistry, spawn_widget_entity};
 use crate::runtime::{VmRuntime, install_pending_effects, record_app_listener};
-use crate::val::{ScratchBuf, Val, decode_wire};
+use crate::val::{ScratchBuf, Val, ValTag, decode_wire};
 
 /// Register mirui’s built-in widgets, events, and enchants.
 pub fn register_defaults(registry: &mut ModuleRegistry) {
@@ -561,7 +561,7 @@ fn invoke_event_fn(
     event_origin: Option<Entity>,
     commands: Option<DeferredCommands<'_>>,
     event: &dyn core::any::Any,
-) {
+) -> bool {
     let ctx = ExecContext {
         event_fields,
         event_origin,
@@ -572,25 +572,34 @@ fn invoke_event_fn(
     };
     run_event(world, bind, commands, event, |rt, world| {
         rt.run_staged(world, bind.module_id, bind.fn_id, &[], ctx)
-    });
+    })
 }
 
+/// Run an event callback and return whether it consumed the event, as a
+/// native callback's result decides it (`EventResult`): `()` and `true`
+/// consume, `false` lets the event bubble on. A callback that faults
+/// consumes it: native code has no faulting callback to compare with.
 fn run_event(
     world: &mut World,
     bind: EventBindTarget,
     commands: Option<DeferredCommands<'_>>,
     event: &dyn core::any::Any,
     run: impl FnOnce(&mut VmRuntime, &mut World) -> Result<Val, VmError>,
-) {
+) -> bool {
+    let mut consumed = true;
     let result = VmRuntime::with_runtime_checked(world, false, |rt, world| {
         // Native calls in the handler read the event; it outlives the run.
         rt.current_event = Some(event as *const dyn core::any::Any);
         let result = run(rt, world);
         rt.current_event = None;
-        if let Err(error) = result {
-            rt.discard_staged_commands();
-            return Err(error);
-        }
+        let value = match result {
+            Ok(value) => value,
+            Err(error) => {
+                rt.discard_staged_commands();
+                return Err(error);
+            }
+        };
+        consumed = value.tag != ValTag::Bool as u8 || value.as_bool().unwrap_or(true);
         if commands.is_none() {
             rt.flush_staged_commands_direct(world)?;
             return Ok(false);
@@ -599,12 +608,13 @@ fn run_event(
     });
     if let (Ok(true), Some(mut commands)) = (result.as_ref(), commands) {
         commands.enqueue(CommitEventCommands);
-        return;
+        return consumed;
     }
     if let Err(error) = result {
         mirui::warn!(target: "mirvm::event", "module {} callback {} faulted: {}", bind.module_id.0, bind.fn_id.0, error);
     }
     flush_event_effects(world);
+    consumed
 }
 
 fn flush_event_effects(world: &mut World) {
@@ -660,7 +670,7 @@ pub(crate) fn event_handler(bind: EventBindTarget) -> mirui::api::EventHandler {
         name: "mirvm::DescribedEvent",
         capacity: event_command_capacity(bind),
         run: alloc::rc::Rc::new(move |world, target, event, commands| {
-            invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands, event);
+            invoke_event_fn(world, target, bind, [Val::UNIT; 4], None, commands, event)
         }),
     }
 }
@@ -1266,7 +1276,7 @@ fn invoke_text_event_fn(
     commands: Option<DeferredCommands<'_>>,
     event: &dyn core::any::Any,
 ) {
-    run_event(world, bind, commands, event, |rt, world| {
+    let _ = run_event(world, bind, commands, event, |rt, world| {
         rt.scratch.clear();
         rt.arena.reset();
         let ctx = ExecContext {
