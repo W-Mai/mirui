@@ -594,7 +594,7 @@ impl<'p> ModCx<'p> {
                     self.const_into(v, t, out)?;
                 }
             }
-            (ConstValue::Adt { variant, fields }, Ty::Adt(_)) => {
+            (ConstValue::Adt { variant, fields }, Ty::Adt(_) | Ty::Extern(_)) => {
                 self.const_variant(ty, *variant, fields.iter().collect(), out)?
             }
             (ConstValue::Lang { variant, value }, Ty::Option(_) | Ty::Result(..)) => {
@@ -618,7 +618,9 @@ impl<'p> ModCx<'p> {
             (ConstValue::FnPtr(id), Ty::FnPtr(..)) => {
                 out.push(ConstSlot::FnRef(self.fn_index(*id)?))
             }
-            (ConstValue::Native(slots), Ty::Extern(_))
+            // A described value a framework `const fn` computed: its slots
+            // are its value as native code wrote them.
+            (ConstValue::Native(slots), Ty::Extern(_) | Ty::Adt(_))
                 if slots.len() == usize::from(self.slots(ty)?) =>
             {
                 out.extend(slots.iter().copied().map(ConstSlot::Raw))

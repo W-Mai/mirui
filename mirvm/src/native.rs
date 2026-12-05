@@ -184,8 +184,21 @@ pub trait NativeVm {
     fn keep_static_str(&mut self, slot: Val, text: &'static str) {
         let _ = (slot, text);
     }
-    /// The runtime's kept copies of `&'static [T]` arguments.
-    fn static_slices(&mut self) -> Option<&mut Vec<alloc::boxed::Box<dyn Any>>> {
+    /// What the slice constant `reference` refers to crossed as before, if
+    /// it did; `None` when `reference` is not into the calling module's
+    /// constants.
+    fn const_slice(&mut self, reference: Val) -> Option<Option<&'static dyn Any>> {
+        let _ = reference;
+        None
+    }
+    /// Remember that the slice constant `reference` refers to crosses as
+    /// `kept`, a `&'static [T]`.
+    fn keep_const_slice(&mut self, reference: Val, kept: &'static dyn Any) {
+        let _ = (reference, kept);
+    }
+    /// One kept copy of each distinct slice constant that crossed, each a
+    /// `&'static [T]`.
+    fn static_slices(&mut self) -> Option<&mut Vec<&'static dyn Any>> {
         None
     }
     /// Give a buffer from [`Self::take_string_buf`] back.
@@ -607,10 +620,38 @@ impl NativeAbi for VmAbi {
         slots: &[Val],
         base: usize,
     ) -> Result<&'static [T], Trap> {
-        fn table<'a>(cx: &'a mut NativeCx<'_>) -> Option<&'a mut Vec<alloc::boxed::Box<dyn Any>>> {
-            cx.vm.as_deref_mut()?.static_slices()
+        let bad = || Trap::from(NativeTrap::BadSlot(base));
+        let len =
+            Self::get_u32(slots[1]).ok_or_else(|| Trap::from(NativeTrap::BadSlot(base + 1)))?;
+        // Only a constant of the calling module crosses, and a constant
+        // that crossed before is found by where it sits.
+        let vm = cx.vm.as_deref_mut().ok_or_else(bad)?;
+        if let Some(kept) = vm
+            .const_slice(slots[0])
+            .ok_or_else(bad)?
+            .and_then(|kept| kept.downcast_ref::<&'static [T]>())
+            .filter(|kept| kept.len() == len as usize)
+        {
+            return Ok(kept);
         }
-        mirui::api::__private::keep_static_slice::<Self, T>(cx, slots, base, table)
+        let items = mirui::api::__private::read_slice::<Self, T>(cx, slots, base)?;
+        let vm = cx.vm.as_deref_mut().ok_or_else(bad)?;
+        let pool = vm.static_slices().ok_or_else(bad)?;
+        let (kept, slice) = match pool.iter().find_map(|&kept| {
+            kept.downcast_ref::<&'static [T]>()
+                .filter(|slice| ***slice == items[..])
+                .map(|slice| (kept, *slice))
+        }) {
+            Some(found) => found,
+            None => {
+                let slice: &'static [T] = alloc::boxed::Box::leak(items.into_boxed_slice());
+                let kept: &'static dyn Any = alloc::boxed::Box::leak(alloc::boxed::Box::new(slice));
+                pool.push(kept);
+                (kept, slice)
+            }
+        };
+        vm.keep_const_slice(slots[0], kept);
+        Ok(slice)
     }
     fn put_static_str(cx: &mut NativeCx<'_>, value: &'static str) -> Result<Val, Trap> {
         let slot = Self::put_str(cx, value)?;

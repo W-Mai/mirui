@@ -239,6 +239,9 @@ impl<'a> ConstCatalog<'a> {
     /// Slot width of a value of `ty` crossing the call, for the types a
     /// constant can hold; `None` otherwise.
     fn width(&self, ty: &TyRef) -> Option<usize> {
+        if let TyRef::Named(p) = ty {
+            return self.named_width(p.namespace, p.name);
+        }
         Some(match ty {
             TyRef::Unit => 0,
             TyRef::Bool
@@ -253,13 +256,44 @@ impl<'a> ConstCatalog<'a> {
             | TyRef::Usize
             | TyRef::F32
             | TyRef::Str => 1,
-            TyRef::Named(p) => match self.find_type(p.namespace, p.name)?.kind {
-                TypeKind::Packed { slots, .. } => usize::from(slots),
-                _ => return None,
-            },
             TyRef::Into(t) => return self.width(t),
             _ => return None,
         })
+    }
+
+    /// Slot width of a described value type whose slots are all plain data
+    /// (no strings, handles or references), so that its slots, as the
+    /// native code writes them, are its value in the VM and in constant
+    /// data alike; `None` for any other type.
+    fn named_width(&self, namespace: &str, name: &str) -> Option<usize> {
+        let t = self.find_type(namespace, name)?;
+        if !t.generics.is_empty() {
+            return None;
+        }
+        let fields = |fields: &[mirui::api::FieldDesc]| -> Option<usize> {
+            fields.iter().map(|f| self.field_width(&f.ty)).sum()
+        };
+        Some(match t.kind {
+            TypeKind::Packed { slots, .. } => usize::from(slots),
+            TypeKind::Struct { fields: fs, .. } => fields(fs)?,
+            TypeKind::Enum { variants } => {
+                let mut payload = 0;
+                for v in variants {
+                    payload = payload.max(fields(v.fields)?);
+                }
+                1 + payload
+            }
+            TypeKind::Opaque { .. } => return None,
+        })
+    }
+
+    /// Slot width of a field of a plain-data value type.
+    fn field_width(&self, ty: &TyRef) -> Option<usize> {
+        match ty {
+            TyRef::Str => None,
+            TyRef::Named(p) => self.named_width(p.namespace, p.name),
+            _ => self.width(ty),
+        }
     }
 
     /// Encode one argument as `ty`.

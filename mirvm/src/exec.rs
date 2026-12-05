@@ -4449,7 +4449,7 @@ impl crate::native::NativeVm for VmBridge<'_> {
     fn static_str(&mut self, slot: Val) -> Option<&'static str> {
         if slot.tag == ValTag::ConstStr as u8 {
             let text = self.view.get_str(slot.flags)?;
-            return Some(self.rt.static_str(text));
+            return Some(self.rt.static_str(self.module, slot.flags, text));
         }
         // The string slot a `&'static str` result became crosses back as
         // that same static text while it holds it; any other string is
@@ -4465,9 +4465,20 @@ impl crate::native::NativeVm for VmBridge<'_> {
         }
     }
 
-    fn static_slices(
-        &mut self,
-    ) -> Option<&mut alloc::vec::Vec<alloc::boxed::Box<dyn core::any::Any>>> {
+    fn const_slice(&mut self, reference: Val) -> Option<Option<&'static dyn core::any::Any>> {
+        match reference.as_reference()? {
+            (RefRegion::Const, _, offset) => Some(self.rt.const_slice(self.module, offset)),
+            _ => None,
+        }
+    }
+
+    fn keep_const_slice(&mut self, reference: Val, kept: &'static dyn core::any::Any) {
+        if let Some((RefRegion::Const, _, offset)) = reference.as_reference() {
+            self.rt.keep_const_slice(self.module, offset, kept);
+        }
+    }
+
+    fn static_slices(&mut self) -> Option<&mut alloc::vec::Vec<&'static dyn core::any::Any>> {
         Some(&mut self.rt.static_slices)
     }
 

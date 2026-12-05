@@ -768,6 +768,25 @@ impl<'a> MountState<'a> {
     }
 }
 
+/// The kept `&'static` values a module's constants crossed as, by where
+/// each constant sits in the module, so that a constant crosses again with
+/// one index and no comparison. Cleared when the module reloads.
+#[derive(Default)]
+struct ConstStatics {
+    /// By string index.
+    strs: Vec<Option<&'static str>>,
+    /// By constant data offset; each a `&'static [T]`.
+    slices: Vec<Option<&'static dyn core::any::Any>>,
+}
+
+/// `table[at]`, growing `table` to hold it.
+fn grow_to<T: Default>(table: &mut Vec<T>, at: usize) -> &mut T {
+    if table.len() <= at {
+        table.resize_with(at + 1, T::default);
+    }
+    &mut table[at]
+}
+
 /// Most freed string buffers a runtime keeps for reuse.
 const MAX_STRING_BUFS: usize = 64;
 
@@ -814,9 +833,11 @@ pub struct VmRuntime {
     /// copied once and kept for the rest of the program, so that what a
     /// native call kept outlives the module and its reloads.
     static_strs: alloc::collections::BTreeSet<&'static str>,
-    /// One kept copy of each distinct `&'static [T]` slice literal a module
-    /// passed to a native call, as `&'static [T]` values.
-    pub(crate) static_slices: Vec<alloc::boxed::Box<dyn core::any::Any>>,
+    /// One kept copy of each distinct `&'static [T]` slice constant a
+    /// module passed to a native call, each a `&'static [T]`.
+    pub(crate) static_slices: Vec<&'static dyn core::any::Any>,
+    /// Per module, by [`ModuleId`], what each of its constants crossed as.
+    const_statics: Vec<ConstStatics>,
     /// The static strings native calls returned, by the string slot each
     /// became; at most one entry per slot.
     static_string_slots: alloc::collections::BTreeMap<u32, &'static str>,
@@ -1563,6 +1584,7 @@ impl VmRuntime {
             string_bufs: Vec::new(),
             static_strs: alloc::collections::BTreeSet::new(),
             static_slices: Vec::new(),
+            const_statics: Vec::new(),
             static_string_slots: alloc::collections::BTreeMap::new(),
             documents: DocumentSlots::default(),
             mounts: Vec::new(),
@@ -2028,16 +2050,67 @@ impl VmRuntime {
         self.string_bufs.pop().unwrap_or_default()
     }
 
-    /// `text`, a module string literal, as a `&'static str`: the copy made
-    /// the first time a literal of that text crossed, shared by every later
-    /// crossing.
-    pub(crate) fn static_str(&mut self, text: &str) -> &'static str {
-        if let Some(kept) = self.static_strs.get(text) {
+    /// String literal `index` of module `module`, whose text is `text`, as
+    /// a `&'static str`: the copy made the first time a literal of that
+    /// text crossed, shared by every later crossing. A literal that crossed
+    /// before is found by its index alone.
+    pub(crate) fn static_str(&mut self, module: ModuleId, index: u16, text: &str) -> &'static str {
+        let at = module.0 as usize;
+        if let Some(&Some(kept)) = self
+            .const_statics
+            .get(at)
+            .and_then(|statics| statics.strs.get(usize::from(index)))
+        {
             return kept;
         }
-        let kept: &'static str = alloc::boxed::Box::leak(alloc::boxed::Box::<str>::from(text));
-        self.static_strs.insert(kept);
+        let kept = match self.static_strs.get(text) {
+            Some(kept) => *kept,
+            None => {
+                let kept: &'static str =
+                    alloc::boxed::Box::leak(alloc::boxed::Box::<str>::from(text));
+                self.static_strs.insert(kept);
+                kept
+            }
+        };
+        *grow_to(
+            &mut grow_to(&mut self.const_statics, at).strs,
+            usize::from(index),
+        ) = Some(kept);
         kept
+    }
+
+    /// What the slice constant at `offset` of module `module` crossed as
+    /// before, if it did.
+    pub(crate) fn const_slice(
+        &self,
+        module: ModuleId,
+        offset: u32,
+    ) -> Option<&'static dyn core::any::Any> {
+        let statics = self.const_statics.get(module.0 as usize)?;
+        *statics.slices.get(usize::try_from(offset).ok()?)?
+    }
+
+    /// Remember that the slice constant at `offset` of module `module`
+    /// crosses as `kept`.
+    pub(crate) fn keep_const_slice(
+        &mut self,
+        module: ModuleId,
+        offset: u32,
+        kept: &'static dyn core::any::Any,
+    ) {
+        let Ok(offset) = usize::try_from(offset) else {
+            return;
+        };
+        let statics = grow_to(&mut self.const_statics, module.0 as usize);
+        *grow_to(&mut statics.slices, offset) = Some(kept);
+    }
+
+    /// Forget what module `module`'s constants crossed as, for constants
+    /// that now sit elsewhere; the kept copies stay.
+    fn forget_const_statics(&mut self, module: ModuleId) {
+        if let Some(statics) = self.const_statics.get_mut(module.0 as usize) {
+            *statics = ConstStatics::default();
+        }
     }
 
     /// The kept `&'static str` with the text `text`: a module literal that
@@ -2088,6 +2161,9 @@ impl VmRuntime {
         let entry = DynamicStringSlot { buf, owner_module };
         if let Some(id) = self.free_string_slots.pop() {
             self.string_slots[id as usize] = Some(entry);
+            if !self.static_string_slots.is_empty() {
+                self.static_string_slots.remove(&id);
+            }
             Ok(id)
         } else {
             let id = self.string_slots.len() as u32;
@@ -3794,6 +3870,7 @@ impl VmRuntime {
         let old_event_keys =
             core::mem::replace(&mut self.modules[mod_pos].event_keys, new_event_keys);
         self.modules[mod_pos].module = new_module;
+        self.forget_const_statics(module_id);
         let old_native_links = self.replace_native_links(module_id, new_native_links);
         self.modules[mod_pos].revision = self.modules[mod_pos].revision.wrapping_add(1);
         self.modules[mod_pos].model_slots = updated_slots;
@@ -3957,6 +4034,7 @@ impl VmRuntime {
                 commit_selectors(old_module.view().expect("verified module"));
             self.modules[mod_pos].event_keys = old_event_keys;
             self.modules[mod_pos].module = old_module;
+            self.forget_const_statics(module_id);
             self.replace_native_links(module_id, old_native_links);
             self.modules[mod_pos].revision = old_revision;
             self.modules[mod_pos].model_slots = existing_slots;
@@ -4352,6 +4430,7 @@ impl VmRuntime {
             return false;
         };
         self.replace_native_links(module_id, Vec::new());
+        self.forget_const_statics(module_id);
         let mount_ids: Vec<MountId> = self
             .mounts
             .iter()

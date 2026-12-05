@@ -113,10 +113,11 @@ pub trait NativeAbi: Sized + 'static {
     fn try_static_str(_cx: &mut Self::Cx<'_>, _slot: Self::Slot) -> Option<&'static str> {
         None
     }
-    /// A `&'static [T]` argument, its reference and length slots: one
-    /// copy, kept for the life of the program, of each distinct slice
-    /// literal the calling code passes. Only a runtime that keeps such
-    /// copies takes one; elsewhere the argument fails with `BadSlot`.
+    /// A `&'static [T]` argument, its reference and length slots: a slice
+    /// constant of the calling code, as the copy of it kept for the life of
+    /// the program. Each constant crosses as the same copy every time, and
+    /// constants with equal elements share one. Any other slice fails with
+    /// `BadSlot`, as does every slice where the runtime keeps no copies.
     fn static_slice<T: ApiValue + PartialEq + 'static>(
         _cx: &mut Self::Cx<'_>,
         _slots: &[Self::Slot],

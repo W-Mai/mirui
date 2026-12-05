@@ -71,6 +71,15 @@ struct Interp<'c, 'a> {
 /// compile time; the caller may still substitute the initializer at its uses.
 pub(crate) const NATIVE_CALL: &str = "framework functions cannot be called in constants";
 
+/// The failure of a constant that looks into a value a framework function
+/// computed, which runs at its uses instead (see [`NATIVE_CALL`]).
+fn native_value() -> Flow {
+    Flow::Fail(ConstEvalError {
+        span: None,
+        message: NATIVE_CALL.into(),
+    })
+}
+
 fn fail<T>(span: Span, message: impl Into<String>) -> R<T> {
     Err(Flow::Fail(ConstEvalError {
         span: Some(span),
@@ -93,7 +102,7 @@ pub(crate) fn eval_body(
     let args = args.into_iter().map(from_const).collect();
     match it.run(body, args) {
         Ok(v) => it
-            .to_const(&v, &body.value.ty)
+            .const_of(&v, &body.value.ty)
             .ok_or_else(|| ConstEvalError {
                 span: Some(body.value.span),
                 message: "constant value contains a reference to a local".into(),
@@ -192,7 +201,7 @@ impl Interp<'_, '_> {
         Ok(())
     }
 
-    fn to_const(&self, v: &Val, ty: &Ty) -> Option<ConstValue> {
+    fn const_of(&mut self, v: &Val, ty: &Ty) -> Option<ConstValue> {
         Some(match v {
             Val::Unit | Val::Undef => ConstValue::Unit,
             Val::Bool(b) => ConstValue::Bool(*b),
@@ -208,26 +217,26 @@ impl Interp<'_, '_> {
                     _ => Ty::Error,
                 };
                 let target = self.read_place(p).ok()?;
-                ConstValue::Ref(Box::new(self.to_const(&target, &inner)?))
+                ConstValue::Ref(Box::new(self.const_of(&target, &inner)?))
             }
             Val::Agg(tag, items) => match ty {
                 Ty::Tuple(ts) => ConstValue::Tuple(
                     items
                         .iter()
                         .zip(ts)
-                        .map(|(v, t)| self.to_const(v, t))
+                        .map(|(v, t)| self.const_of(v, t))
                         .collect::<Option<_>>()?,
                 ),
                 Ty::Array(t, _) | Ty::Slice(t) | Ty::Vec(t) => ConstValue::Array(
                     items
                         .iter()
-                        .map(|v| self.to_const(v, t))
+                        .map(|v| self.const_of(v, t))
                         .collect::<Option<_>>()?,
                 ),
                 Ty::Option(t) => ConstValue::Lang {
                     variant: tag.unwrap_or(0),
                     value: match items.first() {
-                        Some(v) => Some(Box::new(self.to_const(v, t)?)),
+                        Some(v) => Some(Box::new(self.const_of(v, t)?)),
                         None => None,
                     },
                 },
@@ -236,7 +245,7 @@ impl Interp<'_, '_> {
                     let t = if variant == 0 { o } else { e };
                     ConstValue::Lang {
                         variant,
-                        value: Some(Box::new(self.to_const(items.first()?, t)?)),
+                        value: Some(Box::new(self.const_of(items.first()?, t)?)),
                     }
                 }
                 Ty::Adt(_) | Ty::Generic(..) => {
@@ -248,20 +257,40 @@ impl Interp<'_, '_> {
                         fields: items
                             .iter()
                             .zip(fields)
-                            .map(|(v, f)| self.to_const(v, &f.ty))
+                            .map(|(v, f)| self.const_of(v, &f.ty))
                             .collect::<Option<_>>()?,
+                    }
+                }
+                // A described value type built field by field.
+                Ty::Extern(e) => {
+                    let variant = tag.unwrap_or(0);
+                    let fields = match e.desc.kind {
+                        mirui_schema::api::TypeKind::Struct { fields, .. } => fields,
+                        mirui_schema::api::TypeKind::Enum { variants } => {
+                            variants.get(variant as usize)?.fields
+                        }
+                        _ => return None,
+                    };
+                    let mut values = Vec::with_capacity(items.len());
+                    for (v, f) in items.iter().zip(fields) {
+                        let t = self.cx.ty_from_ref(&f.ty, Span::default());
+                        values.push(self.const_of(v, &t)?);
+                    }
+                    ConstValue::Adt {
+                        variant,
+                        fields: values,
                     }
                 }
                 Ty::Range(t, _) => ConstValue::Tuple(
                     items
                         .iter()
-                        .map(|v| self.to_const(v, t))
+                        .map(|v| self.const_of(v, t))
                         .collect::<Option<_>>()?,
                 ),
                 _ => ConstValue::Tuple(
                     items
                         .iter()
-                        .map(|v| self.to_const(v, &Ty::Error))
+                        .map(|v| self.const_of(v, &Ty::Error))
                         .collect::<Option<_>>()?,
                 ),
             },
@@ -286,6 +315,9 @@ impl Interp<'_, '_> {
                         }));
                     }
                 },
+                // A value a framework function computed is only its slots
+                // here; the constant runs at its uses instead.
+                Val::Native(_) => return Err(native_value()),
                 _ => {
                     return Err(Flow::Fail(ConstEvalError {
                         span: None,
@@ -305,6 +337,7 @@ impl Interp<'_, '_> {
         for &i in &p.proj {
             v = match v {
                 Val::Agg(_, items) if i < items.len() => &mut items[i],
+                Val::Native(_) => return Err(native_value()),
                 _ => return fail(span, "index out of bounds in constant"),
             };
         }
@@ -507,7 +540,16 @@ impl Interp<'_, '_> {
                 for f in fields {
                     v.push(self.expr(f)?);
                 }
-                let is_enum = matches!(ty, Ty::Adt(id) | Ty::Generic(id, _) if self.cx.adt_def(*id).is_some_and(|d| d.kind == AdtKind::Enum));
+                let is_enum = match ty {
+                    Ty::Adt(id) | Ty::Generic(id, _) => self
+                        .cx
+                        .adt_def(*id)
+                        .is_some_and(|d| d.kind == AdtKind::Enum),
+                    Ty::Extern(e) => {
+                        matches!(e.desc.kind, mirui_schema::api::TypeKind::Enum { .. })
+                    }
+                    _ => false,
+                };
                 Val::Agg(if is_enum { Some(*variant) } else { None }, v)
             }
             ExprKind::LangVariant { variant, value } => {
@@ -739,6 +781,9 @@ impl Interp<'_, '_> {
             }
             PatKind::Adt { variant, fields } => {
                 let v = self.read_place(place)?;
+                if let Val::Native(_) = v {
+                    return Err(native_value());
+                }
                 if let Val::Agg(Some(t), _) = v
                     && t != *variant
                 {
