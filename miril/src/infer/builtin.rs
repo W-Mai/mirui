@@ -26,11 +26,10 @@ pub(crate) fn inline_call(
                 return Err("unsupported closure");
             }
             let mut body = (*c.body).clone();
-            if contains_question(&body) {
-                return Err("`?` inside a closure is not supported; use `match`");
-            }
             let label = syn::Lifetime::new("'__mir_closure", sp);
             let has_return = rewrite_returns(&mut body, &label);
+            // `x?` leaves the closure, not the function around it.
+            let has_return = rewrite_tries(&mut body, &label) || has_return;
             let lets = c
                 .inputs
                 .iter()
@@ -59,17 +58,27 @@ pub(crate) fn inline_call(
     }
 }
 
-fn contains_question(e: &syn::Expr) -> bool {
-    struct V(bool);
-    impl<'ast> syn::visit::Visit<'ast> for V {
-        fn visit_expr_try(&mut self, _: &'ast syn::ExprTry) {
-            self.0 = true;
+/// Replace `x?` (outside nested closures) by `__mir_try!('label, x)`,
+/// which breaks out of the block `'label` with the `None` or `Err`.
+fn rewrite_tries(e: &mut syn::Expr, label: &syn::Lifetime) -> bool {
+    struct V<'a>(&'a syn::Lifetime, bool);
+    impl syn::visit_mut::VisitMut for V<'_> {
+        fn visit_expr_mut(&mut self, e: &mut syn::Expr) {
+            if matches!(e, syn::Expr::Closure(_)) {
+                return;
+            }
+            syn::visit_mut::visit_expr_mut(self, e);
+            if let syn::Expr::Try(t) = e {
+                let (label, inner) = (self.0, &t.expr);
+                let sp = t.question_token.span;
+                *e = syn::parse_quote_spanned!(sp=> __mir_try!(#label, #inner));
+                self.1 = true;
+            }
         }
-        fn visit_expr_closure(&mut self, _: &'ast syn::ExprClosure) {}
     }
-    let mut v = V(false);
-    syn::visit::Visit::visit_expr(&mut v, e);
-    v.0
+    let mut v = V(label, false);
+    syn::visit_mut::VisitMut::visit_expr_mut(&mut v, e);
+    v.1
 }
 
 /// Replace `return x` (outside nested closures) by `break 'label x`.
@@ -1226,6 +1235,43 @@ impl FnCx<'_, '_> {
                 self.expr(&body, Some(&Ty::Bool))
             }
             "vec" => self.vec_macro(mac, expected, span),
+            // `x?` in an inlined closure body (see `rewrite_tries`).
+            "__mir_try" => {
+                let parsed = (|input: syn::parse::ParseStream| {
+                    let label: syn::Lifetime = input.parse()?;
+                    input.parse::<syn::Token![,]>()?;
+                    let e: syn::Expr = input.parse()?;
+                    Ok((label, e))
+                })
+                .parse2(mac.tokens.clone());
+                let Ok((label, e)) = parsed else {
+                    self.error(codes::MACRO_EXPANSION, span, "malformed `?`");
+                    return err_expr(span);
+                };
+                let v = self.expr(&e, None);
+                let vt = self.shallow(&v.ty);
+                let tmp = self.fresh_ident("try");
+                let sp = PSpan::call_site();
+                let body: syn::Expr = match &vt {
+                    Ty::Option(_) => syn::parse_quote_spanned!(sp=>
+                        match #tmp { Some(v) => v, None => break #label None }),
+                    Ty::Result(..) => syn::parse_quote_spanned!(sp=>
+                        match #tmp { Ok(v) => v, Err(e) => break #label Err(e) }),
+                    Ty::Error => return err_expr(span),
+                    other => {
+                        let shown = self.show(other);
+                        self.error(
+                            codes::QUESTION_MARK_CONTEXT,
+                            span,
+                            format!(
+                                "`?` on `{shown}` in a closure; it applies to `Option` and `Result`"
+                            ),
+                        );
+                        return err_expr(span);
+                    }
+                };
+                self.with_bindings(vec![(tmp, v, false)], &body, expected, span)
+            }
             // The tokens native `style!` expands to.
             "style" => {
                 let at = mac
