@@ -145,7 +145,7 @@ impl<'a> Cx<'a> {
             UiNodeIr::Match(m) => {
                 (!m.reactive || !matches!(m.scrutinee, syn::Expr::Path(_)))
                     && m.arms.iter().all(|a| {
-                        (!pattern_binds(&a.pat) || (!m.reactive && !inline_handlers(&a.body)))
+                        (!pattern_binds(&a.pat) || !inline_handlers(&a.body))
                             && (!m.reactive || !reactive_control(&a.body))
                             && self.nodes(&a.body)
                     })

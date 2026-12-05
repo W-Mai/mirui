@@ -862,6 +862,15 @@ fn relocate_blueprint(
                     first_bp: bp_of(first_bp)?,
                     count,
                 },
+                BlueprintOp::RebuildBranch {
+                    select_fn,
+                    first_bp,
+                    count,
+                } => BlueprintOp::RebuildBranch {
+                    select_fn: fn_of(select_fn)?,
+                    first_bp: bp_of(first_bp)?,
+                    count,
+                },
                 BlueprintOp::BindEvent {
                     event_id,
                     fn_idx,

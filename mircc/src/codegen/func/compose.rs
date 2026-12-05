@@ -101,8 +101,8 @@ fn node_ops(m: &mut ModCx<'_>, id: FnId, node: &UiNode, ops: &mut Vec<BlueprintO
     }
 }
 
-/// An `if`: its selector, and each arm a blueprint of its own; the arms'
-/// blueprints are consecutive.
+/// An `if` or `match`: its selector, and each arm a blueprint of its own;
+/// the arms' blueprints are consecutive.
 fn branch_ops(m: &mut ModCx<'_>, id: FnId, b: &UiBranches, ops: &mut Vec<BlueprintOp>) -> R {
     let select_fn = select_fn(m, id, &b.select)?;
     let mut arms = Vec::with_capacity(b.arms.len());
@@ -120,7 +120,15 @@ fn branch_ops(m: &mut ModCx<'_>, id: FnId, b: &UiBranches, ops: &mut Vec<Bluepri
     }
     let count = u8::try_from(arms.len()).map_err(|_| "an `if` has more than 255 arms")?;
     let first_bp = push_blueprints(m, arms)?;
-    ops.push(if b.reactive {
+    // Arms built from bindings are built anew from each value; the others
+    // are built once and cached.
+    ops.push(if b.reactive && b.binds.iter().any(Option::is_some) {
+        BlueprintOp::RebuildBranch {
+            select_fn,
+            first_bp,
+            count,
+        }
+    } else if b.reactive {
         BlueprintOp::BindBranches {
             select_fn,
             first_bp,
