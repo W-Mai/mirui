@@ -1170,19 +1170,14 @@ impl FnCx<'_, '_> {
     }
 
     fn expr_kind(&mut self, e: &Expr) -> R {
-        // A model handle: the binding of the model's registered instance.
-        if let Some(adt) = self.handle_model(&e.ty) {
+        // A model handle carries no value: typed code reaches the model's
+        // one registered instance through its selector whichever handle it
+        // holds (a handler's installation argument is the instance's
+        // binding, see `capture_fn`).
+        if self.handle_model(&e.ty).is_some() {
             self.model_effects(e)?;
-            let selector = self
-                .m
-                .model_slots(adt)
-                .ok_or("not a module model")?
-                .selector;
-            return self.emit(
-                Inst::new(Op::ReadModelBinding, 0, u16::from(selector)),
-                0,
-                1,
-            );
+            let n = self.slots(&e.ty)?;
+            return self.push_slots(vec![ConstSlot::Unit; usize::from(n)]);
         }
         self.expr_body(e)
     }
