@@ -394,6 +394,12 @@ impl Checker<'_, '_> {
                     self.consume(v, st);
                 }
             }
+            // A `ui!` tree passes its prop values to the widgets it builds.
+            ExprKind::Ui(tree) => {
+                for x in tree.exprs() {
+                    self.consume(x, st);
+                }
+            }
             ExprKind::Block(b) => self.block(b, st),
             ExprKind::If {
                 cond,

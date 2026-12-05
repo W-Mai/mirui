@@ -177,6 +177,7 @@ impl<'h> Liveness<'h> {
                 Some(v) => self.expr(v, after),
                 None => after,
             },
+            ExprKind::Ui(tree) => self.seq(tree.exprs().into_iter(), after),
             ExprKind::Block(b) => self.block(b, after),
             ExprKind::If {
                 cond,
