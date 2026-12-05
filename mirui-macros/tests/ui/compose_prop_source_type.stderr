@@ -17,5 +17,5 @@ error[E0277]: the trait bound `u32: From<std::string::String>` is not satisfied
              From<std::ascii::Char>
              From<u16>
              From<u8>
-   = note: required for `std::string::String` to implement `Into<u32>`
+   = note: required for `std::string::String` to implement `std::convert::Into<u32>`
    = note: this error originates in the macro `ui` (in Nightly builds, run with -Z macro-backtrace for more info)
