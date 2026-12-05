@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use mircc::new_pipeline::{self, Input};
-use miril::thir::{ExprKind, Program, UiNode, WidgetNode};
+use miril::thir::{Callee, ExprKind, Program, UiNode, WidgetNode};
 use mirui_schema::api::CallableRef;
 
 const SOURCE: &str = r#"
@@ -35,7 +35,7 @@ fn bound(counter: model!(Counter)) {
 
 #[compose]
 fn styled() {
-    ui! { Column (width: 10) }
+    ui! { Spacer (width: 10) }
 }
 
 #[compose]
@@ -61,11 +61,8 @@ fn widget(node: &UiNode) -> &WidgetNode {
     }
 }
 
-fn spawned(w: &WidgetNode) -> &'static str {
-    match w.spawn.item {
-        CallableRef::WidgetSpawn(d) => d.name,
-        _ => panic!("not a widget spawn"),
-    }
+fn spawned(w: &WidgetNode) -> &str {
+    &w.name
 }
 
 /// The prop names and whether each is the widget's own.
@@ -125,13 +122,50 @@ fn a_bound_value_applies_through_its_reactive_prop() {
     assert!(column.props[0].reactive);
 }
 
+#[test]
+fn static_styles_are_built_by_described_calls() {
+    let program = program();
+    let styled = program
+        .fns
+        .iter()
+        .find(|f| f.name == "styled")
+        .expect("styled is typed");
+    let ExprKind::Ui(tree) = &styled.body.value.kind else {
+        panic!("the body is a ui! tree");
+    };
+    let column = widget(&tree.nodes[0]);
+    assert!(column.props.is_empty());
+    let callees: Vec<&str> = column
+        .build
+        .iter()
+        .map(|step| {
+            let call = match &step.kind {
+                ExprKind::Assign(_, call) => call,
+                _ => step,
+            };
+            match &call.kind {
+                ExprKind::Call {
+                    callee: Callee::Native { item, .. },
+                    ..
+                } => match item {
+                    CallableRef::Fn { item, .. } => item.name,
+                    CallableRef::ComponentAttach(c) => c.name,
+                    _ => panic!("not a construction step"),
+                },
+                _ => panic!("not a call"),
+            }
+        })
+        .collect();
+    assert_eq!(
+        callees,
+        ["spawn", "layout", "IgnoreHitTest", "finish_widget_static"]
+    );
+}
+
 /// Attributes whose native lowering the catalog does not describe yet
-/// (static style fields, a widget's text) keep the compose with the
-/// role lowering.
+/// (a widget's text) keep the compose with the role lowering.
 #[test]
 fn undescribed_lowerings_stay_with_the_role_lowering() {
     let program = program();
-    for name in ["styled", "text"] {
-        assert!(program.fns.iter().all(|f| f.name != name), "{name}");
-    }
+    assert!(program.fns.iter().all(|f| f.name != "text"));
 }

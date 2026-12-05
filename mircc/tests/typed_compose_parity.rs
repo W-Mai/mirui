@@ -14,7 +14,7 @@ use mirui::ui::widgets::WidgetTransform;
 use mirvm::runtime::{MirvmAppExt, VmRuntime};
 use mirvm::{Module, Val};
 use support::Headless;
-use support::conformance::{Dual, compile_with, dump_tree};
+use support::conformance::{Dual, compile_with, dump_tree, pixels};
 
 crate::dual_module!(module {
     use mirui::types::transform::Transform;
@@ -107,6 +107,24 @@ crate::dual_module!(module {
     }
 
     #[compose(export)]
+    pub fn styled(w: i32) -> Entity {
+        ui! {
+            Column (width: 100, height: w, bg_color: Color::rgb(10, 20, 30), border_radius: 4, gap: 3, container: true) {
+                View (frame: (20, 30), border: (ColorToken::Outline, 2), left: 5, top: 6)
+                View (frame: w, border_color: Color::rgb(4, 5, 6), grow: 2, shrink: 0)
+                Scroll (direction: FlexDirection::Row, clip_children: false, min_width: 8) {
+                    Row (bg_color: ColorToken::Primary)
+                }
+                Stack (text_color: Color::rgb(7, 8, 9), justify: JustifyContent::Center, align: AlignItems::FlexEnd)
+                Spacer (min_height: 4)
+                Scroll (height: 12) {
+                    Spacer
+                }
+            }
+        }
+    }
+
+    #[compose(export)]
     pub fn pressing(m: model!(Meter), by: i32) -> Entity {
         ui! {
             Column (transform: $ Transform::translate(Fixed::from_int(m.n()), Fixed::ZERO))
@@ -125,6 +143,28 @@ fn transforms(world: &World, root: Entity) -> Vec<Option<Transform>> {
     let mut stack = vec![root];
     while let Some(entity) = stack.pop() {
         out.push(world.get::<WidgetTransform>(entity).map(|t| t.0));
+        if let Some(children) = world.get::<Children>(entity) {
+            stack.extend(children.0.iter().rev());
+        }
+    }
+    out
+}
+
+/// What the build of each widget under `root` sets, depth first: its
+/// style, and the components construction inserts.
+fn built(world: &World, root: Entity) -> Vec<String> {
+    use mirui::input::event::scroll::{ScrollConfig, ScrollOffset};
+    use mirui::ui::{IgnoreHitTest, LayoutContainer, Style};
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(entity) = stack.pop() {
+        out.push(format!(
+            "{:?} hit-transparent={} container={} scroll={}",
+            world.get::<Style>(entity),
+            world.has::<IgnoreHitTest>(entity),
+            world.has::<LayoutContainer>(entity),
+            world.has::<ScrollOffset>(entity) && world.has::<ScrollConfig>(entity),
+        ));
         if let Some(children) = world.get::<Children>(entity) {
             stack.extend(children.0.iter().rev());
         }
@@ -181,6 +221,41 @@ fn forwarded_parameters_match_native() {
             transforms(&vm.world, vm_root),
             "{dx} {wide}"
         );
+    }
+}
+
+#[test]
+fn static_styles_and_construction_match_native() {
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    assert!(has_function(&module, "styled#spawn"));
+    for w in [40, 7] {
+        let mut native: Headless = App::headless(160, 120);
+        native.with_default_widgets();
+        let native_root = native.spawn_root().id();
+        native.compose(native_root, module::styled(w));
+        native.step();
+
+        let mut vm: Headless = App::headless(160, 120);
+        vm.with_default_widgets();
+        let vm_root = vm.spawn_root().id();
+        let id = vm.load_module(&module).unwrap().id();
+        VmRuntime::mount(&mut vm.world, vm_root, id, "styled", &[Val::i32(w)]).unwrap();
+        vm.step();
+
+        let expected = built(&native.world, native_root);
+        assert!(
+            expected.iter().any(|b| b.contains("hit-transparent=true")),
+            "{expected:#?}"
+        );
+        assert!(expected.iter().any(|b| b.contains("container=true")));
+        assert!(expected.iter().any(|b| b.contains("scroll=true")));
+        assert_eq!(expected, built(&vm.world, vm_root), "{w}");
+        assert_eq!(
+            dump_tree(&native.world, native_root),
+            dump_tree(&vm.world, vm_root),
+            "{w}"
+        );
+        assert_eq!(pixels(&mut native), pixels(&mut vm), "{w}");
     }
 }
 

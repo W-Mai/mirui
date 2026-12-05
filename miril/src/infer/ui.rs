@@ -3,16 +3,18 @@
 //! attribute value checked against its prop's type.
 
 use mirui_schema::api::CallableRef;
+use mirui_schema::style::{StyleFieldId, StyleTarget};
 
 use super::expr::{FnCx, ValueTarget, err_expr, mk};
 use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::diag::Span;
 use crate::diag::codes;
 use crate::hir::ItemNode;
-use crate::resolve::Class;
+use crate::resolve::{Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
-    Expr, ExprKind, IntTy, NativeRef, Ty, UiBranches, UiEvent, UiNode, UiProp, UiTree, WidgetNode,
+    Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Ty, UiBranches, UiEvent, UiNode, UiProp,
+    UiTree, WidgetNode,
 };
 use crate::ui::{EventHandlerIr, IfNodeIr, UiNodeIr, WidgetNodeIr};
 
@@ -78,44 +80,46 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// The widget of the first namespace that describes `name`.
-    fn find_widget(&self, name: &str) -> Option<NativeRef> {
+    /// Whether the catalog describes widget `name`.
+    fn find_widget(&self, name: &str) -> bool {
         let catalog = self.cx.catalog;
-        catalog.descriptions().iter().find_map(|d| {
-            let entry = catalog.find_widget(d.namespace, name)?;
-            Some(NativeRef {
-                namespace: entry.namespace,
-                id: entry.id?,
-                item: CallableRef::WidgetSpawn(entry.item),
-            })
-        })
+        catalog
+            .descriptions()
+            .iter()
+            .any(|d| catalog.find_widget(d.namespace, name).is_some())
     }
 
     fn ui_widget(&mut self, w: &WidgetNodeIr) -> Option<WidgetNode> {
         let name = w.name.to_string();
         let span = self.span(&w.name);
-        let Some(spawn) = self.find_widget(&name) else {
+        if !self.find_widget(&name) {
             self.error(
                 codes::UNRESOLVED_NAME,
                 span,
                 format!("no widget `{name}` in the API catalog"),
             );
             return None;
-        };
+        }
+        let entity_ty = self.entity_ty(span)?;
         let plan = w.resolve();
+        let parent = self.new_local("__mirui_parent", entity_ty.clone(), false, span);
+        let entity = self.new_local("__mirui_widget", entity_ty, true, span);
+        let build = self.ui_build(w, &plan, parent, entity, span);
         let mut props = Vec::new();
-        // The widget's defaults (`Kind::Default`) come with its spawn.
         for (authored, at) in plan.authored() {
             let at = Span::of(self.file, at);
             let reactive = match authored.class {
                 Class::Property(_) => false,
                 Class::Bound(_) => true,
-                _ => unreachable!("the typed `#[compose]` predicate admits only properties"),
+                // Part of the build.
+                _ => continue,
             };
             let prop = &authored.name;
             let catalog = self.cx.catalog;
             let Some((entry, item)) = catalog
-                .find_prop(spawn.namespace, &name, prop)
+                .descriptions()
+                .iter()
+                .find_map(|d| catalog.find_prop(d.namespace, &name, prop))
                 .and_then(|e| Some((e, catalog.callable(e.namespace, e.id?)?)))
             else {
                 self.error(
@@ -140,13 +144,281 @@ impl FnCx<'_, '_> {
         let events = w.events.iter().filter_map(|e| self.ui_event(e)).collect();
         let children = self.ui_nodes(&w.children);
         Some(WidgetNode {
-            spawn,
-            id: None,
+            name,
+            parent,
+            entity,
+            build,
             props,
             events,
             children,
             span,
         })
+    }
+
+    /// The described native calls that build widget `w` from its resolved
+    /// `plan`, each the call the native expansion makes for the same entry
+    /// with the value it passes: the builder steps in source order (a
+    /// static `border_color` last, with the width it implies), the layout
+    /// of the layout fields, the construction defaults, the component
+    /// inserts, then attaching the widget to `parent`.
+    fn ui_build(
+        &mut self,
+        w: &WidgetNodeIr,
+        plan: &WidgetPlan<'_>,
+        parent: LocalId,
+        entity: LocalId,
+        span: Span,
+    ) -> Vec<Expr> {
+        use crate::style_expand::StyleFieldCodegen as _;
+        use quote::{format_ident, quote};
+
+        let mut steps = Vec::new();
+        let mut layout_preludes = Vec::new();
+        let mut layout_fields = Vec::new();
+        let mut default_direction = None;
+        let mut border_color = None;
+        let mut implied_border_width = None;
+        let mut construction = Vec::new();
+        let mut inserts = Vec::new();
+        if matches!(crate::ui::parse_container(&w.attrs), Ok(true)) {
+            inserts.push("LayoutContainer");
+        }
+        for entry in &plan.entries {
+            match &entry.kind {
+                Kind::Authored(a) => match &a.class {
+                    Class::Style(spec) => match spec.target {
+                        StyleTarget::Layout => {
+                            let key = format_ident!("{}", spec.key);
+                            let value = spec.layout_value(a.value, false);
+                            layout_fields.push(quote! { #key: #value });
+                        }
+                        StyleTarget::Common if spec.id == StyleFieldId::BorderColor => {
+                            border_color = Some(a.value);
+                        }
+                        StyleTarget::Common => {
+                            steps.push((a.name.clone(), vec![StepArg::Into(a.value)]));
+                        }
+                        _ => unreachable!("the typed `#[compose]` predicate admits these targets"),
+                    },
+                    Class::Frame {
+                        shared: false,
+                        width,
+                        height,
+                    } => {
+                        layout_fields
+                            .push(quote! { width: ::mirui::types::Dimension::from(#width) });
+                        layout_fields
+                            .push(quote! { height: ::mirui::types::Dimension::from(#height) });
+                    }
+                    Class::Frame { width, .. } => {
+                        layout_preludes.push(quote! {
+                            let __mirui_frame = ::mirui::types::Dimension::from(#width);
+                        });
+                        layout_fields.push(quote! { width: __mirui_frame });
+                        layout_fields.push(quote! { height: __mirui_frame });
+                    }
+                    Class::Gap => {
+                        for spec in mirui_schema::style::fields_by_name(&a.name) {
+                            let key = format_ident!("{}", spec.key);
+                            let value = spec.layout_value(a.value, false);
+                            layout_fields.push(quote! { #key: #value });
+                        }
+                    }
+                    Class::Border { color, width } => steps.push((
+                        "border".to_string(),
+                        vec![StepArg::Into(color), StepArg::Into(width)],
+                    )),
+                    // Applied after the build.
+                    _ => {}
+                },
+                Kind::Inferred(Inferred::AbsolutePosition) => {
+                    layout_fields.push(quote! { position: ::mirui::ui::layout::Position::Absolute })
+                }
+                Kind::Inferred(Inferred::BorderWidth { px }) => implied_border_width = Some(*px),
+                Kind::Default(default) => match *default {
+                    WidgetDefault::Direction(direction) => {
+                        let direction = format_ident!("{direction:?}");
+                        default_direction = Some(
+                            quote! { direction: ::mirui::ui::layout::FlexDirection::#direction },
+                        );
+                    }
+                    WidgetDefault::Grow => {
+                        layout_fields.push(quote! { grow: ::mirui::types::Fixed::ONE });
+                    }
+                    WidgetDefault::ZeroMinWidth => {
+                        layout_fields.push(quote! { min_width: ::mirui::types::Dimension::ZERO });
+                    }
+                    WidgetDefault::ZeroMinHeight => {
+                        layout_fields.push(quote! { min_height: ::mirui::types::Dimension::ZERO });
+                    }
+                    WidgetDefault::ClipChildren => construction.push((
+                        "widget::clip_children",
+                        vec![
+                            StepArg::Widget,
+                            StepArg::Value(Box::new(syn::parse_quote!(true))),
+                        ],
+                    )),
+                    WidgetDefault::HitTestTransparent => inserts.push("IgnoreHitTest"),
+                    WidgetDefault::ScrollContainer => {
+                        construction.push(("init_scroll_container", vec![StepArg::Widget]));
+                    }
+                },
+            }
+        }
+        if let Some(direction) = default_direction {
+            layout_fields.insert(0, direction);
+        }
+        let width: syn::Expr;
+        if let Some(color) = border_color {
+            steps.push(match implied_border_width {
+                Some(px) => {
+                    let px = proc_macro2::Literal::i32_unsuffixed(px);
+                    width = syn::parse_quote!(#px);
+                    (
+                        "border".to_string(),
+                        vec![StepArg::Into(color), StepArg::Into(&width)],
+                    )
+                }
+                None => ("border_color".to_string(), vec![StepArg::Into(color)]),
+            });
+        }
+
+        let mut out = Vec::new();
+        let entity_ty = self.locals[entity.0 as usize].ty.clone();
+        if let Some(spawn) = self.native_step("__macro_support::widget::spawn", vec![], &[], span) {
+            let place = mk(ExprKind::Local(entity), entity_ty, span);
+            out.push(mk(
+                ExprKind::Assign(Box::new(place), Box::new(spawn)),
+                Ty::Unit,
+                span,
+            ));
+        }
+        for (method, args) in steps {
+            let path = format!("__macro_support::widget::{method}");
+            let args: Vec<_> = std::iter::once(StepArg::Widget).chain(args).collect();
+            out.extend(self.native_step(&path, args, &[parent, entity], span));
+        }
+        if !layout_fields.is_empty() {
+            let layout: syn::Expr = syn::parse_quote!({
+                #(#layout_preludes)*
+                ::mirui::ui::layout::LayoutStyle { #(#layout_fields,)* ..Default::default() }
+            });
+            out.extend(self.native_step(
+                "__macro_support::widget::layout",
+                vec![StepArg::Widget, StepArg::Value(Box::new(layout))],
+                &[parent, entity],
+                span,
+            ));
+        }
+        for (path, args) in construction {
+            let path = format!("__macro_support::{path}");
+            out.extend(self.native_step(&path, args, &[parent, entity], span));
+        }
+        for component in inserts {
+            out.extend(self.attach(component, entity, span));
+        }
+        out.extend(self.native_step(
+            "__macro_support::finish_widget_static",
+            vec![StepArg::Parent, StepArg::Widget],
+            &[parent, entity],
+            span,
+        ));
+        out
+    }
+
+    /// A call of the framework function at `path` with `args`;
+    /// `locals` are the parent and the widget.
+    fn native_step(
+        &mut self,
+        path: &str,
+        args: Vec<StepArg<'_>>,
+        locals: &[LocalId],
+        span: Span,
+    ) -> Option<Expr> {
+        let catalog = self.cx.catalog;
+        let found = catalog
+            .find_fn(FRAMEWORK, path)
+            .and_then(|e| Some((e.namespace, e.id?, e.item)));
+        let Some((namespace, id, item @ CallableRef::Fn { item: desc, .. })) = found else {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                format!("`{path}` is missing from the API catalog"),
+            );
+            return None;
+        };
+        if desc.params.len() != args.len() {
+            self.error(
+                codes::WRONG_ARG_COUNT,
+                span,
+                format!("`{path}` takes {} argument(s)", desc.params.len()),
+            );
+            return None;
+        }
+        let mut lowered = Vec::with_capacity(args.len());
+        for (arg, param) in args.into_iter().zip(desc.params) {
+            let ty = self.cx.ty_from_ref(&param.ty, span);
+            let value = match arg {
+                StepArg::Parent | StepArg::Widget => {
+                    let local = locals[usize::from(matches!(arg, StepArg::Widget))];
+                    mk(ExprKind::Local(local), ty.clone(), span)
+                }
+                StepArg::Into(value) => self.ui_value(value, &ty),
+                StepArg::Value(value) => {
+                    let e = self.expr(&value, Some(&ty));
+                    self.coerce(e, &ty)
+                }
+            };
+            lowered.push(value);
+        }
+        let ret = self.cx.ty_from_ref(&desc.ret, span);
+        Some(mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace,
+                    id,
+                    item,
+                },
+                args: lowered,
+            },
+            ret,
+            span,
+        ))
+    }
+
+    /// Insert the framework component `name` with its default value into
+    /// the widget now, as construction inserts it.
+    fn attach(&mut self, name: &str, entity: LocalId, span: Span) -> Option<Expr> {
+        let catalog = self.cx.catalog;
+        let found = catalog.find_callable(
+            FRAMEWORK,
+            &mut |c| matches!(c, CallableRef::ComponentAttach(c) if c.name == name),
+        );
+        let Some((namespace, id, item)) = found.and_then(|e| Some((e.namespace, e.id?, e.item)))
+        else {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                format!("`{name}` is missing from the API catalog"),
+            );
+            return None;
+        };
+        let ident = quote::format_ident!("{name}");
+        let value: syn::Expr = syn::parse_quote!(::mirui::ui::#ident::default());
+        let value = self.expr(&value, None);
+        let entity_ty = self.locals[entity.0 as usize].ty.clone();
+        Some(mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace,
+                    id,
+                    item,
+                },
+                args: vec![mk(ExprKind::Local(entity), entity_ty, span), value],
+            },
+            Ty::Unit,
+            span,
+        ))
     }
 
     /// `on E(handler::callback(args))` (see [`crate::hir::compose`]).
@@ -244,4 +516,20 @@ fn handler_path(callback: &syn::Expr) -> Option<syn::Path> {
         return None;
     };
     Some(syn::Path::from(func.path.segments.first()?.ident.clone()))
+}
+
+/// The namespace of the framework's construction steps.
+const FRAMEWORK: &str = "mirui";
+
+/// One argument of a construction step.
+enum StepArg<'a> {
+    /// The node the widget is attached to.
+    Parent,
+    /// The widget.
+    Widget,
+    /// An attribute value, converted to the parameter as the native
+    /// expansion converts it with `Into::into`.
+    Into(&'a syn::Expr),
+    /// A value as the native expansion spells it, of the parameter's type.
+    Value(Box<syn::Expr>),
 }

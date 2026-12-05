@@ -321,14 +321,20 @@ pub struct UiBranches {
     pub arms: Vec<Vec<UiNode>>,
 }
 
-/// A widget the catalog describes: spawned under the enclosing node, then
-/// given its id and props in source order, then its children.
+/// A widget the catalog describes: built under the enclosing node, then
+/// given its props in source order, its event bindings, then its children.
 #[derive(Clone, Debug)]
 pub struct WidgetNode {
-    /// The widget's `WidgetSpawn` callable.
-    pub spawn: NativeRef,
-    /// A static `id`.
-    pub id: Option<String>,
+    pub name: String,
+    /// The node the widget is attached to, as its build receives it.
+    pub parent: LocalId,
+    /// The widget entity its build makes.
+    pub entity: LocalId,
+    /// The described native calls building the widget, in the order the
+    /// native expansion makes them: the spawn assigned to `entity`, the
+    /// builder steps, the layout, the construction steps, the component
+    /// inserts, then attaching it to `parent`.
+    pub build: Vec<Expr>,
     pub props: Vec<UiProp>,
     /// `on E(..)` bindings, in source order.
     pub events: Vec<UiEvent>,
@@ -367,6 +373,7 @@ impl UiTree {
             for node in nodes {
                 match node {
                     UiNode::Widget(w) => {
+                        out.extend(&w.build);
                         out.extend(w.props.iter().map(|p| &p.value));
                         out.extend(w.events.iter().flat_map(|e| &e.args));
                         go(&w.children, out);
@@ -389,6 +396,7 @@ impl UiTree {
             for node in nodes {
                 match node {
                     UiNode::Widget(w) => {
+                        out.extend(&mut w.build);
                         out.extend(w.props.iter_mut().map(|p| &mut p.value));
                         out.extend(w.events.iter_mut().flat_map(|e| &mut e.args));
                         go(&mut w.children, out);

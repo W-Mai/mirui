@@ -11,7 +11,8 @@ use syn::ItemFn;
 use super::system::{Described, Handler, Locals};
 use crate::compose::{ComposeParamKind, parse_role_type};
 use crate::resolve::{Binding, Class, Kind, WidgetPlan};
-use crate::ui::{EventHandlerIr, UiNodeIr, UiWidgetKind};
+use crate::ui::{EventHandlerIr, UiNodeIr, UiWidgetKind, WidgetNodeIr};
+use mirui_schema::style::{StyleFieldId, StyleTarget};
 
 /// A widget as typed `ui!` code sees it.
 #[derive(Clone, Debug, Default)]
@@ -124,7 +125,7 @@ impl<'a> Cx<'a> {
                     && w.transitions.is_empty()
                     && w.enter.is_none()
                     && w.exit.is_none()
-                    && lowered(&w.resolve(), shape, &self.params)
+                    && lowered(w, &w.resolve(), shape, &self.params)
                     && self.nodes(&w.children)
             }
             // The native expansion rejects `$` control flow directly inside
@@ -200,24 +201,35 @@ fn reactive_control(nodes: &[UiNodeIr]) -> bool {
 }
 
 /// Whether every entry of `plan` has a native lowering the catalog
-/// describes: the widget's defaults come with its spawn callable, a static
-/// property value goes through the prop's apply callable, and a `$` value
-/// of a reactive property through the same callable in an effect.
-fn lowered(plan: &WidgetPlan<'_>, shape: &WidgetShape, params: &BTreeSet<String>) -> bool {
+/// describes: the widget's defaults, what the attributes imply and static
+/// layout and common style values go through the described construction
+/// steps, a static property value goes through the prop's apply callable,
+/// and a `$` value of a reactive property through the same callable in an
+/// effect.
+fn lowered(
+    w: &WidgetNodeIr,
+    plan: &WidgetPlan<'_>,
+    shape: &WidgetShape,
+    params: &BTreeSet<String>,
+) -> bool {
     plan.errors.is_empty()
+        && crate::ui::parse_container(&w.attrs).is_ok()
         && plan.entries.iter().all(|entry| match &entry.kind {
-            Kind::Default(_) => true,
-            Kind::Authored(a) => {
-                shape.props.contains(&a.name)
-                    && match (&a.binding, &a.class) {
-                        (Binding::Static, Class::Property(_)) => true,
-                        (Binding::Reactive, Class::Bound(prop)) => {
-                            bound(prop.rust_name, a.value, params)
-                        }
-                        _ => false,
-                    }
-            }
-            Kind::Inferred(_) => false,
+            Kind::Default(_) | Kind::Inferred(_) => true,
+            Kind::Authored(a) => match (&a.binding, &a.class) {
+                (Binding::Static, Class::Style(spec)) => match spec.target {
+                    // `padding` has a lowering of its own.
+                    StyleTarget::Layout => spec.id != StyleFieldId::Padding,
+                    StyleTarget::Common => true,
+                    _ => false,
+                },
+                (Binding::Static, Class::Frame { .. } | Class::Gap | Class::Border { .. }) => true,
+                (Binding::Static, Class::Property(_)) => shape.props.contains(&a.name),
+                (Binding::Reactive, Class::Bound(prop)) => {
+                    shape.props.contains(&a.name) && bound(prop.rust_name, a.value, params)
+                }
+                _ => false,
+            },
         })
 }
 

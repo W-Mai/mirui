@@ -180,13 +180,22 @@ fn widget_ops(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode, ops: &mut Vec<Bluepri
     Ok(())
 }
 
-/// `fn(parent) -> Entity`: the widget's spawn callable.
+/// `fn(parent) -> Entity`: the widget's build, the described native calls
+/// that spawn it, set it up and attach it to the parent.
 fn spawn_fn(m: &mut ModCx<'_>, id: FnId, w: &WidgetNode) -> R<u16> {
     let name = format!("{}#spawn", m.program().func(id).name);
-    let mut cx = FnCx::bare(m, 1, 1);
+    let mut cx = FnCx::compose_value(m, id, 1)?;
+    cx.ret_slots = 1;
     cx.load_local(0, 1)?;
-    let import = cx.m.import(w.spawn.namespace, w.spawn.id, 1, 1)?;
-    cx.emit(Inst::new(Op::NativeCall, 0, import), 1, 1)?;
+    let (parent, _) = cx.local(w.parent)?;
+    cx.store_local(parent, 1)?;
+    for step in &w.build {
+        let n = cx.slots(&step.ty)?;
+        cx.expr_n(step, n)?;
+        cx.pop_slots(u32::from(n))?;
+    }
+    let (entity, _) = cx.local(w.entity)?;
+    cx.load_local(entity, 1)?;
     cx.ret()?;
     let f = cx.finish(name, id, SCOPED_STRINGS, 1)?;
     push(m, f)
