@@ -1178,6 +1178,16 @@ impl FnCx<'_, '_> {
             }
             return Ok(());
         }
+        // A fieldless native enum is its tag.
+        if let Ty::Extern(x) = &a.ty
+            && let mirui_schema::api::TypeKind::Enum { variants } = x.desc.kind
+            && variants.iter().all(|v| v.fields.is_empty())
+            && matches!(cop, CmpOp::Eq | CmpOp::Ne)
+        {
+            self.expr_n(a, 1)?;
+            self.expr_n(b, 1)?;
+            return self.emit(ops::cmp(cop, NumKind::U32), 2, 1);
+        }
         if self.slots(&a.ty)? == 0 {
             self.expr_n(a, 0)?;
             self.expr_n(b, 0)?;

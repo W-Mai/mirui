@@ -154,6 +154,7 @@ impl<'a> Layout<'a> {
         Ok(match ty {
             Ty::Option(_) | Ty::Result(..) => true,
             Ty::Adt(def) => self.adt(*def)?.kind == AdtKind::Enum,
+            Ty::Extern(e) => matches!(e.desc.kind, TypeKind::Enum { .. }),
             _ => false,
         })
     }
@@ -176,9 +177,78 @@ impl<'a> Layout<'a> {
                 .map(|v| v.fields.iter().map(|f| f.ty.clone()).collect())
                 .collect(),
             Ty::Tuple(ts) => vec![ts.clone()],
+            Ty::Extern(e) => {
+                let fields = |fs: &[mirui_schema::api::FieldDesc]| {
+                    fs.iter()
+                        .map(|f| self.ty_of_ref(&f.ty))
+                        .collect::<Result<Vec<_>, _>>()
+                };
+                match e.desc.kind {
+                    TypeKind::Struct { fields: fs, .. } => vec![fields(fs)?],
+                    TypeKind::Enum { variants } => variants
+                        .iter()
+                        .map(|v| fields(v.fields))
+                        .collect::<Result<_, _>>()?,
+                    _ => return Err(format!("type `{ty}` has no fields")),
+                }
+            }
             // Lowered as the tuple `(start, end)`.
             Ty::Range(t, _) => vec![vec![(**t).clone(), (**t).clone()]],
             other => return Err(format!("type `{other}` has no fields")),
+        })
+    }
+
+    /// The type a native field written in an API description has.
+    fn ty_of_ref(&self, r: &TyRef) -> Result<Ty, String> {
+        use miril::thir::{ExternTy, FloatTy, IntTy};
+        let boxed = |r: &TyRef| self.ty_of_ref(r).map(Box::new);
+        Ok(match r {
+            TyRef::Unit => Ty::Unit,
+            TyRef::Bool => Ty::Bool,
+            TyRef::Char => Ty::Char,
+            TyRef::I8 => Ty::Int(IntTy::I8),
+            TyRef::I16 => Ty::Int(IntTy::I16),
+            TyRef::I32 => Ty::Int(IntTy::I32),
+            TyRef::I64 => Ty::Int(IntTy::I64),
+            TyRef::Isize => Ty::Int(IntTy::Isize),
+            TyRef::U8 => Ty::Int(IntTy::U8),
+            TyRef::U16 => Ty::Int(IntTy::U16),
+            TyRef::U32 => Ty::Int(IntTy::U32),
+            TyRef::U64 => Ty::Int(IntTy::U64),
+            TyRef::Usize => Ty::Int(IntTy::Usize),
+            TyRef::F32 => Ty::Float(FloatTy::F32),
+            TyRef::F64 => Ty::Float(FloatTy::F64),
+            TyRef::Str => Ty::Ref(false, Box::new(Ty::Str)),
+            TyRef::String => Ty::String,
+            TyRef::Named(p) => {
+                let desc = self
+                    .catalog
+                    .and_then(|c| c.find_type(p.namespace, p.name))
+                    .ok_or_else(|| format!("native type `{}` is not described", p.name))?;
+                Ty::Extern(ExternTy {
+                    namespace: p.namespace,
+                    desc,
+                })
+            }
+            TyRef::Option(t) => Ty::Option(boxed(t)?),
+            TyRef::Result(a, b) => Ty::Result(boxed(a)?, boxed(b)?),
+            TyRef::Tuple([]) => Ty::Unit,
+            TyRef::Tuple(ts) => Ty::Tuple(
+                ts.iter()
+                    .map(|t| self.ty_of_ref(t))
+                    .collect::<Result<_, _>>()?,
+            ),
+            TyRef::Array(t, n) => Ty::Array(boxed(t)?, *n),
+            TyRef::Slice(t) => Ty::Ref(false, Box::new(Ty::Slice(boxed(t)?))),
+            TyRef::Ref(t) => Ty::Ref(false, boxed(t)?),
+            TyRef::RefMut(t) => Ty::Ref(true, boxed(t)?),
+            TyRef::Vec(t) | TyRef::BoundedVec(t, _) => Ty::Vec(boxed(t)?),
+            TyRef::FnPtr(ps, ret) => Ty::FnPtr(
+                ps.iter()
+                    .map(|t| self.ty_of_ref(t))
+                    .collect::<Result<_, _>>()?,
+                boxed(ret)?,
+            ),
         })
     }
 
