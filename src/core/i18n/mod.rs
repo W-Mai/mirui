@@ -16,7 +16,7 @@ struct TranslationOverlay {
     entries: Vec<(Locale, Cow<'static, str>, Cow<'static, str>)>,
 }
 
-#[mirui::native(opaque)]
+#[mirui::native]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Locale {
     EnUs,
@@ -275,12 +275,14 @@ pub fn locale() -> Locale {
 /// assert_eq!(LEVELS.pick(Locale::ZhCn), "选关");
 /// assert_eq!(LEVELS.to_string(), "Levels");
 /// ```
+#[mirui::native]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Phrase {
     pub en: &'static str,
     pub zh: &'static str,
 }
 
+#[mirui::native]
 impl Phrase {
     pub const fn new(en: &'static str, zh: &'static str) -> Self {
         Self { en, zh }
@@ -300,6 +302,7 @@ impl Phrase {
     }
 }
 
+#[mirui::native]
 impl core::fmt::Display for Phrase {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(self.get())

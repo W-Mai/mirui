@@ -4447,11 +4447,18 @@ impl crate::native::NativeVm for VmBridge<'_> {
     }
 
     fn static_str(&mut self, slot: Val) -> Option<&'static str> {
-        if slot.tag != ValTag::ConstStr as u8 {
-            return None;
+        if slot.tag == ValTag::ConstStr as u8 {
+            let text = self.view.get_str(slot.flags)?;
+            return Some(self.rt.static_str(text));
         }
-        let text = self.view.get_str(slot.flags)?;
-        Some(self.rt.static_str(text))
+        // A string a `&'static str` became on its way out crosses back as
+        // that same static text.
+        let text = crate::native::NativeStrings::read(self, slot).ok()?;
+        self.rt.kept_static_str(text)
+    }
+
+    fn keep_static_str(&mut self, text: &'static str) {
+        self.rt.keep_static_str(text);
     }
 
     fn ref_write(

@@ -194,6 +194,23 @@ impl ApiType for &str {
     const SLOTS: usize = 1;
 }
 
+/// Text that lives as long as the program, such as a `Phrase`'s words: a
+/// string literal of the calling code, or a static string that came out
+/// of native code before.
+impl ApiValue for &'static str {
+    fn read<A: NativeAbi>(
+        cx: &mut A::Cx<'_>,
+        slots: &[A::Slot],
+        base: usize,
+    ) -> Result<Self, A::Trap> {
+        A::get_static_str(cx, slots[0], base)
+    }
+    fn write<A: NativeAbi>(self, cx: &mut A::Cx<'_>, out: &mut [A::Slot]) -> Result<(), A::Trap> {
+        out[0] = A::put_static_str(cx, self)?;
+        Ok(())
+    }
+}
+
 impl<T: ApiType> ApiType for Option<T> {
     const TY: TyRef = TyRef::Option(&T::TY);
     const SLOTS: usize = 1 + T::SLOTS;

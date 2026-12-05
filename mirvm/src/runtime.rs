@@ -2032,6 +2032,19 @@ impl VmRuntime {
         kept
     }
 
+    /// The kept `&'static str` with the text `text`: a module literal that
+    /// crossed before, or a static string a native call returned.
+    pub(crate) fn kept_static_str(&self, text: &str) -> Option<&'static str> {
+        self.static_strs.get(text).copied()
+    }
+
+    /// Keep a static string a native call returned, so the string it
+    /// becomes in the module crosses back as the same `&'static str`.
+    /// Nothing is copied: the text already lives as long as the program.
+    pub(crate) fn keep_static_str(&mut self, text: &'static str) {
+        self.static_strs.insert(text);
+    }
+
     /// Give a buffer from [`Self::take_string_buf`] back.
     pub(crate) fn recycle_string_buf(&mut self, mut buf: String) {
         if self.string_bufs.len() < MAX_STRING_BUFS {

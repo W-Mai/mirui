@@ -895,7 +895,9 @@ fn analyze_sig(
         ReturnType::Default => syn::parse_quote!(()),
         ReturnType::Type(_, t) => (**t).clone(),
     };
-    if matches!(ret, Type::ImplTrait(_) | Type::Reference(_)) {
+    if matches!(ret, Type::ImplTrait(_))
+        || (matches!(ret, Type::Reference(_)) && !is_static_str(&ret))
+    {
         return Err(Error::new(
             ret.span(),
             "native thunks return owned values; mark this item `#[native(skip)]`",

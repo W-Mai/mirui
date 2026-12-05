@@ -106,9 +106,19 @@ pub trait NativeAbi: Sized + 'static {
         Self::try_static_str(cx, slot).ok_or_else(|| Self::trap(NativeTrap::BadSlot(index)))
     }
     /// The text of a string slot when it is a string literal of the calling
-    /// code (see [`Self::get_static_str`]), `None` for any other string.
+    /// code, or a `&'static str` that came out through
+    /// [`Self::put_static_str`] (see [`Self::get_static_str`]); `None` for
+    /// any other string.
     fn try_static_str(_cx: &mut Self::Cx<'_>, _slot: Self::Slot) -> Option<&'static str> {
         None
+    }
+    /// A string slot for a `&'static str` result, which crosses back as a
+    /// `&'static str` argument.
+    fn put_static_str(
+        cx: &mut Self::Cx<'_>,
+        value: &'static str,
+    ) -> Result<Self::Slot, Self::Trap> {
+        Self::put_str(cx, value)
     }
     /// Clone the native object an opaque handle slot refers to.
     fn get_handle<T: Clone + 'static>(

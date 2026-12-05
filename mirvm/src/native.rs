@@ -178,6 +178,11 @@ pub trait NativeVm {
         let _ = slot;
         None
     }
+    /// Keep a `&'static str` a native call returns, so the string slot it
+    /// becomes crosses back as a `&'static str` argument.
+    fn keep_static_str(&mut self, text: &'static str) {
+        let _ = text;
+    }
     /// Give a buffer from [`Self::take_string_buf`] back.
     fn recycle_string_buf(&mut self, buf: String) {
         drop(buf);
@@ -591,6 +596,12 @@ impl NativeAbi for VmAbi {
     }
     fn try_static_str(cx: &mut NativeCx<'_>, slot: Val) -> Option<&'static str> {
         cx.vm.as_deref_mut()?.static_str(slot)
+    }
+    fn put_static_str(cx: &mut NativeCx<'_>, value: &'static str) -> Result<Val, Trap> {
+        if let Some(vm) = cx.vm.as_deref_mut() {
+            vm.keep_static_str(value);
+        }
+        Self::put_str(cx, value)
     }
     fn get_handle<T: Clone + 'static>(cx: &mut NativeCx<'_>, slot: Val) -> Result<T, Trap> {
         cx.handles()?
