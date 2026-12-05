@@ -59,6 +59,8 @@ pub(crate) struct FnCx<'c, 'a> {
     /// Errors reported before this body was lowered (see
     /// [`Self::tainted`]).
     pub errors_before: usize,
+    /// The result type is the body's own (`impl Trait` return).
+    pub opaque_ret: bool,
 }
 
 /// First placeholder id of a generic call (see [`FnCx::generic_calls`]).
@@ -89,6 +91,7 @@ pub(crate) fn lower_fn_body(
         _ => unreachable!("not a function"),
     };
     let mut f = FnCx::new(cx, def.module, def.file, self_ty, sig.ret.clone());
+    f.seed_opaque_return();
     f.in_const = def.attrs.is_const_fn;
     f.scopes.push(Vec::new());
     let mut params = Vec::new();
@@ -161,6 +164,7 @@ pub(crate) fn lower_fn_body(
         // Intrinsics and bodiless trait methods: the code generator supplies the body.
         _ => mk(ExprKind::Error, Ty::Never, def.span),
     };
+    f.record_opaque_return(def.span);
     f.finish(params, value)
 }
 
@@ -217,6 +221,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             rows: std::collections::HashMap::new(),
             commands: Vec::new(),
             errors_before,
+            opaque_ret: false,
         }
     }
 
@@ -324,6 +329,9 @@ impl<'c, 'a> FnCx<'c, 'a> {
         }
         if self.vars.is_float_var(&s) {
             return "{float}".into();
+        }
+        if let Some(c) = self.show_closure(&s) {
+            return c;
         }
         let mut unresolved = false;
         let r = self.vars.resolve(&s, &mut unresolved);

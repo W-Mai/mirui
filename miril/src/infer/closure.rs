@@ -971,6 +971,26 @@ impl FnCx<'_, '_> {
 
     /// The value type of a closure with parameters `args` and result `ret`,
     /// its environment left to inference.
+    /// A closure type by its signature, `closure(i32) -> i32` (its
+    /// environment may still be unknown).
+    pub(crate) fn show_closure(&self, ty: &Ty) -> Option<String> {
+        let Ty::Generic(cs, args) = ty else {
+            return None;
+        };
+        if self.cx.closure_struct() != Some(*cs) {
+            return None;
+        }
+        let Some(Ty::FnPtr(ps, r)) = args.first().map(|t| self.vars.shallow(t)) else {
+            return None;
+        };
+        let shown: Vec<String> = ps.iter().skip(1).map(|t| self.show(t)).collect();
+        Some(format!(
+            "closure({}) -> {}",
+            shown.join(", "),
+            self.show(&r)
+        ))
+    }
+
     pub(crate) fn closure_ty(&mut self, args: Vec<Ty>, ret: Ty) -> Option<Ty> {
         let cs = self.cx.closure_struct()?;
         let mut ps = vec![self.vars.general()];

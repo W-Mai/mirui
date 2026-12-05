@@ -159,7 +159,10 @@ fn rejected_constructs_have_codes_and_help() {
         ("pub type A<T> = Option<T>;", codes::GENERICS),
         ("pub struct S<'a> { x: &'a i32 }", codes::REF_IN_STRUCT),
         ("pub fn f(x: &dyn Fn()) {}", codes::DYN_TRAIT),
-        ("pub fn f() -> impl Fn() { || {} }", codes::IMPL_TRAIT),
+        (
+            "pub fn f(v: &Vec<i32>) -> impl Iterator<Item = i32> + '_ { v.iter().copied() }",
+            codes::IMPL_TRAIT,
+        ),
         ("pub fn f() -> Box<i32> { Box::new(1) }", codes::BOX_RC_CELL),
         ("static mut X: i32 = 0;", codes::STATIC_MUT),
         ("pub struct S { x: &'static mut i32 }", codes::REF_IN_STRUCT),

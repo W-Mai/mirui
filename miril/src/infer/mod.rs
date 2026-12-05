@@ -28,6 +28,7 @@ mod iter;
 mod iter_values;
 mod method;
 mod mono;
+mod opaque;
 mod pat;
 mod system;
 mod traits;
@@ -153,6 +154,7 @@ pub fn check_crate(
         consts: HashMap::new(),
         const_defs: Vec::new(),
         macros: krate.macro_table(),
+        opaque: Default::default(),
     };
     cx.collect_impls();
     cx.check_items();
@@ -198,6 +200,7 @@ pub(crate) struct Cx<'a> {
     consts: HashMap<DefId, ConstState>,
     const_defs: Vec<ConstDef>,
     pub macros: crate::hir::macros::MacroTable,
+    opaque: opaque::OpaqueReturns,
 }
 
 impl<'a> Cx<'a> {
@@ -1159,6 +1162,10 @@ impl<'a> Cx<'a> {
         }
         let ret = match &sig.output {
             syn::ReturnType::Default => Ty::Unit,
+            syn::ReturnType::Type(_, t) if opaque::return_impl_trait(t).is_some() => {
+                let it = opaque::return_impl_trait(t).expect("checked");
+                self.opaque_return(item, instance, receiver, &params, it)
+            }
             syn::ReturnType::Type(_, t) => {
                 let r = self.lower_ty(def.module, self_ty.as_ref(), t, def.file, None);
                 // Only a written reference: a generic `T` may stand for
@@ -1260,7 +1267,10 @@ impl<'a> Cx<'a> {
         let sig = self.fn_sig_inner(item, self_ty.as_ref());
         let def = self.krate.def(item);
         let resolved_self = self.self_ty_of(item, self_ty.as_ref());
-        let body = expr::lower_fn_body(self, item, resolved_self.clone(), &sig);
+        let body = match self.take_opaque_body(item, self_ty.as_ref()) {
+            Some(b) => b,
+            None => expr::lower_fn_body(self, item, resolved_self.clone(), &sig),
+        };
         let model = resolved_self.as_ref().and_then(|t| match t {
             Ty::Adt(a) if self.krate.def(*a).attrs.model => Some(*a),
             _ => None,
