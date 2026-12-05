@@ -1692,7 +1692,11 @@ impl<'c, 'a> FnCx<'c, 'a> {
                             if owner.trait_name == Some("PartialEq")
                                 && matches!(&owner.self_ty,
                                     mirui_schema::api::TyRef::Named(p) if p.name == x.desc.name)
-                                && item.name == name)
+                                && item.name == name
+                                // `other: &Self`, not another overload.
+                                && matches!(item.params, [p] if matches!(&p.ty,
+                                    mirui_schema::api::TyRef::Ref(mirui_schema::api::TyRef::Named(t))
+                                    | mirui_schema::api::TyRef::Named(t) if t.name == x.desc.name)))
                     });
                     if let Some(entry) = entry {
                         let by_ref = |e: Expr| {
