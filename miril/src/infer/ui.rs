@@ -13,8 +13,8 @@ use crate::hir::ItemNode;
 use crate::resolve::{Class, Inferred, Kind, WidgetDefault, WidgetPlan};
 use crate::resolve_names::Res;
 use crate::thir::{
-    Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Pat, PatKind, Stmt, Ty, UiBranches,
-    UiEvent, UiHandler, UiNode, UiProp, UiTree, WidgetNode,
+    Block, Callee, Expr, ExprKind, IntTy, LocalId, NativeRef, Pat, PatKind, Stmt, Ty, UiBind,
+    UiBranches, UiEvent, UiHandler, UiNode, UiProp, UiTree, WidgetNode,
 };
 use crate::ui::{EventHandlerIr, IfNodeIr, UiNodeIr, WidgetNodeIr};
 
@@ -429,8 +429,65 @@ impl FnCx<'_, '_> {
     /// `on E(handler::callback(args))`, `on E { .. }` or `on E(|event| ..)`
     /// (see [`crate::hir::compose`]).
     fn ui_event(&mut self, e: &EventHandlerIr) -> Option<UiEvent> {
-        let name = e.name.to_string();
         let span = self.span(&e.name);
+        let bound = match &e.qualifier {
+            Some(event) => self.module_event_bind(event, span)?,
+            None => self.described_event_bind(e, span)?,
+        };
+        if let Some(c) = crate::hir::compose::inline_closure(&e.callback) {
+            let body = self.ui_inline(c, bound.payload, bound.consumable, span)?;
+            return Some(UiEvent {
+                bind: bound.bind,
+                handler: UiHandler::Inline(body),
+                options: bound.options,
+                deferred: false,
+            });
+        }
+        let UiBound { bind, options, .. } = bound;
+        let (syn::Expr::Call(call), Some(handler_path)) = (&e.callback, handler_path(&e.callback))
+        else {
+            unreachable!("the typed `#[compose]` predicate admits only `handler::callback(..)`");
+        };
+        let at = self.span(&call.func);
+        let Some(ValueTarget::Res(Res::Def(def))) = self.resolve_value_path(&handler_path, at)
+        else {
+            return None;
+        };
+        let sig = self.cx.fn_sig(def, None);
+        let handler = self.cx.instance(def, None);
+        let deferred = match &self.cx.def(def).node {
+            ItemNode::Fn { sig, .. } => sig.inputs.iter().any(|input| {
+                matches!(input, syn::FnArg::Typed(pt)
+                    if matches!(parse_role_type(&pt.ty), Ok(ComposeParamKind::Commands)))
+            }),
+            _ => false,
+        };
+        // The installation parameters: all but the entity.
+        let entity = self.entity_ty(span);
+        let installs = sig.params.iter().filter(|t| Some(*t) != entity.as_ref());
+        let mut args = Vec::new();
+        for (arg, ty) in call.args.iter().zip(installs) {
+            let value = match crate::hir::compose::model_arg(arg) {
+                Some(model) if matches!(ty, Ty::Ref(..)) => {
+                    let path: syn::Expr = syn::parse_str(&model).expect("an identifier");
+                    self.expr(&path, Some(ty))
+                }
+                _ => self.expr(arg, Some(ty)),
+            };
+            args.push(self.coerce(value, ty));
+        }
+        Some(UiEvent {
+            bind,
+            handler: UiHandler::Fn { handler, args },
+            options,
+            deferred,
+        })
+    }
+
+    /// `on E`: the described event `E`, its options and how its handler
+    /// reads the payload.
+    fn described_event_bind(&mut self, e: &EventHandlerIr, span: Span) -> Option<UiBound> {
+        let name = e.name.to_string();
         let catalog = self.cx.catalog;
         let Some((bind, desc)) = catalog.descriptions().iter().find_map(|d| {
             let entry = catalog.find_callable(
@@ -490,82 +547,85 @@ impl FnCx<'_, '_> {
                 options.push(self.coerce(value, &ty));
             }
         }
-        if let Some(c) = crate::hir::compose::inline_closure(&e.callback) {
-            let body = self.ui_inline(c, &bind, span)?;
-            return Some(UiEvent {
-                bind,
-                handler: UiHandler::Inline(body),
-                options,
-                deferred: false,
+        let payload = catalog
+            .find_callable(
+                bind.namespace,
+                &mut |c| matches!(c, CallableRef::EventPayload(d) if d.name == desc.name),
+            )
+            .and_then(|entry| {
+                Some(mk(
+                    ExprKind::Call {
+                        callee: Callee::Native {
+                            namespace: entry.namespace,
+                            id: entry.id?,
+                            item: entry.item,
+                        },
+                        args: Vec::new(),
+                    },
+                    self.cx.ty_from_ref(&desc.payload, span),
+                    span,
+                ))
             });
-        }
-        let (syn::Expr::Call(call), Some(handler_path)) = (&e.callback, handler_path(&e.callback))
-        else {
-            unreachable!("the typed `#[compose]` predicate admits only `handler::callback(..)`");
-        };
-        let at = self.span(&call.func);
-        let Some(ValueTarget::Res(Res::Def(def))) = self.resolve_value_path(&handler_path, at)
-        else {
+        Some(UiBound {
+            bind: UiBind::Native(bind),
+            options,
+            payload,
+            // A bubbling event's handler decides it: `()` or `true`
+            // consumes it, `false` lets it go on, as a native callback's
+            // result does.
+            consumable: desc.route == RouteKind::Bubble,
+        })
+    }
+
+    /// `on Ping::EVENT`: the module's `#[event]` struct `Ping`, a
+    /// notification whose handler reads the payload's slots.
+    fn module_event_bind(&mut self, event: &syn::Ident, span: Span) -> Option<UiBound> {
+        let ty = self.lower_ty(&syn::parse_quote!(#event));
+        let Ty::Adt(adt) = ty else {
             return None;
         };
-        let sig = self.cx.fn_sig(def, None);
-        let handler = self.cx.instance(def, None);
-        let deferred = match &self.cx.def(def).node {
-            ItemNode::Fn { sig, .. } => sig.inputs.iter().any(|input| {
-                matches!(input, syn::FnArg::Typed(pt)
-                    if matches!(parse_role_type(&pt.ty), Ok(ComposeParamKind::Commands)))
-            }),
-            _ => false,
-        };
-        // The installation parameters: all but the entity.
-        let entity = self.entity_ty(span);
-        let installs = sig.params.iter().filter(|t| Some(*t) != entity.as_ref());
-        let mut args = Vec::new();
-        for (arg, ty) in call.args.iter().zip(installs) {
-            let value = match crate::hir::compose::model_arg(arg) {
-                Some(model) if matches!(ty, Ty::Ref(..)) => {
-                    let path: syn::Expr = syn::parse_str(&model).expect("an identifier");
-                    self.expr(&path, Some(ty))
-                }
-                _ => self.expr(arg, Some(ty)),
-            };
-            args.push(self.coerce(value, ty));
+        if !self.cx.def(adt).attrs.event {
+            self.error(
+                codes::UNRESOLVED_NAME,
+                span,
+                format!("`{event}` is not an `#[event]` struct of this module"),
+            );
+            return None;
         }
-        Some(UiEvent {
-            bind,
-            handler: UiHandler::Fn { handler, args },
-            options,
-            deferred,
+        Some(UiBound {
+            bind: UiBind::Module(adt),
+            options: Vec::new(),
+            payload: Some(mk(ExprKind::ModuleEvent(adt), Ty::Adt(adt), span)),
+            consumable: false,
         })
     }
 
     /// The body of an inline event closure, checked in the compose with
-    /// its own result and labels; its parameter borrows the payload of the
-    /// event `bind` installs, read when the handler runs.
-    fn ui_inline(&mut self, c: &syn::ExprClosure, bind: &NativeRef, span: Span) -> Option<Expr> {
-        let CallableRef::EventBind(desc) = bind.item else {
-            unreachable!("an event binding callable");
+    /// its own result and labels; its parameter borrows the event's
+    /// `payload`, read when the handler runs. A `consumable` event's body
+    /// may be a `bool` deciding it.
+    fn ui_inline(
+        &mut self,
+        c: &syn::ExprClosure,
+        payload: Option<Expr>,
+        consumable: bool,
+        span: Span,
+    ) -> Option<Expr> {
+        let param = match c.inputs.first() {
+            Some(syn::Pat::Ident(pi)) => {
+                let pspan = self.span(pi);
+                let Some(read) = payload else {
+                    self.error(
+                        codes::UNRESOLVED_NAME,
+                        pspan,
+                        "the event's payload is missing from the API catalog",
+                    );
+                    return None;
+                };
+                Some((pi, read, pspan))
+            }
+            _ => None,
         };
-        let catalog = self.cx.catalog;
-        let payload = catalog.find_callable(
-            bind.namespace,
-            &mut |c| matches!(c, CallableRef::EventPayload(d) if d.name == desc.name),
-        );
-        let Some((namespace, id, item)) = payload.and_then(|e| Some((e.namespace, e.id?, e.item)))
-        else {
-            self.error(
-                codes::UNRESOLVED_NAME,
-                span,
-                format!(
-                    "the payload of `{}` is missing from the API catalog",
-                    desc.name
-                ),
-            );
-            return None;
-        };
-        // A bubbling event's handler decides it: `()` or `true` consumes
-        // it, `false` lets it go on, as a native callback's result does.
-        let consumable = desc.route == RouteKind::Bubble;
         let ret = if consumable {
             self.vars.general()
         } else {
@@ -575,21 +635,8 @@ impl FnCx<'_, '_> {
         let saved_labels = std::mem::take(&mut self.labels);
         self.scopes.push(Vec::new());
         let mut stmts = Vec::new();
-        if let Some(syn::Pat::Ident(pi)) = c.inputs.first() {
-            let pspan = self.span(pi);
-            let ty = self.cx.ty_from_ref(&desc.payload, pspan);
-            let read = mk(
-                ExprKind::Call {
-                    callee: Callee::Native {
-                        namespace,
-                        id,
-                        item,
-                    },
-                    args: Vec::new(),
-                },
-                ty.clone(),
-                pspan,
-            );
+        if let Some((pi, read, pspan)) = param {
+            let ty = read.ty.clone();
             let value = self.new_local("<payload>", ty.clone(), false, pspan);
             stmts.push(let_local(value, read, pspan));
             let rty = Ty::Ref(false, Box::new(ty.clone()));
@@ -655,6 +702,16 @@ fn handler_path(callback: &syn::Expr) -> Option<syn::Path> {
         return None;
     };
     Some(syn::Path::from(func.path.segments.first()?.ident.clone()))
+}
+
+/// The event an `on` binding names, as its handler takes it.
+struct UiBound {
+    bind: UiBind,
+    options: Vec<Expr>,
+    /// Reads the payload of the event being handled.
+    payload: Option<Expr>,
+    /// A bubbling event, which the handler's result decides.
+    consumable: bool,
 }
 
 /// `let <local> = init;`

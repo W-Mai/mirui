@@ -863,10 +863,17 @@ fn relocate_blueprint(
                     fn_idx,
                     captures,
                 } => {
-                    let import = event_id
-                        .checked_sub(ModuleEventSchema::NATIVE_BIND_BASE)
-                        .and_then(|i| imports.get(usize::from(i)))
-                        .ok_or("a typed event binding names a native import")?;
+                    // The module's own events keep their ids; a described
+                    // one names its binding callable's import.
+                    let event_id = if event_id >= ModuleEventSchema::BIND_BASE {
+                        event_id
+                    } else {
+                        let import = event_id
+                            .checked_sub(ModuleEventSchema::NATIVE_BIND_BASE)
+                            .and_then(|i| imports.get(usize::from(i)))
+                            .ok_or("a typed event binding names a native import")?;
+                        ModuleEventSchema::NATIVE_BIND_BASE + import
+                    };
                     let mut captures = captures;
                     if let Some(c) = &mut captures {
                         let (count, options) = (usize::from(c.count), usize::from(c.option_count));
@@ -878,7 +885,7 @@ fn relocate_blueprint(
                         }
                     }
                     BlueprintOp::BindEvent {
-                        event_id: ModuleEventSchema::NATIVE_BIND_BASE + import,
+                        event_id,
                         fn_idx: fn_of(fn_idx)?,
                         captures,
                     }

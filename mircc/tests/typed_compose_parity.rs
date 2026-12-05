@@ -133,6 +133,40 @@ crate::dual_module!(module {
         m.add(by * 100000);
     }
 
+    #[event]
+    pub struct Ping {
+        pub count: i32,
+        pub big: bool,
+    }
+
+    #[event]
+    fn fire(me: entity!(), c: commands!()) {
+        c.emit(me, Ping { count: 3, big: true });
+        c.emit(me, Ping { count: 4, big: false });
+    }
+
+    #[event]
+    fn got(m: model!(Meter), e: event!(Ping)) {
+        if e.big {
+            m.add(e.count);
+        } else {
+            m.add(e.count * 10);
+        }
+    }
+
+    #[compose(export)]
+    pub fn pinging(m: model!(Meter), by: i32) -> Entity {
+        ui! {
+            Column {
+                Spacer
+                    on Tap(fire::callback())
+                    on Ping::EVENT(got::callback(m.clone()))
+                    on Ping::EVENT(|p| m.add(p.count * 100 + by))
+                    on Ping::EVENT { m.add(event.count * 1000); }
+            }
+        }
+    }
+
     #[compose(export)]
     pub fn tapping_inline(m: model!(Meter), by: i32) -> Entity {
         ui! {
@@ -569,6 +603,49 @@ enum PointerStep {
 #[test]
 fn gesture_handlers_bubble_and_match_options_like_native() {
     gestures_match_native("tapping", module::tapping);
+}
+
+/// `on Ping::EVENT` installs named and inline handlers of an event the
+/// module declares, each reading the payload of every emitted event.
+#[test]
+fn module_event_handlers_run_like_native() {
+    let module = compile_with(&typed(), module::SOURCE).unwrap();
+    assert!(has_function(&module, "pinging#on"));
+    let by = 2;
+    let mut native: Headless = App::headless(80, 40);
+    native.with_default_widgets().with_default_systems();
+    native.add_resource(mirui::ecs::MonoClock::manual(0));
+    let native_root = native.spawn_root().id();
+    let meter = native.add_model(module::Meter::new()).finish();
+    native.compose(native_root, module::pinging(meter.clone(), by));
+    native.step();
+
+    let mut vm: Headless = App::headless(80, 40);
+    vm.with_default_widgets().with_default_systems();
+    vm.add_resource(mirui::ecs::MonoClock::manual(0));
+    let vm_root = vm.spawn_root().id();
+    let id = vm.load_module(&module).unwrap().id();
+    VmRuntime::mount(&mut vm.world, vm_root, id, "pinging", &[Val::i32(by)]).unwrap();
+    let slot = vm.module_model_slot(id, "Meter").unwrap();
+    vm.step();
+
+    let (x, y) = inner_centre(&native, native_root);
+    for round in 1..=2u32 {
+        let at = round * 1000;
+        let tap = [
+            (at, PointerStep::Down, x, y),
+            (at + 50, PointerStep::Up, x, y),
+        ];
+        pointer(&mut native, native_root, &tap);
+        pointer(&mut vm, vm_root, &tap);
+        let n = mirui::__macro_support::with_world_scope(&mut native.world, || meter.n());
+        assert_eq!(n, 1 + (7743 + 2 * by) * round as i32, "round {round}");
+        assert_eq!(
+            vm.read_model_field(slot, "n"),
+            Ok(Val::i32(n)),
+            "round {round}"
+        );
+    }
 }
 
 /// Inline closures decide a bubbling event and take options as named

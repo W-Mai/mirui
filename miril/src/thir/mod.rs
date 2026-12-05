@@ -342,17 +342,26 @@ pub struct WidgetNode {
     pub span: Span,
 }
 
-/// `on E ..`: `bind` is the event's `EventBind` callable, installing
-/// `handler` on the widget.
+/// `on E ..`: `bind` names the event `handler` is installed for on the
+/// widget.
 #[derive(Clone, Debug)]
 pub struct UiEvent {
-    pub bind: NativeRef,
+    pub bind: UiBind,
     pub handler: UiHandler,
     /// The event's option arguments (`count` in `on Tap(2)`), typed as the
     /// described options; empty for the default options.
     pub options: Vec<Expr>,
     /// The handler stages commands, committed after it runs.
     pub deferred: bool,
+}
+
+/// The event of a binding.
+#[derive(Clone, Debug)]
+pub enum UiBind {
+    /// A described event: its `EventBind` callable.
+    Native(NativeRef),
+    /// `on Ping::EVENT`: an `#[event]` struct of the module.
+    Module(DefId),
 }
 
 /// What an event binding runs.

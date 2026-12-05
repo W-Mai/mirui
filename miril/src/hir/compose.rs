@@ -63,6 +63,7 @@ pub fn typed(f: &ItemFn, locals: &Locals, described: &Described) -> bool {
 
 /// What the tree of one compose may refer to.
 struct Cx<'a> {
+    locals: &'a Locals,
     widgets: &'a BTreeMap<String, WidgetShape>,
     handlers: &'a BTreeMap<String, Handler>,
     bindable: &'a BTreeSet<String>,
@@ -105,6 +106,7 @@ impl<'a> Cx<'a> {
             params.insert(name);
         }
         Cx {
+            locals,
             widgets: &described.widgets,
             handlers: &locals.handlers,
             bindable: &described.bindable_events,
@@ -141,15 +143,24 @@ impl<'a> Cx<'a> {
         })
     }
 
-    /// `on E(handler::callback(args))`: a described event whose binding
-    /// callable installs the handler, and a typed handler of that event
-    /// given each installation argument, a model as the compose's own
-    /// parameter.
+    /// `on E(handler::callback(args))` or an inline closure: a described
+    /// event whose binding callable installs the handler, or an event of
+    /// the module, and a typed handler of that event given each
+    /// installation argument, a model as the compose's own parameter.
     fn event(&self, e: &EventHandlerIr) -> bool {
-        let name = e.name.to_string();
-        if e.qualifier.is_some() || !self.bindable.contains(&name) {
-            return false;
-        }
+        // `on Ping::EVENT`: an `#[event]` struct of the module, which takes
+        // no options.
+        let name = match &e.qualifier {
+            None if self.bindable.contains(&e.name.to_string()) => e.name.to_string(),
+            Some(q)
+                if e.name == "EVENT"
+                    && e.options.is_empty()
+                    && self.locals.is_event(&q.to_string()) =>
+            {
+                q.to_string()
+            }
+            _ => return false,
+        };
         if let Some(c) = inline_closure(&e.callback) {
             return self.inline(c);
         }

@@ -7,7 +7,7 @@
 //! loads them back into the compose's own locals before evaluating a value.
 
 use miril::thir::{
-    Expr, FnId, LocalId, Ty, UiBranches, UiEvent, UiHandler, UiNode, UiProp, WidgetNode,
+    Expr, FnId, LocalId, Ty, UiBind, UiBranches, UiEvent, UiHandler, UiNode, UiProp, WidgetNode,
 };
 use mirui_schema::api::{CallableRef, PropMode};
 use mirvm::format::{BlueprintOp, EventCaptures, FunctionFlags, ModuleEventSchema};
@@ -265,12 +265,19 @@ fn event_op(m: &mut ModCx<'_>, id: FnId, event: &UiEvent) -> R<BlueprintOp> {
     for (arg, slot) in event.options.iter().zip(&mut captures.options) {
         *slot = capture_fn(m, id, arg)?;
     }
-    let params = 1 + u16::from(captures.option_count);
-    let import = m.import(event.bind.namespace, event.bind.id, params, 0)?;
-    let event_id = ModuleEventSchema::NATIVE_BIND_BASE
-        .checked_add(import)
-        .filter(|&e| e < ModuleEventSchema::BIND_BASE)
-        .ok_or("too many native imports for an event binding")?;
+    let event_id = match &event.bind {
+        UiBind::Native(bind) => {
+            let params = 1 + u16::from(captures.option_count);
+            let import = m.import(bind.namespace, bind.id, params, 0)?;
+            ModuleEventSchema::NATIVE_BIND_BASE
+                .checked_add(import)
+                .filter(|&e| e < ModuleEventSchema::BIND_BASE)
+                .ok_or("too many native imports for an event binding")?
+        }
+        UiBind::Module(adt) => ModuleEventSchema::BIND_BASE
+            .checked_add(m.event_index(*adt)?)
+            .ok_or("too many module events for an event binding")?,
+    };
     Ok(BlueprintOp::BindEvent {
         event_id,
         fn_idx,
