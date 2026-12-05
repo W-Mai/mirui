@@ -644,7 +644,10 @@ fn walk_expr(e: &mut Expr, f: &mut impl FnMut(Node<'_>)) {
                 walk_expr(v, f);
             }
         }
-        ExprKind::Tuple(xs) | ExprKind::Array(xs) | ExprKind::VecLit(xs) => {
+        ExprKind::Tuple(xs)
+        | ExprKind::Command { args: xs, .. }
+        | ExprKind::Array(xs)
+        | ExprKind::VecLit(xs) => {
             xs.iter_mut().for_each(|a| walk_expr(a, f));
         }
         ExprKind::Block(b) => walk_block(b, f),

@@ -1136,6 +1136,7 @@ impl FnCx<'_, '_> {
                 body,
             } => self.query_loop(filter, *entity, *label, body),
             ExprKind::ComponentRow { .. } => Err("a query row is used through its fields".into()),
+            ExprKind::Command { op, args } => self.command(*op, args),
             ExprKind::Break { label, value } => {
                 let i = self.loop_index(*label)?;
                 if let Some(v) = value {
@@ -1763,6 +1764,47 @@ impl FnCx<'_, '_> {
             .iter()
             .rposition(|l| l.label == label)
             .ok_or_else(|| format!("`break` / `continue` to unknown loop {}", label.0))
+    }
+
+    /// Stage a `commands!` call: the entity, then for an insert the
+    /// component's fields, one schema value each.
+    fn command(&mut self, op: miril::thir::CommandOp, args: &[Expr]) -> R {
+        use miril::thir::CommandOp;
+        let (entity, rest) = args.split_first().ok_or("a command without its entity")?;
+        self.expr_n(entity, 1)?;
+        match op {
+            CommandOp::Despawn => self.emit(Inst::op(Op::CmdDespawn), 1, 0),
+            CommandOp::Remove(adt) => {
+                let id = self.m.component_id(adt)?;
+                self.emit(Inst::new(Op::CmdRemoveComp, 0, id), 1, 0)
+            }
+            CommandOp::Insert(adt) => {
+                let id = self.m.component_id(adt)?;
+                let value = rest.first().ok_or("an insert without its component")?;
+                let fields = self.m.adt_field_count(adt);
+                for i in 0..fields {
+                    let ty = self
+                        .m
+                        .adt_field_ty(adt, i as u32)
+                        .ok_or("component field")?;
+                    if !matches!(self.m.repr(&ty), Ok(super::boundary::Repr::Direct))
+                        || self.slots(&ty)? != 1
+                    {
+                        return Err(format!(
+                            "field #{i} of component `{}` is held in a form typed code does not write yet",
+                            self.m.adt_name(adt)
+                        ));
+                    }
+                }
+                let n = u8::try_from(fields).map_err(|_| "too many component fields")?;
+                self.expr_n(value, u16::from(n))?;
+                self.emit(
+                    Inst::new(Op::CmdInsertLocalComp, n, id),
+                    1 + u32::from(n),
+                    0,
+                )
+            }
+        }
     }
 
     /// Close the query cursors from `from` on (before leaving their loops).

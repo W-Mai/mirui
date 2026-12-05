@@ -630,6 +630,7 @@ fn each_child(e: &Expr, f: &mut impl FnMut(&Expr)) {
         }
         ExprKind::Adt { fields: xs, .. }
         | ExprKind::Tuple(xs)
+        | ExprKind::Command { args: xs, .. }
         | ExprKind::Array(xs)
         | ExprKind::VecLit(xs) => xs.iter().for_each(f),
         ExprKind::LangVariant { value: v, .. }
@@ -837,6 +838,7 @@ fn each_child_mut(e: &mut Expr, f: &mut impl FnMut(&mut Expr)) {
         }
         ExprKind::Adt { fields: xs, .. }
         | ExprKind::Tuple(xs)
+        | ExprKind::Command { args: xs, .. }
         | ExprKind::Array(xs)
         | ExprKind::VecLit(xs) => xs.iter_mut().for_each(f),
         ExprKind::LangVariant { value: v, .. }

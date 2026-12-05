@@ -1,4 +1,4 @@
-use mirui::ecs::Entity;
+use mirui::ecs::{DeltaTimeMs, Entity};
 use mirui::prelude::*;
 
 #[component]
@@ -13,6 +13,9 @@ pub struct Speed(pub i32);
 
 #[component]
 pub struct Mark;
+
+#[component]
+pub struct Age(pub u32);
 
 #[model(export)]
 pub struct Tally {
@@ -80,6 +83,29 @@ pub fn mark(spins: query!(mut Spin; with Speed;)) {
     }
 }
 
+#[system(export)]
+pub fn age(delta: res!(DeltaTimeMs), q: query!(Entity, mut Age), commands: commands!()) {
+    for (entity, age) in q {
+        age.0 += delta.0 as u32;
+        if age.0 > 40 {
+            commands.despawn(entity);
+        }
+    }
+}
+
+#[system(export)]
+pub fn tag(q: query!(Entity, Spin; without Mark;), commands: commands!()) {
+    for (entity, spin) in q {
+        if spin.turns > 15 {
+            commands.insert(entity, Mark);
+            commands.insert(entity, Age(spin.turns as u32));
+        }
+        if !spin.active {
+            commands.remove::<Speed>(entity);
+        }
+    }
+}
+
 #[compose(export)]
 pub fn panel() -> Entity {
     ui! {
@@ -95,6 +121,7 @@ pub fn panel() -> Entity {
             ]
             View (id: "c") [
                 Spin { turns: 7, rate: Fixed::ZERO, active: true },
+                Age(3),
             ]
         }
     }

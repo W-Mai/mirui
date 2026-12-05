@@ -568,6 +568,7 @@ fn walk(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         }
         ExprKind::Adt { fields: xs, .. }
         | ExprKind::Tuple(xs)
+        | ExprKind::Command { args: xs, .. }
         | ExprKind::Array(xs)
         | ExprKind::VecLit(xs) => xs.iter().for_each(&mut go),
         ExprKind::LangVariant { value, .. } => {

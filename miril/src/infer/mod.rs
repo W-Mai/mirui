@@ -98,7 +98,16 @@ pub fn check_source(
     catalog: &dyn ApiCatalog,
 ) -> FrontendOutput {
     let mut diagnostics = Diagnostics::default();
-    let krate = Crate::build(root_path, root_text, loader, &mut diagnostics);
+    let resources = catalog
+        .descriptions()
+        .iter()
+        .flat_map(|d| d.resources)
+        .filter_map(|r| match &r.ty {
+            mirui_schema::api::TyRef::Named(p) => Some(p.name.to_string()),
+            _ => None,
+        })
+        .collect();
+    let krate = Crate::build(root_path, root_text, loader, resources, &mut diagnostics);
     let program = check_crate(&krate, catalog, &mut diagnostics);
     FrontendOutput {
         program,
@@ -1098,12 +1107,17 @@ impl<'a> Cx<'a> {
                     receiver = Some(kind);
                     params.push(ty);
                 }
-                // A `#[system]` takes its queries from the scheduler, and a
-                // model as the handle the scheduler installs.
+                // A `#[system]` takes its queries, resources and commands
+                // from the scheduler, and a model as the handle the
+                // scheduler installs.
                 syn::FnArg::Typed(pt) if def.attrs.system => {
                     use crate::compose::{ComposeParamKind, parse_role_type};
                     match parse_role_type(&pt.ty) {
-                        Ok(ComposeParamKind::Query(_)) => {}
+                        Ok(
+                            ComposeParamKind::Query(_)
+                            | ComposeParamKind::ResourceRead(_)
+                            | ComposeParamKind::Commands,
+                        ) => {}
                         Ok(ComposeParamKind::ModelRead(ty)) => {
                             let t = self.lower_ty(def.module, None, &ty, def.file, None);
                             params.push(Ty::Ref(true, Box::new(t)));

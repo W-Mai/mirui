@@ -15,6 +15,9 @@ impl FnCx<'_, '_> {
         if let Some(e) = self.try_iterator_chain(m, expected) {
             return e;
         }
+        if let Some(e) = self.command_call(m) {
+            return e;
+        }
         let name = m.method.unraw().to_string();
         let args: Vec<&syn::Expr> = m.args.iter().collect();
         // `s[a..b].len()`: the method auto-borrows the sub-slice.

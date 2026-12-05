@@ -262,8 +262,25 @@ pub enum ExprKind {
         entity: LocalId,
         comp: DefId,
     },
+    /// A `commands!` call of a `#[system]`, staged until the system ends;
+    /// `args` starts with the target entity.
+    Command {
+        op: CommandOp,
+        args: Vec<Expr>,
+    },
     /// Expression whose type checking failed (never reaches the code generator).
     Error,
+}
+
+/// What a `commands!` call stages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandOp {
+    /// `despawn(entity)`.
+    Despawn,
+    /// `insert(entity, value)` of the `#[component]` struct.
+    Insert(DefId),
+    /// `remove::<C>(entity)` of the `#[component]` struct `C`.
+    Remove(DefId),
 }
 
 /// The entities a query visits: those with every `required` component (the

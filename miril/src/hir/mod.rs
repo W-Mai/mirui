@@ -221,9 +221,11 @@ impl Crate {
         root_path: &str,
         root_text: &str,
         loader: &mut dyn SourceLoader,
+        resources: std::collections::BTreeSet<String>,
         diags: &mut Diagnostics,
     ) -> Self {
         let mut builder = Builder {
+            resources,
             sources: SourceMap::default(),
             defs: Vec::new(),
             loader,
@@ -300,6 +302,8 @@ struct Builder<'a> {
     /// `#[component]` struct names of the files being collected, innermost
     /// last.
     components: Vec<system::Locals>,
+    /// Names of the resources the API catalog describes.
+    resources: std::collections::BTreeSet<String>,
 }
 
 fn has_attr(attrs: &[Attribute], name: &str) -> bool {
@@ -587,7 +591,10 @@ impl Builder<'_> {
                 }
             }
             Item::Fn(f) => {
-                let system = self.components.last().is_some_and(|c| system::typed(&f, c));
+                let system = self
+                    .components
+                    .last()
+                    .is_some_and(|c| system::typed(&f, c, &self.resources));
                 if !system && ROLE_ATTRS.iter().any(|r| has_attr(&f.attrs, r)) {
                     self.add(
                         module,

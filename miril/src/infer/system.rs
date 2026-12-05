@@ -31,19 +31,32 @@ pub(crate) struct RowAlias {
 }
 
 impl FnCx<'_, '_> {
-    /// Bind the `query!` parameters of a `#[system]`.
+    /// Bind the `query!`, `res!` and `commands!` parameters of a
+    /// `#[system]`; the result reads the resources when the system starts.
     pub(crate) fn bind_system_params(
         &mut self,
         inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
-    ) {
+    ) -> Vec<Stmt> {
+        let mut prologue = Vec::new();
         for input in inputs {
             let syn::FnArg::Typed(pt) = input else {
                 continue;
             };
             let span = self.span(&pt.ty);
-            let Ok(ComposeParamKind::Query(q)) = parse_role_type(&pt.ty) else {
+            let q = match parse_role_type(&pt.ty) {
+                Ok(ComposeParamKind::Query(q)) => q,
+                Ok(ComposeParamKind::Commands) => {
+                    if let syn::Pat::Ident(name) = pt.pat.as_ref() {
+                        self.commands.push(name.ident.unraw().to_string());
+                    }
+                    continue;
+                }
+                Ok(ComposeParamKind::ResourceRead(ty)) => {
+                    prologue.extend(self.read_resource(&pt.pat, &ty, span));
+                    continue;
+                }
                 // A `model!` is an ordinary parameter of the function.
-                continue;
+                _ => continue,
             };
             let syn::Pat::Ident(name) = pt.pat.as_ref() else {
                 self.error(
@@ -96,6 +109,129 @@ impl FnCx<'_, '_> {
                 },
             ));
         }
+        prologue
+    }
+
+    /// `let name = <resource>;` for `name: res!(T)`: native code reads the
+    /// resource in place, and nothing changes it while a system runs.
+    fn read_resource(&mut self, pat: &syn::Pat, ty: &syn::Type, span: Span) -> Option<Stmt> {
+        let name = match ty {
+            syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.unraw().to_string()),
+            _ => None,
+        };
+        let found = name.as_deref().and_then(|name| {
+            self.cx.catalog.descriptions().iter().find_map(|d| {
+                let r = d.resources.iter().find(
+                    |r| matches!(&r.ty, mirui_schema::api::TyRef::Named(p) if p.name == name),
+                )?;
+                let entry = self.cx.catalog.find_resource(d.namespace, name)?;
+                Some((r, entry))
+            })
+        });
+        let Some((r, entry)) = found else {
+            self.error(
+                codes::UNKNOWN_EXTERN,
+                span,
+                "this resource is missing from the API catalog",
+            );
+            return None;
+        };
+        let rty = self.cx.ty_from_ref(&r.ty, span);
+        let init = mk(
+            ExprKind::Call {
+                callee: Callee::Native {
+                    namespace: entry.namespace,
+                    id: entry.id.unwrap_or(0),
+                    item: mirui_schema::api::CallableRef::ResourceGet(entry.item),
+                },
+                args: Vec::new(),
+            },
+            rty.clone(),
+            span,
+        );
+        let pat = self.pat(pat, &rty);
+        Some(Stmt::Let {
+            pat,
+            init: Some(init),
+            otherwise: None,
+            span,
+        })
+    }
+
+    /// A method call on a `commands!` parameter, if `m` is one.
+    pub(crate) fn command_call(&mut self, m: &syn::ExprMethodCall) -> Option<Expr> {
+        let syn::Expr::Path(p) = m.receiver.as_ref() else {
+            return None;
+        };
+        let name = p.path.get_ident()?.unraw().to_string();
+        if self.lookup_local(&name).is_some() || !self.commands.contains(&name) {
+            return None;
+        }
+        let span = self.span(m);
+        let entity_ty = self.entity_ty(span)?;
+        let method = m.method.unraw().to_string();
+        let turbofish: Vec<&syn::Type> = m
+            .turbofish
+            .iter()
+            .flat_map(|t| &t.args)
+            .filter_map(|a| match a {
+                syn::GenericArgument::Type(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        let args: Vec<&syn::Expr> = m.args.iter().collect();
+        let op = match (method.as_str(), args.as_slice(), turbofish.as_slice()) {
+            ("despawn", [_], []) => CommandOp::Despawn,
+            ("remove", [_], [ty]) => match self.component(ty) {
+                Some(comp) => CommandOp::Remove(comp),
+                None => return Some(err_expr(span)),
+            },
+            ("insert", [_, value], []) => {
+                let value = self.expr(value, None);
+                let vty = self.shallow(&value.ty);
+                let comp = match vty {
+                    Ty::Adt(id) if self.cx.def(id).attrs.component => id,
+                    Ty::Error => return Some(err_expr(span)),
+                    other => {
+                        let shown = self.show(&other);
+                        self.error(
+                            codes::UNSUPPORTED_ITEM,
+                            value.span,
+                            format!("`{shown}` is not a `#[component]` struct of this module"),
+                        );
+                        return Some(err_expr(span));
+                    }
+                };
+                let entity = self.expr(args[0], Some(&entity_ty));
+                let entity = self.coerce(entity, &entity_ty);
+                return Some(mk(
+                    ExprKind::Command {
+                        op: CommandOp::Insert(comp),
+                        args: vec![entity, value],
+                    },
+                    Ty::Unit,
+                    span,
+                ));
+            }
+            _ => {
+                self.error(
+                    codes::UNSUPPORTED_ITEM,
+                    span,
+                    format!("`commands` has no `{method}` that typed code runs"),
+                );
+                return Some(err_expr(span));
+            }
+        };
+        let entity = self.expr(args[0], Some(&entity_ty));
+        let entity = self.coerce(entity, &entity_ty);
+        Some(mk(
+            ExprKind::Command {
+                op,
+                args: vec![entity],
+            },
+            Ty::Unit,
+            span,
+        ))
     }
 
     /// The `#[component]` struct `ty` names.

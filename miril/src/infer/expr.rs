@@ -54,6 +54,8 @@ pub(crate) struct FnCx<'c, 'a> {
     pub queries: Vec<(String, super::system::QueryBinding)>,
     /// Locals that name a component of the current query row.
     pub rows: std::collections::HashMap<LocalId, super::system::RowAlias>,
+    /// `commands!` parameters of a `#[system]`, by name.
+    pub commands: Vec<String>,
 }
 
 /// First placeholder id of a generic call (see [`FnCx::generic_calls`]).
@@ -89,12 +91,12 @@ pub(crate) fn lower_fn_body(
     let mut params = Vec::new();
     let mut prologue = Vec::new();
     if def.attrs.system {
-        f.bind_system_params(&sig_syn.inputs);
+        prologue = f.bind_system_params(&sig_syn.inputs);
     }
     let inputs = sig_syn
         .inputs
         .iter()
-        .filter(|input| !(def.attrs.system && crate::hir::system::is_query(input)));
+        .filter(|input| !(def.attrs.system && crate::hir::system::is_scheduled(input)));
     for (input, ty) in inputs.zip(sig.params.iter()) {
         match input {
             syn::FnArg::Receiver(r) => {
@@ -209,6 +211,7 @@ impl<'c, 'a> FnCx<'c, 'a> {
             closures: Vec::new(),
             queries: Vec::new(),
             rows: std::collections::HashMap::new(),
+            commands: Vec::new(),
         }
     }
 
@@ -624,7 +627,10 @@ impl<'c, 'a> FnCx<'c, 'a> {
                     self.zonk_expr(v, reported);
                 }
             }
-            ExprKind::Tuple(xs) | ExprKind::Array(xs) | ExprKind::VecLit(xs) => {
+            ExprKind::Tuple(xs)
+            | ExprKind::Command { args: xs, .. }
+            | ExprKind::Array(xs)
+            | ExprKind::VecLit(xs) => {
                 for x in xs {
                     self.zonk_expr(x, reported);
                 }
