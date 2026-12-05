@@ -25,6 +25,7 @@ pub use file::FileStorage;
 pub use local::LocalStorageStorage;
 
 /// A storage operation that could not be completed.
+#[mirui::native]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StorageError {
     /// The backend is unavailable or access was denied.

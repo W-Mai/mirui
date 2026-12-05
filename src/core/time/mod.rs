@@ -72,6 +72,7 @@ pub use imp::{is_clock_installed, set_clock, try_clock_now_ns};
 
 /// Returns 0 both before the first tick and when no clock is installed;
 /// disambiguate with `is_clock_installed`.
+#[mirui::native]
 pub fn clock_now_ns() -> u64 {
     try_clock_now_ns().unwrap_or(0)
 }

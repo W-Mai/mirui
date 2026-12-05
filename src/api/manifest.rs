@@ -85,6 +85,7 @@ crate::native_manifest! {
         crate::input::event::focus::FocusState,
         crate::anim::property::MotionPolicy,
         crate::ui::WidgetRoot,
+        crate::core::storage::StorageError,
         crate::types::transform::Transform,
         crate::types::transform::TransformClass,
         crate::anim::property::presence::Presence,
@@ -350,6 +351,7 @@ crate::native_manifest! {
         crate::ui::style::apply_preset_text,
         crate::ui::style::apply_preset_button,
         crate::core::i18n::locale,
+        crate::core::time::clock_now_ns,
         crate::anim::property::without_animation,
         crate::anim::property::with_transition,
     ];

@@ -3691,7 +3691,7 @@ fn padding_constructors_through_thunks() {
     let mut handles = HandleTable::new();
     let mut cx = NativeCx::pure().with_handles(&mut handles);
     let slots = <Padding as ApiType>::SLOTS;
-    let mut read = |cx: &mut NativeCx, index: u32, args: &[Val]| -> Padding {
+    let read = |cx: &mut NativeCx, index: u32, args: &[Val]| -> Padding {
         let mut out = vec![Val::UNIT; slots];
         r.call(index, cx, args, &mut out).unwrap();
         ApiValue::read::<VmAbi>(cx, &out, 0).unwrap()
@@ -3710,4 +3710,45 @@ fn padding_constructors_through_thunks() {
         read(&mut cx, all, &dim),
         Padding::all(Dimension::percent(5))
     );
+}
+
+#[test]
+fn clock_and_storage_errors_through_thunks() {
+    use mirui::api::{ApiType, ApiValue};
+    use mirui::core::storage::StorageError;
+    use mirvm::native::VmAbi;
+
+    let r = registry();
+    let mut handles = HandleTable::new();
+    let mut cx = NativeCx::pure().with_handles(&mut handles);
+
+    // `clock_now_ns` is a pure free function reading the host clock.
+    let clock = r
+        .find_callable(
+            "mirui",
+            &mut |c| matches!(c, CallableRef::Fn { item, .. } if item.name == "clock_now_ns"),
+        )
+        .unwrap();
+    let CallableRef::Fn { item, .. } = clock.item else {
+        unreachable!()
+    };
+    assert!(item.caps.is_pure() && !item.is_const);
+    let clock = link(&r, "mirui", clock.id.unwrap());
+    let mut out = vec![Val::UNIT; <u64 as ApiType>::SLOTS];
+    r.call(clock, &mut cx, &[], &mut out).unwrap();
+    let now: u64 = ApiValue::read::<VmAbi>(&mut cx, &out, 0).unwrap();
+    assert!(now <= mirui::core::time::clock_now_ns());
+
+    // `StorageError` crosses as a value.
+    for e in [
+        StorageError::Unavailable,
+        StorageError::Io,
+        StorageError::InvalidData,
+        StorageError::Capacity,
+    ] {
+        let mut slots = vec![Val::UNIT; <StorageError as ApiType>::SLOTS];
+        ApiValue::write::<VmAbi>(e, &mut cx, &mut slots).unwrap();
+        let back: StorageError = ApiValue::read::<VmAbi>(&mut cx, &slots, 0).unwrap();
+        assert_eq!(back, e);
+    }
 }
