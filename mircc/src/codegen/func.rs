@@ -1753,6 +1753,15 @@ impl FnCx<'_, '_> {
                 self.push_u32(u32::from(owns))?;
                 self.intrinsic(name, p16 + 2, rets)
             }
+            Callee::Intrinsic(name) if name == "Vec::try_reserve" => {
+                let vec = args.first().map(|a| match &a.ty {
+                    Ty::Ref(_, inner) => (**inner).clone(),
+                    other => other.clone(),
+                });
+                let (elem, _) = self.vec_elem(&vec.ok_or("`Vec::try_reserve` takes a vector")?)?;
+                self.push_u32(u32::from(elem))?;
+                self.intrinsic(name, p16 + 1, rets)
+            }
             Callee::Intrinsic(name) => self.intrinsic(name, p16, rets),
             Callee::Indirect(_) => {
                 let p = u8_count(p16)?;

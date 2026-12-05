@@ -1188,6 +1188,21 @@ fn vec_capacity(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     put_usize(o, 0, capacity)
 }
 
+/// `(vec, additional: usize, elem_slots: u32) -> bool`: `Vec::try_reserve`
+/// and `try_reserve_exact`, `false` past the module's heap budget, as a
+/// native reservation fails when memory runs out.
+fn vec_try_reserve(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    let handle = cx.vec(at(a, 0)?)?;
+    let additional = u32_at(a, 1)?;
+    let elem_slots = u16::try_from(u32_at(a, 2)?).map_err(|_| BAD)?;
+    let budget = cx.heap_budget();
+    let ok = cx
+        .rt
+        .heap
+        .try_reserve(cx.module, handle, additional, elem_slots, budget)?;
+    put(o, 0, Val::bool(ok))
+}
+
 /// `(vec, elem..)`: `vec::push_handle` and `Vec::push`.
 fn vec_push(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let handle = cx.vec(at(a, 0)?)?;
@@ -1490,6 +1505,7 @@ const TABLE: &[(&str, Thunk)] = &[
     ("Vec::swap_remove", vec_swap_remove),
     ("Vec::take_at", vec_take_at),
     ("Vec::truncate", vec_truncate),
+    ("Vec::try_reserve", vec_try_reserve),
     ("bool::to_string", bool_to_string),
     ("char::from_digit", c_from_digit),
     ("char::from_u32", c_from_u32),

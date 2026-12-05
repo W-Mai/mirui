@@ -204,6 +204,43 @@ impl Heap {
         Ok(())
     }
 
+    /// Make room for `additional` more elements of `elem_slots` slots each
+    /// (the vector's own width once it has one), as `Vec::try_reserve` does:
+    /// `false` when the module's heap budget cannot hold them, which leaves
+    /// the vector as it was.
+    pub fn try_reserve(
+        &mut self,
+        owner: ModuleId,
+        handle: Val,
+        additional: u32,
+        elem_slots: u16,
+        budget: u32,
+    ) -> Result<bool, TrapCode> {
+        let idx = self.index_of(owner, handle)?;
+        self.bind_elem_slots(owner, handle, elem_slots)?;
+        let object = &self.objects[idx];
+        let elem = usize::from(object.elem_slots);
+        let Some(need) = (object.len as usize)
+            .checked_add(additional as usize)
+            .and_then(|count| count.checked_mul(elem))
+        else {
+            return Ok(false);
+        };
+        let cap = object.data.capacity();
+        if need <= cap {
+            return Ok(true);
+        }
+        let Some(extra) = (need - cap).checked_mul(SLOT_BYTES) else {
+            return Ok(false);
+        };
+        if self.ensure_budget(owner, extra, budget).is_err() {
+            return Ok(false);
+        }
+        let data = &mut self.objects[idx].data;
+        data.reserve_exact(need - data.len());
+        Ok(true)
+    }
+
     pub fn push(
         &mut self,
         owner: ModuleId,

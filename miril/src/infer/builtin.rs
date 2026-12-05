@@ -795,17 +795,18 @@ impl FnCx<'_, '_> {
                     span,
                 ))
             }
-            // The VM grows a vector on demand and has no allocation failure
-            // to report, so a reservation always succeeds.
+            // `false` past the module's heap budget, where a native
+            // reservation runs out of memory.
             "try_reserve" | "try_reserve_exact" if is_vec && args.len() == 1 => {
                 let r = self.autoref(recv, true);
-                let n = a(0)?;
-                expand!(r, {
-                    let _reserve: usize = #n;
-                    let _len = (*#v).len();
-                    let ok: Result<(), ()> = Ok(());
+                let reserved =
+                    intrinsic(self, "try_reserve", vec![r], Ty::Bool, args, &[Ty::usize()]);
+                let ok = self.fresh_ident("reserved");
+                let body: syn::Expr = syn::parse_quote_spanned!(sp=> {
+                    let ok: Result<(), ()> = if #ok { Ok(()) } else { Err(()) };
                     ok
-                })
+                });
+                Some(self.with_bindings(vec![(ok, reserved, false)], &body, expected, span))
             }
             "capacity" if is_vec => {
                 let r = self.autoref(recv, false);
