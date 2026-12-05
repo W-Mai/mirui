@@ -338,6 +338,51 @@ pub trait ApiCatalog {
         })
     }
 
+    /// Method or associated function `name` whose impl is for exactly
+    /// `self_ty`, generic arguments included (`Signal<i32>` and
+    /// `Signal<u32>` are different owners), and whose signature satisfies
+    /// `pred`. Picks one overload among impls of the same name, such as
+    /// `Fixed::eq(&Fixed)` and `Fixed::eq(&i32)`.
+    fn find_method_of(
+        &self,
+        self_ty: &TyRef,
+        name: &str,
+        pred: &mut dyn FnMut(&FnDesc) -> bool,
+    ) -> Option<CatalogEntry<CallableRef>> {
+        self.descriptions().iter().find_map(|d| {
+            d.callables().find_map(|(id, c)| match c {
+                CallableRef::Method { owner, item }
+                    if item.name == name && owner.self_ty == *self_ty && pred(item) =>
+                {
+                    Some(CatalogEntry {
+                        namespace: d.namespace,
+                        id: Some(id),
+                        item: c,
+                    })
+                }
+                _ => None,
+            })
+        })
+    }
+
+    /// Associated constant `name` of an impl for exactly `self_ty`.
+    fn find_const_of(&self, self_ty: &TyRef, name: &str) -> Option<CatalogEntry<CallableRef>> {
+        self.descriptions().iter().find_map(|d| {
+            d.callables().find_map(|(id, c)| match c {
+                CallableRef::Const { owner, item }
+                    if item.name == name && owner.self_ty == *self_ty =>
+                {
+                    Some(CatalogEntry {
+                        namespace: d.namespace,
+                        id: Some(id),
+                        item: c,
+                    })
+                }
+                _ => None,
+            })
+        })
+    }
+
     /// Any callable of `namespace` matching `pred`.
     fn find_callable(
         &self,

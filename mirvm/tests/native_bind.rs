@@ -991,9 +991,8 @@ fn derived_trait_methods_call_the_native_impls() {
     // `Fixed` also compares with `i32`; pick the `Self` overloads.
     let fx = |name: &str, args: &[Fixed]| {
         let index = match name {
-            "eq" | "ne" => impl_fn(&r, FIXED, "PartialEq", name, Some(TyRef::Ref(&FIXED))),
-            "lt" | "le" | "gt" | "ge" => {
-                impl_fn(&r, FIXED, "PartialOrd", name, Some(TyRef::Ref(&FIXED)))
+            "eq" | "ne" | "lt" | "le" | "gt" | "ge" => {
+                method_of(&r, FIXED, name, Some(TyRef::Ref(&FIXED)))
             }
             _ => method(&r, "mirui", "Fixed", name),
         };
@@ -1070,35 +1069,20 @@ fn trait_method(r: &NativeRegistry, ns: &str, ty: &str, trait_name: &str, name: 
     link(r, ns, id)
 }
 
-/// `<self_ty as trait_name>::name` whose first non-receiver parameter has
-/// type `param` (or that has none, for `None`).
-fn impl_fn(
+/// `self_ty::name` whose first non-receiver parameter has type `param` (or
+/// that has none, for `None`), found with the catalog's exact-owner query.
+fn method_of(
     r: &NativeRegistry,
     self_ty: mirui::api::TyRef,
-    trait_name: &str,
     name: &str,
     param: Option<mirui::api::TyRef>,
 ) -> u32 {
-    let d = r
-        .descriptions()
-        .iter()
-        .find(|d| d.namespace == "mirui")
-        .unwrap();
-    let id = d
-        .callables()
-        .find_map(|(id, c)| match c {
-            CallableRef::Method { owner, item }
-                if item.name == name
-                    && owner.trait_name == Some(trait_name)
-                    && owner.self_ty == self_ty
-                    && item.params.first().map(|p| p.ty) == param =>
-            {
-                Some(id)
-            }
-            _ => None,
+    let entry = r
+        .find_method_of(&self_ty, name, &mut |f| {
+            f.params.first().map(|p| p.ty) == param
         })
-        .unwrap_or_else(|| panic!("<{self_ty:?} as {trait_name}>::{name}({param:?})"));
-    link(r, "mirui", id)
+        .unwrap_or_else(|| panic!("{self_ty:?}::{name}({param:?})"));
+    link(r, entry.namespace, entry.id.unwrap())
 }
 
 #[test]
@@ -1112,18 +1096,18 @@ fn trait_impls_between_described_types_call_the_native_impls() {
     let dim = <Dimension as ApiType>::TY;
 
     // Fixed::from(7), Fixed::from(3u16) and the comparisons with i32 both ways.
-    let from_i32 = impl_fn(&r, fixed, "From", "from", Some(TyRef::I32));
+    let from_i32 = method_of(&r, fixed, "from", Some(TyRef::I32));
     assert_eq!(
         call(&r, from_i32, &[Val::i32(7)], 1)[0].as_fixed().unwrap(),
         Fixed::from(7)
     );
-    let from_u16 = impl_fn(&r, fixed, "From", "from", Some(TyRef::U16));
+    let from_u16 = method_of(&r, fixed, "from", Some(TyRef::U16));
     assert_eq!(
         call(&r, from_u16, &[Val::u32(3)], 1)[0].as_fixed().unwrap(),
         Fixed::from(3u16)
     );
     let half = Fixed::HALF;
-    let lt = impl_fn(&r, fixed, "PartialOrd", "lt", Some(TyRef::Ref(&TyRef::I32)));
+    let lt = method_of(&r, fixed, "lt", Some(TyRef::Ref(&TyRef::I32)));
     assert_eq!(
         call(&r, lt, &[Val::fixed(half), Val::i32(1)], 1)[0]
             .as_bool()
@@ -1131,14 +1115,14 @@ fn trait_impls_between_described_types_call_the_native_impls() {
         half < 1
     );
     const FIXED: TyRef = <Fixed as ApiType>::TY;
-    let ge = impl_fn(&r, TyRef::I32, "PartialOrd", "ge", Some(TyRef::Ref(&FIXED)));
+    let ge = method_of(&r, TyRef::I32, "ge", Some(TyRef::Ref(&FIXED)));
     assert_eq!(
         call(&r, ge, &[Val::i32(1), Val::fixed(half)], 1)[0]
             .as_bool()
             .unwrap(),
         1 >= half
     );
-    let eq = impl_fn(&r, fixed, "PartialEq", "eq", Some(TyRef::Ref(&TyRef::I32)));
+    let eq = method_of(&r, fixed, "eq", Some(TyRef::Ref(&TyRef::I32)));
     assert!(
         call(&r, eq, &[Val::fixed(Fixed::from_int(2)), Val::i32(2)], 1)[0]
             .as_bool()
@@ -1152,14 +1136,14 @@ fn trait_impls_between_described_types_call_the_native_impls() {
     let mut px = vec![Val::UNIT; slots];
     mirui::api::ApiValue::write::<mirvm::native::VmAbi>(Dimension::px(10), &mut cx, &mut px)
         .unwrap();
-    let mul = impl_fn(&r, dim, "Mul", "mul", Some(fixed));
+    let mul = method_of(&r, dim, "mul", Some(fixed));
     let mut out = vec![Val::UNIT; slots];
     let args = [px.clone(), vec![Val::fixed(Fixed::from_f32(1.5))]].concat();
     r.call(mul, &mut cx, &args, &mut out).unwrap();
     let got: Dimension =
         mirui::api::ApiValue::read::<mirvm::native::VmAbi>(&mut cx, &out, 0).unwrap();
     assert_eq!(got, Dimension::px(10) * Fixed::from_f32(1.5));
-    let div = impl_fn(&r, dim, "Div", "div", Some(fixed));
+    let div = method_of(&r, dim, "div", Some(fixed));
     let args = [px, vec![Val::fixed(Fixed::ZERO)]].concat();
     assert!(r.call(div, &mut cx, &args, &mut out).is_err());
 
@@ -1168,7 +1152,7 @@ fn trait_impls_between_described_types_call_the_native_impls() {
     let e = world.spawn_empty();
     let target = <ScrollTarget as ApiType>::TY;
     let tuple = <(mirui::ecs::Entity, u32) as ApiType>::TY;
-    let from_tuple = impl_fn(&r, target, "From", "from", Some(tuple));
+    let from_tuple = method_of(&r, target, "from", Some(tuple));
     let mut out = vec![Val::UNIT; <ScrollTarget as ApiType>::SLOTS];
     r.call(
         from_tuple,
@@ -1198,13 +1182,7 @@ fn trait_impls_between_described_types_call_the_native_impls() {
         &mut id,
     )
     .unwrap();
-    let eq = impl_fn(
-        &r,
-        <ThemeId as ApiType>::TY,
-        "PartialEq",
-        "eq",
-        Some(TyRef::Str),
-    );
+    let eq = method_of(&r, <ThemeId as ApiType>::TY, "eq", Some(TyRef::Str));
     let mut out = [Val::UNIT];
     r.call(eq, &mut cx, &[id[0], dark], &mut out).unwrap();
     assert!(out[0].as_bool().unwrap());
@@ -2025,28 +2003,11 @@ fn style_presets_are_values_with_native_consts_and_merges() {
     let center = get("CENTER", &mut handles);
     // `<StylePreset as StyleMerge<StylePreset<W>>>::merge_preset`, the impl
     // `with` calls, picked by the argument's type.
-    let merge = |other_arg: &str| {
-        let d = r
-            .descriptions()
-            .iter()
-            .find(|d| d.namespace == "mirui")
-            .unwrap();
-        d.callables()
-            .find_map(|(id, c)| match c {
-                CallableRef::Method { owner, item }
-                    if item.name == "merge_preset"
-                        && matches!(owner.self_ty, TyRef::Named(p) if p.name == "StylePreset" && p.args.first().is_some_and(|a| *a == TyRef::Unit))
-                        && matches!(item.params[0].ty, TyRef::Named(p) if p.args.first().is_some_and(|a| matches!(a, TyRef::Named(t) if t.name == other_arg) || (other_arg == "()" && *a == TyRef::Unit))) =>
-                {
-                    Some(link(&r, "mirui", id))
-                }
-                _ => None,
-            })
-            .unwrap()
-    };
+    const PRESET: TyRef = <StylePreset as mirui::api::ApiType>::TY;
+    let merge = |other: TyRef| method_of(&r, PRESET, "merge_preset", Some(other));
     let mut out = [Val::UNIT];
     let mut cx = NativeCx::pure().with_handles(&mut handles);
-    r.call(merge("()"), &mut cx, &[fill, center], &mut out)
+    r.call(merge(PRESET), &mut cx, &[fill, center], &mut out)
         .unwrap();
     let merged = handles
         .get(out[0])
@@ -2892,4 +2853,60 @@ fn event_binding_installs_the_supplied_handler() {
         ),
         Err(Trap::Unsupported)
     );
+}
+
+#[test]
+fn exact_owner_queries_tell_instantiations_and_overloads_apart() {
+    use mirui::api::{ApiType, TyRef};
+    use mirui::core::reactive::Signal;
+    let r = registry();
+    for ty in [<Signal<i32> as ApiType>::TY, <Signal<u32> as ApiType>::TY] {
+        let entry = r.find_method_of(&ty, "get", &mut |_| true).unwrap();
+        let CallableRef::Method { owner, .. } = entry.item else {
+            panic!("{ty:?}");
+        };
+        assert_eq!(owner.self_ty, ty);
+    }
+    assert!(
+        r.find_method_of(&<Signal<i32> as ApiType>::TY, "get", &mut |_| false)
+            .is_none()
+    );
+    const FIXED: TyRef = <Fixed as ApiType>::TY;
+    let zero = r.find_const_of(&FIXED, "ZERO").unwrap();
+    assert_eq!(zero.id, r.find_const("mirui", "Fixed", "ZERO").unwrap().id);
+    assert!(r.find_const_of(&TyRef::I32, "ZERO").is_none());
+}
+
+#[test]
+fn enums_with_payload_compare_through_derived_eq() {
+    use mirui::api::{ApiType, ApiValue, TyRef};
+    use mirui::ui::theme::{ColorToken, ColorTokenKey};
+    const TOKEN: TyRef = <ColorToken as ApiType>::TY;
+    let r = registry();
+    let eq = method_of(&r, TOKEN, "eq", Some(TyRef::Ref(&TOKEN)));
+    let ne = method_of(&r, TOKEN, "ne", Some(TyRef::Ref(&TOKEN)));
+    let mut handles = HandleTable::new();
+    let mut cx = NativeCx::pure().with_handles(&mut handles);
+    let slots = <ColorToken as ApiType>::SLOTS;
+    let enc = |t: ColorToken, cx: &mut NativeCx| {
+        let mut v = vec![Val::UNIT; slots];
+        t.write::<mirvm::native::VmAbi>(cx, &mut v).unwrap();
+        v
+    };
+    let accent = ColorToken::Custom(ColorTokenKey::from_str("accent"));
+    let other = ColorToken::Custom(ColorTokenKey::from_str("other"));
+    let cases = [
+        (accent, accent),
+        (accent, other),
+        (ColorToken::Primary, accent),
+        (ColorToken::Primary, ColorToken::Primary),
+    ];
+    for (a, b) in cases {
+        let args = [enc(a, &mut cx), enc(b, &mut cx)].concat();
+        let mut out = [Val::UNIT];
+        r.call(eq, &mut cx, &args, &mut out).unwrap();
+        assert_eq!(out[0].as_bool().unwrap(), a == b, "{a:?} == {b:?}");
+        r.call(ne, &mut cx, &args, &mut out).unwrap();
+        assert_eq!(out[0].as_bool().unwrap(), a != b, "{a:?} != {b:?}");
+    }
 }
