@@ -670,69 +670,39 @@ impl MiruiRune {
         let variable = &cmd.variable;
         let key_expr = cmd.key.as_ref().unwrap();
         let row_body = Self::branch_body(&cmd.body);
-        let forest = Self::walk_uses_forest(&cmd.body);
-        let row_type = if forest {
+        let row_type = if Self::walk_uses_forest(&cmd.body) {
             quote! { (mirui::__macro_support::__Vec<mirui::ecs::Entity>, mirui::__macro_support::OwnedEffects) }
         } else {
             quote! { mirui::ecs::Entity }
         };
-        let roots = if forest {
-            quote! { __new.iter().flat_map(|(_, row)| row.0.iter().copied()) }
-        } else {
-            quote! { __new.iter().map(|(_, entity)| *entity) }
-        };
-        let queue_enter = Self::queue_row_enter(forest);
-        let retire = if forest {
-            quote! {
-                ::core::mem::drop(__row.1);
-                for __e in __row.0 {
-                    mirui::__macro_support::retire_or_despawn_subtree(__w, __e);
-                }
-            }
-        } else {
-            quote! { mirui::__macro_support::retire_or_despawn_subtree(__w, __row); }
-        };
 
+        // The keyed diff is the native `KeyedRows`, which dynamic modules'
+        // list walks run too.
         quote! {
             {
-                let __rows = mirui::__macro_support::__RefCell::new((
-                    mirui::__macro_support::__Vec::new(),
-                    mirui::__macro_support::__Vec::new(),
-                ));
-                let __mounted_once = mirui::__macro_support::__Cell::new(false);
+                let __table = mirui::__macro_support::__RefCell::new(
+                    mirui::__macro_support::KeyedRows::<_, #row_type>::default(),
+                );
                 let __parent_e = #parent_var;
                 let __region = mirui::__macro_support::declare_sibling_region(#world, __parent_e);
                 mirui::__macro_support::with_world_scope(#world, || {
                     mirui::__macro_support::effect_with_role(__parent_e, mirui::__macro_support::BindingRole::Maintenance, move || {
-                        let __initial = !__mounted_once.replace(true);
                         let __items = (#iterable).into_iter();
                         mirui::__macro_support::with_world(|__w| {
-                            let mut __buffers = __rows.borrow_mut();
-                            let (__old, __new) = &mut *__buffers;
-                            __new.clear();
+                            let mut __rows = __table.borrow_mut();
+                            __rows.begin();
                             for #variable in __items {
                                 let __k = #key_expr;
-                                if let Some(__i) = __old.iter().position(|(__ok, _)| *__ok == __k) {
-                                    let (_, __e) = __old.remove(__i);
-                                    __new.push((__k, __e));
-                                } else {
+                                if let Err(__k) = __rows.keep(__k) {
                                     let __r = (|__w: &mut mirui::ecs::World, __parent: mirui::ecs::Entity| -> Option<#row_type> {
                                         #row_body
                                     })(__w, __parent_e);
                                     if let Some(__r) = __r {
-                                        #queue_enter
-                                        __new.push((__k, __r));
+                                        __rows.insert(__w, __k, __r);
                                     }
                                 }
                             }
-                            for (_, __row) in __old.drain(..) {
-                                #retire
-                            }
-                            mirui::__macro_support::place_sibling_region(
-                                __w, __parent_e, __region, #roots,
-                            );
-                            __old.reserve(__new.len());
-                            ::core::mem::swap(__old, __new);
+                            __rows.finish(__w, __parent_e, __region);
                         });
                     });
                 });

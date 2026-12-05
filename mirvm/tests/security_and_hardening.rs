@@ -365,6 +365,41 @@ fn verifier_rejects_blueprint_root_mutation_unbalanced_depth_cycles_and_limits()
         Err(VerifyError::BlueprintCycle { .. })
     ));
 
+    // 3b. A list walk is a blueprint edge too: a self-referential one is a
+    // cycle, and its row argument must be a compose argument.
+    let list_walk = |item_bp_idx: u16, var_arg_idx: u8| {
+        let mut b = ModuleBuilder::new();
+        b.set_capabilities(CapabilityMask::UI_TREE);
+        let owner_fn = b.add_function(
+            "owner",
+            FunctionFlags::NONE,
+            0,
+            0,
+            1,
+            vec![Inst::new(Op::PushSmallI32, 0, 0), Inst::op(Op::ReturnVal)],
+        );
+        b.add_blueprint(vec![
+            BlueprintOp::SpawnWidget {
+                widget_id: WidgetId::Column as u16,
+            },
+            BlueprintOp::BindListWalk {
+                owner_fn_idx: owner_fn,
+                list: 0,
+                item_bp_idx,
+                var_arg_idx,
+            },
+            BlueprintOp::PopWidget,
+            BlueprintOp::End,
+        ]);
+        verify_module(&b.encode(), &limits).map(|_| ())
+    };
+    assert!(matches!(
+        list_walk(0, 0),
+        Err(VerifyError::BlueprintCycle { .. })
+    ));
+    assert_eq!(list_walk(0, 8), Err(VerifyError::InvalidBlueprint));
+    assert_eq!(list_walk(1, 0), Err(VerifyError::InvalidBlueprint));
+
     // 4. Text capacity exceeding VerifyLimits.max_text_capacity -> LimitExceeded
     let mut b = ModuleBuilder::new();
     b.set_capabilities(CapabilityMask::UI_TREE);

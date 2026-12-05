@@ -299,6 +299,17 @@ fn keyed_model_rows_reorder_without_allocating_and_keep_member_bindings() {
         app.world.get::<Style>(original[0]).unwrap().layout.width,
         Dimension::px(2)
     );
+    assert_eq!(
+        tracked_allocations(|| {
+            first.increment();
+            flush_signal_dirty(&mut app.world);
+        }),
+        0
+    );
+    assert_eq!(
+        app.world.get::<Style>(original[0]).unwrap().layout.width,
+        Dimension::px(3)
+    );
     for entity in &original {
         assert_eq!(app.world.get::<Parent>(*entity).unwrap().0, list);
     }

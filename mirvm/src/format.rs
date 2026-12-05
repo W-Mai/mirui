@@ -24,7 +24,7 @@ use crate::val::{Val, ValTag};
 /// revision 12 the `lang` intrinsic `Vec::try_reserve`; revision 13 plain
 /// slots as module-local component fields; revision 14 owned model lists in a
 /// model schema.
-pub const MRVM_FORMAT_MINOR: u16 = 14;
+pub const MRVM_FORMAT_MINOR: u16 = 15;
 /// Byte length of one function header.
 pub const FUNCTION_HEADER_LEN: usize = 20;
 /// Byte length of one native import entry.
@@ -1356,6 +1356,17 @@ pub enum BlueprintOp {
         item_bp_idx: u16,
         var_arg_idx: u8,
     },
+    /// Bind a keyed `walk` over the owned list `list` of the model instance
+    /// `owner_fn_idx` returns: one subtree of `item_bp_idx` per item, keyed
+    /// by the item's `ModelItemId` and given the item's handle as compose
+    /// argument `var_arg_idx`, reconciled by the native keyed rows whenever
+    /// the list's structure changes (format minor 15).
+    BindListWalk {
+        owner_fn_idx: u16,
+        list: u16,
+        item_bp_idx: u16,
+        var_arg_idx: u8,
+    },
     /// Set the transition of one animation slot on the current widget, in
     /// the widget's own layer (`is_ui_layer`) or its `style:` preset layer.
     SetAnimSlot {
@@ -1501,6 +1512,7 @@ const BP_TAG_MOUNT_BRANCH: u8 = 38;
 const BP_TAG_BIND_BRANCHES: u8 = 39;
 const BP_TAG_REBUILD_BRANCH: u8 = 40;
 const BP_TAG_BIND_STATEFUL_PROP: u8 = 41;
+const BP_TAG_BIND_LIST_WALK: u8 = 42;
 /// Most slots of state a [`BlueprintOp::BindStatefulProp`] keeps.
 pub const MAX_BIND_STATE_SLOTS: u8 = 4;
 const BP_TAG_END: u8 = 255;
@@ -2543,6 +2555,18 @@ impl Iterator for BlueprintIter<'_> {
                     count_fn_idx,
                     item_bp_idx,
                     var_arg_idx,
+                }
+            }
+            BP_TAG_BIND_LIST_WALK => {
+                let Some(bytes) = self.bytes.get(self.pos..self.pos + 7) else {
+                    return Some(Err(VerifyError::InvalidBlueprint));
+                };
+                self.pos += 7;
+                BlueprintOp::BindListWalk {
+                    owner_fn_idx: u16::from_le_bytes([bytes[0], bytes[1]]),
+                    list: u16::from_le_bytes([bytes[2], bytes[3]]),
+                    item_bp_idx: u16::from_le_bytes([bytes[4], bytes[5]]),
+                    var_arg_idx: bytes[6],
                 }
             }
             BP_TAG_BIND_ANIMATED_SIGNAL => {
@@ -5239,6 +5263,22 @@ pub fn verify_module<'a>(
                     }
                     edges.push(item_bp_idx);
                 }
+                BlueprintOp::BindListWalk {
+                    owner_fn_idx,
+                    item_bp_idx,
+                    var_arg_idx,
+                    ..
+                } => {
+                    if depth == 0
+                        || owner_fn_idx >= fn_count
+                        || item_bp_idx >= bp_count
+                        || is_style_class(item_bp_idx)
+                        || var_arg_idx >= 8
+                    {
+                        return Err(VerifyError::InvalidBlueprint);
+                    }
+                    edges.push(item_bp_idx);
+                }
                 BlueprintOp::AttachEnchant {
                     enchant_id,
                     arg_count,
@@ -6207,6 +6247,18 @@ impl ModuleBuilder {
                     } => {
                         data.push(BP_TAG_BIND_REACTIVE_WALK);
                         data.extend_from_slice(&count_fn_idx.to_le_bytes());
+                        data.extend_from_slice(&item_bp_idx.to_le_bytes());
+                        data.push(var_arg_idx);
+                    }
+                    BlueprintOp::BindListWalk {
+                        owner_fn_idx,
+                        list,
+                        item_bp_idx,
+                        var_arg_idx,
+                    } => {
+                        data.push(BP_TAG_BIND_LIST_WALK);
+                        data.extend_from_slice(&owner_fn_idx.to_le_bytes());
+                        data.extend_from_slice(&list.to_le_bytes());
                         data.extend_from_slice(&item_bp_idx.to_le_bytes());
                         data.push(var_arg_idx);
                     }

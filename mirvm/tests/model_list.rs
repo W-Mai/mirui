@@ -475,6 +475,9 @@ mod nested_fn {
     pub const REMOVE: u16 = 7;
     pub const GET: u16 = 8;
     pub const SHELF: u16 = 9;
+    pub const ITEMS: u16 = 10;
+    pub const GET_BY_ID: u16 = 11;
+    pub const ID_OF: u16 = 12;
 }
 
 /// `Shelf { books: ModelList<Book> }`, `Book { [isbn,] pages, cover: Cover,
@@ -508,6 +511,9 @@ fn nested(isbn: bool, stamp: bool) -> Rc<[u8]> {
     let len = b.add_native_import(dep, id("ModelList::len"), 2, 1);
     let remove = b.add_native_import(dep, id("ModelList::remove"), 3, 2);
     let get = b.add_native_import(dep, id("ModelList::get"), 3, 2);
+    let items = b.add_native_import(dep, id("ModelList::items"), 2, 1);
+    let get_by_id = b.add_native_import(dep, id("ModelList::get_by_id"), 3, 2);
+    let id_of = b.add_native_import(dep, id("ModelList::id_of"), 3, 2);
     let local = |i: u8| Inst::new(Op::LoadLocal, i, 0);
     let call = |import| [Inst::new(Op::NativeCall, 0, import), Inst::op(Op::Ret)];
     let mut code = vec![
@@ -568,6 +574,20 @@ fn nested(isbn: bool, stamp: bool) -> Rc<[u8]> {
         slots(0, 1, 0),
         vec![Inst::new(Op::ReadModelBinding, 0, shelf), Inst::op(Op::Ret)],
     );
+    for (name, import, params, rets) in [
+        ("items", items, 2, 1),
+        ("get_by_id", get_by_id, 3, 2),
+        ("id_of", id_of, 3, 2),
+    ] {
+        let mut code: Vec<Inst> = (0..params).map(local).collect();
+        code.extend(call(import));
+        b.add_function_slots(
+            name,
+            FunctionFlags::NONE,
+            slots(params.into(), rets, params.into()),
+            code,
+        );
+    }
     Rc::from(b.encode())
 }
 
@@ -720,6 +740,74 @@ fn a_reload_that_reshapes_the_trees_carries_the_items_over() {
 }
 
 #[test]
+fn rows_and_identities_come_from_the_native_list() {
+    use mirui::core::model::ModelItemId;
+    use mirui::ui::widgets::ListItems;
+    use nested_fn::*;
+    let mut app: Headless = App::headless(16, 16);
+    app.world.insert_resource(VmRuntime::new());
+    let id = VmRuntime::load_mrvm(&mut app.world, nested(false, false)).expect("load");
+    let call = |app: &mut Headless, f: u16, args: &[Val], rets: usize| {
+        let mut out = vec![Val::UNIT; rets];
+        VmRuntime::call_slots(&mut app.world, id, FnId(f), args, &mut out).map(|_| out)
+    };
+    let native = |app: &Headless, value: Val| {
+        app.world
+            .resource::<VmRuntime>()
+            .unwrap()
+            .native_value(id, value)
+            .expect("a native value")
+    };
+    let shelf = call(&mut app, SHELF, &[], 1).unwrap()[0];
+    call(&mut app, RESERVE, &[shelf, Val::u32(0), Val::u32(3)], 2).unwrap();
+    let first = call(&mut app, ADD_BOOK, &[Val::i32(1), Val::i32(0)], 2).unwrap()[1];
+    let second = call(&mut app, ADD_BOOK, &[Val::i32(2), Val::i32(0)], 2).unwrap()[1];
+
+    // The rows a LazyList reads are the native list's, live.
+    let rows = call(&mut app, ITEMS, &[shelf, Val::u32(0)], 1).unwrap()[0];
+    let rows = native(&app, rows);
+    let rows = rows.downcast_ref::<ListItems>().expect("ListItems");
+    assert_eq!(rows.len(), 2);
+    let again = call(&mut app, ITEMS, &[shelf, Val::u32(0)], 1).unwrap()[0];
+    assert!(
+        native(&app, again).downcast_ref::<ListItems>() == Some(rows),
+        "the same source"
+    );
+    call(&mut app, ADD_BOOK, &[Val::i32(3), Val::i32(0)], 2).unwrap();
+    assert_eq!(rows.len(), 3);
+
+    // Identities: each item's own, and an item by its identity.
+    let ids: Vec<ModelItemId> = [first, second]
+        .iter()
+        .map(|&item| {
+            let got = call(&mut app, ID_OF, &[shelf, Val::u32(0), item], 2).unwrap();
+            assert_eq!(got[0], Val::u32(1), "Some");
+            *native(&app, got[1]).downcast_ref::<ModelItemId>().unwrap()
+        })
+        .collect();
+    assert_ne!(ids[0], ids[1]);
+    let first_id = call(&mut app, ID_OF, &[shelf, Val::u32(0), first], 2).unwrap()[1];
+    let got = call(&mut app, GET_BY_ID, &[shelf, Val::u32(0), first_id], 2).unwrap();
+    assert_eq!(got, [Val::u32(1), first]);
+
+    // A reorder keeps identities; a removed item has none, and its
+    // identity names nothing, as native `get_by_id` returns `None`.
+    call(&mut app, REMOVE, &[shelf, Val::u32(0), second], 2).unwrap();
+    assert_eq!(rows.len(), 2);
+    let got = call(&mut app, ID_OF, &[shelf, Val::u32(0), second], 2).unwrap();
+    assert_eq!(got[0], Val::u32(0), "None");
+    let got = call(&mut app, GET_BY_ID, &[shelf, Val::u32(0), first_id], 2).unwrap();
+    assert_eq!(got, [Val::u32(1), first]);
+    call(&mut app, REMOVE, &[shelf, Val::u32(0), first], 2).unwrap();
+    let got = call(&mut app, GET_BY_ID, &[shelf, Val::u32(0), first_id], 2).unwrap();
+    assert_eq!(got[0], Val::u32(0), "None");
+    // An item's identity is of its own list only.
+    let book = call(&mut app, GET, &[shelf, Val::u32(0), Val::u32(0)], 2).unwrap()[1];
+    let got = call(&mut app, ID_OF, &[book, Val::u32(1), book], 2).unwrap();
+    assert_eq!(got[0], Val::u32(0), "None");
+}
+
+#[test]
 fn edits_and_reads_of_existing_items_allocate_nothing() {
     let mut shelf = Shelf::new();
     shelf.ok(RESERVE, &[Val::u32(2)]);
@@ -744,4 +832,205 @@ fn edits_and_reads_of_existing_items_allocate_nothing() {
         run(RESERVE, &[Val::u32(0)], &mut two);
     });
     assert_eq!(allocs, 0);
+}
+
+/// Functions of [`walk_module`].
+mod walk_fn {
+    pub const ADD: u16 = 2;
+    pub const ROTATE: u16 = 3;
+    pub const BUMP: u16 = 4;
+    pub const REMOVE: u16 = 5;
+    pub const RESERVE: u16 = 6;
+}
+
+/// `Shelf { rows: ModelList<Row> }`, `Row { value }`, and a compose
+/// `list` of a `Column` walking the rows by identity, each row a `View`
+/// whose width is its row's value.
+fn walk_module() -> Rc<[u8]> {
+    use mirui_schema::prop::PropId;
+    use mirui_schema::widget::WidgetId;
+    use mirvm::format::BlueprintOp;
+    let id = |name: &str| intrinsic_id(name).unwrap_or_else(|| panic!("no `{name}`"));
+    let mut b = ModuleBuilder::new().with_capabilities(
+        CapabilityMask::UI_TREE
+            .union(CapabilityMask::MODELS)
+            .union(CapabilityMask::ECS_SYSTEMS),
+    );
+    let shelf = b.add_model("Shelf", false, &[("n", OBSERVED, Val::i32(0))]);
+    let row = b.add_model("Row", false, &[("value", OBSERVED, Val::i32(0))]);
+    b.set_model_children(shelf, vec![ModelSchema::CHILD_LIST | row]);
+    let dep = b.add_native_dependency(NAMESPACE, 0, 0);
+    let try_push = b.add_native_import(dep, id("ModelList::try_push"), 4, 2);
+    let rotate = b.add_native_import(dep, id("ModelList::rotate_left"), 3, 2);
+    let remove = b.add_native_import(dep, id("ModelList::remove"), 3, 2);
+    let reserve = b.add_native_import(dep, id("ModelList::reserve"), 3, 2);
+    let owner = Inst::new(Op::ReadModelBinding, 0, shelf);
+    let list = Inst::new(Op::PushSmallI32, 0, 0);
+    let local = |i: u8| Inst::new(Op::LoadLocal, i, 0);
+    let owner_fn = b.add_function_slots(
+        "owner",
+        FunctionFlags::NONE,
+        slots(0, 1, 0),
+        vec![owner, Inst::op(Op::Ret)],
+    );
+    let width = b.add_function(
+        "width",
+        FunctionFlags::EFFECT,
+        0,
+        1,
+        2,
+        vec![
+            Inst::new(Op::LoadComposeArg, 0, 0),
+            Inst::new(Op::StoreLocal, 0, 0),
+            Inst::new(Op::ModelLoadField, 0x80, 0),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    let edit = |import, args: &[Inst]| {
+        let mut code = vec![owner, list];
+        code.extend_from_slice(args);
+        code.extend([Inst::new(Op::NativeCall, 0, import), Inst::op(Op::Ret)]);
+        code
+    };
+    b.add_function_slots(
+        "add",
+        FunctionFlags::NONE,
+        slots(1, 2, 1),
+        edit(try_push, &[Inst::new(Op::PushSmallI32, 0, row), local(0)]),
+    );
+    b.add_function_slots(
+        "rotate",
+        FunctionFlags::NONE,
+        slots(0, 2, 0),
+        edit(rotate, &[Inst::new(Op::PushSmallI32, 0, 1)]),
+    );
+    b.add_function_slots(
+        "Row::bump",
+        FunctionFlags::NONE,
+        slots(1, 0, 1),
+        vec![
+            Inst::new(Op::ModelLoadFieldUntracked, 0x80, 0),
+            Inst::new(Op::PushSmallI32, 0, 1),
+            Inst::op(Op::Add),
+            Inst::new(Op::ModelStoreField, 0x80, 0),
+            Inst::new(Op::ModelCommit, 0x80, 0),
+            Inst::op(Op::Ret),
+        ],
+    );
+    b.add_function_slots(
+        "remove",
+        FunctionFlags::NONE,
+        slots(1, 2, 1),
+        edit(remove, &[local(0)]),
+    );
+    b.add_function_slots(
+        "reserve",
+        FunctionFlags::NONE,
+        slots(1, 2, 1),
+        edit(reserve, &[local(0)]),
+    );
+    let row_bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::View as u16,
+        },
+        BlueprintOp::BindReactiveProp {
+            prop_id: PropId::Width as u16,
+            fn_idx: width,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+    let list_bp = b.add_blueprint(vec![
+        BlueprintOp::SpawnWidget {
+            widget_id: WidgetId::Column as u16,
+        },
+        BlueprintOp::BindListWalk {
+            owner_fn_idx: owner_fn,
+            list: 0,
+            item_bp_idx: row_bp,
+            var_arg_idx: 0,
+        },
+        BlueprintOp::PopWidget,
+        BlueprintOp::End,
+    ]);
+    b.add_function(
+        "list",
+        FunctionFlags::COMPOSE,
+        1,
+        1,
+        1,
+        vec![
+            Inst::new(Op::LoadLocal, 0, 0),
+            Inst::new(Op::MountBlueprint, 0, list_bp),
+            Inst::op(Op::ReturnVal),
+        ],
+    );
+    Rc::from(b.encode())
+}
+
+#[test]
+fn a_list_walk_keeps_rows_by_identity_through_the_native_keyed_rows() {
+    use mirui::core::reactive::flush_signal_dirty;
+    use mirui::types::Dimension;
+    use mirui::ui::{Children, Parent, Style};
+    use walk_fn::*;
+    let mut app: Headless = App::headless(32, 32);
+    let root = app.spawn_root().id();
+    let id = VmRuntime::load_mrvm(&mut app.world, walk_module()).expect("load");
+    let call = |app: &mut Headless, f: u16, args: &[Val], rets: usize| {
+        let mut out = vec![Val::UNIT; rets];
+        VmRuntime::call_slots(&mut app.world, id, FnId(f), args, &mut out).map(|_| out)
+    };
+    call(&mut app, RESERVE, &[Val::u32(4)], 2).unwrap();
+    let items: Vec<Val> = (1..=3)
+        .map(|value| call(&mut app, ADD, &[Val::i32(value)], 2).unwrap()[1])
+        .collect();
+    VmRuntime::mount(&mut app.world, root, id, "list", &[]).unwrap();
+    flush_signal_dirty(&mut app.world);
+    let list = app.world.get::<Children>(root).unwrap().0[0];
+    let children = |app: &Headless| app.world.get::<Children>(list).unwrap().0.clone();
+    let width = |app: &Headless, row| app.world.get::<Style>(row).unwrap().layout.width;
+    let original = children(&app);
+    assert_eq!(original.len(), 3);
+    for (row, value) in original.iter().zip(1..) {
+        assert_eq!(width(&app, *row), Dimension::px(value));
+    }
+
+    // Reorders and in-place edits keep every row and allocate nothing.
+    let mut out = [Val::UNIT; 2];
+    let (_, allocations) = count_allocs(|| {
+        for _ in 0..12 {
+            VmRuntime::call_slots(&mut app.world, id, FnId(ROTATE), &[], &mut out).unwrap();
+            flush_signal_dirty(&mut app.world);
+        }
+    });
+    assert_eq!(allocations, 0);
+    assert_eq!(children(&app), original);
+    call(&mut app, ROTATE, &[], 2).unwrap();
+    flush_signal_dirty(&mut app.world);
+    assert_eq!(children(&app), [original[1], original[2], original[0]]);
+    // The first edit sizes the update's buffers.
+    call(&mut app, BUMP, &[items[0]], 0).unwrap();
+    flush_signal_dirty(&mut app.world);
+    let (_, allocations) = count_allocs(|| {
+        VmRuntime::call_slots(&mut app.world, id, FnId(BUMP), &[items[0]], &mut []).unwrap();
+        flush_signal_dirty(&mut app.world);
+    });
+    assert_eq!(allocations, 0);
+    assert_eq!(width(&app, original[0]), Dimension::px(3));
+
+    // A removed item's row retires; a new item gets a new row in place.
+    call(&mut app, REMOVE, &[items[1]], 2).unwrap();
+    flush_signal_dirty(&mut app.world);
+    assert!(!app.world.is_alive(original[1]));
+    assert_eq!(children(&app), [original[2], original[0]]);
+    call(&mut app, ADD, &[Val::i32(9)], 2).unwrap();
+    flush_signal_dirty(&mut app.world);
+    let now = children(&app);
+    assert_eq!(&now[..2], [original[2], original[0]]);
+    assert!(!original.contains(&now[2]));
+    assert_eq!(width(&app, now[2]), Dimension::px(9));
+    for row in &now {
+        assert_eq!(app.world.get::<Parent>(*row).unwrap().0, list);
+    }
 }

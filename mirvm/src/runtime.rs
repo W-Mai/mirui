@@ -592,6 +592,15 @@ enum PendingEffectKind {
         walk_depth: u8,
         region: mirui::__macro_support::SiblingRegion,
     },
+    /// The effect of a `BindListWalk`.
+    ListWalk {
+        owner_fn_id: FnId,
+        list: u16,
+        item_bp_idx: u16,
+        var_arg_idx: u8,
+        walk_depth: u8,
+        region: mirui::__macro_support::SiblingRegion,
+    },
     MirrorSource {
         const_idx: u16,
     },
@@ -2310,6 +2319,12 @@ impl VmRuntime {
         self.heap.retain_module(module_id, |idx| heap_keep[idx]);
         self.native_handles
             .retain_module(module_id, |id| handle_keep[id as usize]);
+    }
+
+    /// The native object a module's opaque handle `value` names (for host
+    /// inspection & tests).
+    pub fn native_value(&self, module: ModuleId, value: Val) -> Option<Rc<dyn core::any::Any>> {
+        self.native_handles.value_of(module, value)
     }
 
     /// Read a module's pooled dynamic string slot (for host inspection & tests).
@@ -5606,6 +5621,26 @@ impl VmRuntime {
                     },
                 ));
             }
+            BlueprintOp::BindListWalk {
+                owner_fn_idx,
+                list,
+                item_bp_idx,
+                var_arg_idx,
+            } => {
+                st.require_widget()?;
+                let region = mirui::__macro_support::declare_sibling_region(world, current);
+                self.pending_effects.push(st.effect(
+                    current,
+                    PendingEffectKind::ListWalk {
+                        owner_fn_id: FnId(owner_fn_idx),
+                        list,
+                        item_bp_idx,
+                        var_arg_idx,
+                        walk_depth: st.depth.min(u8::MAX as usize) as u8,
+                        region,
+                    },
+                ));
+            }
             BlueprintOp::End
             | BlueprintOp::PopWidget
             | BlueprintOp::MountLocalCompose { .. }
@@ -6485,6 +6520,116 @@ pub(crate) fn install_pending_effects(world: &mut World) {
                             }
                             if let Ok(mut guard) = mounted_items.try_borrow_mut() {
                                 *guard = items;
+                            }
+                        });
+                    });
+                }
+                PendingEffectKind::ListWalk {
+                    owner_fn_id,
+                    list,
+                    item_bp_idx,
+                    var_arg_idx,
+                    walk_depth,
+                    region,
+                } => {
+                    const MAX_WALK_DEPTH: u8 = 6;
+                    // The native keyed rows, keyed by item identity, and the
+                    // list's members of the current run; both keep their
+                    // storage across runs.
+                    let rows: RefCell<
+                        mirui::__macro_support::KeyedRows<
+                            mirui::core::model::ModelItemId,
+                            Vec<Entity>,
+                        >,
+                    > = RefCell::new(Default::default());
+                    let members: RefCell<Vec<(mirui::core::model::ModelItemId, ModelSlotId)>> =
+                        RefCell::new(Vec::new());
+                    effect_with_role(entity, BindingRole::Maintenance, move || {
+                        if walk_depth >= MAX_WALK_DEPTH {
+                            return;
+                        }
+                        with_world(|world| {
+                            if !world.is_alive(entity) {
+                                return;
+                            }
+                            let (Ok(mut rows), Ok(mut members)) =
+                                (rows.try_borrow_mut(), members.try_borrow_mut())
+                            else {
+                                return;
+                            };
+                            let mut added = false;
+                            let _ = VmRuntime::with_runtime_checked(world, false, |rt, world| {
+                                let ctx = ExecContext {
+                                    compose_args,
+                                    self_entity: Some(entity),
+                                    default_model_slot,
+                                    ..ExecContext::default()
+                                };
+                                let Ok(owner) =
+                                    rt.call_inner(world, module_id, owner_fn_id, &[], ctx)
+                                else {
+                                    return Ok(());
+                                };
+                                let Some(model) =
+                                    crate::lang::model_list::slot_of_handle(rt, module_id, owner)
+                                        .and_then(|slot| rt.get_model_slot(slot))
+                                        .and_then(|slot| slot.model.clone())
+                                else {
+                                    return Ok(());
+                                };
+                                members.clear();
+                                if model.ready(false) {
+                                    model.read_list(list, |items| {
+                                        for (id, item) in items.entries() {
+                                            if let Some(slot) =
+                                                crate::lang::model_list::slot_of_value(item)
+                                            {
+                                                members.push((id, slot));
+                                            }
+                                        }
+                                    });
+                                }
+                                rows.begin();
+                                for &(id, slot) in members.iter() {
+                                    let Err(id) = rows.keep(id) else {
+                                        continue;
+                                    };
+                                    let Some(handle) =
+                                        rt.get_model_slot(slot).map(|item| item.handle(slot))
+                                    else {
+                                        continue;
+                                    };
+                                    let mut item_args = compose_args;
+                                    if let Some(arg) = item_args.get_mut(usize::from(var_arg_idx)) {
+                                        *arg = handle;
+                                    }
+                                    let start =
+                                        world.get::<Children>(entity).map_or(0, |c| c.0.len());
+                                    let mut fuel = rt.fuel_budget;
+                                    if rt
+                                        .mount_blueprint_nested(
+                                            world,
+                                            module_id,
+                                            entity,
+                                            item_bp_idx,
+                                            &item_args,
+                                            &mut fuel,
+                                            usize::from(walk_depth.saturating_add(1)),
+                                        )
+                                        .is_ok()
+                                    {
+                                        let roots = slice_children_from(world, entity, start);
+                                        rows.insert(world, id, roots);
+                                        added = true;
+                                    } else {
+                                        cleanup_spawned_children(world, entity, start);
+                                    }
+                                }
+                                rows.finish(world, entity, region);
+                                Ok(())
+                            });
+                            if added {
+                                install_pending_effects(world);
                             }
                         });
                     });

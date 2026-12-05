@@ -20,6 +20,8 @@ pub mod dirty;
 pub(crate) mod geometry;
 pub mod icons;
 pub mod id;
+#[doc(hidden)]
+pub mod keyed;
 pub mod layout;
 pub(crate) mod layout_binding;
 mod layout_geometry;

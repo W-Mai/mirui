@@ -148,6 +148,15 @@ impl VmHandles {
             .then(|| (entry.owner, encode(id, entry.generation)))
     }
 
+    /// The value of the entry `value` names, if `owner` holds it.
+    pub fn value_of(&self, owner: ModuleId, value: Val) -> Option<Rc<dyn Any>> {
+        let (id, generation) = decode(value)?;
+        let entry = self.entries.get(id as usize)?;
+        (entry.owner == owner && entry.generation == generation)
+            .then(|| entry.value.clone())
+            .flatten()
+    }
+
     pub fn live_count(&self) -> usize {
         self.live
     }

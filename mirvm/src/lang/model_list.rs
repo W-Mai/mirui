@@ -673,6 +673,86 @@ pub(super) fn len(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     super::put_usize(o, 0, len)
 }
 
+/// Put `value` in a native handle the calling module holds, as a native
+/// call that returns it does.
+fn put_native(cx: &mut LangCx<'_>, value: Rc<dyn core::any::Any>) -> R<Val> {
+    use crate::native::NativeHandles;
+    let handles = &mut cx.rt.native_handles;
+    let call = handles.begin_call(cx.module);
+    let handle = handles.put(value);
+    if let Ok(handle) = handle {
+        handles.end_call(call, &[handle], true);
+        if cx.scoped && handles.created_in_call(call, handle) {
+            cx.rt
+                .string_scope
+                .push(crate::handles::HANDLE_SCOPE_BIT | handle.data);
+        }
+    }
+    cx.rt.native_handles.finish_call(call);
+    handle.map_err(TrapCode::Native)
+}
+
+/// The `ModelItemId` the native handle `value` of the calling module holds.
+fn item_id_at(cx: &mut LangCx<'_>, value: Val) -> R<mirui::core::model::ModelItemId> {
+    use crate::native::NativeHandles;
+    let handles = &mut cx.rt.native_handles;
+    let call = handles.begin_call(cx.module);
+    let id = handles
+        .get(value)
+        .map_err(TrapCode::Native)
+        .and_then(|value| {
+            value
+                .downcast_ref::<mirui::core::model::ModelItemId>()
+                .copied()
+                .ok_or(BAD)
+        });
+    handles.finish_call(call);
+    id
+}
+
+/// `(owner, list) -> ListItems`: the rows of a `LazyList` over the list,
+/// read from the native list as a native list handle's rows are.
+pub(super) fn items(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    let owner = owner(cx, at(a, 0)?)?;
+    let list = list_index(a, 1)?;
+    let handle = owner.list(list).ok_or(BAD)?;
+    let items = mirui::ui::widgets::lazy_list::ListItems::from(handle);
+    let value = put_native(cx, Rc::new(items))?;
+    put(o, 0, value)
+}
+
+/// `(owner, list, id) -> Option<item>`: the item with the stable `id`.
+pub(super) fn get_by_id(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    let owner = owner(cx, at(a, 0)?)?;
+    let list = list_index(a, 1)?;
+    let id = item_id_at(cx, at(a, 2)?)?;
+    let slot = read_list(cx, &owner, list, true, |items| {
+        items.get_by_id(id).map(|item| slot_of_value(item))
+    })?;
+    match slot {
+        None => super::put_option(o, None),
+        Some(slot) => {
+            let slot = slot.ok_or(BAD)?;
+            let handle = cx.rt.get_model_slot(slot).ok_or(BAD)?.handle(slot);
+            super::put_option(o, Some(&[handle]))
+        }
+    }
+}
+
+/// `(owner, list, item) -> Option<ModelItemId>`: the stable identity of
+/// `item` in the list; none for an item of another list or a removed one.
+pub(super) fn id_of(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
+    let owner = owner(cx, at(a, 0)?)?;
+    let list = list_index(a, 1)?;
+    match item_id(cx, &owner, list, at(a, 2)?) {
+        None => super::put_option(o, None),
+        Some(id) => {
+            let value = put_native(cx, Rc::new(id))?;
+            super::put_option(o, Some(&[value]))
+        }
+    }
+}
+
 /// `(owner, list, index) -> Option<item>`.
 pub(super) fn get(cx: &mut LangCx<'_>, a: &[Val], o: &mut [Val]) -> R {
     let owner = owner(cx, at(a, 0)?)?;
