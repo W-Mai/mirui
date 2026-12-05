@@ -1083,6 +1083,24 @@ impl FnCx<'_, '_> {
                 self.expr(&body, Some(&Ty::Bool))
             }
             "vec" => self.vec_macro(mac, expected, span),
+            // The tokens native `style!` expands to.
+            "style" => {
+                let at = mac
+                    .path
+                    .segments
+                    .last()
+                    .map_or(mac.delimiter.span().join(), |s| s.ident.span());
+                let expanded = crate::style_expand::expand(mac.tokens.clone())
+                    .map(|t| respan_generated(t, at))
+                    .and_then(syn::parse2::<syn::Expr>);
+                match expanded {
+                    Ok(e) => self.expr(&e, expected),
+                    Err(e) => {
+                        self.error(codes::MACRO_EXPANSION, span, e.to_string());
+                        err_expr(span)
+                    }
+                }
+            }
             "format" => self.format_macro(&mac.tokens, None, span),
             "write" | "writeln" => {
                 let parsed = (|input: syn::parse::ParseStream| {
@@ -1258,4 +1276,24 @@ fn range_bound(name: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Give the tokens a macro expansion generated (zero-width spans) the span
+/// of the invocation; tokens taken from its input keep theirs.
+fn respan_generated(tokens: TokenStream, at: PSpan) -> TokenStream {
+    tokens
+        .into_iter()
+        .map(|mut tt| {
+            let generated = tt.span().start() == tt.span().end();
+            if let proc_macro2::TokenTree::Group(g) = &tt {
+                let mut inner =
+                    proc_macro2::Group::new(g.delimiter(), respan_generated(g.stream(), at));
+                inner.set_span(if generated { at } else { g.span() });
+                tt = proc_macro2::TokenTree::Group(inner);
+            } else if generated {
+                tt.set_span(at);
+            }
+            tt
+        })
+        .collect()
 }
